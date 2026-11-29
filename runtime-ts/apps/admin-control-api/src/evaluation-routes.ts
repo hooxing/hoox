@@ -1,12 +1,26 @@
 import {
-  EvaluationSuiteSchema,
   EvaluationComparisonSchema,
+  EvaluationImportCaseRequestSchema,
+  EvaluationImportCaseResultSchema,
+  EvaluationImportPreviewRequestSchema,
+  EvaluationImportPreviewSchema,
+  EvaluationImportSourceRunPageSchema,
+  EvaluationImportSourceRunsQuerySchema,
+  EvaluationImportTurnListSchema,
   EvaluationRunDetailSchema,
   EvaluationRunRequestSchema,
   EvaluationRunSummarySchema,
+  EvaluationSuiteSchema,
   IdSchema,
   successEnvelopeSchema,
   type EvaluationComparison,
+  type EvaluationImportCaseRequest,
+  type EvaluationImportCaseResult,
+  type EvaluationImportPreview,
+  type EvaluationImportPreviewRequest,
+  type EvaluationImportSourceRunPage,
+  type EvaluationImportSourceRunsQuery,
+  type EvaluationImportTurnItem,
   type EvaluationRunDetail,
   type EvaluationRunRequest,
   type EvaluationRunSummary,
@@ -26,6 +40,14 @@ const evaluationRunPath = Type.Object(
   { definitionId: IdSchema, runId: IdSchema },
   { additionalProperties: false },
 );
+const importThreadPath = Type.Object(
+  { definitionId: IdSchema, tenantId: IdSchema, threadId: IdSchema },
+  { additionalProperties: false },
+);
+const caseAttachmentPath = Type.Object(
+  { definitionId: IdSchema, suiteId: IdSchema, caseId: IdSchema, copyId: IdSchema },
+  { additionalProperties: false },
+);
 const compareQuery = Type.Object(
   { leftRunId: IdSchema, rightRunId: IdSchema },
   { additionalProperties: false },
@@ -34,6 +56,48 @@ export interface EvaluationAdminPort {
   listSuites(actorUserId: string, definitionId: string): Promise<readonly EvaluationSuite[]>;
   saveSuite(actorUserId: string, suite: EvaluationSuite): Promise<void>;
   deleteSuite(actorUserId: string, definitionId: string, suiteId: string): Promise<boolean>;
+  checkImportContentAccess(actorUserId: string): Promise<{ readonly contentAccess: boolean }>;
+  searchImportSourceRuns(
+    actorUserId: string,
+    query: EvaluationImportSourceRunsQuery,
+  ): Promise<EvaluationImportSourceRunPage>;
+  listImportThreadTurns(
+    actorUserId: string,
+    tenantId: string,
+    threadId: string,
+  ): Promise<readonly EvaluationImportTurnItem[] | undefined>;
+  previewImportSourceRun(
+    actorUserId: string,
+    input: {
+      readonly tenantId: string;
+      readonly runId: string;
+      readonly includeAssistantReply: boolean;
+      readonly textOnly?: boolean;
+    },
+  ): Promise<EvaluationImportPreview | undefined>;
+  importCaseFromRun(
+    actorUserId: string,
+    definitionId: string,
+    suiteId: string,
+    input: EvaluationImportCaseRequest,
+  ): Promise<EvaluationImportCaseResult | undefined>;
+  readProtectedAttachmentContent(
+    actorUserId: string,
+    input: {
+      readonly definitionId: string;
+      readonly suiteId: string;
+      readonly caseId: string;
+      readonly copyId: string;
+    },
+  ): Promise<
+    | {
+        readonly name: string;
+        readonly mediaType: string;
+        readonly sizeBytes: number;
+        readonly body: Uint8Array;
+      }
+    | undefined
+  >;
   startRun(
     actorUserId: string,
     input: EvaluationRunRequest & { readonly definitionId: string; readonly suiteId: string },
@@ -192,6 +256,122 @@ export function registerEvaluationRoutes(
       )
         return helpers.notFound();
       return helpers.success(request, result);
+    },
+  );
+  app.get<{ Params: { definitionId: string } }>(
+    `${base}/import-sources/access`,
+    {
+      schema: {
+        params: path,
+        response: response(
+          Type.Object({ contentAccess: Type.Boolean() }, { additionalProperties: false }),
+        ),
+      },
+    },
+    async (request) =>
+      helpers.success(
+        request,
+        await evaluations.checkImportContentAccess(await helpers.actor(request)),
+      ),
+  );
+  app.post<{ Params: { definitionId: string }; Body: EvaluationImportSourceRunsQuery }>(
+    `${base}/import-sources/runs`,
+    {
+      preValidation: async (request) => helpers.requireJson(request),
+      schema: {
+        params: path,
+        body: EvaluationImportSourceRunsQuerySchema,
+        response: response(EvaluationImportSourceRunPageSchema),
+      },
+    },
+    async (request) =>
+      helpers.success(
+        request,
+        await evaluations.searchImportSourceRuns(await helpers.actor(request), request.body),
+      ),
+  );
+  app.get<{ Params: { definitionId: string; tenantId: string; threadId: string } }>(
+    `${base}/import-sources/threads/:tenantId/:threadId/turns`,
+    {
+      schema: {
+        params: importThreadPath,
+        response: response(EvaluationImportTurnListSchema),
+      },
+    },
+    async (request) => {
+      const items = await evaluations.listImportThreadTurns(
+        await helpers.actor(request),
+        request.params.tenantId,
+        request.params.threadId,
+      );
+      if (!items) return helpers.notFound();
+      return helpers.success(request, { items });
+    },
+  );
+  app.post<{ Params: { definitionId: string }; Body: EvaluationImportPreviewRequest }>(
+    `${base}/import-sources/preview`,
+    {
+      preValidation: async (request) => helpers.requireJson(request),
+      schema: {
+        params: path,
+        body: EvaluationImportPreviewRequestSchema,
+        response: response(EvaluationImportPreviewSchema),
+      },
+    },
+    async (request) => {
+      const result = await evaluations.previewImportSourceRun(await helpers.actor(request), {
+        tenantId: request.body.tenantId,
+        runId: request.body.runId,
+        includeAssistantReply: request.body.includeAssistantReply ?? false,
+        ...(request.body.textOnly === undefined ? {} : { textOnly: request.body.textOnly }),
+      });
+      if (!result) return helpers.notFound();
+      return helpers.success(request, result);
+    },
+  );
+  app.post<{
+    Params: { definitionId: string; suiteId: string };
+    Body: EvaluationImportCaseRequest;
+  }>(
+    `${base}/suites/:suiteId/import-case`,
+    {
+      preValidation: async (request) => helpers.requireJson(request),
+      schema: {
+        params: evaluationSuitePath,
+        body: EvaluationImportCaseRequestSchema,
+        response: response(EvaluationImportCaseResultSchema),
+      },
+    },
+    async (request) => {
+      const result = await evaluations.importCaseFromRun(
+        await helpers.actor(request),
+        request.params.definitionId,
+        request.params.suiteId,
+        request.body,
+      );
+      if (!result) return helpers.notFound();
+      return helpers.success(request, result);
+    },
+  );
+  app.get<{
+    Params: { definitionId: string; suiteId: string; caseId: string; copyId: string };
+  }>(
+    `${base}/suites/:suiteId/cases/:caseId/attachments/:copyId/content`,
+    {
+      schema: { params: caseAttachmentPath },
+    },
+    async (request, reply) => {
+      const file = await evaluations.readProtectedAttachmentContent(
+        await helpers.actor(request),
+        request.params,
+      );
+      if (!file) return helpers.notFound();
+      return reply
+        .header("cache-control", "private, no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-disposition", "attachment")
+        .type("application/octet-stream")
+        .send(Buffer.from(file.body));
     },
   );
 }

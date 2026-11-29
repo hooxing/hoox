@@ -90,6 +90,54 @@ export async function grantEvaluationAccess(
     [context.schema],
   );
   const enabled = marker.rows[0]?.enabled === true;
+  const hasApprovedAttachments =
+    (
+      await client.query<{ present: boolean }>(
+        `SELECT to_regclass(format('%I.evaluation_approved_attachment_copies',$1::text)) IS NOT NULL AS present`,
+        [context.schema],
+      )
+    ).rows[0]?.present === true;
+  const hasAttachmentProxy =
+    hasApprovedAttachments &&
+    (
+      await client.query<{ present: boolean }>(
+        `SELECT to_regclass(format('%I.evaluation_attachment_command_view',$1::text)) IS NOT NULL AS present`,
+        [context.schema],
+      )
+    ).rows[0]?.present === true;
+  const activeReads = hasAttachmentProxy
+    ? ([
+        ...reads,
+        "evaluation_approved_attachment_copies",
+        "evaluation_attachment_command_view",
+        "evaluation_staging_cleanup_candidates_view",
+        "agent_evaluation_materialization_staging",
+      ] as const)
+    : hasApprovedAttachments
+      ? ([...reads, "evaluation_approved_attachment_copies"] as const)
+      : reads;
+  const activeInserts = hasAttachmentProxy
+    ? ([...inserts, "resources", "resource_versions"] as const)
+    : inserts;
+  const activeColumnReads: Readonly<Record<string, readonly string[]>> = hasAttachmentProxy
+    ? {
+        ...columnReads,
+        agent_evaluation_attachment_commands: [
+          "command_id",
+          "command_token",
+          "status",
+          "expires_at",
+        ],
+      }
+    : columnReads;
+  const activeUpdates: Readonly<Record<string, readonly string[]>> = hasAttachmentProxy
+    ? {
+        ...updates,
+        agent_evaluation_attachment_commands: ["status", "updated_at"],
+        agent_evaluation_materialization_staging: ["state", "updated_at"],
+        resources: ["visibility", "latest_version_number", "latest_version_id", "updated_at"],
+      }
+    : updates;
   const roleName = evaluationRoleName(context.runtimeRole);
   const role = `"${roleName}"`;
   const schema = `"${context.schema}"`;
@@ -122,7 +170,12 @@ export async function grantEvaluationAccess(
         WHERE schemaname=$1 AND policyname IN (
           'evaluation_thread_read','evaluation_thread_create','evaluation_thread_guard',
           'evaluation_run_read','evaluation_run_create','evaluation_run_guard',
-          'evaluation_revision_read','evaluation_definition_read','evaluation_snapshot_create')`,
+          'evaluation_revision_read','evaluation_definition_read','evaluation_snapshot_create',
+          'agent_evaluation_attachment_commands_eval_select_policy',
+          'agent_evaluation_attachment_commands_eval_update_policy',
+          'agent_evaluation_materialization_staging_eval_select_policy',
+          'agent_evaluation_materialization_staging_eval_update_policy',
+          'resources_eval_insert_policy','resources_eval_update_policy','resource_versions_eval_insert_policy')`,
       [context.schema],
     );
     for (const policy of policies.rows) {
@@ -134,15 +187,15 @@ export async function grantEvaluationAccess(
       ALTER POLICY normal_run_source ON ${schema}.runs TO "${context.runtimeRole}"`);
     await client.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`);
     await client.query(
-      `GRANT SELECT ON ${reads.map((table) => `${schema}.${table}`).join(",")} TO ${role}`,
+      `GRANT SELECT ON ${activeReads.map((table) => `${schema}.${table}`).join(",")} TO ${role}`,
     );
     await client.query(
-      `GRANT INSERT ON ${inserts.map((table) => `${schema}.${table}`).join(",")} TO ${role}`,
+      `GRANT INSERT ON ${activeInserts.map((table) => `${schema}.${table}`).join(",")} TO ${role}`,
     );
-    for (const [table, columns] of Object.entries(columnReads)) {
+    for (const [table, columns] of Object.entries(activeColumnReads)) {
       await client.query(`GRANT SELECT(${columns.join(",")}) ON ${schema}.${table} TO ${role}`);
     }
-    for (const [table, columns] of Object.entries(updates)) {
+    for (const [table, columns] of Object.entries(activeUpdates)) {
       await client.query(`GRANT UPDATE(${columns.join(",")}) ON ${schema}.${table} TO ${role}`);
     }
   }
@@ -167,11 +220,12 @@ export async function grantEvaluationAccess(
       enabled &&
       row.schema_name === context.schema &&
       ((row.privilege === "SELECT" &&
-        ((reads as readonly string[]).includes(row.table_name) ||
-          columnReads[row.table_name]?.includes(row.column_name) === true)) ||
-        (row.privilege === "INSERT" && (inserts as readonly string[]).includes(row.table_name)) ||
+        ((activeReads as readonly string[]).includes(row.table_name) ||
+          activeColumnReads[row.table_name]?.includes(row.column_name) === true)) ||
+        (row.privilege === "INSERT" &&
+          (activeInserts as readonly string[]).includes(row.table_name)) ||
         (row.privilege === "UPDATE" &&
-          updates[row.table_name]?.includes(row.column_name) === true));
+          activeUpdates[row.table_name]?.includes(row.column_name) === true));
     if (row.allowed !== expected) {
       throw new PersistenceError(
         "CONSTRAINT_VIOLATION",

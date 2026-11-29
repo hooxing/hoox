@@ -3,7 +3,6 @@ import { loadMigrations } from "../../runtime-ts/packages/persistence/src/migrat
 export interface PostgreSqlMigrationContract {
   readonly versions: readonly number[];
   readonly latestVersion: number;
-  readonly previousVersion: number;
   readonly count: number;
 }
 
@@ -21,15 +20,13 @@ export function loadPostgreSqlMigrationContract(): Promise<PostgreSqlMigrationCo
     const strictlyIncreasing = versions.every(
       (version, index) => index === 0 || version > (versions[index - 1] ?? 0),
     );
-    // 2026-11 基线压缩后版本从 0001 基线开始连续递增，新迁移只能向后追加。
-    const contiguous = versions.every((version, index) => version === index + 1);
-    if (versions[0] !== 1 || !strictlyIncreasing || !contiguous) {
-      throw new Error("PostgreSQL 迁移版本必须从 1 开始连续递增");
+    // 并行工作包可预留编号造成空档；部署迁移只要求版本唯一且严格递增。
+    if (versions[0] !== 1 || !strictlyIncreasing) {
+      throw new Error("PostgreSQL 迁移版本必须从 1 开始且严格递增");
     }
     return {
       versions,
       latestVersion,
-      previousVersion: versions.at(-2) ?? 0,
       count: versions.length,
     };
   });

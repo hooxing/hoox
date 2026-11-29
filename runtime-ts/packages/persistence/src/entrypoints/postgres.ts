@@ -10,6 +10,7 @@ export {
   PgArchiveThreadCommand,
   PgRenamePersonalThreadCommand,
 } from "../pg-core-repositories.js";
+export * from "../pg-evaluation-attachment-proxy.js";
 export * from "../pg-evaluation-command.js";
 export * from "../pg-installation.js";
 export * from "../pg-branding.js";

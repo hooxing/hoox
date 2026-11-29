@@ -566,6 +566,7 @@ function fixture(
     readonly agentDefinitions?: ApiDependencies["agentDefinitions"];
     readonly playground?: ApiDependencies["playground"];
     readonly evaluationCommand?: ApiDependencies["evaluationCommand"];
+    readonly evaluationAttachmentCommand?: ApiDependencies["evaluationAttachmentCommand"];
     readonly scheduledTasks?: ApiDependencies["scheduledTasks"];
   } = {},
 ) {
@@ -643,6 +644,9 @@ function fixture(
     ...(options.demoAdminUserId === undefined ? {} : { demoAdminUserId: options.demoAdminUserId }),
     repositories: state.repositories,
     ...(options.evaluationCommand ? { evaluationCommand: options.evaluationCommand } : {}),
+    ...(options.evaluationAttachmentCommand
+      ? { evaluationAttachmentCommand: options.evaluationAttachmentCommand }
+      : {}),
     ...(options.playground ? { playground: options.playground } : {}),
     agentDefinitions:
       options.agentDefinitions ??
@@ -1229,6 +1233,69 @@ describe("管理员 Playground 受理", () => {
     expect(execute).not.toHaveBeenCalled();
     expect((await post(crypto.randomUUID())).statusCode).toBe(404);
     expect((await post(token)).json()).toEqual({ status: "active" });
+  });
+
+  it("内部受保护附件命令端点严格校验证书/UUID 令牌并返回二进制或清理计数", async () => {
+    const token = crypto.randomUUID();
+    const staleToken = crypto.randomUUID();
+    const execute = vi.fn(
+      async (input: {
+        readonly token: string;
+        readonly commandId: string;
+        readonly action:
+          | "copy_from_source"
+          | "read_protected_copy"
+          | "delete_released_copy"
+          | "cleanup_staging";
+      }) => {
+        if (input.token === staleToken) return { status: "stale" as const };
+        if (input.token !== token) return { status: "unavailable" as const };
+        if (input.action === "read_protected_copy") {
+          return {
+            status: "completed" as const,
+            action: "read_protected_copy" as const,
+            body: Uint8Array.from([9, 8, 7]),
+            mediaType: "application/pdf",
+          };
+        }
+        if (input.action === "cleanup_staging") {
+          return {
+            status: "completed" as const,
+            action: "cleanup_staging" as const,
+            cleaned: 2,
+          };
+        }
+        return { status: "completed" as const, action: input.action };
+      },
+    );
+    const { app } = fixture({ evaluationAttachmentCommand: { execute } });
+    openApps.push(app);
+    const call = (bearer: string, action: string) =>
+      app.inject({
+        method: "POST",
+        url: "/internal/evaluation-attachment-command",
+        headers: { authorization: `Bearer ${bearer}` },
+        payload: { commandId: "cmd_1", action },
+      });
+    expect((await call("not-a-uuid", "copy_from_source")).statusCode).toBe(401);
+    expect(execute).not.toHaveBeenCalled();
+    expect((await call(staleToken, "copy_from_source")).statusCode).toBe(404);
+    expect((await call(crypto.randomUUID(), "copy_from_source")).statusCode).toBe(503);
+
+    const copied = await call(token, "copy_from_source");
+    expect(copied.statusCode).toBe(200);
+    expect(copied.json()).toEqual({ status: "completed" });
+
+    const cleaned = await call(token, "cleanup_staging");
+    expect(cleaned.statusCode).toBe(200);
+    expect(cleaned.json()).toEqual({ status: "completed", cleaned: 2 });
+
+    const read = await call(token, "read_protected_copy");
+    expect(read.statusCode).toBe(200);
+    expect(read.headers["content-type"]).toContain("application/octet-stream");
+    expect(read.headers["x-content-type-options"]).toBe("nosniff");
+    expect(read.headers["cache-control"]).toBe("no-store");
+    expect(Buffer.from(read.rawPayload)).toEqual(Buffer.from([9, 8, 7]));
   });
   it("只传认证得出的个人身份与精确 Revision；不在响应中回显输入和 Mock", async () => {
     const receipt = { tenantId: "tenant_owner_a", threadId: "thread_test", runId: "run_test" };

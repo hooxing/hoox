@@ -32,6 +32,10 @@ import {
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { assertWorkspaceCandidateIdentity } from "./pg-workspace-candidate.js";
 import { withTenantTransaction } from "./postgres.js";
+import {
+  evaluationBlobOperationPrefix,
+  type EvaluationStagingPendingUploadState,
+} from "./resource-blob-persistence-adapter.js";
 
 export interface PgBlobLifecycleOptions {
   readonly objectPrefix?: string;
@@ -521,6 +525,15 @@ export class PgBlobLifecycleRepository
     assertCommitSnapshot(snapshot);
     try {
       await withTenantTransaction(this.pool, snapshot.scope, async (client) => {
+        if (snapshot.operationId.startsWith(evaluationBlobOperationPrefix)) {
+          // 与释放争用同一行；台账进入待释放后，不能迟到登记新的 Blob 操作。
+          const intent = await client.query(
+            `SELECT 1 FROM agent_evaluation_materialization_staging
+              WHERE tenant_id=$1 AND blob_operation_id=$2 AND state='preparing' FOR SHARE`,
+            [snapshot.scope.tenantId, snapshot.operationId],
+          );
+          if (intent.rowCount !== 1) throw new Error("评测物化暂存已经关闭");
+        }
         await client.query(
           `INSERT INTO blob_commits(tenant_id, operation_id, status, version, snapshot)
            VALUES ($1, $2, $3, $4, $5::jsonb)`,
@@ -538,6 +551,73 @@ export class PgBlobLifecycleRepository
     }
   }
 
+  async claimEvaluationStagingUpload(
+    scope: TenantBlobScope,
+    operationId: string,
+  ): Promise<boolean> {
+    if (!operationId.startsWith(evaluationBlobOperationPrefix)) return false;
+    return withTenantTransaction(this.pool, scope, async (client) => {
+      // 写许可与释放争用同一行；即使许可提交结果未知也不得再次发 PUT。
+      const result = await client.query(
+        `UPDATE agent_evaluation_materialization_staging stg
+            SET upload_state='admitted', updated_at=clock_timestamp()
+          WHERE tenant_id=$1 AND blob_operation_id=$2 AND state='preparing' AND upload_state='not_admitted'
+            AND EXISTS (SELECT 1 FROM blob_commits op WHERE op.tenant_id=stg.tenant_id
+                         AND op.operation_id=stg.blob_operation_id AND op.status='upload_pending')`,
+        [scope.tenantId, operationId],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async markEvaluationStagingRejected(scope: TenantBlobScope, operationId: string): Promise<void> {
+    if (!operationId.startsWith(evaluationBlobOperationPrefix)) return;
+    await withTenantTransaction(this.pool, scope, (client) =>
+      client.query(
+        `UPDATE agent_evaluation_materialization_staging
+          SET upload_state='rejected', updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND blob_operation_id=$2 AND upload_state='admitted'`,
+        [scope.tenantId, operationId],
+      ),
+    );
+  }
+
+  async abandonEvaluationStagingUpload(
+    snapshot: BlobCommitSnapshot,
+    uploadState: EvaluationStagingPendingUploadState,
+  ): Promise<void> {
+    if (
+      !snapshot.operationId.startsWith(evaluationBlobOperationPrefix) ||
+      snapshot.status !== "upload_pending"
+    ) {
+      throw new TypeError("只能终止待上传的评测物化操作");
+    }
+    await withTenantTransaction(this.pool, snapshot.scope, async (client) => {
+      const args = [snapshot.scope.tenantId, snapshot.operationId];
+      const intent = await client.query(
+        `SELECT 1 FROM agent_evaluation_materialization_staging
+          WHERE tenant_id=$1 AND blob_operation_id=$2 AND state='release_pending'
+            AND upload_state=$3 FOR UPDATE`,
+        [...args, uploadState],
+      );
+      if (intent.rowCount !== 1) return;
+      const next = { ...snapshot, status: "abandoned" as const, version: snapshot.version + 1 };
+      const abandoned = await client.query(
+        `UPDATE blob_commits SET status='abandoned', version=$4, snapshot=$5::jsonb,
+                                 updated_at=clock_timestamp()
+          WHERE tenant_id=$1 AND operation_id=$2 AND status='upload_pending' AND version=$3`,
+        [...args, snapshot.version, next.version, serializeSnapshot(next)],
+      );
+      if (abandoned.rowCount === 1 && uploadState === "admitted") {
+        await client.query(
+          `UPDATE agent_evaluation_materialization_staging SET upload_state='fenced', updated_at=clock_timestamp()
+            WHERE tenant_id=$1 AND blob_operation_id=$2`,
+          args,
+        );
+      }
+    });
+  }
+
   async compareAndSet(input: {
     readonly scope: TenantBlobScope;
     readonly operationId: string;
@@ -551,6 +631,18 @@ export class PgBlobLifecycleRepository
     }
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        const confirmEvaluationUpload =
+          input.operationId.startsWith(evaluationBlobOperationPrefix) &&
+          input.next.status === "staged";
+        if (confirmEvaluationUpload) {
+          const intent = await client.query(
+            `SELECT 1 FROM agent_evaluation_materialization_staging
+              WHERE tenant_id=$1 AND blob_operation_id=$2 AND state='preparing'
+                AND upload_state='admitted' FOR UPDATE`,
+            [input.scope.tenantId, input.operationId],
+          );
+          if (intent.rowCount !== 1) return false;
+        }
         const current = await findCommit(client, input.scope.tenantId, input.operationId, true);
         if (
           current === undefined ||
@@ -574,6 +666,13 @@ export class PgBlobLifecycleRepository
             serializeSnapshot(input.next),
           ],
         );
+        if (confirmEvaluationUpload && result.rowCount === 1) {
+          await client.query(
+            `UPDATE agent_evaluation_materialization_staging SET upload_state='confirmed', updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND blob_operation_id=$2`,
+            [input.scope.tenantId, input.operationId],
+          );
+        }
         return result.rowCount === 1;
       });
     } catch (error) {

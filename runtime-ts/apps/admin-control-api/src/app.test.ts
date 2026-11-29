@@ -45,13 +45,24 @@ function fixture(
   branding?: AdminControlApiDependencies["branding"],
   controlAccess?: AdminControlApiDependencies["controlAccess"],
   demoReleaseId?: string,
+  evaluations?: AdminControlApiDependencies["evaluations"],
 ) {
   const auth: AuthContextResolver = {
     resolve: vi.fn(async (input) =>
       input.authorization === "Bearer admin" ||
       input.authorization === "Bearer hoox_session_fixture"
         ? { userId: userId("user_admin") }
-        : undefined,
+        : input.authorization === "Bearer admin_config_token"
+          ? {
+              userId: userId("user_admin"),
+              adminAccessToken: {
+                id: "tok_agent_config",
+                scopes: ["agent-config:read", "agent-config:write"] as const,
+                auditId: "audit_tok_1",
+                route: `${input.route?.method ?? "GET"} ${input.route?.path ?? ""}`,
+              },
+            }
+          : undefined,
     ),
   };
   const control = {
@@ -194,6 +205,7 @@ function fixture(
       ...(branding === undefined ? {} : { branding }),
       ...(sandbox === undefined ? {} : { sandbox }),
       ...(agents === undefined ? {} : { agents }),
+      ...(evaluations === undefined ? {} : { evaluations }),
       auth,
       control,
       ...(controlAccess === undefined ? {} : { controlAccess }),
@@ -1112,4 +1124,151 @@ describe("后台工具开关输入保护", () => {
       await app.close();
     },
   );
+});
+
+describe("真实对话评测导入控制面应用映射", () => {
+  it("未认证请求返回 401，PersistenceError CONSTRAINT_VIOLATION 映射为 400", async () => {
+    const evaluations = {
+      listSuites: vi.fn(async () => []),
+      saveSuite: vi.fn(async () => undefined),
+      deleteSuite: vi.fn(async () => false),
+      checkImportContentAccess: vi.fn(async () => ({ contentAccess: false })),
+      searchImportSourceRuns: vi.fn(async () => {
+        throw new PersistenceError("CONSTRAINT_VIOLATION", "仅 active admin 可访问");
+      }),
+      listImportThreadTurns: vi.fn(async () => []),
+      previewImportSourceRun: vi.fn(async () => undefined),
+      importCaseFromRun: vi.fn(async () => {
+        throw new PersistenceError("CONSTRAINT_VIOLATION", "仅允许导入 formal 对话");
+      }),
+      readProtectedAttachmentContent: vi.fn(async () => undefined),
+      startRun: vi.fn(async () => undefined),
+      listRuns: vi.fn(async () => []),
+      readRun: vi.fn(async () => undefined),
+      cancelRun: vi.fn(async () => false),
+      compareRuns: vi.fn(async () => undefined),
+    } satisfies NonNullable<AdminControlApiDependencies["evaluations"]>;
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+
+    const unauthenticated = await app.inject({
+      method: "GET",
+      url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/access",
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const forbiddenSearch = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/runs",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+      },
+      payload: {},
+    });
+    expect(forbiddenSearch.statusCode).toBe(400);
+
+    const forbiddenImport = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/import-case",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+      },
+      payload: { tenantId: "tenant_a", runId: "run_eval" },
+    });
+    expect(forbiddenImport.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("API Admin Access Token（agent-config:read/write）访问评测与导入接口均被 403 拒绝", async () => {
+    const finishUse = vi.fn(async () => undefined);
+    const evaluations = {
+      listSuites: vi.fn(async () => []),
+      saveSuite: vi.fn(async () => undefined),
+      deleteSuite: vi.fn(async () => false),
+      checkImportContentAccess: vi.fn(async () => ({ contentAccess: true })),
+      searchImportSourceRuns: vi.fn(async () => ({ items: [] })),
+      listImportThreadTurns: vi.fn(async () => []),
+      previewImportSourceRun: vi.fn(async () => undefined),
+      importCaseFromRun: vi.fn(async () => undefined),
+      readProtectedAttachmentContent: vi.fn(async () => undefined),
+      startRun: vi.fn(async () => undefined),
+      listRuns: vi.fn(async () => []),
+      readRun: vi.fn(async () => undefined),
+      cancelRun: vi.fn(async () => false),
+      compareRuns: vi.fn(async () => undefined),
+    } satisfies NonNullable<AdminControlApiDependencies["evaluations"]>;
+    const app = createAdminControlApiApp({
+      evaluations,
+      auth: {
+        resolve: async () => ({
+          userId: userId("user_admin"),
+          adminAccessToken: {
+            id: "tok_1",
+            scopes: ["agent-config:read", "agent-config:write"],
+            auditId: "audit_tok",
+            route: "GET /v1/admin/control/agent-definitions",
+          },
+        }),
+      },
+      control: fixture().control,
+      controlAccess: { resolveRole: async () => "admin" },
+      accessTokens: { finishUse } as never,
+      identity: fixture().identity,
+      modelCatalog: { listProviders: () => [], findModels: () => [] },
+      skills: { publications: fixture().publications },
+      readiness: { async probe() {} },
+    });
+    await app.ready();
+
+    const endpoints: Array<{ method: "GET" | "POST"; url: string; payload?: object }> = [
+      { method: "GET", url: "/v1/admin/control/agent-definitions/agent_1/evaluations" },
+      {
+        method: "GET",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/access",
+      },
+      {
+        method: "POST",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/runs",
+        payload: {},
+      },
+      {
+        method: "GET",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/threads/tenant_1/thread_1/turns",
+      },
+      {
+        method: "POST",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/import-sources/preview",
+        payload: { tenantId: "tenant_1", runId: "run_1" },
+      },
+      {
+        method: "POST",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/import-case",
+        payload: { tenantId: "tenant_1", runId: "run_1" },
+      },
+      {
+        method: "GET",
+        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/cases/case_1/attachments/copy_1/content",
+      },
+    ];
+    for (const ep of endpoints) {
+      const res = await app.inject({
+        method: ep.method,
+        url: ep.url,
+        headers: {
+          authorization: "Bearer admin_config_token",
+          ...(ep.payload ? { "content-type": "application/json" } : {}),
+        },
+        ...(ep.payload ? { payload: ep.payload } : {}),
+      });
+      expect(res.statusCode, `${ep.method} ${ep.url}`).toBe(403);
+    }
+    expect(evaluations.listSuites).not.toHaveBeenCalled();
+    expect(evaluations.checkImportContentAccess).not.toHaveBeenCalled();
+    expect(evaluations.searchImportSourceRuns).not.toHaveBeenCalled();
+    expect(evaluations.importCaseFromRun).not.toHaveBeenCalled();
+    expect(evaluations.readProtectedAttachmentContent).not.toHaveBeenCalled();
+    expect(finishUse).toHaveBeenCalled();
+    await app.close();
+  });
 });

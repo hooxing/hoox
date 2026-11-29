@@ -3,12 +3,16 @@ import { isoTimestamp, runId, threadId, workspaceId } from "@hoox/domain";
 import {
   type CreateS3BlobStoreConfig,
   createS3BlobStore,
+  createS3EvaluationAttachmentObjectStore,
+  createS3EvaluationProtectedCopyReadStore,
+  createS3StableBlobGarbageCollector,
   DurableResourceBlobWriter,
   probeS3BlobStore,
   RUNTIME_BLOB_OBJECT_PREFIX,
 } from "@hoox/persistence/blob";
 import {
   createApiPersistenceRuntime,
+  createEvaluationProtectedAttachmentMaterializer,
   PgInstallationRepository,
   PgPublicBrandingRepository,
 } from "@hoox/persistence/postgres";
@@ -75,6 +79,12 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       blobLifecycle: { objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX },
     });
     let app: ReturnType<typeof createApiApp> | undefined;
+    let evaluationAttachmentStore:
+      | ReturnType<typeof createS3EvaluationAttachmentObjectStore>
+      | undefined;
+    let evaluationProtectedCopyReader:
+      | ReturnType<typeof createS3EvaluationProtectedCopyReadStore>
+      | undefined;
     try {
       const clock = Object.freeze({ now: () => isoTimestamp(new Date().toISOString()) });
       const objectStorage: CreateS3BlobStoreConfig = Object.freeze({
@@ -112,16 +122,56 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       const resourceFilesystemCapabilities = createResourceFilesystemCapabilityCodec({
         secret: configuration.resourceFilesystemSigningKey,
       });
+      const blobGc = createS3StableBlobGarbageCollector(objectStorage, persistence.blobLifecycle);
+      const blobWriter = new DurableResourceBlobWriter(
+        persistence.blobLifecycle,
+        blobs,
+        productionApiMaxBlobSizeBytes,
+        blobGc,
+        blobs,
+      );
+      const stagingCleanup = { blobLifecycle: persistence.blobLifecycle, blobGc, blobWriter };
       const resourceUploads = new ResourceUploadService(
-        new DurableResourceUploadBlobAdapter(
-          new DurableResourceBlobWriter(
-            persistence.blobLifecycle,
-            blobs,
-            productionApiMaxBlobSizeBytes,
-          ),
-        ),
+        new DurableResourceUploadBlobAdapter(blobWriter),
         persistence.resourceUploads,
         { maxBytes: productionApiMaxBlobSizeBytes, now: clock.now },
+      );
+      const attachmentStore = createS3EvaluationAttachmentObjectStore({
+        endpoint: configuration.objectStorage.endpoint,
+        bucket: configuration.objectStorage.bucket,
+        region: configuration.objectStorage.region,
+        accessKeyId: configuration.objectStorage.accessKeyId,
+        secretAccessKey: configuration.objectStorage.secretAccessKey,
+        forcePathStyle: configuration.objectStorage.forcePathStyle,
+        ...(configuration.objectStorage.conditionalWrite === undefined
+          ? {}
+          : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+        maxBlobSizeBytes: productionApiMaxBlobSizeBytes,
+      });
+      evaluationAttachmentStore = attachmentStore;
+      const protectedCopyReader = createS3EvaluationProtectedCopyReadStore({
+        endpoint: configuration.objectStorage.endpoint,
+        bucket: configuration.objectStorage.bucket,
+        region: configuration.objectStorage.region,
+        accessKeyId: configuration.objectStorage.accessKeyId,
+        secretAccessKey: configuration.objectStorage.secretAccessKey,
+        forcePathStyle: configuration.objectStorage.forcePathStyle,
+        ...(configuration.objectStorage.conditionalWrite === undefined
+          ? {}
+          : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+        maxBlobSizeBytes: productionApiMaxBlobSizeBytes,
+      });
+      evaluationProtectedCopyReader = protectedCopyReader;
+      const evaluationCommand = persistence.evaluationCommandWithAttachments(
+        createEvaluationProtectedAttachmentMaterializer(
+          protectedCopyReader,
+          resourceUploads,
+          stagingCleanup,
+        ),
+      );
+      const evaluationAttachmentCommand = persistence.evaluationAttachmentCommandWithStore(
+        attachmentStore,
+        stagingCleanup,
       );
       const localAccounts = createLocalAccountAuthService({
         repository: persistence.localAccounts,
@@ -167,7 +217,8 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           clientToolResults: persistence.clientToolResults,
           runFeedback: persistence.runFeedback,
           playground: persistence.playground,
-          evaluationCommand: persistence.evaluationCommand,
+          evaluationCommand,
+          evaluationAttachmentCommand,
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
@@ -238,6 +289,13 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
         stopAccepting: () => listeningApp.close(),
         resources: Object.freeze([
           Object.freeze({ name: "postgres", close: () => persistence.close() }),
+          Object.freeze({
+            name: "evaluation-attachments",
+            close: async () => {
+              attachmentStore.close();
+              protectedCopyReader.close?.();
+            },
+          }),
         ]),
         readiness: Object.freeze([
           Object.freeze({ name: "postgres", probe: probes.postgres }),
@@ -246,6 +304,20 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       });
     } catch (error) {
       if (app !== undefined) await app.close().catch(() => undefined);
+      if (evaluationAttachmentStore !== undefined) {
+        try {
+          evaluationAttachmentStore.close?.();
+        } catch {
+          // 忽略启动失败回收时的连接关闭错误
+        }
+      }
+      if (evaluationProtectedCopyReader !== undefined) {
+        try {
+          evaluationProtectedCopyReader.close?.();
+        } catch {
+          // 忽略启动失败回收时的连接关闭错误
+        }
+      }
       await persistence.close().catch(() => undefined);
       throw error;
     }

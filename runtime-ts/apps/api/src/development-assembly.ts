@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 import { isoTimestamp, runId, tenantId, threadId, userId, workspaceId } from "@hoox/domain";
 import {
   createS3BlobStore,
+  createS3EvaluationAttachmentObjectStore,
+  createS3EvaluationProtectedCopyReadStore,
+  createS3StableBlobGarbageCollector,
   DurableResourceBlobWriter,
   RUNTIME_BLOB_OBJECT_PREFIX,
 } from "@hoox/persistence/blob";
 import {
   createApiPersistenceRuntime,
+  createEvaluationProtectedAttachmentMaterializer,
   PgInstallationRepository,
   PgPublicBrandingRepository,
 } from "@hoox/persistence/postgres";
@@ -81,6 +85,12 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
     });
     let app: ReturnType<typeof createApiApp> | undefined;
     let resourceFilesystemProxy: RunningDevelopmentResourceFsProxy | undefined;
+    let evaluationAttachmentStore:
+      | ReturnType<typeof createS3EvaluationAttachmentObjectStore>
+      | undefined;
+    let evaluationProtectedCopyReader:
+      | ReturnType<typeof createS3EvaluationProtectedCopyReadStore>
+      | undefined;
     try {
       const clock = Object.freeze({ now: () => isoTimestamp(new Date().toISOString()) });
       const principals =
@@ -141,16 +151,70 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
       const resourceFilesystemCapabilities = createResourceFilesystemCapabilityCodec({
         secret: configuration.resourceFilesystemSigningKey,
       });
+      const blobGc = createS3StableBlobGarbageCollector(
+        {
+          endpoint: configuration.objectStorage.endpoint,
+          publicEndpoint: configuration.objectStorage.publicEndpoint,
+          bucket: configuration.objectStorage.bucket,
+          region: configuration.objectStorage.region,
+          accessKeyId: configuration.objectStorage.accessKeyId,
+          secretAccessKey: configuration.objectStorage.secretAccessKey,
+          forcePathStyle: configuration.objectStorage.forcePathStyle,
+          ...(configuration.objectStorage.conditionalWrite === undefined
+            ? {}
+            : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+          prefix: RUNTIME_BLOB_OBJECT_PREFIX,
+          maxBlobSizeBytes: developmentApiMaxBlobSizeBytes,
+        },
+        persistence.blobLifecycle,
+      );
+      const blobWriter = new DurableResourceBlobWriter(
+        persistence.blobLifecycle,
+        blobs,
+        developmentApiMaxBlobSizeBytes,
+        blobGc,
+        blobs,
+      );
+      const stagingCleanup = { blobLifecycle: persistence.blobLifecycle, blobGc, blobWriter };
       const resourceUploads = new ResourceUploadService(
-        new DurableResourceUploadBlobAdapter(
-          new DurableResourceBlobWriter(
-            persistence.blobLifecycle,
-            blobs,
-            developmentApiMaxBlobSizeBytes,
-          ),
-        ),
+        new DurableResourceUploadBlobAdapter(blobWriter),
         persistence.resourceUploads,
         { maxBytes: developmentApiMaxBlobSizeBytes, now: clock.now },
+      );
+      evaluationAttachmentStore = createS3EvaluationAttachmentObjectStore({
+        endpoint: configuration.objectStorage.endpoint,
+        bucket: configuration.objectStorage.bucket,
+        region: configuration.objectStorage.region,
+        accessKeyId: configuration.objectStorage.accessKeyId,
+        secretAccessKey: configuration.objectStorage.secretAccessKey,
+        forcePathStyle: configuration.objectStorage.forcePathStyle,
+        ...(configuration.objectStorage.conditionalWrite === undefined
+          ? {}
+          : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+        maxBlobSizeBytes: developmentApiMaxBlobSizeBytes,
+      });
+      evaluationProtectedCopyReader = createS3EvaluationProtectedCopyReadStore({
+        endpoint: configuration.objectStorage.endpoint,
+        bucket: configuration.objectStorage.bucket,
+        region: configuration.objectStorage.region,
+        accessKeyId: configuration.objectStorage.accessKeyId,
+        secretAccessKey: configuration.objectStorage.secretAccessKey,
+        forcePathStyle: configuration.objectStorage.forcePathStyle,
+        ...(configuration.objectStorage.conditionalWrite === undefined
+          ? {}
+          : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+        maxBlobSizeBytes: developmentApiMaxBlobSizeBytes,
+      });
+      const evaluationCommand = persistence.evaluationCommandWithAttachments(
+        createEvaluationProtectedAttachmentMaterializer(
+          evaluationProtectedCopyReader,
+          resourceUploads,
+          stagingCleanup,
+        ),
+      );
+      const evaluationAttachmentCommand = persistence.evaluationAttachmentCommandWithStore(
+        evaluationAttachmentStore,
+        stagingCleanup,
       );
       const localAccounts = createLocalAccountAuthService({
         repository: persistence.localAccounts,
@@ -198,7 +262,8 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           clientToolResults: persistence.clientToolResults,
           runFeedback: persistence.runFeedback,
           playground: persistence.playground,
-          evaluationCommand: persistence.evaluationCommand,
+          evaluationCommand,
+          evaluationAttachmentCommand,
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
@@ -261,11 +326,15 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
       }
       const listeningApp = app;
       const listeningResourceFilesystemProxy = resourceFilesystemProxy;
+      const ownedEvaluationAttachmentStore = evaluationAttachmentStore;
+      const ownedEvaluationProtectedCopyReader = evaluationProtectedCopyReader;
       return Object.freeze({
         // 先停止 Sidecar 并等待转发结束，再关闭它依赖的 Fastify upstream。
         stopAccepting: async () => {
           await listeningResourceFilesystemProxy?.close();
           await listeningApp.close();
+          ownedEvaluationAttachmentStore?.close();
+          ownedEvaluationProtectedCopyReader?.close?.();
         },
         resources: Object.freeze([
           Object.freeze({ name: "postgres", close: () => persistence.close() }),
@@ -283,6 +352,8 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
         ]),
       });
     } catch (error) {
+      evaluationAttachmentStore?.close();
+      evaluationProtectedCopyReader?.close?.();
       if (resourceFilesystemProxy !== undefined) {
         await resourceFilesystemProxy.close().catch(() => undefined);
       }

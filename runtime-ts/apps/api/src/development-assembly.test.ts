@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => {
     threadInputs: { submit: vi.fn(), get: vi.fn() },
     threadContext: vi.fn(() => ({})),
     threadContinuity: {},
+    evaluationCommand: {},
+    evaluationCommandWithAttachments: vi.fn(() => ({})),
+    evaluationAttachmentCommandWithStore: vi.fn(() => ({})),
     modelWireTraces: {},
     archiveThread: {},
     renamePersonalThread: {},
@@ -47,6 +50,9 @@ vi.mock("@hoox/persistence/blob", async (importOriginal) => ({
   parseS3ConditionalWrite: (await importOriginal<typeof import("@hoox/persistence/blob")>())
     .parseS3ConditionalWrite,
   createS3BlobStore: mocks.createS3BlobStore,
+  createS3EvaluationAttachmentObjectStore: vi.fn(() => ({ close: vi.fn() })),
+  createS3EvaluationProtectedCopyReadStore: vi.fn(() => ({ close: vi.fn() })),
+  createS3StableBlobGarbageCollector: vi.fn(() => ({ collectIfUnreachable: vi.fn() })),
   DurableResourceBlobWriter: class {},
   RUNTIME_BLOB_OBJECT_PREFIX: "agent-worker",
 }));
@@ -54,6 +60,7 @@ vi.mock("@hoox/persistence/postgres", () => ({
   PgInstallationRepository: class {},
   PgPublicBrandingRepository: class {},
   createApiPersistenceRuntime: mocks.createApiPersistenceRuntime,
+  createEvaluationProtectedAttachmentMaterializer: vi.fn(() => ({})),
 }));
 vi.mock("@hoox/persistence/thread", () => ({
   BlobSkillContentStore: class {},

@@ -17,6 +17,12 @@ import {
   type ResourceFilesystemStoredObject,
 } from "./resource-filesystem.js";
 
+export const evaluationUploadBlobKeyPrefix = "api-evaluation-upload.";
+
+export function evaluationUploadBlobKey(userId: string, idempotencyKey: string): string {
+  return `${evaluationUploadBlobKeyPrefix}${userId}.${idempotencyKey}`;
+}
+
 export interface PersistedResourceUpload {
   readonly referenceId: string;
   readonly object: ResourceFilesystemStoredObject;
@@ -58,6 +64,16 @@ export interface ResourceUploadRepository {
   }): Promise<ResourceUploadCommitResult>;
 }
 
+export interface StagedEvaluationBlob {
+  readonly resourceId: ResourceId;
+  readonly versionId: ResourceVersionId;
+  readonly name: string;
+  readonly mediaType: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly persisted: PersistedResourceUpload;
+}
+
 export interface ResourceUploadPort {
   upload(input: {
     readonly context: TrustedResourceContext;
@@ -66,6 +82,17 @@ export interface ResourceUploadPort {
     readonly mediaType: string;
     readonly body: Uint8Array;
   }): Promise<ResourceAttachment>;
+  stageBlobForEvaluation?(input: {
+    readonly context: TrustedResourceContext;
+    readonly idempotencyKey: string;
+    readonly name: string;
+    readonly mediaType: string;
+    readonly body: Uint8Array;
+  }): Promise<StagedEvaluationBlob>;
+  abandonStagedBlob?(input: {
+    readonly tenantId: string;
+    readonly persisted: PersistedResourceUpload;
+  }): Promise<unknown>;
 }
 
 export class ResourceUploadService implements ResourceUploadPort {
@@ -84,6 +111,39 @@ export class ResourceUploadService implements ResourceUploadPort {
     );
   }
 
+  async stageBlobForEvaluation(input: {
+    readonly context: TrustedResourceContext;
+    readonly idempotencyKey: string;
+    readonly name: string;
+    readonly mediaType: string;
+    readonly body: Uint8Array;
+  }): Promise<StagedEvaluationBlob> {
+    const prepared = this.prepareUploadInput(input);
+    const persisted = await this.persistBlob(
+      input.context,
+      input.idempotencyKey,
+      input.body,
+      prepared,
+      true,
+    );
+    return Object.freeze({
+      resourceId: prepared.targetResourceId,
+      versionId: prepared.targetVersionId,
+      name: prepared.name,
+      mediaType: prepared.mediaType,
+      sha256: prepared.sha256,
+      sizeBytes: input.body.byteLength,
+      persisted,
+    });
+  }
+
+  async abandonStagedBlob(input: {
+    readonly tenantId: string;
+    readonly persisted: PersistedResourceUpload;
+  }): Promise<unknown> {
+    return this.blobs.abandon?.(input);
+  }
+
   async upload(input: {
     readonly context: TrustedResourceContext;
     readonly idempotencyKey: string;
@@ -91,56 +151,23 @@ export class ResourceUploadService implements ResourceUploadPort {
     readonly mediaType: string;
     readonly body: Uint8Array;
   }): Promise<ResourceAttachment> {
-    const name = assertResourceName(input.name);
-    const mediaType = normalizeMediaType(input.mediaType);
-    resourceInvariant(
-      input.body instanceof Uint8Array && input.body.byteLength <= this.config.maxBytes,
-      "LIMIT_EXCEEDED",
-      "上传文件超过大小限制",
+    const prepared = this.prepareUploadInput(input);
+    const persisted = await this.persistBlob(
+      input.context,
+      input.idempotencyKey,
+      input.body,
+      prepared,
     );
-    resourceInvariant(
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(input.idempotencyKey),
-      "INVALID_REQUEST",
-      "上传幂等键格式无效",
-    );
-    const sha256 = createHash("sha256").update(input.body).digest("hex");
-    const requestDigest = createHash("sha256")
-      .update(`${name}\0${mediaType}\0${sha256}\0${input.body.byteLength}`, "utf8")
-      .digest("hex");
-    const identity = createHash("sha256")
-      .update(`${input.context.tenantId}\0${input.context.userId}\0${input.idempotencyKey}`, "utf8")
-      .digest("hex")
-      .slice(0, 48);
-    const targetResourceId = resourceId(`resource_upload_${identity}`);
-    const targetVersionId = resourceVersionId(`resource_version_upload_${identity}`);
-    let persisted: PersistedResourceUpload;
-    try {
-      persisted = await this.blobs.persist({
-        tenantId: input.context.tenantId,
-        idempotencyKey: `api-upload.${input.context.userId}.${input.idempotencyKey}`,
-        body: input.body,
-        sha256,
-        mediaType,
-      });
-    } catch (error) {
-      if (error instanceof Error && error.message === "RESOURCE_BLOB_IDEMPOTENCY_CONFLICT") {
-        throw new ResourceServiceError("CONFLICT", "上传幂等键已用于其他文件");
-      }
-      if (error instanceof Error && error.message === "RESOURCE_BLOB_LIMIT_EXCEEDED") {
-        throw new ResourceServiceError("LIMIT_EXCEEDED", "上传文件超过大小限制");
-      }
-      throw new ResourceServiceError("DEPENDENCY_UNAVAILABLE", "上传文件暂时不可用");
-    }
     let committed: ResourceUploadCommitResult;
     try {
       committed = await this.repository.commit({
         context: input.context,
         idempotencyKey: input.idempotencyKey,
-        requestDigest,
-        resourceId: targetResourceId,
-        versionId: targetVersionId,
-        name,
-        mediaType,
+        requestDigest: prepared.requestDigest,
+        resourceId: prepared.targetResourceId,
+        versionId: prepared.targetVersionId,
+        name: prepared.name,
+        mediaType: prepared.mediaType,
         now: this.config.now(),
         persisted,
       });
@@ -176,6 +203,71 @@ export class ResourceUploadService implements ResourceUploadPort {
           mediaType: committed.version.mediaType,
           sizeBytes: committed.version.sizeBytes,
         });
+    }
+  }
+
+  private prepareUploadInput(input: {
+    readonly context: TrustedResourceContext;
+    readonly idempotencyKey: string;
+    readonly name: string;
+    readonly mediaType: string;
+    readonly body: Uint8Array;
+  }) {
+    const name = assertResourceName(input.name);
+    const mediaType = normalizeMediaType(input.mediaType);
+    resourceInvariant(
+      input.body instanceof Uint8Array && input.body.byteLength <= this.config.maxBytes,
+      "LIMIT_EXCEEDED",
+      "上传文件超过大小限制",
+    );
+    resourceInvariant(
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(input.idempotencyKey),
+      "INVALID_REQUEST",
+      "上传幂等键格式无效",
+    );
+    const sha256 = createHash("sha256").update(input.body).digest("hex");
+    const requestDigest = createHash("sha256")
+      .update(`${name}\0${mediaType}\0${sha256}\0${input.body.byteLength}`, "utf8")
+      .digest("hex");
+    const identity = createHash("sha256")
+      .update(`${input.context.tenantId}\0${input.context.userId}\0${input.idempotencyKey}`, "utf8")
+      .digest("hex")
+      .slice(0, 48);
+    return {
+      name,
+      mediaType,
+      sha256,
+      requestDigest,
+      targetResourceId: resourceId(`resource_upload_${identity}`),
+      targetVersionId: resourceVersionId(`resource_version_upload_${identity}`),
+    };
+  }
+
+  private async persistBlob(
+    context: TrustedResourceContext,
+    idempotencyKey: string,
+    body: Uint8Array,
+    prepared: { readonly sha256: string; readonly mediaType: string },
+    forEvaluation = false,
+  ): Promise<PersistedResourceUpload> {
+    try {
+      return await this.blobs.persist({
+        tenantId: context.tenantId,
+        idempotencyKey: forEvaluation
+          ? evaluationUploadBlobKey(context.userId, idempotencyKey)
+          : `api-upload.${context.userId}.${idempotencyKey}`,
+        body,
+        sha256: prepared.sha256,
+        mediaType: prepared.mediaType,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "RESOURCE_BLOB_IDEMPOTENCY_CONFLICT") {
+        throw new ResourceServiceError("CONFLICT", "上传幂等键已用于其他文件");
+      }
+      if (error instanceof Error && error.message === "RESOURCE_BLOB_LIMIT_EXCEEDED") {
+        throw new ResourceServiceError("LIMIT_EXCEEDED", "上传文件超过大小限制");
+      }
+      throw new ResourceServiceError("DEPENDENCY_UNAVAILABLE", "上传文件暂时不可用");
     }
   }
 }

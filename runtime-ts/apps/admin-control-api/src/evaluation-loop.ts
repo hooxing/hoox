@@ -1,4 +1,50 @@
-import type { EvaluationCommand, EvaluationCommandResult } from "@hoox/persistence/postgres";
+import type {
+  EvaluationAttachmentProxyPort,
+  EvaluationCommand,
+  EvaluationCommandResult,
+} from "@hoox/persistence/postgres";
+
+export function evaluationAttachmentProxyClient(apiUrl: string): EvaluationAttachmentProxyPort {
+  const endpoint = new URL("/internal/evaluation-attachment-command", apiUrl);
+  async function invokeJson(
+    token: string,
+    commandId: string,
+    action: "copy_from_source" | "delete_released_copy" | "cleanup_staging",
+  ): Promise<{ readonly cleaned?: number }> {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ commandId, action }),
+    });
+    if (!response.ok) throw new Error(`评测受保护附件代理请求失败（${response.status}）`);
+    return (await response.json()) as { readonly cleaned?: number };
+  }
+  return {
+    async copyFromSource({ token, commandId }) {
+      await invokeJson(token, commandId, "copy_from_source");
+    },
+    async readProtectedCopy({ token, commandId }) {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ commandId, action: "read_protected_copy" }),
+      });
+      if (!response.ok) throw new Error(`评测受保护附件读取失败（${response.status}）`);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    async deleteReleasedCopy({ token, commandId }) {
+      await invokeJson(token, commandId, "delete_released_copy");
+    },
+    async cleanupStaging({ token, commandId }) {
+      const result = await invokeJson(token, commandId, "cleanup_staging");
+      return typeof result.cleaned === "number" ? result.cleaned : 0;
+    },
+  };
+}
 
 export function evaluationCommandClient(apiUrl: string) {
   const endpoint = new URL("/internal/evaluation-command", apiUrl);

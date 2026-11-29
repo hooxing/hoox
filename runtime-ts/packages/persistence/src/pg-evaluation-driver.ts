@@ -8,7 +8,7 @@ import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 type Lease = EvaluationCommand & {
   batchId: string;
   caseId: string;
-  assertions: EvaluationCase["assertions"];
+  assertions: EvaluationCase["assertions"] | null;
 };
 type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason"> & {
   assertionResults: ReadonlyArray<{ passed: boolean; reason: string }>;
@@ -29,6 +29,7 @@ export class PgEvaluationDriver {
       run: string,
     ) => Promise<EvaluationEvidence>,
     private readonly options: { globalLimit: number; leaseMs: number; pollMs: number },
+    private readonly onTickMaintenance?: () => Promise<unknown>,
   ) {
     for (const value of Object.values(options))
       if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("评测调度参数无效");
@@ -67,7 +68,6 @@ export class PgEvaluationDriver {
           await client.query<{
             planned_run_id: string;
             generation: string;
-            assertions: EvaluationCase["assertions"];
             tenant_id: string;
           }>(
             `WITH picked AS (
@@ -79,11 +79,19 @@ export class PgEvaluationDriver {
                     claim_token=$3,generation=generation+1,updated_at=clock_timestamp(),
                     lease_until=clock_timestamp()+$4*interval '1 millisecond'
                FROM picked WHERE evaluation_run_id=$1 AND j.case_id=picked.case_id
-          RETURNING j.planned_run_id,j.generation::text,j.assertions_snapshot AS assertions,j.tenant_id`,
+          RETURNING j.planned_run_id,j.generation::text,j.tenant_id`,
             [batchId, caseId, token, this.options.leaseMs],
           )
         ).rows[0];
         if (!job) continue;
+        const assertionRow = (
+          await client.query<{ assertions: EvaluationCase["assertions"] }>(
+            `SELECT assertions_snapshot AS assertions
+               FROM admin_evaluation_driver_job_view
+              WHERE evaluation_run_id=$1 AND case_id=$2`,
+            [batchId, caseId],
+          )
+        ).rows[0];
         await client.query("UPDATE agent_evaluation_runs SET status='running' WHERE id=$1", [
           batchId,
         ]);
@@ -95,7 +103,7 @@ export class PgEvaluationDriver {
           tenantId: job.tenant_id,
           generation: job.generation,
           plannedRunId: job.planned_run_id,
-          assertions: job.assertions,
+          assertions: assertionRow?.assertions ?? null,
         };
       }
       return undefined;
@@ -115,22 +123,26 @@ export class PgEvaluationDriver {
     const hasRun = status !== "not_started" && status !== "unavailable";
     let result: Settlement | undefined;
     if (status === "succeeded") {
-      try {
-        const evidence = await this.readEvidence(userId, tenantId, plannedRunId);
-        const assertionResults = [];
-        for (const assertion of lease.assertions) {
-          if (assertion.kind !== "model_score")
-            assertionResults.push(await evaluateAssertion(assertion, evidence));
+      if (lease.assertions === null) {
+        result = { outcome: "unknown", assertionResults: [], reason: "评测断言快照不可见或缺失" };
+      } else {
+        try {
+          const evidence = await this.readEvidence(userId, tenantId, plannedRunId);
+          const assertionResults = [];
+          for (const assertion of lease.assertions) {
+            if (assertion.kind !== "model_score")
+              assertionResults.push(await evaluateAssertion(assertion, evidence));
+          }
+          result =
+            assertionResults.length !== lease.assertions.length
+              ? { outcome: "unknown", assertionResults, reason: "模型评审未启用" }
+              : {
+                  outcome: assertionResults.every((r) => r.passed) ? "passed" : "failed",
+                  assertionResults,
+                };
+        } catch {
+          result = { outcome: "unknown", assertionResults: [], reason: "正文取证或断言计算失败" };
         }
-        result =
-          assertionResults.length !== lease.assertions.length
-            ? { outcome: "unknown", assertionResults, reason: "模型评审未启用" }
-            : {
-                outcome: assertionResults.every((r) => r.passed) ? "passed" : "failed",
-                assertionResults,
-              };
-      } catch {
-        result = { outcome: "unknown", assertionResults: [], reason: "正文取证或断言计算失败" };
       }
     } else if (status !== "active") {
       result = {
@@ -179,6 +191,7 @@ export class PgEvaluationDriver {
   async tick() {
     const lease = await this.claim();
     if (lease) await this.process(lease);
+    await this.onTickMaintenance?.().catch(() => undefined);
     return !!lease;
   }
 }

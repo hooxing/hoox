@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 import {
   type BlobCommitSnapshot,
@@ -21,6 +22,7 @@ import {
   transitionBlobCommit,
 } from "./index.js";
 import {
+  createS3BlobStore,
   encodeRfc5987Value,
   S3BlobStore,
   type S3CopyObjectInput,
@@ -97,6 +99,81 @@ describe("S3BlobStore", () => {
         mediaType: "text/plain",
       }),
     ).rejects.toMatchObject({ code: "INVALID_BLOB_ARGUMENT" });
+  });
+
+  it("评测暂存使用单次条件 PUT，仅明确拒绝可直接终止，围栏不附加条件", async () => {
+    const requests: { url: string; condition: string | undefined; bytes: number }[] = [];
+    const server = createServer((request, response) => {
+      let count = 0;
+      request.on("data", (chunk: Buffer) => {
+        count += chunk.length;
+      });
+      request.on("end", () => {
+        requests.push({
+          url: request.url ?? "",
+          condition: request.headers["if-none-match"],
+          bytes: count,
+        });
+        if (requests.length === 1) {
+          response.writeHead(503, { "Content-Type": "application/xml" });
+          response.end("<Error><Code>SlowDown</Code></Error>");
+        } else if (requests.length === 2) {
+          response.writeHead(403, { "Content-Type": "application/xml" });
+          response.end("<Error><Code>AccessDenied</Code></Error>");
+        } else {
+          response.writeHead(200).end();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("缺少 S3 测试监听地址");
+      const store = createS3BlobStore(
+        {
+          ...config,
+          region: "us-east-1",
+          endpoint: `http://127.0.0.1:${address.port}`,
+          forcePathStyle: true,
+          accessKeyId: "test-access-key",
+          secretAccessKey: "test-secret-key",
+        },
+        promotionAuthorizations,
+      );
+      const input = {
+        scope: { tenantId: "tenant_a" },
+        purpose: "resource" as const,
+        uploadId: `deliver-eval-${"a".repeat(64)}`,
+        body: bytes("temporary"),
+        mediaType: "text/plain",
+      };
+      await expect(store.putEvaluationStaging(input)).rejects.toThrow();
+      expect(requests).toHaveLength(1);
+      expect(await store.putEvaluationStaging(input)).toBe("rejected");
+      const blob: StagedBlobRef = {
+        kind: "staging",
+        tenantId: input.scope.tenantId,
+        purpose: input.purpose,
+        uploadId: input.uploadId,
+        sha256: "b".repeat(64),
+        size: input.body.byteLength,
+        mediaType: input.mediaType,
+      };
+      await store.fenceEvaluationStaging(input.scope, blob);
+      await expect(
+        store.fenceEvaluationStaging(input.scope, { ...blob, uploadId: "deliver-ordinary" }),
+      ).rejects.toThrow();
+      const url = `/${config.bucket}/agent-runtime/tenants/tenant_a/staging/resource/${input.uploadId}?x-id=PutObject`;
+      expect(requests).toEqual([
+        { url, condition: "*", bytes: input.body.byteLength },
+        { url, condition: "*", bytes: input.body.byteLength },
+        { url, condition: undefined, bytes: 0 },
+      ]);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
   it("相同 uploadId 和内容幂等，内容变化时拒绝覆盖", async () => {

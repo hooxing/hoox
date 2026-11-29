@@ -98,9 +98,7 @@ vi.mock("@hoox/persistence/admin", () => ({
       return Promise.resolve({});
     }
   },
-  PgAdminAccessTokenRepository: class {
-    constructor() {}
-  },
+  PgAdminAccessTokenRepository: class {},
   PgAgentDefinitionRepository: class {
     constructor(pool: unknown) {
       mocks.agentRepositoryConstructed(pool);

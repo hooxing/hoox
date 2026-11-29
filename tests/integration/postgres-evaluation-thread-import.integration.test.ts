@@ -1,0 +1,2913 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
+import {
+  createPersonalTenant,
+  createRun,
+  createThread,
+  createUser,
+  createWorkspace,
+  isoTimestamp,
+  membershipId,
+  resourceId,
+  resourceVersionId,
+  runId,
+  tenantId,
+  threadId,
+  userId,
+  workspaceId,
+} from "@hoox/domain";
+import { appendAttachmentsToLatestUserPrompt, ResourceUploadService } from "@hoox/resource";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { evaluationAttachmentProxyClient } from "../../runtime-ts/apps/admin-control-api/src/evaluation-loop.js";
+import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
+import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
+import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
+import {
+  createS3EvaluationProtectedCopyReadStore,
+  S3EvaluationAttachmentObjectStore,
+} from "../../runtime-ts/packages/persistence/src/evaluation-attachment-store.js";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+  setLocalEvaluationRole,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import {
+  loadMigrations,
+  migrateDown,
+  migrateUp,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
+import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
+import {
+  PgArchiveThreadCommand,
+  PgCoreRepositories,
+  PgRenamePersonalThreadCommand,
+} from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/src/pg-evaluation.js";
+import {
+  cleanupStagedMaterializationEntries,
+  createInProcessEvaluationAttachmentProxy,
+  PgEvaluationAttachmentCommandHandler,
+} from "../../runtime-ts/packages/persistence/src/pg-evaluation-attachment-proxy.js";
+import {
+  createEvaluationProtectedAttachmentMaterializer,
+  PgEvaluationCommand,
+} from "../../runtime-ts/packages/persistence/src/pg-evaluation-command.js";
+import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg-evaluation-driver.js";
+import {
+  DEFAULT_IMPORTED_CASE_NAME,
+  reclaimReleasedEvaluationBlobs,
+} from "../../runtime-ts/packages/persistence/src/pg-evaluation-import.js";
+import { findFile } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
+import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
+import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import {
+  createPostgresPool,
+  type Pool,
+  type PoolClient,
+  withTenantTransaction,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { DurableResourceBlobWriter } from "../../runtime-ts/packages/persistence/src/resource-blob-persistence-adapter.js";
+import { DurableResourceUploadBlobAdapter } from "../../runtime-ts/packages/persistence/src/resource-upload-adapter.js";
+import {
+  S3BlobStore,
+  type S3ObjectClient,
+  S3StableBlobGarbageCollector,
+} from "../../runtime-ts/packages/persistence/src/s3-blob-store.js";
+
+const bootstrapUrl = process.env.DATABASE_BOOTSTRAP_URL;
+const runtimeUrl = process.env.DATABASE_URL;
+const suffix = `${process.pid}_${Date.now().toString(36)}`;
+const schema = `it_eval_imp_${suffix}`;
+const roles = {
+  runtimeRole: `it_ei_rt_${suffix}`,
+  migratorRole: `it_ei_mg_${suffix}`,
+  skillPublisherRole: `it_ei_sp_${suffix}`,
+  workerCoordinatorRole: `it_ei_wc_${suffix}`,
+  teamCoordinatorRole: `it_ei_tc_${suffix}`,
+  adminControlRole: `it_ei_ac_${suffix}`,
+};
+const evaluationRole = evaluationRoleName(roles.runtimeRole);
+const security = { schema, ...roles };
+const passwords = new Map(
+  Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
+);
+
+function required<T>(value: T | null | undefined, context: string): T {
+  assert.ok(value !== undefined && value !== null, context);
+  return value;
+}
+
+function rolePool(role: string): Pool {
+  const configuredUrl = role === roles.runtimeRole ? (runtimeUrl ?? bootstrapUrl) : bootstrapUrl;
+  const url = new URL(required(configuredUrl, "缺少测试数据库连接配置"));
+  url.username = role;
+  url.password = required(passwords.get(role), "测试角色没有配置口令");
+  return createPostgresPool({ connectionString: url.toString(), schema });
+}
+
+function beforeQuery(pool: Pool, inspect: (sql: string) => Promise<void> | void): Pool {
+  return new Proxy(pool, {
+    get(target, property, receiver) {
+      if (property !== "connect") return Reflect.get(target, property, receiver);
+      return async () => {
+        const client = await target.connect();
+        const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+        const wrapped = Object.create(client) as PoolClient;
+        wrapped.query = (async (...args: unknown[]) => {
+          if (typeof args[0] === "string") await inspect(args[0]);
+          return query(...args);
+        }) as PoolClient["query"];
+        return wrapped;
+      };
+    },
+  });
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function createFakeObjectStorage(runtimePool: Pool) {
+  const objects = new Map<string, { body: Uint8Array; sha256: string; mediaType: string }>();
+  const faults = {
+    failPutKeyContains: undefined as string | undefined,
+    failDeleteOnce: false,
+    failStagingDeleteOnce: false,
+    beforeEvaluationPut: undefined as
+      | ((key: string) => Promise<"rejected" | undefined>)
+      | undefined,
+    failEvaluationFence: false,
+    beforeProtectedPut: undefined as ((key: string) => Promise<void>) | undefined,
+    failProtectedReadSha256: undefined as string | undefined,
+  };
+  const s3Client = {
+    async send(
+      command: HeadObjectCommand | PutObjectCommand | GetObjectCommand | DeleteObjectCommand,
+    ) {
+      if (command instanceof HeadObjectCommand) {
+        const entry = objects.get(command.input.Key ?? "");
+        if (!entry) {
+          const error = new Error("NotFound");
+          error.name = "NotFound";
+          throw error;
+        }
+        return {
+          ContentLength: entry.body.byteLength,
+          ContentType: entry.mediaType,
+          Metadata: { sha256: entry.sha256 },
+        };
+      }
+      if (command instanceof PutObjectCommand) {
+        const key = command.input.Key ?? "";
+        if (faults.failPutKeyContains && key.includes(faults.failPutKeyContains)) {
+          throw new Error("Injected S3 PutObject failure");
+        }
+        if (command.input.IfNoneMatch === "*") await faults.beforeProtectedPut?.(key);
+        if (command.input.IfNoneMatch === "*" && objects.has(key)) {
+          const error = new Error("PreconditionFailed");
+          error.name = "PreconditionFailed";
+          throw error;
+        }
+        const raw = Uint8Array.from(command.input.Body as Uint8Array);
+        objects.set(key, {
+          body: raw,
+          sha256: command.input.Metadata?.sha256 ?? sha256(raw),
+          mediaType: command.input.ContentType ?? "application/octet-stream",
+        });
+        return {};
+      }
+      if (command instanceof GetObjectCommand) {
+        const key = command.input.Key ?? "";
+        const entry = objects.get(key);
+        if (!entry) {
+          const error = new Error("NoSuchKey");
+          error.name = "NoSuchKey";
+          throw error;
+        }
+        if (
+          faults.failProtectedReadSha256 !== undefined &&
+          key.includes(`/sha256/${faults.failProtectedReadSha256}/`)
+        ) {
+          throw new Error("Injected protected copy read failure");
+        }
+        return {
+          ContentLength: entry.body.byteLength,
+          Body: {
+            async transformToByteArray() {
+              return Uint8Array.from(entry.body);
+            },
+          },
+        };
+      }
+      if (command instanceof DeleteObjectCommand) {
+        const key = command.input.Key ?? "";
+        if (faults.failDeleteOnce) {
+          faults.failDeleteOnce = false;
+          throw new Error("Injected S3 DeleteObject failure");
+        }
+        if (!objects.has(key)) {
+          const error = new Error("NoSuchKey");
+          error.name = "NoSuchKey";
+          throw error;
+        }
+        objects.delete(key);
+        return {};
+      }
+      throw new Error("Unsupported command");
+    },
+  };
+
+  const s3ObjectClient: S3ObjectClient = {
+    async put(input) {
+      const body = Uint8Array.from(input.body);
+      objects.set(input.key, {
+        body,
+        sha256: input.descriptor.sha256,
+        mediaType: input.descriptor.mediaType,
+      });
+    },
+    async putEvaluationStaging(input) {
+      if ((await faults.beforeEvaluationPut?.(input.key)) === "rejected") return "rejected";
+      if (objects.has(input.key)) throw new Error("条件 PUT 被围栏拒绝");
+      await this.put(input);
+      return "written";
+    },
+    async fenceEvaluationStaging(key) {
+      if (faults.failEvaluationFence) throw new Error("注入评测暂存围栏故障");
+      const body = new Uint8Array();
+      objects.set(key, { body, sha256: sha256(body), mediaType: "application/octet-stream" });
+    },
+    async head(key) {
+      const entry = objects.get(key);
+      return entry === undefined
+        ? undefined
+        : {
+            size: entry.body.byteLength,
+            mediaType: entry.mediaType,
+            sha256: entry.sha256,
+          };
+    },
+    async get(key) {
+      const entry = objects.get(key);
+      if (entry === undefined) return undefined;
+      const bytes = Uint8Array.from(entry.body);
+      return {
+        contentLength: bytes.byteLength,
+        body: (async function* () {
+          yield bytes;
+        })(),
+      };
+    },
+    async copy(input) {
+      const entry = objects.get(input.sourceKey);
+      if (entry === undefined) {
+        const error = new Error("NoSuchKey");
+        error.name = "NoSuchKey";
+        throw error;
+      }
+      objects.set(input.destinationKey, {
+        body: Uint8Array.from(entry.body),
+        sha256: entry.sha256,
+        mediaType: entry.mediaType,
+      });
+    },
+    async delete(key) {
+      if (faults.failDeleteOnce) {
+        faults.failDeleteOnce = false;
+        throw new Error("Injected S3 DeleteObject failure");
+      }
+      if (key.includes("/staging/") && faults.failStagingDeleteOnce) {
+        faults.failStagingDeleteOnce = false;
+        throw new Error("注入 Blob 暂存对象删除故障");
+      }
+      objects.delete(key);
+    },
+    async presignGet(input) {
+      return `https://objects.example.invalid/${input.key}`;
+    },
+  };
+
+  const blobLifecycle = new PgBlobLifecycleRepository(runtimePool, {
+    objectPrefix: "agent-worker",
+  });
+  const blobStore = new S3BlobStore(s3ObjectClient, blobLifecycle, {
+    bucket: "it-eval-bucket",
+    prefix: "agent-worker",
+    maxBlobSizeBytes: 16 * 1_024 * 1_024,
+  });
+  const blobGc = new S3StableBlobGarbageCollector(
+    s3ObjectClient,
+    blobLifecycle,
+    "agent-worker",
+    16 * 1_024 * 1_024,
+  );
+  const attachmentStore = new S3EvaluationAttachmentObjectStore({
+    bucket: "it-eval-bucket",
+    region: "us-east-1",
+    client: s3Client,
+  });
+  const protectedCopyReader = createS3EvaluationProtectedCopyReadStore({
+    bucket: "it-eval-bucket",
+    region: "us-east-1",
+    client: s3Client,
+  });
+  const blobWriter = new DurableResourceBlobWriter(
+    blobLifecycle,
+    blobStore,
+    16 * 1_024 * 1_024,
+    blobGc,
+    blobStore,
+  );
+  const resourceUploads = new ResourceUploadService(
+    new DurableResourceUploadBlobAdapter(blobWriter),
+    new PgResourceUploadRepository(runtimePool),
+    {
+      maxBytes: 16 * 1_024 * 1_024,
+      now: () => isoTimestamp(new Date().toISOString()),
+    },
+  );
+  const attachmentHandler = new PgEvaluationAttachmentCommandHandler(runtimePool, attachmentStore, {
+    blobLifecycle,
+    blobGc,
+    blobWriter,
+  });
+  const attachmentProxy = createInProcessEvaluationAttachmentProxy(attachmentHandler);
+
+  return {
+    objects,
+    faults,
+    blobStore,
+    blobLifecycle,
+    blobGc,
+    attachmentStore,
+    protectedCopyReader,
+    resourceUploads,
+    attachmentHandler,
+    attachmentProxy,
+  };
+}
+
+let administrator!: Pool;
+let migrator!: Pool;
+let runtime!: Pool;
+let control!: Pool;
+const createdRoles: string[] = [];
+
+describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试", () => {
+  const sourceSecretInput = "请帮我核对附件发票金额 9876.50";
+  const sourceAssistantReply = "发票金额已核对完成，总额为 9876.50 元。";
+  const sourcePdfBytes = Buffer.from("%PDF-1.4\n实测真实对话附件二进制-SECRET-9876\n", "utf8");
+  const sourcePngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+  ]);
+  const evalSecretInput = "评测运行自己的私有提示词不得被导入";
+  let sourceTenantId!: ReturnType<typeof tenantId>;
+  let sourceUserId!: ReturnType<typeof userId>;
+  let otherTenantId!: ReturnType<typeof tenantId>;
+  let otherUserId!: ReturnType<typeof userId>;
+  let formalThreadId!: ReturnType<typeof threadId>;
+  let normalRunId!: ReturnType<typeof runId>;
+  let apiRunId!: ReturnType<typeof runId>;
+  let textOnlyUrlRunId!: ReturnType<typeof runId>;
+  let crossTenantRunId!: ReturnType<typeof runId>;
+  let wrongVersionRunId!: ReturnType<typeof runId>;
+  let nonSearchableRunId!: ReturnType<typeof runId>;
+  let evalRunId!: ReturnType<typeof runId>;
+  let evalThreadId!: ReturnType<typeof threadId>;
+  let playgroundRunId!: ReturnType<typeof runId>;
+  let playgroundThreadId!: ReturnType<typeof threadId>;
+  let sourceResourceId!: string;
+  let sourceVersionId!: string;
+  let sourceResourceKey!: string;
+  let sourcePngResourceId!: string;
+  let sourcePngVersionId!: string;
+  let sourcePngKey!: string;
+  let otherTenantResourceId!: string;
+  let otherTenantVersionId!: string;
+  const admin1UserId = "eval_imp_admin_1";
+  const admin1TenantId = "tenant_eval_admin_1";
+  const admin2UserId = "eval_imp_admin_2";
+  const operatorUserId = "eval_imp_operator";
+  const disabledAccountAdminId = "eval_imp_disabled_account";
+  const disabledOperatorAdminId = "eval_imp_disabled_op";
+  const viewerUserId = "eval_imp_viewer";
+  const noAccountOperatorId = "eval_imp_no_acc_op";
+  const noAccountAdminId = "eval_imp_no_acc_admin";
+  let storage!: ReturnType<typeof createFakeObjectStorage>;
+
+  beforeAll(async () => {
+    if (!bootstrapUrl) throw new Error("缺少 DATABASE_BOOTSTRAP_URL");
+    administrator = createPostgresPool({ connectionString: bootstrapUrl });
+    for (const role of Object.values(roles)) {
+      await administrator.query(
+        `CREATE ROLE "${role}" LOGIN PASSWORD '${passwords.get(role)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`,
+      );
+      createdRoles.push(role);
+    }
+    const database = new URL(bootstrapUrl).pathname.slice(1).replaceAll('"', '""');
+    await administrator.query(
+      `GRANT CONNECT ON DATABASE "${database}" TO ${createdRoles.map((r) => `"${r}"`).join(",")}`,
+    );
+    await administrator.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    await withTransaction(administrator, (client) =>
+      bootstrapEvaluationRole(client, roles.runtimeRole),
+    );
+    migrator = rolePool(roles.migratorRole);
+    runtime = rolePool(roles.runtimeRole);
+    control = rolePool(roles.adminControlRole);
+    await migrateUp(migrator, security);
+
+    storage = createFakeObjectStorage(runtime);
+    const repositories = new PgCoreRepositories(runtime);
+    const threadInputs = new PgThreadInputRouting(runtime);
+
+    // 1. 准备源用户与外部隔离租户、正式 Thread（含 structured attachment、PNG、text-only URL、cross-tenant、private resource）
+    sourceUserId = userId(`user_src_${suffix}`);
+    sourceTenantId = tenantId(`tenant_src_${suffix}`);
+    otherUserId = userId(`user_other_${suffix}`);
+    otherTenantId = tenantId(`tenant_other_${suffix}`);
+    const t0 = isoTimestamp("2026-11-27T01:00:00.000Z");
+
+    let srcPersonal!: ReturnType<typeof createPersonalTenant>;
+    for (const [uid, tid, mid] of [
+      [sourceUserId, sourceTenantId, `member_src_${suffix}`],
+      [otherUserId, otherTenantId, `member_other_${suffix}`],
+    ] as const) {
+      const u = createUser(uid, t0);
+      const personal = createPersonalTenant({
+        id: tid,
+        ownerMembershipId: membershipId(mid),
+        owner: u,
+        createdAt: t0,
+      });
+      if (uid === sourceUserId) srcPersonal = personal;
+      await repositories.tenants.createPersonal({
+        user: u,
+        tenant: personal.tenant,
+        membership: personal.ownerMembership,
+      });
+    }
+
+    const srcScope = { tenantId: sourceTenantId, userId: sourceUserId };
+    const srcUserEntity = createUser(sourceUserId, t0);
+
+    formalThreadId = threadId(`thread_formal_${suffix}`);
+    const formalThread = createThread({
+      id: formalThreadId,
+      tenant: srcPersonal.tenant,
+      user: srcUserEntity,
+      membership: srcPersonal.ownerMembership,
+      title: "财务发票核对对话",
+      now: t0,
+    });
+    await repositories.threads.create(srcScope, formalThread);
+    await repositories.workspaces.create(
+      srcScope,
+      createWorkspace({
+        id: workspaceId(`ws_formal_${suffix}`),
+        thread: formalThread,
+        now: t0,
+      }),
+    );
+
+    const uploadedPdf = await storage.resourceUploads.upload({
+      context: srcScope,
+      idempotencyKey: `upload_src_${suffix}_1`,
+      name: "invoice.pdf",
+      mediaType: "application/pdf",
+      body: sourcePdfBytes,
+    });
+    sourceResourceId = uploadedPdf.resourceId;
+    sourceVersionId = uploadedPdf.versionId;
+    const sourceFile = await withTenantTransaction(runtime, srcScope, (client) =>
+      findFile(client, {
+        tenantId: sourceTenantId,
+        resourceId: resourceId(sourceResourceId),
+        versionId: resourceVersionId(sourceVersionId),
+      }),
+    );
+    if (!sourceFile) throw new Error("未找到源上传附件 invoice.pdf");
+    sourceResourceKey = sourceFile.object.physicalObjectKey;
+
+    const uploadedPng = await storage.resourceUploads.upload({
+      context: srcScope,
+      idempotencyKey: `upload_src_${suffix}_2`,
+      name: "diagram.png",
+      mediaType: "image/png",
+      body: sourcePngBytes,
+    });
+    sourcePngResourceId = uploadedPng.resourceId;
+    sourcePngVersionId = uploadedPng.versionId;
+    const sourcePngFile = await withTenantTransaction(runtime, srcScope, (client) =>
+      findFile(client, {
+        tenantId: sourceTenantId,
+        resourceId: resourceId(sourcePngResourceId),
+        versionId: resourceVersionId(sourcePngVersionId),
+      }),
+    );
+    if (!sourcePngFile) throw new Error("未找到源上传附件 diagram.png");
+    sourcePngKey = sourcePngFile.object.physicalObjectKey;
+
+    const otherScope = { tenantId: otherTenantId, userId: otherUserId };
+    const uploadedOther = await storage.resourceUploads.upload({
+      context: otherScope,
+      idempotencyKey: `upload_other_${suffix}_1`,
+      name: "other-secret.txt",
+      mediaType: "text/plain",
+      body: Buffer.from("OTHER-TENANT-SECRET", "utf8"),
+    });
+    otherTenantResourceId = uploadedOther.resourceId;
+    otherTenantVersionId = uploadedOther.versionId;
+
+    // 1a. 通过统一 V2 输入路由提交带双附件（PDF + PNG）的 normalRunId
+    normalRunId = runId(`run_normal_${suffix}`);
+    const normalPrompt = appendAttachmentsToLatestUserPrompt(sourceSecretInput, [
+      sourceFile,
+      sourcePngFile,
+    ]);
+    const submittedNormal = await threadInputs.submit({
+      scope: srcScope,
+      thread: formalThread,
+      fallbackRun: createRun({ id: normalRunId, thread: formalThread, now: t0 }),
+      inputText: normalPrompt,
+      attachments: [
+        { resourceId: resourceId(sourceResourceId), versionId: resourceVersionId(sourceVersionId) },
+        {
+          resourceId: resourceId(sourcePngResourceId),
+          versionId: resourceVersionId(sourcePngVersionId),
+        },
+      ],
+      mode: "auto",
+      fallbackToFollowUp: true,
+      idempotency: { key: `req_normal_${suffix}`, requestHash: sha256(Buffer.from(normalPrompt)) },
+    });
+    expect(submittedNormal.outcome).toBe("accepted");
+
+    // 结算队首以便继续追加同 Thread 下其他测试 Run（模拟已完成轮次）
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `UPDATE runs SET status = 'succeeded', updated_at = now() WHERE tenant_id = $1 AND id = $2`,
+        [sourceTenantId, normalRunId],
+      );
+      await client.query(
+        `UPDATE thread_follow_up_queue
+            SET state = 'finished',
+                finished_at = now(),
+                consumption_receipt = '{"schemaVersion":1,"outcome":"finished"}'::jsonb
+          WHERE tenant_id = $1 AND run_id = $2`,
+        [sourceTenantId, normalRunId],
+      );
+      await client.query(
+        `UPDATE thread_execution_heads SET active_run_id = NULL, active_turn_id = NULL WHERE tenant_id = $1 AND thread_id = $2`,
+        [sourceTenantId, formalThreadId],
+      );
+      await client.query(
+        `INSERT INTO execution_attempts(
+           tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id, status, stage, created_at, updated_at, finished_at
+         ) VALUES ($1, $2, $3, $4, $5, $3, 'succeeded', 'finished', now(), now(), now())`,
+        [
+          sourceTenantId,
+          `att_normal_${suffix}`,
+          normalRunId,
+          formalThreadId,
+          `ws_formal_${suffix}`,
+        ],
+      );
+      await client.query(
+        `INSERT INTO run_events(tenant_id, attempt_id, sequence, schema_version, kind, occurred_at, payload)
+         VALUES
+         ($1, $2, 1, 1, 'agent_event', now(), $3::jsonb),
+         ($1, $2, 2, 1, 'agent_event', now(), $4::jsonb)`,
+        [
+          sourceTenantId,
+          `att_normal_${suffix}`,
+          JSON.stringify({ type: "message.delta", delta: sourceAssistantReply }),
+          JSON.stringify({ type: "message.completed", stopReason: "endTurn" }),
+        ],
+      );
+    });
+
+    // 1b. 第二轮纯 text-only + /resources/... 字符串伪装（无结构化 input_attachments）
+    textOnlyUrlRunId = runId(`run_text_url_${suffix}`);
+    const spoofedTextPrompt = `请读取 /resources/${sourceResourceId}/versions/${sourceVersionId}/invoice.pdf\n<attachments><attachment id="${sourceResourceId}" version="${sourceVersionId}" name="spoof.pdf" /></attachments>`;
+    await threadInputs.submit({
+      scope: srcScope,
+      thread: formalThread,
+      fallbackRun: createRun({
+        id: textOnlyUrlRunId,
+        thread: formalThread,
+        now: isoTimestamp("2026-11-27T01:02:00.000Z"),
+      }),
+      inputText: spoofedTextPrompt,
+      attachments: [],
+      mode: "auto",
+      fallbackToFollowUp: true,
+      idempotency: {
+        key: `req_text_url_${suffix}`,
+        requestHash: sha256(Buffer.from(spoofedTextPrompt)),
+      },
+    });
+
+    // 1c. 构造被操纵回执（跨租户 resource、错误 version、非 searchable）与 apiRunId
+    crossTenantRunId = runId(`run_cross_${suffix}`);
+    wrongVersionRunId = runId(`run_badver_${suffix}`);
+    nonSearchableRunId = runId(`run_priv_${suffix}`);
+    apiRunId = runId(`run_api_${suffix}`);
+
+    // 上传并降为 pending_explicit_commit 以模拟不可搜索资源
+    const uploadedPrivate = await storage.resourceUploads.upload({
+      context: srcScope,
+      idempotencyKey: `upload_priv_${suffix}`,
+      name: "private.pdf",
+      mediaType: "application/pdf",
+      body: sourcePdfBytes,
+    });
+    const privResId = uploadedPrivate.resourceId;
+    const privVerId = uploadedPrivate.versionId;
+
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `UPDATE runs SET status = 'succeeded', updated_at = now() WHERE tenant_id = $1 AND id = $2`,
+        [sourceTenantId, textOnlyUrlRunId],
+      );
+      await client.query(
+        `UPDATE thread_follow_up_queue
+            SET state = 'finished',
+                finished_at = now(),
+                consumption_receipt = '{"schemaVersion":1,"outcome":"finished"}'::jsonb
+          WHERE tenant_id = $1 AND run_id = $2`,
+        [sourceTenantId, textOnlyUrlRunId],
+      );
+      await client.query(
+        `UPDATE thread_execution_heads SET active_run_id = NULL, active_turn_id = NULL WHERE tenant_id = $1 AND thread_id = $2`,
+        [sourceTenantId, formalThreadId],
+      );
+
+      await client.query(
+        `UPDATE resources
+            SET visibility = 'pending_explicit_commit',
+                latest_version_number = 0,
+                latest_version_id = NULL
+          WHERE tenant_id = $1 AND id = $2`,
+        [sourceTenantId, privResId],
+      );
+
+      for (const [rid, originVal, inputBody, inputAttJson, tsOffset] of [
+        [
+          crossTenantRunId,
+          "normal",
+          "跨租户伪造附件引用",
+          JSON.stringify({ [otherTenantResourceId]: { [otherTenantVersionId]: 0 } }),
+          "3 minutes",
+        ],
+        [
+          wrongVersionRunId,
+          "normal",
+          "错误版本附件引用",
+          JSON.stringify({ [sourceResourceId]: { [`ver_nonexistent_${suffix}`]: 0 } }),
+          "4 minutes",
+        ],
+        [
+          nonSearchableRunId,
+          "normal",
+          "不可搜索资源引用",
+          JSON.stringify({ [privResId]: { [privVerId]: 0 } }),
+          "5 minutes",
+        ],
+        [apiRunId, "api", `${sourceSecretInput}（API 二轮）`, "{}", "6 minutes"],
+      ] as const) {
+        const recId = `input-${randomUUID()}`;
+        await client.query(
+          `INSERT INTO runs(tenant_id, id, thread_id, status, origin, created_at, updated_at)
+           VALUES ($1, $2, $3, 'succeeded', $4, $5::timestamptz + $6::interval, $5::timestamptz + $6::interval)`,
+          [sourceTenantId, rid, formalThreadId, originVal, "2026-11-27T01:00:00.000Z", tsOffset],
+        );
+        await client.query(
+          `INSERT INTO thread_input_receipts(
+             tenant_id, thread_id, receipt_id, client_request_id, request_digest, requested_mode,
+             state, disposition, input_sequence, queue_sequence, input_text, input_attachments, body_digest, body_size_bytes,
+             queued_run_id, created_at, updated_at, consumed_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, 'auto', 'consumed', 'queued',
+             (SELECT COALESCE(MAX(input_sequence), 0) + 1 FROM thread_input_receipts WHERE tenant_id=$1 AND thread_id=$2),
+             (SELECT COALESCE(MAX(queue_sequence), 0) + 1 FROM thread_input_receipts WHERE tenant_id=$1 AND thread_id=$2),
+             $6, $7::jsonb, $5, octet_length($6), $8, now(), now(), now()
+           )`,
+          [
+            sourceTenantId,
+            formalThreadId,
+            recId,
+            `cli_${rid}`,
+            sha256(Buffer.from(inputBody)),
+            inputBody,
+            inputAttJson,
+            rid,
+          ],
+        );
+        await client.query(
+          `INSERT INTO run_execution_inputs(
+             tenant_id, run_id, thread_id, workspace_id, root_run_id, base_revision_id,
+             context_through_sequence, input_text, initial_projection, initial_projection_digest
+           ) VALUES ($1, $2, $3, $4, $2, NULL, 0, $5, '{}'::jsonb, repeat('c', 64))`,
+          [sourceTenantId, rid, formalThreadId, `ws_formal_${suffix}`, inputBody],
+        );
+      }
+    });
+
+    // 2. 准备被拒绝的 evaluation 与 playground 来源 Thread / Run
+    evalThreadId = threadId(`thread_eval_${suffix}`);
+    evalRunId = runId(`run_eval_${suffix}`);
+    playgroundThreadId = threadId(`thread_pg_${suffix}`);
+    playgroundRunId = runId(`run_pg_${suffix}`);
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `INSERT INTO threads(tenant_id, id, created_by_user_id, title, status, is_playground, is_evaluation, agent_definition_id, created_at, updated_at)
+         VALUES
+         ($1, $2, $3, '评测内部 Thread', 'active', false, true, 'agent_default', now(), now()),
+         ($1, $4, $3, 'Playground Thread', 'active', true, false, 'agent_default', now(), now())`,
+        [sourceTenantId, evalThreadId, sourceUserId, playgroundThreadId],
+      );
+      await client.query(
+        `INSERT INTO runs(tenant_id, id, thread_id, status, origin, created_at, updated_at)
+         VALUES
+         ($1, $2, $3, 'succeeded', 'evaluation', now(), now()),
+         ($1, $4, $5, 'succeeded', 'playground', now(), now())`,
+        [sourceTenantId, evalRunId, evalThreadId, playgroundRunId, playgroundThreadId],
+      );
+      await client.query(
+        `INSERT INTO run_execution_inputs(tenant_id, run_id, thread_id, workspace_id, root_run_id, base_revision_id, context_through_sequence, input_text, initial_projection, initial_projection_digest)
+         VALUES
+         ($1, $2, $3, 'ws_eval', $2, 'rev', 0, $4, '{}'::jsonb, repeat('a', 64)),
+         ($1, $5, $6, 'ws_pg', $5, 'rev', 0, 'Playground 提示词', '{}'::jsonb, repeat('b', 64))`,
+        [
+          sourceTenantId,
+          evalRunId,
+          evalThreadId,
+          evalSecretInput,
+          playgroundRunId,
+          playgroundThreadId,
+        ],
+      );
+    });
+
+    // 3. 准备各权限后台账号与个人空间（含缺失 user_accounts 行的伪活跃算例）
+    const admin2TenantId = `tenant_eval_admin_2_${suffix}`;
+    const disabledAccountTenantId = `tenant_eval_disabled_${suffix}`;
+    for (const [uid, tid, memberPrefix] of [
+      [admin1UserId, admin1TenantId, `member_admin1_${suffix}`],
+      [admin2UserId, admin2TenantId, `member_admin2_${suffix}`],
+      [disabledAccountAdminId, disabledAccountTenantId, `member_disabled_${suffix}`],
+    ] as const) {
+      const accountUser = createUser(userId(uid), t0);
+      const personal = createPersonalTenant({
+        id: tenantId(tid),
+        ownerMembershipId: membershipId(memberPrefix),
+        owner: accountUser,
+        createdAt: t0,
+      });
+      await repositories.tenants.createPersonal({
+        user: accountUser,
+        tenant: personal.tenant,
+        membership: personal.ownerMembership,
+      });
+    }
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      for (const id of [
+        operatorUserId,
+        disabledOperatorAdminId,
+        viewerUserId,
+        noAccountOperatorId,
+        noAccountAdminId,
+      ]) {
+        await client.query("INSERT INTO app_users(id, created_at) VALUES ($1, now())", [id]);
+      }
+      await client.query(
+        `INSERT INTO platform_control_operators(user_id, role, status) VALUES
+         ($1, 'admin', 'active'),
+         ($2, 'admin', 'active'),
+         ($3, 'operator', 'active'),
+         ($4, 'admin', 'active'),
+         ($5, 'admin', 'disabled'),
+         ($6, 'viewer', 'active'),
+         ($7, 'operator', 'active'),
+         ($8, 'admin', 'active')`,
+        [
+          admin1UserId,
+          admin2UserId,
+          operatorUserId,
+          disabledAccountAdminId,
+          disabledOperatorAdminId,
+          viewerUserId,
+          noAccountOperatorId,
+          noAccountAdminId,
+        ],
+      );
+      await client.query(
+        `INSERT INTO user_accounts(
+           user_id, personal_tenant_id, email, normalized_email, display_name,
+           password_algorithm, password_salt, password_hash, status, created_at, updated_at
+         ) VALUES
+         ($1, $2, $3, $3, '主管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'active', now(), now()),
+         ($4, $5, $6, $6, '协同管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'active', now(), now()),
+         ($7, $8, $9, $9, '停用账户管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'disabled', now(), now())`,
+        [
+          admin1UserId,
+          admin1TenantId,
+          `${admin1UserId}@example.invalid`,
+          admin2UserId,
+          admin2TenantId,
+          `${admin2UserId}@example.invalid`,
+          disabledAccountAdminId,
+          disabledAccountTenantId,
+          `${disabledAccountAdminId}@example.invalid`,
+        ],
+      );
+      await client.query(
+        `INSERT INTO agent_revisions(id, definition_id, revision, status, content, content_digest, created_by)
+         SELECT $1, d.id, 1001, 'draft', r.content, r.content_digest, $2
+           FROM agent_definitions d
+           JOIN agent_revisions r ON r.id = d.current_revision_id
+          WHERE d.id = 'agent_default'`,
+        [`eval_rev_${suffix}`, admin1UserId],
+      );
+    });
+  });
+
+  afterAll(async () => {
+    storage?.attachmentProxy.close?.();
+    await Promise.all([runtime?.end(), control?.end(), migrator?.end()]);
+    if (administrator) {
+      await administrator.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await administrator.query(
+        `DROP OWNED BY "${evaluationRole}"; DROP ROLE IF EXISTS "${evaluationRole}"`,
+      );
+      for (const role of createdRoles.reverse()) {
+        await administrator.query(`DROP OWNED BY "${role}"; DROP ROLE IF EXISTS "${role}"`);
+      }
+      await administrator.end();
+    }
+  });
+
+  it("1. 经由 API 内部代理与只读物化执行导入用例，附件（PDF+PNG）进入 Worker Claim", async () => {
+    const proxyServer = createApiApp(
+      {
+        auth: { resolve: async () => undefined },
+        repositories: new PgCoreRepositories(runtime),
+        evaluationAttachmentCommand: storage.attachmentHandler,
+        createCapability: createApiCreateCapability({
+          threadCreation: new PgThreadCreation(runtime),
+          enqueueOutbox: new PgRunDispatchCreation(runtime),
+        }),
+        archiveThread: new PgArchiveThreadCommand(runtime),
+        renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),
+        cursorCodec: createThreadCursorCodec({
+          activeKid: "eval-import-it",
+          keys: [{ kid: "eval-import-it", secret: randomBytes(32).toString("base64url") }],
+          clock: { now: () => isoTimestamp(new Date().toISOString()) },
+          ttlMilliseconds: 60_000,
+          maximumTtlMilliseconds: 60_000,
+        }),
+        readiness: {
+          probe: async () => {
+            await runtime.query("SELECT 1");
+          },
+        },
+        clock: { now: () => isoTimestamp(new Date().toISOString()) },
+        ids: {
+          thread: () => threadId(`thread_${randomUUID()}`),
+          run: () => runId(`run_${randomUUID()}`),
+          workspace: () => workspaceId(`workspace_${randomUUID()}`),
+        },
+      },
+      { logger: false },
+    );
+    const proxyAddress = await proxyServer.listen({ host: "127.0.0.1", port: 0 });
+    const httpProxy = evaluationAttachmentProxyClient(proxyAddress);
+    const repo = new PgEvaluationRepository(control, httpProxy);
+
+    try {
+      // 1. 搜索正式来源仅出现 normal/api（排除 evaluation / playground）
+      const page = await repo.searchImportSourceRuns(admin1UserId, {
+        tenantId: sourceTenantId,
+        limit: 20,
+      });
+      expect(page.items.map((item) => item.runId)).toEqual(
+        expect.arrayContaining([normalRunId, apiRunId]),
+      );
+      expect(page.items.map((item) => item.runId)).not.toContain(evalRunId);
+      expect(page.items.map((item) => item.runId)).not.toContain(playgroundRunId);
+
+      // 2. 列出正式 Thread 轮次（仅 trusted input_attachments 计入附件数，spoof text run 为 0）
+      const turns = await repo.listImportThreadTurns(admin1UserId, sourceTenantId, formalThreadId);
+      const normalTurn = turns?.find((item) => item.runId === normalRunId);
+      const textOnlyTurn = turns?.find((item) => item.runId === textOnlyUrlRunId);
+      const apiTurn = turns?.find((item) => item.runId === apiRunId);
+      expect(normalTurn).toMatchObject({ origin: "normal", attachmentCount: 2 });
+      expect(textOnlyTurn).toMatchObject({ origin: "normal", attachmentCount: 0 });
+      expect(apiTurn).toMatchObject({ origin: "api", attachmentCount: 0 });
+
+      // 3. 预览默认不带回复参考，开启时提取回复与断言模板
+      const previewDefault = await repo.previewImportSourceRun(admin1UserId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        includeAssistantReply: false,
+      });
+      expect(previewDefault).toMatchObject({
+        runId: normalRunId,
+        origin: "normal",
+        inputText: sourceSecretInput,
+        suggestedAssertions: [],
+      });
+      expect(previewDefault?.attachments.map((a) => a.name)).toEqual([
+        "invoice.pdf",
+        "diagram.png",
+      ]);
+      expect(previewDefault?.assistantReply).toBeUndefined();
+
+      const previewWithReply = await repo.previewImportSourceRun(admin1UserId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        includeAssistantReply: true,
+      });
+      expect(previewWithReply?.assistantReply).toBe(sourceAssistantReply);
+
+      // 4. 通过 HTTP /internal/evaluation-attachment-command 代理导入含 PDF+PNG 用例
+      const imported = await repo.importCaseFromRun(
+        admin1UserId,
+        "agent_default",
+        `suite_exec_${suffix}`,
+        {
+          tenantId: sourceTenantId,
+          runId: normalRunId,
+          caseId: `case_exec_${suffix}`,
+          caseName: "发票与附图核对",
+          suiteName: "真实对话回归集",
+        },
+      );
+      expect(imported?.testCase.inputText).toBe(sourceSecretInput);
+      expect(
+        imported?.testCase.attachments.map((a) => (a.kind === "protected_copy" ? a.name : "")),
+      ).toEqual(["invoice.pdf", "diagram.png"]);
+
+      // 5. 源租户 S3 对象被删后，admin2 仍可通过 HTTP 内部代理读集并下载受保护 PDF（带跨 ID 404 防护）
+      storage.objects.delete(sourceResourceKey);
+      storage.objects.delete(sourcePngKey);
+      const suitesForAdmin2 = await repo.listSuites(admin2UserId, "agent_default");
+      expect(
+        suitesForAdmin2.some((s) => s.id === `suite_exec_${suffix}` && s.cases.length === 1),
+      ).toBe(true);
+      assert.ok(imported, "导入未返回用例");
+      const pdfAtt = imported.testCase.attachments[0];
+      assert.ok(pdfAtt?.kind === "protected_copy", "首项应为受保护 PDF");
+      const downloaded = await repo.readProtectedAttachmentContent(admin2UserId, {
+        definitionId: "agent_default",
+        suiteId: `suite_exec_${suffix}`,
+        caseId: `case_exec_${suffix}`,
+        copyId: pdfAtt.copyId,
+      });
+      assert.ok(downloaded, "授权下载未返回附件");
+      expect(Buffer.from(downloaded.body).toString("utf8")).toBe(sourcePdfBytes.toString("utf8"));
+
+      // 跨 ID 校验返回 undefined（404）
+      expect(
+        await repo.readProtectedAttachmentContent(admin2UserId, {
+          definitionId: "other_definition",
+          suiteId: `suite_exec_${suffix}`,
+          caseId: `case_exec_${suffix}`,
+          copyId: pdfAtt.copyId,
+        }),
+      ).toBeUndefined();
+      expect(
+        await repo.readProtectedAttachmentContent(admin2UserId, {
+          definitionId: "agent_default",
+          suiteId: `suite_other_${suffix}`,
+          caseId: `case_exec_${suffix}`,
+          copyId: pdfAtt.copyId,
+        }),
+      ).toBeUndefined();
+
+      // 6. 执行评测批次：使用只读 store 创建物化器并由真实 Worker claim 读取到结构化附件（含 image/png）
+      const explorer = new PgAdminRunExplorerRepository(control);
+      const materializer = createEvaluationProtectedAttachmentMaterializer(
+        storage.protectedCopyReader,
+        storage.resourceUploads,
+        { blobLifecycle: storage.blobLifecycle, blobGc: storage.blobGc },
+      );
+      const command = new PgEvaluationCommand(runtime, materializer);
+      const driver = new PgEvaluationDriver(
+        control,
+        (c) => command.execute(c),
+        (a, t, r) => explorer.evaluationEvidence(a, t, r),
+        { globalLimit: 2, leaseMs: 30_000, pollMs: 60_000 },
+        () => repo.cleanupReleasedAttachments(),
+      );
+
+      const batchId = `eval_batch_${suffix}`;
+      const runSummary = await repo.startRun(admin1UserId, {
+        id: batchId,
+        definitionId: "agent_default",
+        suiteId: `suite_exec_${suffix}`,
+        revisionId: `eval_rev_${suffix}`,
+        maxConcurrency: 1,
+      });
+      expect(runSummary?.totalCases).toBe(1);
+
+      const lease = await driver.claim();
+      assert.ok(lease, "未领取预期评测批次");
+      expect(lease?.tenantId).toBe(admin1TenantId);
+
+      const approvedCols = await withTenantTransaction(
+        runtime,
+        { tenantId: tenantId(lease.tenantId), userId: userId(lease.userId) },
+        async (client) => {
+          await setLocalEvaluationRole(client);
+          await client.query(
+            "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true),set_config('app.evaluation_generation',$3,true)",
+            [lease.batchId, lease.token, lease.generation],
+          );
+          const scoped = await client.query<{ case_snapshot: unknown }>(
+            "SELECT case_snapshot FROM evaluation_run_command WHERE planned_run_id=$1",
+            [lease.plannedRunId],
+          );
+          expect(required(scoped.rows[0], "缺少执行租约快照").case_snapshot).not.toHaveProperty(
+            "source",
+          );
+          return (
+            await client.query(
+              "SELECT * FROM evaluation_approved_attachment_copies WHERE planned_run_id=$1",
+              [lease.plannedRunId],
+            )
+          ).rows;
+        },
+      );
+      expect(approvedCols).toHaveLength(2);
+      expect(Object.keys(required(approvedCols[0], "缺少首条准许副本"))).not.toContain(
+        "source_tenant_id",
+      );
+      expect(Object.keys(required(approvedCols[0], "缺少首条准许副本"))).not.toContain(
+        "source_run_id",
+      );
+
+      expect(await command.execute(lease)).toBe("active");
+
+      // 用真实 ExecutionPersistence Worker claim 验证附件结构化列表（含 application/pdf 与 image/png）到达 Worker
+      const outboxRow = await administrator.query<{ workspace_id: string }>(
+        `SELECT workspace_id FROM "${schema}".run_dispatch_outbox WHERE tenant_id=$1 AND run_id=$2`,
+        [admin1TenantId, lease.plannedRunId],
+      );
+      const worker = new PgExecutionPersistence(runtime);
+      const claimed = await worker.claim({
+        scope: {
+          tenantId: tenantId(admin1TenantId),
+          threadId: threadId(lease.plannedRunId),
+          runId: runId(lease.plannedRunId),
+          rootRunId: runId(lease.plannedRunId),
+          workspaceId: workspaceId(
+            required(outboxRow.rows[0], "缺少 Run 投递 outbox").workspace_id,
+          ),
+        },
+        workerId: "it_worker_eval",
+        leaseDurationMs: 30_000,
+      });
+      expect(claimed.outcome).toBe("claimed");
+      if (claimed.outcome !== "claimed") throw new Error("期望 Worker 成功 claim 评测 Run");
+      expect(claimed.snapshot.attachments).toHaveLength(2);
+      const claimedMeta = await withTenantTransaction(
+        runtime,
+        { tenantId: tenantId(admin1TenantId), userId: userId(admin1UserId) },
+        async (client) => {
+          const out: Array<readonly [string, string]> = [];
+          for (const ref of claimed.snapshot.attachments ?? []) {
+            const file = await findFile(client, {
+              tenantId: tenantId(admin1TenantId),
+              resourceId: ref.resourceId,
+              versionId: ref.versionId,
+            });
+            if (file) out.push([file.name, file.mediaType]);
+          }
+          return out;
+        },
+      );
+      expect(claimedMeta).toEqual([
+        ["invoice.pdf", "application/pdf"],
+        ["diagram.png", "image/png"],
+      ]);
+
+      // 审计齐全：评测导入、评测正文读取、评测附件读取、评测重放
+      const audits = await administrator.query<{ actor_user_id: string; reason: string }>(
+        `SELECT actor_user_id, query_summary ->> 'reason' AS reason
+           FROM "${schema}".admin_run_content_access_audits`,
+      );
+      expect(
+        audits.rows.some((r) => r.actor_user_id === admin1UserId && r.reason === "评测导入"),
+      ).toBe(true);
+      expect(
+        audits.rows.some((r) => r.actor_user_id === admin1UserId && r.reason === "评测重放"),
+      ).toBe(true);
+      expect(
+        audits.rows.some((r) => r.actor_user_id === admin2UserId && r.reason === "评测正文读取"),
+      ).toBe(true);
+      expect(
+        audits.rows.some((r) => r.actor_user_id === admin2UserId && r.reason === "评测附件读取"),
+      ).toBe(true);
+
+      await withTransaction(administrator, async (client) => {
+        await client.query(`SET LOCAL search_path TO "${schema}"`);
+        await client.query(
+          `UPDATE agent_evaluation_case_jobs SET status='cancelled', claim_token=NULL, lease_until=NULL WHERE evaluation_run_id=$1`,
+          [batchId],
+        );
+        await client.query(
+          `UPDATE agent_evaluation_runs SET status='cancelled', cancelled_at=clock_timestamp(), finished_at=clock_timestamp() WHERE id=$1`,
+          [batchId],
+        );
+      });
+    } finally {
+      await proxyServer.close();
+      // 补放源附件供后续测试继续导入
+      storage.objects.set(sourceResourceKey, {
+        body: sourcePdfBytes,
+        sha256: sha256(sourcePdfBytes),
+        mediaType: "application/pdf",
+      });
+      storage.objects.set(sourcePngKey, {
+        body: sourcePngBytes,
+        sha256: sha256(sourcePngBytes),
+        mediaType: "image/png",
+      });
+    }
+  });
+
+  it("2. 敏感名称与断言全链路脱敏、静态默认名、低权限防覆盖与缺 user_accounts 拒绝", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const sensitiveSuiteId = `suite_redact_${suffix}`;
+    const sensitiveName = "SECRET_CUSTOM_CASE_TITLE_771";
+    const sensitiveAssertion = "SECRET_ASSERTION_NEEDLE_771";
+
+    // 未传 caseName 时使用固定静态默认名，绝不包含源输入或 runId
+    const defaultNamed = await repo.importCaseFromRun(
+      admin1UserId,
+      "agent_default",
+      sensitiveSuiteId,
+      {
+        tenantId: sourceTenantId,
+        runId: apiRunId,
+        caseId: `case_def_name_${suffix}`,
+        suiteName: "脱敏校验集",
+      },
+    );
+    expect(defaultNamed?.testCase.name).toBe(DEFAULT_IMPORTED_CASE_NAME);
+    expect(defaultNamed?.testCase.name).not.toContain("9876");
+    expect(defaultNamed?.testCase.name).not.toContain(apiRunId);
+
+    // 显式指定敏感名称和断言，并创建一条批量 job
+    await repo.importCaseFromRun(admin1UserId, "agent_default", sensitiveSuiteId, {
+      tenantId: sourceTenantId,
+      runId: normalRunId,
+      caseId: `case_sensitive_${suffix}`,
+      caseName: sensitiveName,
+      assertions: [{ kind: "text_contains", value: sensitiveAssertion }],
+    });
+    const runForRedaction = await repo.startRun(admin1UserId, {
+      id: `eval_batch_redact_${suffix}`,
+      definitionId: "agent_default",
+      suiteId: sensitiveSuiteId,
+      revisionId: `eval_rev_${suffix}`,
+      maxConcurrency: 1,
+    });
+    expect(runForRedaction?.totalCases).toBe(2);
+
+    // 所有非 active-admin（含 operator、viewer、disabled 账号、以及无 user_accounts 行的 admin）均无权限
+    for (const actor of [
+      operatorUserId,
+      disabledAccountAdminId,
+      disabledOperatorAdminId,
+      viewerUserId,
+      noAccountOperatorId,
+      noAccountAdminId,
+    ]) {
+      expect(await repo.checkImportContentAccess(actor), actor).toEqual({ contentAccess: false });
+      await expect(repo.searchImportSourceRuns(actor, {})).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+      });
+      await expect(
+        repo.importCaseFromRun(actor, "agent_default", sensitiveSuiteId, {
+          tenantId: sourceTenantId,
+          runId: normalRunId,
+        }),
+      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+    }
+
+    // 未授权操作者读取 listSuites / readRun / compareRuns 均不见敏感名称、断言、输入或附件
+    for (const lowPrivActor of [operatorUserId, noAccountAdminId]) {
+      const suites = await repo.listSuites(lowPrivActor, "agent_default");
+      const redactedSuite = required(
+        suites.find((s) => s.id === sensitiveSuiteId),
+        "缺少脱敏评测集",
+      );
+      expect(redactedSuite.contentAccess).toBe(false);
+      expect(redactedSuite.cases.every((c) => c.name === "[已脱敏导入用例]")).toBe(true);
+      expect(redactedSuite.cases.every((c) => c.inputText === "")).toBe(true);
+      expect(redactedSuite.cases.every((c) => c.attachments.length === 0)).toBe(true);
+      expect(redactedSuite.cases.every((c) => c.assertions.length === 0)).toBe(true);
+      expect(redactedSuite.cases.every((c) => c.source === undefined)).toBe(true);
+      const serializedSuites = JSON.stringify(redactedSuite);
+      expect(serializedSuites).not.toContain(sensitiveName);
+      expect(serializedSuites).not.toContain(sensitiveAssertion);
+      expect(serializedSuites).not.toContain(sourceSecretInput);
+      expect(serializedSuites).not.toContain("invoice.pdf");
+
+      const detail = await repo.readRun(lowPrivActor, `eval_batch_redact_${suffix}`);
+      expect(detail?.results.every((r) => r.caseName === "[已脱敏导入用例]")).toBe(true);
+      expect(JSON.stringify(detail)).not.toContain(sensitiveName);
+
+      const cmp = await repo.compareRuns(
+        lowPrivActor,
+        `eval_batch_redact_${suffix}`,
+        `eval_batch_redact_${suffix}`,
+      );
+      expect(cmp?.cases.every((c) => c.caseName === "[已脱敏导入用例]")).toBe(true);
+    }
+
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        `UPDATE agent_evaluation_case_jobs SET status='cancelled', claim_token=NULL, lease_until=NULL WHERE evaluation_run_id=$1`,
+        [`eval_batch_redact_${suffix}`],
+      );
+      await client.query(
+        `UPDATE agent_evaluation_runs SET status='cancelled', cancelled_at=clock_timestamp(), finished_at=clock_timestamp() WHERE id=$1`,
+        [`eval_batch_redact_${suffix}`],
+      );
+    });
+
+    // 基表列级权限撤销：control 角色直查 name / assertions / case_name / assertions_snapshot 全部被 42501 拒绝
+    for (const colQuery of [
+      "SELECT name FROM agent_evaluation_cases",
+      "SELECT assertions FROM agent_evaluation_cases",
+      "SELECT input_text FROM agent_evaluation_cases",
+      "SELECT attachments FROM agent_evaluation_cases",
+      "SELECT case_name FROM agent_evaluation_case_jobs",
+      "SELECT assertions_snapshot FROM agent_evaluation_case_jobs",
+      "SELECT import_source FROM agent_evaluation_case_jobs",
+    ]) {
+      await expect(control.query(colQuery)).rejects.toMatchObject({ code: "42501" });
+    }
+
+    // operator 调用 saveSuite 尝试删除或篡改导入用例：拒绝或静默保留原敏感内容不丢失
+    await expect(
+      repo.saveSuite(operatorUserId, {
+        id: sensitiveSuiteId,
+        definitionId: "agent_default",
+        name: "脱敏校验集",
+        description: "",
+        cases: [],
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+
+    const opView = (await repo.listSuites(operatorUserId, "agent_default")).find(
+      (s) => s.id === sensitiveSuiteId,
+    );
+    assert.ok(opView, "缺少预期评测数据：opView");
+    await repo.saveSuite(operatorUserId, {
+      ...opView,
+      description: "operator 允许修改描述并追加普通用例",
+      cases: [
+        ...opView.cases.map((c) => ({
+          ...c,
+          name: "尝试覆写导入名称",
+          assertions: [{ kind: "text_contains" as const, value: "篡改断言" }],
+        })),
+        {
+          id: `case_op_manual_${suffix}`,
+          name: "普通手动用例",
+          inputText: "",
+          attachments: [],
+          assertions: [{ kind: "text_contains" as const, value: "ok" }],
+        },
+      ],
+    });
+    const adminCheck = (await repo.listSuites(admin1UserId, "agent_default")).find(
+      (s) => s.id === sensitiveSuiteId,
+    );
+    assert.ok(adminCheck, "缺少预期评测数据：adminCheck");
+    const intact = required(
+      adminCheck.cases.find((c) => c.id === `case_sensitive_${suffix}`),
+      "低权限更新后导入用例应保留",
+    );
+    expect(intact.name).toBe(sensitiveName);
+    expect(intact.assertions).toEqual([{ kind: "text_contains", value: sensitiveAssertion }]);
+    expect(intact.inputText).toBe(sourceSecretInput);
+    expect(intact.attachments).toHaveLength(2);
+  });
+
+  it("3. 数据库边界、同事务审计、Migrator RLS 行关联、1/CASE 防下推与负向 ACL 校验", async () => {
+    // 3a. 无审计、跨事务历史审计、过期审计均无法读取 admin_run_import_attachments
+    const noAuditRows = await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+      const attachments = await client.query(
+        "SELECT * FROM admin_run_import_attachments WHERE tenant_id=$1 AND run_id=$2",
+        [sourceTenantId, normalRunId],
+      );
+      const input = await client.query(
+        "SELECT input_text FROM admin_run_import_input_content WHERE tenant_id=$1 AND run_id=$2",
+        [sourceTenantId, normalRunId],
+      );
+      return { attachments: attachments.rows, input: input.rows };
+    });
+    expect(noAuditRows).toEqual({ attachments: [], input: [] });
+
+    // 写入跨事务审计（前一个 TX 提交的审计不能在后续 TX 中放行 admin_run_import_attachments）
+    await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+      await client.query(
+        `INSERT INTO admin_run_content_access_audits(
+           audit_id, actor_user_id, tenant_id, run_id, attempt_id, query_summary, access_transaction
+         ) VALUES ($1, $2, $3, $4, 'attempt_import_prior', '{"reason":"评测导入"}'::jsonb, pg_current_xact_id())`,
+        [`audit_prior_${suffix}`, admin1UserId, sourceTenantId, normalRunId],
+      );
+    });
+    const priorTxRows = await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+      return (
+        await client.query(
+          "SELECT * FROM admin_run_import_attachments WHERE tenant_id=$1 AND run_id=$2",
+          [sourceTenantId, normalRunId],
+        )
+      ).rows;
+    });
+    expect(priorTxRows).toEqual([]);
+
+    // 过期审计 (>60s) 与 wrong actor
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        `INSERT INTO admin_run_content_access_audits(
+           audit_id, actor_user_id, tenant_id, run_id, attempt_id, query_summary, created_at
+         ) VALUES ($1, $2, $3, $4, 'attempt_import_expired', '{"reason":"评测导入"}'::jsonb, clock_timestamp() - interval '90 seconds')`,
+        [`audit_expired_${suffix}`, admin1UserId, sourceTenantId, normalRunId],
+      );
+    });
+    const expiredRows = await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+      return (
+        await client.query(
+          "SELECT * FROM admin_run_import_attachments WHERE tenant_id=$1 AND run_id=$2",
+          [sourceTenantId, normalRunId],
+        )
+      ).rows;
+    });
+    expect(expiredRows).toEqual([]);
+
+    // 3b. 表达式下推测试（1 / CASE WHEN ... THEN 0 ELSE 1 END）：security_barrier 确保不触发 22012 除零
+    await expect(
+      withTransaction(control, async (client) => {
+        await client.query("SELECT set_config('app.user_id', $1, true)", [operatorUserId]);
+        return client.query(
+          `SELECT id FROM admin_evaluation_case_projection
+            WHERE 1 / CASE WHEN input_text LIKE '%9876%' THEN 0 ELSE 1 END = 1`,
+        );
+      }),
+    ).resolves.toBeDefined();
+    await expect(
+      withTransaction(control, async (client) => {
+        await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+        return client.query(
+          `SELECT run_id FROM admin_run_import_attachments
+            WHERE 1 / CASE WHEN size_bytes > 0 THEN 0 ELSE 1 END = 1`,
+        );
+      }),
+    ).resolves.toBeDefined();
+
+    // 3c. _evaluation 角色按行关联 RLS（绑定租户 + 获批命令范围）：不得跨租户读取无关资源或回执
+    const staleCmdToken = randomUUID();
+    const validCmdId = `eval_cmd_rls_${suffix}`;
+    const validCmdToken = randomUUID();
+    const validIncarnationId = randomUUID();
+    await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id', $1, true)", [admin1UserId]);
+      await client.query(
+        `INSERT INTO admin_run_content_access_audits(
+           audit_id, actor_user_id, tenant_id, run_id, attempt_id, query_summary
+         ) VALUES ($1, $2, $3, $4, 'attempt_import_rls', '{"reason":"评测导入"}'::jsonb)`,
+        [`audit_rls_${suffix}`, admin1UserId, sourceTenantId, normalRunId],
+      );
+      await client.query(
+        `INSERT INTO agent_evaluation_attachment_commands(
+           command_id, command_token, action, actor_user_id, audit_id,
+           source_tenant_id, source_thread_id, source_run_id,
+           source_resource_id, source_version_id, copy_id, incarnation_id,
+           sha256, size_bytes, media_type, source_physical_object_key, target_physical_object_key,
+           status, expires_at
+         ) VALUES (
+           $1, $2::uuid, 'copy_from_source', $3, $4,
+           $5, $6, $7, $8, $9, $10, $11::uuid,
+           $12, $13, 'application/pdf', $14, $15,
+           'issued', clock_timestamp() + interval '60 seconds'
+         )`,
+        [
+          validCmdId,
+          validCmdToken,
+          admin1UserId,
+          `audit_rls_${suffix}`,
+          sourceTenantId,
+          formalThreadId,
+          normalRunId,
+          sourceResourceId,
+          sourceVersionId,
+          `copy_rls_${suffix}`,
+          validIncarnationId,
+          sha256(sourcePdfBytes),
+          sourcePdfBytes.byteLength,
+          sourceResourceKey,
+          `agent-worker/stable/evaluation_catalog/evaluation/sha256/${sha256(sourcePdfBytes)}/incarnations/${validIncarnationId}`,
+        ],
+      );
+    });
+
+    const evalScoped = await withTransaction(runtime, async (client) => {
+      await setLocalEvaluationRole(client);
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [sourceTenantId]);
+      await client.query("SELECT set_config('app.evaluation_attachment_token', $1, true)", [
+        validCmdToken,
+      ]);
+      const allowedView = await client.query(
+        "SELECT command_id FROM evaluation_attachment_command_view WHERE command_id=$1",
+        [validCmdId],
+      );
+      const otherTenantRes = await client.query("SELECT id FROM resources WHERE tenant_id=$1", [
+        otherTenantId,
+      ]);
+      const otherTenantRec = await client.query(
+        "SELECT receipt_id FROM thread_input_receipts WHERE tenant_id=$1",
+        [otherTenantId],
+      );
+      // 表达式下推检查（错误 token 时不暴露任何行内容）
+      await client.query("SELECT set_config('app.evaluation_attachment_token', $1, true)", [
+        staleCmdToken,
+      ]);
+      const pushdownCmd = await client.query(
+        `SELECT command_id FROM evaluation_attachment_command_view
+          WHERE 1 / CASE WHEN length(actor_user_id) > 0 THEN 0 ELSE 1 END = 1`,
+      );
+      return {
+        allowedCount: allowedView.rowCount,
+        otherTenantCount: otherTenantRes.rowCount,
+        otherTenantRecCount: otherTenantRec.rowCount,
+        pushdownCount: pushdownCmd.rowCount,
+      };
+    });
+    expect(evalScoped).toEqual({
+      allowedCount: 1,
+      otherTenantCount: 0,
+      otherTenantRecCount: 0,
+      pushdownCount: 0,
+    });
+    // 让后台按真实过期路径清理 ACL 测试签发但未被领取的命令。
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        "UPDATE agent_evaluation_attachment_commands SET expires_at=clock_timestamp()-interval '2 minutes' WHERE command_id=$1",
+        [validCmdId],
+      );
+    });
+
+    for (const projection of [
+      "admin_evaluation_driver_job_view",
+      "admin_evaluation_execution_case",
+      "admin_run_import_event_content",
+    ]) {
+      await expect(
+        withTransaction(runtime, async (client) => {
+          await setLocalEvaluationRole(client);
+          return client.query(`SELECT 1 FROM ${projection}`);
+        }),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+
+    // 3d. 负向 ACLs：runtime/control 不能越权直读或更新
+    for (const rel of [
+      "agent_evaluation_case_attachments",
+      "agent_evaluation_batch_attachments",
+      "agent_evaluation_released_blobs",
+      "agent_evaluation_attachment_commands",
+      "admin_run_import_attachments",
+      "evaluation_attachment_command_view",
+      "evaluation_staging_cleanup_candidates_view",
+    ]) {
+      await expect(runtime.query(`SELECT * FROM ${rel}`)).rejects.toMatchObject({ code: "42501" });
+    }
+    expect(
+      (await runtime.query("SELECT * FROM agent_evaluation_materialization_staging")).rowCount,
+    ).toBe(0);
+    await expect(
+      runtime.query("DELETE FROM agent_evaluation_materialization_staging"),
+    ).rejects.toMatchObject({ code: "42501" });
+    for (const immutableTable of [
+      "agent_evaluation_case_attachments",
+      "agent_evaluation_released_blobs",
+      "agent_evaluation_batch_attachments",
+    ]) {
+      await expect(
+        control.query(`UPDATE ${immutableTable} SET copy_id = copy_id`),
+      ).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+  });
+
+  it("4. 结构化来源约束与 S3 前缀/代理隔离（纯文本 URL / 跨租户 / 错误版本 / evaluation/playground）", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+
+    // 4a. 包含 /resources/... 与 XML 伪装文本但无 input_attachments 的 Run 不复制任何附件
+    const spoofPreview = await repo.previewImportSourceRun(admin1UserId, {
+      tenantId: sourceTenantId,
+      runId: textOnlyUrlRunId,
+      includeAssistantReply: false,
+    });
+    expect(spoofPreview?.attachments).toEqual([]);
+    const spoofImported = await repo.importCaseFromRun(
+      admin1UserId,
+      "agent_default",
+      `suite_spoof_${suffix}`,
+      {
+        tenantId: sourceTenantId,
+        runId: textOnlyUrlRunId,
+        suiteName: "伪造防护集",
+      },
+    );
+    expect(spoofImported?.testCase.attachments).toEqual([]);
+
+    // 4b. 跨租户资源、错误版本、非 searchable 资源均无法导出为有效导入附件
+    for (const malformedRun of [crossTenantRunId, wrongVersionRunId, nonSearchableRunId]) {
+      const prev = await repo.previewImportSourceRun(admin1UserId, {
+        tenantId: sourceTenantId,
+        runId: malformedRun,
+        includeAssistantReply: false,
+      });
+      expect(prev?.attachments, malformedRun).toEqual([]);
+    }
+
+    const legacyText = "旧轮次仅有用户提示中的附件标记";
+    const legacyPrompt = `${legacyText}\n\n# 用户在本轮上传的文件\n- ${JSON.stringify({
+      文件名: "invoice.pdf",
+      文件地址: `/resources/${sourceResourceId}/${sourceVersionId}/invoice.pdf`,
+    })}`;
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        "UPDATE run_execution_inputs SET input_text=$3 WHERE tenant_id=$1 AND run_id=$2",
+        [sourceTenantId, wrongVersionRunId, legacyPrompt],
+      );
+      await client.query(
+        "UPDATE thread_input_receipts SET input_text=$3, body_size_bytes=octet_length($3::text) WHERE tenant_id=$1 AND queued_run_id=$2",
+        [sourceTenantId, wrongVersionRunId, legacyPrompt],
+      );
+    });
+    await expect(
+      repo.previewImportSourceRun(admin1UserId, {
+        tenantId: sourceTenantId,
+        runId: wrongVersionRunId,
+        includeAssistantReply: false,
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+    const beforeTextOnly = new Set(storage.objects.keys());
+    const badLegacy = { tenantId: sourceTenantId, runId: wrongVersionRunId, textOnly: true };
+    const onlyText = new PgEvaluationRepository(control, {
+      ...storage.attachmentProxy,
+      async copyFromSource() {
+        throw new Error("仅文本模式不允许发出复制命令");
+      },
+    });
+    for (const source of [badLegacy, { ...badLegacy, runId: normalRunId }]) {
+      const preview = await onlyText.previewImportSourceRun(admin1UserId, {
+        ...source,
+        includeAssistantReply: false,
+      });
+      assert.ok(preview, "仅文本模式应允许读取旧轮次");
+      expect(preview.attachments).toEqual([]);
+      if (source.runId === wrongVersionRunId) expect(preview.inputText).toBe(legacyText);
+      const copied = await onlyText.importCaseFromRun(
+        admin1UserId,
+        "agent_default",
+        `suite_spoof_${suffix}`,
+        source,
+      );
+      assert.ok(copied, "仅文本导入应受理");
+      expect(copied.testCase.attachments).toEqual([]);
+    }
+    expect(new Set(storage.objects.keys())).toEqual(beforeTextOnly);
+
+    // 4c. evaluation 与 playground 来源在 turns、preview、import 全链路被拒
+    for (const [badThread, badRun] of [
+      [evalThreadId, evalRunId],
+      [playgroundThreadId, playgroundRunId],
+    ] as const) {
+      await expect(
+        repo.listImportThreadTurns(admin1UserId, sourceTenantId, badThread),
+      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+      await expect(
+        repo.previewImportSourceRun(admin1UserId, {
+          tenantId: sourceTenantId,
+          runId: badRun,
+          includeAssistantReply: false,
+        }),
+      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+      await expect(
+        repo.importCaseFromRun(admin1UserId, "agent_default", `suite_spoof_${suffix}`, {
+          tenantId: sourceTenantId,
+          runId: badRun,
+        }),
+      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+    }
+
+    // 4d. 只读 protectedCopyReader 拒绝 */resource/*，store 拒绝租户前缀不匹配
+    await expect(
+      storage.protectedCopyReader.readProtectedCopy({
+        physicalObjectKey: sourceResourceKey,
+        expectedSha256: sha256(sourcePdfBytes),
+        expectedSizeBytes: sourcePdfBytes.byteLength,
+      }),
+    ).rejects.toThrow("评测保护副本对象键或预期摘要无效");
+    await expect(
+      storage.attachmentStore.copyFromSource({
+        sourcePhysicalObjectKey: sourceResourceKey,
+        expectedSourceTenantId: otherTenantId,
+        sha256: sha256(sourcePdfBytes),
+        sizeBytes: sourcePdfBytes.byteLength,
+        mediaType: "application/pdf",
+        incarnationId: randomUUID(),
+      }),
+    ).rejects.toThrow("源附件物理对象键或摘要无效");
+  });
+
+  it("5. 两阶段物化失败/失活清理无孤儿资源，且在途批次钉选保护副本至批次结束", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const materializer = createEvaluationProtectedAttachmentMaterializer(
+      storage.protectedCopyReader,
+      storage.resourceUploads,
+      { blobLifecycle: storage.blobLifecycle, blobGc: storage.blobGc },
+    );
+    const command = new PgEvaluationCommand(runtime, materializer);
+    const driver = new PgEvaluationDriver(
+      control,
+      (c) => command.execute(c),
+      (a, t, r) => explorer.evaluationEvidence(a, t, r),
+      { globalLimit: 4, leaseMs: 30_000, pollMs: 60_000 },
+      () => repo.cleanupReleasedAttachments(),
+    );
+
+    const pinSuiteId = `suite_pin_${suffix}`;
+    const imp = await repo.importCaseFromRun(admin1UserId, "agent_default", pinSuiteId, {
+      tenantId: sourceTenantId,
+      runId: normalRunId,
+      caseId: `case_pin_${suffix}`,
+      suiteName: "在途钉选集",
+    });
+    assert.ok(imp, "钉选用例导入失败");
+    const pinned = imp.testCase.attachments[0];
+    assert.ok(pinned?.kind === "protected_copy", "缺少预期的受保护钉选");
+    const pinCopyId = pinned.copyId;
+    const pinKeyRow = await administrator.query<{ physical_object_key: string }>(
+      `SELECT physical_object_key FROM "${schema}".agent_evaluation_case_attachments WHERE copy_id=$1`,
+      [pinCopyId],
+    );
+    const pinKey = required(pinKeyRow.rows[0], "缺少钉选对象键").physical_object_key;
+    const beforeResources = await administrator.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM "${schema}".resources WHERE tenant_id=$1`,
+      [admin1TenantId],
+    );
+
+    // 5a. 第 2 个附件读取失败时：不产生任何 searchable resource，已暂存的第 1 个 blob 被同步清理
+    const failBatchId = `eval_batch_fail_${suffix}`;
+    await repo.startRun(admin1UserId, {
+      id: failBatchId,
+      definitionId: "agent_default",
+      suiteId: pinSuiteId,
+      revisionId: `eval_rev_${suffix}`,
+      maxConcurrency: 1,
+    });
+    const lease1 = await driver.claim();
+    assert.ok(lease1, "未领取预期失败批次");
+    expect(lease1.batchId).toBe(failBatchId);
+
+    storage.faults.failProtectedReadSha256 = sha256(sourcePngBytes);
+    const resFail = await command.execute(lease1);
+    storage.faults.failProtectedReadSha256 = undefined;
+    expect(resFail).toBe("unavailable");
+
+    const afterFailResources = await administrator.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM "${schema}".resources WHERE tenant_id=$1`,
+      [admin1TenantId],
+    );
+    expect(afterFailResources.rows[0]?.cnt).toBe(beforeResources.rows[0]?.cnt);
+    const remainingStaging = await administrator.query(
+      `SELECT 1 FROM "${schema}".agent_evaluation_materialization_staging WHERE planned_run_id=$1 AND state='staged'`,
+      [lease1.plannedRunId],
+    );
+    expect(remainingStaging.rowCount).toBe(0);
+
+    // 过期 lease 重演必须返回 stale
+    expect(
+      await command.execute({
+        ...lease1,
+        token: randomUUID(),
+      }),
+    ).toBe("stale");
+
+    // 5b. 批次运行期间修改用例移除附件：因 agent_evaluation_batch_attachments 钉选，S3 对象保留
+    const loadedSuite = (await repo.listSuites(admin1UserId, "agent_default")).find(
+      (s) => s.id === pinSuiteId,
+    );
+    assert.ok(loadedSuite, "缺少预期评测数据：loadedSuite");
+    await repo.saveSuite(admin1UserId, {
+      ...loadedSuite,
+      cases: loadedSuite.cases.map((item) => ({ ...item, attachments: [] })),
+    });
+    expect(storage.objects.has(pinKey)).toBe(true);
+
+    // 停用执行者账号期间：取消既有的挂起/运行批次并释放暂存均无需 active 账号即可完成
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(`UPDATE user_accounts SET status='disabled' WHERE user_id=$1`, [
+        admin1UserId,
+      ]);
+      await client.query(
+        `UPDATE agent_evaluation_case_jobs SET lease_until = clock_timestamp() - interval '1 second' WHERE evaluation_run_id=$1`,
+        [failBatchId],
+      );
+    });
+    const inactiveLease = await driver.claim();
+    assert.ok(inactiveLease, "未重新领取失活批次");
+    expect(inactiveLease.batchId).toBe(failBatchId);
+    // 账号停用后 Pass 1 即拒绝物化且不会生成 Resource
+    expect(await command.execute(inactiveLease)).toBe("unavailable");
+    expect(
+      await cleanupStagedMaterializationEntries(runtime, [], {
+        blobLifecycle: storage.blobLifecycle,
+        blobGc: storage.blobGc,
+      }),
+    ).toBe(0);
+
+    // 恢复账号并取消批次：解除在途钉选后，reclaimReleasedEvaluationBlobs 立即清理受保护 S3 副本
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(`UPDATE user_accounts SET status='active' WHERE user_id=$1`, [
+        admin1UserId,
+      ]);
+    });
+    await repo.cancelRun(admin1UserId, failBatchId);
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        `UPDATE agent_evaluation_case_jobs SET status='cancelled', claim_token=NULL, lease_until=NULL WHERE evaluation_run_id=$1`,
+        [failBatchId],
+      );
+      await client.query(
+        `UPDATE agent_evaluation_runs SET status='cancelled', cancelled_at=clock_timestamp(), finished_at=clock_timestamp() WHERE id=$1`,
+        [failBatchId],
+      );
+    });
+    await reclaimReleasedEvaluationBlobs(control, storage.attachmentProxy);
+    expect(storage.objects.has(pinKey)).toBe(false);
+  });
+
+  it("物化暂存能跨记录失败、事务第二次发布失败及引用/GC 失败继续回收", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const suiteId = `suite_materialization_fault_${suffix}`;
+    assert.ok(
+      await repo.importCaseFromRun(admin1UserId, "agent_default", suiteId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        suiteName: "物化失败回收",
+      }),
+    );
+    const countResources = async () =>
+      (
+        await administrator.query<{ count: number }>(
+          `SELECT count(*)::int FROM "${schema}".resources WHERE tenant_id=$1`,
+          [admin1TenantId],
+        )
+      ).rows[0]?.count;
+    const stateFor = async (plannedRunId: string) =>
+      (
+        await administrator.query<{ state: string }>(
+          `SELECT state FROM "${schema}".agent_evaluation_materialization_staging WHERE planned_run_id=$1 ORDER BY state`,
+          [plannedRunId],
+        )
+      ).rows.map((row) => row.state);
+    for (const mode of ["staging_record", "blob_commit_cleanup", "second_publication"] as const) {
+      const baseline = await countResources();
+      let publicationWrites = 0;
+      let failed = false;
+      const materializer = createEvaluationProtectedAttachmentMaterializer(
+        storage.protectedCopyReader,
+        storage.resourceUploads,
+        {
+          blobLifecycle: {
+            async releaseUnattachedResourceReference(input) {
+              if (mode === "staging_record") throw new Error("注入引用释放故障");
+              return storage.blobLifecycle.releaseUnattachedResourceReference(input);
+            },
+          },
+          blobGc: {
+            async collectIfUnreachable() {
+              throw new Error("注入对象 GC 故障");
+            },
+          },
+        },
+      );
+      const command = new PgEvaluationCommand(
+        beforeQuery(runtime, (sql) => {
+          if (mode === "staging_record" && sql.includes("SET state='staged'")) {
+            failed = true;
+            throw new Error("注入稳定 Blob 已持久化但暂存记录尚未完成");
+          }
+          if (
+            mode === "second_publication" &&
+            sql.includes("INSERT INTO resources") &&
+            ++publicationWrites === 2
+          ) {
+            failed = true;
+            throw new Error("注入第二次资源发布失败");
+          }
+        }),
+        materializer,
+      );
+      const driver = new PgEvaluationDriver(
+        control,
+        (c) => command.execute(c),
+        (a, t, r) => explorer.evaluationEvidence(a, t, r),
+        { globalLimit: 4, leaseMs: 30_000, pollMs: 60_000 },
+      );
+      const id = `eval_batch_mat_${mode}_${suffix}`;
+      await repo.startRun(admin1UserId, {
+        id,
+        definitionId: "agent_default",
+        suiteId,
+        revisionId: `eval_rev_${suffix}`,
+        maxConcurrency: 1,
+      });
+      const lease = required(await driver.claim(), "未领取物化回归批次");
+      expect(lease.batchId).toBe(id);
+      if (mode !== "second_publication") {
+        storage.faults.failStagingDeleteOnce = mode === "blob_commit_cleanup";
+        expect(await command.execute(lease)).toBe("unavailable");
+        if (mode === "blob_commit_cleanup") failed = !storage.faults.failStagingDeleteOnce;
+      } else {
+        await expect(command.execute(lease)).rejects.toThrow("注入第二次资源发布失败");
+        expect(publicationWrites).toBe(2);
+      }
+      expect(failed).toBe(true);
+      expect(await countResources()).toBe(baseline);
+      const outbox = await administrator.query(
+        `SELECT 1 FROM "${schema}".run_dispatch_outbox WHERE run_id=$1`,
+        [lease.plannedRunId],
+      );
+      expect(outbox.rowCount).toBe(0);
+      const expectedCount = mode === "second_publication" ? 2 : 1;
+      expect(await stateFor(lease.plannedRunId)).toEqual(
+        Array.from({ length: expectedCount }, () => "release_pending"),
+      );
+      // 正常后台代理必须重新发现已进入待释放的操作，即使其上传回执未写入。
+      await repo.cleanupReleasedAttachments(50, { includeStagingCleanup: true });
+      expect(await stateFor(lease.plannedRunId)).toEqual(
+        Array.from({ length: expectedCount }, () => "released"),
+      );
+      const detached = await administrator.query<{ state: string }>(
+        `SELECT ref.state FROM "${schema}".blob_references ref
+          JOIN "${schema}".agent_evaluation_materialization_staging stg
+            ON stg.tenant_id=ref.tenant_id AND stg.blob_operation_id=ref.operation_id
+          WHERE stg.planned_run_id=$1`,
+        [lease.plannedRunId],
+      );
+      expect(detached.rows.map((row) => row.state)).toEqual(
+        Array.from({ length: expectedCount }, () => "released"),
+      );
+      await administrator.query(`DELETE FROM "${schema}".agent_evaluation_runs WHERE id=$1`, [id]);
+    }
+  });
+
+  it("来源轮次过滤无正文和并发新增后，审计精确记录实际返回页", async () => {
+    const missing = `run_audit_missing_${suffix}`;
+    const late = `run_audit_late_${suffix}`;
+    const insertRun = (runId: string) =>
+      administrator.query(
+        `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+       VALUES ($1,$2,$3,'succeeded','normal','2025-01-01',now())`,
+        [sourceTenantId, runId, formalThreadId],
+      );
+    await insertRun(missing);
+    const keys = (items: readonly { tenantId: string; threadId: string; runId: string }[]) =>
+      items.map(({ tenantId, threadId, runId }) => ({ tenantId, threadId, runId }));
+    const audit = (stage: string) =>
+      administrator.query<{ count: number; sources: unknown }>(
+        `SELECT returned_run_count AS count, query_summary->'sources' AS sources
+         FROM "${schema}".admin_run_content_access_audits
+        WHERE actor_user_id=$1 AND query_summary->>'stage'=$2 ORDER BY created_at DESC LIMIT 1`,
+        [admin1UserId, stage],
+      );
+    try {
+      const repo = new PgEvaluationRepository(control);
+      const beforeTurns = required(
+        await repo.listImportThreadTurns(admin1UserId, sourceTenantId, formalThreadId),
+        "缺少轮次",
+      );
+      expect(beforeTurns.length).toBeGreaterThan(1);
+      expect(beforeTurns.map((item) => item.runId)).not.toContain(missing);
+      expect((await audit("list_turns")).rows).toEqual([
+        { count: beforeTurns.length, sources: keys(beforeTurns) },
+      ]);
+      const racing = new PgEvaluationRepository(
+        beforeQuery(control, async (sql) => {
+          if (!sql.includes("JOIN admin_run_import_input_content")) return;
+          await insertRun(late);
+          await administrator.query(
+            `INSERT INTO "${schema}".run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,
+             root_run_id,base_revision_id,context_through_sequence,input_text,initial_projection,initial_projection_digest)
+           SELECT tenant_id,$3,thread_id,workspace_id,$3,base_revision_id,context_through_sequence,
+                  '轮次列表结构匹配之后才出现的正文',initial_projection,initial_projection_digest
+             FROM "${schema}".run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+            [sourceTenantId, normalRunId, late],
+          );
+        }),
+      );
+      const racedTurns = await racing.listImportThreadTurns(
+        admin1UserId,
+        sourceTenantId,
+        formalThreadId,
+      );
+      expect(racedTurns).toEqual(beforeTurns);
+      expect((await audit("list_turns")).rows).toEqual([
+        { count: beforeTurns.length, sources: keys(beforeTurns) },
+      ]);
+      const later = await repo.listImportThreadTurns(admin1UserId, sourceTenantId, formalThreadId);
+      expect(later?.map((item) => item.runId)).toContain(late);
+      const page = await repo.searchImportSourceRuns(admin1UserId, {
+        tenantId: sourceTenantId,
+        threadId: formalThreadId,
+        limit: 1,
+      });
+      expect(page.items).toHaveLength(1);
+      expect(page.nextCursor).toBeDefined();
+      expect((await audit("search_runs")).rows).toEqual([{ count: 1, sources: keys(page.items) }]);
+    } finally {
+      await administrator.query(
+        `DELETE FROM "${schema}".run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+        [sourceTenantId, late],
+      );
+      await administrator.query(`DELETE FROM "${schema}".runs WHERE tenant_id=$1 AND id=ANY($2)`, [
+        sourceTenantId,
+        [late, missing],
+      ]);
+    }
+  });
+
+  it("评测集列表在正文查询前提交降权或停用时不披露、不写返回审计", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const suiteId = `suite_revoked_list_${suffix}`;
+    const imported = required(
+      await repo.importCaseFromRun(admin1UserId, "agent_default", suiteId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        suiteName: "撤权审计回归",
+        caseName: "不得返回的导入名称",
+        assertions: [{ kind: "text_contains", value: "不得返回的导入断言" }],
+      }),
+      "撤权回归缺少导入用例",
+    );
+    expect(imported.testCase.attachments.length).toBeGreaterThan(0);
+    const disclosureCount = async () =>
+      (
+        await administrator.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM "${schema}".admin_run_content_access_audits
+          WHERE actor_user_id=$1 AND returned_run_count>0
+            AND query_summary->>'reason'='评测正文读取'`,
+          [admin1UserId],
+        )
+      ).rows[0]?.count;
+    const setRole = (role: "admin" | "operator") =>
+      administrator.query(
+        `UPDATE "${schema}".platform_control_operators SET role=$2 WHERE user_id=$1`,
+        [admin1UserId, role],
+      );
+    const setAccount = (status: "active" | "disabled") =>
+      administrator.query(`UPDATE "${schema}".user_accounts SET status=$2 WHERE user_id=$1`, [
+        admin1UserId,
+        status,
+      ]);
+    for (const mode of ["role", "account"] as const) {
+      expect(await repo.checkImportContentAccess(admin1UserId)).toEqual({ contentAccess: true });
+      const before = await disclosureCount();
+      let checkedInitialRole = false;
+      const listRace = new PgEvaluationRepository(
+        beforeQuery(control, async (sql) => {
+          if (sql.includes("SELECT role") && sql.includes("FROM platform_control_operators")) {
+            checkedInitialRole = true;
+          }
+          if (!sql.includes("AS suite FROM agent_evaluation_suites")) return;
+          expect(checkedInitialRole).toBe(true);
+          if (mode === "role") expect((await setRole("operator")).rowCount).toBe(1);
+          else expect((await setAccount("disabled")).rowCount).toBe(1);
+        }),
+      );
+      try {
+        const listed = (await listRace.listSuites(admin1UserId, "agent_default")).find(
+          (item) => item.id === suiteId,
+        );
+        expect(listed).toMatchObject({
+          contentAccess: false,
+          cases: [
+            {
+              id: imported.testCase.id,
+              name: "[已脱敏导入用例]",
+              inputText: "",
+              attachments: [],
+              assertions: [],
+            },
+          ],
+        });
+        expect(listed?.cases[0]?.source).toBeUndefined();
+        expect(await disclosureCount()).toBe(before);
+      } finally {
+        if (mode === "role") await setRole("admin");
+        else await setAccount("active");
+      }
+    }
+  });
+
+  it("审计固定列表与历史名称的读取集合；降权拒绝重放快照和助手回复", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const suiteId = `suite_audit_${suffix}`;
+    const initial = { tenantId: sourceTenantId, runId: apiRunId, textOnly: true };
+    const marker = "敏感的历史用例名称";
+    await repo.importCaseFromRun(admin1UserId, "agent_default", suiteId, {
+      ...initial,
+      suiteName: "读取审计",
+      caseName: marker,
+      assertions: [{ kind: "text_contains", value: "不可跳过的断言" }],
+    });
+    const batch = (id: string) => ({
+      id,
+      definitionId: "agent_default",
+      suiteId,
+      revisionId: `eval_rev_${suffix}`,
+      maxConcurrency: 1,
+    });
+    const setAccount = (status: "active" | "disabled") =>
+      administrator.query(`UPDATE "${schema}".user_accounts SET status=$2 WHERE user_id=$1`, [
+        admin1UserId,
+        status,
+      ]);
+    const racedBatch = batch(`eval_batch_downgraded_${suffix}`);
+    const replayRace = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql.includes("INSERT INTO agent_evaluation_case_jobs")) await setAccount("disabled");
+      }),
+    );
+    try {
+      await expect(replayRace.startRun(admin1UserId, racedBatch)).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+      });
+      expect(await repo.readRun(admin1UserId, racedBatch.id)).toBeUndefined();
+    } finally {
+      await setAccount("active");
+    }
+    const left = batch(`eval_batch_audit_left_${suffix}`);
+    const right = batch(`eval_batch_audit_right_${suffix}`);
+    await repo.startRun(admin1UserId, left);
+    await repo.startRun(admin1UserId, right);
+    const saved = await administrator.query<{ assertions_snapshot: unknown }>(
+      `SELECT assertions_snapshot FROM "${schema}".agent_evaluation_case_jobs WHERE evaluation_run_id=$1`,
+      [left.id],
+    );
+    expect(required(saved.rows[0], "缺少完整执行快照").assertions_snapshot).toEqual([
+      { kind: "text_contains", value: "不可跳过的断言" },
+    ]);
+    expect((await repo.readRun(admin2UserId, left.id))?.results[0]?.caseName).toBe(marker);
+    expect((await repo.compareRuns(admin2UserId, left.id, right.id))?.cases[0]?.caseName).toBe(
+      marker,
+    );
+    const reads = await administrator.query<{ batch: string; count: number }>(
+      `SELECT query_summary->>'evaluationRunId' AS batch, count(*)::int
+         FROM "${schema}".admin_run_content_access_audits
+        WHERE query_summary->>'reason'='评测正文读取' AND actor_user_id=$1 AND run_id=$2
+          AND query_summary->>'suiteId'=$3
+        GROUP BY 1`,
+      [admin2UserId, apiRunId, suiteId],
+    );
+    expect(reads.rows).toEqual(
+      expect.arrayContaining([
+        { batch: left.id, count: 2 },
+        { batch: right.id, count: 1 },
+      ]),
+    );
+    await repo.cancelRun(admin1UserId, left.id);
+    await repo.cancelRun(admin1UserId, right.id);
+
+    // 使用没有历史批次引用的用例，才能用受限 Control 的正常删除/导入路径复用 ID。
+    const replaceableSuite = `suite_reused_case_${suffix}`;
+    const reusableId = `case_reused_${suffix}`;
+    const original = required(
+      await repo.importCaseFromRun(admin1UserId, "agent_default", replaceableSuite, {
+        ...initial,
+        suiteName: "用例 ID 复用",
+        caseId: reusableId,
+        caseName: "替换前的名称",
+      }),
+      "缺少待替换的评测用例",
+    );
+    const lateCase = `case_late_audit_${suffix}`;
+    const listRace = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (!sql.includes("AS suite FROM agent_evaluation_suites")) return;
+        expect(await repo.deleteSuite(admin1UserId, "agent_default", replaceableSuite)).toBe(true);
+        for (const caseId of [reusableId, lateCase]) {
+          assert.ok(
+            await repo.importCaseFromRun(admin1UserId, "agent_default", replaceableSuite, {
+              ...initial,
+              runId: normalRunId,
+              suiteName: "用例 ID 复用",
+              caseId,
+              caseName: "审计后可返回的新来源名称",
+            }),
+          );
+        }
+      }),
+    );
+    const listed = await listRace.listSuites(admin1UserId, "agent_default");
+    const listedCases = required(
+      listed.find((item) => item.id === replaceableSuite)?.cases,
+      "缺少用例列表",
+    );
+    expect(listedCases.map((item) => item.id).sort()).toEqual([reusableId, lateCase].sort());
+    const matchedAudit = await administrator.query(
+      `SELECT tenant_id, run_id, query_summary->>'threadId' AS thread_id,
+              query_summary->>'importAuditId' AS import_audit_id, returned_run_count
+         FROM "${schema}".admin_run_content_access_audits
+        WHERE actor_user_id=$1 AND query_summary->>'reason'='评测正文读取'
+          AND query_summary->>'suiteId'=$2
+        ORDER BY query_summary->>'importAuditId'`,
+      [admin1UserId, replaceableSuite],
+    );
+    const expectedAudits = listedCases.map((item) => {
+      expect(item.name).toBe("审计后可返回的新来源名称");
+      const source = required(item.source, "列表缺少新来源");
+      expect(source.runId).toBe(normalRunId);
+      expect(source.importAuditId).not.toBe(original.auditId);
+      return {
+        tenant_id: source.tenantId,
+        run_id: source.runId,
+        thread_id: source.threadId,
+        import_audit_id: source.importAuditId,
+        returned_run_count: 1,
+      };
+    });
+    expect(matchedAudit.rows).toHaveLength(expectedAudits.length);
+    expect(matchedAudit.rows).toEqual(expect.arrayContaining(expectedAudits));
+
+    const withReply = {
+      tenantId: sourceTenantId,
+      runId: normalRunId,
+      includeAssistantReply: true,
+      textOnly: true,
+    };
+    assert.ok(
+      (await repo.previewImportSourceRun(admin1UserId, withReply))?.assistantReply,
+      "源轮次缺少助手回复",
+    );
+    const replyRace = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql.includes("FROM admin_run_import_event_content")) await setAccount("disabled");
+      }),
+    );
+    try {
+      const preview = await replyRace.previewImportSourceRun(admin1UserId, withReply);
+      assert.ok(preview, "降权前用户输入应有审计");
+      expect(preview.assistantReply).toBeUndefined();
+    } finally {
+      await setAccount("active");
+    }
+  });
+
+  it("已写未绑定副本无须发起人对账，绑定提交与回收互斥", async () => {
+    const base = new PgEvaluationRepository(control, storage.attachmentProxy);
+    for (const disableActor of [false, true]) {
+      const reached = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const commandIds: string[] = [];
+      const repo = new PgEvaluationRepository(control, {
+        ...storage.attachmentProxy,
+        async copyFromSource(input) {
+          commandIds.push(input.commandId);
+          await storage.attachmentProxy.copyFromSource(input);
+          if (commandIds.length === 2) {
+            reached.resolve();
+            await resume.promise;
+          }
+        },
+      });
+      const result = repo
+        .importCaseFromRun(
+          admin1UserId,
+          "agent_default",
+          `suite_unbound_${disableActor}_${suffix}`,
+          {
+            tenantId: sourceTenantId,
+            runId: normalRunId,
+            suiteName: "未绑定对账",
+          },
+        )
+        .catch((error: unknown) => error);
+      try {
+        await Promise.race([
+          reached.promise,
+          result.then((value) => {
+            throw new Error("复制未达到暂停点", { cause: value });
+          }),
+        ]);
+        if (disableActor) {
+          await administrator.query(
+            `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`,
+            [admin1UserId],
+          );
+          resume.resolve();
+          expect(await result).toBeInstanceOf(Error);
+        }
+        const keys = await administrator.query<{
+          target_physical_object_key: string;
+          status: string;
+        }>(
+          `UPDATE "${schema}".agent_evaluation_attachment_commands
+            SET expires_at=clock_timestamp()-interval '2 minutes' WHERE command_id=ANY($1)
+            RETURNING target_physical_object_key,status`,
+          [commandIds],
+        );
+        expect(keys.rows.map((row) => row.status)).toEqual(["completed", "completed"]);
+        expect(keys.rows.every((row) => storage.objects.has(row.target_physical_object_key))).toBe(
+          true,
+        );
+        expect(await base.cleanupReleasedAttachments(50, { includeStagingCleanup: false })).toBe(2);
+        expect(keys.rows.every((row) => !storage.objects.has(row.target_physical_object_key))).toBe(
+          true,
+        );
+        resume.resolve();
+        expect(await result).toBeInstanceOf(Error);
+      } finally {
+        resume.resolve();
+        await result;
+        await administrator.query(
+          `UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`,
+          [admin1UserId],
+        );
+      }
+    }
+  });
+
+  it("真实 API 单次代理：并发重放、认领后过期、终态写失败以及迟到 PUT 围栏", async () => {
+    for (const mode of ["expired", "db_failure", "late_put"] as const) {
+      const entered = Promise.withResolvers<string>();
+      const resume = Promise.withResolvers<void>();
+      let faultArmed = mode === "db_failure";
+      const handler = new PgEvaluationAttachmentCommandHandler(
+        beforeQuery(runtime, (sql) => {
+          if (faultArmed && sql.includes("SET status=$3")) {
+            faultArmed = false;
+            throw new Error("注入终态登记故障");
+          }
+        }),
+        storage.attachmentStore,
+      );
+      storage.faults.beforeProtectedPut = async (key) => {
+        entered.resolve(key);
+        await resume.promise;
+      };
+      let pending: ReturnType<typeof handler.execute> | undefined;
+      let capturedStatus: string | undefined;
+      const repo = new PgEvaluationRepository(control, {
+        ...storage.attachmentProxy,
+        async copyFromSource(input) {
+          if (pending) return storage.attachmentProxy.copyFromSource(input);
+          const command = { ...input, action: "copy_from_source" as const };
+          pending = handler.execute(command).catch(() => ({ status: "unavailable" }));
+          await Promise.race([
+            entered.promise,
+            pending.then(() => {
+              throw new Error("代理未进入 PUT");
+            }),
+          ]);
+          expect(await handler.execute(command)).toEqual({ status: "stale" });
+          await administrator.query(
+            `UPDATE "${schema}".agent_evaluation_attachment_commands
+            SET expires_at=clock_timestamp()-interval '1 second' WHERE command_id=$1`,
+            [input.commandId],
+          );
+          if (mode === "late_put") throw new Error("模拟代理调用先超时");
+          resume.resolve();
+          const result = await pending;
+          capturedStatus = result.status;
+          if (result.status !== "completed") throw new Error("复制未确认");
+        },
+      });
+      try {
+        const result = repo.importCaseFromRun(
+          admin1UserId,
+          "agent_default",
+          `suite_proxy_${mode}_${suffix}`,
+          {
+            tenantId: sourceTenantId,
+            runId: normalRunId,
+            suiteName: "真实代理故障",
+          },
+        );
+        if (mode === "expired") {
+          assert.ok(await result, "认领后过期不应阻止终态提交");
+          expect(capturedStatus).toBe("completed");
+        } else {
+          await expect(result).rejects.toMatchObject({ code: "UNAVAILABLE" });
+          const key = await entered.promise;
+          expect(storage.objects.get(key)?.body.byteLength).toBe(0);
+          if (mode === "db_failure") expect(capturedStatus).toBe("unavailable");
+          resume.resolve();
+          expect(await pending).not.toMatchObject({ status: "completed" });
+          expect(storage.objects.get(key)?.body.byteLength).toBe(0);
+          const status = await administrator.query<{ status: string }>(
+            `SELECT status FROM "${schema}".agent_evaluation_attachment_commands
+              WHERE action='copy_from_source' AND target_physical_object_key=$1`,
+            [key],
+          );
+          expect(status.rows).toEqual([{ status: "fenced" }]);
+        }
+      } finally {
+        resume.resolve();
+        await pending;
+        storage.faults.beforeProtectedPut = undefined;
+      }
+    }
+  });
+
+  it("6. 发布门槛失效、Commit-Unknown 对账、删除重试保留台账与受保护 Down 迁移护栏", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const definitions = new PgAgentDefinitionRepository(control);
+    const gateSuiteId = `suite_gate_${suffix}`;
+    const draftRevId = `eval_rev_${suffix}`;
+
+    // 6a. 在 Suite v1 写入通过结果，再导入新用例触发 content_version+1，确认发布门槛拒绝旧版本结果
+    await repo.saveSuite(admin1UserId, {
+      id: gateSuiteId,
+      definitionId: "agent_default",
+      name: "发布门槛集",
+      description: "",
+      cases: [
+        {
+          id: `case_gate_v1_${suffix}`,
+          name: "初始用例",
+          inputText: "hi",
+          attachments: [],
+          assertions: [{ kind: "text_contains", value: "ok" }],
+        },
+      ],
+    });
+    const gateBatch1 = `eval_batch_gate_${suffix}`;
+    await repo.startRun(admin1UserId, {
+      id: gateBatch1,
+      definitionId: "agent_default",
+      suiteId: gateSuiteId,
+      revisionId: draftRevId,
+      maxConcurrency: 1,
+    });
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      const plannedRow = await client.query<{ planned_run_id: string }>(
+        "SELECT planned_run_id FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 LIMIT 1",
+        [gateBatch1],
+      );
+      const gatePlannedRunId = required(
+        plannedRow.rows[0],
+        "缺少门槛批次的计划 Run",
+      ).planned_run_id;
+      await client.query(
+        `INSERT INTO threads(tenant_id, id, created_by_user_id, title, status, is_playground, is_evaluation, agent_definition_id, created_at, updated_at)
+         VALUES ($1, $2, $3, 'gate eval', 'active', false, true, 'agent_default', now(), now()) ON CONFLICT DO NOTHING`,
+        [admin1TenantId, gatePlannedRunId, admin1UserId],
+      );
+      await client.query(
+        `INSERT INTO runs(tenant_id, id, thread_id, status, origin, created_at, updated_at)
+         VALUES ($1, $2, $2, 'succeeded', 'evaluation', now(), now()) ON CONFLICT DO NOTHING`,
+        [admin1TenantId, gatePlannedRunId],
+      );
+      await client.query(
+        `UPDATE agent_evaluation_case_jobs SET status='completed', run_id=$2 WHERE evaluation_run_id=$1`,
+        [gateBatch1, gatePlannedRunId],
+      );
+      await client.query(
+        `INSERT INTO agent_evaluation_results(evaluation_run_id, suite_id, case_id, tenant_id, run_id, outcome, assertion_results)
+         VALUES ($1, $2, $3, $4, $5, 'passed', '[{"passed":true,"reason":"通过"}]'::jsonb)`,
+        [gateBatch1, gateSuiteId, `case_gate_v1_${suffix}`, admin1TenantId, gatePlannedRunId],
+      );
+      await client.query(
+        `UPDATE agent_evaluation_runs SET status='completed', passed_cases=1, total_cases=1, finished_at=clock_timestamp() WHERE id=$1`,
+        [gateBatch1],
+      );
+    });
+
+    // 导入用例到同一评测集 -> content_version 从 1 升为 2
+    const importedGate = await repo.importCaseFromRun(admin1UserId, "agent_default", gateSuiteId, {
+      tenantId: sourceTenantId,
+      runId: normalRunId,
+      caseId: `case_gate_imp_${suffix}`,
+    });
+    expect(importedGate?.testCase.id).toBe(`case_gate_imp_${suffix}`);
+    const defMeta = (await definitions.listDefinitions(admin1UserId)).items.find(
+      (i) => i.definition.id === "agent_default",
+    );
+    assert.ok(defMeta, "缺少预期评测数据：defMeta");
+    await expect(
+      definitions.publish({
+        actorUserId: admin1UserId,
+        definitionId: "agent_default",
+        revisionId: draftRevId,
+        idempotencyKey: `pub_gate_${suffix}`,
+        expectedGeneration: defMeta.definition.generation,
+        evaluationGate: { suiteId: gateSuiteId, minimumPassRate: 1 },
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+
+    // 6b. S3 删除瞬态失败时保留 released_blobs，下一轮重试成功释放
+    const releaseSuiteId = `suite_release_retry_${suffix}`;
+    const relImp = await repo.importCaseFromRun(admin1UserId, "agent_default", releaseSuiteId, {
+      tenantId: sourceTenantId,
+      runId: normalRunId,
+      caseId: `case_rel_retry_${suffix}`,
+      suiteName: "删除重试集",
+    });
+    assert.ok(relImp, "未导入待释放副本");
+    const releasedCopy = relImp.testCase.attachments[0];
+    assert.ok(releasedCopy?.kind === "protected_copy", "缺少待释放的受保护副本");
+    const relCopyId = releasedCopy.copyId;
+    const relKeyRow = (
+      await administrator.query<{ physical_object_key: string }>(
+        `SELECT physical_object_key FROM "${schema}".agent_evaluation_case_attachments WHERE copy_id=$1`,
+        [relCopyId],
+      )
+    ).rows[0];
+    const relKey = required(relKeyRow, "缺少待释放对象键").physical_object_key;
+    storage.faults.failDeleteOnce = true;
+    expect(await repo.deleteSuite(admin1UserId, "agent_default", releaseSuiteId)).toBe(true);
+    // 因第一次 DeleteObject 注入失败，S3 对象与 released_blobs 均应安全保留
+    expect(storage.objects.has(relKey)).toBe(true);
+    const pendingRel = await administrator.query(
+      `SELECT 1 FROM "${schema}".agent_evaluation_released_blobs WHERE copy_id=$1`,
+      [relCopyId],
+    );
+    expect(pendingRel.rowCount).toBe(1);
+
+    // 下一轮重试成功删除
+    await reclaimReleasedEvaluationBlobs(control, storage.attachmentProxy);
+    expect(storage.objects.has(relKey)).toBe(false);
+    const clearedRel = await administrator.query(
+      `SELECT 1 FROM "${schema}".agent_evaluation_released_blobs WHERE copy_id=$1`,
+      [relCopyId],
+    );
+    expect(clearedRel.rowCount).toBe(0);
+
+    // 6c. 存在孤儿 command 且过期后的后台回收清理
+    const staleOrphanCopy = `copy_orphan_${suffix}`;
+    const staleOrphanKey = `agent-worker/stable/evaluation_catalog/evaluation/sha256/${sha256(sourcePdfBytes)}/incarnations/${randomUUID()}`;
+    storage.objects.set(staleOrphanKey, {
+      body: sourcePdfBytes,
+      sha256: sha256(sourcePdfBytes),
+      mediaType: "application/pdf",
+    });
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        `INSERT INTO agent_evaluation_attachment_commands(
+           command_id, command_token, action, actor_user_id, audit_id,
+           source_tenant_id, source_thread_id, source_run_id,
+           source_resource_id, source_version_id, copy_id, incarnation_id,
+           sha256, size_bytes, media_type, source_physical_object_key, target_physical_object_key,
+           status, expires_at
+         ) VALUES (
+           $1, $2::uuid, 'copy_from_source', $3, $4,
+           $5, $6, $7, $8, $9, $10, $11::uuid,
+           $12, $13, 'application/pdf', $14, $15,
+           'unknown', clock_timestamp() - interval '120 seconds'
+         )`,
+        [
+          `cmd_orphan_${suffix}`,
+          randomUUID(),
+          admin1UserId,
+          `audit_orphan_${suffix}`,
+          sourceTenantId,
+          formalThreadId,
+          normalRunId,
+          sourceResourceId,
+          sourceVersionId,
+          staleOrphanCopy,
+          randomUUID(),
+          sha256(sourcePdfBytes),
+          sourcePdfBytes.byteLength,
+          sourceResourceKey,
+          staleOrphanKey,
+        ],
+      );
+    });
+    await reclaimReleasedEvaluationBlobs(control, storage.attachmentProxy);
+    expect(storage.objects.get(staleOrphanKey)?.body.byteLength).toBe(0);
+
+    // 6c-2. 提交结果未知（TransactionCommitUnknownError）对账：已落库保留活对象，未落库自动回收孤儿对象
+    const unknownSuiteId = `suite_unknown_${suffix}`;
+    function poolWithCommitFault(mode: "committed_drop" | "rolledback_drop"): Pool {
+      let armed = true;
+      return new Proxy(control, {
+        get(target, prop, receiver) {
+          if (prop === "connect") {
+            return async () => {
+              const client = await target.connect();
+              const rawQuery = client.query.bind(client);
+              let sawCaseInsert = false;
+              const wrapped = Object.create(client) as typeof client;
+              wrapped.query = ((...args: unknown[]) => {
+                const sql =
+                  typeof args[0] === "string"
+                    ? args[0]
+                    : typeof args[0] === "object" && args[0] !== null && "text" in args[0]
+                      ? String((args[0] as { text: unknown }).text)
+                      : "";
+                if (sql.includes("INSERT INTO agent_evaluation_cases")) {
+                  sawCaseInsert = true;
+                }
+                if (armed && sawCaseInsert && sql === "COMMIT") {
+                  armed = false;
+                  return (async () => {
+                    await (rawQuery as (s: string) => Promise<unknown>)(
+                      mode === "committed_drop" ? "COMMIT" : "ROLLBACK",
+                    );
+                    throw Object.assign(new Error("simulated network drop after commit"), {
+                      code: "ECONNRESET",
+                    });
+                  })();
+                }
+                return (rawQuery as (...a: unknown[]) => unknown)(...args);
+              }) as typeof client.query;
+              return wrapped;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
+
+    const committedUnknownRepo = new PgEvaluationRepository(
+      poolWithCommitFault("committed_drop"),
+      storage.attachmentProxy,
+    );
+    const reconciled = await committedUnknownRepo.importCaseFromRun(
+      admin1UserId,
+      "agent_default",
+      unknownSuiteId,
+      {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        caseId: `case_unknown_committed_${suffix}`,
+        suiteName: "未知提交对账集",
+      },
+    );
+    expect(reconciled?.testCase.id).toBe(`case_unknown_committed_${suffix}`);
+    const committedKeyRow = await administrator.query<{ physical_object_key: string }>(
+      `SELECT physical_object_key FROM "${schema}".agent_evaluation_case_attachments
+        WHERE suite_id=$1 AND case_id=$2 LIMIT 1`,
+      [unknownSuiteId, `case_unknown_committed_${suffix}`],
+    );
+    expect(
+      storage.objects.has(
+        required(committedKeyRow.rows[0], "未知提交对账后缺少已绑定副本").physical_object_key,
+      ),
+    ).toBe(true);
+
+    const rolledBackUnknownRepo = new PgEvaluationRepository(
+      poolWithCommitFault("rolledback_drop"),
+      storage.attachmentProxy,
+    );
+    const objectsBeforeAbort = new Set(storage.objects.keys());
+    await expect(
+      rolledBackUnknownRepo.importCaseFromRun(admin1UserId, "agent_default", unknownSuiteId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        caseId: `case_unknown_aborted_${suffix}`,
+      }),
+    ).rejects.toThrow();
+    // 未落库的 orphan S3 对象必须被及时释放，不影响先前已提交的活对象
+    expect([...storage.objects.keys()].sort()).toEqual([...objectsBeforeAbort].sort());
+    expect(
+      storage.objects.has(
+        required(committedKeyRow.rows[0], "未知提交对账后缺少已绑定副本").physical_object_key,
+      ),
+    ).toBe(true);
+
+    // 6d. Down 迁移护栏：存在已导入用例或受保护副本时拒绝降级；清理完成后顺利回滚并可再次前滚
+    const migrations = await loadMigrations();
+    const importMigration = required(
+      migrations.find((migration) => migration.name === "evaluation_thread_import"),
+      "缺少真实对话导入迁移",
+    );
+    const targetVersion =
+      migrations.findLast((migration) => migration.version < importMigration.version)?.version ?? 0;
+    await expect(
+      migrateDown(migrator, {
+        ...security,
+        targetVersion,
+        allowDestructive: true,
+        environment: "test",
+      }),
+    ).rejects.toMatchObject({ cause: { code: "P0001" } });
+
+    // 清理测试创建的导入用例/运行/待回收台账后验证 down + up
+    await withTransaction(administrator, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("DELETE FROM agent_evaluation_runs");
+    });
+    for (const suite of await repo.listSuites(admin1UserId, "agent_default")) {
+      if (suite.cases.some((item) => item.source !== undefined)) {
+        expect(await repo.deleteSuite(admin1UserId, "agent_default", suite.id)).toBe(true);
+      }
+    }
+    // 模拟停发后留存的非复制命令与已写未绑定副本；不可直接清空台账绕过护栏。
+    const pendingCopy = `cmd_pending_down_${suffix}`;
+    const unresolvedId = randomUUID();
+    const unresolvedKey = `agent-worker/stable/evaluation_catalog/evaluation/sha256/${sha256(sourcePdfBytes)}/incarnations/${unresolvedId}`;
+    await administrator.query(
+      `INSERT INTO "${schema}".agent_evaluation_attachment_commands(
+         command_id,command_token,action,actor_user_id,audit_id,source_tenant_id,source_thread_id,source_run_id,
+         source_resource_id,source_version_id,copy_id,incarnation_id,sha256,size_bytes,media_type,
+         source_physical_object_key,target_physical_object_key,status,expires_at
+       ) VALUES ($1,$2,'copy_from_source',$3,'audit_pending_down',$4,$5,$6,$7,$8,$9,$10,$11,$12,
+                 'application/pdf',$13,$14,'completed',clock_timestamp()-interval '2 minutes')`,
+      [
+        pendingCopy,
+        randomUUID(),
+        admin1UserId,
+        sourceTenantId,
+        formalThreadId,
+        normalRunId,
+        sourceResourceId,
+        sourceVersionId,
+        `copy_pending_down_${suffix}`,
+        unresolvedId,
+        sha256(sourcePdfBytes),
+        sourcePdfBytes.byteLength,
+        sourceResourceKey,
+        unresolvedKey,
+      ],
+    );
+    storage.objects.set(unresolvedKey, {
+      body: sourcePdfBytes,
+      sha256: sha256(sourcePdfBytes),
+      mediaType: "application/pdf",
+    });
+    await expect(
+      migrateDown(migrator, {
+        ...security,
+        targetVersion,
+        allowDestructive: true,
+        environment: "test",
+      }),
+    ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    expect(storage.objects.has(unresolvedKey)).toBe(true);
+    const nonCopy = await administrator.query<{ command_id: string }>(
+      `INSERT INTO "${schema}".agent_evaluation_attachment_commands(command_id,command_token,action,status,expires_at)
+       VALUES ($1,$2,'cleanup_staging','issued', clock_timestamp()-interval '2 minutes'),
+              ($3,$4,'cleanup_staging','executing', clock_timestamp()-interval '2 minutes'),
+              ($5,$6,'cleanup_staging','unknown', clock_timestamp()-interval '2 minutes') RETURNING command_id`,
+      [
+        `cmd_down_issued_${suffix}`,
+        randomUUID(),
+        `cmd_down_exec_${suffix}`,
+        randomUUID(),
+        `cmd_down_unknown_${suffix}`,
+        randomUUID(),
+      ],
+    );
+    await repo.cleanupReleasedAttachments(50, { includeStagingCleanup: true });
+    expect(storage.objects.has(unresolvedKey)).toBe(false);
+    const nonCopyStatus = await administrator.query<{ status: string }>(
+      `SELECT status FROM "${schema}".agent_evaluation_attachment_commands WHERE command_id=ANY($1)`,
+      [nonCopy.rows.map((row) => row.command_id)],
+    );
+    expect(nonCopyStatus.rows).toEqual([
+      { status: "aborted" },
+      { status: "aborted" },
+      { status: "aborted" },
+    ]);
+    const remaining = await administrator.query<{ status: string; count: number }>(
+      `SELECT status, count(*)::int FROM "${schema}".agent_evaluation_attachment_commands
+        WHERE (action='copy_from_source' AND status NOT IN ('reclaimed','fenced'))
+           OR (action<>'copy_from_source' AND status IN ('issued','executing','unknown')) GROUP BY status`,
+    );
+    expect(remaining.rows, "未完成命令阻止 down").toEqual([]);
+    await migrateDown(migrator, {
+      ...security,
+      targetVersion,
+      allowDestructive: true,
+      environment: "test",
+    });
+    await migrateUp(migrator, security);
+  });
+
+  it("未发、明确拒绝和可能迟到的物化 PUT 均安全收敛；真实排空后可 down/up", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const suiteId = `suite_upload_permit_${suffix}`;
+    assert.ok(
+      await repo.importCaseFromRun(admin1UserId, "agent_default", suiteId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        suiteName: "物化上传许可回归",
+      }),
+    );
+    const staging = async (runId: string) =>
+      required(
+        (
+          await administrator.query<{
+            blob_operation_id: string;
+            state: string;
+            upload_state: string;
+            blob_status: string;
+          }>(
+            `SELECT stg.blob_operation_id, stg.state, stg.upload_state, op.status AS blob_status
+       FROM "${schema}".agent_evaluation_materialization_staging stg JOIN "${schema}".blob_commits op
+         ON op.tenant_id=stg.tenant_id AND op.operation_id=stg.blob_operation_id
+       WHERE stg.planned_run_id=$1 ORDER BY stg.blob_operation_id LIMIT 1`,
+            [runId],
+          )
+        ).rows[0],
+        "缺少物化 PUT 台账",
+      );
+    const clean = () => repo.cleanupReleasedAttachments(50, { includeStagingCleanup: true });
+    for (const mode of ["before_put", "rejected", "late_put", "drain"] as const) {
+      let putCount = 0;
+      const entered = Promise.withResolvers<string>();
+      const resume = Promise.withResolvers<void>();
+      storage.faults.beforeEvaluationPut = async (key) => {
+        putCount += 1;
+        entered.resolve(key);
+        if (mode === "rejected") return "rejected";
+        if (mode === "drain") throw new Error("注入 PUT 超时，写入结果未知");
+        if (mode === "late_put") await resume.promise;
+        return undefined;
+      };
+      const lifecycle = new PgBlobLifecycleRepository(
+        beforeQuery(runtime, (sql) => {
+          if (mode === "before_put" && sql.includes("SET upload_state='admitted'")) {
+            throw new Error("Blob 操作已登记，发放写许可前退出");
+          }
+        }),
+        { objectPrefix: "agent-worker" },
+      );
+      const writer = new DurableResourceBlobWriter(
+        lifecycle,
+        storage.blobStore,
+        16 * 1_024 * 1_024,
+        storage.blobGc,
+        storage.blobStore,
+      );
+      const uploads = new ResourceUploadService(
+        new DurableResourceUploadBlobAdapter(writer),
+        new PgResourceUploadRepository(runtime),
+        { maxBytes: 16 * 1_024 * 1_024, now: () => isoTimestamp(new Date().toISOString()) },
+      );
+      // 禁用请求内清理，模拟退出后只剩数据库台账与后台代理。
+      const command = new PgEvaluationCommand(
+        runtime,
+        createEvaluationProtectedAttachmentMaterializer(storage.protectedCopyReader, uploads),
+      );
+      const driver = new PgEvaluationDriver(
+        control,
+        (c) => command.execute(c),
+        (a, t, r) => explorer.evaluationEvidence(a, t, r),
+        { globalLimit: 4, leaseMs: 30_000, pollMs: 60_000 },
+      );
+      const id = `eval_batch_upload_${mode}_${suffix}`;
+      await repo.startRun(admin1UserId, {
+        id,
+        definitionId: "agent_default",
+        suiteId,
+        revisionId: `eval_rev_${suffix}`,
+        maxConcurrency: 1,
+      });
+      const lease = required(await driver.claim(), "未领取物化上传回归批次");
+      expect(lease.batchId).toBe(id);
+      const pending = command.execute(lease);
+      try {
+        if (mode === "late_put") {
+          await Promise.race([
+            entered.promise,
+            pending.then(() => {
+              throw new Error("未发出物化 PUT");
+            }),
+          ]);
+        } else {
+          expect(await pending).toBe("unavailable");
+        }
+        const intent = await staging(lease.plannedRunId);
+        expect(intent).toMatchObject({
+          state: "preparing",
+          blob_status: "upload_pending",
+          upload_state:
+            mode === "before_put" ? "not_admitted" : mode === "rejected" ? "rejected" : "admitted",
+        });
+        const key = `agent-worker/tenants/${admin1TenantId}/staging/resource/${intent.blob_operation_id}`;
+        expect(putCount).toBe(mode === "before_put" ? 0 : 1);
+        expect(storage.objects.has(key)).toBe(false);
+        expect(await repo.cancelRun(admin1UserId, id)).toBe(true);
+        await administrator.query(`DELETE FROM "${schema}".agent_evaluation_runs WHERE id=$1`, [
+          id,
+        ]);
+        if (mode === "drain")
+          expect(await repo.deleteSuite(admin1UserId, "agent_default", suiteId)).toBe(true);
+        storage.faults.failEvaluationFence = true;
+        await clean();
+        if (mode === "before_put" || mode === "rejected") {
+          expect(await staging(lease.plannedRunId)).toMatchObject({
+            state: "released",
+            blob_status: "abandoned",
+            upload_state: intent.upload_state,
+          });
+          expect(storage.objects.has(key)).toBe(false);
+          continue;
+        }
+        expect(await staging(lease.plannedRunId)).toMatchObject({
+          state: "release_pending",
+          blob_status: "upload_pending",
+          upload_state: "admitted",
+        });
+        const migrations = await loadMigrations();
+        const current = required(
+          migrations.find((migration) => migration.name === "evaluation_thread_import"),
+          "缺少真实对话导入迁移",
+        );
+        const targetVersion =
+          migrations.findLast((migration) => migration.version < current.version)?.version ?? 0;
+        const down = () =>
+          migrateDown(migrator, {
+            ...security,
+            targetVersion,
+            allowDestructive: true,
+            environment: "test",
+          });
+        if (mode === "drain")
+          await expect(down()).rejects.toMatchObject({ cause: { code: "P0001" } });
+        storage.faults.failEvaluationFence = false;
+        await clean();
+        expect(await staging(lease.plannedRunId)).toMatchObject({
+          state: "released",
+          blob_status: "abandoned",
+          upload_state: "fenced",
+        });
+        expect(storage.objects.get(key)?.body.byteLength).toBe(0);
+        resume.resolve();
+        expect(await pending).toBe("unavailable");
+        expect(putCount).toBe(1);
+        expect(storage.objects.get(key)?.body.byteLength).toBe(0);
+        if (mode === "drain") {
+          await down();
+          await migrateUp(migrator, security);
+          expect(storage.objects.get(key)?.body.byteLength).toBe(0);
+        }
+      } finally {
+        resume.resolve();
+        await pending;
+        storage.faults.beforeEvaluationPut = undefined;
+        storage.faults.failEvaluationFence = false;
+      }
+    }
+  });
+});

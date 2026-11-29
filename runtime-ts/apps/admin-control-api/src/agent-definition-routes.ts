@@ -10,8 +10,6 @@ import {
   AdminAgentDefinitionListSchema,
   type AdminAgentGeneration,
   AdminAgentGenerationSchema,
-  type AdminPublishAgentRevision,
-  AdminPublishAgentRevisionSchema,
   AdminAgentRevisionHistorySchema,
   type AdminCreateAgentDefinition,
   AdminCreateAgentDefinitionSchema,
@@ -345,22 +343,6 @@ export function registerAgentDefinitionRoutes(
       });
       return reply.code(201).send(success(request, result));
     },
-  );
-  app.post<{ Params: RevisionPath; Body: AdminPublishAgentRevision }>(
-    `${base}/:definitionId/revisions/:revisionId/publish`,
-    {
-      preValidation: json,
-      schema: {
-        params: revisionPath,
-        body: AdminPublishAgentRevisionSchema,
-        response: response(AgentDefinitionDtoSchema),
-      },
-    },
-    async (request) =>
-      success(
-        request,
-        await agents.publish({ ...(await command(request)), ...request.params, ...request.body }),
-      ),
   );
   app.post<{ Params: DefinitionPath; Body: AdminAgentGeneration }>(
     `${base}/:definitionId/deactivate`,

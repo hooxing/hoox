@@ -15,6 +15,7 @@ export type EvaluationCaseFileFormat =
 type FailureCode = Extract<
   EvaluationRedesignErrorEnvelope["error"]["code"],
   | "FORBIDDEN"
+  | "EVALUATION_GATES_BLOCKED"
   | "NOT_FOUND"
   | "CONFLICT"
   | "INVALID_REQUEST"

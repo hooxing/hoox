@@ -96,7 +96,7 @@ import type { PiModelCatalogPort } from "./pi-model-catalog.js";
 import { registerIntegrationRoutes, type IntegrationAdminPort } from "./integration-routes.js";
 import { registerRunExplorerRoutes, type RunExplorerRouteService } from "./run-explorer-routes.js";
 import {
-  registerIndependentEvaluationRoutes,
+  registerEvaluationRedesignRoutes,
   type IndependentEvaluationAdminPort,
 } from "./evaluation-redesign-routes.js";
 import { registerEvaluationRoutes, type EvaluationAdminPort } from "./evaluation-routes.js";
@@ -388,11 +388,17 @@ export function createAdminControlApiApp(
       },
     });
   }
-  if (dependencies.independentEvaluations) {
-    registerIndependentEvaluationRoutes(app, dependencies.independentEvaluations, {
-      actor,
-      requireJson,
-    });
+  if (dependencies.independentEvaluations || dependencies.agents) {
+    registerEvaluationRedesignRoutes(
+      app,
+      {
+        ...(dependencies.independentEvaluations
+          ? { evaluations: dependencies.independentEvaluations }
+          : {}),
+        ...(dependencies.agents ? { agents: dependencies.agents } : {}),
+      },
+      { actor, requireJson },
+    );
   }
   if (dependencies.evaluations) {
     registerEvaluationRoutes(app, dependencies.evaluations, {

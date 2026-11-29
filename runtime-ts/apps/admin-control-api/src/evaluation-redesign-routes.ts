@@ -3,7 +3,12 @@ import {
   EvaluationRedesignError,
   parseEvaluationRedesignJson,
 } from "@hoox/admin-control";
-import { EvaluationImportForbidden, type PgEvaluationRepository } from "@hoox/persistence/admin";
+import {
+  AgentDefinitionAccessError,
+  type AgentDefinitionAdminRepositoryPort,
+  EvaluationImportForbidden,
+  type PgEvaluationRepository,
+} from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import {
   type EvaluationRedesignErrorEnvelope,
@@ -37,15 +42,14 @@ export type IndependentEvaluationAdminPort = Pick<
   >;
 };
 
+type AgentGatePort = Pick<
+  AgentDefinitionAdminRepositoryPort,
+  "getEvaluationGates" | "replaceEvaluationGates" | "precheckEvaluationGates" | "publish"
+>;
+
 type ImplementedRoute = Exclude<
   EvaluationRedesignRoute,
-  | "getMatrix"
-  | "getBatchCase"
-  | "getCaseTrajectory"
-  | "getGates"
-  | "replaceGates"
-  | "precheckGates"
-  | "publishRevision"
+  "getMatrix" | "getBatchCase" | "getCaseTrajectory"
 >;
 type Request<R extends ImplementedRoute> = EvaluationRedesignRequest<R>;
 type Response<R extends ImplementedRoute> = EvaluationRedesignResponse<R>;
@@ -57,6 +61,7 @@ const failure = {
   FORBIDDEN: [403, "没有该评测操作所需的权限"],
   NOT_FOUND: [404, "评测对象不存在"],
   CONFLICT: [409, "评测对象版本、状态或请求键冲突"],
+  EVALUATION_GATES_BLOCKED: [409, "未达到 Agent 发布门槛"],
   PAYLOAD_TOO_LARGE: [413, "评测请求超过受理限制"],
   UNSUPPORTED_MEDIA_TYPE: [415, "不支持的评测请求媒体类型"],
   INTERNAL: [500, "评测操作失败"],
@@ -68,6 +73,7 @@ function failureCode(error: unknown): Failure | undefined {
   if (error instanceof EvaluationRedesignError) return error.code;
   if (
     error instanceof EvaluationImportForbidden ||
+    error instanceof AgentDefinitionAccessError ||
     (error instanceof AdminControlServiceError && error.code === "NOT_AUTHORIZED")
   )
     return "FORBIDDEN";
@@ -75,6 +81,13 @@ function failureCode(error: unknown): Failure | undefined {
     if (error.code === "CONSTRAINT_VIOLATION") return "INVALID_REQUEST";
     if (error.code === "CONFLICT") return "CONFLICT";
     if (error.code === "UNAVAILABLE") return "DEPENDENCY_UNAVAILABLE";
+    if (
+      error.cause &&
+      typeof error.cause === "object" &&
+      "code" in error.cause &&
+      error.cause.code === "42501"
+    )
+      return "FORBIDDEN";
   }
   if (typeof error === "object" && error !== null) {
     if ("validation" in error || ("statusCode" in error && error.statusCode === 400))
@@ -92,9 +105,9 @@ function rejectUnless<T>(value: T | undefined): T {
   return value;
 }
 
-export function registerIndependentEvaluationRoutes(
+export function registerEvaluationRedesignRoutes(
   app: FastifyInstance,
-  repo: IndependentEvaluationAdminPort,
+  ports: { evaluations?: IndependentEvaluationAdminPort; agents?: AgentGatePort },
   helpers: {
     actor(request: FastifyRequest): Promise<string>;
     requireJson(request: FastifyRequest): void;
@@ -186,6 +199,43 @@ export function registerIndependentEvaluationRoutes(
         },
       });
     }
+    const agents = ports.agents;
+    if (agents) {
+      route("getGates", (actor, { params }) =>
+        agents.getEvaluationGates(actor, params.definitionId),
+      );
+      route("replaceGates", (actor, { params, headers, body }) =>
+        agents.replaceEvaluationGates({
+          ...params,
+          ...body,
+          actorUserId: actor,
+          idempotencyKey: headers["idempotency-key"],
+        }),
+      );
+      route("precheckGates", (actor, { params }) =>
+        agents.precheckEvaluationGates(actor, params.definitionId, params.revisionId),
+      );
+      route("publishRevision", async (actor, { params, headers, body }) => {
+        const result = await agents.publish({
+          ...params,
+          ...body,
+          actorUserId: actor,
+          idempotencyKey: headers["idempotency-key"],
+        });
+        return {
+          ...result,
+          availability:
+            result.availability.mode === "all_tenants"
+              ? result.availability
+              : {
+                  mode: "selected_tenants" as const,
+                  tenantIds: [...result.availability.tenantIds],
+                },
+        };
+      });
+    }
+    const repo = ports.evaluations;
+    if (!repo) return;
     route("listSuites", (actor, { query }) => repo.independent.listSuites(actor, query));
     route("createSuite", (actor, { body }) => repo.independent.createSuite(actor, body));
     route("getSuite", (actor, { params }) => repo.independent.getSuite(actor, params.suiteId));

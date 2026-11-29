@@ -17,7 +17,20 @@
 | `POST s/import-case`；`GET s/cases/:caseId/attachments/:copyId/content` | 导入指定真实轮次到已存在的套件（要求内容版本）；按套件、用例、副本绑定审计下载。 |
 | `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
 
-管理员可保存工具参数断言；参数证据接通前，有调用而无参数证据的判定为未知，不作为通过。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。矩阵、用例详情轨迹和持久化 Agent 门槛尚未切换。
+管理员可保存工具参数断言；参数证据接通前，有调用而无参数证据的判定为未知，不作为通过。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。矩阵和用例详情轨迹尚未切换。
+
+## Agent 发布门槛
+
+以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布；仅具备 `run_content.read` 的 active admin 可改规则。
+
+| 方法与路径 | 请求与结果 |
+| --- | --- |
+| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates` 和 `rules`。 |
+| `PUT /evaluation-gates` | 用 `Idempotency-Key`、`expectedGeneration` 和 `rules` 整体替换。每条规则指定 `suiteId`、`minimumPassRateBps`（0–10000）和 `mode`（`block` 或 `warn`），空数组显式清除。版本变化或引用已归档套件返回 `409`；不存在的套件返回 `404`。 |
+| `GET /revisions/:revisionId/evaluation-gates` | 返回 `decision` 和逐条 `state`（`met`、`below_threshold`、`missing`、`stale`、`incomplete`）；没有可用证据时不返回 `batchId` 和 `passRate`。预检不是发布许可。 |
+| `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。阻断返回 `409 EVALUATION_GATES_BLOCKED` 和规则明细，不生效；只告警则发布成功，响应附 `evaluationGateWarnings`（无告警为 `[]`）。同键成功重试回放原响应。 |
+
+被门槛引用的套件归档返回 `409`、`details.kind=suite_in_use` 和 `definitionIds`，须先解绑。判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#评测集与发布门槛)。
 
 ## 切换前的旧 Agent 路径
 
@@ -35,7 +48,7 @@
 
 附件引用支持 `resourceId + versionId` 和 Artifact。用例断言由结构化 Schema 校验，可配置回复包含文本、回复正则、是否调用指定工具、Artifact 名称或类型以及评审模型最低分。正则限 256 字符，不支持分组、转义且最多一个量词，避免执行不受界定的回溯表达式。
 
-旧接口仅识别有旧 Agent 路径标签的评测集。切换前的发布请求仍可选择同路径标签的评测集与最低通过率；数据库在发布 Revision 的同一事务中校验该草稿 Revision 的最新完整评测结果，不满足门槛时发布事务回滚。摘要中的 `passRate` 是通过数除以总用例数，空批次为 0。详情用 `queued`、`running` 区分未结算用例，`unknown` 表示结果无法确认。
+旧接口仅识别有旧 Agent 路径标签的评测集；不会更改 Agent 的发布门槛。摘要中的 `passRate` 是通过数除以总用例数，空批次为 0。详情用 `queued`、`running` 区分未结算用例，`unknown` 表示结果无法确认。
 
 `EVALUATION_POLL_MS` 配置控制面轮询间隔（50–60000 毫秒，默认 1000），`EVALUATION_GLOBAL_CONCURRENCY` 配置跨批次总并发（1–1024，默认 8，各控制面实例应保持一致）。`maxConcurrency` 另行限制单一批次。API 服务地址复用 `ADMIN_CONTROL_IDENTITY_API_URL`，只接受 HTTPS 或本机回环 HTTP。
 
@@ -60,4 +73,4 @@
 ## 已知限制
 
 - `operator` 不可写评测集或用例，但可以取消批次。取消要求请求能通过上游身份认证、操作者仍有有效平台角色、批次属于路径中的 Agent；它不再读取批次正文，也不额外要求账号或个人 Membership 处于 active。
-- 发布门槛由发布请求自选：有发布权限的调用方可以指定套件和最低通过率，也可以省略门槛。评测不是不可绕过的发布策略，单项模型评分也不能作为抗提示注入的安全保证。
+- 发布请求不能替换或省略 Agent 已保存的规则。单项模型评分不能作为抗提示注入的安全保证。

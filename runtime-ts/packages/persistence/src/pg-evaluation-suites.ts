@@ -165,7 +165,7 @@ const suiteColumns = `suite.id, jsonb_strip_nulls(jsonb_build_object(
   'suiteId',suite.id,'name',suite.name,'description',suite.description,'contentVersion',suite.content_version,
   'status',CASE WHEN suite.archived_at IS NULL THEN 'active' ELSE 'archived' END,
   'caseCount',(SELECT count(*) FROM agent_evaluation_cases c WHERE c.suite_id=suite.id AND c.removed_at IS NULL),
-  'recentBatch',recent.info,'gateDefinitionIds','[]'::jsonb,'updatedAt',suite.updated_at
+  'recentBatch',recent.info,'gateDefinitionIds',COALESCE((SELECT jsonb_agg(g.definition_id ORDER BY g.definition_id) FROM agent_evaluation_gates g WHERE g.suite_id=suite.id),'[]'::jsonb),'updatedAt',suite.updated_at
 )) AS info`;
 const suiteSource = `FROM agent_evaluation_suites suite
 LEFT JOIN LATERAL (
@@ -396,9 +396,11 @@ export class PgIndependentEvaluationSuites {
         await client.query<SuiteRow>(
           `SELECT ${suiteColumns} ${suiteSource}
         WHERE ($1::text IS NULL OR (suite.created_at,suite.id)<(SELECT prior.created_at,prior.id FROM agent_evaluation_suites prior WHERE prior.id=$1))
-          AND ($2 OR suite.archived_at IS NULL) AND NOT $3::boolean
+          AND ($2 OR suite.archived_at IS NULL)
+          AND (NOT $3::boolean OR EXISTS(SELECT 1 FROM agent_evaluation_gates g WHERE g.suite_id=suite.id AND ($5::text IS NULL OR g.definition_id=$5)))
           AND ($4::text IS NULL OR strpos(lower(suite.name),lower($4))>0 OR strpos(lower(suite.description),lower($4))>0)
-          AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$5))
+          AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$5)
+            OR EXISTS(SELECT 1 FROM agent_evaluation_gates g WHERE g.suite_id=suite.id AND g.definition_id=$5))
         ORDER BY suite.created_at DESC,suite.id DESC LIMIT $6`,
           [
             page.after,
@@ -466,6 +468,15 @@ export class PgIndependentEvaluationSuites {
       await requireEvaluationRole(client, actor, true);
       await lockEvaluationSuite(client, suiteId, expected);
       await requireEvaluationRole(client, actor, true);
+      const references = await client.query<{ definition_id: string }>(
+        "SELECT definition_id FROM agent_evaluation_gates WHERE suite_id=$1 ORDER BY definition_id",
+        [suiteId],
+      );
+      if (references.rows.length > 0)
+        throw new EvaluationRedesignError("CONFLICT", {
+          kind: "suite_in_use",
+          definitionIds: references.rows.map((row) => row.definition_id),
+        });
       await client.query(
         "UPDATE agent_evaluation_suites SET archived_at=clock_timestamp() WHERE id=$1",
         [suiteId],

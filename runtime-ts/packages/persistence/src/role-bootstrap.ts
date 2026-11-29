@@ -1280,6 +1280,14 @@ async function hasAgentEvaluationExecutionState(
   return result.rows[0]?.present === true;
 }
 
+async function hasEvaluationGateState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationImportState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_case_attachments',$1::text)) IS NOT NULL
@@ -1686,6 +1694,7 @@ export async function activeTablePolicy(
     policy.set("agent_evaluation_commands", new Set());
     policy.set("agent_evaluation_export_audits", new Set());
   }
+  if (await hasEvaluationGateState(client, schema)) policy.set("agent_evaluation_gates", new Set());
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
   }
@@ -2879,6 +2888,9 @@ async function assertAdminControlBoundary(
     allowed.set("agent_evaluation_export_audits", new Set(["INSERT"]));
     allowed.set("admin_evaluation_run_usage", new Set(["SELECT"]));
     allowed.set("admin_evaluation_review_usage", new Set(["SELECT"]));
+  }
+  if (enabled && (await hasEvaluationGateState(client, context.schema))) {
+    allowed.set("agent_evaluation_gates", new Set(["SELECT", "INSERT", "DELETE"]));
   }
   const evaluationImportEnabled =
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
@@ -4451,6 +4463,11 @@ async function grantAdminControlAccess(
          GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_commands TO ${control};
          GRANT INSERT ON TABLE ${schema}.agent_evaluation_export_audits TO ${control};
          GRANT SELECT ON TABLE ${schema}.admin_evaluation_run_usage,${schema}.admin_evaluation_review_usage TO ${control}`,
+      );
+    }
+    if (await hasEvaluationGateState(client, context.schema)) {
+      await client.query(
+        `GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
       );
     }
     if (evaluationImportEnabled) {

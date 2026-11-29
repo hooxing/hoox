@@ -17,6 +17,7 @@
   "dependencies": {
     "@hoox/protocol": "workspace:*",
     "@hoox/run-contracts": "workspace:*",
-    "@hoox/trajectory": "workspace:*"
+    "@hoox/trajectory": "workspace:*",
+    "@sinclair/typebox": "0.34.52"
   }
 }

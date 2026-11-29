@@ -811,7 +811,7 @@ export class PgAgentDefinitionRepository
         await validateDraft(client, revision.content);
         if (input.evaluationGate !== undefined) {
           const suite = await client.query<{ content_version: string }>(
-            "SELECT content_version::text FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
+            "SELECT content_version::text FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 AND archived_at IS NULL FOR UPDATE",
             [input.evaluationGate.suiteId, input.definitionId],
           );
           const suiteVersion = suite.rows[0]?.content_version;
@@ -829,7 +829,7 @@ export class PgAgentDefinitionRepository
                FROM agent_evaluation_suites suite
                JOIN agent_evaluation_runs run ON run.suite_id=suite.id
                LEFT JOIN agent_evaluation_results result ON result.evaluation_run_id=run.id
-              WHERE suite.id=$1 AND suite.definition_id=$2 AND run.revision_id=$3
+              WHERE suite.id=$1 AND suite.definition_id=$2 AND run.definition_id=$2 AND run.revision_id=$3
                 AND run.suite_version=$4 AND suite.content_version=$4
                 AND run.status='completed' AND run.total_cases>0
               GROUP BY run.id ORDER BY run.finished_at DESC LIMIT 1`,

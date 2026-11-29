@@ -95,6 +95,10 @@ import type { IdentityAdminService } from "./identity-configuration.js";
 import type { PiModelCatalogPort } from "./pi-model-catalog.js";
 import { registerIntegrationRoutes, type IntegrationAdminPort } from "./integration-routes.js";
 import { registerRunExplorerRoutes, type RunExplorerRouteService } from "./run-explorer-routes.js";
+import {
+  registerIndependentEvaluationRoutes,
+  type IndependentEvaluationAdminPort,
+} from "./evaluation-redesign-routes.js";
 import { registerEvaluationRoutes, type EvaluationAdminPort } from "./evaluation-routes.js";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 import type { SkillPublicationService } from "@hoox/skill";
@@ -143,6 +147,7 @@ export interface AdminControlApiDependencies {
   readonly externalTools?: ExternalToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
   readonly evaluations?: EvaluationAdminPort;
+  readonly independentEvaluations?: IndependentEvaluationAdminPort;
   readonly auth: AuthContextResolver;
   readonly control: ControlServiceContract;
   readonly controlAccess?: { resolveRole(userId: string): Promise<string | undefined> };
@@ -381,6 +386,12 @@ export function createAdminControlApiApp(
       notFound: () => {
         throw new AdminControlApiFailure("not_found");
       },
+    });
+  }
+  if (dependencies.independentEvaluations) {
+    registerIndependentEvaluationRoutes(app, dependencies.independentEvaluations, {
+      actor,
+      requireJson,
     });
   }
   if (dependencies.evaluations) {

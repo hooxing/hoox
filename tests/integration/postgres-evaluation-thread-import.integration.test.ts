@@ -2282,80 +2282,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     }
   });
 
-  it("已写未绑定副本无须发起人对账，绑定提交与回收互斥", async () => {
-    const base = new PgEvaluationRepository(control, storage.attachmentProxy);
-    for (const disableActor of [false, true]) {
-      const reached = Promise.withResolvers<void>();
-      const resume = Promise.withResolvers<void>();
-      const commandIds: string[] = [];
-      const repo = new PgEvaluationRepository(control, {
-        ...storage.attachmentProxy,
-        async copyFromSource(input) {
-          commandIds.push(input.commandId);
-          await storage.attachmentProxy.copyFromSource(input);
-          if (commandIds.length === 2) {
-            reached.resolve();
-            await resume.promise;
-          }
-        },
-      });
-      const result = repo
-        .importCaseFromRun(
-          admin1UserId,
-          "agent_default",
-          `suite_unbound_${disableActor}_${suffix}`,
-          {
-            tenantId: sourceTenantId,
-            runId: normalRunId,
-            suiteName: "未绑定对账",
-          },
-        )
-        .catch((error: unknown) => error);
-      try {
-        await Promise.race([
-          reached.promise,
-          result.then((value) => {
-            throw new Error("复制未达到暂停点", { cause: value });
-          }),
-        ]);
-        if (disableActor) {
-          await administrator.query(
-            `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`,
-            [admin1UserId],
-          );
-          resume.resolve();
-          expect(await result).toBeInstanceOf(Error);
-        }
-        const keys = await administrator.query<{
-          target_physical_object_key: string;
-          status: string;
-        }>(
-          `UPDATE "${schema}".agent_evaluation_attachment_commands
-            SET expires_at=clock_timestamp()-interval '2 minutes' WHERE command_id=ANY($1)
-            RETURNING target_physical_object_key,status`,
-          [commandIds],
-        );
-        expect(keys.rows.map((row) => row.status)).toEqual(["completed", "completed"]);
-        expect(keys.rows.every((row) => storage.objects.has(row.target_physical_object_key))).toBe(
-          true,
-        );
-        expect(await base.cleanupReleasedAttachments(50, { includeStagingCleanup: false })).toBe(2);
-        expect(keys.rows.every((row) => !storage.objects.has(row.target_physical_object_key))).toBe(
-          true,
-        );
-        resume.resolve();
-        expect(await result).toBeInstanceOf(Error);
-      } finally {
-        resume.resolve();
-        await result;
-        await administrator.query(
-          `UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`,
-          [admin1UserId],
-        );
-      }
-    }
-  });
-
   it("真实 API 单次代理：并发重放、认领后过期、终态写失败以及迟到 PUT 围栏", async () => {
     for (const mode of ["expired", "db_failure", "late_put"] as const) {
       const entered = Promise.withResolvers<string>();
@@ -2976,9 +2902,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       }
     }
   });
-  it("评测导入快照与评审出站共用重放审计；只在当前授权和来源审计下读取评分理由", async () => {
-    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
-    const suiteId = `suite_review_import_${suffix}`;
+  async function seedReviewSuite(repo: PgEvaluationRepository, tag: string, withCopies = false) {
+    const suiteId = `suite_review_${tag}_${suffix}`;
     const definitionId = "agent_default";
     const providerKey = `review_import_${suffix}`;
     const reviewerModel = {
@@ -2992,7 +2917,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await administrator.query(
       `INSERT INTO "${schema}".admin_control_config_revisions
        (object_kind,object_key,revision,configuration,configuration_digest,created_by)
-       VALUES('model_provider',$1,1,$2::jsonb,$3,$4)`,
+       VALUES('model_provider',$1,1,$2::jsonb,$3,$4) ON CONFLICT DO NOTHING`,
       [
         providerKey,
         JSON.stringify({
@@ -3026,7 +2951,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await administrator.query(
       `INSERT INTO "${schema}".admin_control_active_configs
        (object_kind,object_key,revision,generation,activated_by,reason)
-       VALUES('model_provider',$1,1,1,$2,'评测测试发布')`,
+       VALUES('model_provider',$1,1,1,$2,'评测测试发布') ON CONFLICT DO NOTHING`,
       [providerKey, admin1UserId],
     );
     await repo.saveSuite(admin1UserId, {
@@ -3043,12 +2968,19 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       await repo.importCaseFromRun(admin1UserId, definitionId, suiteId, {
         tenantId: sourceTenantId,
         runId: normalRunId,
-        textOnly: true,
+        textOnly: !withCopies,
         caseName: name,
         assertions: [{ kind: "model_score", minimumScore: 0.8 }],
       }),
       "缺少导入用例",
     );
+    return { suiteId, definitionId, reviewerModel, reviewerRubric, imported, name };
+  }
+
+  it("评测导入快照与评审出站共用重放审计；只在当前授权和来源审计下读取评分理由", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const { suiteId, definitionId, reviewerModel, reviewerRubric, imported, name } =
+      await seedReviewSuite(repo, "import");
     expect(
       (await repo.listSuites(admin1UserId, definitionId)).find((item) => item.id === suiteId),
     ).toMatchObject({ reviewerModel, reviewerRubric });
@@ -3184,5 +3116,582 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     }
     expect(prepared).toBe(2);
     expect(sent).toBe(1);
+  });
+
+  it("独立套件迁移保留在途 D5 钉选和评审；跨 Agent 和文件路径遵循服务端权限", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const { suiteId: historySuite, imported } = await seedReviewSuite(repo, "migration", true);
+    const copies = imported.testCase.attachments.filter((a) => a.kind === "protected_copy");
+    expect(copies).toHaveLength(2);
+    const keys = (
+      await administrator.query<{ physical_object_key: string }>(
+        `SELECT physical_object_key FROM "${schema}".agent_evaluation_case_attachments WHERE suite_id=$1`,
+        [historySuite],
+      )
+    ).rows.map((row) => row.physical_object_key);
+    const materializer = createEvaluationProtectedAttachmentMaterializer(
+      storage.protectedCopyReader,
+      storage.resourceUploads,
+      { blobLifecycle: storage.blobLifecycle, blobGc: storage.blobGc },
+    );
+    const command = new PgEvaluationCommand(runtime, materializer);
+    const reviewBatch = `eval_old_review_${suffix}`;
+    await repo.startRun(admin1UserId, {
+      id: reviewBatch,
+      suiteId: historySuite,
+      definitionId: "agent_default",
+      revisionId: `eval_rev_${suffix}`,
+      maxConcurrency: 1,
+    });
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      async () => ({ finalText: "已核对", toolNames: [], artifacts: [] }),
+      { globalLimit: 32, leaseMs: 30_000, pollMs: 60_000 },
+      async () => async () => ({
+        score: 0.95,
+        reason: "历史评分理由",
+        inputTokens: 20,
+        outputTokens: 8,
+      }),
+    );
+    const oldReviewLease = required(await driver.claim(), "缺少迁移前评审租约");
+    expect(oldReviewLease.batchId).toBe(reviewBatch);
+    expect(await command.execute(oldReviewLease)).toBe("active");
+    await administrator.query(`UPDATE "${schema}".runs SET status='succeeded' WHERE id=$1`, [
+      oldReviewLease.plannedRunId,
+    ]);
+    await driver.process(oldReviewLease);
+    expect(
+      await repo.previewBatch(admin1UserId, historySuite, {
+        expectedContentVersion: (await repo.independent.getSuite(admin1UserId, historySuite))
+          .contentVersion,
+        targets: [{ definitionId: "agent_default", revisionId: `eval_rev_${suffix}` }],
+        maxConcurrency: 1,
+      }),
+    ).toMatchObject({
+      totalRuns: 1,
+      estimate: { reviewUsage: { tokens: { input: 20, output: 8 } } },
+    });
+    const second = required(
+      await repo.importCaseFromRun(admin1UserId, "agent_default", historySuite, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        textOnly: true,
+        caseName: "第二条迁移用例",
+      }),
+      "缺少升级用例",
+    );
+    const activeBatch = `eval_migrating_${suffix}`;
+    await repo.startRun(admin1UserId, {
+      id: activeBatch,
+      suiteId: historySuite,
+      definitionId: "agent_default",
+      revisionId: `eval_rev_${suffix}`,
+      maxConcurrency: 1,
+    });
+    const migrations = await loadMigrations();
+    const migration = required(
+      migrations.find((row) => row.name === "independent_evaluation_suites"),
+      "缺少独立套件迁移",
+    );
+    await migrateDown(migrator, {
+      ...security,
+      targetVersion: migrations.findLast((row) => row.version < migration.version)?.version ?? 0,
+      allowDestructive: true,
+      environment: "test",
+    });
+    const before = (
+      await administrator.query(
+        `SELECT
+      (SELECT count(*)::text FROM "${schema}".agent_evaluation_batch_attachments WHERE evaluation_run_id=$1) AS pins,
+      (SELECT count(*)::text FROM "${schema}".agent_evaluation_model_review_results WHERE suite_id=$2) AS reviews`,
+        [activeBatch, historySuite],
+      )
+    ).rows[0];
+    expect(Number(before?.pins)).toBeGreaterThan(0);
+    expect(Number(before?.reviews)).toBeGreaterThan(0);
+    await migrateUp(migrator, security);
+    const old = await repo.getBatch(operatorUserId, historySuite, reviewBatch);
+    expect(old).toMatchObject({
+      target: { definitionId: "agent_default" },
+      passedCases: 1,
+      metrics: { reviewUsage: { tokens: { input: 20, output: 8 } } },
+    });
+    const redacted = await repo.independent.listCases(operatorUserId, historySuite, {});
+    expect(redacted).toMatchObject({
+      contentAccess: false,
+      items: [
+        { imported: true, name: "[已脱敏导入用例]" },
+        { imported: true, name: "[已脱敏导入用例]" },
+      ],
+    });
+    expect(redacted.items.every((item) => !("content" in item))).toBe(true);
+    const lease = required(await driver.claim(), "独立迁移后应恢复旧队列");
+    expect(lease.batchId).toBe(activeBatch);
+    expect(await command.execute(lease)).toBe("active");
+    expect(
+      await repo.cancelIndependentBatch(noAccountOperatorId, historySuite, activeBatch),
+    ).toMatchObject({ cancellation: "requested" });
+    expect(
+      await repo.cancelIndependentBatch(noAccountOperatorId, historySuite, activeBatch),
+    ).toMatchObject({ cancellation: "already_requested" });
+    await expect(
+      repo.getBatch(operatorUserId, "suite_not_matching", activeBatch),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const original = await repo.independent.getSuite(admin1UserId, historySuite);
+    await expect(
+      repo.independent.exportCaseFile(admin1UserId, historySuite, {
+        format: "csv",
+        contentVersion: original.contentVersion,
+      }),
+    ).rejects.toMatchObject({
+      details: { kind: "attachments_require_confirmation", affectedCaseCount: 1 },
+    });
+    await expect(
+      repo.independent.exportCaseFile(operatorUserId, historySuite, {
+        format: "csv",
+        contentVersion: original.contentVersion,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const visible = await repo.independent.listCases(admin1UserId, historySuite, { limit: 1 });
+    expect(visible.contentAccess && visible.items[0]?.content.source?.runId).toBe(normalRunId);
+    expect(visible.nextCursor).toBeDefined();
+    expect(
+      (
+        await repo.independent.listCases(admin1UserId, historySuite, {
+          cursor: required(visible.nextCursor, "缺少用例第二页游标"),
+          contentVersion: visible.contentVersion,
+        })
+      ).items,
+    ).toHaveLength(1);
+    const race = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql.includes("WITH scope AS MATERIALIZED"))
+          await administrator.query(
+            `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+            [admin1UserId],
+          );
+      }),
+    );
+    try {
+      expect(await race.independent.listCases(admin1UserId, historySuite, {})).toMatchObject({
+        contentAccess: false,
+      });
+    } finally {
+      await administrator.query(
+        `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
+        [admin1UserId],
+      );
+    }
+
+    const pinCounts = await administrator.query(
+      `SELECT
+      (SELECT count(*)::text FROM "${schema}".agent_evaluation_batch_attachments WHERE evaluation_run_id=$1) AS pins,
+      (SELECT count(*)::text FROM "${schema}".agent_evaluation_model_review_results WHERE suite_id=$2) AS reviews`,
+      [activeBatch, historySuite],
+    );
+    expect(pinCounts.rows[0]).toEqual(before);
+    const copyId = required(copies[0], "缺少迁移前副本").copyId;
+    const copied = await repo.readProtectedAttachmentContent(admin1UserId, {
+      suiteId: historySuite,
+      caseId: imported.testCase.id,
+      copyId,
+    });
+    expect(copied?.body.byteLength).toBeGreaterThan(0);
+    expect(
+      await repo.readProtectedAttachmentContent(admin1UserId, {
+        suiteId: "suite_mismatch",
+        caseId: imported.testCase.id,
+        copyId,
+      }),
+    ).toBeUndefined();
+    await expect(
+      repo.independent.updateCases(admin1UserId, historySuite, {
+        expectedContentVersion: original.contentVersion,
+        operations: [
+          { op: "retire", caseId: imported.testCase.id },
+          { op: "update", caseId: second.testCase.id, changes: { attachments: copies } },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await repo.independent.listCases(admin1UserId, historySuite, {})).toMatchObject({
+      contentVersion: original.contentVersion,
+      items: expect.arrayContaining([expect.objectContaining({ caseId: imported.testCase.id })]),
+    });
+    const edited = await repo.independent.updateCases(admin1UserId, historySuite, {
+      expectedContentVersion: original.contentVersion,
+      operations: [
+        {
+          op: "update",
+          caseId: imported.testCase.id,
+          changes: { name: "已编辑用例", attachments: copies },
+        },
+        { op: "retire", caseId: second.testCase.id },
+      ],
+    });
+    expect(edited).toMatchObject({
+      contentVersion: original.contentVersion + 1,
+      changedCaseIds: [imported.testCase.id, second.testCase.id],
+    });
+    expect(await repo.independent.listCases(admin1UserId, historySuite, {})).toMatchObject({
+      items: [
+        { caseId: imported.testCase.id, name: "已编辑用例", content: { attachments: copies } },
+      ],
+    });
+    await expect(
+      repo.independent.listCases(admin1UserId, historySuite, {
+        cursor: required(visible.nextCursor, "缺少用例游标"),
+        contentVersion: visible.contentVersion,
+      }),
+    ).rejects.toMatchObject({
+      details: { kind: "content_version", currentContentVersion: edited.contentVersion },
+    });
+    await repo.independent.archiveSuite(admin1UserId, historySuite, edited.contentVersion);
+    expect(keys.every((key) => storage.objects.has(key))).toBe(true);
+    expect(
+      await repo.readProtectedAttachmentContent(admin1UserId, {
+        suiteId: historySuite,
+        caseId: imported.testCase.id,
+        copyId,
+      }),
+    ).toBeUndefined();
+    await administrator.query(`UPDATE "${schema}".runs SET status='cancelled' WHERE id=$1`, [
+      lease.plannedRunId,
+    ]);
+    await driver.process(lease);
+    await repo.cleanupReleasedAttachments(50, { includeStagingCleanup: false });
+    expect(keys.some((key) => storage.objects.has(key))).toBe(false);
+    const roleBoundaries = await withTransaction(control, async (client) => {
+      await client.query("SELECT set_config('app.user_id',$1,true)", [operatorUserId]);
+      return client.query(`SELECT
+        has_column_privilege(current_user,'agent_evaluation_cases','input_text','SELECT') AS direct_body,
+        has_column_privilege(current_user,'agent_evaluation_case_jobs','case_snapshot','SELECT') AS snapshot,
+        has_column_privilege(current_user,'agent_evaluation_model_review_attempts','claim_token','UPDATE') AS attempt_write,
+        (SELECT count(*)::int FROM agent_evaluation_commands) AS foreign_commands`);
+    });
+    expect(roleBoundaries.rows[0]).toEqual({
+      direct_body: false,
+      snapshot: false,
+      attempt_write: false,
+      foreign_commands: 0,
+    });
+
+    const anotherAgent = `agent_cross_${suffix}`;
+    const revision = `revision_cross_${suffix}`;
+    await administrator.query(
+      `INSERT INTO "${schema}".agent_definitions(id,status,availability_mode) VALUES($1,'draft','all_tenants')`,
+      [anotherAgent],
+    );
+    await administrator.query(
+      `INSERT INTO "${schema}".agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
+      SELECT $1,$2,1,'draft',content,content_digest,$3 FROM "${schema}".agent_revisions WHERE id=$4`,
+      [revision, anotherAgent, admin1UserId, `eval_rev_${suffix}`],
+    );
+    const suite = await repo.independent.createSuite(admin1UserId, {
+      name: "独立跨 Agent",
+      description: "",
+    });
+    let actor = admin1UserId;
+    const app = createAdminControlApiApp({
+      independentEvaluations: repo,
+      auth: { resolve: async () => ({ userId: userId(actor) }) },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+    try {
+      const base = `/v1/admin/control/evaluation-suites/${suite.suiteId}`;
+      const payload =
+        '{"name":"=1+2","inputText":"正文；不是公式","assertions":[{"kind":"text_contains","value":"不会出现"}]}\n';
+      const headers = {
+        "content-type": "application/x-ndjson",
+        "idempotency-key": "test-case-file-0001",
+      };
+      const upload = `${base}/cases/import?format=jsonl&mode=commit&expectedContentVersion=1`;
+      const spoof = await app.inject({
+        method: "POST",
+        url: upload,
+        headers,
+        payload: payload.replace(
+          '"assertions"',
+          '"attachments":[{"kind":"protected_copy","copyId":"copy_fake"}],"assertions"',
+        ),
+      });
+      expect(spoof.statusCode, spoof.body).toBe(400);
+      expect(spoof.json()).toMatchObject({ details: { kind: "invalid_case_file" } });
+      expect(spoof.body).not.toContain("copy_fake");
+      const uploaded = await app.inject({ method: "POST", url: upload, headers, payload });
+      expect(uploaded.statusCode, uploaded.body).toBe(200);
+      expect(uploaded.json().data).toMatchObject({ mode: "commit", contentVersion: 2 });
+      expect(
+        (await app.inject({ method: "POST", url: upload, headers, payload })).json().data,
+      ).toEqual(uploaded.json().data);
+      const mismatched = await app.inject({
+        method: "POST",
+        url: upload,
+        headers,
+        payload: payload.replace("=1+2", "=2+3"),
+      });
+      expect(mismatched.statusCode).toBe(409);
+      const update = await app.inject({
+        method: "PATCH",
+        url: base,
+        payload: { expectedContentVersion: 1, changes: { name: "失效写入" } },
+      });
+      expect(update.statusCode, update.body).toBe(409);
+      expect(update.json()).toMatchObject({
+        details: { kind: "content_version", currentContentVersion: 2 },
+      });
+      const exported = await app.inject({
+        url: `${base}/cases/export?format=csv&contentVersion=2`,
+      });
+      expect(exported.statusCode, exported.body).toBe(200);
+      expect(exported.headers).toMatchObject({
+        "content-type": "text/csv; charset=utf-8",
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+        "x-evaluation-content-version": "2",
+      });
+      expect(exported.body).toContain('"""=1+2');
+      expect(
+        (
+          await administrator.query(
+            `SELECT count(*)::int AS count FROM "${schema}".agent_evaluation_export_audits WHERE suite_id=$1`,
+            [suite.suiteId],
+          )
+        ).rows[0]?.count,
+      ).toBe(1);
+      const input = {
+        expectedContentVersion: 2,
+        maxConcurrency: 1,
+        targets: [
+          { definitionId: anotherAgent, revisionId: revision },
+          { definitionId: "agent_default", revisionId: `eval_rev_${suffix}` },
+        ],
+      };
+      const impossible = await app.inject({
+        method: "POST",
+        url: `${base}/batches`,
+        headers: { "idempotency-key": "test-launch-mismatch-01" },
+        payload: {
+          ...input,
+          targets: [input.targets[0], { definitionId: "agent_default", revisionId: revision }],
+        },
+      });
+      expect(impossible.statusCode, impossible.body).toBe(400);
+      const wrongTarget = await app.inject({
+        method: "POST",
+        url: `${base}/batches`,
+        headers: { "idempotency-key": "test-launch-mismatch-02" },
+        payload: {
+          ...input,
+          targets: [
+            input.targets[0],
+            { definitionId: anotherAgent, revisionId: `eval_rev_${suffix}` },
+          ],
+        },
+      });
+      expect(wrongTarget.statusCode, wrongTarget.body).toBe(404);
+      expect((await repo.listBatches(admin1UserId, suite.suiteId, {})).items).toEqual([]);
+      expect(await repo.previewBatch(admin1UserId, suite.suiteId, input)).toMatchObject({
+        totalRuns: 2,
+        estimate: null,
+      });
+      const launched = await app.inject({
+        method: "POST",
+        url: `${base}/batches`,
+        headers: { "idempotency-key": "test-launch-cross-0001" },
+        payload: input,
+      });
+      expect(launched.statusCode, launched.body).toBe(201);
+      expect(launched.json().data.batches).toHaveLength(2);
+      const batch = launched.json().data.batches[0];
+      const peer = launched.json().data.batches[1];
+      expect(peer.target.definitionId).toBe("agent_default");
+      expect(
+        await repo.cancelIndependentBatch(admin1UserId, suite.suiteId, peer.batchId),
+      ).toMatchObject({ cancellation: "requested" });
+      expect(batch).toMatchObject({
+        target: { definitionId: anotherAgent, revisionId: revision },
+        suiteVersion: 2,
+        totalCases: 1,
+      });
+      expect(
+        (
+          await repo.independent.listSuites(operatorUserId, { definitionId: anotherAgent })
+        ).items.map((x) => x.suiteId),
+      ).toContain(suite.suiteId);
+      const crossDriver = new PgEvaluationDriver(
+        control,
+        (request) => new PgEvaluationCommand(runtime).execute(request),
+        async () => ({ finalText: "不同输出", toolNames: [], artifacts: [] }),
+        { globalLimit: 32, leaseMs: 30_000, pollMs: 60_000 },
+      );
+      const cross = required(await crossDriver.claim(), "没有跨 Agent 任务");
+      expect(cross.batchId).toBe(batch.batchId);
+      expect(await new PgEvaluationCommand(runtime).execute(cross)).toBe("active");
+      await administrator.query(`UPDATE "${schema}".runs SET status='succeeded' WHERE id=$1`, [
+        cross.plannedRunId,
+      ]);
+      await crossDriver.process(cross);
+      expect(await repo.getBatch(operatorUserId, suite.suiteId, batch.batchId)).toMatchObject({
+        failedCases: 1,
+        totalCases: 1,
+      });
+      const duplicate = await app.inject({
+        method: "PATCH",
+        url: `${base}/cases`,
+        headers: { "content-type": "application/json" },
+        payload:
+          '{"expectedContentVersion":2,"operations":[{"op":"add","value":{"name":"表格用例","inputText":"","attachments":[],"assertions":[{"kind":"tool_called_args","toolName":"refund","expectedArgs":{"amount":25,"amount":50}}]}}]}',
+      });
+      expect(duplicate.statusCode, duplicate.body).toBe(400);
+      const tableEdit = await app.inject({
+        method: "PATCH",
+        url: `${base}/cases`,
+        payload: {
+          expectedContentVersion: 2,
+          operations: [
+            {
+              op: "add",
+              value: { name: "表格用例", inputText: "正文", assertions: [], attachments: [] },
+            },
+          ],
+        },
+      });
+      expect(tableEdit.statusCode, tableEdit.body).toBe(200);
+      expect(tableEdit.json().data).toMatchObject({
+        contentVersion: 3,
+        changedCaseIds: [expect.any(String)],
+      });
+      const importedSource = await app.inject({
+        method: "POST",
+        url: `${base}/import-case`,
+        payload: {
+          tenantId: sourceTenantId,
+          runId: normalRunId,
+          expectedContentVersion: 3,
+          textOnly: true,
+        },
+      });
+      expect(importedSource.statusCode, importedSource.body).toBe(201);
+      expect(importedSource.json().data).toMatchObject({
+        contentVersion: 4,
+        testCase: { imported: true, content: { attachments: [], source: { runId: normalRunId } } },
+      });
+      actor = operatorUserId;
+      const denied = await app.inject({ method: "POST", url: upload, headers, payload });
+      expect(denied.statusCode, denied.body).toBe(403);
+      await expect(
+        migrateDown(migrator, {
+          ...security,
+          targetVersion:
+            migrations.findLast((row) => row.version < migration.version)?.version ?? 0,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
+
+  it("独立导入副本在失权、版本冲突和过期并发下不绑定并可回收", async () => {
+    const base = new PgEvaluationRepository(control, storage.attachmentProxy);
+    for (const mode of ["expiry", "disabled", "version"] as const) {
+      const suite = await base.independent.createSuite(admin1UserId, {
+        name: `未绑定对账 ${mode}`,
+        description: "",
+      });
+      const reached = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const commandIds: string[] = [];
+      const repo = new PgEvaluationRepository(control, {
+        ...storage.attachmentProxy,
+        async copyFromSource(input) {
+          commandIds.push(input.commandId);
+          await storage.attachmentProxy.copyFromSource(input);
+          if (commandIds.length === 2) {
+            reached.resolve();
+            await resume.promise;
+          }
+        },
+      });
+      const result = repo
+        .importIndependentCase(admin1UserId, suite.suiteId, {
+          tenantId: sourceTenantId,
+          runId: normalRunId,
+          expectedContentVersion: suite.contentVersion,
+        })
+        .catch((error: unknown) => error);
+      try {
+        await Promise.race([
+          reached.promise,
+          result.then((value) => {
+            throw new Error("复制未达到暂停点", { cause: value });
+          }),
+        ]);
+        if (mode === "version") {
+          const current = await base.independent.updateSuite(admin1UserId, suite.suiteId, {
+            expectedContentVersion: suite.contentVersion,
+            changes: { name: "复制中编辑" },
+          });
+          const keys = await administrator.query<{ key: string }>(
+            `SELECT target_physical_object_key AS key FROM "${schema}".agent_evaluation_attachment_commands WHERE command_id=ANY($1)`,
+            [commandIds],
+          );
+          expect(keys.rows).toHaveLength(2);
+          expect(keys.rows.every(({ key }) => storage.objects.has(key))).toBe(true);
+          resume.resolve();
+          expect(await result).toMatchObject({
+            code: "CONFLICT",
+            details: { kind: "content_version", currentContentVersion: current.contentVersion },
+          });
+          await base.cleanupReleasedAttachments(50, { includeStagingCleanup: false });
+          expect(keys.rows.every(({ key }) => !storage.objects.has(key))).toBe(true);
+          expect((await base.independent.listCases(admin1UserId, suite.suiteId, {})).items).toEqual(
+            [],
+          );
+          continue;
+        }
+        if (mode === "disabled") {
+          await administrator.query(
+            `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`,
+            [admin1UserId],
+          );
+          resume.resolve();
+          expect(await result).toBeInstanceOf(Error);
+        }
+        const keys = await administrator.query<{
+          target_physical_object_key: string;
+          status: string;
+        }>(
+          `UPDATE "${schema}".agent_evaluation_attachment_commands
+            SET expires_at=clock_timestamp()-interval '2 minutes' WHERE command_id=ANY($1)
+            RETURNING target_physical_object_key,status`,
+          [commandIds],
+        );
+        expect(keys.rows.map((row) => row.status)).toEqual(["completed", "completed"]);
+        expect(keys.rows.every((row) => storage.objects.has(row.target_physical_object_key))).toBe(
+          true,
+        );
+        expect(await base.cleanupReleasedAttachments(50, { includeStagingCleanup: false })).toBe(2);
+        expect(keys.rows.every((row) => !storage.objects.has(row.target_physical_object_key))).toBe(
+          true,
+        );
+        resume.resolve();
+        expect(await result).toBeInstanceOf(Error);
+      } finally {
+        resume.resolve();
+        await result;
+        await administrator.query(
+          `UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`,
+          [admin1UserId],
+        );
+      }
+    }
   });
 });

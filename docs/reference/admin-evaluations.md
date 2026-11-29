@@ -1,8 +1,25 @@
 # 评测管理 API
 
-本文面向 Agent 管理员，列出控制面评测集管理路由。路由需要有效后台会话及 Agent 管理权限；所有请求和响应使用后台 API 的标准成功/错误封套。
+本文面向 Agent 管理员，列出控制面评测集管理路由。路由需要有效后台会话与 active 的平台 `admin` 或 `operator` 角色；除文件下载外使用后台 API 的标准成功/错误封套。
 
-当前提供评测集与用例读写、删除，评测运行发起/读取/取消和 Revision 对比接口。批次由 Admin Control API 自动执行和结算；模型评分断言逐条使用批次快照固定的后台模型及评分标准评审成功 Run。调用在 Admin Control 内执行，先通过「评测结算」审计读取证据，再复用 Admin Control Provider Revision 凭据解析路径；不新增服务间评审入口。未配置模型、Provider 不可用、超时、响应或 Schema 无效、证据读取失败均结算为未知，尝试已记录时不盲目重发。评分理由、评分标准、含正文断言和用例输入同属正文，仅具备 `run_content.read` 且账号显式 active 的管理员可读取或修改；operator 可见分数与通过状态，但评测集与用例完全只读，不能新增、修改、删除用例或删除套件。支持从真实 Thread 导入用例。operator 不会收到输入、断言正文或评分配置；账号失效后不能读取正文或修改评测集。
+批次及用例可独立于 Agent 管理，运行仍固定目标 Revision。批次由 Admin Control API 自动执行和结算；模型评分断言逐条使用批次快照固定的后台模型及评分标准评审成功 Run。调用在 Admin Control 内执行，先通过「评测结算」审计读取证据，再复用 Admin Control Provider Revision 凭据解析路径；不新增服务间评审入口。未配置模型、Provider 不可用、超时、响应或 Schema 无效、证据读取失败均结算为未知，尝试已记录时不盲目重发。评分理由、评分标准、含正文断言和用例输入同属正文，仅具备 `run_content.read` 且账号显式 active 的管理员可读取或修改；operator 可见分数与通过状态，但评测集与用例完全只读，不能新增、修改、删除用例或删除套件。支持从真实 Thread 导入用例。operator 不会收到输入、断言正文或评分配置；账号失效后不能读取正文或修改评测集。
+
+## 独立评测集接口
+
+以下路径相对 `/v1/admin/control`；`S` 表示 `/evaluation-suites`，`s` 表示 `S/:suiteId`。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET/POST S`；`GET/PATCH/DELETE s` | 分页、创建、读详情、按内容版本更新或归档套件；Agent 筛选按批次引用而非归属。归档要求 `If-Match: "版本"`，保留历史。 |
+| `GET/PATCH s/cases` | 分页读取，或在一个事务中增加、编辑、退役用例；版本或路径不匹配时不保存任何操作。 |
+| `POST s/cases/import`；`GET s/cases/export` | UTF-8 CSV/JSONL 文件。导入可预检；提交要求版本和 `Idempotency-Key`。导出要求内容版本，按页审计，有附件需显式 `attachments=omit`。只交换名称、输入与断言，不交换导入来源、附件引用或字节。CSV 单元格先编码成 JSON 字面量，不能作为表格公式执行。 |
+| `GET /evaluations/reviewer-models`；`/evaluations/import-sources/*` | 按平台权限查模型、探测权限、搜索正式 Run、列出 Thread 轮次和预览；不接收目标 Agent 作为授权参数。 |
+| `POST s/import-case`；`GET s/cases/:caseId/attachments/:copyId/content` | 导入指定真实轮次到已存在的套件（要求内容版本）；按套件、用例、副本绑定审计下载。 |
+| `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
+
+管理员可保存工具参数断言；参数证据接通前，有调用而无参数证据的判定为未知，不作为通过。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。矩阵、用例详情轨迹和持久化 Agent 门槛尚未切换。
+
+## 切换前的旧 Agent 路径
 
 | 方法与路径 | 行为 |
 | --- | --- |
@@ -18,13 +35,13 @@
 
 附件引用支持 `resourceId + versionId` 和 Artifact。用例断言由结构化 Schema 校验，可配置回复包含文本、回复正则、是否调用指定工具、Artifact 名称或类型以及评审模型最低分。正则限 256 字符，不支持分组、转义且最多一个量词，避免执行不受界定的回溯表达式。
 
-评测集属于单个 AgentDefinition。发布请求可选择评测集与最低通过率；数据库在发布 Revision 的同一事务中校验该草稿 Revision 的最新完整评测结果，不满足门槛时发布事务回滚。摘要中的 `passRate` 是通过数除以总用例数，空批次为 0。详情用 `queued`、`running` 区分未结算用例，`unknown` 表示结果无法确认。
+旧接口仅识别有旧 Agent 路径标签的评测集。切换前的发布请求仍可选择同路径标签的评测集与最低通过率；数据库在发布 Revision 的同一事务中校验该草稿 Revision 的最新完整评测结果，不满足门槛时发布事务回滚。摘要中的 `passRate` 是通过数除以总用例数，空批次为 0。详情用 `queued`、`running` 区分未结算用例，`unknown` 表示结果无法确认。
 
 `EVALUATION_POLL_MS` 配置控制面轮询间隔（50–60000 毫秒，默认 1000），`EVALUATION_GLOBAL_CONCURRENCY` 配置跨批次总并发（1–1024，默认 8，各控制面实例应保持一致）。`maxConcurrency` 另行限制单一批次。API 服务地址复用 `ADMIN_CONTROL_IDENTITY_API_URL`，只接受 HTTPS 或本机回环 HTTP。
 
 ### 真实 Thread 导入与受保护附件副本
 
-所有真实对话导入接口均挂载在 `/v1/admin/control/agent-definitions/:definitionId/evaluations` 下，要求后台身份对应 `platform_control_operators.role = 'admin'`、`status = 'active'` 且 `user_accounts` 为 `active`（具备 `run_content.read`）；`operator`、`viewer`、非 `active` 账号或非正式来源均以与现有评测管理接口一致的 `400` 权限/校验错误拒绝。
+下表描述旧真实对话导入路径，挂载在 `/v1/admin/control/agent-definitions/:definitionId/evaluations` 下。独立接口使用相同的来源和副本安全边界，但不再接受 `definitionId` 作为授权输入。
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |

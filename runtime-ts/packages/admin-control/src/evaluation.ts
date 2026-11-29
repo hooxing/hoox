@@ -1,4 +1,8 @@
-import type { EvaluationAssertion, EvaluationCase } from "@hoox/protocol";
+import type {
+  EvaluationAssertion,
+  EvaluationCase,
+  EvaluationRedesignAssertion,
+} from "@hoox/protocol";
 
 export interface EvaluationEvidence {
   readonly finalText: string;
@@ -176,7 +180,9 @@ export async function scoreEvaluationCase(
 }
 
 export async function evaluateCase(input: {
-  readonly testCase: EvaluationCase;
+  readonly testCase: Omit<EvaluationCase, "assertions"> & {
+    assertions: readonly EvaluationRedesignAssertion[];
+  };
   readonly evidence: Omit<EvaluationEvidence, "modelScore">;
   readonly reviewer?: EvaluationReviewerPort;
   readonly reviewerModel?: {
@@ -194,6 +200,15 @@ export async function evaluateCase(input: {
   const scores: number[] = [];
   let unknown = false;
   for (const [assertionIndex, assertion] of input.testCase.assertions.entries()) {
+    if (assertion.kind === "tool_called_args") {
+      const called = input.evidence.toolNames.includes(assertion.toolName);
+      assertionResults.push({
+        passed: false,
+        reason: called ? "工具参数证据尚不可用" : "未调用所需工具",
+      });
+      unknown ||= called;
+      continue;
+    }
     if (assertion.kind !== "model_score") {
       assertionResults.push(await evaluateAssertion(assertion, input.evidence));
       continue;

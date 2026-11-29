@@ -424,6 +424,9 @@ importers:
       '@hoox/trajectory':
         specifier: workspace:*
         version: link:../trajectory
+      '@sinclair/typebox':
+        specifier: 0.34.52
+        version: 0.34.52
 
   runtime-ts/packages/artifact:
     dependencies:

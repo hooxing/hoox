@@ -1,4 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type {
+  AgentRevisionContentDto,
+  EvaluationBatchSummary,
+  EvaluationRedesignRequest,
   EvaluationCaseResult,
   EvaluationComparison,
   EvaluationImportCaseRequest,
@@ -14,7 +18,7 @@ import type {
   EvaluationReviewerModelOption,
   EvaluationReviewerModelOptions,
 } from "@hoox/protocol";
-import { AdminControlServiceError } from "@hoox/admin-control";
+import { AdminControlServiceError, EvaluationRedesignError } from "@hoox/admin-control";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
 import {
@@ -29,6 +33,16 @@ import {
   searchFormalRunsForEvaluationImport,
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
+import { approvedReviewerModel } from "./pg-evaluation-reviewer-config.js";
+import {
+  type EvaluationData,
+  evaluationCommand,
+  evaluationFingerprint,
+  evaluationPage,
+  lockEvaluationSuite,
+  PgIndependentEvaluationSuites,
+  requireEvaluationRole,
+} from "./pg-evaluation-suites.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTransaction } from "./postgres.js";
 
@@ -39,64 +53,229 @@ async function authorized(client: PoolClient, actorUserId: string): Promise<void
   if (role === undefined) throw new AdminControlServiceError("NOT_AUTHORIZED");
 }
 
-async function approvedReviewerModel(
+type LaunchInput = EvaluationRedesignRequest<"launchBatches">["body"];
+type Target = LaunchInput["targets"][number];
+type RunInput = Target & {
+  readonly id: string;
+  readonly suiteId: string;
+  readonly maxConcurrency: number;
+};
+
+type BatchRow = {
+  id: string;
+  definition_id: string;
+  revision_id: string;
+  revision_status: TargetStatus;
+  suite_id: string;
+  suite_version: string;
+  status: EvaluationBatchSummary["status"];
+  max_concurrency: number;
+  total_cases: number;
+  passed_cases: number;
+  failed_cases: number;
+  unknown_cases: number;
+  cancelled_cases: number;
+  created_at: Date;
+  finished_at: Date | null;
+  cancel_requested_at: Date | null;
+};
+type TargetStatus = EvaluationBatchSummary["target"]["revisionStatus"];
+type UsageRow = {
+  population: string;
+  token_samples: string;
+  cost_samples: string;
+  latency_samples: string;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  cache_read_tokens: string | null;
+  latency: string | null;
+  costs: EvaluationBatchSummary["metrics"]["runUsage"]["costs"];
+};
+const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,b.status,b.max_concurrency,
+  b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,b.cancel_requested_at,b.created_at,b.finished_at,
+  CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
+  (SELECT count(*)::int FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id AND j.status='cancelled') AS cancelled_cases
+  FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
+  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
+const usageProjection = `, currency_cost AS (SELECT n,currency,sum(cost)::text AS amount FROM facts WHERE cost IS NOT NULL AND currency IS NOT NULL GROUP BY n,currency)
+  SELECT n,population, count(input_tokens)::text AS token_samples,count(cost)::text AS cost_samples,count(latency_ms)::text AS latency_samples,
+    sum(input_tokens)::text AS input_tokens,sum(output_tokens)::text AS output_tokens,sum(cache_read_tokens)::text AS cache_read_tokens,
+    avg(latency_ms)::text AS latency,COALESCE((SELECT jsonb_agg(jsonb_build_object('currency',currency,'amount',amount) ORDER BY currency) FROM currency_cost f WHERE f.n=facts.n),'[]'::jsonb) AS costs
+  FROM facts GROUP BY n,population`;
+function coverage(
+  samples: number,
+  population: number,
+): EvaluationBatchSummary["metrics"]["latencyCoverage"] {
+  return {
+    state: samples === 0 ? "missing" : samples === population ? "complete" : "partial",
+    samples,
+    population,
+  };
+}
+function usage(
+  row: UsageRow | undefined,
+  population: number,
+): EvaluationBatchSummary["metrics"]["runUsage"] {
+  const tokens =
+    row?.input_tokens === null || row?.input_tokens === undefined
+      ? null
+      : {
+          input: Number(row.input_tokens),
+          output: Number(row.output_tokens),
+          cacheRead: Number(row.cache_read_tokens ?? 0),
+        };
+  const safeTokens = tokens && Object.values(tokens).every(Number.isSafeInteger) ? tokens : null;
+  return {
+    tokens: safeTokens,
+    tokenCoverage: coverage(safeTokens ? Number(row?.token_samples ?? 0) : 0, population),
+    costs: row?.costs ?? [],
+    costCoverage: coverage(Number(row?.cost_samples ?? 0), population),
+  };
+}
+async function summarizeBatches(
   client: PoolClient,
-  reference: EvaluationReviewerModel,
-  requireDigest: boolean,
-): Promise<EvaluationReviewerModel> {
-  const result = await client.query<{ configuration: unknown; configuration_digest: string }>(
-    `SELECT revision.configuration,revision.configuration_digest
-       FROM admin_control_active_configs active
-       JOIN admin_control_config_revisions revision
-         ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
-        AND revision.revision=active.revision
-      WHERE active.object_kind='model_provider' AND active.object_key=$1 AND active.revision=$2
-      FOR SHARE OF active`,
-    [reference.providerKey, reference.providerRevision],
+  rows: BatchRow[],
+): Promise<EvaluationBatchSummary[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const run = await client.query<UsageRow & { n: string }>(
+    `WITH facts AS MATERIALIZED (
+      SELECT j.evaluation_run_id AS n,b.total_cases AS population,
+        CASE WHEN u.model_calls>0 THEN u.input_tokens END AS input_tokens,
+        CASE WHEN u.model_calls>0 THEN u.output_tokens END AS output_tokens,
+        CASE WHEN u.model_calls>0 THEN u.cache_read_tokens END AS cache_read_tokens,u.cost,u.currency,u.latency_ms
+      FROM agent_evaluation_case_jobs j JOIN agent_evaluation_runs b ON b.id=j.evaluation_run_id AND b.tenant_id=j.tenant_id
+      JOIN admin_evaluation_run_usage u ON u.tenant_id=j.tenant_id AND u.run_id=j.run_id AND j.run_origin='evaluation'
+      WHERE b.id=ANY($1::text[])) ${usageProjection}`,
+    [ids],
   );
-  const row = result.rows[0];
-  const config = row?.configuration;
-  const models =
-    typeof config === "object" && config !== null
-      ? (config as Record<string, unknown>).models
-      : undefined;
-  const matching = Array.isArray(models)
-    ? models.some(
-        (model) =>
-          typeof model === "object" &&
-          model !== null &&
-          (model as Record<string, unknown>).id === reference.modelId &&
-          (model as Record<string, unknown>).enabled === true,
-      )
-    : false;
-  const credential =
-    typeof config === "object" && config !== null
-      ? (config as Record<string, unknown>).credential
-      : undefined;
-  const hasCredential =
-    typeof credential === "object" &&
-    credential !== null &&
-    (credential as Record<string, unknown>).version === 1 &&
-    typeof (credential as Record<string, unknown>).nonce === "string" &&
-    typeof (credential as Record<string, unknown>).ciphertext === "string" &&
-    typeof (credential as Record<string, unknown>).authTag === "string";
+  await client.query("SELECT set_config('app.evaluation_usage_batch_ids',$1,true)", [
+    ids.join(","),
+  ]);
+  const review = await client.query<UsageRow & { n: string }>(
+    `WITH facts AS MATERIALIZED (
+      SELECT evaluation_run_id AS n,count(*) OVER (PARTITION BY evaluation_run_id) AS population,input_tokens,output_tokens,
+        0 AS cache_read_tokens,currency,cost,NULL::numeric AS latency_ms FROM admin_evaluation_review_usage
+      WHERE evaluation_run_id=ANY($1::text[])) ${usageProjection}`,
+    [ids],
+  );
+  const runById = new Map(run.rows.map((row) => [row.n, row]));
+  const reviewById = new Map(review.rows.map((row) => [row.n, row]));
+  return rows.map((row) => {
+    const runUsage = runById.get(row.id);
+    const reviewUsage = reviewById.get(row.id);
+    return {
+      batchId: row.id,
+      suiteId: row.suite_id,
+      suiteVersion: Number(row.suite_version),
+      target: {
+        definitionId: row.definition_id,
+        revisionId: row.revision_id,
+        revisionStatus: row.revision_status,
+      },
+      status: row.status,
+      maxConcurrency: row.max_concurrency,
+      totalCases: row.total_cases,
+      passedCases: row.passed_cases,
+      failedCases: row.failed_cases,
+      unknownCases: row.unknown_cases,
+      cancelledCases: row.cancelled_cases,
+      passRate: row.total_cases ? row.passed_cases / row.total_cases : 0,
+      createdAt: row.created_at.toISOString(),
+      ...(row.finished_at ? { finishedAt: row.finished_at.toISOString() } : {}),
+      canCancel:
+        row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
+      metrics: {
+        runUsage: usage(runUsage, row.total_cases),
+        reviewUsage: usage(reviewUsage, Number(reviewUsage?.population ?? 0)),
+        averageLatencyMs: runUsage?.latency == null ? null : Number(runUsage.latency),
+        latencyCoverage: coverage(Number(runUsage?.latency_samples ?? 0), row.total_cases),
+      },
+    };
+  });
+}
+
+type Metric = EvaluationBatchSummary["metrics"];
+function combineEvaluationMetrics(samples: Metric[]): Metric | null {
+  const sumCoverage = (items: Metric["latencyCoverage"][]) =>
+    coverage(
+      items.reduce((count, item) => count + item.samples, 0),
+      items.reduce((count, item) => count + item.population, 0),
+    );
+  function summarizeUsage(items: Metric["runUsage"][]): Metric["runUsage"] {
+    const tokenCoverage = sumCoverage(items.map((item) => item.tokenCoverage));
+    const tokenValues = items.flatMap((item) => (item.tokens ? [item.tokens] : []));
+    const tokens = tokenValues.reduce(
+      (sum, item) => ({
+        input: sum.input + item.input,
+        output: sum.output + item.output,
+        cacheRead: sum.cacheRead + item.cacheRead,
+      }),
+      { input: 0, output: 0, cacheRead: 0 },
+    );
+    const safeTokens =
+      tokenValues.length && Object.values(tokens).every(Number.isSafeInteger) ? tokens : null;
+    const totals = new Map<string, { whole: bigint; precision: number }>();
+    for (const { currency, amount } of items.flatMap((item) => item.costs)) {
+      const [whole, fraction = ""] = amount.split(".");
+      const prior = totals.get(currency);
+      const precision = Math.max(prior?.precision ?? 0, fraction.length);
+      const scaled =
+        (prior?.whole ?? 0n) * 10n ** BigInt(precision - (prior?.precision ?? 0)) +
+        BigInt(`${whole}${fraction.padEnd(precision, "0")}`);
+      totals.set(currency, { whole: scaled, precision });
+    }
+    const costs = [...totals]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([currency, total]) => {
+        const digits = total.whole.toString().padStart(total.precision + 1, "0");
+        return {
+          currency,
+          amount: total.precision
+            ? `${digits.slice(0, -total.precision)}.${digits.slice(-total.precision)}`
+            : digits,
+        };
+      });
+    return {
+      tokens: safeTokens,
+      tokenCoverage: safeTokens ? tokenCoverage : coverage(0, tokenCoverage.population),
+      costs,
+      costCoverage: sumCoverage(items.map((item) => item.costCoverage)),
+    };
+  }
+  const latencyCoverage = sumCoverage(samples.map((item) => item.latencyCoverage));
+  const latencySum = samples.reduce(
+    (sum, item) => sum + (item.averageLatencyMs ?? 0) * item.latencyCoverage.samples,
+    0,
+  );
+  const runUsage = summarizeUsage(samples.map((item) => item.runUsage));
+  const reviewUsage = summarizeUsage(samples.map((item) => item.reviewUsage));
   if (
-    !row ||
-    !matching ||
-    !hasCredential ||
-    (requireDigest && reference.providerDigest !== row.configuration_digest)
+    !latencyCoverage.samples &&
+    !runUsage.tokenCoverage.samples &&
+    !runUsage.costCoverage.samples &&
+    !reviewUsage.tokenCoverage.samples &&
+    !reviewUsage.costCoverage.samples
   )
-    throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型必须引用当前已发布的模型 Revision");
-  return { ...reference, providerDigest: row.configuration_digest };
+    return null;
+  return {
+    runUsage,
+    reviewUsage,
+    averageLatencyMs: latencyCoverage.samples ? latencySum / latencyCoverage.samples : null,
+    latencyCoverage,
+  };
 }
 
 export class PgEvaluationRepository {
+  readonly independent: PgIndependentEvaluationSuites;
   private lastStagingCleanupAt = 0;
 
   constructor(
     private readonly pool: Pool,
     private readonly attachmentProxy?: EvaluationAttachmentProxyPort,
-  ) {}
+  ) {
+    this.independent = new PgIndependentEvaluationSuites(pool, attachmentProxy);
+  }
 
   close(): void {
     this.attachmentProxy?.close?.();
@@ -185,7 +364,8 @@ export class PgEvaluationRepository {
              FROM admin_evaluation_case_projection test_case
              JOIN agent_evaluation_suites suite ON suite.id=test_case.suite_id
              CROSS JOIN content_access
-            WHERE suite.definition_id=$1 AND content_access.allowed AND test_case.is_imported
+            WHERE suite.definition_id=$1 AND suite.archived_at IS NULL AND content_access.allowed AND test_case.is_imported
+              AND EXISTS (SELECT 1 FROM agent_evaluation_cases c WHERE c.id=test_case.id AND c.removed_at IS NULL)
               AND test_case.import_audit_id IS NOT NULL
            RETURNING tenant_id, run_id, query_summary->>'suiteId' AS suite_id,
                      query_summary->>'threadId' AS thread_id,
@@ -221,10 +401,10 @@ export class PgEvaluationRepository {
                     AND audited.import_audit_id=test_case.import_audit_id
                ) AS audited
              ) disclosure
-             WHERE test_case.suite_id=suite.id),'[]'::jsonb)
+             WHERE test_case.suite_id=suite.id AND EXISTS (SELECT 1 FROM agent_evaluation_cases c WHERE c.id=test_case.id AND c.removed_at IS NULL)),'[]'::jsonb)
          )) AS suite FROM agent_evaluation_suites suite CROSS JOIN content_access
          LEFT JOIN agent_evaluation_review_configs config ON config.suite_id=suite.id AND content_access.allowed
-          WHERE suite.definition_id=$1 ORDER BY suite.created_at,suite.id`,
+          WHERE suite.definition_id=$1 AND suite.archived_at IS NULL ORDER BY suite.created_at,suite.id`,
         [definitionId, actorUserId],
       );
       return result.rows.map((row) => ({ ...row.suite, contentAccess: row.content_access }));
@@ -238,6 +418,11 @@ export class PgEvaluationRepository {
       const contentAccess = await resolveActiveEvaluationContentAccess(client, actorUserId);
       if (!contentAccess || suite.contentAccess === false)
         throw new AdminControlServiceError("NOT_AUTHORIZED");
+      if (
+        !(await client.query("SELECT 1 FROM agent_definitions WHERE id=$1", [suite.definitionId]))
+          .rowCount
+      )
+        throw new PersistenceError("CONSTRAINT_VIOLATION", "目标 Agent 不存在");
       if ((suite.reviewerModel === undefined) !== (suite.reviewerRubric === undefined))
         throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型与评分标准必须同时配置");
       const reviewerModel =
@@ -249,11 +434,11 @@ export class PgEvaluationRepository {
          VALUES($1,$2,$3,$4,$5)
          ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,
            content_version=agent_evaluation_suites.content_version+1,updated_at=clock_timestamp()
-         WHERE agent_evaluation_suites.definition_id=EXCLUDED.definition_id`,
+         WHERE agent_evaluation_suites.definition_id=EXCLUDED.definition_id AND agent_evaluation_suites.archived_at IS NULL`,
         [suite.id, suite.definitionId, suite.name, suite.description, actorUserId],
       );
       const exists = await client.query(
-        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
+        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 AND archived_at IS NULL FOR UPDATE",
         [suite.id, suite.definitionId],
       );
       if (!exists.rowCount)
@@ -380,7 +565,7 @@ export class PgEvaluationRepository {
       if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
         throw new AdminControlServiceError("NOT_AUTHORIZED");
       const suiteCheck = await client.query(
-        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
+        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 AND archived_at IS NULL FOR UPDATE",
         [suiteId, definitionId],
       );
       if (!suiteCheck.rowCount) return false;
@@ -473,7 +658,7 @@ export class PgEvaluationRepository {
   async readProtectedAttachmentContent(
     actorUserId: string,
     input: {
-      readonly definitionId: string;
+      readonly definitionId?: string;
       readonly suiteId: string;
       readonly caseId: string;
       readonly copyId: string;
@@ -496,194 +681,504 @@ export class PgEvaluationRepository {
     });
   }
 
-  async startRun(
+  async startRun(actorUserId: string, input: RunInput): Promise<EvaluationRunSummary | undefined> {
+    return withTransaction(this.pool, (client) =>
+      this.startRunInTransaction(client, actorUserId, input),
+    );
+  }
+
+  private async startRunInTransaction(
+    client: PoolClient,
     actorUserId: string,
-    input: {
-      readonly id: string;
-      readonly definitionId: string;
-      readonly suiteId: string;
-      readonly revisionId: string;
-      readonly maxConcurrency: number;
-    },
+    input: RunInput,
+    independent = false,
   ): Promise<EvaluationRunSummary | undefined> {
-    return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
-      if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
-        throw new AdminControlServiceError("NOT_AUTHORIZED");
-      const executor = await client.query<{ tenant_id: string }>(
-        "SELECT tenant_id FROM admin_evaluation_executor_scope WHERE user_id=$1",
-        [actorUserId],
-      );
-      const tenantId = executor.rows[0]?.tenant_id;
-      if (!tenantId) throw new AdminControlServiceError("NOT_AUTHORIZED");
-      await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
-      // 先等并发保存提交，再读取锁定套件版本的配置。
-      const lockedSuite = await client.query(
-        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR SHARE",
-        [input.suiteId, input.definitionId],
-      );
-      if (!lockedSuite.rowCount) return undefined;
-      const {
-        rows: [config],
-      } = await client.query<{
-        reviewer_model: EvaluationReviewerModel | null;
-        reviewer_rubric: string | null;
-      }>(
-        `SELECT config.reviewer_model,config.reviewer_rubric FROM admin_evaluation_review_executor executor
+    await authorized(client, actorUserId);
+    if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
+      throw new AdminControlServiceError("NOT_AUTHORIZED");
+    const executor = await client.query<{ tenant_id: string }>(
+      "SELECT tenant_id FROM admin_evaluation_executor_scope WHERE user_id=$1",
+      [actorUserId],
+    );
+    const tenantId = executor.rows[0]?.tenant_id;
+    if (!tenantId) throw new AdminControlServiceError("NOT_AUTHORIZED");
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    // 先等并发保存提交，再读取锁定套件版本的配置。
+    const lockedSuite = await client.query(
+      "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND ($2::text IS NULL OR definition_id=$2) AND archived_at IS NULL FOR SHARE",
+      [input.suiteId, independent ? null : input.definitionId],
+    );
+    if (!lockedSuite.rowCount) return undefined;
+    const {
+      rows: [config],
+    } = await client.query<{
+      reviewer_model: EvaluationReviewerModel | null;
+      reviewer_rubric: string | null;
+    }>(
+      `SELECT config.reviewer_model,config.reviewer_rubric FROM admin_evaluation_review_executor executor
           LEFT JOIN agent_evaluation_review_configs config ON config.suite_id=$2
          WHERE executor.user_id=$1`,
-        [actorUserId, input.suiteId],
-      );
-      if (!config) throw new AdminControlServiceError("NOT_AUTHORIZED");
-      const reviewerModel =
-        config.reviewer_model !== null
-          ? await approvedReviewerModel(client, config.reviewer_model, true)
-          : null;
-      const target = await client.query<{
-        definition_id: string;
-        content_version: string;
-        total_cases: number;
-      }>(
-        `SELECT suite.definition_id,suite.content_version,count(test_case.id)::int AS total_cases
+      [actorUserId, input.suiteId],
+    );
+    if (!config) throw new AdminControlServiceError("NOT_AUTHORIZED");
+    const reviewerModel =
+      config.reviewer_model !== null
+        ? await approvedReviewerModel(client, config.reviewer_model, true)
+        : null;
+    const target = await client.query<{
+      definition_id: string;
+      content_version: string;
+      total_cases: number;
+    }>(
+      `SELECT revision.definition_id,suite.content_version,count(test_case.id)::int AS total_cases
            FROM agent_evaluation_suites suite
-           JOIN agent_revisions revision ON revision.definition_id=suite.definition_id
+           JOIN agent_revisions revision ON revision.definition_id=$2
              AND revision.id=$3 AND revision.status IN ('draft','published')
-           LEFT JOIN agent_evaluation_cases test_case ON test_case.suite_id=suite.id
-          WHERE suite.id=$1 AND suite.definition_id=$2
-          GROUP BY suite.definition_id,suite.content_version`,
-        [input.suiteId, input.definitionId, input.revisionId],
-      );
-      const row = target.rows[0];
-      if (!row) throw new PersistenceError("CONSTRAINT_VIOLATION", "评测集或目标 Revision 不存在");
-      const caseSources = await client.query<{
-        readonly source: {
-          readonly tenantId: string;
-          readonly threadId: string;
-          readonly runId: string;
-          readonly importAuditId: string;
-        };
-      }>(
-        `SELECT jsonb_build_object('tenantId',source_tenant_id,'threadId',source_thread_id,'runId',source_run_id,'importAuditId',import_audit_id) AS source
-           FROM admin_evaluation_case_projection WHERE suite_id=$1 AND source_run_id IS NOT NULL`,
-        [input.suiteId],
-      );
-      await recordEvaluationContentAudit(client, {
-        actorUserId,
-        reason: "评测重放",
-        definitionId: input.definitionId,
-        suiteId: input.suiteId,
-        evaluationRunId: input.id,
-        cases: caseSources.rows,
-      });
-      const executionCases = await client.query<{
-        readonly id: string;
-        readonly attachments: EvaluationSuite["cases"][number]["attachments"];
-      }>(`SELECT id, attachments FROM admin_evaluation_execution_case WHERE suite_id=$1`, [
-        input.suiteId,
-      ]);
-      if (executionCases.rowCount !== row.total_cases) {
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "无法读取完整评测用例快照");
-      }
-      const protectedRows = await client.query<{
-        readonly copy_id: string;
-        readonly case_id: string;
-        readonly name: string;
-        readonly media_type: string;
-        readonly size_bytes: string;
-        readonly sha256: string;
-        readonly incarnation_id: string;
-        readonly physical_object_key: string;
-      }>(
-        `SELECT copy_id, case_id, name, media_type, size_bytes::text, sha256,
+           LEFT JOIN agent_evaluation_cases test_case ON test_case.suite_id=suite.id AND test_case.removed_at IS NULL
+          WHERE suite.id=$1 AND (NOT $4::boolean OR NOT EXISTS (SELECT 1 FROM agent_revision_revocations WHERE revision_id=$3))
+          GROUP BY revision.definition_id,suite.content_version`,
+      [input.suiteId, input.definitionId, input.revisionId, independent],
+    );
+    const row = target.rows[0];
+    if (!row) {
+      if (independent) throw new EvaluationRedesignError("NOT_FOUND");
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "评测集或目标 Revision 不存在");
+    }
+    await client.query(
+      `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
+       SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,p.source_run_id,
+              jsonb_build_object('reason','评测重放','definitionId',$3::text,'suiteId',$1::text,
+                'threadId',p.source_thread_id,'importAuditId',p.import_audit_id,'evaluationRunId',$4::text),1
+       FROM (SELECT DISTINCT p.source_tenant_id,p.source_thread_id,p.source_run_id,p.import_audit_id
+         FROM admin_evaluation_case_projection p JOIN agent_evaluation_cases c USING(suite_id,id)
+         WHERE suite_id=$1 AND c.removed_at IS NULL AND p.import_audit_id IS NOT NULL) p`,
+      [input.suiteId, actorUserId, input.definitionId, input.id],
+    );
+    const executionCases = await client.query<{
+      readonly id: string;
+      readonly attachments: EvaluationSuite["cases"][number]["attachments"];
+    }>(
+      `SELECT id, e.attachments FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
+          WHERE suite_id=$1 AND c.removed_at IS NULL`,
+      [input.suiteId],
+    );
+    if (executionCases.rowCount !== row.total_cases) {
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "无法读取完整评测用例快照");
+    }
+    const protectedRows = await client.query<{
+      readonly copy_id: string;
+      readonly case_id: string;
+      readonly name: string;
+      readonly media_type: string;
+      readonly size_bytes: string;
+      readonly sha256: string;
+      readonly incarnation_id: string;
+      readonly physical_object_key: string;
+    }>(
+      `SELECT copy_id, case_id, name, media_type, size_bytes::text, sha256,
                 incarnation_id::text, physical_object_key
            FROM agent_evaluation_case_attachments
           WHERE suite_id=$1`,
-        [input.suiteId],
-      );
-      const activeCopyById = new Map(
-        protectedRows.rows.map((attRow) => [attRow.copy_id, attRow] as const),
-      );
-      const batchPins: Array<(typeof protectedRows.rows)[number]> = [];
-      const seenPins = new Set<string>();
-      for (const caseRow of executionCases.rows) {
-        for (const attachment of caseRow.attachments) {
-          if (attachment.kind !== "protected_copy") continue;
-          const stored = activeCopyById.get(attachment.copyId);
-          if (stored === undefined || stored.case_id !== caseRow.id) {
-            throw new PersistenceError("CONSTRAINT_VIOLATION", "评测受保护附件副本已释放或不可用");
-          }
-          const pinKey = `${caseRow.id}\0${stored.copy_id}`;
-          if (!seenPins.has(pinKey)) {
-            seenPins.add(pinKey);
-            batchPins.push(stored);
-          }
+      [input.suiteId],
+    );
+    const activeCopyById = new Map(
+      protectedRows.rows.map((attRow) => [attRow.copy_id, attRow] as const),
+    );
+    const batchPins: Array<(typeof protectedRows.rows)[number]> = [];
+    const seenPins = new Set<string>();
+    for (const caseRow of executionCases.rows) {
+      for (const attachment of caseRow.attachments) {
+        if (attachment.kind !== "protected_copy") continue;
+        const stored = activeCopyById.get(attachment.copyId);
+        if (stored === undefined || stored.case_id !== caseRow.id) {
+          throw new PersistenceError("CONSTRAINT_VIOLATION", "评测受保护附件副本已释放或不可用");
+        }
+        const pinKey = `${caseRow.id}\0${stored.copy_id}`;
+        if (!seenPins.has(pinKey)) {
+          seenPins.add(pinKey);
+          batchPins.push(stored);
         }
       }
-      const inserted = await client.query(
-        `INSERT INTO agent_evaluation_runs(
+    }
+    const inserted = await client.query(
+      `INSERT INTO agent_evaluation_runs(
            id,definition_id,suite_id,suite_version,revision_id,tenant_id,status,max_concurrency,total_cases,created_by,finished_at
          ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END)`,
-        [
-          input.id,
-          row.definition_id,
-          input.suiteId,
-          row.content_version,
-          input.revisionId,
-          tenantId,
-          input.maxConcurrency,
-          row.total_cases,
-          actorUserId,
-        ],
-      );
-      if (!inserted.rowCount) throw new TypeError("评测运行未写入");
-      const insertedJobs = await client.query(
-        `INSERT INTO agent_evaluation_case_jobs(
+      [
+        input.id,
+        row.definition_id,
+        input.suiteId,
+        row.content_version,
+        input.revisionId,
+        tenantId,
+        input.maxConcurrency,
+        row.total_cases,
+        actorUserId,
+      ],
+    );
+    if (!inserted.rowCount) throw new TypeError("评测运行未写入");
+    const insertedJobs = await client.query(
+      `INSERT INTO agent_evaluation_case_jobs(
            evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot,is_imported,import_source,reviewer_model,reviewer_rubric
          ) SELECT $1,$2,id,'queued',$3,
-                  jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions),
-                  name,assertions,is_imported,source,$4::jsonb,$5::text
-             FROM admin_evaluation_execution_case WHERE suite_id=$2`,
-        [
-          input.id,
-          input.suiteId,
-          tenantId,
-          reviewerModel === null ? null : JSON.stringify(reviewerModel),
-          config.reviewer_rubric,
-        ],
+                  jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions),
+                  e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
+             FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$2 AND c.removed_at IS NULL`,
+      [
+        input.id,
+        input.suiteId,
+        tenantId,
+        reviewerModel === null ? null : JSON.stringify(reviewerModel),
+        config.reviewer_rubric,
+      ],
+    );
+    const active = await resolveActiveEvaluationContentAccess(client, actorUserId);
+    if (!active && independent) throw new EvaluationRedesignError("FORBIDDEN");
+    if (!active || insertedJobs.rowCount !== row.total_cases)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "无法保存完整评测用例快照");
+    if (batchPins.length)
+      await client.query(
+        `INSERT INTO agent_evaluation_batch_attachments(
+          evaluation_run_id,case_id,copy_id,name,media_type,size_bytes,sha256,incarnation_id,physical_object_key
+        ) SELECT $1,p.case_id,p.copy_id,p.name,p.media_type,p.size_bytes,p.sha256,p.incarnation_id,p.physical_object_key
+          FROM jsonb_to_recordset($2::jsonb) AS p(case_id text,copy_id text,name text,media_type text,size_bytes bigint,
+            sha256 text,incarnation_id uuid,physical_object_key text)`,
+        [input.id, JSON.stringify(batchPins)],
       );
-      if (
-        insertedJobs.rowCount !== row.total_cases ||
-        !(await resolveActiveEvaluationContentAccess(client, actorUserId))
-      ) {
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "无法保存完整评测用例快照");
-      }
-      for (const pin of batchPins) {
-        await client.query(
-          `INSERT INTO agent_evaluation_batch_attachments(
-             evaluation_run_id, case_id, copy_id, name, media_type, size_bytes,
-             sha256, incarnation_id, physical_object_key
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::uuid,$9)`,
-          [
-            input.id,
-            pin.case_id,
-            pin.copy_id,
-            pin.name,
-            pin.media_type,
-            Number(pin.size_bytes),
-            pin.sha256,
-            pin.incarnation_id,
-            pin.physical_object_key,
-          ],
-        );
-      }
-      const result = await client.query(
-        `SELECT id,definition_id,suite_id,revision_id,status,max_concurrency,total_cases,
+    const result = await client.query(
+      `SELECT id,definition_id,suite_id,revision_id,status,max_concurrency,total_cases,
                 passed_cases,failed_cases,unknown_cases,created_at
            FROM agent_evaluation_runs WHERE id=$1`,
-        [input.id],
+      [input.id],
+    );
+    return this.mapRun(result.rows[0], 0);
+  }
+
+  importIndependentCase(
+    actor: string,
+    suiteId: string,
+    input: EvaluationRedesignRequest<"importSourceCase">["body"],
+  ) {
+    return importCaseFromRealRun(this.pool, this.attachmentProxy, actor, undefined, suiteId, input);
+  }
+
+  async previewBatch(
+    actor: string,
+    suiteId: string,
+    input: LaunchInput,
+  ): Promise<EvaluationData<"previewBatch">> {
+    return withTransaction(this.pool, async (client) => {
+      const { suiteVersion, totalCases, missingTools } = await this.inspectLaunch(
+        client,
+        actor,
+        suiteId,
+        input,
       );
-      return this.mapRun(result.rows[0], 0);
+      return {
+        suiteId,
+        suiteVersion,
+        totalCases,
+        totalRuns: totalCases * input.targets.length,
+        missingTools,
+        estimate: await this.estimateBatchMetrics(client, suiteId, suiteVersion, input.targets),
+      };
     });
+  }
+
+  private async estimateBatchMetrics(
+    client: PoolClient,
+    suiteId: string,
+    version: number,
+    targets: Target[],
+  ) {
+    const selected = (
+      await client.query<BatchRow>(
+        `WITH chosen AS MATERIALIZED (
+      SELECT target.ordinality,target.definition_id,target.revision_id,latest.id
+      FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS target(definition_id,revision_id,ordinality)
+      CROSS JOIN LATERAL (SELECT b.id FROM agent_evaluation_runs b WHERE b.suite_id=$1 AND b.suite_version=$2
+        AND b.definition_id=target.definition_id AND b.revision_id=target.revision_id
+        AND b.status='completed' AND b.total_cases>0 AND b.finished_at IS NOT NULL
+        ORDER BY b.finished_at DESC,b.id DESC LIMIT 1) latest
+    ) ${batchProjection} JOIN chosen ON chosen.id=b.id ORDER BY chosen.ordinality`,
+        [suiteId, version, targets.map((t) => t.definitionId), targets.map((t) => t.revisionId)],
+      )
+    ).rows;
+    if (selected.length !== targets.length) return null;
+    const comparable = await summarizeBatches(client, selected);
+    return combineEvaluationMetrics(comparable.map((b) => b.metrics));
+  }
+
+  async launchBatches(
+    actor: string,
+    suiteId: string,
+    input: LaunchInput,
+    key: string,
+  ): Promise<EvaluationData<"launchBatches">> {
+    return withTransaction(this.pool, async (client) =>
+      evaluationCommand(
+        client,
+        actor,
+        "launch_batches",
+        key,
+        evaluationFingerprint([suiteId, input]),
+        async () => {
+          const { missingTools } = await this.inspectLaunch(client, actor, suiteId, input);
+          const batches: EvaluationBatchSummary[] = [];
+          for (const target of input.targets) {
+            const id = `eval_batch_${randomUUID()}`;
+            if (
+              !(await this.startRunInTransaction(
+                client,
+                actor,
+                { ...target, id, suiteId, maxConcurrency: input.maxConcurrency },
+                true,
+              ))
+            )
+              throw new EvaluationRedesignError("NOT_FOUND");
+            batches.push(await this.getBatchInTransaction(client, suiteId, id));
+          }
+          await requireEvaluationRole(client, actor, true);
+          if (
+            !(
+              await client.query(
+                "SELECT 1 FROM admin_evaluation_review_executor WHERE user_id=$1",
+                [actor],
+              )
+            ).rowCount
+          )
+            throw new EvaluationRedesignError("FORBIDDEN");
+          return { batches, missingTools };
+        },
+      ),
+    );
+  }
+
+  private async inspectLaunch(
+    client: PoolClient,
+    actor: string,
+    suiteId: string,
+    input: LaunchInput,
+  ) {
+    await requireEvaluationRole(client, actor, true);
+    const {
+      rows: [executor],
+    } = await client.query<{ tenant_id: string }>(
+      "SELECT tenant_id FROM admin_evaluation_executor_scope WHERE user_id=$1",
+      [actor],
+    );
+    if (!executor) throw new EvaluationRedesignError("FORBIDDEN");
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [executor.tenant_id]);
+    // 与发布/撤销保持 Agent → 套件的加锁顺序；等待后在新语句检查撤销事实。
+    const agentIds = [...new Set(input.targets.map((target) => target.definitionId))].sort();
+    const locked = await client.query(
+      "SELECT id FROM agent_definitions WHERE id=ANY($1::text[]) ORDER BY id FOR SHARE",
+      [agentIds],
+    );
+    if (locked.rowCount !== agentIds.length) throw new EvaluationRedesignError("NOT_FOUND");
+    const suiteVersion = await lockEvaluationSuite(
+      client,
+      suiteId,
+      input.expectedContentVersion,
+      false,
+    );
+    if (
+      !(
+        await client.query("SELECT 1 FROM admin_evaluation_review_executor WHERE user_id=$1", [
+          actor,
+        ])
+      ).rowCount
+    )
+      throw new EvaluationRedesignError("FORBIDDEN");
+    const config = (
+      await client.query<{ reviewer_model: EvaluationReviewerModel; bytes: number }>(
+        "SELECT reviewer_model,octet_length(reviewer_model::text)+octet_length(reviewer_rubric) AS bytes FROM agent_evaluation_review_configs WHERE suite_id=$1",
+        [suiteId],
+      )
+    ).rows[0];
+    if (config) await approvedReviewerModel(client, config.reviewer_model, true);
+    const unique = new Set<string>();
+    const configured: Array<{ target: Target; enabled: Set<string> }> = [];
+    for (const target of input.targets) {
+      if (unique.has(target.revisionId)) throw new EvaluationRedesignError("INVALID_REQUEST");
+      unique.add(target.revisionId);
+      const row = (
+        await client.query<{ content: AgentRevisionContentDto }>(
+          `SELECT r.content FROM agent_revisions r
+        JOIN agent_definitions d ON d.id=r.definition_id WHERE r.definition_id=$1 AND r.id=$2
+        AND d.status NOT IN ('disabled','revoked') AND r.status IN ('draft','published')
+        AND NOT EXISTS(SELECT 1 FROM agent_revision_revocations revoked WHERE revoked.revision_id=r.id)`,
+          [target.definitionId, target.revisionId],
+        )
+      ).rows[0];
+      if (!row) throw new EvaluationRedesignError("NOT_FOUND");
+      const tools = row.content.tools;
+      if (
+        tools.mode === "configured" &&
+        tools.externalTools.length === 0 &&
+        !row.content.includeTenantSkills &&
+        row.content.skillVersions.length === 0 &&
+        tools.toolCallingMode === "native"
+      )
+        configured.push({
+          target,
+          enabled: new Set([...tools.builtinTools, ...tools.clientTools.map((t) => t.name)]),
+        });
+    }
+    const count = (
+      await client.query<{ count: string }>(
+        "SELECT count(*) FROM agent_evaluation_cases WHERE suite_id=$1 AND removed_at IS NULL",
+        [suiteId],
+      )
+    ).rows[0];
+    const totalCases = Number(count?.count ?? 0);
+    if (totalCases * input.targets.length > 6000)
+      throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
+    // 同语句给精确来源记审计，只返回大小和可用于缺工具提示的断言类型/工具名。
+    const facts = await client.query<{
+      bytes: string;
+      readable: string;
+      names: Array<{ toolName: string; cases: number }>;
+    }>(
+      `
+      WITH selected AS MATERIALIZED (SELECT p.* FROM admin_evaluation_case_projection p
+        JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$1 AND c.removed_at IS NULL),
+      audited AS (INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
+        SELECT 'eval_audit_' || gen_random_uuid()::text,$2,source_tenant_id,source_run_id,
+          jsonb_build_object('reason','评测发起预检','suiteId',suite_id,'caseId',id,'threadId',source_thread_id,'importAuditId',import_audit_id),1
+        FROM selected WHERE is_imported AND import_audit_id IS NOT NULL RETURNING tenant_id,run_id,query_summary),
+      allowed AS MATERIALIZED (SELECT p.* FROM selected p WHERE p.input_text IS NOT NULL AND (NOT p.is_imported OR EXISTS(
+        SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
+          AND a.query_summary->>'caseId'=p.id AND a.query_summary->>'suiteId'=p.suite_id
+          AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id)))
+      SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+$4::int+1024),0) FROM allowed)::text AS bytes,
+        (SELECT count(*) FROM allowed)::text AS readable,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'cases',t.cases) ORDER BY t.name) FROM (
+          SELECT a->>'toolName' AS name,count(DISTINCT p.id)::int AS cases FROM allowed p CROSS JOIN LATERAL jsonb_array_elements(p.assertions) a
+          WHERE $3::boolean AND a->>'kind' IN ('tool_called','tool_called_args') AND COALESCE(a->>'negate','false')='false'
+            AND char_length(a->>'toolName') BETWEEN 1 AND 128 GROUP BY a->>'toolName') t),'[]'::jsonb) AS names
+    `,
+      [suiteId, actor, configured.length > 0, config?.bytes ?? 0],
+    );
+    const row = facts.rows[0];
+    await requireEvaluationRole(client, actor, true);
+    if (
+      !row ||
+      Number(row.readable) !== totalCases ||
+      !(
+        await client.query("SELECT 1 FROM admin_evaluation_review_executor WHERE user_id=$1", [
+          actor,
+        ])
+      ).rowCount
+    )
+      throw new EvaluationRedesignError("FORBIDDEN");
+    if (Number(row.bytes) * input.targets.length > 32 * 1024 * 1024)
+      throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
+    const missingTools = configured.flatMap(({ target, enabled }) =>
+      row.names
+        .filter((name) => !enabled.has(name.toolName))
+        .map((name) => ({ target, toolName: name.toolName, affectedCaseCount: name.cases })),
+    );
+    return { suiteVersion, totalCases, missingTools };
+  }
+
+  async listBatches(
+    actor: string,
+    suiteId: string,
+    query: EvaluationRedesignRequest<"listBatches">["query"],
+  ): Promise<EvaluationData<"listBatches">> {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      if (
+        !(await client.query("SELECT 1 FROM agent_evaluation_suites WHERE id=$1", [suiteId]))
+          .rowCount
+      )
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const { cursor, limit = 50, definitionId, revisionId, status } = query;
+      const page = evaluationPage(cursor, [
+        suiteId,
+        definitionId ?? null,
+        revisionId ?? null,
+        status ?? null,
+      ]);
+      const rows = (
+        await client.query<BatchRow>(
+          `${batchProjection}
+        WHERE b.suite_id=$1 AND ($2::text IS NULL OR (b.created_at,b.id)<(SELECT prior.created_at,prior.id FROM agent_evaluation_runs prior WHERE prior.id=$2 AND prior.suite_id=$1))
+          AND ($3::text IS NULL OR b.definition_id=$3) AND ($4::text IS NULL OR b.revision_id=$4) AND ($5::text IS NULL OR b.status=$5)
+        ORDER BY b.created_at DESC,b.id DESC LIMIT $6`,
+          [
+            suiteId,
+            page.after,
+            definitionId ?? null,
+            revisionId ?? null,
+            status ?? null,
+            limit + 1,
+          ],
+        )
+      ).rows;
+      const nextCursor = page.next(rows, limit);
+      return {
+        items: await summarizeBatches(client, rows.slice(0, limit)),
+        ...(nextCursor ? { nextCursor } : {}),
+      };
+    });
+  }
+
+  async getBatch(actor: string, suiteId: string, batchId: string) {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      return this.getBatchInTransaction(client, suiteId, batchId);
+    });
+  }
+
+  private async getBatchInTransaction(client: PoolClient, suiteId: string, batchId: string) {
+    const row = (
+      await client.query<BatchRow>(`${batchProjection} WHERE b.suite_id=$1 AND b.id=$2`, [
+        suiteId,
+        batchId,
+      ])
+    ).rows[0];
+    if (!row) throw new EvaluationRedesignError("NOT_FOUND");
+    const [summary] = await summarizeBatches(client, [row]);
+    if (!summary) throw new EvaluationRedesignError("NOT_FOUND");
+    return summary;
+  }
+
+  async cancelIndependentBatch(
+    actor: string,
+    suiteId: string,
+    batchId: string,
+  ): Promise<EvaluationData<"cancelBatch">> {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      const row = (
+        await client.query<{ status: string; cancel_requested_at: Date | null }>(
+          "SELECT status,cancel_requested_at FROM agent_evaluation_runs WHERE id=$1 AND suite_id=$2 FOR UPDATE",
+          [batchId, suiteId],
+        )
+      ).rows[0];
+      await requireEvaluationRole(client, actor);
+      if (!row) throw new EvaluationRedesignError("NOT_FOUND");
+      if (row.status !== "queued" && row.status !== "running")
+        return { batchId, cancellation: "already_settled" };
+      if (row.cancel_requested_at !== null) return { batchId, cancellation: "already_requested" };
+      await this.requestCancellation(client, batchId);
+      return { batchId, cancellation: "requested" };
+    });
+  }
+
+  private async requestCancellation(client: PoolClient, runId: string) {
+    await client.query(
+      "UPDATE agent_evaluation_runs SET cancel_requested_at=COALESCE(cancel_requested_at,clock_timestamp()) WHERE id=$1",
+      [runId],
+    );
+    await client.query(
+      `UPDATE agent_evaluation_case_jobs SET status='cancelled',claim_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
+      WHERE evaluation_run_id=$1 AND status='queued'`,
+      [runId],
+    );
+    await refreshEvaluationBatch(client, runId);
   }
 
   async listRuns(

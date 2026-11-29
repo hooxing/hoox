@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { parseEvaluationCaseFile, renderEvaluationCaseFile } from "./evaluation-case-file.js";
+
+const fixture = {
+  name: "=1+2",
+  inputText: '\t+一行,"两段"\n@第二行',
+  assertions: [{ kind: "text_contains", value: "你好" } as const],
+};
+const parse = (format: "csv" | "jsonl", body: string) =>
+  parseEvaluationCaseFile(format, Buffer.from(body));
+
+describe("评测批量文件", () => {
+  it.each(["csv", "jsonl"] as const)("%s 往返保留文本但不生成公式单元格", (format) => {
+    const text = renderEvaluationCaseFile(format, [fixture]);
+    if (format === "csv") {
+      expect(text).toMatch(/^name_json,input_text_json,assertions_json\r\n"""=/u);
+      expect(text).toContain('"""\\t+');
+    }
+    expect(parse(format, text)).toEqual({
+      cases: [fixture],
+      report: { valid: true, rowCount: 1, issues: [], hasMoreIssues: false },
+    });
+  });
+  it.each([
+    '{"name":"原文","name":"替换","inputText":"","assertions":[]}',
+    '{"name":"用例","inputText":"","assertions":[],"source":{"tenantId":"fake"}}',
+    '{"name":"用例","inputText":"","assertions":[],"attachments":[{"kind":"protected_copy","copyId":"copy_fake"}]}',
+    '{"name":"用例","inputText":"","assertions":[{"kind":"tool_called_args","toolName":"tool","expectedArgs":{"a":{"a":1,"\\u0061":2}}}]}',
+    '{"name":"用例","inputText":"","assertions":[{"kind":"tool_called_args","toolName":"tool","expectedArgs":{"a":{"__proto__":1}}}]}',
+    '{"name":"用例","inputText":"","assertions":[{"kind":"tool_called_args","toolName":"tool","expectedArgs":{"a":9007199254740993}}]}',
+    '{"name":"用例","inputText":"","assertions":[{"kind":"tool_called_args","toolName":"tool","expectedArgs":{"a":1e-999}}]}',
+    '{"name":"用例","inputText":"","assertions":[{"kind":"tool_called_args","toolName":"tool","expectedArgs":{"a":0.1234567890123456789}}]}',
+  ])("拒绝伪造或有损记录且不回显正文", (line) => {
+    const data = parse("jsonl", line);
+    expect(data.cases).toEqual([]);
+    expect(data.report).toMatchObject({ valid: false, rowCount: 1, issues: [{ row: 1 }] });
+    expect(JSON.stringify(data.report)).not.toContain("用例");
+  });
+  it("接受可往返的普通小数，拒绝嵌套参数超深、超宽或超字节", () => {
+    const row = (arg: unknown) =>
+      JSON.stringify({
+        ...fixture,
+        assertions: [{ kind: "tool_called_args", toolName: "tool", expectedArgs: { arg } }],
+      });
+    const exact = row({ fraction: 0.1 }).replace("0.1", "100e-3");
+    expect(parse("jsonl", exact).report.valid).toBe(true);
+    let nested: unknown = 1;
+    for (let i = 0; i < 8; i++) nested = [nested];
+    for (const arg of [nested, Array.from({ length: 33 }, () => 1), "甲".repeat(1500)])
+      expect(parse("jsonl", row(arg)).report.valid).toBe(false);
+  });
+  it("行数、字节、UTF-8 与 CSV 结构有界", () => {
+    expect(() =>
+      parse(
+        "jsonl",
+        renderEvaluationCaseFile(
+          "jsonl",
+          Array.from({ length: 1001 }, () => fixture),
+        ),
+      ),
+    ).toThrow("PAYLOAD_TOO_LARGE");
+    expect(() => parseEvaluationCaseFile("csv", new Uint8Array(8 * 1024 * 1024 + 1))).toThrow(
+      "PAYLOAD_TOO_LARGE",
+    );
+    expect(parseEvaluationCaseFile("jsonl", Uint8Array.of(0xc0, 0x80)).report.valid).toBe(false);
+    expect(
+      parse("csv", 'name_json,input_text_json,assertions_json\r\n"unterminated\n[]').report.issues,
+    ).toEqual([{ row: 2, field: "row", code: "INVALID_ROW" }]);
+    expect(parse("csv", "name,inputText,assertions\nx,y,z").report.issues).toEqual([
+      { row: 1, field: "row", code: "INVALID_HEADER" },
+    ]);
+  });
+});

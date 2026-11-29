@@ -1,0 +1,284 @@
+import {
+  AdminControlServiceError,
+  EvaluationRedesignError,
+  parseEvaluationRedesignJson,
+} from "@hoox/admin-control";
+import { EvaluationImportForbidden, type PgEvaluationRepository } from "@hoox/persistence/admin";
+import { PersistenceError } from "@hoox/persistence/postgres";
+import {
+  type EvaluationRedesignErrorEnvelope,
+  EvaluationRedesignErrorEnvelopeSchema,
+  type EvaluationRedesignRequest,
+  type EvaluationRedesignResponse,
+  type EvaluationRedesignRoute,
+  evaluationCaseFileLimits,
+  evaluationRedesignRoutes,
+} from "@hoox/protocol";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+
+export type IndependentEvaluationAdminPort = Pick<
+  PgEvaluationRepository,
+  | "listReviewerModels"
+  | "checkImportContentAccess"
+  | "searchImportSourceRuns"
+  | "listImportThreadTurns"
+  | "previewImportSourceRun"
+  | "importIndependentCase"
+  | "readProtectedAttachmentContent"
+  | "previewBatch"
+  | "launchBatches"
+  | "listBatches"
+  | "getBatch"
+  | "cancelIndependentBatch"
+> & {
+  independent: Pick<
+    PgEvaluationRepository["independent"],
+    keyof PgEvaluationRepository["independent"]
+  >;
+};
+
+type ImplementedRoute = Exclude<
+  EvaluationRedesignRoute,
+  | "getMatrix"
+  | "getBatchCase"
+  | "getCaseTrajectory"
+  | "getGates"
+  | "replaceGates"
+  | "precheckGates"
+  | "publishRevision"
+>;
+type Request<R extends ImplementedRoute> = EvaluationRedesignRequest<R>;
+type Response<R extends ImplementedRoute> = EvaluationRedesignResponse<R>;
+type Data<R extends ImplementedRoute> = Response<R> extends { data: infer D } ? D : Response<R>;
+
+const failure = {
+  INVALID_REQUEST: [400, "评测请求无效"],
+  UNAUTHORIZED: [401, "未通过后台认证"],
+  FORBIDDEN: [403, "没有该评测操作所需的权限"],
+  NOT_FOUND: [404, "评测对象不存在"],
+  CONFLICT: [409, "评测对象版本、状态或请求键冲突"],
+  PAYLOAD_TOO_LARGE: [413, "评测请求超过受理限制"],
+  UNSUPPORTED_MEDIA_TYPE: [415, "不支持的评测请求媒体类型"],
+  INTERNAL: [500, "评测操作失败"],
+  DEPENDENCY_UNAVAILABLE: [503, "评测服务暂时不可用"],
+} as const;
+type Failure = keyof typeof failure;
+
+function failureCode(error: unknown): Failure | undefined {
+  if (error instanceof EvaluationRedesignError) return error.code;
+  if (
+    error instanceof EvaluationImportForbidden ||
+    (error instanceof AdminControlServiceError && error.code === "NOT_AUTHORIZED")
+  )
+    return "FORBIDDEN";
+  if (error instanceof PersistenceError) {
+    if (error.code === "CONSTRAINT_VIOLATION") return "INVALID_REQUEST";
+    if (error.code === "CONFLICT") return "CONFLICT";
+    if (error.code === "UNAVAILABLE") return "DEPENDENCY_UNAVAILABLE";
+  }
+  if (typeof error === "object" && error !== null) {
+    if ("validation" in error || ("statusCode" in error && error.statusCode === 400))
+      return "INVALID_REQUEST";
+    if ("statusCode" in error && error.statusCode === 413) return "PAYLOAD_TOO_LARGE";
+    if ("statusCode" in error && error.statusCode === 415) return "UNSUPPORTED_MEDIA_TYPE";
+    if ("code" in error && error.code === "42501") return "FORBIDDEN";
+    if ("code" in error && typeof error.code === "string" && error.code.startsWith("23"))
+      return "INVALID_REQUEST";
+  }
+  return undefined;
+}
+function rejectUnless<T>(value: T | undefined): T {
+  if (value === undefined) throw new EvaluationRedesignError("NOT_FOUND");
+  return value;
+}
+
+export function registerIndependentEvaluationRoutes(
+  app: FastifyInstance,
+  repo: IndependentEvaluationAdminPort,
+  helpers: {
+    actor(request: FastifyRequest): Promise<string>;
+    requireJson(request: FastifyRequest): void;
+  },
+) {
+  void app.register(async (scoped) => {
+    scoped.removeContentTypeParser("application/json");
+    scoped.addContentTypeParser<Buffer>(
+      "application/json",
+      { parseAs: "buffer" },
+      async (_request: FastifyRequest, body: Buffer) => parseEvaluationRedesignJson(body),
+    );
+    scoped.addContentTypeParser(
+      ["text/csv", "application/x-ndjson"],
+      { parseAs: "buffer", bodyLimit: evaluationCaseFileLimits.maxBytes },
+      (_request, body, done) => done(null, body),
+    );
+    scoped.setErrorHandler(async (error, request, reply) => {
+      const code = failureCode(error);
+      if (!code) throw error;
+      const [status, message] = failure[code];
+      const body = {
+        version: "v1",
+        requestId: String(request.id),
+        error: { code, message, retryable: code === "DEPENDENCY_UNAVAILABLE" },
+        ...(error instanceof EvaluationRedesignError && error.details
+          ? { details: error.details }
+          : {}),
+      } as EvaluationRedesignErrorEnvelope;
+      await reply.code(status).send(body);
+    });
+    scoped.addHook("onSend", async (request, reply) => {
+      if (request.routeOptions.config.evaluationFileResponse && reply.statusCode === 200) {
+        void reply
+          .header("cache-control", "private, no-store")
+          .header("x-content-type-options", "nosniff");
+      }
+    });
+    function route<R extends ImplementedRoute>(
+      key: R,
+      action: (actor: string, args: Request<R>, reply: FastifyReply) => Promise<Data<R>>,
+    ) {
+      const definition = evaluationRedesignRoutes[key];
+      const upload = key === "importCaseFile";
+      const download = key === "exportCaseFile" || key === "downloadAttachment";
+      scoped.route({
+        method: definition.method,
+        url: definition.path,
+        config: { evaluationFileResponse: download },
+        ...(upload
+          ? {
+              bodyLimit: evaluationCaseFileLimits.maxBytes,
+              onRequest: async (request: FastifyRequest) => {
+                const media = request.headers["content-type"];
+                if (media !== "text/csv" && media !== "application/x-ndjson")
+                  throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+                const encoding = request.headers["content-encoding"];
+                if (encoding !== undefined && encoding !== "identity")
+                  throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+              },
+            }
+          : {}),
+        ...(!upload && "body" in definition
+          ? { preValidation: async (request: FastifyRequest) => helpers.requireJson(request) }
+          : {}),
+        schema: {
+          ...("params" in definition ? { params: definition.params } : {}),
+          ...("query" in definition ? { querystring: definition.query } : {}),
+          ...("headers" in definition ? { headers: definition.headers } : {}),
+          ...(!upload && "body" in definition ? { body: definition.body } : {}),
+          response: {
+            ...(download ? {} : { [definition.status]: definition.response }),
+            "4xx": EvaluationRedesignErrorEnvelopeSchema,
+            "5xx": EvaluationRedesignErrorEnvelopeSchema,
+          },
+        },
+        handler: async (request, reply) => {
+          const actor = await helpers.actor(request);
+          const args = {
+            params: request.params,
+            query: request.query,
+            headers: request.headers,
+            body: request.body,
+          } as Request<R>;
+          const data = await action(actor, args, reply);
+          return reply
+            .code(definition.status)
+            .send(download ? data : { version: "v1", requestId: String(request.id), data });
+        },
+      });
+    }
+    route("listSuites", (actor, { query }) => repo.independent.listSuites(actor, query));
+    route("createSuite", (actor, { body }) => repo.independent.createSuite(actor, body));
+    route("getSuite", (actor, { params }) => repo.independent.getSuite(actor, params.suiteId));
+    route("updateSuite", (actor, { params, body }) =>
+      repo.independent.updateSuite(actor, params.suiteId, body),
+    );
+    route("archiveSuite", (actor, { params, headers }) => {
+      const expected = Number(headers["if-match"].slice(1, -1));
+      if (!Number.isSafeInteger(expected)) throw new EvaluationRedesignError("INVALID_REQUEST");
+      return repo.independent.archiveSuite(actor, params.suiteId, expected);
+    });
+    route("listCases", (actor, { params, query }) =>
+      repo.independent.listCases(actor, params.suiteId, query),
+    );
+    route("updateCases", (actor, { params, body }) =>
+      repo.independent.updateCases(actor, params.suiteId, body),
+    );
+    route("importCaseFile", (actor, { params, query, headers, body }) => {
+      if (headers["content-type"] !== mediaType(query.format))
+        throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+      if (!Buffer.isBuffer(body)) throw new EvaluationRedesignError("INVALID_REQUEST");
+      return repo.independent.importCaseFile(
+        actor,
+        params.suiteId,
+        query,
+        headers["idempotency-key"],
+        body,
+      );
+    });
+    route("exportCaseFile", async (actor, { params, query }, reply) => {
+      const file = await repo.independent.exportCaseFile(actor, params.suiteId, query);
+      void reply
+        .type(`${mediaType(query.format)}; charset=utf-8`)
+        .header("content-disposition", `attachment; filename="evaluation-cases.${query.format}"`)
+        .header("x-evaluation-content-version", String(file.contentVersion));
+      if (file.nextCursor) void reply.header("x-evaluation-next-cursor", file.nextCursor);
+      return file.body;
+    });
+    route("listReviewerModels", async (actor) => {
+      const data = await repo.listReviewerModels(actor);
+      if (data.contentAccess) return { contentAccess: true as const, models: [...data.models] };
+      return { contentAccess: false as const, models: [] };
+    });
+    route("getImportSourceAccess", (actor) => repo.checkImportContentAccess(actor));
+    route("searchImportSources", (actor, { body }) => repo.searchImportSourceRuns(actor, body));
+    route("listImportTurns", async (actor, { params }) => ({
+      items: [
+        ...rejectUnless(await repo.listImportThreadTurns(actor, params.tenantId, params.threadId)),
+      ],
+    }));
+    route("previewImportSource", async (actor, { body }) =>
+      rejectUnless(
+        await repo.previewImportSourceRun(actor, {
+          ...body,
+          includeAssistantReply: body.includeAssistantReply ?? false,
+        }),
+      ),
+    );
+    route("importSourceCase", async (actor, { params, body }) => {
+      const imported = rejectUnless(await repo.importIndependentCase(actor, params.suiteId, body));
+      const { id, name, ...content } = imported.testCase;
+      return {
+        ...imported,
+        contentVersion: body.expectedContentVersion + 1,
+        testCase: { caseId: id, name, imported: true, content },
+      };
+    });
+    route("downloadAttachment", async (actor, { params }, reply) => {
+      const file = rejectUnless(await repo.readProtectedAttachmentContent(actor, params));
+      void reply.type("application/octet-stream").header("content-disposition", "attachment");
+      return Buffer.from(file.body);
+    });
+    route("previewBatch", (actor, { params, body }) =>
+      repo.previewBatch(actor, params.suiteId, body),
+    );
+    route("launchBatches", (actor, { params, headers, body }) =>
+      repo.launchBatches(actor, params.suiteId, body, headers["idempotency-key"]),
+    );
+    route("listBatches", (actor, { params, query }) =>
+      repo.listBatches(actor, params.suiteId, query),
+    );
+    route("getBatch", (actor, { params }) => repo.getBatch(actor, params.suiteId, params.batchId));
+    route("cancelBatch", (actor, { params }) =>
+      repo.cancelIndependentBatch(actor, params.suiteId, params.batchId),
+    );
+  });
+}
+function mediaType(format: "csv" | "jsonl") {
+  return format === "csv" ? "text/csv" : "application/x-ndjson";
+}
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    evaluationFileResponse?: boolean;
+  }
+}

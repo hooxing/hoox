@@ -1261,6 +1261,14 @@ async function hasAgentEvaluationState(client: PoolClient, schema: string): Prom
   return result.rows[0]?.present === true;
 }
 
+async function hasIndependentEvaluationState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.agent_evaluation_commands',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationExecutionState(
   client: PoolClient,
   schema: string,
@@ -1673,6 +1681,10 @@ export async function activeTablePolicy(
     ]) {
       policy.set(table, new Set());
     }
+  }
+  if (await hasIndependentEvaluationState(client, schema)) {
+    policy.set("agent_evaluation_commands", new Set());
+    policy.set("agent_evaluation_export_audits", new Set());
   }
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
@@ -2860,6 +2872,14 @@ async function assertAdminControlBoundary(
       allowed.set("agent_evaluation_model_review_results", new Set(["SELECT", "INSERT"]));
     }
   }
+  const independentEvaluationEnabled =
+    enabled && (await hasIndependentEvaluationState(client, context.schema));
+  if (independentEvaluationEnabled) {
+    allowed.set("agent_evaluation_commands", new Set(["SELECT", "INSERT"]));
+    allowed.set("agent_evaluation_export_audits", new Set(["INSERT"]));
+    allowed.set("admin_evaluation_run_usage", new Set(["SELECT"]));
+    allowed.set("admin_evaluation_review_usage", new Set(["SELECT"]));
+  }
   const evaluationImportEnabled =
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
@@ -3045,7 +3065,13 @@ async function assertAdminControlBoundary(
     selectPolicy.set(
       "agent_evaluation_cases",
       evaluationImportEnabled
-        ? new Set(["id", "suite_id", "created_at", "updated_at"])
+        ? new Set([
+            "id",
+            "suite_id",
+            "created_at",
+            "updated_at",
+            ...(independentEvaluationEnabled ? ["removed_at"] : []),
+          ])
         : new Set(["id", "suite_id", "name", "assertions", "created_at", "updated_at"]),
     );
   }
@@ -4417,6 +4443,14 @@ async function grantAdminControlAccess(
       );
       await client.query(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_executor_scope,${schema}.admin_evaluation_artifact_evidence,${schema}.admin_evaluation_queue TO ${control}`,
+      );
+    }
+    if (await hasIndependentEvaluationState(client, context.schema)) {
+      await client.query(
+        `GRANT SELECT(removed_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_commands TO ${control};
+         GRANT INSERT ON TABLE ${schema}.agent_evaluation_export_audits TO ${control};
+         GRANT SELECT ON TABLE ${schema}.admin_evaluation_run_usage,${schema}.admin_evaluation_review_usage TO ${control}`,
       );
     }
     if (evaluationImportEnabled) {

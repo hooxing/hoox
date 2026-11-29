@@ -59,6 +59,15 @@ docker() {
   if [[ "$*" == *' pull '* && "$MOCK_MODE" == command-failure ]]; then
     return 37
   fi
+  if [[ "$*" == *' run --rm minio-init'* && "$MOCK_MODE" == *pre-migration-failure ]]; then
+    return 1
+  fi
+  if [[ "$*" == *' run --rm migrate'* ]]; then
+    if [[ "$MOCK_MODE" == migrate-failure ]]; then
+      return 1
+    fi
+    : >"$FIXTURE_ROOT/migrated"
+  fi
   if [[ "$*" == *'--entrypoint node scheduler --input-type=module -e'* ]]; then
     local probe="${!#}" scheduler_url
     scheduler_url="$(sed -n 's/^WEBHOOK_DISPATCHER_DATABASE_URL=//p' "$FIXTURE_ROOT/shared/scheduler.env" | tail -n 1)"
@@ -80,7 +89,31 @@ docker() {
   elif [[ "$*" == *'exec -T postgres psql'* ]]; then
     local query
     query="$(cat)"
-    if [[ "$query" == 'SELECT ((SELECT count(*)'* ]]; then
+    if [[ "$query" == *"to_regclass(format('%I.runtime_schema_migrations'"* ]]; then
+      if [[ "$MOCK_MODE" == migration-state-read-failure-before && ! -f "$FIXTURE_ROOT/migrated" ]]; then
+        return 1
+      fi
+      if [[ "$MOCK_MODE" == migration-state-read-failure-after && -f "$FIXTURE_ROOT/migrated" ]]; then
+        return 1
+      fi
+      if [[ "$MOCK_MODE" == fresh-db-new-migration-failure && ! -f "$FIXTURE_ROOT/migrated" ]]; then
+        printf 'false\n'
+      else
+        printf 'true\n'
+      fi
+    elif [[ "$query" == *'runtime_schema_migrations'* ]]; then
+      if [[ "$MOCK_MODE" == migration-state-read-failure-before && ! -f "$FIXTURE_ROOT/migrated" ]]; then
+        return 1
+      fi
+      if [[ "$MOCK_MODE" == migration-state-read-failure-after && -f "$FIXTURE_ROOT/migrated" ]]; then
+        return 1
+      fi
+      if [[ ( "$MOCK_MODE" == *with-new-migration* || "$MOCK_MODE" == fresh-db-new-migration-failure ) && -f "$FIXTURE_ROOT/migrated" ]]; then
+        printf '40:40\n'
+      else
+        printf '39:39\n'
+      fi
+    elif [[ "$query" == 'SELECT ((SELECT count(*)'* ]]; then
       # 模拟发布前旧库已有配置、迁移后的新库为空。
       if [[ "$MOCK_MODE" == config-export* ]]; then
         printf '5\n'
@@ -94,13 +127,13 @@ docker() {
     elif [[ "$query" == 'SELECT EXISTS('* ]]; then
       if [[ "$MOCK_MODE" == existing-account* ]]; then
         printf 'true\n'
-      elif [[ "$MOCK_MODE" == account-lookup-invalid ]]; then
+      elif [[ "$MOCK_MODE" == account-lookup-invalid* ]]; then
         printf 'unknown\n'
       else
         printf 'false\n'
       fi
     elif [[ "$query" == *'UPDATE '* ]]; then
-      if [[ "$MOCK_MODE" == subshell-failure ]]; then
+      if [[ "$MOCK_MODE" == subshell-failure* ]]; then
         return 41
       fi
       printf 'true\n'
@@ -111,17 +144,17 @@ docker() {
     printf 'test-%s-container\n' "${!#}"
   elif [[ "$1" == inspect ]]; then
     if [[ "$*" == *'RestartCount'* ]]; then
-      if [[ "$MOCK_MODE" == worker-restarting ]]; then
+      if [[ "$MOCK_MODE" == worker-restarting* ]]; then
         printf 'true|3\n'
       else
         printf 'true|0\n'
       fi
-    elif [[ "$*" == *test-scheduler-container* && "$MOCK_MODE" == *startup-failure ]]; then
+    elif [[ "$*" == *test-scheduler-container* && ( "$MOCK_MODE" == *startup-failure* || "$MOCK_MODE" == migration-state-read-failure-* || "$MOCK_MODE" == fresh-db-new-migration-failure ) ]]; then
       printf 'false\n'
     else
       printf 'true\n'
     fi
-  elif [[ "$1" == logs && "$MOCK_MODE" != worker-never-started ]]; then
+  elif [[ "$1" == logs && "$MOCK_MODE" != worker-never-started* ]]; then
     printf 'Agent Worker 开发进程已启动\n'
   fi
 }
@@ -133,9 +166,9 @@ curl() {
     printf 'curl signin\n' >>"$MOCK_LOG"
   fi
   if [[ "$*" == *'--write-out'* ]]; then
-    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure || "$MOCK_MODE" == cleanup-failure || "$MOCK_MODE" == existing-account* ) ]]; then
+    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* ) ]]; then
       printf '500'
-    elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure ]]; then
+    elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure* ]]; then
       printf '401'
     elif [[ "$*" == *'/v1/admin/control/overview'* ]]; then
       printf '401'
@@ -160,7 +193,7 @@ find() { return 0; }
 ln() { printf 'ln %s\n' "$*" >>"$MOCK_LOG"; command ln "$@"; }
 rm() {
   printf 'rm\n' >>"$MOCK_LOG"
-  if [[ "$MOCK_MODE" == cleanup-failure ]]; then
+  if [[ "$MOCK_MODE" == cleanup-failure* ]]; then
     return 59
   fi
   command rm "$@"

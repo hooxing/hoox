@@ -33,6 +33,7 @@ temporary_files=()
 nginx_configuration_touched=false
 nginx_previous_configuration=""
 nginx_bootstrap_configuration=""
+schema_migrations_applied=false
 
 if [[ ! -f "$compose_file" || ! -f "$release_dir/postgres-init.sh" ]]; then
   echo "Demo 发布包不完整" >&2
@@ -175,6 +176,33 @@ compose() (
 # shellcheck source=deploy/demo/runtime-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/runtime-config.sh"
 
+# 读取 runtime_schema_migrations 的行数与最大版本，用于判断本次发布是否应用了新迁移。
+# 经容器内 runtime_psql 查询，不打印密码或连接串；表尚未建立时返回 0:0，读取异常返回非零。
+read_migration_state() {
+  local exists state
+  exists="$(
+    printf '%s\n' \
+      "SELECT (to_regclass(format('%I.runtime_schema_migrations', :'runtime_schema')) IS NOT NULL)::text;" \
+      | runtime_psql --tuples-only --no-align 2>/dev/null
+  )" || return 1
+  if [[ "$exists" == "false" ]]; then
+    printf '0:0\n'
+    return 0
+  fi
+  if [[ "$exists" != "true" ]]; then
+    return 1
+  fi
+  state="$(
+    printf '%s\n' \
+      "SELECT count(*)::text || ':' || COALESCE(max(version), 0)::text FROM :\"runtime_schema\".runtime_schema_migrations;" \
+      | runtime_psql --tuples-only --no-align 2>/dev/null
+  )" || return 1
+  if [[ ! "$state" =~ ^[0-9]+:[0-9]+$ ]]; then
+    return 1
+  fi
+  printf '%s\n' "$state"
+}
+
 wait_http() {
   local url="$1"
   local attempts="${2:-60}"
@@ -237,6 +265,10 @@ rollback() {
   fi
   compose stop admin-control admin-web >/dev/null 2>&1 || true
   compose stop api web scheduler worker >/dev/null 2>&1 || true
+  if [[ "$schema_migrations_applied" == "true" ]]; then
+    echo "Hoox Demo 发布失败：本次部署已应用新数据库迁移或迁移状态不确定，不再自动回滚旧镜像；已停止候选应用容器并保留新数据库，请排查后发布修复版本（前向修复）" >&2
+    exit "$status"
+  fi
   if [[ -n "$previous_release" && -f "$previous_release/docker-compose.yml" && -n "$previous_image" ]]; then
     release_dir="$previous_release"
     compose_file="$previous_release/docker-compose.yml"
@@ -309,7 +341,20 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
   }
 '
 compose --profile ops run --rm minio-init
+# 在 migrate 前后各读一次已应用迁移记录：两次一致说明本次未应用新迁移，后续失败可安全回滚旧镜像。
+# 若 migrate 本身失败、任一次读取迁移记录失败、或前后记录不同，均保守按“已应用新迁移”处理，不自动回滚旧镜像。
+migration_state_before=""
+migration_state_known=false
+if migration_state_before="$(read_migration_state)"; then
+  migration_state_known=true
+fi
+schema_migrations_applied=true
 compose --profile ops run --rm migrate
+if [[ "$migration_state_known" == "true" ]] &&
+  migration_state_after="$(read_migration_state)" &&
+  [[ "$migration_state_after" == "$migration_state_before" ]]; then
+  schema_migrations_applied=false
+fi
 restore_runtime_config
 compose up -d api web
 wait_http "http://127.0.0.1:3001/live"

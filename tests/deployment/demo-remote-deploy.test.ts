@@ -103,8 +103,9 @@ exports.Client = class {
 };\n`,
   );
   writeFileSync(join(root, "releases/candidate/docker-compose.yml"), composeFixture(baseServices));
-  const previousServices =
-    mode === "legacy-startup-failure" ? [...baseServices, "trajectory"] : baseServices;
+  const previousServices = mode.startsWith("legacy-")
+    ? [...baseServices, "trajectory"]
+    : baseServices;
   writeFileSync(
     join(root, "releases/previous/docker-compose.yml"),
     composeFixture(previousServices),
@@ -323,8 +324,13 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     },
   );
 
-  it.each(["scheduler-startup-failure", "legacy-startup-failure"])(
-    "%s 后所有应用容器使用上一版镜像与发布目录，不受调用方环境覆盖",
+  it.each([
+    "pre-migration-failure",
+    "legacy-pre-migration-failure",
+    "scheduler-startup-failure",
+    "legacy-startup-failure",
+  ])(
+    "%s（迁移前失败或空操作迁移后失败）后所有应用容器回滚到上一版镜像与发布目录，不受调用方环境覆盖",
     (mode) => {
       const result = deploy(mode, (root) => {
         writeFileSync(
@@ -338,10 +344,9 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         );
       });
       expect(result.status, result.stderr).toBe(1);
-      const services =
-        mode === "legacy-startup-failure"
-          ? [...applicationServices, "trajectory"]
-          : applicationServices;
+      const services = mode.startsWith("legacy-")
+        ? [...applicationServices, "trajectory"]
+        : applicationServices;
       for (const service of services) {
         expect(
           readFileSync(join(result.root, `${service}.image`), "utf8"),
@@ -350,11 +355,59 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
           `test/previous@sha256:previous|${realpathSync(join(result.root, "releases/previous"))}|previous|tenant_previous|user_previous`,
         );
       }
-      expect(result.log).toContain("up image=test/candidate@sha256:candidate");
+      if (mode.includes("pre-migration")) {
+        expect(result.log).not.toContain("run --rm migrate");
+      } else {
+        expect(result.log).toContain("run --rm migrate");
+        expect(result.log).toContain("up image=test/candidate@sha256:candidate");
+      }
       expect(result.log).toContain("up image=test/previous@sha256:previous");
       expect(result.log).toContain(
         `-f ${realpathSync(join(result.root, "releases/previous/docker-compose.yml"))} up`,
       );
+      expect(result.stderr).toContain("已尝试恢复上一应用版本");
+      expect(result.stdout).not.toContain("Hoox Demo 发布完成");
+      expect(realpathSync(join(result.root, "current"))).toBe(
+        realpathSync(join(result.root, "releases/previous")),
+      );
+    },
+  );
+
+  it.each([
+    "migrate-failure",
+    "scheduler-startup-failure-with-new-migration",
+    "legacy-startup-failure-with-new-migration",
+    "fresh-db-new-migration-failure",
+    "migration-state-read-failure-before",
+    "migration-state-read-failure-after",
+  ])(
+    "%s（应用新迁移、迁移失败或读迁移记录失败）停止候选容器但不自动回滚旧镜像，并提示前向修复",
+    (mode) => {
+      const result = deploy(mode, (root) => {
+        writeFileSync(
+          join(root, "shared/compose.env"),
+          [
+            "HOOX_DEMO_IMAGE=test/previous@sha256:previous",
+            "DEMO_TENANT_ID=tenant_previous",
+            "DEMO_ADMIN_USER_ID=user_previous",
+            "",
+          ].join("\n"),
+        );
+      });
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.log).toContain("run --rm migrate");
+      expect(result.log).toContain(" stop admin-control admin-web");
+      expect(result.log).toContain(" stop api web scheduler worker");
+      expect(result.log).not.toContain("up image=test/previous@sha256:previous");
+      expect(result.log).not.toContain(
+        `-f ${realpathSync(join(result.root, "releases/previous/docker-compose.yml"))} up`,
+      );
+      expect(existsSync(join(result.root, "trajectory.image"))).toBe(false);
+      expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+      expect(result.stderr).toContain("不再自动回滚旧镜像");
+      expect(result.stderr).toContain("前向修复");
+      expect(result.stderr).not.toContain("已尝试恢复上一应用版本");
+      expect(result.stdout + result.stderr).not.toContain("placeholder-password");
       expect(result.stdout).not.toContain("Hoox Demo 发布完成");
       expect(realpathSync(join(result.root, "current"))).toBe(
         realpathSync(join(result.root, "releases/previous")),
@@ -505,33 +558,61 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   });
 
   it.each([
-    ["command-failure", 37],
-    ["subshell-failure", 41],
-    ["explicit-failure", 1],
-    ["cleanup-failure", 1],
-  ])("%s 保留原始退出码且只恢复一次", (mode, status) => {
-    const result = deploy(String(mode));
-    expect(result.status, result.stderr).toBe(status);
-    expect(result.stderr.match(/已尝试恢复上一应用版本/gu)).toHaveLength(1);
-    expect(result.log.match(/ stop api web scheduler worker/gu)).toHaveLength(1);
-    expect(result.log).toContain(
-      "up -d --force-recreate postgres minio api web scheduler worker admin-control admin-web",
-    );
-    expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
-    if (mode !== "cleanup-failure") {
-      expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
-    }
-  });
+    ["command-failure", 37, true],
+    ["subshell-failure", 41, true],
+    ["explicit-failure", 1, true],
+    ["cleanup-failure", 1, true],
+    ["subshell-failure-with-new-migration", 41, false],
+    ["cleanup-failure-with-new-migration", 1, false],
+  ])(
+    "%s 保留原始退出码且只执行一次失败处理（未应用新迁移回滚，已应用新迁移不回滚旧镜像）",
+    (mode, status, rollsBack) => {
+      const result = deploy(String(mode));
+      expect(result.status, result.stderr).toBe(status);
+      expect(result.log.match(/ stop api web scheduler worker/gu)).toHaveLength(1);
+      if (rollsBack) {
+        expect(result.stderr.match(/已尝试恢复上一应用版本/gu)).toHaveLength(1);
+        expect(result.log).toContain(
+          "up -d --force-recreate postgres minio api web scheduler worker admin-control admin-web",
+        );
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
+      } else {
+        expect(result.stderr.match(/不再自动回滚旧镜像/gu)).toHaveLength(1);
+        expect(result.stderr).toContain("前向修复");
+        expect(result.stderr).not.toContain("已尝试恢复上一应用版本");
+        expect(result.log).not.toContain(
+          "up -d --force-recreate postgres minio api web scheduler worker admin-control admin-web",
+        );
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+      }
+      if (!String(mode).startsWith("cleanup-failure")) {
+        expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
+      }
+    },
+  );
 
-  it.each(["worker-restarting", "worker-never-started"])(
-    "%s 即使 API 就绪也拒绝候选发布并恢复上一镜像",
-    (mode) => {
+  it.each([
+    ["worker-restarting", true],
+    ["worker-never-started", true],
+    ["worker-restarting-with-new-migration", false],
+  ])(
+    "%s 即使 API 就绪也拒绝候选发布（未应用新迁移回滚，已应用新迁移不回滚旧镜像）",
+    (mode, rollsBack) => {
       const result = deploy(mode);
       expect(result.status, result.stderr).toBe(1);
       expect(result.stderr).toContain("Demo Worker");
       expect(result.stdout).not.toContain("Hoox Demo 发布完成：candidate");
       expect(result.log.match(/ stop api web scheduler worker/gu)).toHaveLength(1);
-      expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
+      if (rollsBack) {
+        expect(result.stderr).toContain("已尝试恢复上一应用版本");
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
+      } else {
+        expect(result.stderr).toContain("不再自动回滚旧镜像");
+        expect(result.stderr).toContain("前向修复");
+        expect(result.stderr).not.toContain("已尝试恢复上一应用版本");
+        expect(result.log).not.toContain("up image=test/previous@sha256:previous");
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+      }
     },
   );
 
@@ -555,17 +636,30 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
   });
 
-  it("账号查询结果无效或已有凭据不能登录时失败关闭并回滚", () => {
-    for (const mode of ["account-lookup-invalid", "existing-account-signin-failure"]) {
+  it("账号查询结果无效或已有凭据不能登录时失败关闭（未应用新迁移回滚，已应用新迁移不回滚旧镜像）", () => {
+    for (const [mode, rollsBack] of [
+      ["account-lookup-invalid", true],
+      ["existing-account-signin-failure", true],
+      ["account-lookup-invalid-with-new-migration", false],
+      ["existing-account-signin-failure-with-new-migration", false],
+    ] as const) {
       const result = deploy(mode);
       expect(result.status, result.stderr).toBe(1);
       expect(result.log).not.toContain("curl signup");
       expect(result.log).toContain(" stop ");
       expect(result.stdout).not.toContain("Hoox Demo 发布完成：candidate");
-      expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
       expect(result.stderr).toContain(
-        mode === "account-lookup-invalid" ? "账号存在性检查失败" : "HTTP 401",
+        mode.startsWith("account-lookup-invalid") ? "账号存在性检查失败" : "HTTP 401",
       );
+      if (rollsBack) {
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
+        expect(result.stderr).toContain("已尝试恢复上一应用版本");
+      } else {
+        expect(result.log).not.toContain("up image=test/previous@sha256:previous");
+        expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+        expect(result.stderr).toContain("不再自动回滚旧镜像");
+        expect(result.stderr).toContain("前向修复");
+      }
     }
   });
 

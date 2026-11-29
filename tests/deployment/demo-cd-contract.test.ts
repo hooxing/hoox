@@ -208,7 +208,7 @@ describe("Demo 持续部署契约", () => {
     expect(compose).not.toMatch(/^\s*name: hoox-demo-(?:postgres|minio)-data\s*$/gmu);
   });
 
-  it("发布初始化后台管理员，失败时回滚应用与基础服务且兼容旧发布", () => {
+  it("发布初始化后台管理员，仅在应用新迁移或迁移状态不确定时跳过旧镜像回滚并提示前向修复", () => {
     const deploy = source("deploy/demo/remote-deploy.sh");
     expect(deploy).toContain("admin-control.env");
     expect(deploy).toContain("node scripts/prepare-demo-sandbox-key.mjs");
@@ -216,6 +216,27 @@ describe("Demo 持续部署契约", () => {
     expect(deploy.indexOf("prepare-demo-sandbox-key.mjs")).toBeLessThan(
       deploy.indexOf("compose --profile ops run --rm migrate"),
     );
+    expect(deploy).toContain("schema_migrations_applied=false");
+    expect(deploy).toContain("read_migration_state()");
+    expect(deploy).toContain("runtime_schema_migrations");
+    const minioInit = deploy.indexOf("compose --profile ops run --rm minio-init");
+    const beforeState = deploy.indexOf('migration_state_before="$(read_migration_state)"');
+    const migrateCall = deploy.indexOf("compose --profile ops run --rm migrate");
+    const afterState = deploy.indexOf('migration_state_after="$(read_migration_state)"');
+    expect(beforeState).toBeGreaterThan(minioInit);
+    expect(migrateCall).toBeGreaterThan(beforeState);
+    expect(afterState).toBeGreaterThan(migrateCall);
+    expect(deploy).toContain('[[ "$migration_state_after" == "$migration_state_before" ]]');
+    const rollbackStart = deploy.indexOf("rollback()");
+    const migrationGuard = deploy.indexOf('if [[ "$schema_migrations_applied" == "true" ]]; then');
+    const previousRestore = deploy.indexOf(
+      'if [[ -n "$previous_release" && -f "$previous_release/docker-compose.yml" && -n "$previous_image" ]]; then',
+    );
+    expect(rollbackStart).toBeGreaterThan(0);
+    expect(migrationGuard).toBeGreaterThan(rollbackStart);
+    expect(previousRestore).toBeGreaterThan(migrationGuard);
+    expect(deploy).toContain("不再自动回滚旧镜像");
+    expect(deploy).toContain("前向修复");
     expect(deploy).toContain("DEMO_ADMIN_USER_ID");
     expect(deploy).toContain("platform_control_operators");
     expect(deploy).toContain("platform_skill_operators");

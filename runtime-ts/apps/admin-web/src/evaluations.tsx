@@ -181,7 +181,6 @@ function SessionEvaluations({ agents, api, session }: EvalProps & { session: str
           )}
           {suite && !accessFailed && (
             <EvaluationRunsPanel
-              verifying={reviewerModels.isFetching || suites.isFetching}
               session={session}
               definitionId={definitionId}
               suite={suite}
@@ -193,7 +192,7 @@ function SessionEvaluations({ agents, api, session }: EvalProps & { session: str
               api={api}
             />
           )}
-          {suite && !accessFailed && !reviewerModels.isFetching && !suites.isFetching && (
+          {suite && !accessFailed && (
             <Card title="评测集与用例">
               <Space direction="vertical" style={{ width: "100%" }}>
                 <Input
@@ -437,7 +436,6 @@ function SessionEvaluations({ agents, api, session }: EvalProps & { session: str
 }
 
 function EvaluationRunsPanel({
-  verifying,
   session,
   definitionId,
   suite,
@@ -447,7 +445,6 @@ function EvaluationRunsPanel({
 }: {
   readonly definitionId: string;
   readonly suite: EvaluationSuite;
-  readonly verifying: boolean;
   readonly session: string;
   readonly onAccessRevoked: () => void;
   readonly agents: AgentDefinitionApiContract;
@@ -570,51 +567,47 @@ function EvaluationRunsPanel({
         )}
         {detail.isLoading && <Spin aria-label="正在读取评测结果" />}
         {detail.isError && <Alert type="error" title="评测结果读取失败。" />}
-        {!verifying &&
-          !detail.isFetching &&
-          detail.isSuccess &&
-          detail.isFetchedAfterMount &&
-          detail.data && (
-            <>
-              <Typography.Paragraph>
-                通过率 {(detail.data.run.passRate * 100).toFixed(1)}%，通过{" "}
-                {detail.data.run.passedCases}，失败 {detail.data.run.failedCases}，未知{" "}
-                {detail.data.run.unknownCases}，取消 {detail.data.run.cancelledCases}
-              </Typography.Paragraph>
-              {detail.data.run.status === "queued" || detail.data.run.status === "running" ? (
-                <Button danger onClick={() => cancel.mutate(detail.data.run.id)}>
-                  取消评测
-                </Button>
-              ) : null}
-              {detail.data.results.map((result) => (
-                <Card
-                  key={result.caseId}
-                  size="small"
-                  title={`${result.caseName} · ${{ queued: "排队中", running: "运行中", passed: "通过", failed: "失败", cancelled: "已取消", unknown: "未知" }[result.outcome]}`}
-                >
-                  <Space direction="vertical">
-                    {result.score !== undefined && (
-                      <Typography.Text>评审分数：{result.score.toFixed(2)}</Typography.Text>
-                    )}
-                    {suite.contentAccess && detail.data.contentAccess && result.reason && (
-                      <Typography.Text>{result.reason}</Typography.Text>
-                    )}
-                    {result.runId && result.tenantId && (
-                      <Button
-                        onClick={() =>
-                          navigate(
-                            `/runs/${encodeURIComponent(result.tenantId ?? "")}/${encodeURIComponent(result.runId ?? "")}`,
-                          )
-                        }
-                      >
-                        调试对应 Run
-                      </Button>
-                    )}
-                  </Space>
-                </Card>
-              ))}
-            </>
-          )}
+        {detail.isSuccess && detail.isFetchedAfterMount && detail.data && (
+          <>
+            <Typography.Paragraph>
+              通过率 {(detail.data.run.passRate * 100).toFixed(1)}%，通过{" "}
+              {detail.data.run.passedCases}，失败 {detail.data.run.failedCases}，未知{" "}
+              {detail.data.run.unknownCases}，取消 {detail.data.run.cancelledCases}
+            </Typography.Paragraph>
+            {detail.data.run.status === "queued" || detail.data.run.status === "running" ? (
+              <Button danger onClick={() => cancel.mutate(detail.data.run.id)}>
+                取消评测
+              </Button>
+            ) : null}
+            {detail.data.results.map((result) => (
+              <Card
+                key={result.caseId}
+                size="small"
+                title={`${result.caseName} · ${{ queued: "排队中", running: "运行中", passed: "通过", failed: "失败", cancelled: "已取消", unknown: "未知" }[result.outcome]}`}
+              >
+                <Space direction="vertical">
+                  {result.score !== undefined && (
+                    <Typography.Text>评审分数：{result.score.toFixed(2)}</Typography.Text>
+                  )}
+                  {suite.contentAccess && detail.data.contentAccess && result.reason && (
+                    <Typography.Text>{result.reason}</Typography.Text>
+                  )}
+                  {result.runId && result.tenantId && (
+                    <Button
+                      onClick={() =>
+                        navigate(
+                          `/runs/${encodeURIComponent(result.tenantId ?? "")}/${encodeURIComponent(result.runId ?? "")}`,
+                        )
+                      }
+                    >
+                      调试对应 Run
+                    </Button>
+                  )}
+                </Space>
+              </Card>
+            ))}
+          </>
+        )}
         <Space wrap>
           <Select
             aria-label="对比左侧运行"
@@ -631,26 +624,21 @@ function EvaluationRunsPanel({
             onChange={setRightRunId}
           />
         </Space>
-        {!verifying &&
-          !comparison.isFetching &&
-          comparison.isSuccess &&
-          comparison.isFetchedAfterMount &&
-          comparison.data && (
-            <>
-              <Typography.Paragraph>
-                通过率：{(comparison.data.leftPassRate * 100).toFixed(1)}% →{" "}
-                {(comparison.data.rightPassRate * 100).toFixed(1)}%
-              </Typography.Paragraph>
-              {comparison.data.cases
-                .filter((item) => item.changed)
-                .map((item) => (
-                  <Typography.Text key={item.caseId}>
-                    {item.caseName}：{item.leftOutcome ?? "无结果"} →{" "}
-                    {item.rightOutcome ?? "无结果"}
-                  </Typography.Text>
-                ))}
-            </>
-          )}
+        {comparison.isSuccess && comparison.isFetchedAfterMount && comparison.data && (
+          <>
+            <Typography.Paragraph>
+              通过率：{(comparison.data.leftPassRate * 100).toFixed(1)}% →{" "}
+              {(comparison.data.rightPassRate * 100).toFixed(1)}%
+            </Typography.Paragraph>
+            {comparison.data.cases
+              .filter((item) => item.changed)
+              .map((item) => (
+                <Typography.Text key={item.caseId}>
+                  {item.caseName}：{item.leftOutcome ?? "无结果"} → {item.rightOutcome ?? "无结果"}
+                </Typography.Text>
+              ))}
+          </>
+        )}
       </Space>
     </Card>
   );

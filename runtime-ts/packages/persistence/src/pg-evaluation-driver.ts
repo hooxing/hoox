@@ -1,22 +1,72 @@
+import {
+  type EvaluationSql,
+  remainingEvaluationMs,
+  withEvaluationDeadline,
+} from "./pg-evaluation-deadline.js";
 import { randomUUID } from "node:crypto";
-import { type EvaluationEvidence, evaluateAssertion } from "@hoox/admin-control";
-import type { EvaluationCase, EvaluationCaseResult } from "@hoox/protocol";
+import {
+  type EvaluationEvidence,
+  evaluateCase,
+  type EvaluationReviewerPort,
+} from "@hoox/admin-control";
+import type { EvaluationCase, EvaluationCaseResult, EvaluationReviewerModel } from "@hoox/protocol";
 import { refreshEvaluationBatch } from "./pg-evaluation.js";
 import type { EvaluationCommand, EvaluationCommandResult } from "./pg-evaluation-command.js";
-import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
+import { type Pool, TransactionCommitUnknownError, withTransaction } from "./postgres.js";
 
-type Lease = EvaluationCommand & {
-  batchId: string;
-  caseId: string;
+type Lease = EvaluationCommand & { caseId: string };
+type ReviewSnapshot = {
+  input_text: string;
   assertions: EvaluationCase["assertions"];
+  reviewer_model: EvaluationReviewerModel | null;
+  reviewer_rubric: string | null;
 };
-type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason"> & {
-  assertionResults: ReadonlyArray<{ passed: boolean; reason: string }>;
+type ReviewUsage = {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly pricing?: {
+    readonly currency: string;
+    readonly inputPerMillion?: number;
+    readonly outputPerMillion?: number;
+  };
 };
-async function bind(client: PoolClient, batch: string, actor: string) {
+// 写账不能占满下一断言的取证预算；每笔从确认用量起单独限时，含池等待和 COMMIT。
+const USAGE_APPEND_TIMEOUT_MS = 1_000;
+type WriteFailure = "write_failed" | "commit_unknown";
+type UsageFailure = { assertionIndex: number; outcome: "attempt_denied" | WriteFailure };
+function writeFailure(error: unknown): WriteFailure {
+  return error instanceof TransactionCommitUnknownError ? "commit_unknown" : "write_failed";
+}
+export class EvaluationUsageAppendError extends Error {
+  constructor(
+    readonly batchId: string,
+    readonly caseId: string,
+    readonly generation: string,
+    readonly failures: readonly UsageFailure[],
+    readonly settlementFailure?: WriteFailure,
+  ) {
+    super("evaluation_review_usage_append_failed");
+  }
+}
+
+type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
+  assertionResults: ReadonlyArray<{ passed: boolean; reason: string; score?: number }>;
+};
+async function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new Error("evaluation_deadline_exceeded");
+  return await new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error("evaluation_deadline_exceeded"));
+    signal.addEventListener("abort", abort, { once: true });
+    work()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function bind(client: EvaluationSql, batch: string, actor: string, tenant?: string) {
   await client.query(
-    "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.user_id',$2,true)",
-    [batch, actor],
+    "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.user_id',$2,true),set_config('app.tenant_id',$3,true)",
+    [batch, actor, tenant ?? ""],
   );
 }
 export class PgEvaluationDriver {
@@ -27,8 +77,27 @@ export class PgEvaluationDriver {
       user: string,
       tenant: string,
       run: string,
+      deadline: number,
     ) => Promise<EvaluationEvidence>,
     private readonly options: { globalLimit: number; leaseMs: number; pollMs: number },
+    private readonly prepareReview?: (input: {
+      readonly userId: string;
+      readonly model: EvaluationReviewerModel;
+      readonly rubric: string;
+      readonly caseInput: string;
+      readonly evidence: EvaluationEvidence;
+      readonly signal: AbortSignal;
+      readonly deadline: number;
+      readonly assertionIndex: number;
+    }) => Promise<
+      () => Promise<{
+        readonly inputTokens?: number;
+        readonly outputTokens?: number;
+        readonly pricing?: ReviewUsage["pricing"];
+        readonly score?: number;
+        readonly reason?: string;
+      }>
+    >,
   ) {
     for (const value of Object.values(options))
       if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("评测调度参数无效");
@@ -67,7 +136,6 @@ export class PgEvaluationDriver {
           await client.query<{
             planned_run_id: string;
             generation: string;
-            assertions: EvaluationCase["assertions"];
             tenant_id: string;
           }>(
             `WITH picked AS (
@@ -79,7 +147,7 @@ export class PgEvaluationDriver {
                     claim_token=$3,generation=generation+1,updated_at=clock_timestamp(),
                     lease_until=clock_timestamp()+$4*interval '1 millisecond'
                FROM picked WHERE evaluation_run_id=$1 AND j.case_id=picked.case_id
-          RETURNING j.planned_run_id,j.generation::text,j.assertions_snapshot AS assertions,j.tenant_id`,
+          RETURNING j.planned_run_id,j.generation::text,j.tenant_id`,
             [batchId, caseId, token, this.options.leaseMs],
           )
         ).rows[0];
@@ -95,10 +163,21 @@ export class PgEvaluationDriver {
           tenantId: job.tenant_id,
           generation: job.generation,
           plannedRunId: job.planned_run_id,
-          assertions: job.assertions,
         };
       }
       return undefined;
+    });
+  }
+  private async loadSnapshot(lease: Lease, deadline: number): Promise<ReviewSnapshot> {
+    return withEvaluationDeadline(this.pool, deadline, async (client) => {
+      await bind(client, lease.batchId, lease.userId, lease.tenantId);
+      await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+      const result = await client.query<ReviewSnapshot>(
+        `SELECT assertions,input_text,reviewer_model,reviewer_rubric FROM admin_evaluation_review_job WHERE evaluation_run_id=$1 AND case_id=$2`,
+        [lease.batchId, lease.caseId],
+      );
+      if (!result.rows[0]) throw new Error("evaluation_snapshot_unavailable");
+      return result.rows[0];
     });
   }
   async process(lease: Lease): Promise<void> {
@@ -113,22 +192,88 @@ export class PgEvaluationDriver {
     });
     if (status === "stale") return;
     const hasRun = status !== "not_started" && status !== "unavailable";
+    const reserved = new Set<number>();
+    const usageFailures: UsageFailure[] = [];
+    let assertions: EvaluationCase["assertions"] = [];
     let result: Settlement | undefined;
     if (status === "succeeded") {
       try {
-        const evidence = await this.readEvidence(userId, tenantId, plannedRunId);
-        const assertionResults = [];
-        for (const assertion of lease.assertions) {
-          if (assertion.kind !== "model_score")
-            assertionResults.push(await evaluateAssertion(assertion, evidence));
-        }
-        result =
-          assertionResults.length !== lease.assertions.length
-            ? { outcome: "unknown", assertionResults, reason: "模型评审未启用" }
-            : {
-                outcome: assertionResults.every((r) => r.passed) ? "passed" : "failed",
-                assertionResults,
-              };
+        const expires = performance.now() + 15_000;
+        const deadline = AbortSignal.timeout(remainingEvaluationMs(expires));
+        const snapshot = await this.loadSnapshot(lease, expires);
+        assertions = snapshot.assertions;
+        const evidence = await abortable(
+          () => this.readEvidence(userId, tenantId, plannedRunId, expires),
+          deadline,
+        );
+        const testCase = {
+          id: lease.caseId,
+          name: lease.caseId,
+          inputText: snapshot.input_text,
+          attachments: [],
+          assertions,
+        } as EvaluationCase;
+        const prepare = this.prepareReview;
+        const reviewer: EvaluationReviewerPort | undefined = prepare
+          ? {
+              score: async (request) => {
+                if (!snapshot.reviewer_rubric || !snapshot.reviewer_model)
+                  throw new Error("review_rubric_missing");
+                const rubric = snapshot.reviewer_rubric,
+                  model = snapshot.reviewer_model;
+                const send = await abortable(
+                  () =>
+                    prepare({
+                      userId: lease.userId,
+                      model,
+                      rubric,
+                      caseInput: snapshot.input_text,
+                      evidence,
+                      signal: deadline,
+                      deadline: expires,
+                      assertionIndex: request.assertionIndex,
+                    }),
+                  deadline,
+                );
+                // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
+                if (!(await this.reserveReview(lease, request.assertionIndex, model, expires)))
+                  throw new Error("review_not_reserved");
+                const pending = send();
+                reserved.add(request.assertionIndex);
+                const reviewed = await pending;
+                if (reviewed.inputTokens !== undefined && reviewed.outputTokens !== undefined) {
+                  try {
+                    await this.recordReviewUsage(lease, request.assertionIndex, {
+                      inputTokens: reviewed.inputTokens,
+                      outputTokens: reviewed.outputTokens,
+                      ...(reviewed.pricing === undefined ? {} : { pricing: reviewed.pricing }),
+                    });
+                  } catch (error) {
+                    usageFailures.push({
+                      assertionIndex: request.assertionIndex,
+                      outcome:
+                        error instanceof Error &&
+                        error.message === "evaluation_review_append_denied"
+                          ? "attempt_denied"
+                          : writeFailure(error),
+                    });
+                  }
+                }
+                if (reviewed.score === undefined || !reviewed.reason)
+                  throw new Error("review_result_unknown");
+                return { score: reviewed.score, passed: false, reason: reviewed.reason };
+              },
+            }
+          : undefined;
+        result = await evaluateCase({
+          testCase,
+          evidence,
+          ...(reviewer === undefined ? {} : { reviewer }),
+          ...(snapshot.reviewer_model === null ? {} : { reviewerModel: snapshot.reviewer_model }),
+          ...(snapshot.reviewer_rubric === null
+            ? {}
+            : { reviewerRubric: snapshot.reviewer_rubric }),
+        });
       } catch {
         result = { outcome: "unknown", assertionResults: [], reason: "正文取证或断言计算失败" };
       }
@@ -139,41 +284,154 @@ export class PgEvaluationDriver {
         assertionResults: [],
       };
     }
-    await withTransaction(this.pool, async (client) => {
-      await bind(client, lease.batchId, userId);
-      // 先锁批次再 CAS 用例；并行结算不会用旧计数覆盖最后一个用例的汇总。
-      await client.query("SELECT id FROM agent_evaluation_runs WHERE id=$1 FOR UPDATE", [
-        lease.batchId,
-      ]);
-      const updated = await client.query(
-        `UPDATE agent_evaluation_case_jobs
+    let settlementFailure: WriteFailure | undefined;
+    try {
+      await withTransaction(this.pool, async (client) => {
+        await bind(client, lease.batchId, userId);
+        await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+        if (result) {
+          for (const index of reserved) {
+            const assertion = assertions[index],
+              score = result.assertionResults[index];
+            if (assertion?.kind !== "model_score" || !score) continue;
+            await appendReviewFact(
+              client,
+              lease,
+              index,
+              `INSERT INTO agent_evaluation_model_review_results
+          (evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,minimum_score,score,passed,reason)
+          SELECT evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,$5,$6,$7,$8 FROM attempt`,
+              [assertion.minimumScore, score.score ?? null, score.passed, score.reason],
+            );
+          }
+        }
+        // 先锁批次再 CAS 用例；并行结算不会用旧计数覆盖最后一个用例的汇总。
+        await client.query("SELECT id FROM agent_evaluation_runs WHERE id=$1 FOR UPDATE", [
+          lease.batchId,
+        ]);
+        const updated = await client.query(
+          `UPDATE agent_evaluation_case_jobs
             SET status=$5,run_id=COALESCE($6,run_id),claim_token=NULL,lease_until=NULL,
                 next_poll_at=clock_timestamp()+$7*interval '1 millisecond',updated_at=clock_timestamp()
           WHERE evaluation_run_id=$1 AND case_id=$2 AND claim_token=$3 AND generation=$4
             AND lease_until>clock_timestamp() RETURNING run_id`,
-        [
-          lease.batchId,
-          lease.caseId,
-          token,
-          generation,
-          result?.outcome === "passed" ? "completed" : (result?.outcome ?? "running"),
-          hasRun ? plannedRunId : null,
-          this.options.pollMs,
-        ],
-      );
-      if (!updated.rowCount) return;
-      if (result && updated.rows[0]?.run_id)
-        await client.query(
-          `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,reason) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
           [
             lease.batchId,
             lease.caseId,
-            result.outcome,
-            JSON.stringify(result.assertionResults),
-            result.reason ?? null,
+            token,
+            generation,
+            result?.outcome === "passed" ? "completed" : (result?.outcome ?? "running"),
+            hasRun ? plannedRunId : null,
+            this.options.pollMs,
           ],
         );
-      if (result) await refreshEvaluationBatch(client, lease.batchId);
+        if (!updated.rowCount) return;
+        if (result && updated.rows[0]?.run_id) {
+          // 旧镜像直接返回这两列；这里只写非正文摘要，真实理由由同代的受限事实补全。
+          const legacy = result.assertionResults.map((entry, index) =>
+            assertions[index]?.kind === "model_score"
+              ? { ...entry, reason: entry.score === undefined ? "评审结果未知" : "模型评分已记录" }
+              : entry,
+          );
+          await client.query(
+            `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
+            [
+              lease.batchId,
+              lease.caseId,
+              result.outcome,
+              JSON.stringify(legacy),
+              result.score ?? null,
+              legacy.length
+                ? legacy.map((item) => item.reason).join("；")
+                : (result.reason ?? null),
+            ],
+          );
+        }
+        if (result) await refreshEvaluationBatch(client, lease.batchId);
+      });
+    } catch (error) {
+      if (!usageFailures.length) throw error;
+      settlementFailure = writeFailure(error);
+    }
+    // 用例结算后仍须报告写账失败，不能把失败当作无用量，也不能阻止其他断言写账。
+    if (usageFailures.length)
+      throw new EvaluationUsageAppendError(
+        lease.batchId,
+        lease.caseId,
+        lease.generation,
+        usageFailures,
+        settlementFailure,
+      );
+  }
+  private async recordReviewUsage(
+    lease: Lease,
+    assertionIndex: number,
+    usage: ReviewUsage,
+  ): Promise<void> {
+    await withEvaluationDeadline(
+      this.pool,
+      performance.now() + USAGE_APPEND_TIMEOUT_MS,
+      async (client) => {
+        await bind(client, lease.batchId, lease.userId);
+        const pricing = usage.pricing;
+        const cost =
+          pricing?.inputPerMillion !== undefined && pricing.outputPerMillion !== undefined
+            ? (usage.inputTokens * pricing.inputPerMillion +
+                usage.outputTokens * pricing.outputPerMillion) /
+              1_000_000
+            : null;
+        await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+        await appendReviewFact(
+          client,
+          lease,
+          assertionIndex,
+          `INSERT INTO agent_evaluation_model_usage(
+           evaluation_run_id,suite_id,case_id,assertion_index,tenant_id,run_id,run_origin,generation,
+           provider_key,provider_revision,model_id,input_tokens,output_tokens,currency,input_per_million,output_per_million,cost)
+         SELECT evaluation_run_id,suite_id,case_id,assertion_index,tenant_id,run_id,run_origin,generation,provider_key,provider_revision,model_id,$5,$6,$7,$8,$9,$10 FROM attempt`,
+          [
+            usage.inputTokens,
+            usage.outputTokens,
+            pricing?.currency ?? null,
+            pricing?.inputPerMillion ?? null,
+            pricing?.outputPerMillion ?? null,
+            cost,
+          ],
+        );
+      },
+    );
+  }
+  private async reserveReview(
+    lease: Lease,
+    assertionIndex: number,
+    model: EvaluationReviewerModel,
+    deadline: number,
+  ): Promise<boolean> {
+    return withEvaluationDeadline(this.pool, deadline, async (client) => {
+      await bind(client, lease.batchId, lease.userId, lease.tenantId);
+      await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+      const result = await client.query(
+        `INSERT INTO agent_evaluation_model_review_attempts(
+           evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,claim_token,
+           provider_key,provider_revision,provider_digest,model_id)
+         SELECT evaluation_run_id,suite_id,case_id,$6,generation,tenant_id,planned_run_id,claim_token,$7,$8,$9,$10
+           FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2
+            AND claim_token=$3 AND generation=$4 AND tenant_id=$5
+         ON CONFLICT DO NOTHING`,
+        [
+          lease.batchId,
+          lease.caseId,
+          lease.token,
+          lease.generation,
+          lease.tenantId,
+          assertionIndex,
+          model.providerKey,
+          model.providerRevision,
+          model.providerDigest,
+          model.modelId,
+        ],
+      );
+      return result.rowCount === 1;
     });
   }
   async tick() {
@@ -181,4 +439,24 @@ export class PgEvaluationDriver {
     if (lease) await this.process(lease);
     return !!lease;
   }
+}
+
+async function appendReviewFact(
+  client: EvaluationSql,
+  lease: Lease,
+  index: number,
+  insert: string,
+  values: unknown[],
+) {
+  const written = await client.query<{ outcome: "inserted" | "exists" | "denied" }>(
+    `WITH attempt AS MATERIALIZED (
+    SELECT * FROM agent_evaluation_model_review_attempts WHERE evaluation_run_id=$1 AND case_id=$2 AND assertion_index=$3 AND generation=$4
+  ), appended AS (${insert} ON CONFLICT DO NOTHING RETURNING 1)
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM attempt) THEN 'denied' WHEN EXISTS(SELECT 1 FROM appended) THEN 'inserted' ELSE 'exists' END AS outcome`,
+    [lease.batchId, lease.caseId, index, lease.generation, ...values],
+  );
+  const outcome = written.rows[0]?.outcome;
+  if (outcome !== "inserted" && outcome !== "exists")
+    throw new Error("evaluation_review_append_denied");
+  return outcome;
 }

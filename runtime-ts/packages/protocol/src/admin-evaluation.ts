@@ -1,8 +1,38 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { IdSchema } from "./schemas.js";
-import { AgentPinnedModelReferenceSchema } from "./agent-definition.js";
+import { IdSchema, Sha256DigestSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
+
+export const EvaluationReviewerModelSchema = Type.Object(
+  {
+    mode: Type.Literal("pinned"),
+    providerKey: IdSchema,
+    providerRevision: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    providerDigest: Type.Optional(Sha256DigestSchema),
+    modelId: Type.String({ minLength: 1, maxLength: 200 }),
+  },
+  strict,
+);
+export type EvaluationReviewerModel = Static<typeof EvaluationReviewerModelSchema>;
+export const EvaluationReviewerModelOptionSchema = Type.Object(
+  {
+    mode: Type.Literal("pinned"),
+    providerKey: IdSchema,
+    providerRevision: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    providerDigest: Sha256DigestSchema,
+    modelId: Type.String({ minLength: 1, maxLength: 200 }),
+  },
+  strict,
+);
+export type EvaluationReviewerModelOption = Static<typeof EvaluationReviewerModelOptionSchema>;
+export const EvaluationReviewerModelOptionsSchema = Type.Object(
+  {
+    contentAccess: Type.Boolean(),
+    models: Type.Array(EvaluationReviewerModelOptionSchema),
+  },
+  strict,
+);
+export type EvaluationReviewerModelOptions = Static<typeof EvaluationReviewerModelOptionsSchema>;
 
 export const EvaluationAssertionSchema = Type.Union([
   Type.Object(
@@ -71,7 +101,7 @@ export const EvaluationSuiteSchema = Type.Object(
     definitionId: IdSchema,
     name: Type.String({ minLength: 1, maxLength: 200 }),
     description: Type.String({ maxLength: 4000 }),
-    reviewerModel: Type.Optional(AgentPinnedModelReferenceSchema),
+    reviewerModel: Type.Optional(EvaluationReviewerModelSchema),
     reviewerRubric: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
     cases: Type.Array(EvaluationCaseSchema),
     contentAccess: Type.Optional(Type.Boolean()),
@@ -132,7 +162,14 @@ export const EvaluationCaseResultSchema = Type.Object(
     runId: Type.Optional(IdSchema),
     tenantId: Type.Optional(IdSchema),
     assertionResults: Type.Array(
-      Type.Object({ passed: Type.Boolean(), reason: Type.String({ maxLength: 2000 }) }, strict),
+      Type.Object(
+        {
+          passed: Type.Boolean(),
+          score: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+          reason: Type.Optional(Type.String({ maxLength: 2000 })),
+        },
+        strict,
+      ),
     ),
     score: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
     reason: Type.Optional(Type.String({ maxLength: 4000 })),
@@ -143,6 +180,7 @@ export type EvaluationCaseResult = Static<typeof EvaluationCaseResultSchema>;
 
 export const EvaluationRunDetailSchema = Type.Object(
   {
+    contentAccess: Type.Optional(Type.Boolean()),
     run: EvaluationRunSummarySchema,
     results: Type.Array(EvaluationCaseResultSchema),
   },

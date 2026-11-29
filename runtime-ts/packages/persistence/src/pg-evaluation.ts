@@ -4,40 +4,160 @@ import type {
   EvaluationRunDetail,
   EvaluationRunSummary,
   EvaluationSuite,
+  EvaluationReviewerModel,
+  EvaluationReviewerModelOption,
+  EvaluationReviewerModelOptions,
 } from "@hoox/protocol";
+import { AdminControlServiceError, controlCapabilities } from "@hoox/admin-control";
 import { PersistenceError } from "./errors.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTransaction } from "./postgres.js";
 
-async function authorized(client: PoolClient, actorUserId: string): Promise<boolean> {
+async function authorized(
+  client: PoolClient,
+  actorUserId: string,
+): Promise<{ readonly contentAccess: boolean }> {
   await client.query("SELECT set_config('app.user_id',$1,true)", [actorUserId]);
-  const result = await client.query<{ role: string }>(
-    `SELECT actor.role FROM platform_control_operators actor
+  const result = await client.query<{ role: string; personal_tenant_id: string }>(
+    `SELECT actor.role,executor.tenant_id AS personal_tenant_id
+       FROM platform_control_operators actor
+       JOIN admin_evaluation_executor_scope executor ON executor.user_id=actor.user_id
       WHERE actor.user_id=$1 AND actor.status='active' AND actor.role IN ('admin','operator')`,
     [actorUserId],
   );
-  if (!result.rowCount) throw new PersistenceError("CONSTRAINT_VIOLATION", "评测管理权限不足");
-  return result.rows[0]?.role === "admin";
+  const actor = result.rows[0];
+  if (!actor) throw new AdminControlServiceError("NOT_AUTHORIZED");
+  await client.query("SELECT set_config('app.tenant_id',$1,true)", [actor.personal_tenant_id]);
+  const role = actor.role as "admin" | "operator" | undefined;
+  return {
+    contentAccess: role !== undefined && controlCapabilities(role).includes("run_content.read"),
+  };
+}
+
+async function approvedReviewerModel(
+  client: PoolClient,
+  reference: EvaluationReviewerModel,
+  requireDigest: boolean,
+): Promise<EvaluationReviewerModel> {
+  const result = await client.query<{ configuration: unknown; configuration_digest: string }>(
+    `SELECT revision.configuration,revision.configuration_digest
+       FROM admin_control_active_configs active
+       JOIN admin_control_config_revisions revision
+         ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
+        AND revision.revision=active.revision
+      WHERE active.object_kind='model_provider' AND active.object_key=$1 AND active.revision=$2
+      FOR SHARE OF active`,
+    [reference.providerKey, reference.providerRevision],
+  );
+  const row = result.rows[0];
+  const config = row?.configuration;
+  const models =
+    typeof config === "object" && config !== null
+      ? (config as Record<string, unknown>).models
+      : undefined;
+  const matching = Array.isArray(models)
+    ? models.some(
+        (model) =>
+          typeof model === "object" &&
+          model !== null &&
+          (model as Record<string, unknown>).id === reference.modelId &&
+          (model as Record<string, unknown>).enabled === true,
+      )
+    : false;
+  const credential =
+    typeof config === "object" && config !== null
+      ? (config as Record<string, unknown>).credential
+      : undefined;
+  const hasCredential =
+    typeof credential === "object" &&
+    credential !== null &&
+    (credential as Record<string, unknown>).version === 1 &&
+    typeof (credential as Record<string, unknown>).nonce === "string" &&
+    typeof (credential as Record<string, unknown>).ciphertext === "string" &&
+    typeof (credential as Record<string, unknown>).authTag === "string";
+  if (
+    !row ||
+    !matching ||
+    !hasCredential ||
+    (requireDigest && reference.providerDigest !== row.configuration_digest)
+  )
+    throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型必须引用当前已发布的模型 Revision");
+  return { ...reference, providerDigest: row.configuration_digest };
 }
 
 export class PgEvaluationRepository {
   constructor(private readonly pool: Pool) {}
 
+  async listReviewerModels(actorUserId: string): Promise<EvaluationReviewerModelOptions> {
+    return withTransaction(this.pool, async (client) => {
+      const { contentAccess } = await authorized(client, actorUserId);
+      if (!contentAccess) return { contentAccess: false, models: [] };
+      const result = await client.query<{
+        provider_key: string;
+        provider_revision: number;
+        provider_digest: string;
+        configuration: unknown;
+      }>(
+        `SELECT active.object_key AS provider_key,active.revision AS provider_revision,
+                revision.configuration_digest AS provider_digest,revision.configuration
+           FROM admin_control_active_configs active
+           JOIN admin_control_config_revisions revision
+             ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
+            AND revision.revision=active.revision
+          WHERE active.object_kind='model_provider'
+          ORDER BY active.object_key`,
+      );
+      const models = result.rows.flatMap((row) => {
+        const config = row.configuration;
+        if (typeof config !== "object" || config === null) return [];
+        const value = config as Record<string, unknown>;
+        const credential = value.credential;
+        if (typeof credential !== "object" || credential === null) return [];
+        const encrypted = credential as Record<string, unknown>;
+        if (
+          encrypted.version !== 1 ||
+          typeof encrypted.nonce !== "string" ||
+          typeof encrypted.ciphertext !== "string" ||
+          typeof encrypted.authTag !== "string" ||
+          !Array.isArray(value.models)
+        )
+          return [];
+        return value.models.flatMap((model): EvaluationReviewerModelOption[] => {
+          if (typeof model !== "object" || model === null) return [];
+          const candidate = model as Record<string, unknown>;
+          return candidate.enabled === true && typeof candidate.id === "string"
+            ? [
+                {
+                  mode: "pinned",
+                  providerKey: row.provider_key,
+                  providerRevision: Number(row.provider_revision),
+                  providerDigest: row.provider_digest,
+                  modelId: candidate.id,
+                },
+              ]
+            : [];
+        });
+      });
+      return { contentAccess, models };
+    });
+  }
+
   async listSuites(actorUserId: string, definitionId: string): Promise<readonly EvaluationSuite[]> {
     return withTransaction(this.pool, async (client) => {
-      const contentAccess = await authorized(client, actorUserId);
+      const { contentAccess } = await authorized(client, actorUserId);
       const result = await client.query<{ suite: EvaluationSuite }>(
         `SELECT jsonb_strip_nulls(jsonb_build_object(
            'id',suite.id,'definitionId',suite.definition_id,'name',suite.name,
            'description',suite.description,
-           'reviewerModel',suite.reviewer_model,
-           'reviewerRubric',suite.reviewer_rubric,
+           'reviewerModel',CASE WHEN $2 THEN config.reviewer_model END,
+           'reviewerRubric',CASE WHEN $2 THEN config.reviewer_rubric END,
            'cases',COALESCE((SELECT jsonb_agg(jsonb_build_object(
              'id',test_case.id,'name',test_case.name,'inputText',CASE WHEN $2 THEN test_case.input_text ELSE '' END,
-             'attachments',CASE WHEN $2 THEN test_case.attachments ELSE '[]'::jsonb END,'assertions',test_case.assertions
+             'attachments',CASE WHEN $2 THEN test_case.attachments ELSE '[]'::jsonb END,'assertions',CASE WHEN $2 THEN test_case.assertions ELSE '[]'::jsonb END
            ) ORDER BY test_case.created_at,test_case.id) FROM admin_evaluation_case_projection test_case
              WHERE test_case.suite_id=suite.id),'[]'::jsonb)
          )) AS suite FROM agent_evaluation_suites suite
+          LEFT JOIN agent_evaluation_review_configs config ON config.suite_id=suite.id
           WHERE suite.definition_id=$1 ORDER BY suite.created_at,suite.id`,
         [definitionId, contentAccess],
       );
@@ -47,22 +167,21 @@ export class PgEvaluationRepository {
 
   async saveSuite(actorUserId: string, suite: EvaluationSuite): Promise<void> {
     await withTransaction(this.pool, async (client) => {
-      const contentAccess = await authorized(client, actorUserId);
+      const { contentAccess } = await authorized(client, actorUserId);
+      if (!contentAccess) throw new AdminControlServiceError("NOT_AUTHORIZED");
+      if ((suite.reviewerModel === undefined) !== (suite.reviewerRubric === undefined))
+        throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型与评分标准必须同时配置");
+      const reviewerModel =
+        suite.reviewerModel === undefined
+          ? undefined
+          : await approvedReviewerModel(client, suite.reviewerModel, true);
       await client.query(
-        `INSERT INTO agent_evaluation_suites(id,definition_id,name,description,reviewer_model,reviewer_rubric,created_by)
-         VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)
+        `INSERT INTO agent_evaluation_suites(id,definition_id,name,description,created_by)
+         VALUES($1,$2,$3,$4,$5)
          ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,
-           reviewer_model=EXCLUDED.reviewer_model,reviewer_rubric=EXCLUDED.reviewer_rubric,content_version=agent_evaluation_suites.content_version+1,updated_at=clock_timestamp()
+           content_version=agent_evaluation_suites.content_version+1,updated_at=clock_timestamp()
          WHERE agent_evaluation_suites.definition_id=EXCLUDED.definition_id`,
-        [
-          suite.id,
-          suite.definitionId,
-          suite.name,
-          suite.description,
-          suite.reviewerModel === undefined ? null : JSON.stringify(suite.reviewerModel),
-          suite.reviewerRubric ?? null,
-          actorUserId,
-        ],
+        [suite.id, suite.definitionId, suite.name, suite.description, actorUserId],
       );
       const exists = await client.query(
         "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
@@ -70,11 +189,24 @@ export class PgEvaluationRepository {
       );
       if (!exists.rowCount)
         throw new PersistenceError("CONSTRAINT_VIOLATION", "评测集不属于指定 Agent");
+      if (reviewerModel) {
+        await client.query(
+          `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
+          VALUES($1,$2::jsonb,$3) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,reviewer_rubric=EXCLUDED.reviewer_rubric`,
+          [suite.id, JSON.stringify(reviewerModel), suite.reviewerRubric],
+        );
+      } else {
+        await client.query("DELETE FROM agent_evaluation_review_configs WHERE suite_id=$1", [
+          suite.id,
+        ]);
+      }
       const caseIds = suite.cases.map((item) => item.id);
-      await client.query(
-        "DELETE FROM agent_evaluation_cases WHERE suite_id=$1 AND NOT(id=ANY($2::text[]))",
-        [suite.id, caseIds],
-      );
+      if (contentAccess) {
+        await client.query(
+          "DELETE FROM agent_evaluation_cases WHERE suite_id=$1 AND NOT(id=ANY($2::text[]))",
+          [suite.id, caseIds],
+        );
+      }
       for (const item of suite.cases) {
         await client.query(
           contentAccess
@@ -84,9 +216,8 @@ export class PgEvaluationRepository {
                    attachments=$5::jsonb,assertions=$6::jsonb,updated_at=clock_timestamp()
                  WHERE agent_evaluation_cases.suite_id=$2`
             : `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions)
-                 VALUES($1,$2,$3,'','[]'::jsonb,$4::jsonb)
-                 ON CONFLICT(id) DO UPDATE SET name=$3,assertions=$4::jsonb,
-                   updated_at=clock_timestamp()
+                 VALUES($1,$2,$3,'','[]'::jsonb,'[]'::jsonb)
+                 ON CONFLICT(id) DO UPDATE SET name=$3,updated_at=clock_timestamp()
                  WHERE agent_evaluation_cases.suite_id=$2`,
           contentAccess
             ? [
@@ -97,7 +228,7 @@ export class PgEvaluationRepository {
                 JSON.stringify(item.attachments),
                 JSON.stringify(item.assertions),
               ]
-            : [item.id, suite.id, item.name, JSON.stringify(item.assertions)],
+            : [item.id, suite.id, item.name],
         );
       }
     });
@@ -105,7 +236,16 @@ export class PgEvaluationRepository {
 
   async deleteSuite(actorUserId: string, definitionId: string, suiteId: string): Promise<boolean> {
     return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
+      const { contentAccess } = await authorized(client, actorUserId);
+      if (!contentAccess) throw new AdminControlServiceError("NOT_AUTHORIZED");
+      const suite = await client.query(
+        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
+        [suiteId, definitionId],
+      );
+      if (!suite.rowCount) return false;
+      await client.query("DELETE FROM agent_evaluation_review_configs WHERE suite_id=$1", [
+        suiteId,
+      ]);
       const result = await client.query(
         "DELETE FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2",
         [suiteId, definitionId],
@@ -125,19 +265,29 @@ export class PgEvaluationRepository {
     },
   ): Promise<EvaluationRunSummary | undefined> {
     return withTransaction(this.pool, async (client) => {
-      if (!(await authorized(client, actorUserId)))
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "执行评测需要正文权限");
+      if (!(await authorized(client, actorUserId)).contentAccess)
+        throw new AdminControlServiceError("NOT_AUTHORIZED");
       const executor = await client.query<{ tenant_id: string }>(
-        "SELECT tenant_id FROM admin_evaluation_executor_scope WHERE user_id=$1",
+        "SELECT tenant_id FROM admin_evaluation_review_executor WHERE user_id=$1",
         [actorUserId],
       );
       const tenantId = executor.rows[0]?.tenant_id;
-      if (!tenantId) throw new PersistenceError("CONSTRAINT_VIOLATION", "评测执行空间不可用");
+      if (!tenantId) throw new AdminControlServiceError("NOT_AUTHORIZED");
+      // 先等并发保存提交，再在 READ COMMITTED 的下一条语句中读取该套件版本的配置。
       const lockedSuite = await client.query(
-        "SELECT id FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR SHARE",
+        "SELECT 1 FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR SHARE",
         [input.suiteId, input.definitionId],
       );
       if (!lockedSuite.rowCount) return undefined;
+      const {
+        rows: [config],
+      } = await client.query<{ reviewer_model: EvaluationReviewerModel; reviewer_rubric: string }>(
+        "SELECT reviewer_model,reviewer_rubric FROM agent_evaluation_review_configs WHERE suite_id=$1",
+        [input.suiteId],
+      );
+      const reviewerModel = config
+        ? await approvedReviewerModel(client, config.reviewer_model, true)
+        : null;
       const target = await client.query<{
         definition_id: string;
         content_version: string;
@@ -173,12 +323,19 @@ export class PgEvaluationRepository {
       if (!inserted.rowCount) throw new TypeError("评测运行未写入");
       await client.query(
         `INSERT INTO agent_evaluation_case_jobs(
-           evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot
-         ) SELECT $1,$2,id,'queued',$3,
-                  jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions),
-                  name,assertions
-             FROM admin_evaluation_case_projection WHERE suite_id=$2`,
-        [input.id, input.suiteId, tenantId],
+           evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot,reviewer_model,reviewer_rubric
+         ) SELECT $1,$2,test_case.id,'queued',$3,
+                  jsonb_build_object('id',test_case.id,'name',test_case.name,'inputText',test_case.input_text,'attachments',test_case.attachments,'assertions',test_case.assertions),
+                  test_case.name,test_case.assertions,$4::jsonb,$5::text
+             FROM admin_evaluation_case_projection test_case
+            WHERE test_case.suite_id=$2`,
+        [
+          input.id,
+          input.suiteId,
+          tenantId,
+          reviewerModel === null ? null : JSON.stringify(reviewerModel),
+          config?.reviewer_rubric ?? null,
+        ],
       );
       const result = await client.query(
         `SELECT id,definition_id,suite_id,revision_id,status,max_concurrency,total_cases,
@@ -213,7 +370,7 @@ export class PgEvaluationRepository {
 
   async readRun(actorUserId: string, runId: string): Promise<EvaluationRunDetail | undefined> {
     return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
+      const { contentAccess } = await authorized(client, actorUserId);
       const runQuery = await client.query(
         `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,run.status,
                 run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
@@ -229,15 +386,25 @@ export class PgEvaluationRepository {
       const results = await client.query(
         `SELECT job.case_id,job.case_name,
                 COALESCE(result.outcome,job.status) AS outcome,
-                job.run_id,job.tenant_id,result.assertion_results,
-                result.score,result.reason
+                job.run_id,job.tenant_id,
+                merged.assertions AS assertion_results,result.score,
+                CASE WHEN $2 THEN COALESCE(merged.reason,result.reason) END AS reason
            FROM agent_evaluation_case_jobs job
            LEFT JOIN agent_evaluation_results result
              ON result.evaluation_run_id=job.evaluation_run_id AND result.case_id=job.case_id
+           LEFT JOIN LATERAL (
+             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('passed',item->'passed','score',item->'score',
+                       'reason',CASE WHEN $2 THEN COALESCE(fact.reason,item->>'reason') END)) ORDER BY ordinal) AS assertions,
+                    string_agg(COALESCE(fact.reason,item->>'reason'),'；' ORDER BY ordinal) AS reason
+             FROM jsonb_array_elements(result.assertion_results) WITH ORDINALITY AS entries(item,ordinal)
+             LEFT JOIN agent_evaluation_model_review_results fact ON $2 AND fact.evaluation_run_id=job.evaluation_run_id
+               AND fact.case_id=job.case_id AND fact.assertion_index=ordinal-1 AND fact.generation=job.generation
+           ) merged ON true
           WHERE job.evaluation_run_id=$1 ORDER BY job.case_id`,
-        [runId],
+        [runId, contentAccess],
       );
       return {
+        contentAccess,
         run: this.mapRun(rawRun, Number(rawRun.cancelled_cases)),
         results: results.rows.map((row) => ({
           caseId: String(row.case_id),
@@ -248,21 +415,37 @@ export class PgEvaluationRepository {
             : { runId: String(row.run_id), tenantId: String(row.tenant_id) }),
           assertionResults: Array.isArray(row.assertion_results) ? row.assertion_results : [],
           ...(row.score == null ? {} : { score: Number(row.score) }),
-          ...(row.reason == null ? {} : { reason: String(row.reason) }),
+          ...(contentAccess && row.reason != null ? { reason: String(row.reason) } : {}),
         })) as EvaluationCaseResult[],
       };
     });
   }
 
-  async cancelRun(actorUserId: string, runId: string): Promise<boolean> {
+  async cancelRun(
+    actorUserId: string,
+    definitionId: string,
+    runId: string,
+  ): Promise<boolean | undefined> {
     return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
+      // 取消沿用操作权限；账号或个人 Membership 失效不阻断在途清理。
+      await client.query("SELECT set_config('app.user_id',$1,true)", [actorUserId]);
+      const actor = await client.query(
+        "SELECT 1 FROM platform_control_operators WHERE user_id=$1 AND status='active' AND role IN ('admin','operator')",
+        [actorUserId],
+      );
+      if (!actor.rowCount) throw new AdminControlServiceError("NOT_AUTHORIZED");
       const result = await client.query(
         `UPDATE agent_evaluation_runs SET cancel_requested_at=COALESCE(cancel_requested_at,clock_timestamp())
-          WHERE id=$1 AND status IN ('queued','running') RETURNING status`,
-        [runId],
+          WHERE id=$1 AND definition_id=$2 AND status IN ('queued','running') RETURNING status`,
+        [runId, definitionId],
       );
-      if (!result.rowCount) return false;
+      if (!result.rowCount) {
+        const existing = await client.query(
+          "SELECT 1 FROM agent_evaluation_runs WHERE id=$1 AND definition_id=$2",
+          [runId, definitionId],
+        );
+        return existing.rowCount ? false : undefined;
+      }
       await client.query(
         `UPDATE agent_evaluation_case_jobs SET status='cancelled',claim_token=NULL,lease_until=NULL,
                 updated_at=clock_timestamp()

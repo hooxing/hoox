@@ -134,6 +134,14 @@ server {
         return 413 '{"version":"v1","requestId":"$request_id","error":{"code":"PAYLOAD_TOO_LARGE","message":"请求体超过允许大小","retryable":false}}';
     }
 
+    location = /api/internal {
+        return 404;
+    }
+
+    location ^~ /api/internal/ {
+        return 404;
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:3001/;
         proxy_http_version 1.1;

@@ -88,13 +88,13 @@ Demo 的部署类型以服务端 `RUNTIME_ENV` 为准，不能由前端 producti
 | --- | --- |
 | `infra.env` | PostgreSQL 初始化账号、数据库及各独立角色和密码（含 Webhook Dispatcher 与轨迹目录角色），MinIO root、运行时与 Skill 发布账号，以及桶名；从 `infra.env.example` 起草。PostgreSQL 初始化脚本在新数据卷初始化时执行，每次发布也会幂等补齐缺失角色；已有角色不会被修改，修改此文件不会自动轮换已有数据库角色密码。 |
 | `migration.env` | 迁移连接 `MIGRATION_DATABASE_URL`、schema 和迁移角色等迁移契约；连接指向宿主机回环 `127.0.0.1:15432`，身份与 `infra.env` 中的 migrator 一致。 |
-| `api.env` | 从 `api.env.example` 起草，补齐运行时数据库、身份、游标和 S3 等 API 必需配置；数据库和 S3 身份对应 `infra.env` 的运行时账号，S3 内部地址使用 `127.0.0.1:19000`。 |
+| `api.env` | 从 `api.env.example` 起草，补齐运行时数据库、身份、游标和 S3 等 API 必需配置；数据库身份对应 `infra.env` 的运行时账号。使用外部 OSS 时保留其端点和运行时身份；仅 MinIO 回退使用 `infra.env` 中的运行时 S3 账号及 `127.0.0.1:19000`。 |
 | `admin-control.env` | 从同名示例起草，使用独立 Admin Control、Skill Publisher 数据库角色；轨迹读取须配置六项 `S3_*`，Skill 发布另用独立的 `SKILL_PUBLISHER_S3_*` 账号；`BETTER_AUTH_SECRET` 与 API 相同，设置独立的 `DEV_ADMIN_CONTROL_TOKEN` 和稳定加密根。 |
 | `scheduler.env` | Scheduler 所需数据库角色、进程身份和稳定加密根，以及 Webhook Dispatcher 角色、连接与 `WEBHOOK_SECRET_ENCRYPTION_KEY`（从 `scheduler.env.example` 起草）；租户 ID 由发布脚本注入。配置与 Worker 同 bucket 的轨迹清理 S3 凭据；禁止注入 Worker Coordinator 或主模型调用密钥。 |
 | `worker.env` | Worker 所需数据库角色、S3 运行时账号、进程身份和稳定加密根；租户 ID 由发布脚本注入。 |
 | `demo-account.env` | `DEMO_ACCOUNT_DISPLAY_NAME`、`DEMO_ACCOUNT_EMAIL`、`DEMO_ACCOUNT_PASSWORD`，供脚本创建或登录固定 Demo 管理员。文件由 shell `source` 读取，值须是有效 shell 赋值；已有账号不会因修改文件而自动改密码。 |
 
-`scheduler.env` 与 `admin-control.env` 都必须显式包含 `S3_ENDPOINT=http://127.0.0.1:19000`、`S3_BUCKET=agent-runtime-demo`、`S3_REGION=us-east-1`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 和 `S3_FORCE_PATH_STYLE=true`。端点与桶必须指向 Worker 的同一存储；Demo 当前使用 `infra.env` 中运行时 S3 用户的凭据，不能误填 Skill Publisher 或 MinIO root 凭据。这六项必须写成不加引号、无空白、无行尾注释、不含 `$` 的单行 `KEY=值`（LF 换行），每个键恰好出现一次；预检不执行 env 文件，也不实现 dotenv/Compose 的完整语法，其他写法一律以格式无效拒绝，以免预检与运行时解析不一致。`minio-init` 当前为运行时与 Skill Publisher 用户绑定通用 `readwrite` 策略，尚未自动创建 Scheduler/Admin Control 的受限用户。生产应按[配置参考](../reference/configuration.md#对象存储)分别授权，而不是照搬 Demo 的宽权限。
+`scheduler.env` 与 `admin-control.env` 都必须显式包含 `S3_ENDPOINT`、`S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 和 `S3_FORCE_PATH_STYLE`。端点与桶必须指向 Worker 写入轨迹的存储，但各服务应使用各自受限的身份。示例中的回环端点、`agent-runtime-demo`、`us-east-1` 与 `S3_FORCE_PATH_STYLE=true` 用于 MinIO 回退，不应覆盖外部 OSS 的实际配置。这六项必须写成不加引号、无空白、无行尾注释、不含 `$` 的单行 `KEY=值`（LF 换行），每个键恰好出现一次；预检不执行 env 文件，也不实现 dotenv/Compose 的完整语法。`minio-init` 只为本地回退的运行时与 Skill Publisher 用户绑定通用 `readwrite`，不会创建受限的轨迹身份，也不会修改 OSS RAM 策略。实际部署须按[生产权限要求](production-readiness.md#production-配置)核验。
 
 发布脚本在执行发布操作前校验 Demo 域名与对象桶字面值，域名必须是合法 DNS 主机名；桶名必须符合对象存储命名字符和长度限制，且不能与 `api`、`admin`、`trajectory` 保留路由重名。脚本随后在拉取镜像、改写 `compose.env` 或停止现有容器之前校验这两个文件的六项 `S3_*`：缺失、空值或非法路径风格布尔值均以退出码 2 失败，只报告文件与变量名，不输出值。其他格式和服务权限仍由进程解析与实际依赖检查校验。Scheduler 启动时的环境解析错误输出变量名和 `MISSING`/`INVALID` 等稳定分类，不输出配置值或底层异常。
 
@@ -144,7 +144,7 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 
 1. 检出触发事件对应的实际提交，通过 GitHub API 核对 `main` 当前 SHA 和同提交最新 CI，再在 GitHub 托管 ARM64 Runner 上使用固定 commit 的 Action 构建镜像并推送 GHCR。构建后、配置 SSH 前再次核对；排队、重跑或构建期间已过期的发布会跳过后续远端操作，GitHub API 不可用或最新 CI 未通过时失败关闭。
 2. 上传 `deploy/demo` 中的 Compose、初始化、Nginx 和远程发布契约到新的 release 目录。
-3. 目标主机先核对 Webhook Dispatcher 配置（见“保留数据卷升级”），不一致时在改动任何发布状态前失败；随后拉取 digest，启动 PostgreSQL 与 MinIO，经 TCP 确认 PostgreSQL 就绪后幂等执行初始化脚本补齐缺失的受限角色，并验证 Dispatcher 能以配置的凭据登录，再幂等创建对象桶并执行只向前的数据库迁移。
+3. 目标主机先核对 Webhook Dispatcher 配置（见“保留数据卷升级”），不一致时在改动任何发布状态前失败；随后拉取 digest，启动 PostgreSQL 与 MinIO，经 TCP 确认 PostgreSQL 就绪后幂等执行初始化脚本补齐缺失的受限角色，并验证 Dispatcher 能以配置的凭据登录，再幂等创建本地回退对象桶并执行只向前的数据库迁移。即使应用使用外部 OSS，MinIO 初始化失败仍会阻断发布；该初始化不会改写 OSS 配置。
 4. 以现有管理员用户 ID 或安全占位值启动 API、用户 Web 和 Admin Control，验证本机探针后生成 root-only Admin Control Bearer Token 配置，再原子安装不含 HTTP Basic 的 Nginx 配置。
 5. 在受限数据库连接中检查固定 Demo 账号是否已存在，仅在缺失时通过公开 HTTPS Better Auth 路径注册；已有账号继续使用原凭据。该账号是部署脚本托管的固定演示管理员，脚本将其邮箱状态幂等标记为已验证，再使用同一账号登录并交换 Hoox Session；普通用户仍必须通过 SMTP 验证码完成邮箱验证。账号查询结果无效、初始化失败或登录失败均终止发布并恢复上一应用版本，HTTP 失败只记录状态码，不输出响应正文。随后查询其用户与个人 Tenant，将用户幂等提升为有效平台控制管理员和 Skill 发布管理员，并仅在 `installation_state.administrator_user_id` 为空时将该 Demo 管理员补录为初始化管理员；该写入同时补齐初始化时间，不覆盖已有初始化管理员。该标记用于接入空间目录的默认个人空间识别。发布脚本只在 `0600` 临时 curl 配置中保存本次验收使用的 Hoox access token。
 6. 将实际管理员用户同时注入 API 与 Admin Control，将个人 Tenant 注入 Scheduler 与 Worker，并强制重建应用容器。API 以该用户 ID 作为 Demo 后台会话闸门；Worker 将完整逻辑轨迹写入共享对象存储，Scheduler 负责按保留期清理，不需要本地诊断轨迹卷。

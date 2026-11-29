@@ -28,4 +28,19 @@ API 的评测命令受理、对账和取消均在 Tenant 事务内使用 `SET LO
 
 Run 失败记为失败。成功 Run 的最终回复、工具调用来自最终 Attempt 的持久事件，Artifact 名称和类型只取成功发布的元数据。读取复用 Run 浏览器的正文权限和事务审计，操作者为发起人，原因是「评测结算」；读取证据前再次确认发起账号处于 active。权限不足、证据缺失、读取失败或依赖未启用的模型评分均记为未知，不当作断言通过。正则断言限制表达式与证据长度，并在可超时终止的 Worker Thread 中执行；Worker 超时、失败或被终止均记为未知，不阻塞 Admin Control API 主事件循环。通过率以全部用例为分母；发布事务只接受目标 Revision 满足当前评测集内容版本门槛的完整评测结果。
 
-手工用例可以引用执行者个人空间内可访问的 Artifact 或固定 `resourceId + versionId`；不以评测身份读取其他 Tenant 的源文件。真实 Thread 导入、受保护附件副本和模型评审调用未启用。
+手工用例可以引用执行者个人空间内可访问的 Artifact 或固定 `resourceId + versionId`；不以评测身份读取其他 Tenant 的源文件。
+
+## 真实 Thread 导入与受保护附件副本
+
+安全边界沿用 Admin Control 为受信任控制面的既有模型。Control 自行写入的 `admin_run_content_access_audits` 不是独立身份凭证，也不防御 Admin Control SQL 凭据失陷。D5 的防护目标是：正常 HTTP 路径下 operator、viewer、停用或缺少 active 账号记录的操作者不能越权；内部附件端点不可经公网到达；API 代理只按数据库再次核验的操作者当前权限、审计记录和来源结构化附件精确引用操作对象。旧 Run 浏览器的 `admin_run_directory.user_input` 等正文投影仍属于既有独立路径，不是 D5 的授权来源；D5 导入正文必须通过自己的先审计、显式 active 门控读取路径。
+
+
+- **导入权限、账号与脱敏约束**：仅 `platform_control_operators.role = 'admin'`、`status = 'active'` 且对应 `user_accounts` 明确存在且处于 `active` 状态（具备 `run_content.read`）的管理员可搜索、预览、导入真实对话或读取已导入用例与附件。数据库撤销 Admin Control 对导入用例结构表敏感列（`agent_evaluation_cases` 的 `name`、`assertions` 与 `agent_evaluation_case_jobs` 的 `case_name`、`assertions_snapshot`）的直接 `SELECT` 权限；无正文权限角色在 `admin_evaluation_case_projection` / `admin_evaluation_job_projection` 中不仅被置空 `inputText`、`attachments` 与 `source`，导入用例的 `name` 与 `assertions` 也统一脱敏为静态占位值 `[已脱敏导入用例]` 与空数组，其整体保存请求不得删除或覆写已导入用例；导入接口在未传自定义名称时使用静态默认名 `真实对话导入用例`，并向评测集递增 `content_version` 以使此前通过的发布门槛失效。
+- **结构化附件事实与审计顺序**：检索来源 Run、读取 Thread 轮次、预览、导入与后续读取已导入正文/下载副本/重放运行均先写入 `admin_run_content_access_audits`（分别记录 `'评测正文读取'`、`'评测导入'`、`'评测附件读取'`、`'评测重放'`），再从 `admin_run_import_input_content`、`admin_run_import_event_content` 与 `admin_run_import_attachments` 安全屏障视图读取正文；D5 不读取旧 `admin_run_directory.user_input` 投影。其中 `admin_run_import_attachments` 与 Migrator RLS 仅采信绑定到 `(tenant_id, thread_id, run_id)` 的结构化回执 `thread_input_receipts.input_attachments`（每轮上限 20 个且源资源须 `visibility = 'searchable'`），不从对话 Markdown URL 推断附件权限；显式仅导入文本时跳过附件读取和复制。导入来源仅允许 `normal`、`api` 正式 Run（拒绝 `evaluation` 与 `playground`）。
+- **评测正文读取**：列表在同一条正文语句中复核权限、写入审计并返回用例，只解封审计返回的评测集、来源及不可复用的导入审计 ID；语句开始前已生效的撤权不得读取正文或记为已披露。详情与对比依据批次快照中的来源审计（不依赖现存用例）；可选助手回复另经显式 active 账号与同事务来源审计门控。重放先审计结构化来源，再从 `admin_evaluation_execution_case` 取得完整输入、附件和断言。执行投影无权时不返回行；批次只接受与评测集实际用例数一致的快照，不能用展示脱敏值代替断言。
+- **副本生命周期**：Admin Control API 不持有读取源 Resource 或直接操作受保护副本的对象凭据。它在 `agent_evaluation_attachment_commands` 先登记固定物理键，由 API 内部端点 `POST /internal/evaluation-attachment-command` 执行单次租约。成功复制仍未绑定；绑定与过期对账争用同一行。回收不依赖原账号，按副本 ID 与物理键检查用例和活动批次持有者。确认写者已停止时删除对象；可能仍有迟到条件写入时，以同键零字节围栏覆盖数据并保留围栏，不物理删除该键。导入用例、批次历史或未收敛台账仍在时拒绝下行迁移。
+- **执行期物化**：`_evaluation` 通过受当前批次和执行租约约束的 `evaluation_approved_attachment_copies` 读取获准副本；`admin_evaluation_driver_job_view` 是 Admin Control 用于结算的断言快照入口。API 的物化对象句柄只暴露读取，API 进程还装配另一个可读写的附件命令代理。物化先在 `agent_evaluation_materialization_staging` 关联租户 Blob 操作。暂存键的单次条件 PUT 许可与释放互斥；未知写入必须用同键零字节围栏终止，不得删除围栏或凭一次缺失的 HEAD 确认释放。资源发布、暂存确认、结构化回执及 Run 入队同事务全成或全败。失败后先进入待释放；解绑、对象 GC、确认失败均可重试，不依赖发起账号。成功的物化资源是执行者 Tenant 中的普通 `searchable` 资源，目录副本回收或平台角色降级不撤回已授予的资源。
+
+诊断轨迹是既有的独立授权例外：视觉输入路径在诊断开启时可能把源图片字节以 base64 写入轨迹；具备轨迹正文权限的管理员仍可按 Run 浏览器的既有审计路径读取，不由 D5 附件租约约束。此例外不向 operator 开放，也不改变 D5 导入只按受保护副本代理读取的契约。旧 Run 浏览器的正文投影及其门控仍保持原状；它不是 D5 导入的授权来源。
+
+当前模型评审调用未启用。

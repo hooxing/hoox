@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, loadEnv } from "vite";
 import { resolveApiTarget } from "./src/config.js";
@@ -32,6 +32,16 @@ function serveWorkspaceShell(
     }
   }
   next();
+}
+
+function bypassInternalApi(request: IncomingMessage): false | undefined {
+  try {
+    const target = decodeURIComponent(request.url?.slice(4).split("?", 1)[0] ?? "");
+    const path = posix.normalize(`/${target.replace(/\\/gu, "/")}`);
+    return /^\/internal(?:[/?;#]|$)/iu.test(path) ? false : undefined;
+  } catch {
+    return false;
+  }
 }
 
 export default defineConfig(({ mode }) => {
@@ -69,6 +79,7 @@ export default defineConfig(({ mode }) => {
           configure: (proxy) => {
             proxy.on("proxyReq", preserveInstallationSource);
           },
+          bypass: bypassInternalApi,
           rewrite: (path) => path.replace(/^\/api/u, ""),
         },
       },

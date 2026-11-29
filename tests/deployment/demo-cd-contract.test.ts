@@ -131,6 +131,13 @@ describe("Demo 持续部署契约", () => {
     expect(dockerfile).not.toContain("anthropic-skills-pptx");
   });
 
+  it("Demo 公网不能经 API 前缀访问内部命令", () => {
+    const nginx = source("deploy/demo/nginx.conf.template");
+    expect(nginx).toMatch(/location = \/api\/internal\s*\{\s*return 404;\s*\}/u);
+    expect(nginx).toMatch(/location \^~ \/api\/internal\/\s*\{\s*return 404;\s*\}/u);
+    expect(nginx).toMatch(/location \/api\/\s*\{\s*proxy_pass http:\/\/127\.0\.0\.1:3001\/;/u);
+  });
+
   it("后台关键词不进入 Fastify 或 Demo Nginx 访问日志", () => {
     const api = source("runtime-ts/apps/admin-control-api/src/app.ts");
     const routes = source("runtime-ts/apps/admin-control-api/src/run-explorer-routes.ts");

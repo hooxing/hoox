@@ -1,7 +1,11 @@
-import type { ClientRequest, IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
-import { preserveInstallationSource as webSource } from "../runtime-ts/apps/web/vite.config.js";
-import { preserveInstallationSource as adminSource } from "../runtime-ts/apps/admin-web/vite.config.js";
+import webConfig, {
+  preserveInstallationSource as webSource,
+} from "../runtime-ts/apps/web/vite.config.js";
+import adminConfig, {
+  preserveInstallationSource as adminSource,
+} from "../runtime-ts/apps/admin-web/vite.config.js";
 
 describe.each([
   ["工作台", webSource],
@@ -27,6 +31,33 @@ describe.each([
         { socket: { remoteAddress } } as unknown as IncomingMessage,
       );
       expect(setHeader).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe.each([
+  ["工作台", webConfig],
+  ["后台", adminConfig],
+] as const)("%s 开发代理内部 API", (_name, config) => {
+  const proxy = config({ mode: "test", command: "serve" }).server?.proxy?.["/api"];
+  if (typeof proxy !== "object" || !proxy.bypass) throw new Error("缺少 API 代理门控");
+  const check = (url: string) =>
+    proxy.bypass?.({ url } as IncomingMessage, {} as ServerResponse, proxy);
+
+  it.each([
+    "/api/internal",
+    "/api/internal/evaluation-command",
+    "/api/internal/evaluation-attachment-command?x=1",
+    "/api//%69nternal%2Fevaluation-attachment-command",
+    "/api/v1/../internal/evaluation-attachment-command",
+  ])("不转发 %s", async (url) => {
+    expect(await check(url)).toBe(false);
+  });
+
+  it.each(["/api/v1/playground/runs", "/api/api/auth/sign-in/email", "/api/ready"])(
+    "继续转发 %s",
+    async (url) => {
+      expect(await check(url)).toBeUndefined();
     },
   );
 });

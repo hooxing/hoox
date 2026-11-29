@@ -14,6 +14,7 @@ import type {
   AdminAgentGeneration,
   AdminPublishAgentRevision,
   EvaluationSuite,
+  EvaluationReviewerModelOptions,
   EvaluationRunRequest,
   EvaluationRunSummary,
   EvaluationRunDetail,
@@ -348,6 +349,15 @@ export class AdminControlApi {
       method: "POST",
       body: JSON.stringify(input),
     });
+  }
+
+  listEvaluationReviewerModels(definitionId: string): Promise<EvaluationReviewerModelOptions> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/reviewer-models`,
+      {
+        cache: "no-store",
+      },
+    );
   }
 
   listEvaluationSuites(definitionId: string): Promise<readonly EvaluationSuite[]> {

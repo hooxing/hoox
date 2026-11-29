@@ -1,7 +1,7 @@
+import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { randomUUID } from "node:crypto";
 import {
   type ControlOperatorRole,
-  controlCapabilities,
   type EvaluationEvidence,
   RUN_EXPLORER_ORIGINS,
   RUN_EXPLORER_STATUSES,
@@ -319,33 +319,44 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     actorUserId: string,
     tenantId: string,
     runId: string,
+    deadline = performance.now() + 15_000,
   ): Promise<EvaluationEvidence> {
-    if (!controlCapabilities(await this.resolveRole(actorUserId)).includes("run_content.read"))
-      throw new Error("无正文权限");
-    const { events, artifacts } = await withTransaction(this.pool, async (client) => {
-      await client.query(
-        "SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true)",
-        [actorUserId, tenantId],
-      );
-      const attempt = (
-        await client.query<{ latest_attempt_id: string | null }>(
-          `SELECT latest_attempt_id FROM admin_run_directory WHERE tenant_id=$1 AND run_id=$2 AND origin='evaluation' AND status='succeeded'
-             AND EXISTS(SELECT 1 FROM admin_evaluation_executor_scope e JOIN agent_evaluation_runs b ON b.created_by=e.user_id AND b.tenant_id=e.tenant_id
+    const { events, artifacts } = await withEvaluationDeadline(
+      this.pool,
+      deadline,
+      async (client) => {
+        await client.query(
+          "SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true)",
+          [actorUserId, tenantId],
+        );
+        const attempt = (
+          await client.query<{ latest_attempt_id: string | null }>(
+            `SELECT latest_attempt_id FROM admin_run_directory WHERE tenant_id=$1 AND run_id=$2 AND origin='evaluation' AND status='succeeded'
+             AND EXISTS(SELECT 1 FROM admin_evaluation_review_executor e JOIN agent_evaluation_runs b ON b.created_by=e.user_id AND b.tenant_id=e.tenant_id
                JOIN agent_evaluation_case_jobs j ON j.evaluation_run_id=b.id WHERE e.tenant_id=$1 AND j.planned_run_id=$2)`,
-          [tenantId, runId],
-        )
-      ).rows[0]?.latest_attempt_id;
-      if (!attempt) throw new Error("缺少评测 Attempt");
-      const events = await auditedEvents(
-        client,
-        { actorUserId, tenantId, runId, attemptId: attempt, auditId: randomUUID() },
-        "评测结算",
-      );
-      const artifacts = await client.query<{ name: string; type: string }>(
-        "SELECT name,media_type AS type FROM admin_evaluation_artifact_evidence",
-      );
-      return { events, artifacts: artifacts.rows };
-    });
+            [tenantId, runId],
+          )
+        ).rows[0]?.latest_attempt_id;
+        if (!attempt) throw new Error("缺少评测 Attempt");
+        const events = await auditedEvents(
+          client,
+          { actorUserId, tenantId, runId, attemptId: attempt, auditId: randomUUID() },
+          "评测结算",
+        );
+        const artifacts = await client.query<{ name: string | null; type: string | null }>(
+          "SELECT CASE WHEN length(name)<=256 THEN name END AS name,CASE WHEN length(media_type)<=128 THEN media_type END AS type FROM admin_evaluation_artifact_evidence LIMIT 129",
+        );
+        if (artifacts.rows.length > 128) throw new Error("评测 Artifact 数超过取证预算");
+        return {
+          events,
+          artifacts: artifacts.rows.map(({ name, type }) => {
+            if (name === null || type === null) throw new Error("评测 Artifact 字段超过取证预算");
+            return { name, type };
+          }),
+        };
+      },
+      "REPEATABLE READ",
+    );
     const toolNames: string[] = [];
     let text = "",
       finalText: string | undefined;
@@ -361,7 +372,11 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       }
     }
     if (finalText === undefined) throw new Error("缺少最终回复");
-    return { finalText, toolNames, artifacts };
+    if (toolNames.length > 128) throw new Error("评测工具数超过取证预算");
+    const evidence = { finalText, toolNames, artifacts };
+    if (Buffer.byteLength(JSON.stringify(evidence), "utf8") > 32 * 1024)
+      throw new Error("评测证据超过 32 KiB JSON 字节预算");
+    return evidence;
   }
 
   private async read<T>(
@@ -385,7 +400,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
 }
 
 async function auditedEvents(
-  client: PoolClient,
+  client: EvaluationSql,
   input: Parameters<RunExplorerRepository["readContent"]>[0],
   reason?: "评测结算",
 ) {
@@ -406,6 +421,17 @@ async function auditedEvents(
     ],
   );
   await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [input.auditId]);
+  if (reason === "评测结算") {
+    const budget = await client.query<{ bytes: string; too_many: boolean }>(
+      `SELECT COALESCE(sum(octet_length(payload::text)),0)::text AS bytes,
+              count(*)>10000 AS too_many
+         FROM admin_run_event_content WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3`,
+      [input.tenantId, input.runId, input.attemptId],
+    );
+    const row = budget.rows[0];
+    if (!row || row.too_many || Number(row.bytes) > 128 * 1024)
+      throw new Error("评测事件超过取证读取预算");
+  }
   const result = await client.query<EventRow>(
     `SELECT attempt_id,sequence::text,kind,occurred_at,payload
              FROM admin_run_event_content

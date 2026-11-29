@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useBranding, BrandLogo } from "@hoox/ui-theme/branding";
-import { readAdminAccessToken } from "./admin-session.js";
+import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 
 type InstallationStatus = { initialized: boolean; setupTokenRequired: boolean };
-const sessionKey = "hoox.auth-session.v2";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, { ...init, cache: "no-store" });
@@ -45,9 +44,9 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
             if (active) setAuthenticated(true);
             return;
           }
-          localStorage.removeItem(sessionKey);
+          storeAdminSession();
         } catch {
-          if (active) localStorage.removeItem(sessionKey);
+          if (active) storeAdminSession();
         }
       }
       if (active) setStatus(installation);
@@ -111,7 +110,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           }),
         },
       );
-      localStorage.setItem(sessionKey, JSON.stringify(session));
+      storeAdminSession(session);
       if (!status.initialized) window.location.assign(`${import.meta.env.BASE_URL}models?setup=1`);
       else setAuthenticated(true);
     } catch (reason) {

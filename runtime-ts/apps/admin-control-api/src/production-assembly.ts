@@ -1,4 +1,5 @@
 import { evaluationCommandClient, startEvaluationLoop } from "./evaluation-loop.js";
+import { prepareEvaluationReviewer } from "./evaluation-reviewer.js";
 import {
   createAdminAccessTokenAuthResolver,
   createAdminSessionAuthResolver,
@@ -280,8 +281,35 @@ async function assembleRealService(
       new PgEvaluationDriver(
         controlPool,
         evaluationCommandClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
-        (user, tenant, run) => explorer.evaluationEvidence(user, tenant, run),
+        (user, tenant, run, deadline) => explorer.evaluationEvidence(user, tenant, run, deadline),
         { pollMs, globalLimit: configuration.evaluationGlobalConcurrency ?? 8, leaseMs: 30000 },
+        async ({
+          userId,
+          model,
+          rubric,
+          assertionIndex,
+          caseInput,
+          evidence,
+          signal,
+          deadline,
+        }) => {
+          const resolved = await repository.resolveEvaluationReviewerProvider(
+            userId,
+            model,
+            deadline,
+          );
+          if (!resolved) throw new Error("reviewer_revision_or_credential_unavailable");
+          return prepareEvaluationReviewer({
+            model,
+            configuration: resolved.configuration,
+            apiKey: resolved.apiKey,
+            rubric,
+            assertionIndex,
+            caseInput,
+            evidence,
+            signal,
+          });
+        },
       ),
       pollMs,
     );

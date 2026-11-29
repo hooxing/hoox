@@ -1,5 +1,6 @@
 import {
   EvaluationSuiteSchema,
+  EvaluationReviewerModelOptionsSchema,
   EvaluationComparisonSchema,
   EvaluationRunDetailSchema,
   EvaluationRunRequestSchema,
@@ -11,6 +12,7 @@ import {
   type EvaluationRunRequest,
   type EvaluationRunSummary,
   type EvaluationSuite,
+  type EvaluationReviewerModelOptions,
 } from "@hoox/protocol";
 import type { TSchema } from "@sinclair/typebox";
 import { Type } from "@sinclair/typebox";
@@ -31,6 +33,7 @@ const compareQuery = Type.Object(
   { additionalProperties: false },
 );
 export interface EvaluationAdminPort {
+  listReviewerModels(actorUserId: string): Promise<EvaluationReviewerModelOptions>;
   listSuites(actorUserId: string, definitionId: string): Promise<readonly EvaluationSuite[]>;
   saveSuite(actorUserId: string, suite: EvaluationSuite): Promise<void>;
   deleteSuite(actorUserId: string, definitionId: string, suiteId: string): Promise<boolean>;
@@ -40,7 +43,7 @@ export interface EvaluationAdminPort {
   ): Promise<EvaluationRunSummary | undefined>;
   listRuns(actorUserId: string, definitionId: string): Promise<readonly EvaluationRunSummary[]>;
   readRun(actorUserId: string, runId: string): Promise<EvaluationRunDetail | undefined>;
-  cancelRun(actorUserId: string, runId: string): Promise<boolean>;
+  cancelRun(actorUserId: string, definitionId: string, runId: string): Promise<boolean | undefined>;
   compareRuns(
     actorUserId: string,
     leftRunId: string,
@@ -60,6 +63,12 @@ export function registerEvaluationRoutes(
   },
 ): void {
   const response = (schema: TSchema) => helpers.responseSchemas(successEnvelopeSchema(schema));
+  app.get(
+    `${base}/reviewer-models`,
+    { schema: { params: path, response: response(EvaluationReviewerModelOptionsSchema) } },
+    async (request) =>
+      helpers.success(request, await evaluations.listReviewerModels(await helpers.actor(request))),
+  );
   app.get<{ Params: { definitionId: string } }>(
     base,
     {
@@ -155,16 +164,13 @@ export function registerEvaluationRoutes(
       schema: { params: evaluationRunPath, response: response(Type.Boolean()) },
     },
     async (request) => {
-      const existing = await evaluations.readRun(
+      const cancelled = await evaluations.cancelRun(
         await helpers.actor(request),
+        request.params.definitionId,
         request.params.runId,
       );
-      if (!existing || existing.run.definitionId !== request.params.definitionId)
-        return helpers.notFound();
-      return helpers.success(
-        request,
-        await evaluations.cancelRun(await helpers.actor(request), request.params.runId),
-      );
+      if (cancelled === undefined) return helpers.notFound();
+      return helpers.success(request, cancelled);
     },
   );
   app.get<{

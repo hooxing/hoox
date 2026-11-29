@@ -223,6 +223,7 @@ let adminControlPool!: Pool;
 let repositories!: CoreRepositories;
 let schemaCreated = false;
 let migratorCreated = false;
+let evaluationRoleCreated = false;
 let concurrentMigrationVersions: readonly number[] = [];
 let migrationContract!: PostgreSqlMigrationContract;
 let isolatedMigrationCounter = 0;
@@ -385,7 +386,101 @@ async function evaluationFixture(suffix: string, globalLimit: number) {
     adminControlPool,
     runtimePool,
     repositories,
+    target,
   };
+}
+
+async function reviewFixture(assertionCount = 1) {
+  const fixture = await evaluationFixture("review", 1);
+  const { actor, repo, sql, schema, adminControlPool } = fixture;
+  const digest = "a".repeat(64);
+  const cipher = new ModelProviderCredentialCipher("placeholder-test-key-at-least-32-characters");
+  const config = new PgAdminControlRepository(adminControlPool, cipher);
+  const provider = {
+    providerKey: "provider_review",
+    displayName: "评审 Provider",
+    protocol: "openai-compatible",
+    baseUrl: "https://review.example.invalid/v1",
+    defaultModelId: "model_review",
+    credential: cipher.encrypt("provider_review", "placeholder-key-v1"),
+    models: [
+      {
+        id: "model_review",
+        name: "评审模型",
+        enabled: true,
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 8192,
+        maxTokens: 256,
+      },
+    ],
+  };
+  await sql.query(
+    `INSERT INTO "${schema}".admin_control_config_revisions(object_kind,object_key,revision,configuration,configuration_digest,created_by)
+       VALUES('model_provider','provider_review',1,$1::jsonb,$2,$3)`,
+    [JSON.stringify(provider), digest, actor],
+  );
+  await sql.query(
+    `INSERT INTO "${schema}".admin_control_active_configs(object_kind,object_key,revision,generation,activated_by,reason)
+       VALUES('model_provider','provider_review',1,1,$1,'评测测试发布')`,
+    [actor],
+  );
+  const reviewerModel = {
+    mode: "pinned" as const,
+    providerKey: "provider_review",
+    providerRevision: 1,
+    providerDigest: digest,
+    modelId: "model_review",
+  };
+  await expect(repo.listReviewerModels(actor)).resolves.toMatchObject({
+    contentAccess: true,
+    models: [reviewerModel],
+  });
+  const suite = {
+    id: "eval_review",
+    definitionId: "agent_default",
+    name: "模型评分",
+    description: "",
+    reviewerModel,
+    reviewerRubric: "判断回复是否完成订单查询",
+    cases: [
+      {
+        id: "eval_review_case",
+        name: "评分用例",
+        inputText: "查询订单",
+        attachments: [],
+        assertions: Array.from({ length: assertionCount }, () => ({
+          kind: "model_score" as const,
+          minimumScore: 0.8,
+        })),
+      },
+    ],
+  };
+  await repo.saveSuite(actor, suite);
+  const batch = {
+    id: "eval_review_batch",
+    definitionId: "agent_default",
+    suiteId: "eval_review",
+    revisionId: "eval_revision_review",
+    maxConcurrency: 1,
+  };
+  await sql.query(
+    `INSERT INTO "${schema}".admin_control_config_revisions(object_kind,object_key,revision,configuration,configuration_digest,created_by)
+      VALUES('model_provider','provider_review',2,$1::jsonb,$2,$3)`,
+    [
+      JSON.stringify({
+        ...provider,
+        credential: cipher.encrypt("provider_review", "placeholder-key-v2"),
+      }),
+      "b".repeat(64),
+      actor,
+    ],
+  );
+  const rotate = () =>
+    sql.query(
+      `UPDATE "${schema}".admin_control_active_configs SET revision=2,generation=2 WHERE object_key='provider_review'`,
+    );
+  return { ...fixture, suite, batch, reviewerModel, config, digest, rotate };
 }
 
 async function acquireLease(fixture: Fixture): Promise<Workspace> {
@@ -611,13 +706,13 @@ async function createExternalToolFixture(suffix: string) {
   };
 }
 
-async function waitForDatabaseBlocker(blockerPid: number): Promise<void> {
+async function waitForDatabaseBlocker(blockerPid: number): Promise<number> {
   for (let retry = 0; retry < 200; retry += 1) {
-    const result = await administrativePool.query<{ waiting: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS waiting",
+    const result = await administrativePool.query<{ pid: number }>(
+      "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) LIMIT 1",
       [blockerPid],
     );
-    if (result.rows[0]?.waiting) return;
+    if (result.rows[0]) return result.rows[0].pid;
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
   }
   throw new Error("未观察到预期的 PostgreSQL 行锁等待");
@@ -747,6 +842,16 @@ beforeAll(async () => {
   );
   migratorCreated = true;
   schemaCreated = true;
+  const existingEvaluationRole = await administrativePool.query(
+    "SELECT 1 FROM pg_roles WHERE rolname=$1",
+    [evaluationRoleName(runtimeRole)],
+  );
+  evaluationRoleCreated = existingEvaluationRole.rowCount === 0;
+  if (evaluationRoleCreated) {
+    await withTransaction(administrativePool, (client) =>
+      bootstrapEvaluationRole(client, runtimeRole),
+    );
+  }
   migratorPool = createPostgresPool({
     connectionString: testMigrationUrl.toString(),
     schema,
@@ -792,7 +897,8 @@ afterAll(async () => {
   if (schemaCreated) await administrativePool.query(`DROP SCHEMA "${schema}" CASCADE`);
   if (migratorCreated) {
     await administrativePool.query(
-      `REVOKE CONNECT ON DATABASE "${databaseName}" FROM "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}";
+      `${evaluationRoleCreated ? `REVOKE "${evaluationRoleName(runtimeRole)}" FROM "${runtimeRole}"; DROP ROLE "${evaluationRoleName(runtimeRole)}";` : ""}
+       REVOKE CONNECT ON DATABASE "${databaseName}" FROM "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}";
        DROP ROLE "${adminControlRole}";
        DROP ROLE "${teamCoordinatorRole}";
        DROP ROLE "${workerCoordinatorRole}";
@@ -1533,8 +1639,46 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const suites = await repo.listSuites(actor, "agent_default");
     expect(suites[0]).toMatchObject({
       contentAccess: false,
-      cases: [{ inputText: "", attachments: [], assertions: [{ kind: "text_contains" }] }],
+      cases: [{ inputText: "", attachments: [], assertions: [] }],
     });
+    await expect(
+      repo.saveSuite(actor, {
+        id: "eval_acl",
+        definitionId: "agent_default",
+        name: "权限投影",
+        description: "operator 不得修改评测结构",
+        reviewerModel: {
+          mode: "pinned",
+          providerKey: "attacker_provider",
+          providerRevision: 99,
+          modelId: "attacker_model",
+        },
+        reviewerRubric: "operator 不得写入的 rubric",
+        cases: [],
+      }),
+    ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+    await expect(repo.deleteSuite(actor, "agent_default", "eval_acl")).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
+      [actor],
+    );
+    const unchanged = await repo.listSuites(actor, "agent_default");
+    expect(unchanged[0]?.reviewerModel).toBeUndefined();
+    expect(unchanged[0]?.reviewerRubric).toBeUndefined();
+    expect(unchanged[0]).toMatchObject({
+      cases: [
+        {
+          inputText: "不得给 operator 的正文",
+          assertions: [{ kind: "text_contains", value: "通过" }],
+        },
+      ],
+    });
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+      [actor],
+    );
     await expect(
       withTransaction(adminControlPool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
@@ -1547,15 +1691,42 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       update_allowed: boolean;
       delete_allowed: boolean;
       case_snapshot_select: boolean;
+      review_attempt_insert: boolean;
+      review_attempt_update: boolean;
+      review_attempt_delete: boolean;
+      model_usage_insert: boolean;
+      model_usage_update: boolean;
+      model_usage_delete: boolean;
+      review_result_insert: boolean;
+      review_result_update: boolean;
+      review_result_delete: boolean;
     }>(
       `SELECT has_table_privilege(current_user,'agent_evaluation_results','UPDATE') AS update_allowed,
               has_table_privilege(current_user,'agent_evaluation_results','DELETE') AS delete_allowed,
-              has_column_privilege(current_user,'agent_evaluation_case_jobs','case_snapshot','SELECT') AS case_snapshot_select`,
+              has_column_privilege(current_user,'agent_evaluation_case_jobs','case_snapshot','SELECT') AS case_snapshot_select,
+              has_table_privilege(current_user,'agent_evaluation_model_review_attempts','INSERT') AS review_attempt_insert,
+              has_table_privilege(current_user,'agent_evaluation_model_review_attempts','UPDATE') AS review_attempt_update,
+              has_table_privilege(current_user,'agent_evaluation_model_review_attempts','DELETE') AS review_attempt_delete,
+              has_table_privilege(current_user,'agent_evaluation_model_usage','INSERT') AS model_usage_insert,
+              has_table_privilege(current_user,'agent_evaluation_model_usage','UPDATE') AS model_usage_update,
+              has_table_privilege(current_user,'agent_evaluation_model_usage','DELETE') AS model_usage_delete,
+              has_table_privilege(current_user,'agent_evaluation_model_review_results','INSERT') AS review_result_insert,
+              has_table_privilege(current_user,'agent_evaluation_model_review_results','UPDATE') AS review_result_update,
+              has_table_privilege(current_user,'agent_evaluation_model_review_results','DELETE') AS review_result_delete`,
     );
     expect(resultPrivileges.rows[0]).toEqual({
       update_allowed: false,
       delete_allowed: false,
       case_snapshot_select: false,
+      review_attempt_insert: true,
+      review_attempt_update: false,
+      review_attempt_delete: false,
+      model_usage_insert: true,
+      model_usage_update: false,
+      model_usage_delete: false,
+      review_result_insert: true,
+      review_result_update: false,
+      review_result_delete: false,
     });
   });
 
@@ -1588,7 +1759,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         revisionId: "eval_revision_revoked",
         maxConcurrency: 1,
       }),
-    ).rejects.toThrow("评测执行空间不可用");
+    ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     await sql.query(`UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`, [
       actor,
     ]);
@@ -1643,7 +1814,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await sql.query(`UPDATE "${schema}".memberships SET status='revoked' WHERE user_id=$1`, [
       actor,
     ]);
-    await repo.cancelRun(actor, "eval_revoked_batch");
+    await sql.query(`UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`, [
+      actor,
+    ]);
+    expect(await repo.cancelRun(actor, "agent_default", "eval_revoked_batch")).toBe(true);
+    await sql.query(`UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`, [
+      actor,
+    ]);
     await driver.process(lease);
     expect(await command.execute(lease)).toBe("stale");
     const final = await repo.readRun(actor, "eval_revoked_batch");
@@ -1755,8 +1932,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(other?.batchId).toBe("eval_batch2");
     if (!other) throw new Error("缺少第二批");
     await wider.process(other);
-    await repo.cancelRun(actor, "eval_batch");
-    await repo.cancelRun(actor, "eval_batch2");
+    await repo.cancelRun(actor, "agent_default", "eval_batch");
+    await repo.cancelRun(actor, "agent_default", "eval_batch2");
     while (await wider.tick()) {}
     const detail = await repo.readRun(actor, "eval_batch");
     expect(detail?.run).toMatchObject({ status: "cancelled", cancelledCases: 2 });
@@ -1764,6 +1941,745 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       (await sql.query(`SELECT status FROM "${schema}".runs WHERE id=$1`, [first.plannedRunId]))
         .rows,
     ).toEqual([{ status: "cancelled" }]);
+  });
+
+  it("评测 API 将失效账号与撤销角色统一映射为鉴权失败", async () => {
+    const { actor, repo, sql, schema } = await evaluationFixture("http_auth", 1);
+    const { createAdminControlApiApp } = await import(
+      "../../runtime-ts/apps/admin-control-api/src/app.js"
+    );
+    const app = createAdminControlApiApp({
+      evaluations: repo,
+      auth: { resolve: async () => ({ userId: actor }) },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+    try {
+      await repo.saveSuite(actor, {
+        id: "http_suite",
+        definitionId: "agent_default",
+        name: "取消",
+        description: "",
+        cases: [
+          { id: "http_case", name: "取消", inputText: "正文", assertions: [], attachments: [] },
+        ],
+      });
+      await repo.startRun(actor, {
+        id: "http_batch",
+        definitionId: "agent_default",
+        suiteId: "http_suite",
+        revisionId: "eval_revision_http_auth",
+        maxConcurrency: 1,
+      });
+      const cancel = (definitionId: string) =>
+        app.inject({
+          method: "DELETE",
+          url: `/v1/admin/control/agent-definitions/${definitionId}/evaluations/runs/http_batch`,
+          headers: { authorization: "Bearer placeholder" },
+        });
+      const get = () =>
+        app.inject({
+          url: "/v1/admin/control/agent-definitions/agent_default/evaluations",
+          headers: { authorization: "Bearer placeholder" },
+        });
+      expect((await get()).statusCode).toBe(200);
+      await sql.query(`UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`, [
+        actor,
+      ]);
+      expect((await get()).statusCode).toBe(401);
+      await sql.query(
+        `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+        [actor],
+      );
+      expect((await cancel("wrong_agent")).statusCode).toBe(404);
+      const cancelled = await cancel("agent_default");
+      expect(cancelled.statusCode).toBe(200);
+      expect(cancelled.json().data).toBe(true);
+      expect((await cancel("agent_default")).json().data).toBe(false);
+
+      await sql.query(`UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`, [
+        actor,
+      ]);
+      await sql.query(`DELETE FROM "${schema}".platform_control_operators WHERE user_id=$1`, [
+        actor,
+      ]);
+      expect((await get()).statusCode).toBe(401);
+      expect((await cancel("agent_default")).statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("评测旧镜像仅绑定 user_id 时仍可在评审数据库创建批次及用例任务", async () => {
+    const { repo, actor, adminControlPool, sql, schema } = await evaluationFixture("legacy", 1);
+    const input = {
+      id: "eval_old_batch",
+      definitionId: "agent_default",
+      suiteId: "eval_legacy",
+      revisionId: "eval_revision_legacy",
+      maxConcurrency: 1,
+    };
+    await repo.saveSuite(actor, {
+      id: input.suiteId,
+      definitionId: input.definitionId,
+      name: "旧版",
+      description: "",
+      cases: [
+        { id: "case_legacy", name: "用例", inputText: "旧输入", attachments: [], assertions: [] },
+      ],
+    });
+    await withTransaction(adminControlPool, async (client) => {
+      // 旧镜像发起事务的 SQL：读取个人空间前不设置 app.tenant_id，也不写评审快照列。
+      await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
+      expect(
+        (await client.query("SELECT nullif(current_setting('app.tenant_id',true),'') AS tenant"))
+          .rows[0]?.tenant,
+      ).toBeNull();
+      const executor = await client.query<{ tenant_id: string }>(
+        "SELECT tenant_id FROM admin_evaluation_executor_scope WHERE user_id=$1",
+        [actor],
+      );
+      const tenantId = executor.rows[0]?.tenant_id;
+      if (!tenantId) throw new Error("评测执行空间不可用");
+      const lockedSuite = await client.query(
+        "SELECT id FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR SHARE",
+        [input.suiteId, input.definitionId],
+      );
+      if (!lockedSuite.rowCount) return undefined;
+      const target = await client.query<{
+        definition_id: string;
+        content_version: string;
+        total_cases: number;
+      }>(
+        `SELECT suite.definition_id,suite.content_version,count(test_case.id)::int AS total_cases
+           FROM agent_evaluation_suites suite
+           JOIN agent_revisions revision ON revision.definition_id=suite.definition_id
+             AND revision.id=$3 AND revision.status IN ('draft','published')
+           LEFT JOIN admin_evaluation_case_projection test_case ON test_case.suite_id=suite.id
+          WHERE suite.id=$1 AND suite.definition_id=$2
+          GROUP BY suite.definition_id,suite.content_version`,
+        [input.suiteId, input.definitionId, input.revisionId],
+      );
+      const row = target.rows[0];
+      if (!row) throw new Error("评测集或目标 Revision 不存在");
+      const inserted = await client.query(
+        `INSERT INTO agent_evaluation_runs(
+           id,definition_id,suite_id,suite_version,revision_id,tenant_id,status,max_concurrency,total_cases,created_by,finished_at
+         ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END)`,
+        [
+          input.id,
+          row.definition_id,
+          input.suiteId,
+          row.content_version,
+          input.revisionId,
+          tenantId,
+          input.maxConcurrency,
+          row.total_cases,
+          actor,
+        ],
+      );
+      if (!inserted.rowCount) throw new TypeError("评测运行未写入");
+      await client.query(
+        `INSERT INTO agent_evaluation_case_jobs(
+           evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot
+         ) SELECT $1,$2,id,'queued',$3,
+                  jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions),
+                  name,assertions
+             FROM admin_evaluation_case_projection WHERE suite_id=$2`,
+        [input.id, input.suiteId, tenantId],
+      );
+    });
+    expect(
+      (
+        await sql.query(
+          `SELECT b.status,j.case_id,j.reviewer_model FROM "${schema}".agent_evaluation_runs b JOIN "${schema}".agent_evaluation_case_jobs j ON j.evaluation_run_id=b.id WHERE b.id=$1`,
+          [input.id],
+        )
+      ).rows,
+    ).toEqual([{ status: "queued", case_id: "case_legacy", reviewer_model: null }]);
+  });
+
+  it("评测领取：账号行被锁时两个批次仍能独立领取", async () => {
+    const { actor, repo, driver, sql, schema } = await evaluationFixture("claim_lock", 2);
+    await repo.saveSuite(actor, {
+      id: "claim_suite",
+      definitionId: "agent_default",
+      name: "并发",
+      description: "",
+      cases: [
+        { id: "claim_case", name: "并发", inputText: "输入", attachments: [], assertions: [] },
+      ],
+    });
+    for (const id of ["claim_a", "claim_b"])
+      await repo.startRun(actor, {
+        id,
+        definitionId: "agent_default",
+        suiteId: "claim_suite",
+        revisionId: "eval_revision_claim_lock",
+        maxConcurrency: 1,
+      });
+    const claims = await withTransaction(sql, async (client) => {
+      await client.query(`SELECT 1 FROM "${schema}".user_accounts WHERE user_id=$1 FOR UPDATE`, [
+        actor,
+      ]);
+      return await Promise.race([
+        Promise.all([driver.claim(), driver.claim()]),
+        new Promise<never>((_, reject) =>
+          AbortSignal.timeout(3000).addEventListener(
+            "abort",
+            () => reject(new Error("账号行阻塞全局领取")),
+            { once: true },
+          ),
+        ),
+      ]);
+    });
+    expect(claims.map((lease) => lease?.batchId).sort()).toEqual(["claim_a", "claim_b"]);
+  });
+
+  it("评审配置：发起等待保存提交后校验新 Revision，并固定全部 job 的同一快照", async () => {
+    const { actor, repo, sql, schema, suite, batch, rotate, reviewerModel } = await reviewFixture();
+    const model = { ...reviewerModel, providerRevision: 2, providerDigest: "b".repeat(64) };
+    const rubric = "更新后的标准";
+    await rotate();
+    // 让真实保存事务在写用例时等待：它已修改套件及评分标准，但尚未提交。
+    const pending = await withTransaction(sql, async (client) => {
+      await client.query(`LOCK TABLE "${schema}".agent_evaluation_cases IN SHARE MODE`);
+      const {
+        rows: [owner],
+      } = await client.query("SELECT pg_backend_pid() AS pid");
+      const saving = repo.saveSuite(actor, {
+        ...suite,
+        reviewerModel: model,
+        reviewerRubric: rubric,
+        cases: suite.cases.flatMap((item) => [item, { ...item, id: `${item.id}_second` }]),
+      });
+      const writer = await Promise.race([
+        waitForDatabaseBlocker(owner.pid),
+        saving.then(() => {
+          throw new Error("保存未等待用例锁");
+        }),
+      ]);
+      const starting = repo.startRun(actor, batch);
+      await Promise.race([
+        waitForDatabaseBlocker(writer),
+        starting.then(() => {
+          throw new Error("发起未等待套件锁");
+        }),
+      ]);
+      return { saving, starting };
+    });
+    await pending.saving;
+    expect(await pending.starting).toMatchObject({ id: batch.id, totalCases: 2 });
+    const jobs = await sql.query(
+      `SELECT reviewer_model,reviewer_rubric FROM "${schema}".agent_evaluation_case_jobs WHERE evaluation_run_id=$1`,
+      [batch.id],
+    );
+    expect(jobs.rows).toEqual(
+      Array.from({ length: 2 }, () => ({ reviewer_model: model, reviewer_rubric: rubric })),
+    );
+    // 有批次引用时，删除父行失败也必须回滚受限配置的删除。
+    await expect(repo.deleteSuite(actor, batch.definitionId, suite.id)).rejects.toMatchObject({
+      code: "23503",
+    });
+    expect((await repo.listSuites(actor, batch.definitionId))[0]?.reviewerRubric).toBe(rubric);
+  });
+
+  it("评审配置：旧镜像 operator 不得借删除套件级联删除标准，新版管理员可显式清理", async () => {
+    const { actor, repo, adminControlPool, sql, schema, suite } = await reviewFixture();
+    expect(await repo.deleteSuite(actor, "wrong_agent", suite.id)).toBe(false);
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+      [actor],
+    );
+    // origin/main 的操作身份绑定及删除语句，不经过新版仓储。
+    await expect(
+      withTransaction(adminControlPool, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
+        expect(
+          (
+            await client.query(
+              "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active' AND role IN ('admin','operator')",
+              [actor],
+            )
+          ).rows,
+        ).toEqual([{ role: "operator" }]);
+        return client.query(
+          "DELETE FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2",
+          [suite.id, suite.definitionId],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23503" });
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
+      [actor],
+    );
+    expect((await repo.listSuites(actor, suite.definitionId))[0]?.reviewerRubric).toBe(
+      suite.reviewerRubric,
+    );
+    expect(await repo.deleteSuite(actor, suite.definitionId, suite.id)).toBe(true);
+    expect(await repo.listSuites(actor, suite.definitionId)).toEqual([]);
+  });
+
+  it.each([
+    "正常",
+    "提交后降权",
+    "提交后取消",
+    "提交后轮换",
+    "预留前轮换",
+    "无效评分",
+    "结算凭证不符",
+    "首笔写账锁超时",
+    "写账提交未知且结算失败",
+    "第二条响应中断",
+    "在途重领",
+    "伪造预留",
+  ])("评审预留与在途结算：%s", async (scenario) => {
+    const multiple = [
+      "第二条响应中断",
+      "结算凭证不符",
+      "首笔写账锁超时",
+      "写账提交未知且结算失败",
+    ].includes(scenario);
+    const {
+      actor,
+      repo,
+      command,
+      sql,
+      schema,
+      adminControlPool,
+      target,
+      digest,
+      config,
+      reviewerModel,
+      rotate,
+      batch,
+    } = await reviewFixture(multiple ? 2 : 1);
+    await repo.startRun(actor, batch);
+    const interrupted = Promise.withResolvers<void>();
+    const reachedSecond = Promise.withResolvers<void>();
+    let successor: Awaited<ReturnType<PgEvaluationDriver["claim"]>>;
+    let concurrent: Promise<unknown> | undefined,
+      blocked = false,
+      sent = 0;
+    const scopedPool = {
+      connect: async () => {
+        const client = await adminControlPool.connect();
+        let firstLedgerWrite = false;
+        await client.query("SELECT set_config('app.user_id',$1,false)", [actor]);
+        return {
+          release: (error?: Error) => client.release(error ?? true),
+          query: async (text: string, params?: unknown[]) => {
+            if (
+              scenario === "结算凭证不符" &&
+              params?.[2] === 0 &&
+              text.includes("INSERT INTO agent_evaluation_model_usage")
+            )
+              await client.query("SELECT set_config('app.evaluation_token','',true)");
+            if (
+              scenario === "写账提交未知且结算失败" &&
+              text.includes("INSERT INTO agent_evaluation_results(")
+            )
+              return client.query("SELECT 1/0");
+            const result = await client.query(text, params);
+            if (scenario === "写账提交未知且结算失败") {
+              if (text.includes("INSERT INTO agent_evaluation_model_usage") && params?.[2] === 0)
+                firstLedgerWrite = true;
+              // 数据库已经提交，只让回执悬挂，必须以 commit_unknown 报告而非误判回滚。
+              if (firstLedgerWrite && text === "COMMIT") await interrupted.promise;
+            }
+            if (
+              text.startsWith("INSERT INTO agent_evaluation_model_review_attempts") &&
+              scenario.startsWith("提交后")
+            ) {
+              const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+              concurrent =
+                scenario === "提交后降权"
+                  ? sql.query(
+                      `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+                      [actor],
+                    )
+                  : scenario === "提交后取消"
+                    ? repo.cancelRun(actor, "agent_default", "eval_review_batch")
+                    : rotate();
+              await waitForDatabaseBlocker(pid);
+              blocked = true;
+            }
+            return result;
+          },
+        };
+      },
+    };
+    const driver = new PgEvaluationDriver(
+      scopedPool as never,
+      async (input) => command.execute(input),
+      async () => ({ finalText: "订单查询已完成", toolNames: ["orders.lookup"], artifacts: [] }),
+      { globalLimit: 1, leaseMs: 30000, pollMs: 1000 },
+      async (input) => {
+        const resolved = await config.resolveEvaluationReviewerProvider(
+          actor,
+          input.model,
+          input.deadline,
+        );
+        if (resolved?.apiKey !== "placeholder-key-v1") throw new Error("未能准备旧凭据");
+        if (scenario === "预留前轮换") await rotate();
+        return async () => {
+          sent++;
+          if (scenario === "首笔写账锁超时" && input.assertionIndex === 1) {
+            reachedSecond.resolve();
+            await interrupted.promise;
+          }
+          if (scenario === "第二条响应中断" && input.assertionIndex === 1) {
+            reachedSecond.resolve();
+            await interrupted.promise;
+            throw new Error("响应中断，无可确认用量");
+          }
+          if (scenario === "在途重领") {
+            await sql.query(
+              `UPDATE "${schema}".agent_evaluation_case_jobs SET lease_until=now()-interval '1 second' WHERE evaluation_run_id='eval_review_batch'`,
+            );
+            successor = await driver.claim();
+          }
+          await concurrent;
+          return {
+            ...(scenario === "无效评分" ? {} : { score: 0.91, reason: "回复明确说明查询已完成" }),
+            inputTokens: 40,
+            outputTokens: 12,
+            pricing: { currency: "USD", inputPerMillion: 2, outputPerMillion: 8 },
+          };
+        };
+      },
+    );
+    const claimed = await driver.claim();
+    if (!claimed) throw new Error("缺少评审租约");
+    expect(claimed).not.toHaveProperty("reviewerRubric");
+    expect(await command.execute(claimed)).toBe("active");
+    await sql.query(`UPDATE "${schema}".runs SET status='succeeded' WHERE id=$1`, [
+      claimed.plannedRunId,
+    ]);
+    if (scenario === "伪造预留") {
+      const forged = (
+        token: string,
+        generation: string,
+        model: string,
+        index = 0,
+        actorId: string = actor,
+      ) =>
+        withTransaction(adminControlPool, async (client) => {
+          await client.query(
+            "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true),set_config('app.user_id',$3,true),set_config('app.tenant_id',$4,true)",
+            [claimed.batchId, token, actorId, claimed.tenantId],
+          );
+          return client.query(
+            `INSERT INTO agent_evaluation_model_review_attempts(evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,claim_token,provider_key,provider_revision,provider_digest,model_id) VALUES($1,'eval_review',$2,$9,$3,$4,$5,$6,'provider_review',1,$7,$8)`,
+            [
+              claimed.batchId,
+              claimed.caseId,
+              generation,
+              claimed.tenantId,
+              claimed.plannedRunId,
+              token,
+              digest,
+              model,
+              index,
+            ],
+          );
+        });
+      const model = reviewerModel.modelId;
+      for (const [token, generation, modelId, index, who] of [
+        ["11111111-1111-4111-8111-111111111111", claimed.generation, model, 0, actor],
+        [claimed.token, "999", model, 0, actor],
+        [claimed.token, claimed.generation, "other", 0, actor],
+        [claimed.token, claimed.generation, model, 1, actor],
+        [claimed.token, claimed.generation, model, 0, "other_admin"],
+      ] as const)
+        await expect(forged(token, generation, modelId, index, who)).rejects.toMatchObject({
+          code: "42501",
+        });
+      await sql.query(
+        `UPDATE "${schema}".agent_evaluation_case_jobs SET lease_until=now()-interval '1 second' WHERE claim_token=$1`,
+        [claimed.token],
+      );
+      await expect(forged(claimed.token, claimed.generation, model)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await sql.query(
+        `UPDATE "${schema}".agent_evaluation_case_jobs SET lease_until=now()+interval '1 minute' WHERE claim_token=$1`,
+        [claimed.token],
+      );
+      await repo.cancelRun(actor, "agent_default", claimed.batchId);
+      await expect(forged(claimed.token, claimed.generation, model)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(
+        withTransaction(adminControlPool, async (client) => {
+          await client.query(
+            "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true)",
+            [claimed.batchId, claimed.token],
+          );
+          return client.query(
+            `INSERT INTO agent_evaluation_model_usage(evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,provider_key,provider_revision,model_id,input_tokens,output_tokens) VALUES($1,'eval_review',$2,0,$3,$4,$5,'provider_review',1,$6,1,1)`,
+            [
+              claimed.batchId,
+              claimed.caseId,
+              claimed.generation,
+              claimed.tenantId,
+              claimed.plannedRunId,
+              model,
+            ],
+          );
+        }),
+      ).rejects.toMatchObject({ code: "42501" });
+      return;
+    }
+    if (scenario === "首笔写账锁超时") {
+      const processing = await withTransaction(sql, async (client) => {
+        await client.query(`LOCK TABLE "${schema}".agent_evaluation_model_usage IN SHARE MODE`);
+        const {
+          rows: [owner],
+        } = await client.query("SELECT pg_backend_pid() AS pid");
+        const outcome = driver.process(claimed).then(
+          () => {
+            throw new Error("写账超时未报告");
+          },
+          (error) => error,
+        );
+        try {
+          await waitForDatabaseBlocker(owner.pid);
+          await Promise.race([
+            reachedSecond.promise,
+            outcome.then(() => {
+              throw new Error("第二条评审未发送");
+            }),
+            new Promise<never>((_, reject) =>
+              AbortSignal.timeout(3500).addEventListener(
+                "abort",
+                () => reject(new Error("首笔写账超时仍阻塞后续断言")),
+                { once: true },
+              ),
+            ),
+          ]);
+        } catch (error) {
+          interrupted.resolve();
+          throw error;
+        }
+        return { outcome };
+      });
+      interrupted.resolve();
+      expect(await processing.outcome).toMatchObject({
+        failures: [{ assertionIndex: 0, outcome: "write_failed" }],
+      });
+      expect(
+        (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
+          .rows,
+      ).toEqual([{ assertion_index: 1 }]);
+      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("completed");
+      return;
+    }
+    if (scenario === "写账提交未知且结算失败") {
+      try {
+        await expect(driver.process(claimed)).rejects.toMatchObject({
+          batchId: claimed.batchId,
+          caseId: claimed.caseId,
+          generation: claimed.generation,
+          failures: [{ assertionIndex: 0, outcome: "commit_unknown" }],
+          settlementFailure: "write_failed",
+        });
+      } finally {
+        interrupted.resolve();
+      }
+      expect(sent).toBe(2);
+      expect(
+        (
+          await sql.query(
+            `SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage ORDER BY 1`,
+          )
+        ).rows,
+      ).toEqual([{ assertion_index: 0 }, { assertion_index: 1 }]);
+      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("running");
+      return;
+    }
+    if (scenario === "结算凭证不符") {
+      await expect(driver.process(claimed)).rejects.toMatchObject({
+        message: "evaluation_review_usage_append_failed",
+        failures: [{ assertionIndex: 0, outcome: "attempt_denied" }],
+      });
+      expect(sent).toBe(2);
+      expect(
+        (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
+          .rows,
+      ).toEqual([{ assertion_index: 1 }]);
+      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("completed");
+      return;
+    }
+    if (scenario === "第二条响应中断") {
+      const processing = driver.process(claimed);
+      try {
+        await Promise.race([
+          reachedSecond.promise,
+          processing.then(() => {
+            throw new Error("第二条未发出");
+          }),
+        ]);
+        expect(
+          (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
+            .rows,
+        ).toEqual([{ assertion_index: 0 }]);
+        const append = (index: number, modelId: string) =>
+          withTransaction(adminControlPool, async (client) => {
+            await client.query(
+              "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true)",
+              [claimed.batchId, claimed.token],
+            );
+            return client.query(
+              `INSERT INTO agent_evaluation_model_usage(evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,provider_key,provider_revision,model_id,input_tokens,output_tokens)
+            SELECT evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,provider_key,provider_revision,$2,40,12 FROM agent_evaluation_model_review_attempts WHERE assertion_index=$1
+            ON CONFLICT DO NOTHING`,
+              [index, modelId],
+            );
+          });
+        expect((await append(0, reviewerModel.modelId)).rowCount).toBe(0);
+        await expect(append(1, "unapproved_model")).rejects.toMatchObject({ code: "23503" });
+      } finally {
+        interrupted.resolve();
+        await processing;
+      }
+      expect((await repo.readRun(actor, claimed.batchId))?.run.unknownCases).toBe(1);
+      return;
+    }
+    await driver.process(claimed);
+    if (scenario === "在途重领") {
+      if (!successor) throw new Error("未能重领在途任务");
+      expect(Number(successor.generation)).toBe(Number(claimed.generation) + 1);
+      await driver.process(successor);
+      expect(sent).toBe(1);
+      expect(
+        (
+          await sql.query(
+            `SELECT generation::text,provider_key,provider_revision::int,model_id FROM "${schema}".agent_evaluation_model_usage`,
+          )
+        ).rows,
+      ).toEqual([
+        {
+          generation: claimed.generation,
+          provider_key: "provider_review",
+          provider_revision: 1,
+          model_id: "model_review",
+        },
+      ]);
+      expect((await repo.readRun(actor, claimed.batchId))?.results[0]?.reason).not.toContain(
+        "查询已完成",
+      );
+      return;
+    }
+    const detail = await repo.readRun(actor, "eval_review_batch");
+    expect(blocked).toBe(scenario.startsWith("提交后"));
+    expect(sent).toBe(scenario === "预留前轮换" ? 0 : 1);
+    if (scenario === "预留前轮换") {
+      expect(detail?.run.unknownCases).toBe(1);
+      expect(
+        (await sql.query(`SELECT * FROM "${schema}".agent_evaluation_model_review_attempts`))
+          .rowCount,
+      ).toBe(0);
+      return;
+    }
+    if (scenario === "无效评分") expect(detail?.run.unknownCases).toBe(1);
+    else expect(detail?.results[0]?.score).toBe(0.91);
+    if (scenario === "提交后降权") expect(detail?.results[0]).not.toHaveProperty("reason");
+    else if (scenario !== "无效评分") expect(detail?.results[0]?.reason).toContain("查询已完成");
+    const facts = await sql.query(
+      `SELECT (SELECT count(*)::int FROM "${schema}".agent_evaluation_model_review_attempts) AS attempts,
+              (SELECT count(*)::int FROM "${schema}".agent_evaluation_model_usage) AS usage,
+              (SELECT count(*)::int FROM "${schema}".agent_evaluation_model_review_results) AS results,
+              (SELECT run_id FROM "${schema}".agent_evaluation_model_usage LIMIT 1) AS usage_run_id,
+              (SELECT generation::int FROM "${schema}".agent_evaluation_model_usage LIMIT 1) AS usage_generation`,
+    );
+    expect(facts.rows[0]).toEqual({
+      attempts: 1,
+      usage: 1,
+      results: 1,
+      usage_run_id: claimed.plannedRunId,
+      usage_generation: Number(claimed.generation),
+    });
+    if (scenario === "正常") {
+      const migration = (await loadMigrations()).find((m) => m.name === "evaluation_model_review");
+      if (!migration) throw new Error("缺少评审迁移");
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: migration.version - 1,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({
+        cause: {
+          code: "P0001",
+        },
+      });
+      expect((await repo.listSuites(actor, "agent_default"))[0]?.reviewerRubric).toBe(
+        "判断回复是否完成订单查询",
+      );
+      await sql.query(
+        `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+        [actor],
+      );
+      // origin/main 的列表、详情查询只设置 user_id，并不对结果或套件配置做正文鉴权。
+      await withTransaction(adminControlPool, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
+        const list = await client.query(
+          `SELECT jsonb_strip_nulls(jsonb_build_object(
+           'id',suite.id,'definitionId',suite.definition_id,'name',suite.name,
+           'description',suite.description,
+           'reviewerModel',suite.reviewer_model,
+           'reviewerRubric',suite.reviewer_rubric,
+           'cases',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+             'id',test_case.id,'name',test_case.name,'inputText',CASE WHEN $2 THEN test_case.input_text ELSE '' END,
+             'attachments',CASE WHEN $2 THEN test_case.attachments ELSE '[]'::jsonb END,'assertions',test_case.assertions
+           ) ORDER BY test_case.created_at,test_case.id) FROM admin_evaluation_case_projection test_case
+             WHERE test_case.suite_id=suite.id),'[]'::jsonb)
+         )) AS suite FROM agent_evaluation_suites suite
+          WHERE suite.definition_id=$1 ORDER BY suite.created_at,suite.id`,
+          ["agent_default", false],
+        );
+        const batch = await client.query(
+          `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,run.status,
+                run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
+                run.unknown_cases,run.created_at,
+                count(*) FILTER (WHERE job.status='cancelled')::int AS cancelled_cases
+           FROM agent_evaluation_runs run
+           LEFT JOIN agent_evaluation_case_jobs job ON job.evaluation_run_id=run.id
+          WHERE run.id=$1 GROUP BY run.id`,
+          [claimed.batchId],
+        );
+        const details = await client.query(
+          `SELECT job.case_id,job.case_name,
+                COALESCE(result.outcome,job.status) AS outcome,
+                job.run_id,job.tenant_id,result.assertion_results,
+                result.score,result.reason
+           FROM agent_evaluation_case_jobs job
+           LEFT JOIN agent_evaluation_results result
+             ON result.evaluation_run_id=job.evaluation_run_id AND result.case_id=job.case_id
+          WHERE job.evaluation_run_id=$1 ORDER BY job.case_id`,
+          [claimed.batchId],
+        );
+        expect(batch.rows[0]?.id).toBe(claimed.batchId);
+        expect(list.rows[0]?.suite.id).toBe("eval_review");
+        expect(list.rows[0]?.suite).not.toHaveProperty("reviewerRubric");
+        expect(details.rows[0]).toMatchObject({
+          score: "0.91",
+          reason: "模型评分已记录",
+          assertion_results: [{ score: 0.91, passed: true, reason: "模型评分已记录" }],
+        });
+        expect(
+          (await client.query("SELECT reviewer_rubric FROM agent_evaluation_review_configs")).rows,
+        ).toEqual([]);
+        expect(
+          (await client.query("SELECT reason FROM agent_evaluation_model_review_results")).rows,
+        ).toEqual([]);
+      });
+    }
   });
 
   it("评测结算：持久回复、工具和已发布 Artifact 必须经过本人正文审计", async () => {
@@ -1806,7 +2722,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           id,
           item.caseName === "run_fail" ? "failed" : "succeeded",
         ]);
-        if (item.caseName === "run_fail" || item.caseName === "unknown") return;
+        if (item.caseName === "run_fail") return;
         await c.query(
           `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at,created_at,updated_at) SELECT tenant_id,$2,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
           [id, `attempt_${id}`],
@@ -1823,6 +2739,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           await c.query(
             `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload) VALUES($1,$2,$3,1,'agent_event',$4::jsonb)`,
             [item.tenantId, `attempt_${id}`, i, JSON.stringify(event)],
+          );
+        if (item.caseName === "unknown")
+          await c.query(
+            `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+          SELECT $1,$2,n,1,'agent_event','{"type":"tool.started","name":"other"}'::jsonb FROM generate_series(10,138) AS n`,
+            [item.tenantId, `attempt_${id}`],
           );
         if (item.caseName === "pass") {
           // 此处只验证已发布元数据投影，不构造对象存储生命周期夹具。
@@ -1858,11 +2780,35 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(
       settled?.results.find((c) => c.caseName === "pass")?.assertionResults.map((a) => a.passed),
     ).toEqual([true, true, true]);
+    await sql.query(
+      `UPDATE "${schema}".agent_evaluation_results SET score=0.91,reason='管理员可读的理由',
+         assertion_results='[{"passed":true,"score":0.91,"reason":"管理员断言理由"}]'::jsonb
+        WHERE evaluation_run_id='eval_verdicts' AND case_id='eval_pass'`,
+    );
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
+      [actor],
+    );
+    const operatorDetail = await repo.readRun(actor, "eval_verdicts");
+    expect(operatorDetail?.results.find((item) => item.caseName === "pass")).toMatchObject({
+      score: 0.91,
+      assertionResults: [{ passed: true, score: 0.91 }],
+    });
+    expect(operatorDetail?.results.find((item) => item.caseName === "pass")).not.toHaveProperty(
+      "reason",
+    );
+    expect(
+      operatorDetail?.results.find((item) => item.caseName === "pass")?.assertionResults[0],
+    ).not.toHaveProperty("reason");
+    await sql.query(
+      `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
+      [actor],
+    );
     const audits = await sql.query(
       `SELECT actor_user_id,query_summary->>'reason' AS reason FROM "${schema}".admin_run_content_access_audits WHERE actor_user_id=$1`,
       [actor],
     );
-    expect(audits.rows).toEqual(Array(2).fill({ actor_user_id: actor, reason: "评测结算" }));
+    expect(audits.rows).toEqual(Array(3).fill({ actor_user_id: actor, reason: "评测结算" }));
     await repo.saveSuite(actor, {
       id: "eval_evidence",
       definitionId: "agent_default",
@@ -1900,14 +2846,83 @@ describe("PostgreSQL 迁移与强权限边界", () => {
 
   it("评测迁移建立 Agent 级资源、后台 RLS，并可单独回滚与重放", async () => {
     const target = await createIsolatedMigrationTarget("agent_evaluation_schema");
+    const directory = await mkdtemp(join(tmpdir(), "hoox-review-acl-"));
     try {
+      const migrations = await loadMigrations();
+      const reviewVersion = migrations.find((m) => m.name === "evaluation_model_review")?.version;
+      if (reviewVersion === undefined) throw new Error("缺少评审迁移");
+      for (const m of migrations.filter((m) => m.version < reviewVersion))
+        for (const direction of ["up", "down"]) {
+          const name = `${String(m.version).padStart(4, "0")}_${m.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, name), join(directory, name));
+        }
+      const acl = async () =>
+        (
+          await target.pool.query<{
+            relation: string;
+            column: string;
+            column_acl: string | null;
+            table_acl: string | null;
+          }>(`SELECT c.relname AS relation,a.attname AS column,a.attacl::text AS column_acl,c.relacl::text AS table_acl
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind IN ('r','v','p') AND a.attnum>0 AND NOT a.attisdropped ORDER BY 1,2`)
+        ).rows;
+      await migrateUp(target.pool, { ...target.context, directory });
+      const baseline = await acl();
+      const suites = `"${target.context.schema}".agent_evaluation_suites`;
+      await administrativePool.query(
+        `INSERT INTO ${suites}(id,definition_id,name,created_by,reviewer_model,reviewer_rubric) VALUES('legacy_config','agent_default','迁移前配置','admin','{}','迁移前标准')`,
+      );
       await migrateUp(target.pool, target.context);
+      expect(
+        (
+          await administrativePool.query(
+            `SELECT s.reviewer_model,s.reviewer_rubric,c.reviewer_rubric AS protected_rubric FROM ${suites} s JOIN "${target.context.schema}".agent_evaluation_review_configs c ON c.suite_id=s.id WHERE s.id='legacy_config'`,
+          )
+        ).rows,
+      ).toEqual([{ reviewer_model: null, reviewer_rubric: null, protected_rubric: "迁移前标准" }]);
+      await expect(
+        administrativePool.query(
+          `UPDATE ${suites} SET reviewer_model='{}',reviewer_rubric='旧版尝试写回正文' WHERE id='legacy_config'`,
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: reviewVersion - 1,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+      await administrativePool.query(
+        `DELETE FROM "${target.context.schema}".agent_evaluation_review_configs WHERE suite_id='legacy_config'`,
+      );
+      await administrativePool.query(`DELETE FROM ${suites} WHERE id='legacy_config'`);
       const versions = new Map((await loadMigrations()).map((m) => [m.name, m.version]));
       const versionBefore = (name: string) => {
         const version = versions.get(name);
         if (version === undefined) throw new Error(`缺少迁移：${name}`);
         return version - 1;
       };
+      const reviewerView = await target.pool.query<{
+        readonly view_present: boolean;
+        readonly evaluation_role_select: boolean;
+        readonly review_role_direct_provider_select: boolean;
+        readonly provider_review_policies: number;
+      }>(
+        `SELECT to_regclass('evaluation_reviewer_provider_command') IS NOT NULL AS view_present,
+                COALESCE(has_table_privilege($1,to_regclass('evaluation_reviewer_provider_command'),'SELECT'),false) AS evaluation_role_select,
+                has_table_privilege($1,'admin_control_config_revisions','SELECT') AS review_role_direct_provider_select,
+                (SELECT count(*)::int FROM pg_policies WHERE schemaname=current_schema()
+                  AND tablename='admin_control_config_revisions'
+                  AND policyname='evaluation_reviewer_provider_command') AS provider_review_policies`,
+        [evaluationRoleName(target.context.runtimeRole)],
+      );
+      expect(reviewerView.rows[0]).toEqual({
+        view_present: false,
+        evaluation_role_select: false,
+        review_role_direct_provider_select: false,
+        provider_review_policies: 0,
+      });
       const grants = await target.pool.query<{
         readonly relation_name: string;
         readonly row_security: boolean;
@@ -1924,21 +2939,92 @@ describe("PostgreSQL 迁移与强权限边界", () => {
            FROM pg_class relation
           WHERE relation.relnamespace=current_schema()::regnamespace
             AND relation.relname IN ('agent_evaluation_suites','agent_evaluation_cases',
-              'agent_evaluation_runs','agent_evaluation_results')
+              'agent_evaluation_runs','agent_evaluation_results','agent_evaluation_model_review_attempts','agent_evaluation_model_usage','agent_evaluation_model_review_results')
           ORDER BY relation.relname`,
         [target.context.adminControlRole, target.context.runtimeRole],
       );
-      expect(grants.rows).toHaveLength(4);
+      expect(grants.rows).toHaveLength(7);
       expect(grants.rows.every((row) => row.row_security && row.force_row_security)).toBe(true);
       expect(
         grants.rows
-          .filter((row) => row.relation_name !== "agent_evaluation_cases")
+          .filter(
+            (row) =>
+              ![
+                "agent_evaluation_cases",
+                "agent_evaluation_model_usage",
+                "agent_evaluation_model_review_results",
+              ].includes(row.relation_name),
+          )
           .every((row) => row.control_select && row.control_insert),
       ).toBe(true);
       expect(
         grants.rows.find((row) => row.relation_name === "agent_evaluation_cases"),
       ).toMatchObject({ control_select: false, control_insert: true });
       expect(grants.rows.every((row) => !row.runtime_select)).toBe(true);
+      const baselineNames = new Set(baseline.map((x) => `${x.relation}.${x.column}`));
+      const upgraded = await acl();
+      expect(upgraded.filter((x) => baselineNames.has(`${x.relation}.${x.column}`))).toEqual(
+        baseline,
+      );
+      expect(
+        upgraded
+          .filter(
+            (x) =>
+              x.relation === "agent_evaluation_case_jobs" &&
+              ["case_snapshot", "reviewer_rubric", "reviewer_model"].includes(x.column),
+          )
+          .map((x) => x.column_acl),
+      ).toEqual([null, null, null]);
+      const latestVersion = reviewVersion;
+      const priorCommandView = await target.pool.query<{ definition: string; acl: string | null }>(
+        `SELECT pg_get_viewdef('evaluation_run_command'::regclass,true) AS definition,
+                relacl::text AS acl FROM pg_class WHERE oid='evaluation_run_command'::regclass`,
+      );
+      await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: latestVersion - 1,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(await acl()).toEqual(baseline);
+      const down0039 = await target.pool.query(
+        `SELECT to_regclass('agent_evaluation_model_review_attempts') AS attempts,
+                to_regclass('agent_evaluation_model_usage') AS usage,
+                to_regclass('agent_evaluation_model_review_results') AS results`,
+      );
+      expect(down0039.rows[0]).toEqual({ attempts: null, usage: null, results: null });
+      const stillSameCommandView = await target.pool.query<{
+        definition: string;
+        acl: string | null;
+      }>(
+        `SELECT pg_get_viewdef('evaluation_run_command'::regclass,true) AS definition,
+                relacl::text AS acl FROM pg_class WHERE oid='evaluation_run_command'::regclass`,
+      );
+      expect(stillSameCommandView.rows).toEqual(priorCommandView.rows);
+      await migrateUp(target.pool, target.context);
+      expect(await acl()).toEqual(upgraded);
+      const up0039 = await target.pool.query<{
+        attempts: string | null;
+        usage: string | null;
+        results: string | null;
+      }>(
+        `SELECT to_regclass('agent_evaluation_model_review_attempts')::text AS attempts,
+                to_regclass('agent_evaluation_model_usage')::text AS usage,
+                to_regclass('agent_evaluation_model_review_results')::text AS results`,
+      );
+      expect(up0039.rows[0]).toMatchObject({
+        attempts: "agent_evaluation_model_review_attempts",
+        usage: "agent_evaluation_model_usage",
+        results: "agent_evaluation_model_review_results",
+      });
+      const restoredCommandView = await target.pool.query<{
+        definition: string;
+        acl: string | null;
+      }>(
+        `SELECT pg_get_viewdef('evaluation_run_command'::regclass,true) AS definition,
+                relacl::text AS acl FROM pg_class WHERE oid='evaluation_run_command'::regclass`,
+      );
+      expect(restoredCommandView.rows).toEqual(priorCommandView.rows);
       await migrateDown(target.pool, {
         ...target.context,
         runtimeRole: target.context.runtimeRole,
@@ -1986,6 +3072,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       );
       expect(restored.rows[0]?.table_name).toBe("agent_evaluation_suites");
     } finally {
+      await rm(directory, { recursive: true, force: true });
       await target.close();
     }
   });

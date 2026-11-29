@@ -1,3 +1,4 @@
+import { EvaluationUsageAppendError } from "@hoox/persistence/admin";
 import type { EvaluationCommand, EvaluationCommandResult } from "@hoox/persistence/postgres";
 
 export function evaluationCommandClient(apiUrl: string) {
@@ -33,8 +34,17 @@ export function startEvaluationLoop(driver: { tick(): Promise<boolean> }, interv
     active = (async () => {
       try {
         for (let i = 0; i < 32 && !stopped; i++) if (!(await driver.tick())) break;
-      } catch {
-        console.error("评测调度未完成，将在租约到期后重试");
+      } catch (error) {
+        if (error instanceof EvaluationUsageAppendError) {
+          const { batchId, caseId, generation, failures, settlementFailure } = error;
+          console.error("评审用量写入未获确认，请按原尝试对账，不要重发评审", {
+            batchId,
+            caseId,
+            generation,
+            failures,
+            ...(settlementFailure ? { settlementFailure } : {}),
+          });
+        } else console.error("评测调度未完成，将在租约到期后重试");
       } finally {
         active = undefined;
       }

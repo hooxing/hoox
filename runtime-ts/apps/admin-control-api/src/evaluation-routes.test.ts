@@ -21,6 +21,7 @@ describe("评测集管理路由", () => {
       ],
     };
     const service = {
+      listReviewerModels: vi.fn(async () => ({ contentAccess: true, models: [] })),
       listSuites: vi.fn(async () => [suite]),
       saveSuite: vi.fn(async () => undefined),
       deleteSuite: vi.fn(async () => true),

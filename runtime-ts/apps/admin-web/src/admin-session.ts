@@ -27,6 +27,21 @@ export function readAdminAccessToken(
   }
 }
 
+let lastSeenToken: string | undefined;
+let sessionGeneration = 0;
+
+export function readAdminSessionGeneration(
+  storage: Pick<Storage, "getItem"> = globalThis.localStorage,
+  now: () => number = Date.now,
+): number {
+  const current = readAdminAccessToken(storage, now);
+  if (current !== lastSeenToken) {
+    lastSeenToken = current;
+    sessionGeneration += 1;
+  }
+  return sessionGeneration;
+}
+
 export function adminAuthorizationHeader(): string | undefined {
   const accessToken = readAdminAccessToken();
   return accessToken === undefined ? undefined : `Bearer ${accessToken}`;

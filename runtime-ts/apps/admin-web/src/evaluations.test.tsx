@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import type { EvaluationSuite } from "@hoox/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -68,5 +70,704 @@ describe("评测集页面", () => {
       kind: "text_contains",
       value: "订单存在",
     });
+    expect(page.textContent).not.toContain("从真实 Thread 导入尚未启用");
+  });
+
+  it("无正文权限时禁用从真实对话导入入口并隐藏导入正文与附件", async () => {
+    const api = {
+      listEvaluationSuites: vi.fn(async () => [
+        {
+          id: "suite_hidden",
+          definitionId: "agent_default",
+          name: "脱敏集",
+          description: "",
+          contentAccess: false,
+          cases: [
+            {
+              id: "case_imported",
+              name: "来自真实对话",
+              inputText: "",
+              attachments: [],
+              assertions: [{ kind: "text_contains", value: "完成" }],
+            },
+          ],
+        },
+      ]),
+      checkEvaluationImportAccess: vi.fn(async () => ({ contentAccess: false })),
+      saveEvaluationSuite: vi.fn(async () => null),
+      listEvaluationRuns: vi.fn(async () => []),
+      startEvaluationRun: vi.fn(),
+      readEvaluationRun: vi.fn(),
+      cancelEvaluationRun: vi.fn(),
+      compareEvaluationRuns: vi.fn(),
+    };
+    const agentApi = {
+      listAgentDefinitions: async () => ({
+        items: [
+          {
+            definition: { id: "agent_default", status: "published" },
+            revision: { displayName: "默认 Agent" },
+          },
+        ],
+      }),
+      listAgentRevisions: async () => ({ items: [] }),
+    };
+    const page = render(
+      <MemoryRouter>
+        <EvaluationsPage agents={agentApi as never} api={api as never} contentAccess={false} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const combo = page.querySelector<HTMLInputElement>('[role="combobox"]');
+    if (!combo) throw new Error("缺少 Agent 选择器");
+    enter(combo, "默认 Agent");
+    await settle();
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent === "默认 Agent",
+    );
+    act(() => option?.click());
+    await settle();
+    const importBtn = button(page, "从真实对话导入");
+    expect(importBtn.hasAttribute("disabled")).toBe(true);
+    expect(page.textContent).toContain("无正文访问权限");
+    act(() => button(page, "脱敏集").click());
+    await settle();
+    expect(page.textContent).toContain("无正文访问权限，输入与附件内容已隐藏");
+    expect(page.querySelector('[aria-label="用户输入"]')).toBeNull();
+  });
+
+  it("有正文权限的管理员可检索正式对话、选轮、预览并导入", async () => {
+    const searchEvaluationImportRuns = vi.fn(async () => ({
+      items: [
+        {
+          tenantId: "tenant_a",
+          threadId: "thread_real",
+          threadTitle: "订单咨询会话",
+          runId: "run_1",
+          origin: "normal" as const,
+          status: "succeeded",
+          agentDefinitionId: "agent_default",
+          agentRevisionId: "rev_1",
+          userInputPreview: "查询订单 1001",
+          createdAt: "2026-11-27T00:00:00.000Z",
+          latestAttemptId: "attempt_1",
+        },
+      ],
+    }));
+    const listEvaluationImportTurns = vi.fn(async () => ({
+      items: [
+        {
+          tenantId: "tenant_a",
+          threadId: "thread_real",
+          threadTitle: "订单咨询会话",
+          runId: "run_2",
+          origin: "api" as const,
+          status: "succeeded",
+          agentDefinitionId: "agent_default",
+          agentRevisionId: "rev_1",
+          userInputPreview: "附上发票请核对",
+          attachmentCount: 1,
+          createdAt: "2026-11-27T00:01:00.000Z",
+          latestAttemptId: "attempt_2",
+        },
+      ],
+    }));
+    const previewEvaluationImportRun = vi.fn(async (_def, input) => ({
+      auditId: "audit_preview_1",
+      tenantId: "tenant_a",
+      threadId: "thread_real",
+      threadTitle: "订单咨询会话",
+      runId: "run_2",
+      origin: "api" as const,
+      status: "succeeded",
+      createdAt: "2026-11-27T00:01:00.000Z",
+      inputText: "附上发票请核对",
+      attachments: [
+        {
+          resourceId: "res_1",
+          versionId: "ver_1",
+          name: "invoice.pdf",
+          mediaType: "application/pdf",
+          sizeBytes: 128,
+        },
+      ],
+      ...(input.includeAssistantReply
+        ? {
+            assistantReply: "已核对发票金额 100 元",
+            suggestedAssertions: [
+              { kind: "text_contains" as const, value: "已核对发票金额 100 元" },
+            ],
+          }
+        : { suggestedAssertions: [] }),
+    }));
+    const importedCase = {
+      id: "case_imported_1",
+      name: "发票核对用例",
+      inputText: "附上发票请核对",
+      attachments: [
+        {
+          kind: "protected_copy" as const,
+          copyId: "eval_copy_1",
+          name: "invoice.pdf",
+          mediaType: "application/pdf",
+          sizeBytes: 128,
+        },
+      ],
+      assertions: [],
+      source: {
+        origin: "api" as const,
+        tenantId: "tenant_a",
+        threadId: "thread_real",
+        runId: "run_2",
+        importedAt: "2026-11-27T00:02:00.000Z",
+        importedByUserId: "user_admin",
+        importAuditId: "audit_import_1",
+      },
+    };
+    const listEvaluationSuites = vi
+      .fn<() => Promise<EvaluationSuite[]>>()
+      .mockResolvedValueOnce([
+        {
+          id: "suite_1",
+          definitionId: "agent_default",
+          name: "回归评测集",
+          description: "",
+          contentAccess: true,
+          cases: [],
+        },
+      ])
+      .mockResolvedValue([
+        {
+          id: "suite_1",
+          definitionId: "agent_default",
+          name: "回归评测集",
+          description: "",
+          contentAccess: true,
+          cases: [importedCase],
+        },
+      ]);
+    const importEvaluationCaseFromRun = vi.fn(async () => ({
+      suiteId: "suite_1",
+      auditId: "audit_import_1",
+      testCase: importedCase,
+    }));
+    const api = {
+      listEvaluationSuites,
+      checkEvaluationImportAccess: async () => ({ contentAccess: true }),
+      searchEvaluationImportRuns,
+      listEvaluationImportTurns,
+      previewEvaluationImportRun,
+      importEvaluationCaseFromRun,
+      saveEvaluationSuite: vi.fn(async () => null),
+      listEvaluationRuns: vi.fn(async () => []),
+      startEvaluationRun: vi.fn(),
+      readEvaluationRun: vi.fn(),
+      cancelEvaluationRun: vi.fn(),
+      compareEvaluationRuns: vi.fn(),
+    };
+    const agentApi = {
+      listAgentDefinitions: async () => ({
+        items: [
+          {
+            definition: { id: "agent_default", status: "published" },
+            revision: { displayName: "默认 Agent" },
+          },
+        ],
+      }),
+      listAgentRevisions: async () => ({ items: [] }),
+    };
+    const page = render(
+      <MemoryRouter>
+        <EvaluationsPage agents={agentApi as never} api={api as never} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const combo = page.querySelector<HTMLInputElement>('[role="combobox"]');
+    if (!combo) throw new Error("缺少 Agent 选择器");
+    enter(combo, "默认 Agent");
+    await settle();
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent === "默认 Agent",
+    );
+    act(() => option?.click());
+    await settle();
+    act(() => button(page, "从真实对话导入").click());
+    await settle();
+    expect(searchEvaluationImportRuns).toHaveBeenCalledTimes(1);
+    act(() => button(document.body, "选择 Thread").click());
+    await settle();
+    expect(listEvaluationImportTurns).toHaveBeenCalledWith(
+      "agent_default",
+      "tenant_a",
+      "thread_real",
+    );
+    act(() => button(document.body, "预览本轮").click());
+    await settle();
+    expect(previewEvaluationImportRun).toHaveBeenCalledWith("agent_default", {
+      tenantId: "tenant_a",
+      runId: "run_2",
+      includeAssistantReply: false,
+    });
+    expect(document.body.textContent).toContain("invoice.pdf");
+    const nameInput = document.body.querySelector<HTMLInputElement>('[aria-label="导入用例名称"]');
+    if (!nameInput) throw new Error("缺少导入用例名称输入框");
+    // 默认导入名称绝不能从用户输入摘要、Thread 标题或 Run ID 派生，避免泄露到 operator 可见列。
+    expect(nameInput.value).toBe("真实对话导入用例");
+    expect(nameInput.value).not.toContain("附上发票");
+    expect(nameInput.value).not.toContain("run_2");
+    enter(nameInput, "发票核对用例");
+    act(() => button(document.body, "确认导入").click());
+    await settle();
+    expect(importEvaluationCaseFromRun).toHaveBeenCalledWith(
+      "agent_default",
+      "suite_1",
+      expect.objectContaining({
+        tenantId: "tenant_a",
+        runId: "run_2",
+        caseName: "发票核对用例",
+        includeAssistantReply: false,
+      }),
+    );
+    expect(page.textContent).toContain("invoice.pdf（受保护副本 · 128 B）");
+    expect(page.textContent).toContain("导入来源：api");
+  });
+
+  it("权限校验加载中或失败时保持导入禁用，权限失活时自动关闭导入向导并隔离脱敏用例", async () => {
+    const agentApi = {
+      listAgentDefinitions: async () => ({
+        items: [
+          {
+            definition: { id: "agent_default", status: "published" },
+            revision: { displayName: "默认 Agent" },
+          },
+        ],
+      }),
+      listAgentRevisions: async () => ({ items: [] }),
+    };
+
+    // 1. 探测失败或加载中均不得开启导入入口
+    const sharedClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const mountIsolated = (element: React.ReactElement) => {
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      act(() =>
+        root.render(<QueryClientProvider client={sharedClient}>{element}</QueryClientProvider>),
+      );
+      return {
+        container,
+        unmount: () => {
+          act(() => root.unmount());
+          container.remove();
+        },
+      };
+    };
+
+    let resolveAccess!: (v: { contentAccess: boolean }) => void;
+    const pendingApi = {
+      listEvaluationSuites: vi.fn(async () => []),
+      checkEvaluationImportAccess: vi.fn(
+        () =>
+          new Promise<{ contentAccess: boolean }>((resolve) => {
+            resolveAccess = resolve;
+          }),
+      ),
+      saveEvaluationSuite: vi.fn(async () => null),
+      listEvaluationRuns: vi.fn(async () => []),
+      startEvaluationRun: vi.fn(),
+      readEvaluationRun: vi.fn(),
+      cancelEvaluationRun: vi.fn(),
+      compareEvaluationRuns: vi.fn(),
+    };
+    const loadingMount = mountIsolated(
+      <MemoryRouter>
+        <EvaluationsPage agents={agentApi as never} api={pendingApi as never} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const selectAgentOption = (root: ParentNode, label = "默认 Agent") => {
+      const box = root.querySelector<HTMLInputElement>('[role="combobox"]');
+      if (!box) throw new Error("缺少 Agent 选择器");
+      enter(box, label);
+    };
+    selectAgentOption(loadingMount.container);
+    await settle();
+    act(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === "默认 Agent")
+        ?.click(),
+    );
+    await settle();
+    expect(button(loadingMount.container, "从真实对话导入").hasAttribute("disabled")).toBe(true);
+    expect(loadingMount.container.textContent).toContain("正在确认正文访问权限");
+
+    resolveAccess({ contentAccess: false });
+    await settle();
+    expect(button(loadingMount.container, "从真实对话导入").hasAttribute("disabled")).toBe(true);
+    expect(loadingMount.container.textContent).toContain("无正文访问权限");
+    loadingMount.unmount();
+
+    const errorApi = {
+      ...pendingApi,
+      checkEvaluationImportAccess: vi.fn(async () => {
+        throw new Error("network error");
+      }),
+    };
+    const errorMount = mountIsolated(
+      <MemoryRouter>
+        <EvaluationsPage agents={agentApi as never} api={errorApi as never} />
+      </MemoryRouter>,
+    );
+    await settle();
+    selectAgentOption(errorMount.container);
+    await settle();
+    act(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === "默认 Agent")
+        ?.click(),
+    );
+    await settle();
+    expect(button(errorMount.container, "从真实对话导入").hasAttribute("disabled")).toBe(true);
+    expect(errorMount.container.textContent).toContain("正文访问权限校验失败");
+    errorMount.unmount();
+
+    // 2. 脱敏导入用例的用例名称与断言输入必须禁用，且不开放添加断言/删除用例
+    const redactedApi = {
+      listEvaluationSuites: vi.fn(async () => [
+        {
+          id: "suite_redacted",
+          definitionId: "agent_default",
+          name: "脱敏集",
+          description: "",
+          contentAccess: false,
+          cases: [
+            {
+              id: "case_imported_redacted",
+              name: "[已脱敏导入用例]",
+              inputText: "",
+              attachments: [],
+              assertions: [],
+            },
+          ],
+        },
+      ]),
+      checkEvaluationImportAccess: vi.fn(async () => ({ contentAccess: false })),
+      saveEvaluationSuite: vi.fn(async () => null),
+      listEvaluationRuns: vi.fn(async () => []),
+      startEvaluationRun: vi.fn(),
+      readEvaluationRun: vi.fn(),
+      cancelEvaluationRun: vi.fn(),
+      compareEvaluationRuns: vi.fn(),
+    };
+    const redactedMount = mountIsolated(
+      <MemoryRouter>
+        <EvaluationsPage
+          agents={agentApi as never}
+          api={redactedApi as never}
+          contentAccess={false}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    selectAgentOption(redactedMount.container);
+    await settle();
+    act(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === "默认 Agent")
+        ?.click(),
+    );
+    await settle();
+    act(() => button(redactedMount.container, "脱敏集").click());
+    await settle();
+    const redactedCaseName =
+      redactedMount.container.querySelector<HTMLInputElement>('[aria-label="用例名称"]');
+    expect(redactedCaseName?.value).toBe("[已脱敏导入用例]");
+    expect(redactedCaseName?.disabled).toBe(true);
+    expect(redactedMount.container.textContent).not.toContain("添加断言");
+    expect(redactedMount.container.textContent).not.toContain("删除用例");
+    redactedMount.unmount();
+
+    // 3. 向导打开后权限被收回时立即关闭向导并清除预览状态，同时按 API/会话隔离 Query 缓存
+    sharedClient.clear();
+    const secretText = "仅管理员可见机密用户输入_9988";
+    const adminApiForDowngrade = {
+      listEvaluationSuites: vi.fn(async () => [
+        {
+          id: "suite_admin_view",
+          definitionId: "agent_default",
+          name: "机密集",
+          description: "",
+          contentAccess: true,
+          cases: [
+            {
+              id: "case_secret",
+              name: "机密导入",
+              inputText: secretText,
+              attachments: [],
+              assertions: [],
+            },
+          ],
+        },
+      ]),
+      checkEvaluationImportAccess: vi.fn(async () => ({ contentAccess: true })),
+      searchEvaluationImportRuns: vi.fn(async () => ({
+        items: [
+          {
+            tenantId: "tenant_a",
+            threadId: "thread_real",
+            threadTitle: "机密会话",
+            runId: "run_secret",
+            origin: "normal" as const,
+            status: "succeeded",
+            agentDefinitionId: "agent_default",
+            agentRevisionId: "rev_1",
+            userInputPreview: secretText,
+            createdAt: "2026-11-27T00:00:00.000Z",
+            latestAttemptId: "attempt_1",
+          },
+        ],
+      })),
+      listEvaluationImportTurns: vi.fn(async () => ({ items: [] })),
+      previewEvaluationImportRun: vi.fn(async () => ({
+        auditId: "audit_1",
+        tenantId: "tenant_a",
+        threadId: "thread_real",
+        threadTitle: "机密会话",
+        runId: "run_secret",
+        origin: "normal" as const,
+        status: "succeeded",
+        createdAt: "2026-11-27T00:00:00.000Z",
+        inputText: secretText,
+        attachments: [],
+        suggestedAssertions: [],
+      })),
+      importEvaluationCaseFromRun: vi.fn(),
+      saveEvaluationSuite: vi.fn(async () => null),
+      listEvaluationRuns: vi.fn(async () => []),
+      startEvaluationRun: vi.fn(),
+      readEvaluationRun: vi.fn(),
+      cancelEvaluationRun: vi.fn(),
+      compareEvaluationRuns: vi.fn(),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        <QueryClientProvider client={sharedClient}>
+          <MemoryRouter>
+            <EvaluationsPage
+              agents={agentApi as never}
+              api={adminApiForDowngrade as never}
+              contentAccess={true}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    selectAgentOption(host);
+    await settle();
+    act(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === "默认 Agent")
+        ?.click(),
+    );
+    await settle();
+    act(() => button(host, "机密集").click());
+    await settle();
+    expect(host.textContent).toContain(secretText);
+    act(() => button(host, "从真实对话导入").click());
+    await settle();
+    act(() => button(document.body, "直接预览").click());
+    await settle();
+    expect(document.body.textContent).toContain("从真实对话导入评测用例");
+    expect(document.body.textContent).toContain(secretText);
+
+    // 权限重检失败时，已打开的正文编辑状态也必须清空。
+    act(() =>
+      root.render(
+        <QueryClientProvider client={sharedClient}>
+          <MemoryRouter>
+            <EvaluationsPage
+              agents={agentApi as never}
+              api={
+                {
+                  ...adminApiForDowngrade,
+                  checkEvaluationImportAccess: vi.fn(async () => {
+                    throw new Error("permission probe unavailable");
+                  }),
+                } as never
+              }
+              contentAccess={true}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    expect(host.textContent).not.toContain(secretText);
+
+    // 切换为无正文权限操作者（同一 QueryClient + 新 api 实例）
+    act(() =>
+      root.render(
+        <QueryClientProvider client={sharedClient}>
+          <MemoryRouter>
+            <EvaluationsPage
+              agents={agentApi as never}
+              api={redactedApi as never}
+              contentAccess={false}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    expect(document.body.textContent).not.toContain("导入预览");
+    expect(document.body.textContent).not.toContain(secretText);
+    expect(button(host, "从真实对话导入").hasAttribute("disabled")).toBe(true);
+    act(() => root.unmount());
+    sharedClient.clear();
+  });
+  it("同一会话降权后移除已完成详情和对比缓存，忽略旧权限的迟到响应", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const lateComparison = Promise.withResolvers<unknown>();
+    const definitionId = "agent_default";
+    const summary = (id: string, revisionId: string) => ({
+      id,
+      revisionId,
+      suiteId: "suite_cache",
+      status: "completed",
+      totalCases: 1,
+      passedCases: 1,
+      failedCases: 0,
+      unknownCases: 0,
+      cancelledCases: 0,
+      passRate: 1,
+    });
+    const left = { ...summary("run_left", "左版本"), status: "running" };
+    const right = summary("run_right", "右版本");
+    const detailSecret = "不得留在缓存的用例名称";
+    const compareSecret = "不得留在缓存的对比名称";
+    const comparison = (caseName: string) => ({
+      leftPassRate: 1,
+      rightPassRate: 0,
+      cases: [
+        {
+          caseId: "compared_case",
+          caseName,
+          leftOutcome: "passed",
+          rightOutcome: "failed",
+          changed: true,
+        },
+      ],
+    });
+    const readEvaluationRun = vi.fn(async () => ({
+      run: left,
+      results: [{ caseId: "protected_case", caseName: detailSecret, outcome: "passed" }],
+    }));
+    const cancelEvaluationRun = vi.fn(async () => undefined);
+    const api = {
+      cancelEvaluationRun,
+      listEvaluationSuites: vi.fn(async () => [
+        {
+          id: "suite_cache",
+          definitionId,
+          name: "缓存测试集",
+          contentAccess: true,
+          cases: [],
+        },
+      ]),
+      checkEvaluationImportAccess: vi.fn(async () => ({ contentAccess: true })),
+      readEvaluationRun,
+      compareEvaluationRuns: vi.fn(),
+      listEvaluationRuns: vi.fn(async () => [left, right]),
+    };
+    const agents = {
+      listAgentDefinitions: async () => ({
+        items: [
+          {
+            definition: { id: definitionId, status: "published" },
+            revision: { displayName: "默认 Agent" },
+          },
+        ],
+      }),
+      listAgentRevisions: async () => ({ items: [] }),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <MemoryRouter>
+              <EvaluationsPage agents={agents as never} api={api as never} />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+      const agent = host.querySelector<HTMLInputElement>('[aria-label="选择 Agent"]');
+      if (!agent) throw new Error("缺少 Agent 选择器");
+      enter(agent, "默认 Agent");
+      await settle();
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (item) => item.textContent === "默认 Agent",
+      );
+      if (!option) throw new Error("缺少默认 Agent 选项");
+      act(() => option.click());
+      await settle();
+      act(() => button(host, "缓存测试集").click());
+      await settle();
+      act(() => button(host, "左版本 · running · 1/1").click());
+      await settle();
+      const compareKey = client.getQueryCache().find({
+        queryKey: ["admin-evaluation-compare", definitionId],
+        exact: false,
+      })?.queryKey;
+      if (!compareKey) throw new Error("缺少对比查询缓存");
+      act(() => client.setQueryData(compareKey, comparison(compareSecret)));
+      await settle();
+      expect(host.textContent).toContain(detailSecret);
+      expect(host.textContent).toContain(compareSecret);
+      const compareInFlight = vi.fn(() => lateComparison.promise);
+      act(() => {
+        void client
+          .fetchQuery({ queryKey: compareKey, queryFn: compareInFlight })
+          .catch(() => undefined);
+      });
+      await settle();
+      expect(compareInFlight).toHaveBeenCalledOnce();
+      act(() =>
+        client.setQueriesData(
+          { queryKey: ["admin-evaluation-import-access", definitionId] },
+          { contentAccess: false },
+        ),
+      );
+      await settle();
+      expect(host.textContent).not.toContain(detailSecret);
+      expect(host.textContent).not.toContain(compareSecret);
+      const detailReads = readEvaluationRun.mock.calls.length;
+      act(() => button(host, "取消评测").click());
+      await settle();
+      expect(cancelEvaluationRun).toHaveBeenCalledExactlyOnceWith(definitionId, left.id);
+      expect(readEvaluationRun).toHaveBeenCalledTimes(detailReads);
+      lateComparison.resolve(comparison("迟到的敏感结果"));
+      await settle();
+      expect(host.textContent).not.toContain("迟到的敏感结果");
+      for (const queryKey of ["admin-evaluation-run", "admin-evaluation-compare"]) {
+        const entries = client.getQueriesData({ queryKey: [queryKey, definitionId] });
+        expect(entries.every(([key, data]) => key.at(-1) === false && data === undefined)).toBe(
+          true,
+        );
+      }
+    } finally {
+      lateComparison.resolve(undefined);
+      act(() => root.unmount());
+      client.clear();
+    }
   });
 });

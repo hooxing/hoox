@@ -192,16 +192,18 @@ function SessionEvaluations({
       }
     | undefined
   >(undefined);
+  const invalidateDownloads = useCallback(() => {
+    const active = downloads.current;
+    downloads.current = undefined;
+    if (active) for (const controller of active.pending) controller.abort();
+  }, []);
   const downloadSuiteId = suite?.id;
   useLayoutEffect(() => {
     if (!canImportFromThread || !downloadSuiteId) return;
     const pending = new Set<AbortController>();
     downloads.current = { definitionId, suiteId: downloadSuiteId, pending };
-    return () => {
-      downloads.current = undefined;
-      for (const controller of pending) controller.abort();
-    };
-  }, [definitionId, downloadSuiteId, canImportFromThread]);
+    return invalidateDownloads;
+  }, [definitionId, downloadSuiteId, canImportFromThread, invalidateDownloads]);
 
   async function downloadAttachment(suiteId: string, caseId: string, copyId: string, name: string) {
     const active = downloads.current;
@@ -234,7 +236,11 @@ function SessionEvaluations({
       }
     } catch (caught) {
       if (!canDeliver()) return;
-      if (denied(caught)) setDetailAccessFailed(true);
+      if (denied(caught)) {
+        // 拒绝与其他响应可同批结算；不能等 React 提交后才停止交付。
+        invalidateDownloads();
+        setDetailAccessFailed(true);
+      }
       setAttachmentError(caught instanceof Error ? caught.message : "下载受保护附件失败");
     } finally {
       active.pending.delete(controller);

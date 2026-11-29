@@ -975,18 +975,26 @@ describe("评测集页面", () => {
     },
   );
 
-  it("切换为低权限会话会中止旧附件请求，并丢弃忽略中止的迟到响应", async () => {
+  it.each([
+    ["切换为低权限会话", undefined],
+    ["同会话下载收到 401", 401],
+    ["同会话下载收到 403", 403],
+  ] as const)("%s 会中止在途附件请求，丢弃忽略中止的迟到响应", async (_scenario, status) => {
     const oldToken = "hoox_session_download_admin_placeholder";
     const pending = Promise.withResolvers<Blob>();
-    const readEvaluationProtectedAttachment = vi.fn(
-      (
-        _definitionId: string,
-        _suiteId: string,
-        _caseId: string,
-        _copyId: string,
-        _signal: AbortSignal,
-      ) => pending.promise,
-    );
+    const late = Promise.withResolvers<Blob>();
+    const readEvaluationProtectedAttachment = vi
+      .fn(
+        (
+          _definitionId: string,
+          _suiteId: string,
+          _caseId: string,
+          _copyId: string,
+          _signal: AbortSignal,
+        ) => pending.promise,
+      )
+      .mockImplementationOnce(() => pending.promise)
+      .mockImplementationOnce(() => late.promise);
     const canRead = () => readAdminAccessToken() === oldToken;
     const api = {
       listEvaluationReviewerModels: async () => ({ contentAccess: canRead(), models: [] }),
@@ -1078,18 +1086,39 @@ describe("评测集页面", () => {
         "copy_test",
       ]);
       expect(call?.[4].aborted).toBe(false);
-      act(() =>
-        storeAdminSession({ accessToken: "hoox_session_download_operator_placeholder", expiresAt }),
-      );
-      await chooseAgent();
-      expect(button(page, "从真实对话导入").disabled).toBe(true);
-      expect(call?.[4].aborted).toBe(true);
-      pending.resolve(new Blob(["旧会话正文"]));
-      await settle();
+      if (status === undefined) {
+        act(() =>
+          storeAdminSession({
+            accessToken: "hoox_session_download_operator_placeholder",
+            expiresAt,
+          }),
+        );
+        await chooseAgent();
+        expect(button(page, "从真实对话导入").disabled).toBe(true);
+        expect(call?.[4].aborted).toBe(true);
+        pending.resolve(new Blob(["旧会话正文"]));
+        await settle();
+      } else {
+        act(() => button(page, "下载受保护副本").click());
+        const secondSignal = readEvaluationProtectedAttachment.mock.calls[1]?.[4];
+        expect(secondSignal?.aborted).toBe(false);
+        // 两个响应在 React 提交前到达；第二个下载忽略中止信号。
+        await act(async () => {
+          pending.reject(new AdminApiError("正文权限已撤销", status, false));
+          late.resolve(new Blob(["迟到的受保护正文"]));
+        });
+        expect(readAdminAccessToken()).toBe(oldToken);
+        expect(createObjectURL).not.toHaveBeenCalled();
+        expect(click).not.toHaveBeenCalled();
+        expect(call?.[4].aborted).toBe(true);
+        expect(secondSignal?.aborted).toBe(true);
+        expect(page.textContent).toContain("会话失效或权限已变化");
+      }
       expect(createObjectURL).not.toHaveBeenCalled();
       expect(click).not.toHaveBeenCalled();
     } finally {
       pending.resolve(new Blob());
+      late.resolve(new Blob());
       act(() => storeAdminSession());
       click.mockRestore();
     }

@@ -144,6 +144,7 @@ exports.Client = class {
     }
   }
   writeFileSync(join(root, "nginx-site"), "old config\n");
+  writeFileSync(join(root, "nginx-token"), "old token config\n");
   prepare?.(root);
   return deployInRoot(root, mode, environment);
 }
@@ -470,20 +471,69 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(success.composeEnv).toContain("HOOX_DEMO_IMAGE=test/repair@sha256:repair");
   });
 
-  it("升级在公开入口确认隔离后才启动候选；失败先停候选再恢复和重载旧站点", () => {
+  it.each([
+    ["command-failure", 37],
+    ["sandbox-key-preflight-failure", 38],
+  ] as const)("首次接管时 %s 不停止旧应用或改动现用配置", (mode, status) => {
+    const oldCompose = "HOOX_DEMO_IMAGE=test/previous@sha256:previous\n";
+    const result = deploy(mode, (root) => {
+      rmSync(join(root, "shared/accepted-release.env"));
+      writeFileSync(join(root, "api.image"), "test/previous@sha256:previous");
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.log).toContain("pull image=test/candidate@sha256:candidate");
+    expect(result.log).not.toMatch(/ stop | up |nginx (install|reload|restore)|run --rm migrate/u);
+    expect(result.stderr).not.toContain("没有可用的已验收版本记录");
+    expect(result.composeEnv).toBe(oldCompose);
+    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe("");
+    expect(readFileSync(join(result.root, "api.image"), "utf8")).toBe(
+      "test/previous@sha256:previous",
+    );
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(
+      readdirSync(join(result.root, "shared")).filter((name) => /\.env\./u.test(name)),
+    ).toEqual([]);
+  });
+
+  it("升级先确认入口隔离再接管和迁移；失败先停候选再恢复和重载旧站点", () => {
     const result = deploy("explicit-failure");
     expect(result.status).toBe(1);
     expect(result.log).toMatch(
-      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
+      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*up -d --force-recreate postgres minio[\s\S]*run --rm migrate[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
     );
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
   });
 
-  it.each(["nginx-gate-failure", "nginx-old-worker-hung"])("%s 时不启动候选 API", (mode) => {
-    const result = deploy(mode);
+  it.each([
+    ["nginx-gate-failure", "内部路由隔离未生效"],
+    ["nginx-old-worker-hung", "旧 worker 未在期限内退出"],
+  ] as const)("%s 只恢复旧 Nginx，不停止旧应用、重建基础设施或迁移", (mode, diagnostic) => {
+    const result = deploy(mode, (root) => {
+      rmSync(join(root, "shared/accepted-release.env"));
+      writeFileSync(join(root, "api.image"), "test/previous@sha256:previous");
+    });
     expect(result.status).toBe(1);
-    expect(result.log).not.toContain("up -d api web");
-    expect(result.stderr).toContain("内部路由隔离未生效");
+    expect(result.log).toMatch(
+      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*nginx restore[\s\S]*nginx reload/u,
+    );
+    expect(result.log).not.toMatch(/ stop | up | exec |run --rm migrate/u);
+    expect(result.stderr).toContain(diagnostic);
+    expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
+    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe("");
+    expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
+    expect(readFileSync(join(result.root, "api.image"), "utf8")).toBe(
+      "test/previous@sha256:previous",
+    );
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
+  });
+
+  it("接管后才固化预检生成的沙箱配置", () => {
+    const result = deploy("sandbox-key-persist");
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe(
+      "MODEL_CREDENTIAL_ENCRYPTION_KEY=test-placeholder\n",
+    );
   });
 
   it("候选停止未经确认时保留 Nginx 隔离，不启动旧镜像", () => {
@@ -637,7 +687,6 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   });
 
   it.each([
-    ["command-failure", 37, true],
     ["subshell-failure", 41, true],
     ["explicit-failure", 1, true],
     ["cleanup-failure", 1, true],

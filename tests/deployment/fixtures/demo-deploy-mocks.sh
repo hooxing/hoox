@@ -41,6 +41,17 @@ docker() {
       printf '%s\n' "$declared_services"
       return 0
     fi
+    if [[ "$*" == *' pull '* ]]; then
+      printf 'pull image=%s\n' "$resolved_image" >>"$MOCK_LOG"
+    fi
+    if [[ "$*" == *' stop '* && "$MOCK_MODE" != candidate-stop-failure ]]; then
+      for service in "$@"; do
+        case "$service" in
+          api|web|admin-control|admin-web|scheduler|worker|trajectory)
+            command rm -f "$FIXTURE_ROOT/$service.image" ;;
+        esac
+      done
+    fi
     if [[ "$*" == *' up '* ]]; then
       printf 'up image=%s\n' "$resolved_image" >>"$MOCK_LOG"
       for service in "$@"; do
@@ -58,6 +69,18 @@ docker() {
   fi
   if [[ "$*" == *' stop api web scheduler worker'* && "$MOCK_MODE" == candidate-stop-failure ]]; then
     return 48
+  fi
+  if [[ "$1" == run && "$*" == *scripts/prepare-demo-sandbox-key.mjs ]]; then
+    case "$MOCK_MODE" in
+      sandbox-key-preflight-failure|sandbox-key-persist|nginx-old-worker-hung)
+        for argument in "$@"; do
+          if [[ "$argument" == type=bind,src=*,dst=/config/worker.env ]]; then
+            local mounted_file="${argument#type=bind,src=}"
+            printf 'MODEL_CREDENTIAL_ENCRYPTION_KEY=test-placeholder\n' >>"${mounted_file%,dst=*}"
+          fi
+        done ;;
+    esac
+    if [[ "$MOCK_MODE" == sandbox-key-preflight-failure ]]; then return 38; fi
   fi
   if [[ "$*" == *' pull '* && "$MOCK_MODE" == command-failure ]]; then
     return 37
@@ -192,8 +215,11 @@ sudo() {
       case "$3" in
         */hoox-demo.conf) test -f "$configuration" ;;
         */hoox-demo-bootstrap.conf) return 1 ;;
+        */hoox-demo-admin-token.conf) test -f "$FIXTURE_ROOT/nginx-token" ;;
         *) return 0 ;;
       esac ;;
+    cat:*/hoox-demo-admin-token.conf) command cat "$FIXTURE_ROOT/nginx-token" ;;
+    install:-o) command cp "${@: -2:1}" "$FIXTURE_ROOT/nginx-token" ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
     install:-m)
       local source="${@: -2:1}"

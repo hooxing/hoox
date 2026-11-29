@@ -144,8 +144,8 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 
 1. 检出触发事件对应的实际提交，通过 GitHub API 核对 `main` 当前 SHA 和同提交最新 CI，再在 GitHub 托管 ARM64 Runner 上使用固定 commit 的 Action 构建镜像并推送 GHCR。构建后、配置 SSH 前再次核对；排队、重跑或构建期间已过期的发布会跳过后续远端操作，GitHub API 不可用或最新 CI 未通过时失败关闭。
 2. 上传 `deploy/demo` 中的 Compose、初始化、Nginx 和远程发布契约到新的 release 目录。
-3. 目标主机先核对 Webhook Dispatcher 配置（见“保留数据卷升级”），不一致时在改动任何发布状态前失败；随后拉取 digest，启动 PostgreSQL 与 MinIO，经 TCP 确认 PostgreSQL 就绪后幂等执行初始化脚本补齐缺失的受限角色，并验证 Dispatcher 能以配置的凭据登录，再幂等创建本地回退对象桶并执行只向前的数据库迁移。即使应用使用外部 OSS，MinIO 初始化失败仍会阻断发布；该初始化不会改写 OSS 配置。
-4. 安装 root-only Admin Control Bearer Token 配置及候选 Nginx 站点。重载后，经本机 HTTPS 确认 `/api/internal/` 已被 Nginx 拒绝，并等待重载前的 Nginx worker 退出，再以现有管理员用户 ID 或安全占位值启动候选 API 与用户 Web。若隔离未生效或旧 worker 未退出，发布失败。
+3. 目标主机先核对 Webhook Dispatcher 等共享配置，用临时 Compose 配置拉取候选 digest，并在暂存副本上准备沙箱密钥。随后安装 root-only Admin Control Bearer Token 配置及候选 Nginx 站点；重载后经本机 HTTPS 验证 `/api/internal/` 已由 Nginx 拒绝，并在有限时间内等待重载前的 worker 退出。以上步骤都在候选接管前完成；入口验证失败或排空超时，不迁移数据库或停止旧应用。
+4. 门禁通过后备份旧库运行配置，原子启用候选 `compose.env` 并固化准备好的沙箱配置，开始候选接管。重建 PostgreSQL 和 MinIO，确认数据库经 TCP 就绪后幂等补齐受限角色，验证 Scheduler 数据库凭据并创建本地回退对象桶。即使使用外部 OSS，MinIO 初始化失败仍阻断发布，且不会改写 OSS 配置。执行只向前的数据库迁移并按需恢复运行配置后，以现有管理员用户 ID 或安全占位值启动候选 API 和用户 Web。
 5. 在受限数据库连接中检查固定 Demo 账号是否已存在，仅在缺失时通过公开 HTTPS Better Auth 路径注册；已有账号继续使用原凭据。该账号是部署脚本托管的固定演示管理员，脚本将其邮箱状态幂等标记为已验证，再使用同一账号登录并交换 Hoox Session；普通用户仍必须通过 SMTP 验证码完成邮箱验证。账号查询结果无效、初始化失败或登录失败均终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器、保留新数据库且不自动回滚旧镜像，需前向修复），HTTP 失败只记录状态码，不输出响应正文。随后查询其用户与个人 Tenant，将用户幂等提升为有效平台控制管理员和 Skill 发布管理员，并仅在 `installation_state.administrator_user_id` 为空时将该 Demo 管理员补录为初始化管理员；该写入同时补齐初始化时间，不覆盖已有初始化管理员。该标记用于接入空间目录的默认个人空间识别。发布脚本只在 `0600` 临时 curl 配置中保存本次验收使用的 Hoox access token。
 6. 将实际管理员用户同时注入 API 与 Admin Control，将个人 Tenant 注入 Scheduler 与 Worker，并强制重建应用容器。API 以该用户 ID 作为 Demo 后台会话闸门；Worker 将完整逻辑轨迹写入共享对象存储，Scheduler 负责按保留期清理，不需要本地诊断轨迹卷。
 7. 检查应用服务持续运行，并确认 Worker 无重启且已完成依赖探测、启动消费循环；Worker 启动失败或超过两分钟仍未完成时终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器且不自动回滚旧镜像，需前向修复），API readiness 成功不能替代 Worker 验收。随后检查用户端 readiness、后台 readiness、后台页面、无会话后台 API 的 `401`，以及带管理员 Hoox 会话的后台概览，再切换 `/opt/hoox-demo/current`，原子更新 `shared/accepted-release.env`，并清除待前向修复标记。只保留最近五个 release 目录；Worker 诊断卷不随 release 目录清理。
@@ -200,10 +200,11 @@ Demo CD 把通过门禁的提交 SHA 和该提交的 Git 提交时间传给后�
 
 ## 失败与回滚
 
-- 发布开始前缺失契约或共享配置时直接退出，不改变运行中的应用。进入发布阶段后，迁移启动前先写入 `shared/forward-repair-required`。迁移器从实际目标的同一事务统计新增迁移，成功提交后输出 `HOOX_MIGRATIONS_APPLIED=<数量>`；只有成功退出且恰好返回一个 `HOOX_MIGRATIONS_APPLIED=0` 才能确认本次未应用迁移。缺少结果、结果无效或迁移命令失败都视为状态不确定。不从其他配置另行查询迁移记录。
-- **可以自动回滚**：本次尚未迁移或确认未应用新迁移、没有前一次遗留的待修复标记、候选应用已停止，且存在 `shared/accepted-release.env`。回滚仅使用这份已验收记录中的镜像、release 和 Demo 身份重建服务，不从 `current` 与候选 `compose.env` 拼接。首次上线此机制时，尚无已验收记录则不自动回滚。运维应核对实际容器镜像，不仅凭 `current` 或“已尝试恢复”日志判断结果。
+- **接管前失败**：拉镜像、准备密钥等预检失败时，只清理临时文件，不停止现有应用或改动现用 Compose 和 Nginx。若已开始验证 Nginx 隔离，恢复原站点和 Admin Control Token 配置。入口验证失败或旧 worker 排空超时不会重建数据库或执行迁移；即使没有已验收记录，旧版也继续运行。
+- **接管后失败**：在迁移启动前先写入 `shared/forward-repair-required`。迁移器从实际目标的同一事务统计新增迁移，成功提交后输出 `HOOX_MIGRATIONS_APPLIED=<数量>`；只有成功退出且恰好返回一个 `HOOX_MIGRATIONS_APPLIED=0` 才能确认本次未应用迁移。缺少结果、结果无效或迁移命令失败都视为状态不确定。不从其他配置另行查询迁移记录。
+- **可以自动回滚**：候选接管后，本次尚未迁移或确认未应用新迁移、没有前一次遗留的待修复标记、候选应用已停止，且存在 `shared/accepted-release.env`。回滚仅使用这份已验收记录中的镜像、release 和 Demo 身份重建服务，不从 `current` 与候选 `compose.env` 拼接。首次上线此机制时，尚无已验收记录则不自动回滚。运维应核对实际容器镜像，不仅凭 `current` 或“已尝试恢复”日志判断结果。
 - **必须前向修复**：应用了新迁移、迁移状态不确定，或已有 `shared/forward-repair-required`。失败后保留数据库和标记，不自动启动旧镜像；即使后续失败发生在迁移前，或后续迁移是空操作，也不会清除遗留标记。修复后重新发布，成功验收方可清除标记。脚本不会自动执行 down。
-- 失败时先确认候选应用已停止，再恢复本次替换的 Nginx 站点配置；如果无法确认停止，保留当前隔离并提示人工排查。Admin Control Token 留在 root-only 路径，由后续发布覆盖。临时文件清理失败会提示排查，但不会覆盖原始失败退出码。
+- 接管后失败时，先确认候选应用已停止，再恢复本次替换的 Nginx 站点和 Admin Control Token 配置；无法确认停止时保留当前隔离并提示人工排查。临时文件清理失败会提示排查，但不会覆盖原始失败退出码。
 - PostgreSQL 与 MinIO 数据卷不随自动回滚或旧 release 目录清理删除。Worker 诊断镜像不再写入共享卷，因此不作为升级保留数据。
 - 需要一次性舍弃 Demo 测试数据时，只能在 Compose 中把 PostgreSQL 与 MinIO 命名卷成对切换到同一个新数据 epoch。2026-11 迁移基线压缩后，数据卷切换到 `20261118` epoch：新卷由初始化脚本重建角色与 Schema，再执行基线迁移；旧 `20260826` 卷保留给自动回滚或手工恢复。2026-11-20 因修复迁移回退依赖顺序（down 文件变化导致 checksum 变化），切换到 `20261120` epoch；旧 `20261118` 卷保留给自动回滚或手工恢复，确认后由运维人员手工删除。
   旧卷必须保留到候选 release 完成全部验收，以便未应用新迁移时的自动回滚或手工恢复重新挂载；新版本稳定并处理外部 Sandbox 残留后，

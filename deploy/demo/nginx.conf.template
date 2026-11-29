@@ -139,7 +139,8 @@ server {
     }
 
     location ^~ /api/internal/ {
-        return 404;
+        default_type text/plain;
+        return 404 "Hoox internal route blocked\n";
     }
 
     location /api/ {

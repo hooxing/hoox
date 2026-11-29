@@ -228,6 +228,7 @@ export type EvaluationRunDetail = Static<typeof EvaluationRunDetailSchema>;
 
 export const EvaluationComparisonSchema = Type.Object(
   {
+    contentAccess: Type.Boolean(),
     suiteId: IdSchema,
     left: EvaluationRunSummarySchema,
     right: EvaluationRunSummarySchema,

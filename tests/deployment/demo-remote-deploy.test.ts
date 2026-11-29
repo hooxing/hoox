@@ -128,6 +128,14 @@ exports.Client = class {
     "worker.env": "",
     "demo-account.env": "DEMO_ACCOUNT_EMAIL=demo@example.invalid\n",
     "compose.env": "HOOX_DEMO_IMAGE=test/previous@sha256:previous\n",
+    "accepted-release.env": [
+      "HOOX_DEMO_IMAGE=test/previous@sha256:previous",
+      `HOOX_DEMO_RELEASE_DIR=${realpathSync(join(root, "releases/previous"))}`,
+      "HOOX_DEMO_RELEASE_ID=previous",
+      "DEMO_TENANT_ID=tenant_previous",
+      "DEMO_ADMIN_USER_ID=user_previous",
+      "",
+    ].join("\n"),
     ...overrides,
   };
   for (const [file, value] of Object.entries(files)) {
@@ -135,8 +143,18 @@ exports.Client = class {
       writeFileSync(join(root, "shared", file), value);
     }
   }
+  writeFileSync(join(root, "nginx-site"), "old config\n");
   prepare?.(root);
+  return deployInRoot(root, mode, environment);
+}
+
+function deployInRoot(
+  root: string,
+  mode: string,
+  environment: Readonly<Record<string, string>> = {},
+) {
   const log = join(root, "commands.log");
+  rmSync(log, { force: true });
   const result = spawnSync(bash, [mockScript], {
     env: {
       ...process.env,
@@ -378,10 +396,11 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     "scheduler-startup-failure-with-new-migration",
     "legacy-startup-failure-with-new-migration",
     "fresh-db-new-migration-failure",
-    "migration-state-read-failure-before",
-    "migration-state-read-failure-after",
+    "migration-report-missing-startup-failure",
+    "migration-report-malformed-startup-failure",
+    "migration-report-duplicate-startup-failure",
   ])(
-    "%s（应用新迁移、迁移失败或读迁移记录失败）停止候选容器但不自动回滚旧镜像，并提示前向修复",
+    "%s（应用新迁移、迁移失败或结果不确定）停止候选容器但不自动回滚旧镜像，并提示前向修复",
     (mode) => {
       const result = deploy(mode, (root) => {
         writeFileSync(
@@ -414,6 +433,66 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       );
     },
   );
+
+  it("只根据真实 migrate 的结果阻止回滚，不查询 infra.env 指向的旧 Schema", () => {
+    const result = deploy("mismatched-migration-target-startup-failure", undefined, {
+      "migration.env": `${webhookFiles.migration}DATABASE_SCHEMA=another_schema\n`,
+    });
+    expect(result.status).toBe(1);
+    expect(result.log).toContain("migrate schema=another_schema");
+    expect(result.log).not.toContain("obsolete migration probe");
+    expect(result.log).not.toContain("up image=test/previous");
+    expect(result.stderr).toContain("前向修复");
+  });
+
+  it("同一部署目录两次失败不拼接回滚目标；验收后才清除待修复标记并更新记录", () => {
+    const first = deploy("worker-restarting-with-new-migration");
+    const marker = join(first.root, "shared/forward-repair-required");
+    const accepted = join(first.root, "shared/accepted-release.env");
+    expect(first.status).toBe(1);
+    expect(existsSync(marker)).toBe(true);
+    expect(readFileSync(accepted, "utf8")).toContain("HOOX_DEMO_IMAGE=test/previous");
+    const second = deployInRoot(first.root, "worker-restarting", {
+      HOOX_DEMO_IMAGE: "test/repair@sha256:repair",
+    });
+    expect(second.status).toBe(1);
+    expect(second.log).toContain("migrate schema=");
+    expect(second.log).not.toContain("up image=test/previous");
+    expect(second.log).not.toContain("up image=test/candidate");
+    expect(second.stderr).toContain("前向修复");
+    expect(existsSync(marker)).toBe(true);
+    const success = deployInRoot(first.root, "success", {
+      HOOX_DEMO_IMAGE: "test/repair@sha256:repair",
+    });
+    expect(success.status, success.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(accepted, "utf8")).toBe(success.composeEnv);
+    expect(success.composeEnv).toContain("HOOX_DEMO_IMAGE=test/repair@sha256:repair");
+  });
+
+  it("升级在公开入口确认隔离后才启动候选；失败先停候选再恢复和重载旧站点", () => {
+    const result = deploy("explicit-failure");
+    expect(result.status).toBe(1);
+    expect(result.log).toMatch(
+      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
+    );
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+  });
+
+  it.each(["nginx-gate-failure", "nginx-old-worker-hung"])("%s 时不启动候选 API", (mode) => {
+    const result = deploy(mode);
+    expect(result.status).toBe(1);
+    expect(result.log).not.toContain("up -d api web");
+    expect(result.stderr).toContain("内部路由隔离未生效");
+  });
+
+  it("候选停止未经确认时保留 Nginx 隔离，不启动旧镜像", () => {
+    const result = deploy("candidate-stop-failure");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("无法确认候选服务已停止");
+    expect(result.log).not.toContain("nginx restore");
+    expect(result.log).not.toContain("up image=test/previous");
+  });
 
   it("共享配置缺失时不启动或回滚应用，也不改发布配置", () => {
     const result = deploy("missing-config");
@@ -585,8 +664,13 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         );
         expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
       }
-      if (!String(mode).startsWith("cleanup-failure")) {
-        expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
+      const leftovers = readdirSync(join(result.root, "tmp"));
+      if (String(mode).startsWith("cleanup-failure")) {
+        expect(leftovers.length).toBeGreaterThan(0);
+        expect(result.stderr).toContain("临时文件清理失败");
+        expect(result.stdout + result.stderr).not.toContain("test-placeholder-token");
+      } else {
+        expect(leftovers).toEqual([]);
       }
     },
   );

@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { EvaluationSuite } from "@hoox/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { EvaluationsPage } from "./evaluations.js";
 import { AdminApiError } from "./api.js";
 import { button, enter, render, settle } from "./testing/admin-component.js";
@@ -974,7 +975,131 @@ describe("评测集页面", () => {
     },
   );
 
-  it("后台轮询重拉期间，评测集与用例、导入入口、结果详情和对比区域保持挂载不闪烁", async () => {
+  it("切换为低权限会话会中止旧附件请求，并丢弃忽略中止的迟到响应", async () => {
+    const oldToken = "hoox_session_download_admin_placeholder";
+    const pending = Promise.withResolvers<Blob>();
+    const readEvaluationProtectedAttachment = vi.fn(
+      (
+        _definitionId: string,
+        _suiteId: string,
+        _caseId: string,
+        _copyId: string,
+        _signal: AbortSignal,
+      ) => pending.promise,
+    );
+    const canRead = () => readAdminAccessToken() === oldToken;
+    const api = {
+      listEvaluationReviewerModels: async () => ({ contentAccess: canRead(), models: [] }),
+      listEvaluationSuites: async () =>
+        canRead()
+          ? [
+              {
+                id: "suite_download",
+                definitionId: "agent_default",
+                contentAccess: true,
+                name: "下载测试集",
+                description: "",
+                cases: [
+                  {
+                    id: "case_download",
+                    name: "附件",
+                    inputText: "正文",
+                    assertions: [],
+                    attachments: [
+                      {
+                        kind: "protected_copy",
+                        copyId: "copy_test",
+                        name: "secret.pdf",
+                        mediaType: "application/pdf",
+                        sizeBytes: 1,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ]
+          : [],
+      checkEvaluationImportAccess: async () => ({ contentAccess: canRead() }),
+      listEvaluationRuns: async () => [],
+      readEvaluationProtectedAttachment,
+    };
+    const agents = {
+      listAgentDefinitions: async () => ({
+        items: [
+          {
+            definition: { id: "agent_default", status: "published" },
+            revision: { displayName: "默认 Agent" },
+          },
+        ],
+      }),
+      listAgentRevisions: async () => ({ items: [] }),
+    };
+    const createObjectURL = vi.fn(() => "blob:test-placeholder");
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = createObjectURL;
+        static override revokeObjectURL = vi.fn();
+      },
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    storeAdminSession({ accessToken: oldToken, expiresAt });
+    try {
+      const page = render(
+        <MemoryRouter>
+          <EvaluationsPage agents={agents as never} api={api as never} />
+        </MemoryRouter>,
+      );
+      const chooseAgent = async () => {
+        await settle();
+        const selector = page.querySelector<HTMLInputElement>('[aria-label="选择 Agent"]');
+        if (!selector) throw new Error("缺少 Agent 选择器");
+        enter(selector, "默认 Agent");
+        await settle();
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+          (item) => item.textContent === "默认 Agent",
+        );
+        if (!option) throw new Error("缺少默认 Agent 选项");
+        act(() => option.click());
+        await settle();
+      };
+      await chooseAgent();
+      act(() => button(page, "下载测试集").click());
+      await settle();
+      act(() => button(page, "下载受保护副本").click());
+      const call = readEvaluationProtectedAttachment.mock.calls[0];
+      expect(call?.slice(0, 4)).toEqual([
+        "agent_default",
+        "suite_download",
+        "case_download",
+        "copy_test",
+      ]);
+      expect(call?.[4].aborted).toBe(false);
+      act(() =>
+        storeAdminSession({ accessToken: "hoox_session_download_operator_placeholder", expiresAt }),
+      );
+      await chooseAgent();
+      expect(button(page, "从真实对话导入").disabled).toBe(true);
+      expect(call?.[4].aborted).toBe(true);
+      pending.resolve(new Blob(["旧会话正文"]));
+      await settle();
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(click).not.toHaveBeenCalled();
+    } finally {
+      pending.resolve(new Blob());
+      act(() => storeAdminSession());
+      click.mockRestore();
+    }
+  });
+
+  it.each([
+    ["后台轮询重拉期间，评测集与用例、导入入口、结果详情和对比区域保持挂载不闪烁", "stable"],
+    ["未选评测集，详情先返回降权，其他授权请求挂起时立即隐藏旧对比正文", "detail"],
+    ["未选评测集，对比先返回降权，其他授权请求挂起时立即隐藏旧详情正文", "compare"],
+  ])("%s", async (_name, mode) => {
     vi.useFakeTimers();
     const pendingModels = Promise.withResolvers<{ contentAccess: boolean; models: never[] }>();
     const pendingSuites = Promise.withResolvers<readonly EvaluationSuite[]>();
@@ -1033,6 +1158,7 @@ describe("评测集页面", () => {
         ],
       };
       const comparisonPayload = {
+        contentAccess: true,
         leftPassRate: 1,
         rightPassRate: 0,
         cases: [
@@ -1125,17 +1251,19 @@ describe("评测集页面", () => {
       if (!option) throw new Error("缺少默认 Agent 选项");
       act(() => option.click());
       await flush(10);
-      act(() => button(page, "稳定集").click());
-      await flush(10);
+      if (mode === "stable") {
+        act(() => button(page, "稳定集").click());
+        await flush(10);
+      }
       act(() => button(page, "revision_1 · completed · 1/1").click());
       await flush(10);
       await pickSelectOption("对比左侧运行", "revision_1 · completed · 1/1");
       await pickSelectOption("对比右侧运行", "revision_2 · completed · 0/1");
 
       const suiteNameBefore = page.querySelector<HTMLInputElement>('[aria-label="评测集名称"]');
-      expect(suiteNameBefore).not.toBeNull();
+      expect(Boolean(suiteNameBefore)).toBe(mode === "stable");
       expect(button(page, "从真实对话导入").hasAttribute("disabled")).toBe(false);
-      expect(page.textContent).toContain("评测集与用例");
+      if (mode === "stable") expect(page.textContent).toContain("评测集与用例");
       expect(page.textContent).toContain("通过率 100.0%");
       expect(page.textContent).toContain("后台重拉期间应持续可见的评审理由");
       expect(page.textContent).toContain("通过率：100.0% → 0.0%");
@@ -1155,12 +1283,22 @@ describe("评测集页面", () => {
       expect(page.querySelector<HTMLInputElement>('[aria-label="评测集名称"]')).toBe(
         suiteNameBefore,
       );
-      expect(page.textContent).toContain("评测集与用例");
+      if (mode === "stable") expect(page.textContent).toContain("评测集与用例");
       expect(page.textContent).toContain("通过率 100.0%");
       expect(page.textContent).toContain("后台重拉期间应持续可见的评审理由");
       expect(page.textContent).toContain("通过率：100.0% → 0.0%");
       expect(page.textContent).toContain("用例 1：passed → failed");
 
+      if (mode !== "stable") {
+        if (mode === "detail")
+          pendingDetail.resolve({ ...detailPayload, contentAccess: false, results: [] });
+        else pendingComparison.resolve({ ...comparisonPayload, contentAccess: false, cases: [] });
+        await flush(10);
+        expect(page.textContent).not.toContain("用例 1：passed → failed");
+        expect(page.textContent).not.toContain("后台重拉期间应持续可见的评审理由");
+        expect(page.textContent).toContain("会话失效或权限已变化");
+        return;
+      }
       pendingModels.resolve({ contentAccess: true, models: [] });
       pendingSuites.resolve([suite]);
       pendingImportAccess.resolve({ contentAccess: true });

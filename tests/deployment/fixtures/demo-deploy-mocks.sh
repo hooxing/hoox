@@ -56,6 +56,9 @@ docker() {
       done
     fi
   fi
+  if [[ "$*" == *' stop api web scheduler worker'* && "$MOCK_MODE" == candidate-stop-failure ]]; then
+    return 48
+  fi
   if [[ "$*" == *' pull '* && "$MOCK_MODE" == command-failure ]]; then
     return 37
   fi
@@ -66,7 +69,15 @@ docker() {
     if [[ "$MOCK_MODE" == migrate-failure ]]; then
       return 1
     fi
-    : >"$FIXTURE_ROOT/migrated"
+    printf 'migrate schema=%s\n' "$(sed -n 's/^DATABASE_SCHEMA=//p' "$FIXTURE_ROOT/shared/migration.env")" >>"$MOCK_LOG"
+    case "$MOCK_MODE" in
+      *with-new-migration*|fresh-db-new-migration-failure|mismatched-migration-target-startup-failure)
+        printf 'HOOX_MIGRATIONS_APPLIED=1\n' ;;
+      migration-report-malformed-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=invalid\n' ;;
+      migration-report-duplicate-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=0\nHOOX_MIGRATIONS_APPLIED=0\n' ;;
+      migration-report-missing-startup-failure) ;;
+      *) printf 'HOOX_MIGRATIONS_APPLIED=0\n' ;;
+    esac
   fi
   if [[ "$*" == *'--entrypoint node scheduler --input-type=module -e'* ]]; then
     local probe="${!#}" scheduler_url
@@ -89,30 +100,10 @@ docker() {
   elif [[ "$*" == *'exec -T postgres psql'* ]]; then
     local query
     query="$(cat)"
-    if [[ "$query" == *"to_regclass(format('%I.runtime_schema_migrations'"* ]]; then
-      if [[ "$MOCK_MODE" == migration-state-read-failure-before && ! -f "$FIXTURE_ROOT/migrated" ]]; then
-        return 1
-      fi
-      if [[ "$MOCK_MODE" == migration-state-read-failure-after && -f "$FIXTURE_ROOT/migrated" ]]; then
-        return 1
-      fi
-      if [[ "$MOCK_MODE" == fresh-db-new-migration-failure && ! -f "$FIXTURE_ROOT/migrated" ]]; then
-        printf 'false\n'
-      else
-        printf 'true\n'
-      fi
-    elif [[ "$query" == *'runtime_schema_migrations'* ]]; then
-      if [[ "$MOCK_MODE" == migration-state-read-failure-before && ! -f "$FIXTURE_ROOT/migrated" ]]; then
-        return 1
-      fi
-      if [[ "$MOCK_MODE" == migration-state-read-failure-after && -f "$FIXTURE_ROOT/migrated" ]]; then
-        return 1
-      fi
-      if [[ ( "$MOCK_MODE" == *with-new-migration* || "$MOCK_MODE" == fresh-db-new-migration-failure ) && -f "$FIXTURE_ROOT/migrated" ]]; then
-        printf '40:40\n'
-      else
-        printf '39:39\n'
-      fi
+    if [[ "$query" == *runtime_schema_migrations* ]]; then
+      printf 'obsolete migration probe\n' >>"$MOCK_LOG"
+      # 旧探针始终观察 infra.env 的目标，看不见另一个 Schema 中的迁移。
+      if [[ "$query" == *to_regclass* ]]; then printf 'true\n'; else printf '39:39\n'; fi
     elif [[ "$query" == 'SELECT ((SELECT count(*)'* ]]; then
       # 模拟发布前旧库已有配置、迁移后的新库为空。
       if [[ "$MOCK_MODE" == config-export* ]]; then
@@ -149,7 +140,7 @@ docker() {
       else
         printf 'true|0\n'
       fi
-    elif [[ "$*" == *test-scheduler-container* && ( "$MOCK_MODE" == *startup-failure* || "$MOCK_MODE" == migration-state-read-failure-* || "$MOCK_MODE" == fresh-db-new-migration-failure ) ]]; then
+    elif [[ "$*" == *test-scheduler-container* && ( "$MOCK_MODE" == *startup-failure* || "$MOCK_MODE" == fresh-db-new-migration-failure ) ]]; then
       printf 'false\n'
     else
       printf 'true\n'
@@ -160,13 +151,20 @@ docker() {
 }
 
 curl() {
+  if [[ "$*" == *'/api/internal/deploy-gate'* ]]; then
+    printf 'nginx probe\n' >>"$MOCK_LOG"
+    if [[ -f "$FIXTURE_ROOT/nginx-active" && "$MOCK_MODE" != nginx-gate-failure ]]; then
+      printf 'Hoox internal route blocked\n404'
+    fi
+    return 0
+  fi
   if [[ "$*" == *'/sign-up/email'* ]]; then
     printf 'curl signup\n' >>"$MOCK_LOG"
   elif [[ "$*" == *'/sign-in/email'* ]]; then
     printf 'curl signin\n' >>"$MOCK_LOG"
   fi
   if [[ "$*" == *'--write-out'* ]]; then
-    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* ) ]]; then
+    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* || "$MOCK_MODE" == candidate-stop-failure ) ]]; then
       printf '500'
     elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure* ]]; then
       printf '401'
@@ -187,13 +185,43 @@ python3() {
   fi
 }
 
-sudo() { return 0; }
+sudo() {
+  local configuration="$FIXTURE_ROOT/nginx-site"
+  case "$1:$2" in
+    test:-f)
+      case "$3" in
+        */hoox-demo.conf) test -f "$configuration" ;;
+        */hoox-demo-bootstrap.conf) return 1 ;;
+        *) return 0 ;;
+      esac ;;
+    cat:*/hoox-demo.conf) command cat "$configuration" ;;
+    install:-m)
+      local source="${@: -2:1}"
+      if grep -q 'old config' "$source"; then
+        printf 'nginx restore\n' >>"$MOCK_LOG"
+      else
+        printf 'nginx install\n' >>"$MOCK_LOG"
+      fi
+      command cp "$source" "$configuration" ;;
+    systemctl:reload)
+      printf 'nginx reload\n' >>"$MOCK_LOG"
+      if grep -q 'old config' "$configuration"; then
+        command rm -f "$FIXTURE_ROOT/nginx-active"
+      else
+        : >"$FIXTURE_ROOT/nginx-active"
+      fi ;;
+    *) return 0 ;;
+  esac
+}
+pgrep() {
+  if [[ "$MOCK_MODE" == nginx-old-worker-hung ]]; then printf '142\n'; else return 1; fi
+}
 sleep() { return 0; }
 find() { return 0; }
 ln() { printf 'ln %s\n' "$*" >>"$MOCK_LOG"; command ln "$@"; }
 rm() {
   printf 'rm\n' >>"$MOCK_LOG"
-  if [[ "$MOCK_MODE" == cleanup-failure* ]]; then
+  if [[ "$MOCK_MODE" == cleanup-failure* && "$*" == *hoox-demo.* ]]; then
     return 59
   fi
   command rm "$@"

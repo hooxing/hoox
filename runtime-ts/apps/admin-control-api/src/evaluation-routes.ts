@@ -106,10 +106,15 @@ export interface EvaluationAdminPort {
     input: EvaluationRunRequest & { readonly definitionId: string; readonly suiteId: string },
   ): Promise<EvaluationRunSummary | undefined>;
   listRuns(actorUserId: string, definitionId: string): Promise<readonly EvaluationRunSummary[]>;
-  readRun(actorUserId: string, runId: string): Promise<EvaluationRunDetail | undefined>;
+  readRun(
+    actorUserId: string,
+    definitionId: string,
+    runId: string,
+  ): Promise<EvaluationRunDetail | undefined>;
   cancelRun(actorUserId: string, definitionId: string, runId: string): Promise<boolean | undefined>;
   compareRuns(
     actorUserId: string,
+    definitionId: string,
     leftRunId: string,
     rightRunId: string,
   ): Promise<EvaluationComparison | undefined>;
@@ -216,9 +221,12 @@ export function registerEvaluationRoutes(
       },
     },
     async (request) => {
-      const result = await evaluations.readRun(await helpers.actor(request), request.params.runId);
-      if (!result || result.run.definitionId !== request.params.definitionId)
-        return helpers.notFound();
+      const result = await evaluations.readRun(
+        await helpers.actor(request),
+        request.params.definitionId,
+        request.params.runId,
+      );
+      if (!result) return helpers.notFound();
       return helpers.success(request, result);
     },
   );
@@ -252,15 +260,11 @@ export function registerEvaluationRoutes(
     async (request) => {
       const result = await evaluations.compareRuns(
         await helpers.actor(request),
+        request.params.definitionId,
         request.query.leftRunId,
         request.query.rightRunId,
       );
-      if (
-        !result ||
-        result.left.definitionId !== request.params.definitionId ||
-        result.right.definitionId !== request.params.definitionId
-      )
-        return helpers.notFound();
+      if (!result) return helpers.notFound();
       return helpers.success(request, result);
     },
   );

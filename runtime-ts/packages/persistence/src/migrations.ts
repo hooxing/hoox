@@ -118,9 +118,16 @@ export async function migrateUp(
   pool: Pool,
   options: MigrationUpOptions,
 ): Promise<readonly MigrationRecord[]> {
+  return (await migrateUpWithReport(pool, options)).records;
+}
+
+export async function migrateUpWithReport(
+  pool: Pool,
+  options: MigrationUpOptions,
+): Promise<{ readonly records: readonly MigrationRecord[]; readonly appliedCount: number }> {
   const migrations = await loadMigrations(options);
   try {
-    const records = await withTransaction(pool, async (client) => {
+    return await withTransaction(pool, async (client) => {
       // 该 legacy key 是跨版本迁移进程的共同锁身份；品牌改名不能让新旧进程取得两把不同的锁。
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtext('cube_runtime_schema_migrations_v1'))",
@@ -158,6 +165,7 @@ export async function migrateUp(
           );
         }
       }
+      let appliedCount = 0;
       for (const migration of migrations) {
         if (applied.some((record) => record.version === migration.version)) continue;
         // 迁移内不依赖延迟约束，避免 UPDATE 后的待处理触发器事件阻塞 ALTER TABLE。
@@ -168,14 +176,14 @@ export async function migrateUp(
           "INSERT INTO runtime_schema_migrations(version, name, checksum) VALUES ($1, $2, $3)",
           [migration.version, migration.name, migration.checksum],
         );
+        appliedCount += 1;
       }
       // 首版 manifest 禁止 routine；迁移 SQL 若创建函数/过程/聚合，必须在提交前整体回滚。
       await assertMigrationContextSafe(client, options);
       // 业务 DDL、迁移记录与 Runtime ACL 必须原子提交，白名单断言失败会回滚首次建表。
       await bootstrapRuntimeAccessOnClient(client, options);
-      return appliedMigrations(client);
+      return { records: await appliedMigrations(client), appliedCount };
     });
-    return records;
   } catch (error) {
     // mapPersistenceError 已保留脱敏 SQLSTATE；重复定义 cause 会在其不可配置时遮蔽原始迁移错误。
     throw mapPersistenceError(error, "执行向前迁移");

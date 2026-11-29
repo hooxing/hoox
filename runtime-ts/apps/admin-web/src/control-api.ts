@@ -498,6 +498,7 @@ export class AdminControlApi {
     suiteId: string,
     caseId: string,
     copyId: string,
+    signal?: AbortSignal,
   ): Promise<Blob> {
     const headers = new Headers();
     const authorizationHeader = this.authorizationHeader();
@@ -509,6 +510,7 @@ export class AdminControlApi {
         {
           credentials: "same-origin",
           cache: "no-store",
+          signal: signal ?? null,
           headers,
         },
       );

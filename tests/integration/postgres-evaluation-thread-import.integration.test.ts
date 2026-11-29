@@ -24,6 +24,10 @@ import {
 } from "@hoox/domain";
 import { appendAttachmentsToLatestUserPrompt, ResourceUploadService } from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type AdminControlApiDependencies,
+  createAdminControlApiApp,
+} from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { evaluationAttachmentProxyClient } from "../../runtime-ts/apps/admin-control-api/src/evaluation-loop.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
@@ -1248,12 +1252,17 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect(serializedSuites).not.toContain(sourceSecretInput);
       expect(serializedSuites).not.toContain("invoice.pdf");
 
-      const detail = await repo.readRun(lowPrivActor, `eval_batch_redact_${suffix}`);
+      const detail = await repo.readRun(
+        lowPrivActor,
+        "agent_default",
+        `eval_batch_redact_${suffix}`,
+      );
       expect(detail?.results.every((r) => r.caseName === "[已脱敏导入用例]")).toBe(true);
       expect(JSON.stringify(detail)).not.toContain(sensitiveName);
 
       const cmp = await repo.compareRuns(
         lowPrivActor,
+        "agent_default",
         `eval_batch_redact_${suffix}`,
         `eval_batch_redact_${suffix}`,
       );
@@ -2106,7 +2115,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       await expect(replayRace.startRun(admin1UserId, racedBatch)).rejects.toMatchObject({
         code: "CONSTRAINT_VIOLATION",
       });
-      expect(await repo.readRun(admin1UserId, racedBatch.id)).toBeUndefined();
+      expect(await repo.readRun(admin1UserId, "agent_default", racedBatch.id)).toBeUndefined();
     } finally {
       await setAccount("active");
     }
@@ -2121,10 +2130,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(required(saved.rows[0], "缺少完整执行快照").assertions_snapshot).toEqual([
       { kind: "text_contains", value: "不可跳过的断言" },
     ]);
-    expect((await repo.readRun(admin2UserId, left.id))?.results[0]?.caseName).toBe(marker);
-    expect((await repo.compareRuns(admin2UserId, left.id, right.id))?.cases[0]?.caseName).toBe(
+    expect((await repo.readRun(admin2UserId, "agent_default", left.id))?.results[0]?.caseName).toBe(
       marker,
     );
+    expect(
+      (await repo.compareRuns(admin2UserId, "agent_default", left.id, right.id))?.cases[0]
+        ?.caseName,
+    ).toBe(marker);
     const reads = await administrator.query<{ batch: string; count: number }>(
       `SELECT query_summary->>'evaluationRunId' AS batch, count(*)::int
          FROM "${schema}".admin_run_content_access_audits
@@ -2139,6 +2151,49 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         { batch: right.id, count: 1 },
       ]),
     );
+    const otherSuite = `suite_audit_other_${suffix}`;
+    await repo.importCaseFromRun(admin1UserId, "agent_default", otherSuite, {
+      ...initial,
+      suiteName: "另一评测集",
+      caseName: marker,
+    });
+    const other = { ...batch(`eval_batch_audit_other_${suffix}`), suiteId: otherSuite };
+    await repo.startRun(admin1UserId, other);
+    const countReads = () =>
+      administrator.query(
+        `SELECT count(*)::int AS count FROM "${schema}".admin_run_content_access_audits
+       WHERE query_summary->>'reason'='评测正文读取' AND actor_user_id=$1`,
+        [admin2UserId],
+      );
+    const app = createAdminControlApiApp({
+      evaluations: repo,
+      auth: { resolve: async () => ({ userId: userId(admin2UserId) }) },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+    try {
+      const before = await countReads();
+      for (const path of [
+        `agent_wrong/evaluations/runs/${left.id}`,
+        `agent_wrong/evaluations/compare?leftRunId=${left.id}&rightRunId=${right.id}`,
+        `agent_default/evaluations/compare?leftRunId=${left.id}&rightRunId=${other.id}`,
+      ]) {
+        const response = await app.inject({
+          method: "GET",
+          url: `/v1/admin/control/agent-definitions/${path}`,
+          headers: { authorization: "Bearer test-placeholder" },
+        });
+        expect(response.statusCode).toBe(404);
+        expect(response.body).not.toContain(marker);
+        expect((await countReads()).rows).toEqual(before.rows);
+      }
+    } finally {
+      await app.close();
+      await repo.cancelRun(admin1UserId, "agent_default", other.id);
+    }
     await repo.cancelRun(admin1UserId, "agent_default", left.id);
     await repo.cancelRun(admin1UserId, "agent_default", right.id);
 
@@ -3071,7 +3126,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       ]);
       if (mode === "before_settlement") expect((await scrubReplayAudit(id)).rowCount).toBe(1);
       await driver.process(lease);
-      const detail = await repo.readRun(admin2UserId, id);
+      const detail = await repo.readRun(admin2UserId, "agent_default", id);
       if (mode !== "valid") {
         expect(detail?.results[0]).toMatchObject({ outcome: "unknown" });
         expect(sent).toBe(1);
@@ -3092,7 +3147,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       });
       expect(direct.rows).toEqual([]);
       for (const actor of [operatorUserId, disabledAccountAdminId]) {
-        const redacted = await repo.readRun(actor, id);
+        const redacted = await repo.readRun(actor, "agent_default", id);
         expect(redacted?.results[0]).toMatchObject({
           outcome: "passed",
           score: 0.95,
@@ -3100,7 +3155,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           assertionResults: [{ passed: true, score: 0.95 }],
         });
         expect(JSON.stringify(redacted)).not.toContain(reviewReason);
-        const comparison = await repo.compareRuns(actor, id, id);
+        const comparison = await repo.compareRuns(actor, "agent_default", id, id);
+        expect(comparison?.contentAccess).toBe(false);
         expect(comparison?.cases[0]?.caseName).toBe("[已脱敏导入用例]");
         expect(JSON.stringify(comparison)).not.toContain(reviewReason);
       }
@@ -3116,7 +3172,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         }),
       );
       try {
-        const redacted = await raced.readRun(admin2UserId, id);
+        const redacted = await raced.readRun(admin2UserId, "agent_default", id);
         expect(redacted).toMatchObject({
           contentAccess: false,
           results: [{ caseName: "[已脱敏导入用例]", score: 0.95 }],

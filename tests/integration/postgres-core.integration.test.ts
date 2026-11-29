@@ -59,6 +59,7 @@ import {
   loadMigrations,
   migrateDown,
   migrateUp,
+  migrateUpWithReport,
 } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import {
@@ -878,10 +879,14 @@ beforeAll(async () => {
     maxConnections: 4,
   });
   const concurrent = await Promise.all([
-    migrateUp(migratorPool, migrationSecurity),
-    migrateUp(migratorPool, migrationSecurity),
+    migrateUpWithReport(migratorPool, migrationSecurity),
+    migrateUpWithReport(migratorPool, migrationSecurity),
   ]);
-  concurrentMigrationVersions = concurrent.flatMap((records) =>
+  expect(concurrent.map(({ appliedCount }) => appliedCount).sort((a, b) => a - b)).toEqual([
+    0,
+    concurrent[0].records.length,
+  ]);
+  concurrentMigrationVersions = concurrent.flatMap(({ records }) =>
     records.map((record) => record.version),
   );
   repositories = new PgCoreRepositories(runtimePool);
@@ -1823,7 +1828,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     ]);
     await driver.process(lease);
     expect(await command.execute(lease)).toBe("stale");
-    const final = await repo.readRun(actor, "eval_revoked_batch");
+    const final = await repo.readRun(actor, "agent_default", "eval_revoked_batch");
     expect(final?.run).toMatchObject({ status: "cancelled", cancelledCases: 1 });
     expect(final?.results[0]?.outcome).toBe("cancelled");
     expect(
@@ -1898,7 +1903,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       { globalLimit: 1, leaseMs: 30000, pollMs: 60000 },
     );
     await late.process(first);
-    expect((await repo.readRun(actor, first.batchId))?.run.failedCases).toBe(0);
+    expect((await repo.readRun(actor, "agent_default", first.batchId))?.run.failedCases).toBe(0);
     await driver.process(retry);
     const snapshot = await sql.query(
       `SELECT t.is_evaluation,s.revision_id,r.origin FROM "${schema}".runs r JOIN "${schema}".threads t ON t.tenant_id=r.tenant_id AND t.id=r.thread_id JOIN "${schema}".run_agent_snapshots s ON s.run_id=r.id WHERE r.id=$1`,
@@ -1935,7 +1940,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await repo.cancelRun(actor, "agent_default", "eval_batch");
     await repo.cancelRun(actor, "agent_default", "eval_batch2");
     while (await wider.tick()) {}
-    const detail = await repo.readRun(actor, "eval_batch");
+    const detail = await repo.readRun(actor, "agent_default", "eval_batch");
     expect(detail?.run).toMatchObject({ status: "cancelled", cancelledCases: 2 });
     expect(
       (await sql.query(`SELECT status FROM "${schema}".runs WHERE id=$1`, [first.plannedRunId]))
@@ -2491,7 +2496,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
           .rows,
       ).toEqual([{ assertion_index: 1 }]);
-      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("completed");
+      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
+        "completed",
+      );
       return;
     }
     if (scenario === "写账提交未知且结算失败") {
@@ -2514,7 +2521,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           )
         ).rows,
       ).toEqual([{ assertion_index: 0 }, { assertion_index: 1 }]);
-      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("running");
+      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
+        "running",
+      );
       return;
     }
     if (scenario === "结算凭证不符") {
@@ -2527,7 +2536,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
           .rows,
       ).toEqual([{ assertion_index: 1 }]);
-      expect((await repo.readRun(actor, claimed.batchId))?.run.status).toBe("completed");
+      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
+        "completed",
+      );
       return;
     }
     if (scenario === "第二条响应中断") {
@@ -2562,7 +2573,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         interrupted.resolve();
         await processing;
       }
-      expect((await repo.readRun(actor, claimed.batchId))?.run.unknownCases).toBe(1);
+      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.unknownCases).toBe(
+        1,
+      );
       return;
     }
     await driver.process(claimed);
@@ -2585,12 +2598,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           model_id: "model_review",
         },
       ]);
-      expect((await repo.readRun(actor, claimed.batchId))?.results[0]?.reason).not.toContain(
-        "查询已完成",
-      );
+      expect(
+        (await repo.readRun(actor, "agent_default", claimed.batchId))?.results[0]?.reason,
+      ).not.toContain("查询已完成");
       return;
     }
-    const detail = await repo.readRun(actor, "eval_review_batch");
+    const detail = await repo.readRun(actor, "agent_default", "eval_review_batch");
     expect(blocked).toBe(scenario.startsWith("提交后"));
     expect(sent).toBe(scenario === "预留前轮换" ? 0 : 1);
     if (scenario === "预留前轮换") {
@@ -2735,7 +2748,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       maxConcurrency: 4,
     });
     for (let i = 0; i < 4; i++) expect(await driver.tick()).toBe(true);
-    const detail = await repo.readRun(actor, "eval_verdicts");
+    const detail = await repo.readRun(actor, "agent_default", "eval_verdicts");
     expect(detail?.results).toHaveLength(4);
     expect(detail?.results.every((r) => r.outcome === "running")).toBe(true);
     for (const item of detail?.results ?? []) {
@@ -2789,7 +2802,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `UPDATE "${schema}".agent_evaluation_case_jobs SET next_poll_at=now() WHERE evaluation_run_id='eval_verdicts'`,
     );
     while (await driver.tick()) {}
-    const settled = await repo.readRun(actor, "eval_verdicts");
+    const settled = await repo.readRun(actor, "agent_default", "eval_verdicts");
     expect(settled?.run).toMatchObject({
       status: "completed",
       passRate: 0.25,
@@ -2814,7 +2827,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
       [actor],
     );
-    const operatorDetail = await repo.readRun(actor, "eval_verdicts");
+    const operatorDetail = await repo.readRun(actor, "agent_default", "eval_verdicts");
     expect(operatorDetail?.results.find((item) => item.caseName === "pass")).toMatchObject({
       score: 0.91,
       assertionResults: [{ passed: true, score: 0.91 }],

@@ -707,18 +707,22 @@ export class PgEvaluationRepository {
     });
   }
 
-  async readRun(actorUserId: string, runId: string): Promise<EvaluationRunDetail | undefined> {
-    return (await this.readRunDetails(actorUserId, [runId], true)).get(runId);
+  async readRun(
+    actorUserId: string,
+    definitionId: string,
+    runId: string,
+  ): Promise<EvaluationRunDetail | undefined> {
+    return (await this.readRunDetails(actorUserId, definitionId, [runId], true)).get(runId);
   }
 
   private async readRunDetails(
     actorUserId: string,
+    definitionId: string,
     runIds: readonly string[],
     includeReasons: boolean,
   ): Promise<ReadonlyMap<string, EvaluationRunDetail>> {
     return withTransaction(this.pool, async (client) => {
       await authorized(client, actorUserId);
-      const contentAccess = await resolveActiveEvaluationContentAccess(client, actorUserId);
       const runQuery = await client.query(
         `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,run.status,
                 run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
@@ -726,10 +730,15 @@ export class PgEvaluationRepository {
                 count(*) FILTER (WHERE job.status='cancelled')::int AS cancelled_cases
            FROM agent_evaluation_runs run
            LEFT JOIN agent_evaluation_case_jobs job ON job.evaluation_run_id=run.id
-          WHERE run.id=ANY($1::text[]) GROUP BY run.id`,
-        [runIds],
+          WHERE run.id=ANY($1::text[]) AND run.definition_id=$2 GROUP BY run.id`,
+        [runIds, definitionId],
       );
-      if (contentAccess)
+      if (
+        runQuery.rows.length !== new Set(runIds).size ||
+        new Set(runQuery.rows.map((run) => run.suite_id)).size !== 1
+      )
+        return new Map();
+      if (await resolveActiveEvaluationContentAccess(client, actorUserId))
         for (const rawRun of runQuery.rows) {
           const sources = await client.query<{
             readonly source: Pick<
@@ -836,19 +845,26 @@ export class PgEvaluationRepository {
 
   async compareRuns(
     actorUserId: string,
+    definitionId: string,
     leftRunId: string,
     rightRunId: string,
   ): Promise<EvaluationComparison | undefined> {
     // 对比复用一次最终授权快照，但不读取自由文本理由。
-    const details = await this.readRunDetails(actorUserId, [leftRunId, rightRunId], false);
+    const details = await this.readRunDetails(
+      actorUserId,
+      definitionId,
+      [leftRunId, rightRunId],
+      false,
+    );
     const left = details.get(leftRunId);
     const right = details.get(rightRunId);
-    if (!left || !right || left.run.suiteId !== right.run.suiteId) return undefined;
+    if (!left || !right) return undefined;
     const leftByCase = new Map(left.results.map((item) => [item.caseId, item]));
     const rightByCase = new Map(right.results.map((item) => [item.caseId, item]));
     const caseIds = [...new Set([...leftByCase.keys(), ...rightByCase.keys()])].sort();
     return {
       suiteId: left.run.suiteId,
+      contentAccess: left.contentAccess === true,
       left: left.run,
       right: right.run,
       leftPassRate: left.run.passRate,

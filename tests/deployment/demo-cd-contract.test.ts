@@ -134,7 +134,9 @@ describe("Demo 持续部署契约", () => {
   it("Demo 公网不能经 API 前缀访问内部命令", () => {
     const nginx = source("deploy/demo/nginx.conf.template");
     expect(nginx).toMatch(/location = \/api\/internal\s*\{\s*return 404;\s*\}/u);
-    expect(nginx).toMatch(/location \^~ \/api\/internal\/\s*\{\s*return 404;\s*\}/u);
+    expect(nginx).toMatch(
+      /location \^~ \/api\/internal\/\s*\{[^}]*return 404 "Hoox internal route blocked\\n";\s*\}/u,
+    );
     expect(nginx).toMatch(/location \/api\/\s*\{\s*proxy_pass http:\/\/127\.0\.0\.1:3001\/;/u);
   });
 
@@ -216,25 +218,10 @@ describe("Demo 持续部署契约", () => {
     expect(deploy.indexOf("prepare-demo-sandbox-key.mjs")).toBeLessThan(
       deploy.indexOf("compose --profile ops run --rm migrate"),
     );
-    expect(deploy).toContain("schema_migrations_applied=false");
-    expect(deploy).toContain("read_migration_state()");
-    expect(deploy).toContain("runtime_schema_migrations");
-    const minioInit = deploy.indexOf("compose --profile ops run --rm minio-init");
-    const beforeState = deploy.indexOf('migration_state_before="$(read_migration_state)"');
-    const migrateCall = deploy.indexOf("compose --profile ops run --rm migrate");
-    const afterState = deploy.indexOf('migration_state_after="$(read_migration_state)"');
-    expect(beforeState).toBeGreaterThan(minioInit);
-    expect(migrateCall).toBeGreaterThan(beforeState);
-    expect(afterState).toBeGreaterThan(migrateCall);
-    expect(deploy).toContain('[[ "$migration_state_after" == "$migration_state_before" ]]');
-    const rollbackStart = deploy.indexOf("rollback()");
-    const migrationGuard = deploy.indexOf('if [[ "$schema_migrations_applied" == "true" ]]; then');
-    const previousRestore = deploy.indexOf(
-      'if [[ -n "$previous_release" && -f "$previous_release/docker-compose.yml" && -n "$previous_image" ]]; then',
-    );
-    expect(rollbackStart).toBeGreaterThan(0);
-    expect(migrationGuard).toBeGreaterThan(rollbackStart);
-    expect(previousRestore).toBeGreaterThan(migrationGuard);
+    expect(deploy).not.toContain("runtime_schema_migrations");
+    expect(deploy).toContain("HOOX_MIGRATIONS_APPLIED=0");
+    expect(deploy).toContain("forward-repair-required");
+    expect(deploy).toContain("accepted-release.env");
     expect(deploy).toContain("不再自动回滚旧镜像");
     expect(deploy).toContain("前向修复");
     expect(deploy).toContain("DEMO_ADMIN_USER_ID");

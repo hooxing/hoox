@@ -83,14 +83,15 @@ export function EvaluationsPage(props: EvalProps) {
       session: crypto.randomUUID(),
     };
   const { session } = identity.current;
-  return <SessionEvaluations key={session} session={session} {...props} />;
+  return <SessionEvaluations key={session} session={session} sessionToken={token} {...props} />;
 }
 function SessionEvaluations({
   agents,
   api,
   session,
   contentAccess,
-}: EvalProps & { session: string }) {
+  sessionToken,
+}: EvalProps & { session: string; sessionToken: string | undefined }) {
   const queryClient = useQueryClient();
   const [definitionId, setDefinitionId] = useState("");
   const [suite, setSuite] = useState<EvaluationSuite>();
@@ -183,6 +184,62 @@ function SessionEvaluations({
     if (!canImportFromThread) setImportModalOpen(false);
     if (canEdit && importAccess.isFetchedAfterMount && !canImportFromThread) setSuite(undefined);
   }, [canImportFromThread, canEdit, importAccess.isFetchedAfterMount]);
+  const downloads = useRef<
+    | {
+        definitionId: string;
+        suiteId: string;
+        pending: Set<AbortController>;
+      }
+    | undefined
+  >(undefined);
+  const downloadSuiteId = suite?.id;
+  useLayoutEffect(() => {
+    if (!canImportFromThread || !downloadSuiteId) return;
+    const pending = new Set<AbortController>();
+    downloads.current = { definitionId, suiteId: downloadSuiteId, pending };
+    return () => {
+      downloads.current = undefined;
+      for (const controller of pending) controller.abort();
+    };
+  }, [definitionId, downloadSuiteId, canImportFromThread]);
+
+  async function downloadAttachment(suiteId: string, caseId: string, copyId: string, name: string) {
+    const active = downloads.current;
+    if (active?.definitionId !== definitionId || active.suiteId !== suiteId) return;
+    const controller = new AbortController();
+    const canDeliver = () =>
+      !controller.signal.aborted &&
+      downloads.current === active &&
+      sessionToken === readAdminAccessToken();
+    if (!canDeliver()) return;
+    active.pending.add(controller);
+    setAttachmentError(undefined);
+    try {
+      const blob = await api.readEvaluationProtectedAttachment(
+        definitionId,
+        suiteId,
+        caseId,
+        copyId,
+        controller.signal,
+      );
+      if (!canDeliver()) return;
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = name;
+        anchor.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (caught) {
+      if (!canDeliver()) return;
+      if (denied(caught)) setDetailAccessFailed(true);
+      setAttachmentError(caught instanceof Error ? caught.message : "下载受保护附件失败");
+    } finally {
+      active.pending.delete(controller);
+    }
+  }
   if (definitions.isLoading) return <Spin aria-label="正在读取 Agent" />;
   if (definitions.isError) return <Alert type="error" title="读取 Agent 失败，请重试。" />;
   return (
@@ -250,6 +307,7 @@ function SessionEvaluations({
           <EvaluationRunsPanel
             key={definitionId}
             canReadDetails={canReadDetails}
+            hadContentAccess={canImportFromThread || previousAccess.current === true}
             session={session}
             definitionId={definitionId}
             suite={accessFailed ? undefined : suite}
@@ -407,40 +465,21 @@ function SessionEvaluations({
                                           ? `Resource ${att.resourceId}`
                                           : `Artifact ${att.artifactId}`}
                                     </Tag>
-                                    {att.kind === "protected_copy" &&
-                                      api.readEvaluationProtectedAttachment && (
-                                        <Button
-                                          size="small"
-                                          onClick={async () => {
-                                            const readAttachment =
-                                              api.readEvaluationProtectedAttachment;
-                                            if (!readAttachment) return;
-                                            setAttachmentError(undefined);
-                                            try {
-                                              const blob = await readAttachment(
-                                                definitionId,
-                                                suite.id,
-                                                testCase.id,
-                                                att.copyId,
-                                              );
-                                              const url = URL.createObjectURL(blob);
-                                              const anchor = document.createElement("a");
-                                              anchor.href = url;
-                                              anchor.download = att.name;
-                                              anchor.click();
-                                              URL.revokeObjectURL(url);
-                                            } catch (caught) {
-                                              setAttachmentError(
-                                                caught instanceof Error
-                                                  ? caught.message
-                                                  : "下载受保护附件失败",
-                                              );
-                                            }
-                                          }}
-                                        >
-                                          下载受保护副本
-                                        </Button>
-                                      )}
+                                    {att.kind === "protected_copy" && (
+                                      <Button
+                                        size="small"
+                                        onClick={() =>
+                                          void downloadAttachment(
+                                            suite.id,
+                                            testCase.id,
+                                            att.copyId,
+                                            att.name,
+                                          )
+                                        }
+                                      >
+                                        下载受保护副本
+                                      </Button>
+                                    )}
                                     <Button
                                       size="small"
                                       onClick={() =>
@@ -649,6 +688,7 @@ function EvaluationRunsPanel({
   agents,
   api,
   canReadDetails,
+  hadContentAccess,
 }: {
   readonly definitionId: string;
   readonly suite: EvaluationSuite | undefined;
@@ -657,6 +697,7 @@ function EvaluationRunsPanel({
   readonly agents: AgentDefinitionApiContract;
   readonly api: AdminControlApi;
   readonly canReadDetails: boolean;
+  readonly hadContentAccess: boolean;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -729,7 +770,8 @@ function EvaluationRunsPanel({
     [runs.error, detail.error, comparison.error, start.error, cancel.error, revisions.error].some(
       denied,
     ) ||
-    (detail.data?.contentAccess === false && suite?.contentAccess === true);
+    (hadContentAccess &&
+      (detail.data?.contentAccess === false || comparison.data?.contentAccess === false));
   useLayoutEffect(() => {
     if (accessRevoked) onAccessRevoked();
   }, [accessRevoked, onAccessRevoked]);

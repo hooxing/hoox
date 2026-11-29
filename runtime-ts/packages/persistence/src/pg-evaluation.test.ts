@@ -57,14 +57,14 @@ function repositoryForRole(role: "admin" | "operator") {
 describe("评测结果正文权限投影", () => {
   it("operator 保留分数与结论，但不会收到评分理由", async () => {
     const { repo } = repositoryForRole("operator");
-    const detail = await repo.readRun("operator-user", "batch");
+    const detail = await repo.readRun("operator-user", "agent", "batch");
     expect(detail?.results[0]).toMatchObject({ outcome: "passed", score: 0.9 });
     expect(detail?.results[0]).not.toHaveProperty("reason");
   });
 
   it("admin 可读取评分理由", async () => {
     const { repo } = repositoryForRole("admin");
-    expect((await repo.readRun("admin-user", "batch"))?.results[0]?.reason).toBe(
+    expect((await repo.readRun("admin-user", "agent", "batch"))?.results[0]?.reason).toBe(
       "正文派生的评分理由",
     );
   });

@@ -12,7 +12,7 @@
 | --- | --- |
 | `GET/POST S`；`GET/PATCH/DELETE s` | 分页、创建、读详情、按内容版本更新或归档套件；Agent 筛选按批次引用而非归属。归档要求 `If-Match: "版本"`，保留历史。 |
 | `GET/PATCH s/cases` | 分页读取，或在一个事务中增加、编辑、退役用例；版本或路径不匹配时不保存任何操作。 |
-| `POST s/cases/import`；`GET s/cases/export` | UTF-8 CSV/JSONL 文件。导入可预检；提交要求版本和 `Idempotency-Key`。导出要求内容版本，按页审计，有附件需显式 `attachments=omit`。只交换名称、输入与断言，不交换导入来源、附件引用或字节。CSV 单元格先编码成 JSON 字面量，不能作为表格公式执行。 |
+| `POST s/cases/import`；`GET s/cases/export` | UTF-8 CSV/JSONL 文件。导入在缓冲前检查会话与正文权限，持久层再次校验；文件可预检，提交要求版本和 `Idempotency-Key`。导出要求内容版本，按页审计，有附件需显式 `attachments=omit`。只交换名称、输入与断言，不交换导入来源、附件引用或字节。CSV 单元格先编码成 JSON 字面量，不能作为表格公式执行。 |
 | `GET /evaluations/reviewer-models`；`/evaluations/import-sources/*` | 按平台权限查模型、探测权限、搜索正式 Run、列出 Thread 轮次和预览；不接收目标 Agent 作为授权参数。 |
 | `POST s/import-case`；`GET s/cases/:caseId/attachments/:copyId/content` | 导入指定真实轮次到已存在的套件（要求内容版本）；按套件、用例、副本绑定审计下载。 |
 | `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
@@ -32,15 +32,14 @@
 
 被门槛引用的套件归档返回 `409`、`details.kind=suite_in_use` 和 `definitionIds`，须先解绑。判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#评测集与发布门槛)。
 
-## 切换前的旧 Agent 路径
+## 旧 Agent 路径：只读与取消
+
+旧路径不再接收套件创建、替换、删除、导入用例或发起批次请求。编辑和发起只使用独立接口；旧路径继续支持读取及取消批次。
 
 | 方法与路径 | 行为 |
 | --- | --- |
 | `GET /v1/admin/control/agent-definitions/{definitionId}/evaluations` | 列出该 Agent 的评测集及用例 |
 | `GET /v1/admin/control/agent-definitions/{definitionId}/evaluations/reviewer-models` | 返回当前会话的正文权限与可选的已发布模型；无正文权限时模型列表为空 |
-| `PUT /v1/admin/control/agent-definitions/{definitionId}/evaluations` | 整体创建或替换评测集及用例；路径中的 Agent 必须与正文 `definitionId` 相同 |
-| `DELETE /v1/admin/control/agent-definitions/{definitionId}/evaluations/{suiteId}` | 删除没有评测运行引用的评测集 |
-| `POST /v1/admin/control/agent-definitions/{definitionId}/evaluations/{suiteId}/runs` | 以有 `run_content.read` 的发起人身份，在其个人 Tenant 排队执行指定 Revision |
 | `GET /v1/admin/control/agent-definitions/{definitionId}/evaluations/runs` | 列出评测运行摘要 |
 | `GET /v1/admin/control/agent-definitions/{definitionId}/evaluations/runs/{runId}` | 查看运行和用例结果 |
 | `DELETE /v1/admin/control/agent-definitions/{definitionId}/evaluations/runs/{runId}` | 请求取消运行；排队用例立即取消，活动 Run 异步取消 |
@@ -54,7 +53,7 @@
 
 ### 真实 Thread 导入与受保护附件副本
 
-下表描述旧真实对话导入路径，挂载在 `/v1/admin/control/agent-definitions/:definitionId/evaluations` 下。独立接口使用相同的来源和副本安全边界，但不再接受 `definitionId` 作为授权输入。
+下表描述旧真实对话导入路径，挂载在 `/v1/admin/control/agent-definitions/:definitionId/evaluations` 下。独立接口使用相同的来源和副本安全边界，但不再接受 `definitionId` 作为授权输入。导入使用独立接口 `POST s/import-case`：套件须已存在，未传 `caseName` 时使用静态默认名 `真实对话导入用例`；递增评测集版本，经 API 内部代理把结构化 `input_attachments` 中的稳定附件复制为 `protected_copy` 不可变副本并写 `reason = "评测导入"` 审计。
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
@@ -62,7 +61,6 @@
 | `.../import-sources/runs` | `POST` | 检索可导入的正式来源 Run（仅返回 `origin IN ('normal', 'api')`，支持 `tenantId`、`threadId`、`runId`、`agentDefinitionId`、`agentRevisionId`、`origin`、`status`、`from`、`to`、`search`、`cursor`、`limit` 筛选）并写 `reason = "评测导入"` 审计。 |
 | `.../import-sources/threads/:tenantId/:threadId/turns` | `GET` | 按时间顺序返回指定正式 Thread 内的可导入轮次；若 Thread 含 `evaluation` 或 `playground` 来源 Run 则拒绝，写 `reason = "评测导入"` 审计。 |
 | `.../import-sources/preview` | `POST` | 按 `{ tenantId, runId, includeAssistantReply?, textOnly? }` 预览洁净用户输入与稳定附件清单；`includeAssistantReply` 默认为 `false`，仅在显式开启时读取助手最终回复并生成可选断言模板，写 `reason = "评测导入"` 审计。 |
-| `.../suites/:suiteId/import-case` | `POST` | 从正式轮次导入用例到目标评测集（可传 `suiteName` 在目标评测集不存在时自动创建，未传 `caseName` 时使用静态默认名 `真实对话导入用例`），递增评测集 `content_version`，经 API 内部代理将结构化 `input_attachments` 中的稳定附件复制为 `protected_copy` 不可变副本并写 `reason = "评测导入"` 审计。 |
 | `.../suites/:suiteId/cases/:caseId/attachments/:copyId/content` | `GET` | 校验路径 `(definitionId, suiteId, caseId, copyId)` 归属并先写 `reason = "评测附件读取"` 审计，经 API 内部代理读取受保护附件副本正文，以 `cache-control: private, no-store`、`x-content-type-options: nosniff`、`content-disposition: attachment` 与 `application/octet-stream` 返回（不回传源 `X-Original-Media-Type` 响应头）。 |
 
 - 预览和导入均支持 `textOnly: true`，例如旧轮次缺少可信附件记录时选择「仅导入文本」。该模式移除正文中的附件标记，不读取附件清单、不签发复制命令；默认仍核验可信附件记录。可独立选择是否读取助手回复。

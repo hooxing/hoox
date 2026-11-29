@@ -1131,19 +1131,13 @@ describe("真实对话评测导入控制面应用映射", () => {
     const evaluations = {
       listReviewerModels: vi.fn(async () => ({ contentAccess: false, models: [] })),
       listSuites: vi.fn(async () => []),
-      saveSuite: vi.fn(async () => undefined),
-      deleteSuite: vi.fn(async () => false),
       checkImportContentAccess: vi.fn(async () => ({ contentAccess: false })),
       searchImportSourceRuns: vi.fn(async () => {
         throw new PersistenceError("CONSTRAINT_VIOLATION", "仅 active admin 可访问");
       }),
       listImportThreadTurns: vi.fn(async () => []),
       previewImportSourceRun: vi.fn(async () => undefined),
-      importCaseFromRun: vi.fn(async () => {
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "仅允许导入 formal 对话");
-      }),
       readProtectedAttachmentContent: vi.fn(async () => undefined),
-      startRun: vi.fn(async () => undefined),
       listRuns: vi.fn(async () => []),
       readRun: vi.fn(async () => undefined),
       cancelRun: vi.fn(async () => false),
@@ -1168,7 +1162,7 @@ describe("真实对话评测导入控制面应用映射", () => {
     });
     expect(forbiddenSearch.statusCode).toBe(400);
 
-    const forbiddenImport = await app.inject({
+    const removedImport = await app.inject({
       method: "POST",
       url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/import-case",
       headers: {
@@ -1177,7 +1171,7 @@ describe("真实对话评测导入控制面应用映射", () => {
       },
       payload: { tenantId: "tenant_a", runId: "run_eval" },
     });
-    expect(forbiddenImport.statusCode).toBe(400);
+    expect(removedImport.statusCode).toBe(404);
     await app.close();
   });
 
@@ -1186,15 +1180,11 @@ describe("真实对话评测导入控制面应用映射", () => {
     const evaluations = {
       listReviewerModels: vi.fn(async () => ({ contentAccess: false, models: [] })),
       listSuites: vi.fn(async () => []),
-      saveSuite: vi.fn(async () => undefined),
-      deleteSuite: vi.fn(async () => false),
       checkImportContentAccess: vi.fn(async () => ({ contentAccess: true })),
       searchImportSourceRuns: vi.fn(async () => ({ items: [] })),
       listImportThreadTurns: vi.fn(async () => []),
       previewImportSourceRun: vi.fn(async () => undefined),
-      importCaseFromRun: vi.fn(async () => undefined),
       readProtectedAttachmentContent: vi.fn(async () => undefined),
-      startRun: vi.fn(async () => undefined),
       listRuns: vi.fn(async () => []),
       readRun: vi.fn(async () => undefined),
       cancelRun: vi.fn(async () => false),
@@ -1244,11 +1234,6 @@ describe("真实对话评测导入控制面应用映射", () => {
         payload: { tenantId: "tenant_1", runId: "run_1" },
       },
       {
-        method: "POST",
-        url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/import-case",
-        payload: { tenantId: "tenant_1", runId: "run_1" },
-      },
-      {
         method: "GET",
         url: "/v1/admin/control/agent-definitions/agent_1/evaluations/suites/suite_1/cases/case_1/attachments/copy_1/content",
       },
@@ -1268,7 +1253,6 @@ describe("真实对话评测导入控制面应用映射", () => {
     expect(evaluations.listSuites).not.toHaveBeenCalled();
     expect(evaluations.checkImportContentAccess).not.toHaveBeenCalled();
     expect(evaluations.searchImportSourceRuns).not.toHaveBeenCalled();
-    expect(evaluations.importCaseFromRun).not.toHaveBeenCalled();
     expect(evaluations.readProtectedAttachmentContent).not.toHaveBeenCalled();
     expect(finishUse).toHaveBeenCalled();
     await app.close();

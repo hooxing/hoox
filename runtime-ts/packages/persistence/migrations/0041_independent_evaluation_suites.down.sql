@@ -1,7 +1,10 @@
+SET LOCAL lock_timeout = '5s';
+
 -- 有独立写入或已归档事实时旧模型无法无损恢复；失败会回滚整个 DDL 事务。
 ALTER TABLE agent_evaluation_suites NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_cases NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_runs NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE agent_evaluation_case_jobs NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_commands NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_export_audits NO FORCE ROW LEVEL SECURITY;
 
@@ -14,6 +17,18 @@ DO $$ BEGIN
     OR EXISTS (SELECT 1 FROM agent_evaluation_runs run JOIN agent_evaluation_suites suite ON suite.id=run.suite_id
                WHERE run.definition_id IS DISTINCT FROM suite.definition_id) THEN
     RAISE EXCEPTION '独立评测数据不能恢复为 Agent 所有的评测集';
+  END IF;
+  -- 在所有用例和不可变批次快照中检查旧版仅支持的断言种类，不依赖业务角色的脱敏投影。
+  IF EXISTS (
+    SELECT 1 FROM (
+      SELECT assertions FROM agent_evaluation_cases
+      UNION ALL SELECT assertions_snapshot FROM agent_evaluation_case_jobs
+      UNION ALL SELECT case_snapshot->'assertions' FROM agent_evaluation_case_jobs
+    ) stored
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(stored.assertions,'[]'::jsonb)) AS item(assertion)
+    WHERE COALESCE(assertion->>'kind','') NOT IN ('text_contains','text_regex','tool_called','artifact_exists','model_score')
+  ) THEN
+    RAISE EXCEPTION '评测用例或批次快照包含旧版不支持的断言';
   END IF;
 END $$;
 DROP VIEW admin_evaluation_review_usage,admin_evaluation_run_usage;
@@ -41,3 +56,4 @@ ALTER TABLE agent_evaluation_suites
 ALTER TABLE agent_evaluation_suites FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_cases FORCE ROW LEVEL SECURITY;
 ALTER TABLE agent_evaluation_runs FORCE ROW LEVEL SECURITY;
+ALTER TABLE agent_evaluation_case_jobs FORCE ROW LEVEL SECURITY;

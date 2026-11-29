@@ -94,8 +94,10 @@ WHERE EXISTS (SELECT 1 FROM platform_control_operators actor WHERE actor.user_id
   AND actor.status='active' AND actor.role IN ('admin','operator'));
 CREATE VIEW admin_evaluation_run_usage WITH (security_barrier=true) AS
 SELECT d.tenant_id,d.run_id,d.model_calls,d.input_tokens::bigint,d.output_tokens::bigint,d.cache_read_tokens::bigint,
-  CASE WHEN d.latest_attempt_finished_at IS NOT NULL AND d.status IN ('succeeded','failed','cancelled')
-    THEN greatest(0,extract(epoch FROM (d.latest_attempt_finished_at-d.created_at))*1000) END AS latency_ms,
+  CASE WHEN d.status IN ('succeeded','failed','cancelled')
+    AND d.latest_attempt_status IN ('succeeded','failed','cancelled')
+    AND d.latest_attempt_finished_at>=d.latest_attempt_started_at
+    THEN extract(epoch FROM (d.latest_attempt_finished_at-d.latest_attempt_started_at))*1000 END AS latency_ms,
   CASE WHEN p.currency IS NOT NULL AND d.model_calls>0
     AND (p.input_per_million IS NOT NULL OR p.output_per_million IS NOT NULL OR p.cache_read_per_million IS NOT NULL)
     AND (d.input_tokens::numeric=0 OR p.input_per_million IS NOT NULL)

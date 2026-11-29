@@ -114,6 +114,7 @@ export function registerEvaluationRedesignRoutes(
   },
 ) {
   void app.register(async (scoped) => {
+    const uploadActors = new WeakMap<FastifyRequest, string>();
     scoped.removeContentTypeParser("application/json");
     scoped.addContentTypeParser<Buffer>(
       "application/json",
@@ -151,16 +152,20 @@ export function registerEvaluationRedesignRoutes(
       action: (actor: string, args: Request<R>, reply: FastifyReply) => Promise<Data<R>>,
     ) {
       const definition = evaluationRedesignRoutes[key];
-      const upload = key === "importCaseFile";
+      const uploadRepo = key === "importCaseFile" ? ports.evaluations : undefined;
       const download = key === "exportCaseFile" || key === "downloadAttachment";
       scoped.route({
         method: definition.method,
         url: definition.path,
         config: { evaluationFileResponse: download },
-        ...(upload
+        ...(uploadRepo
           ? {
               bodyLimit: evaluationCaseFileLimits.maxBytes,
               onRequest: async (request: FastifyRequest) => {
+                const actor = await helpers.actor(request);
+                if (!(await uploadRepo.checkImportContentAccess(actor)).contentAccess)
+                  throw new EvaluationRedesignError("FORBIDDEN");
+                uploadActors.set(request, actor);
                 const media = request.headers["content-type"];
                 if (media !== "text/csv" && media !== "application/x-ndjson")
                   throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
@@ -170,14 +175,14 @@ export function registerEvaluationRedesignRoutes(
               },
             }
           : {}),
-        ...(!upload && "body" in definition
+        ...(!uploadRepo && "body" in definition
           ? { preValidation: async (request: FastifyRequest) => helpers.requireJson(request) }
           : {}),
         schema: {
           ...("params" in definition ? { params: definition.params } : {}),
           ...("query" in definition ? { querystring: definition.query } : {}),
           ...("headers" in definition ? { headers: definition.headers } : {}),
-          ...(!upload && "body" in definition ? { body: definition.body } : {}),
+          ...(!uploadRepo && "body" in definition ? { body: definition.body } : {}),
           response: {
             ...(download ? {} : { [definition.status]: definition.response }),
             "4xx": EvaluationRedesignErrorEnvelopeSchema,
@@ -185,7 +190,7 @@ export function registerEvaluationRedesignRoutes(
           },
         },
         handler: async (request, reply) => {
-          const actor = await helpers.actor(request);
+          const actor = uploadActors.get(request) ?? (await helpers.actor(request));
           const args = {
             params: request.params,
             query: request.query,

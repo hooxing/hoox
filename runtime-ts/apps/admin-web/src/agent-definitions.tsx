@@ -1,6 +1,7 @@
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
+  AdminPublishAgentRevisionWithGatesResult,
   AdminSetAgentAvailability,
   AgentDefinitionDto,
   AgentPinnedModelReferenceDto,
@@ -33,7 +34,14 @@ import {
   availabilityText,
   parseAvailability,
 } from "./agent-definition-editor.js";
+import { AgentEvaluationGatesPanel, AgentPublishGateModal } from "./agent-evaluation-gates.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import {
+  formatBpsAsPercent,
+  formatPassRate,
+  gateStateInfo,
+} from "./evaluation-redesign-session.js";
 
 export const agentStatusLabels = {
   draft: "草稿",
@@ -74,15 +82,23 @@ function RevisionStatus({ status }: { readonly status: keyof typeof agentStatusL
 export function AgentDefinitionsPage({
   api,
   destination,
+  evaluationRedesignApi,
   onOpen,
   onBack,
+  onOpenSuite,
+  onOpenLaunch,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly destination:
     | { readonly kind: "list" | "create" }
     | { readonly kind: "detail"; readonly id: string };
+  readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly onOpen: (id?: string) => void;
   readonly onBack: () => void;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenLaunch?:
+    | ((suiteId: string, definitionId: string, revisionId?: string) => void)
+    | undefined;
 }) {
   const query = useAgentDefinitions(api);
   const [importOpen, setImportOpen] = useState(false);
@@ -131,7 +147,10 @@ export function AgentDefinitionsPage({
         pinnedModelOptions={pinnedModelOptions}
         externalToolOptions={externalToolOptions}
         skillOptions={skillOptions}
+        evaluationRedesignApi={evaluationRedesignApi}
         onBack={onBack}
+        onOpenSuite={onOpenSuite}
+        onOpenLaunch={onOpenLaunch}
       />
     );
   }
@@ -427,7 +446,10 @@ function AgentHistory({
   pinnedModelOptions,
   externalToolOptions,
   skillOptions,
+  evaluationRedesignApi,
   onBack,
+  onOpenSuite,
+  onOpenLaunch,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly id: string;
@@ -436,7 +458,12 @@ function AgentHistory({
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
+  readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly onBack: () => void;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenLaunch?:
+    | ((suiteId: string, definitionId: string, revisionId?: string) => void)
+    | undefined;
 }) {
   const client = useQueryClient();
   const history = useAgentHistory(api, id);
@@ -445,6 +472,9 @@ function AgentHistory({
   const [comparison, setComparison] = useState("");
   const [reason, setReason] = useState("");
   const [publishTarget, setPublishTarget] = useState<{ revisionId: string; generation: number }>();
+  const [publishWarnings, setPublishWarnings] = useState<
+    AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"]
+  >([]);
   const [evaluationSuiteId, setEvaluationSuiteId] = useState<string>();
   const [minimumPassRate, setMinimumPassRate] = useState(0.8);
   const reasonId = useId();
@@ -471,7 +501,7 @@ function AgentHistory({
   const evaluationSuites = useQuery({
     queryKey: ["admin-evaluation-suites", id],
     queryFn: () => api.listEvaluationSuites(id),
-    enabled: publishTarget !== undefined && canManage,
+    enabled: publishTarget !== undefined && canManage && evaluationRedesignApi === undefined,
     gcTime: 0,
   });
 
@@ -543,6 +573,29 @@ function AgentHistory({
         </Space>
       </div>
       {notice && <Alert type="success" showIcon title={notice} />}
+      {publishWarnings.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          closable
+          onClose={() => setPublishWarnings([])}
+          title={`本次发布存在 ${publishWarnings.length} 条仅告警评测门槛未满足`}
+          description={
+            <ul className="eval-issue-list">
+              {publishWarnings.map((warning) => (
+                <li key={warning.suiteId}>
+                  <code className="eval-mono">{warning.suiteId}</code>（要求 v{warning.suiteVersion}
+                  ，门槛 ≥ {formatBpsAsPercent(warning.minimumPassRateBps)}）·{" "}
+                  {gateStateInfo[warning.state].label}
+                  {warning.passRate !== undefined
+                    ? `（实测 ${formatPassRate(warning.passRate)}）`
+                    : ""}
+                </li>
+              ))}
+            </ul>
+          }
+        />
+      )}
       {transferError && <Alert type="error" showIcon title={transferError} />}
       {mutation.isError &&
         work?.kind !== "edit" &&
@@ -606,6 +659,16 @@ function AgentHistory({
           </>
         )}
       </Card>
+      {evaluationRedesignApi && !edit && (
+        <AgentEvaluationGatesPanel
+          key={id}
+          api={evaluationRedesignApi}
+          definitionId={id}
+          draftRevisionId={items.find((item) => item.status === "draft")?.id}
+          onOpenSuite={onOpenSuite}
+          onOpenLaunch={onOpenLaunch}
+        />
+      )}
       {edit ? (
         <section className="agent-page" aria-label="草稿编辑器">
           <Typography.Title level={3}>编辑为新草稿</Typography.Title>
@@ -832,7 +895,35 @@ function AgentHistory({
           {mutation.error && <Alert type="error" showIcon title={mutation.error.message} />}
         </Modal>
       )}
-      {canManage && publishTarget && (
+      {canManage && publishTarget && evaluationRedesignApi && (
+        <AgentPublishGateModal
+          key={publishTarget.revisionId}
+          open
+          api={evaluationRedesignApi}
+          definitionId={id}
+          revisionId={publishTarget.revisionId}
+          expectedGeneration={publishTarget.generation}
+          onClose={() => setPublishTarget(undefined)}
+          onOpenSuite={onOpenSuite}
+          onOpenLaunch={onOpenLaunch}
+          onPublished={async (result) => {
+            setPublishTarget(undefined);
+            setPublishWarnings(result.evaluationGateWarnings);
+            setNotice(
+              result.evaluationGateWarnings.length > 0
+                ? "版本已发布（存在仅告警评测门槛未满足，详情见下方告警）。"
+                : "版本已发布。",
+            );
+            await Promise.all([
+              client.invalidateQueries({ queryKey: historyKey(id) }),
+              client.invalidateQueries({ queryKey: listKey }),
+              client.invalidateQueries({ queryKey: ["admin-agent-revision", id] }),
+              client.invalidateQueries({ queryKey: ["admin-agent-gate-precheck", id] }),
+            ]);
+          }}
+        />
+      )}
+      {canManage && publishTarget && !evaluationRedesignApi && (
         <Modal
           open
           title="发布版本"

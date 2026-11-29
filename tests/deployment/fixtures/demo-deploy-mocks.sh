@@ -209,26 +209,62 @@ python3() {
 }
 
 sudo() {
+  if [[ "${MOCK_SUDO_AUDIT:-}" == "1" ]]; then
+    printf 'sudo %s\n' "$*" >>"$FIXTURE_ROOT/sudo.commands"
+    mock_sudo "$@" | command tee -a "$FIXTURE_ROOT/sudo.stdout"
+  else
+    mock_sudo "$@"
+  fi
+}
+
+mock_sudo() {
   local configuration="$FIXTURE_ROOT/nginx-site"
+  local bootstrap="$FIXTURE_ROOT/nginx-bootstrap"
+  local token="$FIXTURE_ROOT/nginx-token"
+  local source target
   case "$1:$2" in
     test:-f)
       case "$3" in
         */hoox-demo.conf) test -f "$configuration" ;;
-        */hoox-demo-bootstrap.conf) return 1 ;;
-        */hoox-demo-admin-token.conf) test -f "$FIXTURE_ROOT/nginx-token" ;;
+        */hoox-demo-bootstrap.conf) test -f "$bootstrap" ;;
+        */hoox-demo-admin-token.conf) test -f "$token" ;;
         *) return 0 ;;
       esac ;;
-    cat:*/hoox-demo-admin-token.conf) command cat "$FIXTURE_ROOT/nginx-token" ;;
-    install:-o) command cp "${@: -2:1}" "$FIXTURE_ROOT/nginx-token" ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
-    install:-m)
-      local source="${@: -2:1}"
-      if grep -q 'old config' "$source"; then
-        printf 'nginx restore\n' >>"$MOCK_LOG"
+    cat:*/hoox-demo-bootstrap.conf) command cat "$bootstrap" ;;
+    cat:*/hoox-demo-admin-token.conf) command cat "$token" ;;
+    install:-o)
+      source="${@: -2:1}"
+      target="${@: -1}"
+      case "$source" in
+        /etc/nginx/conf.d/hoox-demo.conf) source="$configuration" ;;
+        /etc/nginx/conf.d/hoox-demo-bootstrap.conf) source="$bootstrap" ;;
+        /etc/nginx/hoox-demo-admin-token.conf) source="$token" ;;
+      esac
+      if [[ "$target" == /etc/nginx/hoox-demo-admin-token.conf ]]; then
+        command cp "$source" "$token"
       else
-        printf 'nginx install\n' >>"$MOCK_LOG"
-      fi
-      command cp "$source" "$configuration" ;;
+        [[ "$3" == "$(id -u)" && "$5" == "$(id -g)" ]] || return 1
+        command install -m "$7" "$source" "$target"
+      fi ;;
+    install:-m)
+      source="${@: -2:1}"
+      if [[ "${@: -1}" == /etc/nginx/conf.d/hoox-demo-bootstrap.conf ]]; then
+        command cp "$source" "$bootstrap"
+      else
+        if grep -q 'old config' "$source"; then
+          printf 'nginx restore\n' >>"$MOCK_LOG"
+        else
+          printf 'nginx install\n' >>"$MOCK_LOG"
+        fi
+        command cp "$source" "$configuration"
+      fi ;;
+    rm:-f)
+      case "$3" in
+        */hoox-demo.conf) command rm -f "$configuration" ;;
+        */hoox-demo-bootstrap.conf) command rm -f "$bootstrap" ;;
+        */hoox-demo-admin-token.conf) command rm -f "$token" ;;
+      esac ;;
     systemctl:reload)
       printf 'nginx reload\n' >>"$MOCK_LOG"
       if grep -q 'old config' "$configuration"; then
@@ -239,6 +275,7 @@ sudo() {
     *) return 0 ;;
   esac
 }
+
 pgrep() {
   if [[ "$MOCK_MODE" == nginx-old-worker-hung ]]; then printf '142\n'; else return 1; fi
 }

@@ -528,6 +528,39 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
   });
 
+  it("备份三个 Nginx 文件时不把配置或令牌送入 sudo 输出审计", () => {
+    const oldToken = "test-placeholder-previous-admin-control-token";
+    const tokenConfiguration = `proxy_set_header Authorization "Bearer ${oldToken}";\n`;
+    const result = deploy(
+      "nginx-gate-failure",
+      (root) => {
+        writeFileSync(join(root, "nginx-token"), tokenConfiguration);
+        writeFileSync(join(root, "nginx-bootstrap"), "old bootstrap config\n");
+      },
+      {},
+      { MOCK_SUDO_AUDIT: "1" },
+    );
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("内部路由隔离未生效");
+    const commands = readFileSync(join(result.root, "sudo.commands"), "utf8");
+    expect(commands).not.toContain("sudo cat ");
+    expect(commands).not.toContain(oldToken);
+    expect(readFileSync(join(result.root, "sudo.stdout"), "utf8")).toBe("");
+    const backups = commands.matchAll(
+      /^sudo install -o \d+ -g \d+ -m 0600 -- (\/etc\/nginx\/\S+) .+$/gmu,
+    );
+    expect(Array.from(backups, ([, source]) => source)).toEqual([
+      "/etc/nginx/conf.d/hoox-demo.conf",
+      "/etc/nginx/conf.d/hoox-demo-bootstrap.conf",
+      "/etc/nginx/hoox-demo-admin-token.conf",
+    ]);
+    expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe(tokenConfiguration);
+    expect(readFileSync(join(result.root, "nginx-bootstrap"), "utf8")).toBe(
+      "old bootstrap config\n",
+    );
+    expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
+  });
+
   it("接管后才固化预检生成的沙箱配置", () => {
     const result = deploy("sandbox-key-persist");
     expect(result.status, result.stderr).toBe(0);

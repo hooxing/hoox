@@ -232,6 +232,16 @@ cleanup() {
   fi
 }
 
+backup_nginx_configuration() {
+  local source="$1" backup
+  if sudo test -f "$source"; then
+    new_temporary_file backup || return 1
+    # sudo 可能审计标准输出；令牌等配置只在文件之间复制。
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "$source" "$backup" || return 1
+    printf -v "$2" '%s' "$backup"
+  fi
+}
+
 restore_nginx() {
   if [[ -n "$nginx_previous_admin_token" ]]; then
     sudo install -o root -g root -m 0600 "$nginx_previous_admin_token" "$nginx_admin_token" || return 1
@@ -348,18 +358,9 @@ fi
 new_temporary_file nginx_candidate
 new_temporary_file admin_token_candidate
 new_temporary_file admin_curl_config
-if sudo test -f /etc/nginx/conf.d/hoox-demo.conf; then
-  new_temporary_file nginx_previous_configuration
-  sudo cat /etc/nginx/conf.d/hoox-demo.conf >"$nginx_previous_configuration"
-fi
-if sudo test -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf; then
-  new_temporary_file nginx_bootstrap_configuration
-  sudo cat /etc/nginx/conf.d/hoox-demo-bootstrap.conf >"$nginx_bootstrap_configuration"
-fi
-if sudo test -f "$nginx_admin_token"; then
-  new_temporary_file nginx_previous_admin_token
-  sudo cat "$nginx_admin_token" >"$nginx_previous_admin_token"
-fi
+backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_configuration
+backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
+backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
 sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@BUCKET@@/$bucket/g" \
   "$release_dir/nginx.conf.template" >"$nginx_candidate"
 printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \

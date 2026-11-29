@@ -973,4 +973,214 @@ describe("评测集页面", () => {
       else expect(page.textContent).toContain("会话失效或权限已变化");
     },
   );
+
+  it("后台轮询重拉期间，评测集与用例、导入入口、结果详情和对比区域保持挂载不闪烁", async () => {
+    vi.useFakeTimers();
+    const pendingModels = Promise.withResolvers<{ contentAccess: boolean; models: never[] }>();
+    const pendingSuites = Promise.withResolvers<readonly EvaluationSuite[]>();
+    const pendingImportAccess = Promise.withResolvers<{ contentAccess: boolean }>();
+    const pendingDetail = Promise.withResolvers<unknown>();
+    const pendingComparison = Promise.withResolvers<unknown>();
+    try {
+      const suite: EvaluationSuite = {
+        id: "suite_stable",
+        definitionId: "agent_default",
+        name: "稳定集",
+        description: "验证后台重拉不闪烁",
+        contentAccess: true,
+        cases: [
+          {
+            id: "case_1",
+            name: "用例 1",
+            inputText: "测试输入",
+            attachments: [],
+            assertions: [{ kind: "text_contains", value: "通过" }],
+          },
+        ],
+      };
+      const runLeft = {
+        id: "run_left",
+        revisionId: "revision_1",
+        status: "completed",
+        passedCases: 1,
+        failedCases: 0,
+        unknownCases: 0,
+        cancelledCases: 0,
+        totalCases: 1,
+        passRate: 1,
+      };
+      const runRight = {
+        id: "run_right",
+        revisionId: "revision_2",
+        status: "completed",
+        passedCases: 0,
+        failedCases: 1,
+        unknownCases: 0,
+        cancelledCases: 0,
+        totalCases: 1,
+        passRate: 0,
+      };
+      const detailPayload = {
+        run: runLeft,
+        contentAccess: true,
+        results: [
+          {
+            caseId: "case_1",
+            caseName: "用例 1",
+            outcome: "passed",
+            reason: "后台重拉期间应持续可见的评审理由",
+          },
+        ],
+      };
+      const comparisonPayload = {
+        leftPassRate: 1,
+        rightPassRate: 0,
+        cases: [
+          {
+            caseId: "case_1",
+            caseName: "用例 1",
+            leftOutcome: "passed",
+            rightOutcome: "failed",
+            changed: true,
+          },
+        ],
+      };
+      const listEvaluationReviewerModels = vi
+        .fn()
+        .mockResolvedValueOnce({ contentAccess: true, models: [] })
+        .mockReturnValueOnce(pendingModels.promise)
+        .mockResolvedValue({ contentAccess: true, models: [] });
+      const listEvaluationSuites = vi
+        .fn()
+        .mockResolvedValueOnce([suite])
+        .mockReturnValueOnce(pendingSuites.promise)
+        .mockResolvedValue([suite]);
+      const checkEvaluationImportAccess = vi
+        .fn()
+        .mockResolvedValueOnce({ contentAccess: true })
+        .mockReturnValueOnce(pendingImportAccess.promise)
+        .mockResolvedValue({ contentAccess: true });
+      const readEvaluationRun = vi
+        .fn()
+        .mockResolvedValueOnce(detailPayload)
+        .mockReturnValueOnce(pendingDetail.promise)
+        .mockResolvedValue(detailPayload);
+      const compareEvaluationRuns = vi
+        .fn()
+        .mockResolvedValueOnce(comparisonPayload)
+        .mockReturnValueOnce(pendingComparison.promise)
+        .mockResolvedValue(comparisonPayload);
+      const agentApi = {
+        listAgentDefinitions: async () => ({
+          items: [
+            {
+              definition: { id: "agent_default", status: "published" },
+              revision: { displayName: "默认 Agent" },
+            },
+          ],
+        }),
+        listAgentRevisions: async () => ({ items: [] }),
+      };
+      const api = {
+        listEvaluationSuites,
+        listEvaluationReviewerModels,
+        checkEvaluationImportAccess,
+        saveEvaluationSuite: vi.fn(async () => null),
+        listEvaluationRuns: async () => [runLeft, runRight],
+        startEvaluationRun: async () => ({ id: "run_left" }),
+        readEvaluationRun,
+        cancelEvaluationRun: async () => true,
+        compareEvaluationRuns,
+      };
+      const flush = async (ms = 0) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      const pickSelectOption = async (ariaLabel: string, optionText: string) => {
+        const combobox = page.querySelector<HTMLElement>(`[aria-label="${ariaLabel}"]`);
+        if (!combobox) throw new Error(`缺少下拉框：${ariaLabel}`);
+        act(() => combobox.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+        await flush(10);
+        const options = [...document.querySelectorAll<HTMLElement>(".ant-select-item-option")];
+        const target = options.findLast((item) => item.textContent === optionText);
+        if (!target) throw new Error(`缺少下拉选项：${optionText}`);
+        act(() => target.click());
+        await flush(10);
+      };
+
+      const page = render(
+        <MemoryRouter>
+          <EvaluationsPage agents={agentApi as never} api={api as never} />
+        </MemoryRouter>,
+      );
+      await flush(10);
+      const selector = page.querySelector<HTMLInputElement>('[role="combobox"]');
+      if (!selector) throw new Error("缺少 Agent 选择器");
+      enter(selector, "默认 Agent");
+      await flush(10);
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (item) => item.textContent === "默认 Agent",
+      );
+      if (!option) throw new Error("缺少默认 Agent 选项");
+      act(() => option.click());
+      await flush(10);
+      act(() => button(page, "稳定集").click());
+      await flush(10);
+      act(() => button(page, "revision_1 · completed · 1/1").click());
+      await flush(10);
+      await pickSelectOption("对比左侧运行", "revision_1 · completed · 1/1");
+      await pickSelectOption("对比右侧运行", "revision_2 · completed · 0/1");
+
+      const suiteNameBefore = page.querySelector<HTMLInputElement>('[aria-label="评测集名称"]');
+      expect(suiteNameBefore).not.toBeNull();
+      expect(button(page, "从真实对话导入").hasAttribute("disabled")).toBe(false);
+      expect(page.textContent).toContain("评测集与用例");
+      expect(page.textContent).toContain("通过率 100.0%");
+      expect(page.textContent).toContain("后台重拉期间应持续可见的评审理由");
+      expect(page.textContent).toContain("通过率：100.0% → 0.0%");
+      expect(page.textContent).toContain("用例 1：passed → failed");
+
+      // 推进 2000ms 触发全部 reauthorize 查询（含 importAccess）进入后台重拉，且第 2 次响应均保持挂起。
+      await flush(2000);
+      expect(listEvaluationReviewerModels).toHaveBeenCalledTimes(2);
+      expect(listEvaluationSuites).toHaveBeenCalledTimes(2);
+      expect(checkEvaluationImportAccess).toHaveBeenCalledTimes(2);
+      expect(readEvaluationRun).toHaveBeenCalledTimes(2);
+      expect(compareEvaluationRuns).toHaveBeenCalledTimes(2);
+
+      // 重拉在途期间（isFetching = true），导入入口与三块区域都必须保持挂载，不得闪烁卸载。
+      expect(button(page, "从真实对话导入").hasAttribute("disabled")).toBe(false);
+      expect(page.textContent).not.toContain("正在确认正文访问权限");
+      expect(page.querySelector<HTMLInputElement>('[aria-label="评测集名称"]')).toBe(
+        suiteNameBefore,
+      );
+      expect(page.textContent).toContain("评测集与用例");
+      expect(page.textContent).toContain("通过率 100.0%");
+      expect(page.textContent).toContain("后台重拉期间应持续可见的评审理由");
+      expect(page.textContent).toContain("通过率：100.0% → 0.0%");
+      expect(page.textContent).toContain("用例 1：passed → failed");
+
+      pendingModels.resolve({ contentAccess: true, models: [] });
+      pendingSuites.resolve([suite]);
+      pendingImportAccess.resolve({ contentAccess: true });
+      pendingDetail.resolve(detailPayload);
+      pendingComparison.resolve(comparisonPayload);
+      await flush(10);
+
+      expect(button(page, "从真实对话导入").hasAttribute("disabled")).toBe(false);
+      expect(page.querySelector<HTMLInputElement>('[aria-label="评测集名称"]')).toBe(
+        suiteNameBefore,
+      );
+      expect(page.textContent).toContain("后台重拉期间应持续可见的评审理由");
+      expect(page.textContent).toContain("用例 1：passed → failed");
+    } finally {
+      pendingModels.resolve({ contentAccess: true, models: [] });
+      pendingSuites.resolve([]);
+      pendingImportAccess.resolve({ contentAccess: true });
+      pendingDetail.resolve(undefined);
+      pendingComparison.resolve(undefined);
+      vi.useRealTimers();
+    }
+  });
 });

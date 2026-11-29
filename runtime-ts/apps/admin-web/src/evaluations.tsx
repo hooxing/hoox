@@ -250,7 +250,6 @@ function SessionEvaluations({
           <EvaluationRunsPanel
             key={definitionId}
             canReadDetails={canReadDetails}
-            verifying={reviewerModels.isFetching || suites.isFetching || importAccess.isFetching}
             session={session}
             definitionId={definitionId}
             suite={accessFailed ? undefined : suite}
@@ -261,380 +260,366 @@ function SessionEvaluations({
             agents={agents}
             api={api}
           />
-          {suite &&
-            !accessFailed &&
-            (!canEdit || canImportFromThread) &&
-            !reviewerModels.isFetching &&
-            !suites.isFetching && (
-              <Card title="评测集与用例">
-                <Space direction="vertical" style={{ width: "100%" }}>
-                  <Input
-                    aria-label="评测集名称"
-                    value={suite.name}
-                    disabled={suite.contentAccess === false}
-                    onChange={(event) => setSuite({ ...suite, name: event.target.value })}
+          {suite && !accessFailed && (!canEdit || canImportFromThread) && (
+            <Card title="评测集与用例">
+              <Space direction="vertical" style={{ width: "100%" }}>
+                <Input
+                  aria-label="评测集名称"
+                  value={suite.name}
+                  disabled={suite.contentAccess === false}
+                  onChange={(event) => setSuite({ ...suite, name: event.target.value })}
+                />
+                <Input.TextArea
+                  aria-label="评测集用途说明"
+                  value={suite.description}
+                  disabled={suite.contentAccess === false}
+                  onChange={(event) => setSuite({ ...suite, description: event.target.value })}
+                />
+                {suite.contentAccess !== false && (
+                  <Select
+                    aria-label="评审模型"
+                    allowClear
+                    placeholder="选择评审模型（可选）"
+                    value={
+                      suite.reviewerModel === undefined
+                        ? undefined
+                        : JSON.stringify(suite.reviewerModel)
+                    }
+                    options={(reviewerModels.data?.models ?? []).map((model) => ({
+                      value: JSON.stringify(model),
+                      label: `${model.providerKey} · ${model.modelId}`,
+                    }))}
+                    onChange={(value) => {
+                      if (value === undefined) {
+                        const {
+                          reviewerModel: _model,
+                          reviewerRubric: _rubric,
+                          ...withoutReview
+                        } = suite;
+                        setSuite(withoutReview);
+                        return;
+                      }
+                      const reviewerModel = reviewerModels.data?.models.find(
+                        (model) => JSON.stringify(model) === value,
+                      );
+                      if (reviewerModel) {
+                        setSuite({
+                          ...suite,
+                          reviewerModel,
+                          reviewerRubric: suite.reviewerRubric ?? "",
+                        });
+                      }
+                    }}
                   />
+                )}
+                {suite.contentAccess !== false && suite.reviewerModel && (
                   <Input.TextArea
-                    aria-label="评测集用途说明"
-                    value={suite.description}
-                    disabled={suite.contentAccess === false}
-                    onChange={(event) => setSuite({ ...suite, description: event.target.value })}
+                    aria-label="评分标准"
+                    value={suite.reviewerRubric ?? ""}
+                    onChange={(event) => setSuite({ ...suite, reviewerRubric: event.target.value })}
                   />
-                  {suite.contentAccess !== false && (
-                    <Select
-                      aria-label="评审模型"
-                      allowClear
-                      placeholder="选择评审模型（可选）"
-                      value={
-                        suite.reviewerModel === undefined
-                          ? undefined
-                          : JSON.stringify(suite.reviewerModel)
-                      }
-                      options={(reviewerModels.data?.models ?? []).map((model) => ({
-                        value: JSON.stringify(model),
-                        label: `${model.providerKey} · ${model.modelId}`,
-                      }))}
-                      onChange={(value) => {
-                        if (value === undefined) {
-                          const {
-                            reviewerModel: _model,
-                            reviewerRubric: _rubric,
-                            ...withoutReview
-                          } = suite;
-                          setSuite(withoutReview);
-                          return;
-                        }
-                        const reviewerModel = reviewerModels.data?.models.find(
-                          (model) => JSON.stringify(model) === value,
-                        );
-                        if (reviewerModel) {
-                          setSuite({
-                            ...suite,
-                            reviewerModel,
-                            reviewerRubric: suite.reviewerRubric ?? "",
-                          });
-                        }
-                      }}
-                    />
-                  )}
-                  {suite.contentAccess !== false && suite.reviewerModel && (
-                    <Input.TextArea
-                      aria-label="评分标准"
-                      value={suite.reviewerRubric ?? ""}
-                      onChange={(event) =>
-                        setSuite({ ...suite, reviewerRubric: event.target.value })
-                      }
-                    />
-                  )}
-                  {suite.cases.map((testCase, index) => {
-                    const isRedactedImportedCase =
-                      suite.contentAccess === false &&
-                      (testCase.name === "[已脱敏导入用例]" || testCase.source !== undefined);
-                    return (
-                      <Card
-                        key={testCase.id}
-                        size="small"
-                        title={`用例 ${index + 1}`}
-                        extra={
-                          suite.contentAccess !== false ? (
-                            <Button
-                              size="small"
-                              danger
-                              onClick={() =>
-                                setSuite({
-                                  ...suite,
-                                  cases: suite.cases.filter(
-                                    (_item, itemIndex) => itemIndex !== index,
-                                  ),
-                                })
-                              }
-                            >
-                              删除用例
-                            </Button>
-                          ) : null
-                        }
-                      >
-                        <Space direction="vertical" style={{ width: "100%" }}>
-                          {suite.contentAccess !== false && testCase.source && (
-                            <Tag color="cyan">
-                              导入来源：{testCase.source.origin} · Thread {testCase.source.threadId}{" "}
-                              · Run {testCase.source.runId}
-                            </Tag>
-                          )}
-                          <Input
-                            aria-label="用例名称"
-                            disabled={isRedactedImportedCase || suite.contentAccess === false}
-                            value={testCase.name}
-                            onChange={(event) =>
+                )}
+                {suite.cases.map((testCase, index) => {
+                  const isRedactedImportedCase =
+                    suite.contentAccess === false &&
+                    (testCase.name === "[已脱敏导入用例]" || testCase.source !== undefined);
+                  return (
+                    <Card
+                      key={testCase.id}
+                      size="small"
+                      title={`用例 ${index + 1}`}
+                      extra={
+                        suite.contentAccess !== false ? (
+                          <Button
+                            size="small"
+                            danger
+                            onClick={() =>
                               setSuite({
                                 ...suite,
-                                cases: suite.cases.map((item, itemIndex) =>
-                                  itemIndex === index
-                                    ? { ...item, name: event.target.value }
-                                    : item,
+                                cases: suite.cases.filter(
+                                  (_item, itemIndex) => itemIndex !== index,
                                 ),
                               })
                             }
-                          />
-                          {suite.contentAccess === false ? (
-                            <Typography.Text type="secondary">
-                              无正文访问权限，输入与附件内容已隐藏
-                            </Typography.Text>
-                          ) : (
-                            <>
-                              <Input.TextArea
-                                aria-label="用户输入"
-                                value={testCase.inputText}
-                                onChange={(event) =>
+                          >
+                            删除用例
+                          </Button>
+                        ) : null
+                      }
+                    >
+                      <Space direction="vertical" style={{ width: "100%" }}>
+                        {suite.contentAccess !== false && testCase.source && (
+                          <Tag color="cyan">
+                            导入来源：{testCase.source.origin} · Thread {testCase.source.threadId} ·
+                            Run {testCase.source.runId}
+                          </Tag>
+                        )}
+                        <Input
+                          aria-label="用例名称"
+                          disabled={isRedactedImportedCase || suite.contentAccess === false}
+                          value={testCase.name}
+                          onChange={(event) =>
+                            setSuite({
+                              ...suite,
+                              cases: suite.cases.map((item, itemIndex) =>
+                                itemIndex === index ? { ...item, name: event.target.value } : item,
+                              ),
+                            })
+                          }
+                        />
+                        {suite.contentAccess === false ? (
+                          <Typography.Text type="secondary">
+                            无正文访问权限，输入与附件内容已隐藏
+                          </Typography.Text>
+                        ) : (
+                          <>
+                            <Input.TextArea
+                              aria-label="用户输入"
+                              value={testCase.inputText}
+                              onChange={(event) =>
+                                setSuite({
+                                  ...suite,
+                                  cases: suite.cases.map((item, itemIndex) =>
+                                    itemIndex === index
+                                      ? { ...item, inputText: event.target.value }
+                                      : item,
+                                  ),
+                                })
+                              }
+                            />
+                            {testCase.attachments.length > 0 && (
+                              <Space wrap>
+                                {testCase.attachments.map((att, attIndex) => (
+                                  <Space
+                                    key={
+                                      att.kind === "protected_copy"
+                                        ? att.copyId
+                                        : att.kind === "resource"
+                                          ? `${att.resourceId}:${att.versionId}`
+                                          : att.artifactId
+                                    }
+                                    size={4}
+                                  >
+                                    <Tag>
+                                      {att.kind === "protected_copy"
+                                        ? `${att.name}（受保护副本 · ${att.sizeBytes} B）`
+                                        : att.kind === "resource"
+                                          ? `Resource ${att.resourceId}`
+                                          : `Artifact ${att.artifactId}`}
+                                    </Tag>
+                                    {att.kind === "protected_copy" &&
+                                      api.readEvaluationProtectedAttachment && (
+                                        <Button
+                                          size="small"
+                                          onClick={async () => {
+                                            const readAttachment =
+                                              api.readEvaluationProtectedAttachment;
+                                            if (!readAttachment) return;
+                                            setAttachmentError(undefined);
+                                            try {
+                                              const blob = await readAttachment(
+                                                definitionId,
+                                                suite.id,
+                                                testCase.id,
+                                                att.copyId,
+                                              );
+                                              const url = URL.createObjectURL(blob);
+                                              const anchor = document.createElement("a");
+                                              anchor.href = url;
+                                              anchor.download = att.name;
+                                              anchor.click();
+                                              URL.revokeObjectURL(url);
+                                            } catch (caught) {
+                                              setAttachmentError(
+                                                caught instanceof Error
+                                                  ? caught.message
+                                                  : "下载受保护附件失败",
+                                              );
+                                            }
+                                          }}
+                                        >
+                                          下载受保护副本
+                                        </Button>
+                                      )}
+                                    <Button
+                                      size="small"
+                                      onClick={() =>
+                                        setSuite({
+                                          ...suite,
+                                          cases: suite.cases.map((item, itemIndex) =>
+                                            itemIndex === index
+                                              ? {
+                                                  ...item,
+                                                  attachments: item.attachments.filter(
+                                                    (_entry, entryIndex) => entryIndex !== attIndex,
+                                                  ),
+                                                }
+                                              : item,
+                                          ),
+                                        })
+                                      }
+                                    >
+                                      移除附件
+                                    </Button>
+                                  </Space>
+                                ))}
+                              </Space>
+                            )}
+                          </>
+                        )}
+                        {suite.contentAccess !== false &&
+                          testCase.assertions.map((assertion, assertionIndex) => (
+                            <Space
+                              key={`${testCase.id}-${assertionKey(testCase.assertions, assertion)}`}
+                            >
+                              <Select
+                                aria-label="断言类型"
+                                disabled={isRedactedImportedCase || suite.contentAccess === false}
+                                value={assertion.kind}
+                                options={[
+                                  { value: "text_contains", label: "回复包含文本" },
+                                  { value: "text_regex", label: "回复匹配正则" },
+                                  { value: "tool_called", label: "调用指定工具" },
+                                  { value: "artifact_exists", label: "产出 Artifact" },
+                                  { value: "model_score", label: "评审模型评分" },
+                                ]}
+                                onChange={(kind) =>
                                   setSuite({
                                     ...suite,
                                     cases: suite.cases.map((item, itemIndex) =>
                                       itemIndex === index
-                                        ? { ...item, inputText: event.target.value }
+                                        ? {
+                                            ...item,
+                                            assertions: item.assertions.map((entry, entryIndex) =>
+                                              entryIndex === assertionIndex
+                                                ? kind === "text_contains"
+                                                  ? { kind, value: "" }
+                                                  : kind === "text_regex"
+                                                    ? { kind, pattern: "" }
+                                                    : kind === "tool_called"
+                                                      ? { kind, toolName: "" }
+                                                      : kind === "artifact_exists"
+                                                        ? { kind }
+                                                        : { kind, minimumScore: 0.7 }
+                                                : entry,
+                                            ),
+                                          }
                                         : item,
                                     ),
                                   })
                                 }
                               />
-                              {testCase.attachments.length > 0 && (
-                                <Space wrap>
-                                  {testCase.attachments.map((att, attIndex) => (
-                                    <Space
-                                      key={
-                                        att.kind === "protected_copy"
-                                          ? att.copyId
-                                          : att.kind === "resource"
-                                            ? `${att.resourceId}:${att.versionId}`
-                                            : att.artifactId
+                              <Input
+                                aria-label="断言值"
+                                disabled={isRedactedImportedCase || suite.contentAccess === false}
+                                value={
+                                  "value" in assertion
+                                    ? assertion.value
+                                    : "pattern" in assertion
+                                      ? assertion.pattern
+                                      : "toolName" in assertion
+                                        ? assertion.toolName
+                                        : assertion.kind === "model_score"
+                                          ? String(assertion.minimumScore)
+                                          : (assertion.name ?? "")
+                                }
+                                onChange={(event) =>
+                                  setSuite({
+                                    ...suite,
+                                    cases: suite.cases.map((item, itemIndex) =>
+                                      itemIndex === index
+                                        ? {
+                                            ...item,
+                                            assertions: item.assertions.map((entry, entryIndex) => {
+                                              if (entryIndex !== assertionIndex) return entry;
+                                              if (entry.kind === "text_contains")
+                                                return { ...entry, value: event.target.value };
+                                              if (entry.kind === "text_regex")
+                                                return {
+                                                  ...entry,
+                                                  pattern: event.target.value,
+                                                };
+                                              if (entry.kind === "tool_called")
+                                                return {
+                                                  ...entry,
+                                                  toolName: event.target.value,
+                                                };
+                                              if (entry.kind === "model_score")
+                                                return {
+                                                  ...entry,
+                                                  minimumScore: Number(event.target.value),
+                                                };
+                                              return { ...entry, name: event.target.value };
+                                            }),
+                                          }
+                                        : item,
+                                    ),
+                                  })
+                                }
+                              />
+                            </Space>
+                          ))}
+                        {!isRedactedImportedCase && suite.contentAccess !== false && (
+                          <Button
+                            onClick={() =>
+                              setSuite({
+                                ...suite,
+                                cases: suite.cases.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? {
+                                        ...item,
+                                        assertions: [
+                                          ...item.assertions,
+                                          { kind: "text_contains", value: "" },
+                                        ],
                                       }
-                                      size={4}
-                                    >
-                                      <Tag>
-                                        {att.kind === "protected_copy"
-                                          ? `${att.name}（受保护副本 · ${att.sizeBytes} B）`
-                                          : att.kind === "resource"
-                                            ? `Resource ${att.resourceId}`
-                                            : `Artifact ${att.artifactId}`}
-                                      </Tag>
-                                      {att.kind === "protected_copy" &&
-                                        api.readEvaluationProtectedAttachment && (
-                                          <Button
-                                            size="small"
-                                            onClick={async () => {
-                                              const readAttachment =
-                                                api.readEvaluationProtectedAttachment;
-                                              if (!readAttachment) return;
-                                              setAttachmentError(undefined);
-                                              try {
-                                                const blob = await readAttachment(
-                                                  definitionId,
-                                                  suite.id,
-                                                  testCase.id,
-                                                  att.copyId,
-                                                );
-                                                const url = URL.createObjectURL(blob);
-                                                const anchor = document.createElement("a");
-                                                anchor.href = url;
-                                                anchor.download = att.name;
-                                                anchor.click();
-                                                URL.revokeObjectURL(url);
-                                              } catch (caught) {
-                                                setAttachmentError(
-                                                  caught instanceof Error
-                                                    ? caught.message
-                                                    : "下载受保护附件失败",
-                                                );
-                                              }
-                                            }}
-                                          >
-                                            下载受保护副本
-                                          </Button>
-                                        )}
-                                      <Button
-                                        size="small"
-                                        onClick={() =>
-                                          setSuite({
-                                            ...suite,
-                                            cases: suite.cases.map((item, itemIndex) =>
-                                              itemIndex === index
-                                                ? {
-                                                    ...item,
-                                                    attachments: item.attachments.filter(
-                                                      (_entry, entryIndex) =>
-                                                        entryIndex !== attIndex,
-                                                    ),
-                                                  }
-                                                : item,
-                                            ),
-                                          })
-                                        }
-                                      >
-                                        移除附件
-                                      </Button>
-                                    </Space>
-                                  ))}
-                                </Space>
-                              )}
-                            </>
-                          )}
-                          {suite.contentAccess !== false &&
-                            testCase.assertions.map((assertion, assertionIndex) => (
-                              <Space
-                                key={`${testCase.id}-${assertionKey(testCase.assertions, assertion)}`}
-                              >
-                                <Select
-                                  aria-label="断言类型"
-                                  disabled={isRedactedImportedCase || suite.contentAccess === false}
-                                  value={assertion.kind}
-                                  options={[
-                                    { value: "text_contains", label: "回复包含文本" },
-                                    { value: "text_regex", label: "回复匹配正则" },
-                                    { value: "tool_called", label: "调用指定工具" },
-                                    { value: "artifact_exists", label: "产出 Artifact" },
-                                    { value: "model_score", label: "评审模型评分" },
-                                  ]}
-                                  onChange={(kind) =>
-                                    setSuite({
-                                      ...suite,
-                                      cases: suite.cases.map((item, itemIndex) =>
-                                        itemIndex === index
-                                          ? {
-                                              ...item,
-                                              assertions: item.assertions.map(
-                                                (entry, entryIndex) =>
-                                                  entryIndex === assertionIndex
-                                                    ? kind === "text_contains"
-                                                      ? { kind, value: "" }
-                                                      : kind === "text_regex"
-                                                        ? { kind, pattern: "" }
-                                                        : kind === "tool_called"
-                                                          ? { kind, toolName: "" }
-                                                          : kind === "artifact_exists"
-                                                            ? { kind }
-                                                            : { kind, minimumScore: 0.7 }
-                                                    : entry,
-                                              ),
-                                            }
-                                          : item,
-                                      ),
-                                    })
-                                  }
-                                />
-                                <Input
-                                  aria-label="断言值"
-                                  disabled={isRedactedImportedCase || suite.contentAccess === false}
-                                  value={
-                                    "value" in assertion
-                                      ? assertion.value
-                                      : "pattern" in assertion
-                                        ? assertion.pattern
-                                        : "toolName" in assertion
-                                          ? assertion.toolName
-                                          : assertion.kind === "model_score"
-                                            ? String(assertion.minimumScore)
-                                            : (assertion.name ?? "")
-                                  }
-                                  onChange={(event) =>
-                                    setSuite({
-                                      ...suite,
-                                      cases: suite.cases.map((item, itemIndex) =>
-                                        itemIndex === index
-                                          ? {
-                                              ...item,
-                                              assertions: item.assertions.map(
-                                                (entry, entryIndex) => {
-                                                  if (entryIndex !== assertionIndex) return entry;
-                                                  if (entry.kind === "text_contains")
-                                                    return { ...entry, value: event.target.value };
-                                                  if (entry.kind === "text_regex")
-                                                    return {
-                                                      ...entry,
-                                                      pattern: event.target.value,
-                                                    };
-                                                  if (entry.kind === "tool_called")
-                                                    return {
-                                                      ...entry,
-                                                      toolName: event.target.value,
-                                                    };
-                                                  if (entry.kind === "model_score")
-                                                    return {
-                                                      ...entry,
-                                                      minimumScore: Number(event.target.value),
-                                                    };
-                                                  return { ...entry, name: event.target.value };
-                                                },
-                                              ),
-                                            }
-                                          : item,
-                                      ),
-                                    })
-                                  }
-                                />
-                              </Space>
-                            ))}
-                          {!isRedactedImportedCase && suite.contentAccess !== false && (
-                            <Button
-                              onClick={() =>
-                                setSuite({
-                                  ...suite,
-                                  cases: suite.cases.map((item, itemIndex) =>
-                                    itemIndex === index
-                                      ? {
-                                          ...item,
-                                          assertions: [
-                                            ...item.assertions,
-                                            { kind: "text_contains", value: "" },
-                                          ],
-                                        }
-                                      : item,
-                                  ),
-                                })
-                              }
-                            >
-                              添加断言
-                            </Button>
-                          )}
-                        </Space>
-                      </Card>
-                    );
-                  })}
-                  <Space>
-                    <Button
-                      disabled={suite.contentAccess === false}
-                      onClick={() =>
-                        setSuite({
-                          ...suite,
-                          cases: [
-                            ...suite.cases,
-                            {
-                              id: `case_${crypto.randomUUID().replaceAll("-", "")}`,
-                              name: "新用例",
-                              inputText: "",
-                              attachments: [],
-                              assertions: [],
-                            },
-                          ],
-                        })
-                      }
-                    >
-                      添加用例
-                    </Button>
-                    <Button
-                      type="primary"
-                      loading={save.isPending}
-                      disabled={suite.contentAccess === false}
-                      onClick={() => save.mutate(suite)}
-                    >
-                      保存评测集
-                    </Button>
-                  </Space>
-                  {save.isError && (
-                    <Alert type="error" title="评测集保存失败，请检查输入并重试。" />
-                  )}
-                  {attachmentError && <Alert type="error" title={attachmentError} />}
+                                    : item,
+                                ),
+                              })
+                            }
+                          >
+                            添加断言
+                          </Button>
+                        )}
+                      </Space>
+                    </Card>
+                  );
+                })}
+                <Space>
+                  <Button
+                    disabled={suite.contentAccess === false}
+                    onClick={() =>
+                      setSuite({
+                        ...suite,
+                        cases: [
+                          ...suite.cases,
+                          {
+                            id: `case_${crypto.randomUUID().replaceAll("-", "")}`,
+                            name: "新用例",
+                            inputText: "",
+                            attachments: [],
+                            assertions: [],
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    添加用例
+                  </Button>
+                  <Button
+                    type="primary"
+                    loading={save.isPending}
+                    disabled={suite.contentAccess === false}
+                    onClick={() => save.mutate(suite)}
+                  >
+                    保存评测集
+                  </Button>
                 </Space>
-              </Card>
-            )}
+                {save.isError && <Alert type="error" title="评测集保存失败，请检查输入并重试。" />}
+                {attachmentError && <Alert type="error" title={attachmentError} />}
+              </Space>
+            </Card>
+          )}
           <EvaluationThreadImportModal
             open={importModalOpen && canImportFromThread}
             definitionId={definitionId}
@@ -657,7 +642,6 @@ function SessionEvaluations({
 }
 
 function EvaluationRunsPanel({
-  verifying,
   session,
   definitionId,
   suite,
@@ -668,7 +652,6 @@ function EvaluationRunsPanel({
 }: {
   readonly definitionId: string;
   readonly suite: EvaluationSuite | undefined;
-  readonly verifying: boolean;
   readonly session: string;
   readonly onAccessRevoked: () => void;
   readonly agents: AgentDefinitionApiContract;
@@ -813,8 +796,6 @@ function EvaluationRunsPanel({
         {detail.isError && <Alert type="error" title="评测结果读取失败。" />}
         {canReadDetails &&
           !accessRevoked &&
-          !verifying &&
-          !detail.isFetching &&
           detail.isSuccess &&
           detail.isFetchedAfterMount &&
           detail.data && (
@@ -871,8 +852,6 @@ function EvaluationRunsPanel({
         </Space>
         {canReadDetails &&
           !accessRevoked &&
-          !verifying &&
-          !comparison.isFetching &&
           comparison.isSuccess &&
           comparison.isFetchedAfterMount &&
           comparison.data && (

@@ -26,7 +26,7 @@ export async function readEvaluationGateDecisions(
   definitionId: string,
   revisionId: string,
 ): Promise<EvaluationGateDecision[]> {
-  // 证据与回退状态必须在同一数据库快照判定。只读取结果的结构列，不取断言或评审正文。
+  // 用同一查询快照验证作业与结果一一对应，不读取断言或评审正文。
   const { rows } = await client.query<
     EvaluationGateRule & {
       suite_version: string;
@@ -46,13 +46,22 @@ export async function readEvaluationGateDecisions(
     LEFT JOIN LATERAL (
       SELECT b.id,b.total_cases,counts.passed FROM agent_evaluation_runs b
       CROSS JOIN LATERAL (
-        SELECT count(*)::int AS total,count(*) FILTER (WHERE r.outcome='passed')::int AS passed,
-          bool_or(r.outcome='cancelled') AS cancelled
-        FROM agent_evaluation_results r WHERE r.evaluation_run_id=b.id AND r.suite_id=b.suite_id
+        SELECT count(*)::int AS population,count(*) FILTER (WHERE r.outcome='passed')::int AS passed,
+          count(*) FILTER (WHERE j.suite_id=b.suite_id AND j.tenant_id=b.tenant_id
+            AND r.tenant_id=j.tenant_id AND r.run_id=j.run_id AND j.run_id=j.planned_run_id
+            AND r.run_origin=j.run_origin AND j.run_origin='evaluation'
+            AND j.claim_token IS NULL AND j.lease_until IS NULL
+            AND j.status=CASE r.outcome WHEN 'passed' THEN 'completed' WHEN 'failed' THEN 'failed' WHEN 'unknown' THEN 'unknown' END
+          )::int AS settled
+        FROM (SELECT suite_id,case_id,tenant_id,run_id,run_origin,planned_run_id,claim_token,lease_until,status
+              FROM agent_evaluation_case_jobs WHERE evaluation_run_id=b.id) j
+        FULL JOIN (SELECT suite_id,case_id,tenant_id,run_id,run_origin,outcome
+                   FROM agent_evaluation_results WHERE evaluation_run_id=b.id) r USING (suite_id,case_id)
       ) counts
       WHERE b.suite_id=s.id AND b.definition_id=$1 AND b.revision_id=$2 AND b.suite_version=s.content_version
         AND s.archived_at IS NULL AND b.status='completed' AND b.total_cases>0 AND b.finished_at IS NOT NULL
-        AND b.cancel_requested_at IS NULL AND b.cancelled_at IS NULL AND counts.total=b.total_cases AND NOT counts.cancelled
+        AND b.cancel_requested_at IS NULL AND b.cancelled_at IS NULL
+        AND counts.population=b.total_cases AND counts.settled=b.total_cases
       ORDER BY b.finished_at DESC,b.id DESC LIMIT 1
     ) e ON true WHERE g.definition_id=$1 ORDER BY g.suite_id`,
     [definitionId, revisionId],

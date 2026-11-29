@@ -1288,6 +1288,29 @@ async function hasEvaluationGateState(client: PoolClient, schema: string): Promi
   return result.rows[0]?.present === true;
 }
 
+const evaluationBatchSettlementColumns = [
+  "status",
+  "cancel_requested_at",
+  "passed_cases",
+  "failed_cases",
+  "unknown_cases",
+  "finished_at",
+  "cancelled_at",
+];
+
+async function hasBoundEvaluationGateEvidence(
+  client: PoolClient,
+  schema: string,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_attribute
+      WHERE attrelid=to_regclass(format('%I.agent_definition_audits',$1::text))
+        AND attname='evaluation_gate_evidence_version' AND NOT attisdropped) AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationImportState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_case_attachments',$1::text)) IS NOT NULL
@@ -2866,10 +2889,15 @@ async function assertAdminControlBoundary(
     allowed.set("agent_definition_commands", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_definition_audits", new Set(["SELECT", "INSERT"]));
   }
+  const boundEvaluationEvidence =
+    enabled && (await hasBoundEvaluationGateEvidence(client, context.schema));
   if (enabled) {
     allowed.set("agent_evaluation_suites", new Set(["SELECT", "INSERT", "UPDATE", "DELETE"]));
     allowed.set("agent_evaluation_cases", new Set(["INSERT", "UPDATE", "DELETE"]));
-    allowed.set("agent_evaluation_runs", new Set(["SELECT", "INSERT", "UPDATE"]));
+    allowed.set(
+      "agent_evaluation_runs",
+      new Set(boundEvaluationEvidence ? ["SELECT", "INSERT"] : ["SELECT", "INSERT", "UPDATE"]),
+    );
     allowed.set("agent_evaluation_results", new Set(["SELECT", "INSERT"]));
     if (await hasAgentEvaluationReviewState(client, context.schema)) {
       allowed.set(
@@ -2993,6 +3021,8 @@ async function assertAdminControlBoundary(
     );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_definition_tenants", new Set(["available"]));
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
+  if (boundEvaluationEvidence)
+    updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
     updatePolicy.set(
       "agent_evaluation_case_jobs",
@@ -4438,9 +4468,16 @@ async function grantAdminControlAccess(
              ? `GRANT SELECT(id,suite_id,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
              : `GRANT SELECT(id,suite_id,name,assertions,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
 }
-         GRANT SELECT,INSERT,UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_runs TO ${control};
          GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_results TO ${control};
          GRANT SELECT ON TABLE ${schema}.admin_evaluation_case_projection TO ${control}`,
+      );
+      await client.query(
+        (await hasBoundEvaluationGateEvidence(client, context.schema))
+          ? `REVOKE UPDATE ON TABLE ${schema}.agent_evaluation_runs FROM ${control};
+             GRANT UPDATE(${evaluationBatchSettlementColumns.join(",")})
+               ON TABLE ${schema}.agent_evaluation_runs TO ${control}`
+          : `GRANT UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control}`,
       );
     }
     if (await hasAgentEvaluationExecutionState(client, context.schema)) {

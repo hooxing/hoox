@@ -986,14 +986,15 @@ export class PgAgentDefinitionRepository
           evaluationGateWarnings: unmetEvaluationGateWarnings(rules),
         };
         await client.query(
-          `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason,evaluation_gate_details)
-           VALUES($1,$2,$3,'published',$4,'发布 Agent Revision',$5::jsonb)`,
+          `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason,evaluation_gate_details,evaluation_gate_evidence_version)
+           VALUES($1,$2,$3,'published',$4,'发布 Agent Revision',$5::jsonb,$6)`,
           [
             input.actorUserId,
             input.definitionId,
             input.revisionId,
             row.generation,
             rules.length ? JSON.stringify(rules) : null,
+            rules.length ? 1 : null,
           ],
         );
         await recordCommand(client, input.idempotencyKey, request, result);

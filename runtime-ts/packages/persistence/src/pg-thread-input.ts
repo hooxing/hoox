@@ -17,6 +17,7 @@ import {
   activateNextThreadRun,
   LegacyRunDrainRequiredError,
   lockOrCreateThreadExecutionHead,
+  serializeThreadInputAttachments,
 } from "./pg-thread-run-queue.js";
 import {
   enqueueThreadTitleGeneration,
@@ -34,29 +35,11 @@ import {
 } from "./postgres.js";
 
 const maxInputBytes = 1_048_576;
-const attachmentIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 function serializeAttachments(
   attachments: Parameters<ThreadInputRoutingPort["submit"]>[0]["attachments"],
 ): string {
-  if (attachments.length > 20) throw new TypeError("Thread 输入附件数量无效");
-  const seen = new Set<string>();
-  const value: Record<string, Record<string, number>> = Object.create(null);
-  attachments.forEach((attachment, ordinal) => {
-    if (
-      !attachmentIdPattern.test(attachment.resourceId) ||
-      !attachmentIdPattern.test(attachment.versionId)
-    ) {
-      throw new TypeError("Thread 输入附件身份无效");
-    }
-    const identity = `${attachment.resourceId}\0${attachment.versionId}`;
-    if (seen.has(identity)) throw new TypeError("Thread 输入附件不能重复");
-    seen.add(identity);
-    const versions = value[attachment.resourceId] ?? Object.create(null);
-    versions[attachment.versionId] = ordinal;
-    value[attachment.resourceId] = versions;
-  });
-  return JSON.stringify(value);
+  return serializeThreadInputAttachments(attachments);
 }
 
 function safeSequence(value: unknown, name: string): number {

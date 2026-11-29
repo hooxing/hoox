@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { evaluationUploadBlobKeyPrefix } from "@hoox/resource";
 import {
   type BlobCommitSnapshot,
   type BlobCommitStatePort,
@@ -11,12 +12,21 @@ import type {
   StableBlobGcPort,
   StableBlobLifecycleAllocationPort,
   StableBlobRef,
+  StagedBlobRef,
+  TenantBlobScope,
+  PutStagingBlobInput,
 } from "./blob-store.js";
 
 export type ResourceBlobCommitRepository = BlobCommitStatePort &
   BlobReferenceCommitPort &
   StableBlobLifecycleAllocationPort &
   Pick<StableBlobGcClaimPort, "resolveLifecycle"> & {
+    claimEvaluationStagingUpload?(scope: TenantBlobScope, operationId: string): Promise<boolean>;
+    markEvaluationStagingRejected?(scope: TenantBlobScope, operationId: string): Promise<void>;
+    abandonEvaluationStagingUpload?(
+      snapshot: BlobCommitSnapshot,
+      uploadState: EvaluationStagingPendingUploadState,
+    ): Promise<void>;
     releaseUnattachedResourceReference(input: {
       readonly scope: { readonly tenantId: string };
       readonly referenceId: string;
@@ -29,9 +39,29 @@ export type ResourceBlobCommitRepository = BlobCommitStatePort &
     }): Promise<readonly PersistResourceBlobResult[]>;
   };
 
+export type EvaluationStagingPendingUploadState = "not_admitted" | "admitted" | "rejected";
+export type EvaluationStagingUploadState =
+  | EvaluationStagingPendingUploadState
+  | "confirmed"
+  | "fenced";
+
+export interface EvaluationStagingObjectStore {
+  putEvaluationStaging(input: PutStagingBlobInput): Promise<StagedBlobRef | "rejected">;
+  fenceEvaluationStaging(scope: TenantBlobScope, staged: StagedBlobRef): Promise<void>;
+}
+
 export interface PersistResourceBlobResult {
   readonly referenceId: string;
   readonly blob: StableBlobRef & { readonly purpose: "resource" };
+}
+
+export const evaluationBlobOperationPrefix = "deliver-eval-";
+
+export function resourceBlobOperationId(tenantId: string, idempotencyKey: string): string {
+  const prefix = idempotencyKey.startsWith(evaluationUploadBlobKeyPrefix)
+    ? evaluationBlobOperationPrefix
+    : "deliver-";
+  return `${prefix}${createHash("sha256").update(`${tenantId}\0${idempotencyKey}`, "utf8").digest("hex")}`;
 }
 
 /** 为 deliver_file 持久化 resource-purpose 字节；每一步都可从 PG snapshot 幂等恢复。 */
@@ -41,6 +71,7 @@ export class DurableResourceBlobWriter {
     private readonly blobs: BlobStore,
     private readonly maxBytes: number,
     private readonly gc?: StableBlobGcPort,
+    private readonly evaluationStaging?: EvaluationStagingObjectStore,
   ) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
       throw new TypeError("Resource Blob 配额无效");
@@ -115,11 +146,7 @@ export class DurableResourceBlobWriter {
     }
     const actual = createHash("sha256").update(input.body).digest("hex");
     if (actual !== input.sha256) throw new Error("RESOURCE_BLOB_INTEGRITY_MISMATCH");
-    const digest = createHash("sha256")
-      .update(`${input.tenantId}\0${input.idempotencyKey}`, "utf8")
-      .digest("hex");
-    const operationId = `deliver-${digest}`;
-    const uploadId = `deliver-${digest}`;
+    const operationId = resourceBlobOperationId(input.tenantId, input.idempotencyKey);
     const scope = { tenantId: input.tenantId };
     let snapshot = await this.repository.load(scope, operationId);
     if (snapshot === undefined) {
@@ -139,35 +166,97 @@ export class DurableResourceBlobWriter {
     if (snapshot === undefined) throw new Error("RESOURCE_BLOB_STATE_UNAVAILABLE");
     for (let step = 0; step < 32; step += 1) {
       if (!matches(snapshot, input)) throw new Error("RESOURCE_BLOB_IDEMPOTENCY_CONFLICT");
-      const result = await this.advance(snapshot, input.body, input.mediaType, uploadId);
+      const result = await this.advance(snapshot, input);
       if ("result" in result) return result.result;
       snapshot = result.snapshot;
     }
     throw new Error("RESOURCE_BLOB_STATE_STALLED");
   }
 
+  async reconcileReleasedEvaluationBlob(
+    scope: TenantBlobScope,
+    operationId: string,
+    uploadState: EvaluationStagingUploadState,
+  ): Promise<void> {
+    if (!operationId.startsWith(evaluationBlobOperationPrefix)) {
+      throw new Error("RESOURCE_BLOB_EVALUATION_OPERATION_REQUIRED");
+    }
+    let snapshot = await this.repository.load(scope, operationId);
+    for (let step = 0; step < 32 && snapshot !== undefined; step += 1) {
+      if (snapshot.status === "completed" || snapshot.status === "abandoned") return;
+      if (snapshot.status === "upload_pending") {
+        if (
+          this.repository.abandonEvaluationStagingUpload === undefined ||
+          uploadState === "confirmed" ||
+          uploadState === "fenced"
+        )
+          return;
+        if (uploadState === "admitted") {
+          if (
+            this.evaluationStaging === undefined ||
+            snapshot.expectedPurpose !== "resource" ||
+            snapshot.expectedSha256 === undefined ||
+            snapshot.expectedSize === undefined
+          )
+            return;
+          // 可能已发出的条件 PUT 不靠 HEAD 推断静默；围栏写成功后必须保留该键。
+          await this.evaluationStaging.fenceEvaluationStaging(scope, {
+            kind: "staging",
+            tenantId: scope.tenantId,
+            purpose: "resource",
+            uploadId: operationId,
+            sha256: snapshot.expectedSha256,
+            size: snapshot.expectedSize,
+            mediaType: "application/octet-stream",
+          });
+        }
+        await this.repository.abandonEvaluationStagingUpload(snapshot, uploadState);
+        return;
+      }
+      const result = await this.advance(snapshot);
+      if ("result" in result) return;
+      snapshot = result.snapshot;
+    }
+  }
+
+  private async putEvaluationStaging(input: PutStagingBlobInput): Promise<StagedBlobRef> {
+    if (
+      this.evaluationStaging === undefined ||
+      !(await this.repository.claimEvaluationStagingUpload?.(input.scope, input.uploadId))
+    )
+      throw new Error("RESOURCE_BLOB_EVALUATION_UPLOAD_CLOSED");
+    const staged = await this.evaluationStaging.putEvaluationStaging(input);
+    if (staged === "rejected") {
+      await this.repository.markEvaluationStagingRejected?.(input.scope, input.uploadId);
+      throw new Error("RESOURCE_BLOB_EVALUATION_UPLOAD_REJECTED");
+    }
+    return staged;
+  }
+
   private async advance(
     snapshot: BlobCommitSnapshot,
-    body: Uint8Array,
-    mediaType: string,
-    uploadId: string,
+    upload?: { readonly body: Uint8Array; readonly mediaType: string },
   ): Promise<
     { readonly snapshot: BlobCommitSnapshot } | { readonly result: PersistResourceBlobResult }
   > {
     const scope = snapshot.scope;
     switch (snapshot.status) {
       case "upload_pending": {
-        const staged = await this.blobs.putStaging({
+        if (upload === undefined) throw new Error("RESOURCE_BLOB_UPLOAD_UNAVAILABLE");
+        const input: PutStagingBlobInput = {
           scope,
           purpose: "resource",
-          uploadId,
-          body,
-          mediaType,
+          uploadId: snapshot.operationId,
+          body: upload.body,
+          mediaType: upload.mediaType,
           ...(snapshot.expectedSha256 === undefined
             ? {}
             : { expectedSha256: snapshot.expectedSha256 }),
           ...(snapshot.expectedSize === undefined ? {} : { expectedSize: snapshot.expectedSize }),
-        });
+        };
+        const staged = snapshot.operationId.startsWith(evaluationBlobOperationPrefix)
+          ? await this.putEvaluationStaging(input)
+          : await this.blobs.putStaging(input);
         return this.next(
           snapshot,
           transitionBlobCommit(snapshot, { type: "stage_verified", staged }),

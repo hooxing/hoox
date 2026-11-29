@@ -52,6 +52,30 @@ production 入口对非空 `NODE_*` 默认拒绝，只允许镜像固定的 `NOD
 
 `API_PUBLIC_ORIGIN` 是浏览器/API 对外 origin；`S3_PUBLIC_ENDPOINT` 必须使用不同的专用对象 origin，禁止通过应用同源路径代理对象正文。
 
+内部 API 端点（`/internal/`）只供控制面从私网或本机回环调用。生产入口必须拒绝直接或经重写访问这些端点，包括从 `/api/internal/` 去掉 `/api` 前缀的转发；不得将 Runtime API 的内部监听直接暴露给公网。Demo Nginx 与两个工作台的开发代理都会拒绝该前缀。
+
+D5 数据迁移应用后，部署失败不得自动回滚到旧镜像：旧 Admin Control 镜像可能仍直接读取已被撤权的敏感列。[Demo 发布](./demo-cd.md#失败与回滚)使用迁移器在实际目标事务提交后返回的新增迁移数；应用过新迁移或无法确认结果时，保留数据库和待前向修复标记，后续发布即使没有新迁移也不能自动启动旧镜像，直到成功验收。此类发布故障统一采用前向修复——保留新数据库，修复问题后发布新版本；不要为应用回滚执行 D5 down 迁移，也不要假定旧镜像兼容新的敏感列 ACL。
+
+生产故障采用前向修复；下行迁移仅用于允许破坏性回退的测试或开发环境。需要下行时，先从入口停用导入、下载和评测启动请求，保留 Control/API 的对账链路；取消或等待在途批次，删除要退役的导入用例及相关批次历史。
+
+确认排空时，用迁移身份在目标 Schema 只读核对以下记录；任一阻断集合非空都应继续对账，而不是直接删除台账：
+
+- `agent_evaluation_attachment_commands`：复制命令须为 `reclaimed` 或 `fenced`；其他命令不能停在 `issued`、`executing` 或 `unknown`。
+- `agent_evaluation_case_attachments`、`agent_evaluation_batch_attachments`、`agent_evaluation_released_blobs`：均须为空；评测用例和用例快照也不得仍引用导入来源。
+- `agent_evaluation_materialization_staging`：没有 `preparing`、`staged` 或 `release_pending`。按 `tenant_id` 和 `blob_operation_id` 关联 `blob_commits` 核对失败物化：未签发 PUT 许可或确认被拒绝可直接终止；结果未知须记录 `upload_state='fenced'`，关联操作为 `abandoned`。已确认上传的失败物化须等引用及 GC 对账完成。不要把一次 HEAD 未发现对象视为已释放。
+
+核对通过后再停内部命令链路并执行下行迁移；迁移持锁复核，拒绝仍有阻断记录的下行操作。
+
+启用真实对话附件导入前，必须核验实际部署的 OSS RAM 或 S3 IAM 策略。Admin Control 的轨迹身份只读轨迹对象，Skill Publisher 身份只访问 Skill 发布所需对象；两者都不能读取源 `resource` 对象或直接访问评测受保护副本。对 API 对象身份按用途分别核对权限：
+
+- **既有 Runtime 权限**：保留正常 Runtime 所需的租户对象权限。导入读取源 Resource 时，API 只操作数据库核准的精确物理键；物化成功后的稳定 Resource 仍按既有 Runtime 的引用和回收规则处理。
+- **评测目录副本附加权限**：只在受保护副本专用前缀增加读、条件创建、普通覆盖写围栏和删除权限，不扩展到无关前缀。
+- **执行者 Tenant 暂存**：通过 Runtime Blob 句柄访问该 Tenant 的 `staging/resource/deliver-eval-*` 键，允许条件创建、为晋升读取和校验暂存对象、正常清理时删除已确认的对象，以及为未确认写入执行同键普通覆盖。未知写入必须保留围栏，不能用删除代替覆盖。
+
+用部署等价的身份分别验证允许的条件创建、普通覆盖、读回和按状态清理，以及未获准前缀的拒绝用例。MinIO 回退策略或示例凭据不同不能证明实际 OSS 隔离。
+
+受保护副本前缀和执行者租户的 `staging/resource/deliver-eval-*` 键都必须支持同键条件创建与普通覆盖的原子顺序。上线验收须验证写入零字节围栏后，同键迟到的条件写入被拒绝。这些键不得开启保留旧字节的版本控制或保留规则，也不得由生命周期规则自动删除其围栏；不能提供此保证时不得启用附件导入。不要以删围栏代替排空。
+
 ## 正式生产发布前必须完成
 
 1. 为 API、Scheduler、Worker 建立生产镜像构建方式，从受保护分支的绿色 CI 提交构建一次并记录不可变 digest。

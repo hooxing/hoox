@@ -74,6 +74,42 @@ export const EvaluationAssertionSchema = Type.Union([
 ]);
 export type EvaluationAssertion = Static<typeof EvaluationAssertionSchema>;
 
+const TimestampSchema = Type.String({ format: "date-time" });
+
+export const EvaluationCaseSourceOriginSchema = Type.Union([
+  Type.Literal("normal"),
+  Type.Literal("api"),
+]);
+export type EvaluationCaseSourceOrigin = Static<typeof EvaluationCaseSourceOriginSchema>;
+
+export const EvaluationCaseSourceSchema = Type.Object(
+  {
+    origin: EvaluationCaseSourceOriginSchema,
+    tenantId: IdSchema,
+    threadId: IdSchema,
+    runId: IdSchema,
+    importedAt: TimestampSchema,
+    importedByUserId: IdSchema,
+    importAuditId: IdSchema,
+  },
+  strict,
+);
+export type EvaluationCaseSource = Static<typeof EvaluationCaseSourceSchema>;
+
+export const EvaluationProtectedCopyAttachmentSchema = Type.Object(
+  {
+    kind: Type.Literal("protected_copy"),
+    copyId: IdSchema,
+    name: Type.String({ minLength: 1, maxLength: 255 }),
+    mediaType: Type.String({ minLength: 1, maxLength: 255 }),
+    sizeBytes: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+  },
+  strict,
+);
+export type EvaluationProtectedCopyAttachment = Static<
+  typeof EvaluationProtectedCopyAttachmentSchema
+>;
+
 export const EvaluationCaseSchema = Type.Object(
   {
     id: IdSchema,
@@ -86,10 +122,12 @@ export const EvaluationCaseSchema = Type.Object(
           { kind: Type.Literal("resource"), resourceId: IdSchema, versionId: IdSchema },
           strict,
         ),
+        EvaluationProtectedCopyAttachmentSchema,
       ]),
       { maxItems: 32 },
     ),
     assertions: Type.Array(EvaluationAssertionSchema, { maxItems: 64 }),
+    source: Type.Optional(EvaluationCaseSourceSchema),
   },
   strict,
 );
@@ -190,6 +228,7 @@ export type EvaluationRunDetail = Static<typeof EvaluationRunDetailSchema>;
 
 export const EvaluationComparisonSchema = Type.Object(
   {
+    contentAccess: Type.Boolean(),
     suiteId: IdSchema,
     left: EvaluationRunSummarySchema,
     right: EvaluationRunSummarySchema,
@@ -211,3 +250,156 @@ export const EvaluationComparisonSchema = Type.Object(
   strict,
 );
 export type EvaluationComparison = Static<typeof EvaluationComparisonSchema>;
+
+export const EvaluationImportSourceRunsQuerySchema = Type.Object(
+  {
+    tenantId: Type.Optional(IdSchema),
+    threadId: Type.Optional(IdSchema),
+    runId: Type.Optional(IdSchema),
+    agentDefinitionId: Type.Optional(IdSchema),
+    agentRevisionId: Type.Optional(IdSchema),
+    origin: Type.Optional(EvaluationCaseSourceOriginSchema),
+    status: Type.Optional(
+      Type.Union([
+        Type.Literal("queued"),
+        Type.Literal("running"),
+        Type.Literal("waiting"),
+        Type.Literal("succeeded"),
+        Type.Literal("failed"),
+        Type.Literal("cancelled"),
+      ]),
+    ),
+    from: Type.Optional(TimestampSchema),
+    to: Type.Optional(TimestampSchema),
+    search: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+    cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  },
+  strict,
+);
+export type EvaluationImportSourceRunsQuery = Static<typeof EvaluationImportSourceRunsQuerySchema>;
+
+export const EvaluationImportSourceRunItemSchema = Type.Object(
+  {
+    tenantId: IdSchema,
+    threadId: IdSchema,
+    threadTitle: Type.Union([Type.String(), Type.Null()]),
+    runId: IdSchema,
+    origin: EvaluationCaseSourceOriginSchema,
+    status: Type.String({ minLength: 1, maxLength: 64 }),
+    agentDefinitionId: Type.Union([IdSchema, Type.Null()]),
+    agentRevisionId: Type.Union([IdSchema, Type.Null()]),
+    userInputPreview: Type.Union([Type.String({ maxLength: 512 }), Type.Null()]),
+    createdAt: TimestampSchema,
+    latestAttemptId: Type.Union([IdSchema, Type.Null()]),
+  },
+  strict,
+);
+export type EvaluationImportSourceRunItem = Static<typeof EvaluationImportSourceRunItemSchema>;
+
+export const EvaluationImportSourceRunPageSchema = Type.Object(
+  {
+    items: Type.Array(EvaluationImportSourceRunItemSchema, { maxItems: 100 }),
+    nextCursor: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+  },
+  strict,
+);
+export type EvaluationImportSourceRunPage = Static<typeof EvaluationImportSourceRunPageSchema>;
+
+export const EvaluationImportTurnItemSchema = Type.Object(
+  {
+    tenantId: IdSchema,
+    threadId: IdSchema,
+    threadTitle: Type.Union([Type.String(), Type.Null()]),
+    runId: IdSchema,
+    origin: EvaluationCaseSourceOriginSchema,
+    status: Type.String({ minLength: 1, maxLength: 64 }),
+    agentDefinitionId: Type.Union([IdSchema, Type.Null()]),
+    agentRevisionId: Type.Union([IdSchema, Type.Null()]),
+    userInputPreview: Type.Union([Type.String({ maxLength: 512 }), Type.Null()]),
+    attachmentCount: Type.Integer({ minimum: 0, maximum: 32 }),
+    createdAt: TimestampSchema,
+    latestAttemptId: Type.Union([IdSchema, Type.Null()]),
+  },
+  strict,
+);
+export type EvaluationImportTurnItem = Static<typeof EvaluationImportTurnItemSchema>;
+
+export const EvaluationImportTurnListSchema = Type.Object(
+  {
+    items: Type.Array(EvaluationImportTurnItemSchema, { maxItems: 100 }),
+  },
+  strict,
+);
+export type EvaluationImportTurnList = Static<typeof EvaluationImportTurnListSchema>;
+
+export const EvaluationImportPreviewRequestSchema = Type.Object(
+  {
+    tenantId: IdSchema,
+    runId: IdSchema,
+    includeAssistantReply: Type.Optional(Type.Boolean()),
+    textOnly: Type.Optional(Type.Boolean()),
+  },
+  strict,
+);
+export type EvaluationImportPreviewRequest = Static<typeof EvaluationImportPreviewRequestSchema>;
+
+export const EvaluationImportAttachmentPreviewSchema = Type.Object(
+  {
+    resourceId: IdSchema,
+    versionId: IdSchema,
+    name: Type.String({ minLength: 1, maxLength: 255 }),
+    mediaType: Type.String({ minLength: 1, maxLength: 255 }),
+    sizeBytes: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+  },
+  strict,
+);
+export type EvaluationImportAttachmentPreview = Static<
+  typeof EvaluationImportAttachmentPreviewSchema
+>;
+
+export const EvaluationImportPreviewSchema = Type.Object(
+  {
+    auditId: IdSchema,
+    tenantId: IdSchema,
+    threadId: IdSchema,
+    threadTitle: Type.Union([Type.String(), Type.Null()]),
+    runId: IdSchema,
+    origin: EvaluationCaseSourceOriginSchema,
+    status: Type.String({ minLength: 1, maxLength: 64 }),
+    createdAt: TimestampSchema,
+    inputText: Type.String({ maxLength: 65536 }),
+    attachments: Type.Array(EvaluationImportAttachmentPreviewSchema, { maxItems: 32 }),
+    assistantReply: Type.Optional(Type.String({ maxLength: 65536 })),
+    suggestedAssertions: Type.Array(EvaluationAssertionSchema, { maxItems: 64 }),
+  },
+  strict,
+);
+export type EvaluationImportPreview = Static<typeof EvaluationImportPreviewSchema>;
+
+export const EvaluationImportCaseRequestSchema = Type.Object(
+  {
+    tenantId: IdSchema,
+    runId: IdSchema,
+    caseId: Type.Optional(IdSchema),
+    caseName: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    includeAssistantReply: Type.Optional(Type.Boolean()),
+    textOnly: Type.Optional(Type.Boolean()),
+    assertions: Type.Optional(Type.Array(EvaluationAssertionSchema, { maxItems: 64 })),
+    suiteName: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    suiteDescription: Type.Optional(Type.String({ maxLength: 2000 })),
+  },
+  strict,
+);
+export type EvaluationImportCaseRequest = Static<typeof EvaluationImportCaseRequestSchema>;
+
+export const EvaluationImportCaseResultSchema = Type.Object(
+  {
+    suiteId: IdSchema,
+    auditId: IdSchema,
+    testCase: EvaluationCaseSchema,
+    assistantReplyReference: Type.Optional(Type.String({ maxLength: 65536 })),
+  },
+  strict,
+);
+export type EvaluationImportCaseResult = Static<typeof EvaluationImportCaseResultSchema>;

@@ -70,6 +70,31 @@ export async function lockThreadExecutionHead(
   return result.rows[0];
 }
 
+const attachmentIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
+export function serializeThreadInputAttachments(
+  attachments: ReadonlyArray<{ readonly resourceId: string; readonly versionId: string }>,
+): string {
+  if (attachments.length > 20) throw new TypeError("Thread 输入附件数量无效");
+  const seen = new Set<string>();
+  const value: Record<string, Record<string, number>> = Object.create(null);
+  attachments.forEach((attachment, ordinal) => {
+    if (
+      !attachmentIdPattern.test(attachment.resourceId) ||
+      !attachmentIdPattern.test(attachment.versionId)
+    ) {
+      throw new TypeError("Thread 输入附件身份无效");
+    }
+    const identity = `${attachment.resourceId}\0${attachment.versionId}`;
+    if (seen.has(identity)) throw new TypeError("Thread 输入附件不能重复");
+    seen.add(identity);
+    const versions = value[attachment.resourceId] ?? Object.create(null);
+    versions[attachment.versionId] = ordinal;
+    value[attachment.resourceId] = versions;
+  });
+  return JSON.stringify(value);
+}
+
 export interface EnqueueThreadFollowUpInput {
   readonly tenantId: string;
   readonly threadId: string;
@@ -78,6 +103,10 @@ export interface EnqueueThreadFollowUpInput {
   readonly requestDigest: string;
   readonly inputText: string;
   readonly inputDigest: string;
+  readonly attachments?: ReadonlyArray<{
+    readonly resourceId: string;
+    readonly versionId: string;
+  }>;
 }
 
 /**
@@ -103,12 +132,13 @@ export async function enqueueThreadFollowUp(
       WHERE tenant_id=$1 AND thread_id=$2`,
     [input.tenantId, input.threadId, inputSequence],
   );
+  const serializedAttachments = serializeThreadInputAttachments(input.attachments ?? []);
   await client.query(
     `INSERT INTO thread_input_receipts(
        tenant_id,thread_id,receipt_id,client_request_id,request_digest,requested_mode,
-       state,disposition,queued_run_id,queue_sequence,input_sequence,input_text,body_digest,
-       body_size_bytes
-     ) VALUES ($1,$2,$3,$4,$5,'follow_up','pending','queued',$6,$7,$8,$9,$10,$11)`,
+       state,disposition,queued_run_id,queue_sequence,input_sequence,input_text,
+       input_attachments,body_digest,body_size_bytes
+     ) VALUES ($1,$2,$3,$4,$5,'follow_up','pending','queued',$6,$7,$8,$9,$10::jsonb,$11,$12)`,
     [
       input.tenantId,
       input.threadId,
@@ -119,6 +149,7 @@ export async function enqueueThreadFollowUp(
       queueSequence,
       inputSequence,
       input.inputText,
+      serializedAttachments,
       input.inputDigest,
       Buffer.byteLength(input.inputText, "utf8"),
     ],

@@ -1,7 +1,7 @@
 import { loadDatabaseDevelopmentEnvironment } from "./development-database-environment.js";
 import { PersistenceError } from "./errors.js";
 import { assertDestructiveMigrationAllowed } from "./migration-safety.js";
-import { migrateDown, migrateUp } from "./migrations.js";
+import { migrateDown, migrateUpWithReport } from "./migrations.js";
 import { createPostgresPool, probePostgres } from "./postgres.js";
 
 const environment = await loadDatabaseDevelopmentEnvironment(
@@ -72,9 +72,11 @@ if (direction !== "up" && direction !== "down") {
         trajectoryDirectoryRole,
         schema,
       } as const;
-      let records: Awaited<ReturnType<typeof migrateUp>>;
+      let records: Awaited<ReturnType<typeof migrateDown>>;
       if (direction === "up") {
-        records = await migrateUp(pool, security);
+        const report = await migrateUpWithReport(pool, security);
+        records = report.records;
+        console.log(`HOOX_MIGRATIONS_APPLIED=${report.appliedCount}`);
       } else {
         const runtimeEnvironment = environment.RUNTIME_ENV;
         assertDestructiveMigrationAllowed(process.argv, runtimeEnvironment);

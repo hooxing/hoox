@@ -46,68 +46,15 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
         }
         const existing = await findUpload(client, input.context.tenantId, input.resourceId);
         if (existing !== undefined) return replay(input, existing);
-        const lifecycle = await resolveStableBlob(client, input.context.tenantId, input.persisted);
-        if (lifecycle === undefined) return { outcome: "blob_unavailable" as const };
-        const initial = createResource({
-          id: input.resourceId,
-          tenantId: tenantId(input.context.tenantId),
-          name: input.name,
-          origin: "upload",
-          now: input.now,
-        });
-        const aggregate = appendResourceVersion({
-          resource: initial,
-          tenantId: initial.tenantId,
+        return await commitUploadOnClient(client, {
+          tenantId: input.context.tenantId,
+          resourceId: input.resourceId,
           versionId: input.versionId,
-          expectedLatestVersionNumber: 0,
-          objectKey: input.persisted.object.physicalObjectKey,
-          digest: sha256Digest(input.persisted.object.sha256),
+          name: input.name,
           mediaType: input.mediaType,
-          sizeBytes: input.persisted.object.size,
+          persisted: input.persisted,
           now: input.now,
         });
-        await client.query(
-          `INSERT INTO resources(
-             tenant_id,id,name,normalized_name,origin,visibility,
-             latest_version_number,created_at,updated_at
-           ) VALUES($1,$2,$3,$4,'upload','pending_explicit_commit',0,$5,$5)`,
-          [
-            input.context.tenantId,
-            aggregate.resource.id,
-            aggregate.resource.name,
-            normalizeSearchQuery(aggregate.resource.name),
-            input.now,
-          ],
-        );
-        await client.query(
-          `INSERT INTO resource_versions(
-             tenant_id,resource_id,id,version_number,parent_version_id,
-             blob_reference_id,blob_purpose,blob_lifecycle_id,blob_incarnation_id,
-             physical_object_key,digest,media_type,size,created_at
-           ) VALUES($1,$2,$3,1,NULL,$4,'resource',$5::uuid,$6::uuid,$7,$8,$9,$10,$11)`,
-          [
-            input.context.tenantId,
-            aggregate.resource.id,
-            aggregate.version.id,
-            input.persisted.referenceId,
-            lifecycle,
-            input.persisted.object.incarnationId,
-            input.persisted.object.physicalObjectKey,
-            input.persisted.object.sha256,
-            aggregate.version.mediaType,
-            aggregate.version.sizeBytes,
-            input.now,
-          ],
-        );
-        const advanced = await client.query(
-          `UPDATE resources
-              SET latest_version_number=1,latest_version_id=$3,
-                  visibility='searchable',updated_at=$4
-            WHERE tenant_id=$1 AND id=$2 AND latest_version_number=0`,
-          [input.context.tenantId, aggregate.resource.id, aggregate.version.id, input.now],
-        );
-        if (advanced.rowCount !== 1) throw new Error("上传 Resource head 未推进");
-        return Object.freeze({ outcome: "committed" as const, ...aggregate });
       });
     } catch (error) {
       if (error instanceof TransactionCommitUnknownError) {
@@ -150,6 +97,82 @@ async function hasActiveMembership(
     [tenant, user],
   );
   return result.rowCount === 1;
+}
+
+export async function commitUploadOnClient(
+  client: PoolClient,
+  input: {
+    readonly tenantId: string;
+    readonly resourceId: Parameters<ResourceUploadRepository["commit"]>[0]["resourceId"];
+    readonly versionId: Parameters<ResourceUploadRepository["commit"]>[0]["versionId"];
+    readonly name: string;
+    readonly mediaType: string;
+    readonly persisted: PersistedResourceUpload;
+    readonly now: Parameters<ResourceUploadRepository["commit"]>[0]["now"];
+  },
+): Promise<ResourceUploadCommitResult> {
+  const lifecycle = await resolveStableBlob(client, input.tenantId, input.persisted);
+  if (lifecycle === undefined) return { outcome: "blob_unavailable" as const };
+  const initial = createResource({
+    id: input.resourceId,
+    tenantId: tenantId(input.tenantId),
+    name: input.name,
+    origin: "upload",
+    now: input.now,
+  });
+  const aggregate = appendResourceVersion({
+    resource: initial,
+    tenantId: initial.tenantId,
+    versionId: input.versionId,
+    expectedLatestVersionNumber: 0,
+    objectKey: input.persisted.object.physicalObjectKey,
+    digest: sha256Digest(input.persisted.object.sha256),
+    mediaType: input.mediaType,
+    sizeBytes: input.persisted.object.size,
+    now: input.now,
+  });
+  await client.query(
+    `INSERT INTO resources(
+       tenant_id,id,name,normalized_name,origin,visibility,
+       latest_version_number,created_at,updated_at
+     ) VALUES($1,$2,$3,$4,'upload','pending_explicit_commit',0,$5,$5)`,
+    [
+      input.tenantId,
+      aggregate.resource.id,
+      aggregate.resource.name,
+      normalizeSearchQuery(aggregate.resource.name),
+      input.now,
+    ],
+  );
+  await client.query(
+    `INSERT INTO resource_versions(
+       tenant_id,resource_id,id,version_number,parent_version_id,
+       blob_reference_id,blob_purpose,blob_lifecycle_id,blob_incarnation_id,
+       physical_object_key,digest,media_type,size,created_at
+     ) VALUES($1,$2,$3,1,NULL,$4,'resource',$5::uuid,$6::uuid,$7,$8,$9,$10,$11)`,
+    [
+      input.tenantId,
+      aggregate.resource.id,
+      aggregate.version.id,
+      input.persisted.referenceId,
+      lifecycle,
+      input.persisted.object.incarnationId,
+      input.persisted.object.physicalObjectKey,
+      input.persisted.object.sha256,
+      aggregate.version.mediaType,
+      aggregate.version.sizeBytes,
+      input.now,
+    ],
+  );
+  const advanced = await client.query(
+    `UPDATE resources
+        SET latest_version_number=1,latest_version_id=$3,
+            visibility='searchable',updated_at=$4
+      WHERE tenant_id=$1 AND id=$2 AND latest_version_number=0`,
+    [input.tenantId, aggregate.resource.id, aggregate.version.id, input.now],
+  );
+  if (advanced.rowCount !== 1) throw new Error("上传 Resource head 未推进");
+  return Object.freeze({ outcome: "committed" as const, ...aggregate });
 }
 
 async function resolveStableBlob(

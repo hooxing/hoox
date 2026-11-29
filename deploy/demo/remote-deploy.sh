@@ -27,12 +27,17 @@ release_dir="$root/releases/$release_id"
 shared_dir="$root/shared"
 compose_file="$release_dir/docker-compose.yml"
 compose_env="$shared_dir/compose.env"
+compose_input_env="$compose_env"
 previous_release=""
-previous_image=""
+accepted_env="$shared_dir/accepted-release.env"
+forward_repair="$shared_dir/forward-repair-required"
 temporary_files=()
+candidate_took_over=false
 nginx_configuration_touched=false
 nginx_previous_configuration=""
 nginx_bootstrap_configuration=""
+nginx_previous_admin_token=""
+nginx_admin_token="/etc/nginx/hoox-demo-admin-token.conf"
 
 if [[ ! -f "$compose_file" || ! -f "$release_dir/postgres-init.sh" ]]; then
   echo "Demo 发布包不完整" >&2
@@ -130,32 +135,42 @@ if ! verify_object_storage_configuration; then
   exit 2
 fi
 
-if [[ -L "$root/current" ]]; then
-  previous_release="$(readlink -f "$root/current")"
-fi
-if [[ -f "$compose_env" ]]; then
-  previous_image="$(sed -n 's/^HOOX_DEMO_IMAGE=//p' "$compose_env" | tail -n 1)"
+if [[ -f "$accepted_env" ]]; then
+  previous_release="$(shared_value accepted-release.env HOOX_DEMO_RELEASE_DIR)"
 fi
 
+# 临时文件在创建后立即登记，不依赖下一次创建或复制成功。
+new_temporary_file() {
+  local file
+  file="$(mktemp "${2:-${TMPDIR:-/tmp}/hoox-demo.XXXXXX}")" || return 1
+  temporary_files+=("$file")
+  printf -v "$1" '%s' "$file"
+}
+
+copy_atomically() {
+  local target="$2" candidate
+  new_temporary_file candidate "$target.XXXXXX" || return 1
+  cat "$1" >"$candidate" && mv -f -- "$candidate" "$target"
+}
+
+render_compose_env() {
+  local target_image="$1" tenant_id="$2" admin_user_id="$3"
+  printf 'HOOX_DEMO_IMAGE=%s\n' "$target_image"
+  printf 'HOOX_DEMO_ROOT=%s\n' "$root"
+  printf 'HOOX_DEMO_RELEASE_DIR=%s\n' "$release_dir"
+  printf 'HOOX_DEMO_RELEASE_ID=%s\n' "$(basename "$release_dir")"
+  if [[ -n "$tenant_id" ]]; then
+    printf 'DEMO_TENANT_ID=%s\n' "$tenant_id"
+  fi
+  if [[ -n "$admin_user_id" ]]; then
+    printf 'DEMO_ADMIN_USER_ID=%s\n' "$admin_user_id"
+  fi
+}
+
 write_compose_env() {
-  local target_image="$1"
-  local tenant_id="${2:-}"
-  local admin_user_id="${3:-}"
-  local temporary="$compose_env.tmp"
-  umask 077
-  {
-    printf 'HOOX_DEMO_IMAGE=%s\n' "$target_image"
-    printf 'HOOX_DEMO_ROOT=%s\n' "$root"
-    printf 'HOOX_DEMO_RELEASE_DIR=%s\n' "$release_dir"
-    printf 'HOOX_DEMO_RELEASE_ID=%s\n' "$(basename "$release_dir")"
-    if [[ -n "$tenant_id" ]]; then
-      printf 'DEMO_TENANT_ID=%s\n' "$tenant_id"
-    fi
-    if [[ -n "$admin_user_id" ]]; then
-      printf 'DEMO_ADMIN_USER_ID=%s\n' "$admin_user_id"
-    fi
-  } >"$temporary"
-  mv -f "$temporary" "$compose_env"
+  local temporary
+  new_temporary_file temporary "$compose_env.XXXXXX" || return 1
+  render_compose_env "$@" >"$temporary" && mv -f -- "$temporary" "$compose_env"
 }
 
 existing_tenant=""
@@ -164,12 +179,10 @@ if [[ -f "$compose_env" ]]; then
   existing_tenant="$(sed -n 's/^DEMO_TENANT_ID=//p' "$compose_env" | tail -n 1)"
   existing_admin_user="$(sed -n 's/^DEMO_ADMIN_USER_ID=//p' "$compose_env" | tail -n 1)"
 fi
-write_compose_env "$image" "$existing_tenant" "$existing_admin_user"
-
 compose() (
-  # 发布调用方仍携带候选镜像；所有插值只取自原子写入的 compose.env，回滚也不能例外。
+  # 所有发布插值都取自明确传入的 env 文件，不使用调用方环境。
   unset HOOX_DEMO_IMAGE HOOX_DEMO_ROOT HOOX_DEMO_RELEASE_DIR HOOX_DEMO_RELEASE_ID DEMO_TENANT_ID DEMO_ADMIN_USER_ID
-  docker compose --project-name hoox-demo --env-file "$compose_env" -f "$compose_file" "$@"
+  docker compose --project-name hoox-demo --env-file "$compose_input_env" -f "$compose_file" "$@"
 )
 
 # shellcheck source=deploy/demo/runtime-config.sh
@@ -213,34 +226,81 @@ wait_worker_started() {
   return 1
 }
 
+cleanup() {
+  if (( ${#temporary_files[@]} > 0 )) && ! rm -f -- "${temporary_files[@]}"; then
+    echo "Demo 发布临时文件清理失败，请检查临时目录与 shared 目录中残留的受限文件" >&2
+  fi
+}
+
+backup_nginx_configuration() {
+  local source="$1" backup
+  if sudo test -f "$source"; then
+    new_temporary_file backup || return 1
+    # sudo 可能审计标准输出；令牌等配置只在文件之间复制。
+    sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "$source" "$backup" || return 1
+    printf -v "$2" '%s' "$backup"
+  fi
+}
+
+restore_nginx() {
+  if [[ -n "$nginx_previous_admin_token" ]]; then
+    sudo install -o root -g root -m 0600 "$nginx_previous_admin_token" "$nginx_admin_token" || return 1
+  else
+    sudo rm -f "$nginx_admin_token" || return 1
+  fi
+  if [[ -n "$nginx_previous_configuration" ]]; then
+    sudo install -m 0644 "$nginx_previous_configuration" /etc/nginx/conf.d/hoox-demo.conf || return 1
+  else
+    sudo rm -f /etc/nginx/conf.d/hoox-demo.conf || return 1
+  fi
+  if [[ -n "$nginx_bootstrap_configuration" ]]; then
+    sudo install -m 0644 "$nginx_bootstrap_configuration" /etc/nginx/conf.d/hoox-demo-bootstrap.conf || return 1
+  fi
+  sudo nginx -t && sudo systemctl reload nginx
+}
+
+restore_nginx_if_touched() {
+  if [[ "$nginx_configuration_touched" == "true" ]] && ! restore_nginx; then
+    echo "Demo 恢复 Nginx 配置失败，请人工排查" >&2
+  fi
+}
+
 rollback() {
   local status=$?
   trap - EXIT
   if (( status == 0 )); then
     return 0
   fi
-  # 回滚中的清理失败不能遮蔽原始错误，也不能阻止继续恢复上一版本。
   set +e
-  if [[ "$nginx_configuration_touched" == "true" ]]; then
-    if [[ -n "$nginx_previous_configuration" && -f "$nginx_previous_configuration" ]]; then
-      sudo install -m 0644 "$nginx_previous_configuration" /etc/nginx/conf.d/hoox-demo.conf
-    else
-      sudo rm -f /etc/nginx/conf.d/hoox-demo.conf
-    fi
-    if [[ -n "$nginx_bootstrap_configuration" && -f "$nginx_bootstrap_configuration" ]]; then
-      sudo install -m 0644 "$nginx_bootstrap_configuration" /etc/nginx/conf.d/hoox-demo-bootstrap.conf
-    fi
-    sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx || true
+  if [[ "$candidate_took_over" == "false" ]]; then
+    restore_nginx_if_touched
+    cleanup
+    exit "$status"
   fi
-  if (( ${#temporary_files[@]} > 0 )); then
-    rm -f -- "${temporary_files[@]}"
+  local stopped=true
+  compose stop admin-control admin-web >/dev/null 2>&1 || stopped=false
+  compose stop api web scheduler worker >/dev/null 2>&1 || stopped=false
+  if [[ "$stopped" == "false" ]]; then
+    echo "Demo 无法确认候选服务已停止；保留 Nginx 内部路由隔离，不再自动回滚旧镜像，请人工排查" >&2
+  else
+    restore_nginx_if_touched
   fi
-  compose stop admin-control admin-web >/dev/null 2>&1 || true
-  compose stop api web scheduler worker >/dev/null 2>&1 || true
-  if [[ -n "$previous_release" && -f "$previous_release/docker-compose.yml" && -n "$previous_image" ]]; then
-    release_dir="$previous_release"
+  if [[ -f "$forward_repair" ]]; then
+    echo "Hoox Demo 发布失败：数据库已应用新迁移或迁移状态不确定；保留新数据库，不再自动回滚旧镜像，请排查后发布修复版本（前向修复）" >&2
+    cleanup
+    exit "$status"
+  fi
+  if [[ "$stopped" == "false" ]]; then
+    cleanup
+    exit "$status"
+  fi
+  if [[ -z "$previous_release" || ! -f "$previous_release/docker-compose.yml" || ! -s "$accepted_env" ]]; then
+    echo "Hoox Demo 发布失败：没有可用的已验收版本记录，不再自动回滚旧镜像" >&2
+    cleanup
+    exit "$status"
+  fi
+  if copy_atomically "$accepted_env" "$compose_env"; then
     compose_file="$previous_release/docker-compose.yml"
-    write_compose_env "$previous_image" "$existing_tenant" "$existing_admin_user"
     local -a restore_services=(postgres minio api web scheduler worker)
     # 先完整读取服务列表再匹配：pipefail 下管道给 grep 的 -q 提前退出会让上游收到 SIGPIPE，
     # 使判断随机为假并漏恢复服务。
@@ -255,21 +315,100 @@ rollback() {
     fi
     compose up -d --force-recreate "${restore_services[@]}" || true
     ln -sfn "$previous_release" "$root/current"
+  else
+    echo "Demo 无法写入已验收的 Compose 配置，请人工排查" >&2
+    cleanup
+    exit "$status"
   fi
   echo "Hoox Demo 发布失败，已尝试恢复上一应用版本；数据库迁移不会自动回退" >&2
+  cleanup
   exit "$status"
 }
 # EXIT 覆盖显式 exit，且只在主 shell 回滚，避免命令替换中的失败重复恢复。
 trap rollback EXIT
+new_temporary_file candidate_compose_env "$compose_env.XXXXXX"
+render_compose_env "$image" "$existing_tenant" "$existing_admin_user" >"$candidate_compose_env"
+compose_input_env="$candidate_compose_env"
 
 compose pull api web admin-control admin-web scheduler worker migrate
+# 密钥准备可以写入三个 env；先在暂存副本上执行，失败时不改动现用配置。
+sandbox_env_files=(admin-control.env worker.env scheduler.env)
+sandbox_env_copies=()
+sandbox_env_mounts=()
+for file in "${sandbox_env_files[@]}"; do
+  new_temporary_file sandbox_env_copy "$shared_dir/$file.XXXXXX"
+  cat "$shared_dir/$file" >"$sandbox_env_copy"
+  sandbox_env_copies+=("$sandbox_env_copy")
+  sandbox_env_mounts+=(--mount "type=bind,src=$sandbox_env_copy,dst=/config/$file")
+done
 docker run --rm --network none --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$shared_dir/admin-control.env,dst=/config/admin-control.env" \
-  --mount "type=bind,src=$shared_dir/worker.env,dst=/config/worker.env" \
-  --mount "type=bind,src=$shared_dir/scheduler.env,dst=/config/scheduler.env" \
+  "${sandbox_env_mounts[@]}" \
   "$image" node scripts/prepare-demo-sandbox-key.mjs
+# 旧版没有内部端点；先排空旧网关，再允许候选改动数据库或启动 API。
+DEV_ADMIN_CONTROL_TOKEN="$(sed -n 's/^DEV_ADMIN_CONTROL_TOKEN=//p' "$shared_dir/admin-control.env" | tail -n 1)"
+if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
+  (( ${#DEV_ADMIN_CONTROL_TOKEN} < 32 || ${#DEV_ADMIN_CONTROL_TOKEN} > 512 )); then
+  echo "Demo Admin Control Token 格式无效" >&2
+  exit 1
+fi
+if ! sudo test -f "/etc/letsencrypt/live/$domain/fullchain.pem" || ! sudo test -f "/etc/letsencrypt/live/$domain/privkey.pem"; then
+  echo "Demo TLS 证书尚未初始化" >&2
+  exit 1
+fi
+new_temporary_file nginx_candidate
+new_temporary_file admin_token_candidate
+new_temporary_file admin_curl_config
+backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_configuration
+backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
+backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
+sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@BUCKET@@/$bucket/g" \
+  "$release_dir/nginx.conf.template" >"$nginx_candidate"
+printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
+  >"$admin_token_candidate"
+nginx_configuration_touched=true
+sudo install -o root -g root -m 0600 "$admin_token_candidate" "$nginx_admin_token"
+sudo install -m 0644 "$nginx_candidate" /etc/nginx/conf.d/hoox-demo.conf
+sudo rm -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf
+sudo nginx -t
+# 旧 worker 可能仍在处理 reload 前接入的连接，必须先退出。
+old_nginx_workers="$(pgrep -f '^nginx: worker process')" || [[ $? == 1 ]]
+sudo systemctl reload nginx
+# reload 仅发信号；确认新规则已在本机 TLS 入口提供服务后，才能启动注册内部命令的 API。
+internal_response=""
+for ((attempt = 1; attempt <= 30; attempt += 1)); do
+  internal_response="$(curl --silent --show-error --max-time 5 --resolve "$domain:443:127.0.0.1" \
+    --write-out '%{http_code}' "https://$domain/api/internal/deploy-gate")" || internal_response=""
+  live_nginx_workers="$(pgrep -f '^nginx: worker process')" || [[ $? == 1 ]]
+  old_worker_alive=false
+  for pid in $old_nginx_workers; do
+    if grep -Fxq "$pid" <<<"$live_nginx_workers"; then old_worker_alive=true; break; fi
+  done
+  if [[ "$internal_response" == $'Hoox internal route blocked\n404' && "$old_worker_alive" == "false" ]]; then
+    break
+  fi
+  sleep 1
+done
+if [[ "$internal_response" != $'Hoox internal route blocked\n404' ]]; then
+  echo "Demo Nginx 内部路由隔离未生效，未开始候选接管" >&2
+  exit 1
+fi
+if [[ "$old_worker_alive" == "true" ]]; then
+  echo "Demo Nginx 旧 worker 未在期限内退出，未开始候选接管" >&2
+  exit 1
+fi
+
 # 重建前仍连着上一 epoch 的数据库；切换数据卷时这是保住配置的最后时机。
 export_runtime_config before-deploy
+# 重建基础设施可能影响现用应用；仅从此处开始允许停止服务和重建已验收版本。
+mv -f -- "$candidate_compose_env" "$compose_env"
+compose_input_env="$compose_env"
+candidate_took_over=true
+for i in "${!sandbox_env_files[@]}"; do
+  file="$shared_dir/${sandbox_env_files[i]}"
+  if ! cmp -s "${sandbox_env_copies[i]}" "$file"; then
+    mv -f -- "${sandbox_env_copies[i]}" "$file"
+  fi
+done
 compose up -d --force-recreate postgres minio
 # 只经 TCP 判定就绪：首次初始化期间的临时服务器只监听 Unix socket，避免与初始化脚本并发。
 postgres_ready=false
@@ -309,55 +448,34 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
   }
 '
 compose --profile ops run --rm minio-init
-compose --profile ops run --rm migrate
+# 在迁移启动前持久化不确定状态，覆盖迁移提交后、结果返回前进程中断的窗口。
+inherited_forward_repair=false
+if [[ -f "$forward_repair" ]]; then
+  inherited_forward_repair=true
+else
+  (umask 077; : >"$forward_repair")
+fi
+migration_output="$(compose --profile ops run --rm migrate)" || {
+  echo "Demo 迁移命令失败" >&2
+  exit 1
+}
+migration_result="$(grep '^HOOX_MIGRATIONS_APPLIED' <<<"$migration_output" || true)"
+unset migration_output
+if [[ "$migration_result" == HOOX_MIGRATIONS_APPLIED=0 && "$inherited_forward_repair" == "false" ]]; then
+  rm -f -- "$forward_repair"
+fi
+unset migration_result
 restore_runtime_config
-compose up -d api web
-wait_http "http://127.0.0.1:3001/live"
-wait_http "http://127.0.0.1:4173/"
 
 set -a
 # shellcheck disable=SC1091
 source "$shared_dir/infra.env"
-DEV_ADMIN_CONTROL_TOKEN="$(sed -n 's/^DEV_ADMIN_CONTROL_TOKEN=//p' "$shared_dir/admin-control.env" | tail -n 1)"
 # shellcheck disable=SC1091
 source "$shared_dir/demo-account.env"
 set +a
-if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
-  (( ${#DEV_ADMIN_CONTROL_TOKEN} < 32 || ${#DEV_ADMIN_CONTROL_TOKEN} > 512 )); then
-  echo "Demo Admin Control Token 格式无效" >&2
-  exit 1
-fi
-if ! sudo test -f "/etc/letsencrypt/live/$domain/fullchain.pem" || ! sudo test -f "/etc/letsencrypt/live/$domain/privkey.pem"; then
-  echo "Demo TLS 证书尚未初始化" >&2
-  exit 1
-fi
-nginx_candidate="$(mktemp)"
-admin_token_candidate="$(mktemp)"
-admin_curl_config="$(mktemp)"
-temporary_files+=("$nginx_candidate" "$admin_token_candidate" "$admin_curl_config")
-chmod 0600 "$admin_curl_config"
-if [[ -f /etc/nginx/conf.d/hoox-demo.conf ]]; then
-  nginx_previous_configuration="$(mktemp)"
-  cp /etc/nginx/conf.d/hoox-demo.conf "$nginx_previous_configuration"
-  temporary_files+=("$nginx_previous_configuration")
-fi
-if [[ -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf ]]; then
-  nginx_bootstrap_configuration="$(mktemp)"
-  cp /etc/nginx/conf.d/hoox-demo-bootstrap.conf "$nginx_bootstrap_configuration"
-  temporary_files+=("$nginx_bootstrap_configuration")
-fi
-sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@BUCKET@@/$bucket/g" \
-  "$release_dir/nginx.conf.template" >"$nginx_candidate"
-printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
-  >"$admin_token_candidate"
-sudo install -o root -g root -m 0600 \
-  "$admin_token_candidate" /etc/nginx/hoox-demo-admin-token.conf
-sudo install -m 0644 "$nginx_candidate" /etc/nginx/conf.d/hoox-demo.conf
-nginx_configuration_touched=true
-sudo nginx -t
-sudo rm -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf
-sudo nginx -t
-sudo systemctl reload nginx
+compose up -d api web
+wait_http "http://127.0.0.1:3001/live"
+wait_http "http://127.0.0.1:4173/"
 wait_http "https://$domain/api/ready"
 
 account_payload="$(python3 - <<'PY'
@@ -381,9 +499,8 @@ if [[ "$demo_account_exists" != "true" && "$demo_account_exists" != "false" ]]; 
   echo "Demo 账号存在性检查失败" >&2
   exit 1
 fi
-cookie_jar="$(mktemp)"
-account_response="$(mktemp)"
-temporary_files+=("$cookie_jar" "$account_response")
+new_temporary_file cookie_jar
+new_temporary_file account_response
 if [[ "$demo_account_exists" == "false" ]]; then
   # 已有账号继续使用原凭据；注册关闭、重复注册防护或邮件发送策略不应阻断重复发布。
   signup_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "$account_response" --write-out '%{http_code}' \
@@ -497,10 +614,12 @@ fi
 wait_http "https://$domain/v1/admin/control/overview" 60 "$admin_curl_config"
 
 ln -sfn "$release_dir" "$root/current"
-if (( ${#temporary_files[@]} > 0 )); then
-  rm -f -- "${temporary_files[@]}"
-fi
+copy_atomically "$compose_env" "$accepted_env"
 trap - EXIT
+if [[ -f "$forward_repair" ]] && ! rm -f -- "$forward_repair"; then
+  echo "Demo 发布已验收，但无法清除待前向修复标记，请人工排查" >&2
+fi
+cleanup
 export_runtime_config after-deploy
 
 find "$root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \

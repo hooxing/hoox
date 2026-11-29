@@ -51,6 +51,8 @@ import {
   type TenantBlobScope,
 } from "./blob-store.js";
 
+import { evaluationBlobOperationPrefix } from "./resource-blob-persistence-adapter.js";
+
 export interface S3BlobStoreConfig {
   readonly bucket: string;
   readonly prefix?: string;
@@ -106,6 +108,8 @@ export interface S3PresignInput {
  */
 export interface S3ObjectClient {
   put(input: S3PutObjectInput, signal?: AbortSignal): Promise<void>;
+  putEvaluationStaging?(input: S3PutObjectInput): Promise<"written" | "rejected">;
+  fenceEvaluationStaging?(key: string): Promise<void>;
   head(key: string, signal?: AbortSignal): Promise<S3ObjectMetadata | undefined>;
   get(key: string): Promise<S3GetObjectResult | undefined>;
   copy(input: S3CopyObjectInput, signal?: AbortSignal): Promise<void>;
@@ -170,6 +174,48 @@ export class S3BlobStore implements BlobStore {
 
     await this.assertWritten(key, descriptor, options?.signal);
     return blob;
+  }
+
+  async putEvaluationStaging(input: PutStagingBlobInput): Promise<StagedBlobRef | "rejected"> {
+    this.assertWithinSizeLimit(input.body.byteLength);
+    assertExpectedDeclaration(input);
+    const descriptor = descriptorFor(input.body, input.mediaType);
+    assertExpectedContent(input, descriptor);
+    const blob: StagedBlobRef = {
+      kind: "staging",
+      tenantId: input.scope.tenantId,
+      purpose: input.purpose,
+      uploadId: input.uploadId,
+      ...descriptor,
+    };
+    const key = this.evaluationStagingKey(input.scope, blob);
+    if (this.client.putEvaluationStaging === undefined) {
+      throw new Error("评测物化缺少单次条件写入能力");
+    }
+    const result = await this.client.putEvaluationStaging({ key, body: input.body, descriptor });
+    if (result === "rejected") return result;
+    return blob;
+  }
+
+  async fenceEvaluationStaging(scope: TenantBlobScope, blob: StagedBlobRef): Promise<void> {
+    const key = this.evaluationStagingKey(scope, blob);
+    if (this.client.fenceEvaluationStaging === undefined) {
+      throw new Error("评测物化缺少写入围栏能力");
+    }
+    await this.client.fenceEvaluationStaging(key);
+  }
+
+  private evaluationStagingKey(scope: TenantBlobScope, blob: StagedBlobRef): string {
+    assertBlobRef(scope, blob);
+    if (
+      blob.kind !== "staging" ||
+      blob.purpose !== "resource" ||
+      !blob.uploadId.startsWith(evaluationBlobOperationPrefix) ||
+      !/^[a-f0-9]{64}$/u.test(blob.uploadId.slice(evaluationBlobOperationPrefix.length))
+    ) {
+      throw new TypeError("评测物化只能操作精确的暂存对象键");
+    }
+    return this.keyFor(blob);
   }
 
   async promote(
@@ -874,9 +920,11 @@ function createAwsObjectClient(config: CreateS3BlobStoreConfig): S3ObjectClient 
     config.publicEndpoint === undefined
       ? client
       : new S3Client({ ...clientConfig, endpoint: config.publicEndpoint });
+  let evaluationClient: S3Client | undefined;
   return new AwsS3ObjectClient(
     client,
     presignClient,
+    () => (evaluationClient ??= new S3Client({ ...clientConfig, maxAttempts: 1 })),
     config.bucket,
     resolveS3ConditionalWrite(config),
     isOssEndpoint(config.endpoint) ||
@@ -899,6 +947,7 @@ class AwsS3ObjectClient implements S3ObjectClient {
   constructor(
     private readonly client: S3Client,
     private readonly presignClient: S3Client,
+    private readonly evaluationClient: () => S3Client,
     private readonly bucket: string,
     private readonly conditionalWrite: S3ConditionalWrite,
     private readonly ossCompatibility: boolean,
@@ -906,21 +955,52 @@ class AwsS3ObjectClient implements S3ObjectClient {
 
   async put(input: S3PutObjectInput, signal?: AbortSignal): Promise<void> {
     try {
-      const command = new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: input.key,
-        Body: input.body,
-        ContentLength: input.descriptor.size,
-        ContentType: input.descriptor.mediaType,
-        Metadata: { sha256: input.descriptor.sha256 },
-        CacheControl: "private, no-store",
-      });
-      applyS3ConditionalWrite(command, this.conditionalWrite);
+      const command = this.conditionalPut(input);
       if (signal === undefined) await this.client.send(command);
       else await this.client.send(command, { abortSignal: signal });
     } catch (error) {
       throw awsOperationError(error, true);
     }
+  }
+
+  async putEvaluationStaging(input: S3PutObjectInput): Promise<"written" | "rejected"> {
+    try {
+      await this.evaluationClient().send(this.conditionalPut(input));
+      return "written";
+    } catch (error) {
+      // 仅把单次请求的明确拒绝当作静默；超时、冲突和其他错误均走围栏。
+      if (awsStatusCode(error) === 403 && error instanceof Error && error.name === "AccessDenied") {
+        return "rejected";
+      }
+      throw awsOperationError(error, true);
+    }
+  }
+
+  async fenceEvaluationStaging(key: string): Promise<void> {
+    await this.evaluationClient().send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: new Uint8Array(0),
+        ContentLength: 0,
+        ContentType: "application/octet-stream",
+        Metadata: { "evaluation-fence": "true" },
+      }),
+    );
+  }
+
+  private conditionalPut(input: S3PutObjectInput): PutObjectCommand {
+    const command = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: input.key,
+      Body: input.body,
+      ContentLength: input.descriptor.size,
+      ContentType: input.descriptor.mediaType,
+      Metadata: { sha256: input.descriptor.sha256 },
+      CacheControl: "private, no-store",
+    });
+    applyS3ConditionalWrite(command, this.conditionalWrite);
+    return command;
   }
 
   async head(key: string, signal?: AbortSignal): Promise<S3ObjectMetadata | undefined> {

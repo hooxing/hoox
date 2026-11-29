@@ -98,6 +98,7 @@ export class PgEvaluationDriver {
         readonly reason?: string;
       }>
     >,
+    private readonly onTickMaintenance?: () => Promise<unknown>,
   ) {
     for (const value of Object.values(options))
       if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("评测调度参数无效");
@@ -173,8 +174,11 @@ export class PgEvaluationDriver {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
       const result = await client.query<ReviewSnapshot>(
-        `SELECT assertions,input_text,reviewer_model,reviewer_rubric FROM admin_evaluation_review_job WHERE evaluation_run_id=$1 AND case_id=$2`,
-        [lease.batchId, lease.caseId],
+        `SELECT projection.assertions,projection.input_text,projection.reviewer_model,projection.reviewer_rubric
+           FROM admin_evaluation_review_job projection
+           JOIN agent_evaluation_case_jobs job USING(evaluation_run_id,case_id)
+          WHERE job.evaluation_run_id=$1 AND job.case_id=$2 AND job.generation=$3 AND job.planned_run_id=$4`,
+        [lease.batchId, lease.caseId, lease.generation, lease.plannedRunId],
       );
       if (!result.rows[0]) throw new Error("evaluation_snapshot_unavailable");
       return result.rows[0];
@@ -437,6 +441,7 @@ export class PgEvaluationDriver {
   async tick() {
     const lease = await this.claim();
     if (lease) await this.process(lease);
+    await this.onTickMaintenance?.().catch(() => undefined);
     return !!lease;
   }
 }

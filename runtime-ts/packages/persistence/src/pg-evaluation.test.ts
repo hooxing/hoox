@@ -3,8 +3,9 @@ import { PgEvaluationRepository } from "./pg-evaluation.js";
 
 function repositoryForRole(role: "admin" | "operator") {
   const query = vi.fn(async (statement: string) => {
-    if (statement.includes("SELECT actor.role"))
+    if (statement.includes("SELECT role"))
       return { rows: [{ role, account_status: "active" }], rowCount: 1 };
+    if (statement.includes("SELECT EXISTS")) return { rows: [{ allowed: role === "admin" }] };
     if (statement.includes("SELECT run.id"))
       return {
         rows: [
@@ -30,13 +31,15 @@ function repositoryForRole(role: "admin" | "operator") {
         rows: [
           {
             case_id: "case",
+            evaluation_run_id: "batch",
             case_name: "评分",
             outcome: "passed",
             run_id: "run",
             tenant_id: "tenant",
             assertion_results: [{ passed: true }],
             score: "0.9",
-            reason: "正文派生的评分理由",
+            actor_content_access: role === "admin",
+            reason: role === "admin" ? "正文派生的评分理由" : null,
           },
         ],
         rowCount: 1,
@@ -54,14 +57,14 @@ function repositoryForRole(role: "admin" | "operator") {
 describe("评测结果正文权限投影", () => {
   it("operator 保留分数与结论，但不会收到评分理由", async () => {
     const { repo } = repositoryForRole("operator");
-    const detail = await repo.readRun("operator-user", "batch");
+    const detail = await repo.readRun("operator-user", "agent", "batch");
     expect(detail?.results[0]).toMatchObject({ outcome: "passed", score: 0.9 });
     expect(detail?.results[0]).not.toHaveProperty("reason");
   });
 
   it("admin 可读取评分理由", async () => {
     const { repo } = repositoryForRole("admin");
-    expect((await repo.readRun("admin-user", "batch"))?.results[0]?.reason).toBe(
+    expect((await repo.readRun("admin-user", "agent", "batch"))?.results[0]?.reason).toBe(
       "正文派生的评分理由",
     );
   });

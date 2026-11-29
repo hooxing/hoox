@@ -131,6 +131,15 @@ describe("Demo 持续部署契约", () => {
     expect(dockerfile).not.toContain("anthropic-skills-pptx");
   });
 
+  it("Demo 公网不能经 API 前缀访问内部命令", () => {
+    const nginx = source("deploy/demo/nginx.conf.template");
+    expect(nginx).toMatch(/location = \/api\/internal\s*\{\s*return 404;\s*\}/u);
+    expect(nginx).toMatch(
+      /location \^~ \/api\/internal\/\s*\{[^}]*return 404 "Hoox internal route blocked\\n";\s*\}/u,
+    );
+    expect(nginx).toMatch(/location \/api\/\s*\{\s*proxy_pass http:\/\/127\.0\.0\.1:3001\/;/u);
+  });
+
   it("后台关键词不进入 Fastify 或 Demo Nginx 访问日志", () => {
     const api = source("runtime-ts/apps/admin-control-api/src/app.ts");
     const routes = source("runtime-ts/apps/admin-control-api/src/run-explorer-routes.ts");
@@ -201,7 +210,7 @@ describe("Demo 持续部署契约", () => {
     expect(compose).not.toMatch(/^\s*name: hoox-demo-(?:postgres|minio)-data\s*$/gmu);
   });
 
-  it("发布初始化后台管理员，失败时回滚应用与基础服务且兼容旧发布", () => {
+  it("发布初始化后台管理员，仅在应用新迁移或迁移状态不确定时跳过旧镜像回滚并提示前向修复", () => {
     const deploy = source("deploy/demo/remote-deploy.sh");
     expect(deploy).toContain("admin-control.env");
     expect(deploy).toContain("node scripts/prepare-demo-sandbox-key.mjs");
@@ -209,6 +218,12 @@ describe("Demo 持续部署契约", () => {
     expect(deploy.indexOf("prepare-demo-sandbox-key.mjs")).toBeLessThan(
       deploy.indexOf("compose --profile ops run --rm migrate"),
     );
+    expect(deploy).not.toContain("runtime_schema_migrations");
+    expect(deploy).toContain("HOOX_MIGRATIONS_APPLIED=0");
+    expect(deploy).toContain("forward-repair-required");
+    expect(deploy).toContain("accepted-release.env");
+    expect(deploy).toContain("不再自动回滚旧镜像");
+    expect(deploy).toContain("前向修复");
     expect(deploy).toContain("DEMO_ADMIN_USER_ID");
     expect(deploy).toContain("platform_control_operators");
     expect(deploy).toContain("platform_skill_operators");

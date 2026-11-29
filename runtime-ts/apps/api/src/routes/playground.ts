@@ -129,3 +129,61 @@ export function registerEvaluationCommandRoute(
     },
   );
 }
+
+export function registerEvaluationAttachmentCommandRoute(
+  app: FastifyInstance,
+  capability: ApiDependencies["evaluationAttachmentCommand"],
+): void {
+  if (!capability) return;
+  app.post<{
+    Body: {
+      readonly commandId: string;
+      readonly action:
+        | "copy_from_source"
+        | "read_protected_copy"
+        | "delete_released_copy"
+        | "cleanup_staging";
+    };
+  }>(
+    "/internal/evaluation-attachment-command",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["commandId", "action"],
+          properties: {
+            commandId: IdSchema,
+            action: {
+              type: "string",
+              enum: [
+                "copy_from_source",
+                "read_protected_copy",
+                "delete_released_copy",
+                "cleanup_staging",
+              ],
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = /^Bearer ([a-f0-9-]{36})$/.exec(request.headers.authorization ?? "")?.[1];
+      if (!token) throw new ApiFailure("unauthorized");
+      const result = await capability.execute({ ...request.body, token });
+      if (result.status === "stale") throw new ApiFailure("not_found");
+      if (result.status !== "completed") throw new ApiFailure("dependency_unavailable");
+      if (result.action === "read_protected_copy") {
+        return reply
+          .header("cache-control", "no-store")
+          .header("x-content-type-options", "nosniff")
+          .type("application/octet-stream")
+          .send(Buffer.from(result.body));
+      }
+      return reply.header("cache-control", "no-store").send({
+        status: result.status,
+        ...(result.action === "cleanup_staging" ? { cleaned: result.cleaned } : {}),
+      });
+    },
+  );
+}

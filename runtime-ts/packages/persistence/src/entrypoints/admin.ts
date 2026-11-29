@@ -8,6 +8,8 @@ export * from "../pg-admin-access-tokens.js";
 export * from "../pg-branding.js";
 export * from "../pg-admin-run-explorer.js";
 export * from "../pg-agent-definition.js";
+export * from "../evaluation-attachment-store.js";
+export * from "../pg-evaluation-attachment-proxy.js";
 export * from "../pg-evaluation.js";
 export * from "../pg-evaluation-driver.js";
 export * from "../pg-external-tool-admin.js";

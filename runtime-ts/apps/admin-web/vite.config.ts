@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { defineConfig } from "vite";
 import { resolveBuildInfo } from "./build-info.js";
@@ -12,6 +12,16 @@ export function preserveInstallationSource(
   const address = request.socket.remoteAddress;
   if (address !== "127.0.0.1" && address !== "::1" && address !== "::ffff:127.0.0.1") {
     proxyRequest.setHeader("x-forwarded-for", address ?? "unknown");
+  }
+}
+
+function bypassInternalApi(request: IncomingMessage): false | undefined {
+  try {
+    const target = decodeURIComponent(request.url?.slice(4).split("?", 1)[0] ?? "");
+    const path = posix.normalize(`/${target.replace(/\\/gu, "/")}`);
+    return /^\/internal(?:[/?;#]|$)/iu.test(path) ? false : undefined;
+  } catch {
+    return false;
   }
 }
 
@@ -31,6 +41,7 @@ export default defineConfig(() => {
           configure: (proxy) => {
             proxy.on("proxyReq", preserveInstallationSource);
           },
+          bypass: bypassInternalApi,
           rewrite: (path) => path.replace(/^\/api/u, ""),
         },
         "/v1/admin": {

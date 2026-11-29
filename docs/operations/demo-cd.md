@@ -88,13 +88,13 @@ Demo 的部署类型以服务端 `RUNTIME_ENV` 为准，不能由前端 producti
 | --- | --- |
 | `infra.env` | PostgreSQL 初始化账号、数据库及各独立角色和密码（含 Webhook Dispatcher 与轨迹目录角色），MinIO root、运行时与 Skill 发布账号，以及桶名；从 `infra.env.example` 起草。PostgreSQL 初始化脚本在新数据卷初始化时执行，每次发布也会幂等补齐缺失角色；已有角色不会被修改，修改此文件不会自动轮换已有数据库角色密码。 |
 | `migration.env` | 迁移连接 `MIGRATION_DATABASE_URL`、schema 和迁移角色等迁移契约；连接指向宿主机回环 `127.0.0.1:15432`，身份与 `infra.env` 中的 migrator 一致。 |
-| `api.env` | 从 `api.env.example` 起草，补齐运行时数据库、身份、游标和 S3 等 API 必需配置；数据库和 S3 身份对应 `infra.env` 的运行时账号，S3 内部地址使用 `127.0.0.1:19000`。 |
+| `api.env` | 从 `api.env.example` 起草，补齐运行时数据库、身份、游标和 S3 等 API 必需配置；数据库身份对应 `infra.env` 的运行时账号。使用外部 OSS 时保留其端点和运行时身份；仅 MinIO 回退使用 `infra.env` 中的运行时 S3 账号及 `127.0.0.1:19000`。 |
 | `admin-control.env` | 从同名示例起草，使用独立 Admin Control、Skill Publisher 数据库角色；轨迹读取须配置六项 `S3_*`，Skill 发布另用独立的 `SKILL_PUBLISHER_S3_*` 账号；`BETTER_AUTH_SECRET` 与 API 相同，设置独立的 `DEV_ADMIN_CONTROL_TOKEN` 和稳定加密根。 |
 | `scheduler.env` | Scheduler 所需数据库角色、进程身份和稳定加密根，以及 Webhook Dispatcher 角色、连接与 `WEBHOOK_SECRET_ENCRYPTION_KEY`（从 `scheduler.env.example` 起草）；租户 ID 由发布脚本注入。配置与 Worker 同 bucket 的轨迹清理 S3 凭据；禁止注入 Worker Coordinator 或主模型调用密钥。 |
 | `worker.env` | Worker 所需数据库角色、S3 运行时账号、进程身份和稳定加密根；租户 ID 由发布脚本注入。 |
 | `demo-account.env` | `DEMO_ACCOUNT_DISPLAY_NAME`、`DEMO_ACCOUNT_EMAIL`、`DEMO_ACCOUNT_PASSWORD`，供脚本创建或登录固定 Demo 管理员。文件由 shell `source` 读取，值须是有效 shell 赋值；已有账号不会因修改文件而自动改密码。 |
 
-`scheduler.env` 与 `admin-control.env` 都必须显式包含 `S3_ENDPOINT=http://127.0.0.1:19000`、`S3_BUCKET=agent-runtime-demo`、`S3_REGION=us-east-1`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 和 `S3_FORCE_PATH_STYLE=true`。端点与桶必须指向 Worker 的同一存储；Demo 当前使用 `infra.env` 中运行时 S3 用户的凭据，不能误填 Skill Publisher 或 MinIO root 凭据。这六项必须写成不加引号、无空白、无行尾注释、不含 `$` 的单行 `KEY=值`（LF 换行），每个键恰好出现一次；预检不执行 env 文件，也不实现 dotenv/Compose 的完整语法，其他写法一律以格式无效拒绝，以免预检与运行时解析不一致。`minio-init` 当前为运行时与 Skill Publisher 用户绑定通用 `readwrite` 策略，尚未自动创建 Scheduler/Admin Control 的受限用户。生产应按[配置参考](../reference/configuration.md#对象存储)分别授权，而不是照搬 Demo 的宽权限。
+`scheduler.env` 与 `admin-control.env` 都必须显式包含 `S3_ENDPOINT`、`S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 和 `S3_FORCE_PATH_STYLE`。端点与桶必须指向 Worker 写入轨迹的存储，但各服务应使用各自受限的身份。示例中的回环端点、`agent-runtime-demo`、`us-east-1` 与 `S3_FORCE_PATH_STYLE=true` 用于 MinIO 回退，不应覆盖外部 OSS 的实际配置。这六项必须写成不加引号、无空白、无行尾注释、不含 `$` 的单行 `KEY=值`（LF 换行），每个键恰好出现一次；预检不执行 env 文件，也不实现 dotenv/Compose 的完整语法。`minio-init` 只为本地回退的运行时与 Skill Publisher 用户绑定通用 `readwrite`，不会创建受限的轨迹身份，也不会修改 OSS RAM 策略。实际部署须按[生产权限要求](production-readiness.md#production-配置)核验。
 
 发布脚本在执行发布操作前校验 Demo 域名与对象桶字面值，域名必须是合法 DNS 主机名；桶名必须符合对象存储命名字符和长度限制，且不能与 `api`、`admin`、`trajectory` 保留路由重名。脚本随后在拉取镜像、改写 `compose.env` 或停止现有容器之前校验这两个文件的六项 `S3_*`：缺失、空值或非法路径风格布尔值均以退出码 2 失败，只报告文件与变量名，不输出值。其他格式和服务权限仍由进程解析与实际依赖检查校验。Scheduler 启动时的环境解析错误输出变量名和 `MISSING`/`INVALID` 等稳定分类，不输出配置值或底层异常。
 
@@ -144,11 +144,11 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 
 1. 检出触发事件对应的实际提交，通过 GitHub API 核对 `main` 当前 SHA 和同提交最新 CI，再在 GitHub 托管 ARM64 Runner 上使用固定 commit 的 Action 构建镜像并推送 GHCR。构建后、配置 SSH 前再次核对；排队、重跑或构建期间已过期的发布会跳过后续远端操作，GitHub API 不可用或最新 CI 未通过时失败关闭。
 2. 上传 `deploy/demo` 中的 Compose、初始化、Nginx 和远程发布契约到新的 release 目录。
-3. 目标主机先核对 Webhook Dispatcher 配置（见“保留数据卷升级”），不一致时在改动任何发布状态前失败；随后拉取 digest，启动 PostgreSQL 与 MinIO，经 TCP 确认 PostgreSQL 就绪后幂等执行初始化脚本补齐缺失的受限角色，并验证 Dispatcher 能以配置的凭据登录，再幂等创建对象桶并执行只向前的数据库迁移。
-4. 以现有管理员用户 ID 或安全占位值启动 API、用户 Web 和 Admin Control，验证本机探针后生成 root-only Admin Control Bearer Token 配置，再原子安装不含 HTTP Basic 的 Nginx 配置。
-5. 在受限数据库连接中检查固定 Demo 账号是否已存在，仅在缺失时通过公开 HTTPS Better Auth 路径注册；已有账号继续使用原凭据。该账号是部署脚本托管的固定演示管理员，脚本将其邮箱状态幂等标记为已验证，再使用同一账号登录并交换 Hoox Session；普通用户仍必须通过 SMTP 验证码完成邮箱验证。账号查询结果无效、初始化失败或登录失败均终止发布并恢复上一应用版本，HTTP 失败只记录状态码，不输出响应正文。随后查询其用户与个人 Tenant，将用户幂等提升为有效平台控制管理员和 Skill 发布管理员，并仅在 `installation_state.administrator_user_id` 为空时将该 Demo 管理员补录为初始化管理员；该写入同时补齐初始化时间，不覆盖已有初始化管理员。该标记用于接入空间目录的默认个人空间识别。发布脚本只在 `0600` 临时 curl 配置中保存本次验收使用的 Hoox access token。
+3. 目标主机先核对 Webhook Dispatcher 等共享配置，用临时 Compose 配置拉取候选 digest，并在暂存副本上准备沙箱密钥。随后安装 root-only Admin Control Bearer Token 配置及候选 Nginx 站点；重载后经本机 HTTPS 验证 `/api/internal/` 已由 Nginx 拒绝，并在有限时间内等待重载前的 worker 退出。以上步骤都在候选接管前完成；入口验证失败或排空超时，不迁移数据库或停止旧应用。
+4. 门禁通过后备份旧库运行配置，原子启用候选 `compose.env` 并固化准备好的沙箱配置，开始候选接管。重建 PostgreSQL 和 MinIO，确认数据库经 TCP 就绪后幂等补齐受限角色，验证 Scheduler 数据库凭据并创建本地回退对象桶。即使使用外部 OSS，MinIO 初始化失败仍阻断发布，且不会改写 OSS 配置。执行只向前的数据库迁移并按需恢复运行配置后，以现有管理员用户 ID 或安全占位值启动候选 API 和用户 Web。
+5. 在受限数据库连接中检查固定 Demo 账号是否已存在，仅在缺失时通过公开 HTTPS Better Auth 路径注册；已有账号继续使用原凭据。该账号是部署脚本托管的固定演示管理员，脚本将其邮箱状态幂等标记为已验证，再使用同一账号登录并交换 Hoox Session；普通用户仍必须通过 SMTP 验证码完成邮箱验证。账号查询结果无效、初始化失败或登录失败均终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器、保留新数据库且不自动回滚旧镜像，需前向修复），HTTP 失败只记录状态码，不输出响应正文。随后查询其用户与个人 Tenant，将用户幂等提升为有效平台控制管理员和 Skill 发布管理员，并仅在 `installation_state.administrator_user_id` 为空时将该 Demo 管理员补录为初始化管理员；该写入同时补齐初始化时间，不覆盖已有初始化管理员。该标记用于接入空间目录的默认个人空间识别。发布脚本只在 `0600` 临时 curl 配置中保存本次验收使用的 Hoox access token。
 6. 将实际管理员用户同时注入 API 与 Admin Control，将个人 Tenant 注入 Scheduler 与 Worker，并强制重建应用容器。API 以该用户 ID 作为 Demo 后台会话闸门；Worker 将完整逻辑轨迹写入共享对象存储，Scheduler 负责按保留期清理，不需要本地诊断轨迹卷。
-7. 检查应用服务持续运行，并确认 Worker 无重启且已完成依赖探测、启动消费循环；Worker 启动失败或超过两分钟仍未完成时触发应用镜像回退，API readiness 成功不能替代 Worker 验收。随后检查用户端 readiness、后台 readiness、后台页面、无会话后台 API 的 `401`，以及带管理员 Hoox 会话的后台概览，再切换 `/opt/hoox-demo/current`。只保留最近五个 release 目录；Worker 诊断卷不随 release 目录清理。
+7. 检查应用服务持续运行，并确认 Worker 无重启且已完成依赖探测、启动消费循环；Worker 启动失败或超过两分钟仍未完成时终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器且不自动回滚旧镜像，需前向修复），API readiness 成功不能替代 Worker 验收。随后检查用户端 readiness、后台 readiness、后台页面、无会话后台 API 的 `401`，以及带管理员 Hoox 会话的后台概览，再切换 `/opt/hoox-demo/current`，原子更新 `shared/accepted-release.env`，并清除待前向修复标记。只保留最近五个 release 目录；Worker 诊断卷不随 release 目录清理。
 
 发布工作流串行执行，不会为新提交取消正在迁移或恢复的发布。提交新鲜度以发布前最后一次 GitHub API 核验为准；核验后到发布完成期间仍可能出现新提交，新提交通过 CI 后再发布。首次引入门禁前的旧 SHA 不包含门禁脚本，重跑对应旧工作流可能直接失败，应等待当前 `main` CI 或从 `main` 手工重试。
 
@@ -194,20 +194,21 @@ Nginx 的 `server` 响应头可能仍显示产品名 `nginx`，但不包含版�
 ### 在后台核对部署版本
 
 1. 用 Demo 管理员登录 `/admin/`，在左侧导航底部查看 `v<版本> · <7 位提交 SHA>` 和 `Demo` 发布 ID。折叠导航时点击底部信息图标。
-2. 点击版本行，在「构建信息」中核对完整提交 SHA 是否等于此次 CD 检出的提交，并核对 `Demo 发布 ID` 是否等于目标 release 的 ID。发布 ID 来自部署时写入的 `compose.env`，回滚后应显示上一 release 的 ID；即便复用同一镜像，也要分别核对这两项。
+2. 点击版本行，在「构建信息」中核对完整提交 SHA 是否等于此次 CD 检出的提交，并核对 `Demo 发布 ID` 是否等于目标 release 的 ID。发布 ID 来自部署时写入的 `compose.env`，自动回滚后应显示上一 release 的 ID；即便复用同一镜像，也要分别核对这两项。
 
 Demo CD 把通过门禁的提交 SHA 和该提交的 Git 提交时间传给后台构建。面板的「构建时间」使用该固定时间戳（UTC），不是 CI 执行或部署完成时间；同一提交重建不会因为墙钟变化而使后台静态文件变化。若仍显示旧提交，先刷新页面，再核对实际运行的镜像与发布目录。构建变量和回退见[配置参考](../reference/configuration.md#后台管理)。
 
 ## 失败与回滚
 
-- 发布开始前缺失契约或共享配置时直接退出，不改变运行中的应用。远程脚本进入发布阶段后，命令失败和显式验收失败都会由主 shell 执行一次恢复：停止候选应用容器，并在存在上一 release 时恢复上一镜像和应用进程；恢复中的清理失败不会阻止其余恢复动作，也不会覆盖原始失败退出码。
-- 上一镜像从发布前的 `shared/compose.env` 读取；回滚重新原子写入上一镜像、release 目录、release ID 和既有 Demo 身份，再以旧 Compose 强制重建 PostgreSQL、MinIO、API、Web、Scheduler、Worker，以及旧版存在的 Admin Control、Admin Web 或独立轨迹服务。所有 Compose 调用均屏蔽调用方的镜像、发布目录和 Demo 身份插值变量，只使用 `compose.env`，避免新镜像环境覆盖回滚配置；运维检查必须核对容器实际镜像，不能仅凭 `current` 软链或“已尝试恢复”日志判断回滚成功。
-- Nginx 候选配置失败时恢复上一站点配置；Admin Control Token 文件继续留在 root-only 路径并由后续成功发布覆盖。旧版 htpasswd 可能为回滚到仍使用 HTTP Basic 的上一 release 而暂时保留，但现行配置不会引用它。
-- 数据库迁移只向前执行，脚本绝不自动运行 down；若新迁移与旧镜像不兼容，必须停服并按该迁移说明和备份方案处理。
-- PostgreSQL 与 MinIO 数据卷不随应用回滚或旧 release 目录清理删除。Worker 诊断镜像不再写入共享卷，因此不作为升级保留数据。
-- 需要一次性舍弃 Demo 测试数据时，只能在 Compose 中把 PostgreSQL 与 MinIO 命名卷成对切换到同一个新数据 epoch。2026-11 迁移基线压缩后，数据卷切换到 `20261118` epoch：新卷由初始化脚本重建角色与 Schema，再执行基线迁移；旧 `20260826` 卷保留给回滚到压缩前镜像。2026-11-20 因修复迁移回退依赖顺序（down 文件变化导致 checksum 变化），切换到 `20261120` epoch；旧 `20261118` 卷保留给回滚，确认后由运维人员手工删除。
-  旧卷必须保留到候选 release 完成全部验收，以便失败时由上一 release 重新挂载；新版本稳定并处理外部 Sandbox 残留后，
-  才可按确切卷名清理旧卷。发布脚本在候选和回滚时都必须显式强制重建 PostgreSQL 与 MinIO，不能依赖 Compose 自动
+- **接管前失败**：拉镜像、准备密钥等预检失败时，只清理临时文件，不停止现有应用或改动现用 Compose 和 Nginx。若已开始验证 Nginx 隔离，恢复原站点和 Admin Control Token 配置。入口验证失败或旧 worker 排空超时不会重建数据库或执行迁移；即使没有已验收记录，旧版也继续运行。
+- **接管后失败**：在迁移启动前先写入 `shared/forward-repair-required`。迁移器从实际目标的同一事务统计新增迁移，成功提交后输出 `HOOX_MIGRATIONS_APPLIED=<数量>`；只有成功退出且恰好返回一个 `HOOX_MIGRATIONS_APPLIED=0` 才能确认本次未应用迁移。缺少结果、结果无效或迁移命令失败都视为状态不确定。不从其他配置另行查询迁移记录。
+- **可以自动回滚**：候选接管后，本次尚未迁移或确认未应用新迁移、没有前一次遗留的待修复标记、候选应用已停止，且存在 `shared/accepted-release.env`。回滚仅使用这份已验收记录中的镜像、release 和 Demo 身份重建服务，不从 `current` 与候选 `compose.env` 拼接。首次上线此机制时，尚无已验收记录则不自动回滚。运维应核对实际容器镜像，不仅凭 `current` 或“已尝试恢复”日志判断结果。
+- **必须前向修复**：应用了新迁移、迁移状态不确定，或已有 `shared/forward-repair-required`。失败后保留数据库和标记，不自动启动旧镜像；即使后续失败发生在迁移前，或后续迁移是空操作，也不会清除遗留标记。修复后重新发布，成功验收方可清除标记。脚本不会自动执行 down。
+- 接管后失败时，先确认候选应用已停止，再恢复本次替换的 Nginx 站点和 Admin Control Token 配置；无法确认停止时保留当前隔离并提示人工排查。临时文件清理失败会提示排查，但不会覆盖原始失败退出码。
+- PostgreSQL 与 MinIO 数据卷不随自动回滚或旧 release 目录清理删除。Worker 诊断镜像不再写入共享卷，因此不作为升级保留数据。
+- 需要一次性舍弃 Demo 测试数据时，只能在 Compose 中把 PostgreSQL 与 MinIO 命名卷成对切换到同一个新数据 epoch。2026-11 迁移基线压缩后，数据卷切换到 `20261118` epoch：新卷由初始化脚本重建角色与 Schema，再执行基线迁移；旧 `20260826` 卷保留给自动回滚或手工恢复。2026-11-20 因修复迁移回退依赖顺序（down 文件变化导致 checksum 变化），切换到 `20261120` epoch；旧 `20261118` 卷保留给自动回滚或手工恢复，确认后由运维人员手工删除。
+  旧卷必须保留到候选 release 完成全部验收，以便未应用新迁移时的自动回滚或手工恢复重新挂载；新版本稳定并处理外部 Sandbox 残留后，
+  才可按确切卷名清理旧卷。发布脚本在候选和自动回滚时都必须显式强制重建 PostgreSQL 与 MinIO，不能依赖 Compose 自动
   识别顶层卷名变化；自动发布不得无条件执行 `down --volumes`。
 - 模型、运行设置和沙箱配置不会随数据 epoch 切换丢失。发布脚本会在重建 PostgreSQL 之前、以及发布成功之后，把这些全局配置导出到 `/opt/hoox-demo/shared/runtime-config/latest.sql`，并保留最近 10 份带时间戳的快照（目录 `0700`，文件 `0600`）。迁移完成后，如果新库里还没有任何模型或沙箱配置，脚本会在启动应用之前用单事务恢复这份备份；新库里已有配置时绝不覆盖。
   - 备份范围：`admin_control_config_revisions`、`admin_control_active_configs`、`sandbox_provider_profiles`、`sandbox_profile_probes`、`sandbox_routing_revisions`、`sandbox_routing_targets`、它们引用的 `app_users` ID，以及两个配置代数（generation）指针。不包含 Tenant、账号、Thread、Run 或文件。

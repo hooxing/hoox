@@ -8,6 +8,7 @@ import type {
   PersonalizationSettingsPort,
   PgApiKeyRepository,
   PgClientToolResults,
+  PgEvaluationAttachmentCommandHandler,
   PgEvaluationCommand,
   PgPlaygroundRepository,
   PgRunFeedbackRepository,
@@ -45,6 +46,7 @@ export interface ApiDependencies {
   readonly auth: AuthContextResolver;
   readonly clientToolResults?: Pick<PgClientToolResults, "submit">;
   readonly evaluationCommand?: Pick<PgEvaluationCommand, "execute">;
+  readonly evaluationAttachmentCommand?: Pick<PgEvaluationAttachmentCommandHandler, "execute">;
   readonly runFeedback?: Pick<PgRunFeedbackRepository, "execute">;
   readonly playground?: Pick<PgPlaygroundRepository, "accept">;
   readonly apiKeys?: PgApiKeyRepository;

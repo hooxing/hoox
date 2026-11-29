@@ -199,6 +199,10 @@ const adminControlTables = new Set([
   "agent_definition_audits",
   "agent_evaluation_suites",
   "agent_evaluation_cases",
+  "agent_evaluation_case_attachments",
+  "agent_evaluation_batch_attachments",
+  "agent_evaluation_released_blobs",
+  "agent_evaluation_attachment_commands",
   "agent_evaluation_runs",
   "agent_evaluation_results",
   "agent_evaluation_case_jobs",
@@ -1268,6 +1272,22 @@ async function hasAgentEvaluationExecutionState(
   return result.rows[0]?.present === true;
 }
 
+async function hasAgentEvaluationImportState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.agent_evaluation_case_attachments',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.agent_evaluation_batch_attachments',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.agent_evaluation_released_blobs',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.agent_evaluation_attachment_commands',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.agent_evaluation_materialization_staging',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.admin_run_import_attachments',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.admin_run_import_input_content',$1::text)) IS NOT NULL
+            AND to_regclass(format('%I.admin_evaluation_job_projection',$1::text)) IS NOT NULL
+            AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationReviewState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_model_review_attempts',$1::text)) IS NOT NULL
@@ -1657,6 +1677,13 @@ export async function activeTablePolicy(
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
   }
+  if (await hasAgentEvaluationImportState(client, schema)) {
+    policy.set("agent_evaluation_case_attachments", new Set());
+    policy.set("agent_evaluation_batch_attachments", new Set());
+    policy.set("agent_evaluation_released_blobs", new Set());
+    policy.set("agent_evaluation_attachment_commands", new Set());
+    policy.set("agent_evaluation_materialization_staging", new Set(["SELECT", "INSERT"]));
+  }
   if (await hasAgentEvaluationReviewState(client, schema)) {
     policy.set("agent_evaluation_review_configs", new Set());
     policy.set("agent_evaluation_model_review_attempts", new Set());
@@ -1879,6 +1906,26 @@ export async function activeColumnUpdatePolicy(
         ),
       );
     }
+  }
+  if (await hasAgentEvaluationImportState(client, schema)) {
+    policy.set(
+      "agent_evaluation_materialization_staging",
+      new Set([
+        "state",
+        "upload_state",
+        "updated_at",
+        "resource_id",
+        "version_id",
+        "name",
+        "media_type",
+        "blob_reference_id",
+        "blob_lifecycle_id",
+        "blob_incarnation_id",
+        "physical_object_key",
+        "sha256",
+        "size_bytes",
+      ]),
+    );
   }
   if (!(await hasThreadContextAuditState(client, schema))) {
     for (const table of threadContextAuditTables) policy.delete(table);
@@ -2569,6 +2616,9 @@ async function activeTeamCoordinatorTablePolicy(
   if (await hasPersonalizationSettingsState(client, schema)) {
     policy.set("team_personalization_settings", new Set(["SELECT", "INSERT"]));
   }
+  if (await hasAgentEvaluationImportState(client, schema)) {
+    policy.set("agent_evaluation_materialization_staging", new Set());
+  }
   return policy;
 }
 
@@ -2581,6 +2631,9 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
   // 显式移除 Webhook 表：Team Coordinator 不得改写订阅密文、停用状态或任何 Outbox 列。
   policy.delete("tenant_webhooks");
   policy.delete("webhook_outbox");
+  if (await hasAgentEvaluationImportState(client, schema)) {
+    policy.set("agent_evaluation_materialization_staging", new Set());
+  }
   const membershipColumns = new Set(policy.get("memberships") ?? []);
   membershipColumns.add("role");
   membershipColumns.add("status");
@@ -2807,8 +2860,17 @@ async function assertAdminControlBoundary(
       allowed.set("agent_evaluation_model_review_results", new Set(["SELECT", "INSERT"]));
     }
   }
+  const evaluationImportEnabled =
+    enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
     allowed.set("agent_evaluation_case_jobs", new Set(["INSERT"]));
+  }
+  if (evaluationImportEnabled) {
+    allowed.set("agent_evaluation_case_attachments", new Set(["SELECT", "INSERT", "DELETE"]));
+    allowed.set("agent_evaluation_batch_attachments", new Set(["SELECT", "INSERT"]));
+    allowed.set("agent_evaluation_released_blobs", new Set(["SELECT", "INSERT", "DELETE"]));
+    allowed.set("agent_evaluation_attachment_commands", new Set(["SELECT", "INSERT"]));
+    allowed.set("agent_evaluation_materialization_staging", new Set());
   }
   if (sandboxEnabled) {
     for (const table of managedSandboxControlTables)
@@ -2913,6 +2975,12 @@ async function assertAdminControlBoundary(
       ]),
     );
   }
+  if (evaluationImportEnabled) {
+    updatePolicy.set("agent_evaluation_case_attachments", new Set());
+    updatePolicy.set("agent_evaluation_batch_attachments", new Set());
+    updatePolicy.set("agent_evaluation_released_blobs", new Set());
+    updatePolicy.set("agent_evaluation_attachment_commands", new Set(["status", "updated_at"]));
+  }
   if (externalToolAdminEnabled)
     updatePolicy.set("external_tool_registration_drafts", new Set(externalToolDraftUpdateColumns));
   if (externalToolAdminEnabled)
@@ -2976,30 +3044,32 @@ async function assertAdminControlBoundary(
   if (enabled && (await hasAgentEvaluationState(client, context.schema))) {
     selectPolicy.set(
       "agent_evaluation_cases",
-      new Set(["id", "suite_id", "name", "assertions", "created_at", "updated_at"]),
+      evaluationImportEnabled
+        ? new Set(["id", "suite_id", "created_at", "updated_at"])
+        : new Set(["id", "suite_id", "name", "assertions", "created_at", "updated_at"]),
     );
   }
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
-    selectPolicy.set(
-      "agent_evaluation_case_jobs",
-      new Set([
-        "evaluation_run_id",
-        "suite_id",
-        "case_id",
-        "status",
-        "tenant_id",
-        "run_id",
-        "run_origin",
-        "planned_run_id",
-        "case_name",
-        "assertions_snapshot",
-        "claim_token",
-        "generation",
-        "lease_until",
-        "next_poll_at",
-        "updated_at",
-      ]),
-    );
+    const jobColumns = new Set([
+      "evaluation_run_id",
+      "suite_id",
+      "case_id",
+      "status",
+      "tenant_id",
+      "run_id",
+      "run_origin",
+      "planned_run_id",
+      "claim_token",
+      "generation",
+      "lease_until",
+      "next_poll_at",
+      "updated_at",
+    ]);
+    if (!evaluationImportEnabled) {
+      jobColumns.add("case_name");
+      jobColumns.add("assertions_snapshot");
+    }
+    selectPolicy.set("agent_evaluation_case_jobs", jobColumns);
   }
   if (selectPolicy.size > 0) {
     const selects = await client.query<{
@@ -3050,9 +3120,15 @@ async function assertAdminControlBoundary(
         "admin_evaluation_review_executor",
         "admin_evaluation_review_job",
         "admin_evaluation_case_projection",
+        "admin_evaluation_job_projection",
         "admin_evaluation_executor_scope",
         "admin_evaluation_artifact_evidence",
         "admin_evaluation_queue",
+        "admin_run_import_attachments",
+        "admin_run_import_input_content",
+        "admin_run_import_event_content",
+        "admin_evaluation_execution_case",
+        "evaluation_released_attachment_candidates",
         "admin_integration_tenant_directory",
       ],
     ],
@@ -3080,15 +3156,24 @@ async function assertAdminControlBoundary(
                     : row.view_name === "admin_evaluation_case_projection"
                       ? enabled && (await hasAgentEvaluationState(client, context.schema))
                       : [
-                            "admin_evaluation_executor_scope",
-                            "admin_evaluation_artifact_evidence",
-                            "admin_evaluation_queue",
+                            "admin_run_import_attachments",
+                            "admin_run_import_input_content",
+                            "admin_run_import_event_content",
+                            "admin_evaluation_execution_case",
+                            "evaluation_released_attachment_candidates",
+                            "admin_evaluation_job_projection",
                           ].includes(row.view_name)
-                        ? enabled &&
-                          (await hasAgentEvaluationExecutionState(client, context.schema))
-                        : row.view_name === "admin_run_feedback_content"
-                          ? await hasRunFeedback(client, context.schema)
-                          : runExplorerEnabled;
+                        ? evaluationImportEnabled
+                        : [
+                              "admin_evaluation_executor_scope",
+                              "admin_evaluation_artifact_evidence",
+                              "admin_evaluation_queue",
+                            ].includes(row.view_name)
+                          ? enabled &&
+                            (await hasAgentEvaluationExecutionState(client, context.schema))
+                          : row.view_name === "admin_run_feedback_content"
+                            ? await hasRunFeedback(client, context.schema)
+                            : runExplorerEnabled;
     if (row.allowed !== expected) {
       throw new PersistenceError(
         "CONSTRAINT_VIOLATION",
@@ -3965,6 +4050,78 @@ async function rebindRoleScopedPolicies(
         );
       }
     }
+    if (await hasAgentEvaluationImportState(client, context.schema)) {
+      for (const [table, policy, target] of [
+        [
+          "agent_evaluation_case_attachments",
+          "agent_evaluation_case_attachments_migrator_policy",
+          "migrator",
+        ],
+        [
+          "agent_evaluation_case_attachments",
+          "agent_evaluation_case_attachments_control_policy",
+          "control",
+        ],
+        [
+          "agent_evaluation_batch_attachments",
+          "agent_evaluation_batch_attachments_migrator_policy",
+          "migrator",
+        ],
+        [
+          "agent_evaluation_batch_attachments",
+          "agent_evaluation_batch_attachments_control_policy",
+          "control",
+        ],
+        [
+          "agent_evaluation_released_blobs",
+          "agent_evaluation_released_blobs_migrator_policy",
+          "migrator",
+        ],
+        [
+          "agent_evaluation_released_blobs",
+          "agent_evaluation_released_blobs_control_policy",
+          "control",
+        ],
+        [
+          "agent_evaluation_attachment_commands",
+          "agent_evaluation_attachment_commands_migrator_policy",
+          "migrator",
+        ],
+        [
+          "agent_evaluation_attachment_commands",
+          "agent_evaluation_attachment_commands_control_policy",
+          "control",
+        ],
+        [
+          "agent_evaluation_materialization_staging",
+          "agent_evaluation_materialization_staging_migrator_policy",
+          "migrator",
+        ],
+        [
+          "agent_evaluation_materialization_staging",
+          "agent_evaluation_materialization_staging_runtime_policy",
+          "runtime",
+        ],
+        ["resources", "resources_admin_import_projection_read", "migrator"],
+        ["resource_versions", "resource_versions_admin_import_projection_read", "migrator"],
+        ["blob_references", "blob_references_admin_import_projection_read", "migrator"],
+        ["thread_input_receipts", "thread_input_receipts_admin_import_projection_read", "migrator"],
+        ["artifact_publications", "artifact_publications_admin_import_projection_read", "migrator"],
+        ["runs", "runs_evaluation_attachment_proxy_read", "migrator"],
+        ["threads", "threads_evaluation_attachment_proxy_read", "migrator"],
+        ["user_accounts", "user_accounts_evaluation_attachment_proxy_read", "migrator"],
+      ] as const) {
+        const role =
+          target === "migrator"
+            ? context.migratorRole
+            : target === "runtime"
+              ? context.runtimeRole
+              : context.adminControlRole;
+        await client.query(
+          `ALTER POLICY ${quoteIdentifier(policy)} ON ${schema}.${quoteIdentifier(table)} TO ${quoteIdentifier(role)}`,
+        );
+      }
+    }
     if (await hasAgentMetricsState(client, context.schema)) {
       for (const [table, policy] of [
         ["runs", "runs_agent_metrics_read"],
@@ -4233,12 +4390,16 @@ async function grantAdminControlAccess(
        GRANT UPDATE(status) ON TABLE ${schema}.agent_revisions TO ${control};
        GRANT USAGE ON SEQUENCE ${schema}.agent_definition_audits_audit_id_seq TO ${control}`,
     );
+    const evaluationImportEnabled = await hasAgentEvaluationImportState(client, context.schema);
     if (await hasAgentEvaluationState(client, context.schema)) {
       await client.query(
         `GRANT SELECT,INSERT,UPDATE,DELETE ON TABLE ${schema}.agent_evaluation_suites TO ${control};
          GRANT INSERT,UPDATE,DELETE ON TABLE ${schema}.agent_evaluation_cases TO ${control};
-         GRANT SELECT(id,suite_id,name,assertions,created_at,updated_at)
-           ON TABLE ${schema}.agent_evaluation_cases TO ${control};
+         ${
+           evaluationImportEnabled
+             ? `GRANT SELECT(id,suite_id,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
+             : `GRANT SELECT(id,suite_id,name,assertions,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
+}
          GRANT SELECT,INSERT,UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control};
          GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_results TO ${control};
          GRANT SELECT ON TABLE ${schema}.admin_evaluation_case_projection TO ${control}`,
@@ -4248,13 +4409,24 @@ async function grantAdminControlAccess(
       await client.query(
         `GRANT INSERT ON TABLE ${schema}.agent_evaluation_case_jobs TO ${control};
          GRANT SELECT(evaluation_run_id,suite_id,case_id,status,tenant_id,run_id,run_origin,
-           planned_run_id,case_name,assertions_snapshot,claim_token,generation,lease_until,next_poll_at,updated_at)
+           planned_run_id${evaluationImportEnabled ? "" : ",case_name,assertions_snapshot"},
+           claim_token,generation,lease_until,next_poll_at,updated_at)
            ON TABLE ${schema}.agent_evaluation_case_jobs TO ${control};
          GRANT UPDATE(status,run_id,claim_token,generation,lease_until,next_poll_at,updated_at)
            ON TABLE ${schema}.agent_evaluation_case_jobs TO ${control}`,
       );
       await client.query(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_executor_scope,${schema}.admin_evaluation_artifact_evidence,${schema}.admin_evaluation_queue TO ${control}`,
+      );
+    }
+    if (evaluationImportEnabled) {
+      await client.query(
+        `REVOKE SELECT(name,assertions) ON TABLE ${schema}.agent_evaluation_cases FROM ${control};
+         REVOKE SELECT(case_name,assertions_snapshot,case_snapshot,reviewer_model,reviewer_rubric) ON TABLE ${schema}.agent_evaluation_case_jobs FROM ${control};
+         GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_case_attachments,${schema}.agent_evaluation_released_blobs TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_batch_attachments,${schema}.agent_evaluation_attachment_commands TO ${control};
+         GRANT UPDATE(status,updated_at) ON TABLE ${schema}.agent_evaluation_attachment_commands TO ${control};
+         GRANT SELECT ON TABLE ${schema}.admin_run_import_input_content,${schema}.admin_run_import_event_content,${schema}.admin_evaluation_execution_case,${schema}.evaluation_released_attachment_candidates,${schema}.admin_run_import_attachments,${schema}.admin_evaluation_job_projection TO ${control}`,
       );
     }
     await client.query(
@@ -5408,6 +5580,12 @@ export async function bootstrapRuntimeAccessOnClient(
          ON TABLE ${schema}.resources TO ${role};
        GRANT UPDATE(state, consumed_at)
          ON TABLE ${schema}.resource_promotion_authorizations TO ${role}`,
+    );
+  }
+  if (await hasAgentEvaluationImportState(client, context.schema)) {
+    await client.query(
+      `GRANT SELECT, INSERT ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role};
+       GRANT UPDATE(state, upload_state, updated_at, resource_id, version_id, name, media_type, blob_reference_id, blob_lifecycle_id, blob_incarnation_id, physical_object_key, sha256, size_bytes) ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role}`,
     );
   }
   await grantSkillPublisherAccess(client, context);

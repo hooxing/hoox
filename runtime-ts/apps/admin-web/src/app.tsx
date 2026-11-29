@@ -1593,6 +1593,7 @@ export function App({
           headers: { authorization: `Bearer ${token}` },
         });
         if (!response.ok && response.status !== 401) throw new Error("LOGOUT_FAILED");
+        queryClient.clear();
         storeAdminSession();
         window.location.reload();
       } catch {

@@ -1,4 +1,8 @@
-import { evaluationCommandClient, startEvaluationLoop } from "./evaluation-loop.js";
+import {
+  evaluationAttachmentProxyClient,
+  evaluationCommandClient,
+  startEvaluationLoop,
+} from "./evaluation-loop.js";
 import { prepareEvaluationReviewer } from "./evaluation-reviewer.js";
 import {
   createAdminAccessTokenAuthResolver,
@@ -237,7 +241,10 @@ async function assembleRealService(
         },
       ),
       agents: new PgAgentDefinitionRepository(controlPool),
-      evaluations: new PgEvaluationRepository(controlPool),
+      evaluations: new PgEvaluationRepository(
+        controlPool,
+        evaluationAttachmentProxyClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
+      ),
       runs: new RunExplorerService(
         explorer,
         () => `run_content_${randomUUID().replaceAll("-", "")}`,
@@ -310,6 +317,7 @@ async function assembleRealService(
             signal,
           });
         },
+        () => dependencies.evaluations?.cleanupReleasedAttachments?.() ?? Promise.resolve(0),
       ),
       pollMs,
     );
@@ -318,6 +326,12 @@ async function assembleRealService(
         await Promise.all([stopLoop(), listeningApp.close()]);
       },
       resources: Object.freeze([
+        {
+          name: "evaluation-attachments",
+          close: async () => {
+            (dependencies.evaluations as { close?: () => void } | undefined)?.close?.();
+          },
+        },
         { name: "object-storage", close: async () => activePublisher.close() },
         { name: "skill-publisher-postgres", close: () => skillPublisherPool.end() },
         { name: "admin-control-postgres", close: () => controlPool.end() },

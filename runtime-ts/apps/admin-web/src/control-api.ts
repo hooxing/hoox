@@ -19,6 +19,13 @@ import type {
   EvaluationRunSummary,
   EvaluationRunDetail,
   EvaluationComparison,
+  EvaluationImportCaseRequest,
+  EvaluationImportCaseResult,
+  EvaluationImportPreview,
+  EvaluationImportPreviewRequest,
+  EvaluationImportSourceRunPage,
+  EvaluationImportSourceRunsQuery,
+  EvaluationImportTurnItem,
   AdminAgentRevisionHistory,
   AdminCreateAgentDefinition,
   AdminRevokeAgentRevision,
@@ -424,6 +431,96 @@ export class AdminControlApi {
       `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/compare?${query}`,
       { cache: "no-store" },
     );
+  }
+
+  checkEvaluationImportAccess(definitionId: string): Promise<{ readonly contentAccess: boolean }> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/import-sources/access`,
+      { cache: "no-store" },
+    );
+  }
+
+  searchEvaluationImportRuns(
+    definitionId: string,
+    query: EvaluationImportSourceRunsQuery,
+  ): Promise<EvaluationImportSourceRunPage> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/import-sources/runs`,
+      {
+        method: "POST",
+        body: JSON.stringify(query),
+        cache: "no-store",
+      },
+    );
+  }
+
+  listEvaluationImportTurns(
+    definitionId: string,
+    tenantId: string,
+    threadId: string,
+  ): Promise<{ readonly items: readonly EvaluationImportTurnItem[] }> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/import-sources/threads/${encodeURIComponent(tenantId)}/${encodeURIComponent(threadId)}/turns`,
+      { cache: "no-store" },
+    );
+  }
+
+  previewEvaluationImportRun(
+    definitionId: string,
+    input: EvaluationImportPreviewRequest,
+  ): Promise<EvaluationImportPreview> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/import-sources/preview`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        cache: "no-store",
+      },
+    );
+  }
+
+  importEvaluationCaseFromRun(
+    definitionId: string,
+    suiteId: string,
+    input: EvaluationImportCaseRequest,
+  ): Promise<EvaluationImportCaseResult> {
+    return this.request(
+      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/suites/${encodeURIComponent(suiteId)}/import-case`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  async readEvaluationProtectedAttachment(
+    definitionId: string,
+    suiteId: string,
+    caseId: string,
+    copyId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const headers = new Headers();
+    const authorizationHeader = this.authorizationHeader();
+    if (authorizationHeader !== undefined) headers.set("Authorization", authorizationHeader);
+    let response: Response;
+    try {
+      response = await this.fetcher(
+        `${this.baseUrl}/agent-definitions/${encodeURIComponent(definitionId)}/evaluations/suites/${encodeURIComponent(suiteId)}/cases/${encodeURIComponent(caseId)}/attachments/${encodeURIComponent(copyId)}/content`,
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: signal ?? null,
+          headers,
+        },
+      );
+    } catch {
+      throw new AdminApiError("无法连接后台控制服务。", 0, true);
+    }
+    if (!response.ok) {
+      throw new AdminApiError(messageFor(response.status), response.status, response.status >= 500);
+    }
+    return response.blob();
   }
 
   deactivateAgentDefinition(id: string, input: AdminAgentGeneration): Promise<AgentDefinitionDto> {

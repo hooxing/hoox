@@ -41,6 +41,17 @@ docker() {
       printf '%s\n' "$declared_services"
       return 0
     fi
+    if [[ "$*" == *' pull '* ]]; then
+      printf 'pull image=%s\n' "$resolved_image" >>"$MOCK_LOG"
+    fi
+    if [[ "$*" == *' stop '* && "$MOCK_MODE" != candidate-stop-failure ]]; then
+      for service in "$@"; do
+        case "$service" in
+          api|web|admin-control|admin-web|scheduler|worker|trajectory)
+            command rm -f "$FIXTURE_ROOT/$service.image" ;;
+        esac
+      done
+    fi
     if [[ "$*" == *' up '* ]]; then
       printf 'up image=%s\n' "$resolved_image" >>"$MOCK_LOG"
       for service in "$@"; do
@@ -56,8 +67,40 @@ docker() {
       done
     fi
   fi
+  if [[ "$*" == *' stop api web scheduler worker'* && "$MOCK_MODE" == candidate-stop-failure ]]; then
+    return 48
+  fi
+  if [[ "$1" == run && "$*" == *scripts/prepare-demo-sandbox-key.mjs ]]; then
+    case "$MOCK_MODE" in
+      sandbox-key-preflight-failure|sandbox-key-persist|nginx-old-worker-hung)
+        for argument in "$@"; do
+          if [[ "$argument" == type=bind,src=*,dst=/config/worker.env ]]; then
+            local mounted_file="${argument#type=bind,src=}"
+            printf 'MODEL_CREDENTIAL_ENCRYPTION_KEY=test-placeholder\n' >>"${mounted_file%,dst=*}"
+          fi
+        done ;;
+    esac
+    if [[ "$MOCK_MODE" == sandbox-key-preflight-failure ]]; then return 38; fi
+  fi
   if [[ "$*" == *' pull '* && "$MOCK_MODE" == command-failure ]]; then
     return 37
+  fi
+  if [[ "$*" == *' run --rm minio-init'* && "$MOCK_MODE" == *pre-migration-failure ]]; then
+    return 1
+  fi
+  if [[ "$*" == *' run --rm migrate'* ]]; then
+    if [[ "$MOCK_MODE" == migrate-failure ]]; then
+      return 1
+    fi
+    printf 'migrate schema=%s\n' "$(sed -n 's/^DATABASE_SCHEMA=//p' "$FIXTURE_ROOT/shared/migration.env")" >>"$MOCK_LOG"
+    case "$MOCK_MODE" in
+      *with-new-migration*|fresh-db-new-migration-failure|mismatched-migration-target-startup-failure)
+        printf 'HOOX_MIGRATIONS_APPLIED=1\n' ;;
+      migration-report-malformed-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=invalid\n' ;;
+      migration-report-duplicate-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=0\nHOOX_MIGRATIONS_APPLIED=0\n' ;;
+      migration-report-missing-startup-failure) ;;
+      *) printf 'HOOX_MIGRATIONS_APPLIED=0\n' ;;
+    esac
   fi
   if [[ "$*" == *'--entrypoint node scheduler --input-type=module -e'* ]]; then
     local probe="${!#}" scheduler_url
@@ -80,7 +123,11 @@ docker() {
   elif [[ "$*" == *'exec -T postgres psql'* ]]; then
     local query
     query="$(cat)"
-    if [[ "$query" == 'SELECT ((SELECT count(*)'* ]]; then
+    if [[ "$query" == *runtime_schema_migrations* ]]; then
+      printf 'obsolete migration probe\n' >>"$MOCK_LOG"
+      # 旧探针始终观察 infra.env 的目标，看不见另一个 Schema 中的迁移。
+      if [[ "$query" == *to_regclass* ]]; then printf 'true\n'; else printf '39:39\n'; fi
+    elif [[ "$query" == 'SELECT ((SELECT count(*)'* ]]; then
       # 模拟发布前旧库已有配置、迁移后的新库为空。
       if [[ "$MOCK_MODE" == config-export* ]]; then
         printf '5\n'
@@ -94,13 +141,13 @@ docker() {
     elif [[ "$query" == 'SELECT EXISTS('* ]]; then
       if [[ "$MOCK_MODE" == existing-account* ]]; then
         printf 'true\n'
-      elif [[ "$MOCK_MODE" == account-lookup-invalid ]]; then
+      elif [[ "$MOCK_MODE" == account-lookup-invalid* ]]; then
         printf 'unknown\n'
       else
         printf 'false\n'
       fi
     elif [[ "$query" == *'UPDATE '* ]]; then
-      if [[ "$MOCK_MODE" == subshell-failure ]]; then
+      if [[ "$MOCK_MODE" == subshell-failure* ]]; then
         return 41
       fi
       printf 'true\n'
@@ -111,31 +158,38 @@ docker() {
     printf 'test-%s-container\n' "${!#}"
   elif [[ "$1" == inspect ]]; then
     if [[ "$*" == *'RestartCount'* ]]; then
-      if [[ "$MOCK_MODE" == worker-restarting ]]; then
+      if [[ "$MOCK_MODE" == worker-restarting* ]]; then
         printf 'true|3\n'
       else
         printf 'true|0\n'
       fi
-    elif [[ "$*" == *test-scheduler-container* && "$MOCK_MODE" == *startup-failure ]]; then
+    elif [[ "$*" == *test-scheduler-container* && ( "$MOCK_MODE" == *startup-failure* || "$MOCK_MODE" == fresh-db-new-migration-failure ) ]]; then
       printf 'false\n'
     else
       printf 'true\n'
     fi
-  elif [[ "$1" == logs && "$MOCK_MODE" != worker-never-started ]]; then
+  elif [[ "$1" == logs && "$MOCK_MODE" != worker-never-started* ]]; then
     printf 'Agent Worker 开发进程已启动\n'
   fi
 }
 
 curl() {
+  if [[ "$*" == *'/api/internal/deploy-gate'* ]]; then
+    printf 'nginx probe\n' >>"$MOCK_LOG"
+    if [[ -f "$FIXTURE_ROOT/nginx-active" && "$MOCK_MODE" != nginx-gate-failure ]]; then
+      printf 'Hoox internal route blocked\n404'
+    fi
+    return 0
+  fi
   if [[ "$*" == *'/sign-up/email'* ]]; then
     printf 'curl signup\n' >>"$MOCK_LOG"
   elif [[ "$*" == *'/sign-in/email'* ]]; then
     printf 'curl signin\n' >>"$MOCK_LOG"
   fi
   if [[ "$*" == *'--write-out'* ]]; then
-    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure || "$MOCK_MODE" == cleanup-failure || "$MOCK_MODE" == existing-account* ) ]]; then
+    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* || "$MOCK_MODE" == candidate-stop-failure ) ]]; then
       printf '500'
-    elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure ]]; then
+    elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure* ]]; then
       printf '401'
     elif [[ "$*" == *'/v1/admin/control/overview'* ]]; then
       printf '401'
@@ -154,13 +208,83 @@ python3() {
   fi
 }
 
-sudo() { return 0; }
+sudo() {
+  if [[ "${MOCK_SUDO_AUDIT:-}" == "1" ]]; then
+    printf 'sudo %s\n' "$*" >>"$FIXTURE_ROOT/sudo.commands"
+    mock_sudo "$@" | command tee -a "$FIXTURE_ROOT/sudo.stdout"
+  else
+    mock_sudo "$@"
+  fi
+}
+
+mock_sudo() {
+  local configuration="$FIXTURE_ROOT/nginx-site"
+  local bootstrap="$FIXTURE_ROOT/nginx-bootstrap"
+  local token="$FIXTURE_ROOT/nginx-token"
+  local source target
+  case "$1:$2" in
+    test:-f)
+      case "$3" in
+        */hoox-demo.conf) test -f "$configuration" ;;
+        */hoox-demo-bootstrap.conf) test -f "$bootstrap" ;;
+        */hoox-demo-admin-token.conf) test -f "$token" ;;
+        *) return 0 ;;
+      esac ;;
+    cat:*/hoox-demo.conf) command cat "$configuration" ;;
+    cat:*/hoox-demo-bootstrap.conf) command cat "$bootstrap" ;;
+    cat:*/hoox-demo-admin-token.conf) command cat "$token" ;;
+    install:-o)
+      source="${@: -2:1}"
+      target="${@: -1}"
+      case "$source" in
+        /etc/nginx/conf.d/hoox-demo.conf) source="$configuration" ;;
+        /etc/nginx/conf.d/hoox-demo-bootstrap.conf) source="$bootstrap" ;;
+        /etc/nginx/hoox-demo-admin-token.conf) source="$token" ;;
+      esac
+      if [[ "$target" == /etc/nginx/hoox-demo-admin-token.conf ]]; then
+        command cp "$source" "$token"
+      else
+        [[ "$3" == "$(id -u)" && "$5" == "$(id -g)" ]] || return 1
+        command install -m "$7" "$source" "$target"
+      fi ;;
+    install:-m)
+      source="${@: -2:1}"
+      if [[ "${@: -1}" == /etc/nginx/conf.d/hoox-demo-bootstrap.conf ]]; then
+        command cp "$source" "$bootstrap"
+      else
+        if grep -q 'old config' "$source"; then
+          printf 'nginx restore\n' >>"$MOCK_LOG"
+        else
+          printf 'nginx install\n' >>"$MOCK_LOG"
+        fi
+        command cp "$source" "$configuration"
+      fi ;;
+    rm:-f)
+      case "$3" in
+        */hoox-demo.conf) command rm -f "$configuration" ;;
+        */hoox-demo-bootstrap.conf) command rm -f "$bootstrap" ;;
+        */hoox-demo-admin-token.conf) command rm -f "$token" ;;
+      esac ;;
+    systemctl:reload)
+      printf 'nginx reload\n' >>"$MOCK_LOG"
+      if grep -q 'old config' "$configuration"; then
+        command rm -f "$FIXTURE_ROOT/nginx-active"
+      else
+        : >"$FIXTURE_ROOT/nginx-active"
+      fi ;;
+    *) return 0 ;;
+  esac
+}
+
+pgrep() {
+  if [[ "$MOCK_MODE" == nginx-old-worker-hung ]]; then printf '142\n'; else return 1; fi
+}
 sleep() { return 0; }
 find() { return 0; }
 ln() { printf 'ln %s\n' "$*" >>"$MOCK_LOG"; command ln "$@"; }
 rm() {
   printf 'rm\n' >>"$MOCK_LOG"
-  if [[ "$MOCK_MODE" == cleanup-failure ]]; then
+  if [[ "$MOCK_MODE" == cleanup-failure* && "$*" == *hoox-demo.* ]]; then
     return 59
   fi
   command rm "$@"

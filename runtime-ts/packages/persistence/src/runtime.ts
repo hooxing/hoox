@@ -1,5 +1,6 @@
 import type { PromotionCapabilityVerifier, ResourceCatalog } from "@hoox/resource";
 import type { BlobStore } from "./blob-store.js";
+import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
 import { PersistenceError } from "./errors.js";
 import type { MigrationDownOptions, MigrationRecord } from "./migrations.js";
 import { migrateDown, migrateUp } from "./migrations.js";
@@ -16,7 +17,14 @@ import {
   PgCoreRepositories,
   PgRenamePersonalThreadCommand,
 } from "./pg-core-repositories.js";
-import { PgEvaluationCommand } from "./pg-evaluation-command.js";
+import {
+  type EvaluationMaterializationCleanup,
+  PgEvaluationAttachmentCommandHandler,
+} from "./pg-evaluation-attachment-proxy.js";
+import {
+  type EvaluationProtectedAttachmentMaterializer,
+  PgEvaluationCommand,
+} from "./pg-evaluation-command.js";
 import { PgIdentityConfigurationRepository } from "./pg-identity-configuration.js";
 import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
@@ -96,6 +104,13 @@ export interface ApiPersistenceRuntime {
   readonly repositories: CoreRepositories;
   readonly clientToolResults: PgClientToolResults;
   readonly evaluationCommand: PgEvaluationCommand;
+  evaluationCommandWithAttachments(
+    attachments: EvaluationProtectedAttachmentMaterializer,
+  ): PgEvaluationCommand;
+  evaluationAttachmentCommandWithStore(
+    store: EvaluationAttachmentObjectStore,
+    stagingCleanup?: EvaluationMaterializationCleanup,
+  ): PgEvaluationAttachmentCommandHandler;
   readonly runFeedback: PgRunFeedbackRepository;
   readonly playground: PgPlaygroundRepository;
   readonly agentDefinitions: PgAgentDefinitionRepository;
@@ -146,6 +161,15 @@ export function createApiPersistenceRuntime(
     repositories: new PgCoreRepositories(pool),
     clientToolResults: new PgClientToolResults(pool),
     evaluationCommand: new PgEvaluationCommand(pool),
+    evaluationCommandWithAttachments(attachments: EvaluationProtectedAttachmentMaterializer) {
+      return new PgEvaluationCommand(pool, attachments);
+    },
+    evaluationAttachmentCommandWithStore(
+      store: EvaluationAttachmentObjectStore,
+      stagingCleanup?: EvaluationMaterializationCleanup,
+    ) {
+      return new PgEvaluationAttachmentCommandHandler(pool, store, stagingCleanup);
+    },
     runFeedback: new PgRunFeedbackRepository(pool),
     playground: new PgPlaygroundRepository(pool),
     agentDefinitions: new PgAgentDefinitionRepository(pool),

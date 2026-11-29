@@ -1,3 +1,4 @@
+import { EvaluationUsageAppendError } from "@hoox/persistence/admin";
 import { describe, expect, it, vi } from "vitest";
 import { evaluationCommandClient, startEvaluationLoop } from "./evaluation-loop.js";
 
@@ -21,6 +22,33 @@ describe("评测循环", () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(tick).toHaveBeenCalledTimes(1);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("单独报告未确认的用量与原尝试索引，不建议重发", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failures = [{ assertionIndex: 1, outcome: "commit_unknown" as const }];
+    const stop = startEvaluationLoop(
+      {
+        tick: async () => {
+          throw new EvaluationUsageAppendError("batch", "case", "2", failures, "write_failed");
+        },
+      },
+      50,
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(50);
+      expect(log).toHaveBeenCalledWith("评审用量写入未获确认，请按原尝试对账，不要重发评审", {
+        batchId: "batch",
+        caseId: "case",
+        generation: "2",
+        failures,
+        settlementFailure: "write_failed",
+      });
+    } finally {
+      await stop();
+      log.mockRestore();
       vi.useRealTimers();
     }
   });

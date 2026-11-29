@@ -29,7 +29,8 @@ ALTER TABLE agent_evaluation_case_jobs
 UPDATE agent_evaluation_case_jobs job
    SET is_imported = true,
        import_source = jsonb_build_object(
-         'tenantId',test_case.source_tenant_id,'threadId',test_case.source_thread_id,'runId',test_case.source_run_id
+         'tenantId',test_case.source_tenant_id,'threadId',test_case.source_thread_id,'runId',test_case.source_run_id,
+         'importAuditId',test_case.import_audit_id
        )
   FROM agent_evaluation_cases test_case
  WHERE test_case.suite_id = job.suite_id
@@ -71,7 +72,7 @@ SELECT
        AND actor.status = 'active'
        AND actor.role = 'admin'
   ) THEN test_case.attachments ELSE '[]'::jsonb END AS attachments,
-  CASE WHEN test_case.source_run_id IS NULL OR EXISTS (
+  CASE WHEN EXISTS (
     SELECT 1
       FROM platform_control_operators actor
       JOIN user_accounts account
@@ -168,7 +169,8 @@ CREATE VIEW admin_evaluation_execution_case WITH (security_barrier=true) AS
 SELECT test_case.id, test_case.suite_id, test_case.name, test_case.input_text,
        test_case.attachments, test_case.assertions, test_case.source_run_id IS NOT NULL AS is_imported,
        CASE WHEN test_case.source_run_id IS NOT NULL THEN jsonb_build_object(
-         'tenantId',test_case.source_tenant_id,'runId',test_case.source_run_id,'threadId',test_case.source_thread_id
+         'tenantId',test_case.source_tenant_id,'runId',test_case.source_run_id,'threadId',test_case.source_thread_id,
+         'importAuditId',test_case.import_audit_id
        ) END AS source
 FROM agent_evaluation_cases test_case
 WHERE EXISTS (
@@ -184,84 +186,63 @@ WHERE EXISTS (
       AND audit.tenant_id=test_case.source_tenant_id AND audit.run_id=test_case.source_run_id
       AND audit.query_summary ->> 'threadId'=test_case.source_thread_id
       AND audit.query_summary ->> 'suiteId'=test_case.suite_id
+    AND audit.query_summary ->> 'importAuditId'=test_case.import_audit_id
       AND audit.query_summary ->> 'reason'='评测重放'
   ));
 
 CREATE VIEW admin_evaluation_job_projection WITH (security_barrier=true) AS
-SELECT
-  job.evaluation_run_id,
-  job.suite_id,
-  job.case_id,
-  job.status,
-  job.tenant_id,
-  job.run_id,
-  job.run_origin,
-  job.planned_run_id,
-  CASE WHEN NOT job.is_imported OR (EXISTS (
-    SELECT 1 FROM platform_control_operators actor
-    JOIN user_accounts account ON account.user_id=actor.user_id AND account.status='active'
-    WHERE actor.user_id=NULLIF(current_setting('app.user_id', true), '')
-      AND actor.status='active' AND actor.role='admin'
-  ) AND EXISTS (
-    SELECT 1 FROM admin_run_content_access_audits audit
-    WHERE audit.actor_user_id=NULLIF(current_setting('app.user_id', true), '')
-      AND audit.access_transaction=pg_current_xact_id_if_assigned()
-      AND audit.tenant_id=job.import_source ->> 'tenantId' AND audit.run_id=job.import_source ->> 'runId'
-      AND audit.query_summary ->> 'threadId'=job.import_source ->> 'threadId'
-      AND audit.query_summary ->> 'suiteId'=job.suite_id
-      AND audit.query_summary ->> 'reason'='评测正文读取'
-      AND audit.query_summary ->> 'evaluationRunId'=job.evaluation_run_id
-  ))
-    THEN job.case_name ELSE '[已脱敏导入用例]' END AS case_name,
-  CASE WHEN EXISTS (
-    SELECT 1 FROM platform_control_operators actor
-    JOIN user_accounts account ON account.user_id=actor.user_id AND account.status='active'
-    WHERE actor.user_id=NULLIF(current_setting('app.user_id', true), '')
-      AND actor.status='active' AND actor.role='admin'
-  ) THEN job.import_source END AS source,
-  job.is_imported,
-  job.claim_token,
-  job.generation,
-  job.lease_until,
-  job.next_poll_at,
-  job.updated_at
-FROM agent_evaluation_case_jobs job
-WHERE EXISTS (
-  SELECT 1
-    FROM platform_control_operators actor
-   WHERE actor.user_id = NULLIF(current_setting('app.user_id', true), '')
-     AND actor.status = 'active'
-     AND actor.role IN ('admin', 'operator')
-);
+SELECT job.evaluation_run_id,job.suite_id,job.case_id,job.status,job.tenant_id,
+       job.run_id,job.run_origin,job.planned_run_id,
+       CASE WHEN NOT job.is_imported OR access.body_allowed THEN job.case_name
+            ELSE '[已脱敏导入用例]' END AS case_name,
+       CASE WHEN actor.body_allowed THEN job.import_source END AS source,
+       job.is_imported,job.claim_token,job.generation,job.lease_until,job.next_poll_at,job.updated_at,
+       access.body_allowed AS body_access,
+       actor.body_allowed AS actor_content_access
+  FROM agent_evaluation_case_jobs job
+ CROSS JOIN LATERAL (
+   SELECT operator.role='admin' AND EXISTS (
+     SELECT 1 FROM user_accounts account WHERE account.user_id=operator.user_id AND account.status='active'
+   ) AS body_allowed
+   FROM platform_control_operators operator
+   WHERE operator.user_id=NULLIF(current_setting('app.user_id',true),'') AND operator.status='active'
+     AND operator.role IN ('admin','operator')
+ ) actor
+ CROSS JOIN LATERAL (
+   SELECT actor.body_allowed AND (NOT job.is_imported OR EXISTS (
+     SELECT 1 FROM admin_run_content_access_audits audit
+      WHERE audit.actor_user_id=NULLIF(current_setting('app.user_id',true),'')
+        AND audit.access_transaction=pg_current_xact_id_if_assigned()
+        AND audit.tenant_id=job.import_source->>'tenantId' AND audit.run_id=job.import_source->>'runId'
+        AND audit.query_summary->>'threadId'=job.import_source->>'threadId'
+        AND audit.query_summary->>'importAuditId'=job.import_source->>'importAuditId'
+        AND audit.query_summary->>'suiteId'=job.suite_id
+        AND audit.query_summary->>'reason'='评测正文读取'
+        AND audit.query_summary->>'evaluationRunId'=job.evaluation_run_id
+   )) AS body_allowed
+ ) access;
 
-CREATE VIEW admin_evaluation_driver_job_view WITH (security_barrier=true) AS
-SELECT
-  job.evaluation_run_id,
-  job.case_id,
-  job.planned_run_id,
-  job.generation,
-  job.assertions_snapshot,
-  job.tenant_id
-FROM agent_evaluation_case_jobs job
-JOIN agent_evaluation_runs batch
-  ON batch.id = job.evaluation_run_id
-WHERE batch.id = NULLIF(current_setting('app.evaluation_batch', true), '')
-  AND batch.created_by = NULLIF(current_setting('app.user_id', true), '')
-  AND job.claim_token IS NOT NULL
-  AND job.status IN ('starting', 'running')
-  AND (
-    NOT job.is_imported
-    OR EXISTS (
-      SELECT 1
-        FROM platform_control_operators actor
-        JOIN user_accounts account
-          ON account.user_id = actor.user_id
-         AND account.status = 'active'
-       WHERE actor.user_id = NULLIF(current_setting('app.user_id', true), '')
-         AND actor.status = 'active'
-         AND actor.role = 'admin'
-    )
-  );
+-- 领取只更新结构列。结算和 0039 的持锁出站预留共用此投影；导入来源须属于该次已审计的重放。
+CREATE OR REPLACE VIEW admin_evaluation_review_job WITH (security_barrier=true) AS
+SELECT job.evaluation_run_id,job.case_id,job.case_snapshot->>'inputText' AS input_text,
+       job.assertions_snapshot AS assertions,job.reviewer_model,job.reviewer_rubric
+  FROM agent_evaluation_case_jobs job JOIN agent_evaluation_runs batch ON batch.id=job.evaluation_run_id AND batch.tenant_id=job.tenant_id
+  JOIN admin_evaluation_review_executor executor ON executor.user_id=batch.created_by AND executor.tenant_id=job.tenant_id
+ WHERE batch.id=current_setting('app.evaluation_batch',true) AND batch.cancel_requested_at IS NULL
+   AND job.claim_token::text=current_setting('app.evaluation_token',true)
+   AND job.lease_until>clock_timestamp() AND job.status IN ('starting','running')
+   AND jsonb_typeof(job.case_snapshot->'inputText')='string'
+   AND (NOT job.is_imported OR EXISTS (
+     SELECT 1 FROM admin_run_content_access_audits audit
+      WHERE audit.actor_user_id=batch.created_by
+        AND audit.tenant_id=job.import_source->>'tenantId' AND audit.run_id=job.import_source->>'runId'
+        AND audit.query_summary->>'threadId'=job.import_source->>'threadId'
+        AND audit.query_summary->>'importAuditId'=job.import_source->>'importAuditId'
+        AND audit.query_summary->>'suiteId'=job.suite_id
+        AND audit.query_summary->>'definitionId'=batch.definition_id
+        AND audit.query_summary->>'reason'='评测重放'
+        AND audit.query_summary->>'evaluationRunId'=batch.id
+   ));
 
 CREATE TABLE agent_evaluation_case_attachments (
   copy_id text PRIMARY KEY CHECK (octet_length(copy_id) BETWEEN 1 AND 128),
@@ -838,9 +819,17 @@ BEGIN
     control_role
   );
   EXECUTE format(
-    'REVOKE SELECT(case_name, assertions_snapshot) ON TABLE agent_evaluation_case_jobs FROM %I',
+    'REVOKE SELECT(case_name, assertions_snapshot, case_snapshot, reviewer_model, reviewer_rubric) ON TABLE agent_evaluation_case_jobs FROM %I',
     control_role
   );
+
+  -- 理由可能复述导入正文；受限事实直读也必须经过同一来源审计。
+  EXECUTE format($policy$ALTER POLICY evaluation_result_body ON agent_evaluation_model_review_results TO %I
+    USING (EXISTS (
+      SELECT 1 FROM admin_evaluation_job_projection job
+       WHERE job.evaluation_run_id=agent_evaluation_model_review_results.evaluation_run_id
+         AND job.case_id=agent_evaluation_model_review_results.case_id AND job.body_access
+    ))$policy$, control_role);
 
   -- Control 表与视图基础策略（Migrator）
   EXECUTE format(
@@ -1181,7 +1170,7 @@ BEGIN
     control_role
   );
   EXECUTE format(
-    'GRANT SELECT ON TABLE admin_run_import_input_content, admin_run_import_event_content, admin_run_import_attachments, admin_evaluation_case_projection, admin_evaluation_execution_case, evaluation_released_attachment_candidates, admin_evaluation_job_projection, admin_evaluation_driver_job_view TO %I',
+    'GRANT SELECT ON TABLE admin_run_import_input_content, admin_run_import_event_content, admin_run_import_attachments, admin_evaluation_case_projection, admin_evaluation_execution_case, evaluation_released_attachment_candidates, admin_evaluation_job_projection TO %I',
     control_role
   );
 

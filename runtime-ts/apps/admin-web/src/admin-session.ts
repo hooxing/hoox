@@ -5,10 +5,10 @@ type StoredSession = {
   readonly expiresAt?: unknown;
 };
 
-export function readAdminAccessToken(
+function readSession(
   storage: Pick<Storage, "getItem"> = globalThis.localStorage,
   now: () => number = Date.now,
-): string | undefined {
+): { accessToken: string; expiresAt: number } | undefined {
   try {
     const serialized = storage.getItem(SESSION_STORAGE_KEY);
     if (serialized === null) return undefined;
@@ -21,25 +21,56 @@ export function readAdminAccessToken(
       return undefined;
     }
     const expiresAt = Date.parse(session.expiresAt);
-    return Number.isFinite(expiresAt) && expiresAt > now() ? session.accessToken : undefined;
+    return Number.isFinite(expiresAt) && expiresAt > now()
+      ? { accessToken: session.accessToken, expiresAt }
+      : undefined;
   } catch {
     return undefined;
   }
 }
 
-let lastSeenToken: string | undefined;
-let sessionGeneration = 0;
-
-export function readAdminSessionGeneration(
+export function readAdminAccessToken(
   storage: Pick<Storage, "getItem"> = globalThis.localStorage,
   now: () => number = Date.now,
-): number {
-  const current = readAdminAccessToken(storage, now);
-  if (current !== lastSeenToken) {
-    lastSeenToken = current;
-    sessionGeneration += 1;
-  }
-  return sessionGeneration;
+) {
+  return readSession(storage, now)?.accessToken;
+}
+
+const sessionChanged = "hoox-admin-session-change";
+export function storeAdminSession(session?: {
+  readonly accessToken: string;
+  readonly expiresAt: string;
+}) {
+  if (session) localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  else localStorage.removeItem(SESSION_STORAGE_KEY);
+  window.dispatchEvent(new Event(sessionChanged));
+}
+
+export function subscribeAdminSession(notify: () => void) {
+  let timer: number | undefined;
+  const refresh = () => {
+    window.clearTimeout(timer);
+    const session = readSession();
+    if (session)
+      timer = window.setTimeout(
+        refresh,
+        Math.min(2_147_483_647, Math.max(1, session.expiresAt - Date.now())),
+      );
+    notify();
+  };
+  const storage = (event: StorageEvent) => {
+    if (event.key === null || event.key === SESSION_STORAGE_KEY) refresh();
+  };
+  window.addEventListener(sessionChanged, refresh);
+  window.addEventListener("storage", storage);
+  document.addEventListener("visibilitychange", refresh);
+  refresh();
+  return () => {
+    window.clearTimeout(timer);
+    window.removeEventListener(sessionChanged, refresh);
+    window.removeEventListener("storage", storage);
+    document.removeEventListener("visibilitychange", refresh);
+  };
 }
 
 export function adminAuthorizationHeader(): string | undefined {

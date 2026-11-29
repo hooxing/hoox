@@ -36,7 +36,7 @@ import {
 import { BrandingSettings } from "./branding-settings.js";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
 import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
-import { readAdminAccessToken } from "./admin-session.js";
+import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import {
   AdminApiError,
@@ -1594,7 +1594,7 @@ export function App({
         });
         if (!response.ok && response.status !== 401) throw new Error("LOGOUT_FAILED");
         queryClient.clear();
-        localStorage.removeItem("hoox.auth-session.v2");
+        storeAdminSession();
         window.location.reload();
       } catch {
         window.alert("退出失败，请检查连接后重试。");

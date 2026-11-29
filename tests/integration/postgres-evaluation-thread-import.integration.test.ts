@@ -779,6 +779,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       [admin1UserId, admin1TenantId, `member_admin1_${suffix}`],
       [admin2UserId, admin2TenantId, `member_admin2_${suffix}`],
       [disabledAccountAdminId, disabledAccountTenantId, `member_disabled_${suffix}`],
+      [operatorUserId, `tenant_operator_${suffix}`, `member_operator_${suffix}`],
     ] as const) {
       const accountUser = createUser(userId(uid), t0);
       const personal = createPersonalTenant({
@@ -796,7 +797,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await withTransaction(administrator, async (client) => {
       await client.query(`SET LOCAL search_path TO "${schema}"`);
       for (const id of [
-        operatorUserId,
         disabledOperatorAdminId,
         viewerUserId,
         noAccountOperatorId,
@@ -832,7 +832,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
          ) VALUES
          ($1, $2, $3, $3, '主管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'active', now(), now()),
          ($4, $5, $6, $6, '协同管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'active', now(), now()),
-         ($7, $8, $9, $9, '停用账户管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'disabled', now(), now())`,
+         ($7, $8, $9, $9, '停用账户管理员', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'disabled', now(), now()),
+         ($10, $11, $12, $12, '只读操作者', 'scrypt-v1', decode(repeat('00',16),'hex'), decode(repeat('00',32),'hex'), 'active', now(), now())`,
         [
           admin1UserId,
           admin1TenantId,
@@ -843,6 +844,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           disabledAccountAdminId,
           disabledAccountTenantId,
           `${disabledAccountAdminId}@example.invalid`,
+          operatorUserId,
+          `tenant_operator_${suffix}`,
+          `${operatorUserId}@example.invalid`,
         ],
       );
       await client.query(
@@ -1022,6 +1026,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         (c) => command.execute(c),
         (a, t, r) => explorer.evaluationEvidence(a, t, r),
         { globalLimit: 2, leaseMs: 30_000, pollMs: 60_000 },
+        undefined,
         () => repo.cleanupReleasedAttachments(),
       );
 
@@ -1222,7 +1227,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     }
 
     // 未授权操作者读取 listSuites / readRun / compareRuns 均不见敏感名称、断言、输入或附件
-    for (const lowPrivActor of [operatorUserId, noAccountAdminId]) {
+    await expect(repo.listSuites(noAccountAdminId, "agent_default")).rejects.toMatchObject({
+      code: "NOT_AUTHORIZED",
+    });
+    for (const lowPrivActor of [operatorUserId]) {
       const suites = await repo.listSuites(lowPrivActor, "agent_default");
       const redactedSuite = required(
         suites.find((s) => s.id === sensitiveSuiteId),
@@ -1277,7 +1285,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       await expect(control.query(colQuery)).rejects.toMatchObject({ code: "42501" });
     }
 
-    // operator 调用 saveSuite 尝试删除或篡改导入用例：拒绝或静默保留原敏感内容不丢失
+    // operator 不得保存，也不能把脱敏字段写回套件。
     await expect(
       repo.saveSuite(operatorUserId, {
         id: sensitiveSuiteId,
@@ -1286,30 +1294,32 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         description: "",
         cases: [],
       }),
-    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+    ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
 
     const opView = (await repo.listSuites(operatorUserId, "agent_default")).find(
       (s) => s.id === sensitiveSuiteId,
     );
     assert.ok(opView, "缺少预期评测数据：opView");
-    await repo.saveSuite(operatorUserId, {
-      ...opView,
-      description: "operator 允许修改描述并追加普通用例",
-      cases: [
-        ...opView.cases.map((c) => ({
-          ...c,
-          name: "尝试覆写导入名称",
-          assertions: [{ kind: "text_contains" as const, value: "篡改断言" }],
-        })),
-        {
-          id: `case_op_manual_${suffix}`,
-          name: "普通手动用例",
-          inputText: "",
-          attachments: [],
-          assertions: [{ kind: "text_contains" as const, value: "ok" }],
-        },
-      ],
-    });
+    await expect(
+      repo.saveSuite(operatorUserId, {
+        ...opView,
+        description: "operator 尝试修改描述并追加普通用例",
+        cases: [
+          ...opView.cases.map((c) => ({
+            ...c,
+            name: "尝试覆写导入名称",
+            assertions: [{ kind: "text_contains" as const, value: "篡改断言" }],
+          })),
+          {
+            id: `case_op_manual_${suffix}`,
+            name: "普通手动用例",
+            inputText: "",
+            attachments: [],
+            assertions: [{ kind: "text_contains" as const, value: "ok" }],
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
     const adminCheck = (await repo.listSuites(admin1UserId, "agent_default")).find(
       (s) => s.id === sensitiveSuiteId,
     );
@@ -1496,7 +1506,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     });
 
     for (const projection of [
-      "admin_evaluation_driver_job_view",
+      "admin_evaluation_review_job",
       "admin_evaluation_execution_case",
       "admin_run_import_event_content",
     ]) {
@@ -1679,6 +1689,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       (c) => command.execute(c),
       (a, t, r) => explorer.evaluationEvidence(a, t, r),
       { globalLimit: 4, leaseMs: 30_000, pollMs: 60_000 },
+      undefined,
       () => repo.cleanupReleasedAttachments(),
     );
 
@@ -1781,7 +1792,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         admin1UserId,
       ]);
     });
-    await repo.cancelRun(admin1UserId, failBatchId);
+    await repo.cancelRun(admin1UserId, "agent_default", failBatchId);
     await withTransaction(administrator, async (client) => {
       await client.query(`SET LOCAL search_path TO "${schema}"`);
       await client.query(
@@ -2128,8 +2139,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         { batch: right.id, count: 1 },
       ]),
     );
-    await repo.cancelRun(admin1UserId, left.id);
-    await repo.cancelRun(admin1UserId, right.id);
+    await repo.cancelRun(admin1UserId, "agent_default", left.id);
+    await repo.cancelRun(admin1UserId, "agent_default", right.id);
 
     // 使用没有历史批次引用的用例，才能用受限 Control 的正常删除/导入路径复用 ID。
     const replaceableSuite = `suite_reused_case_${suffix}`;
@@ -2847,7 +2858,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         const key = `agent-worker/tenants/${admin1TenantId}/staging/resource/${intent.blob_operation_id}`;
         expect(putCount).toBe(mode === "before_put" ? 0 : 1);
         expect(storage.objects.has(key)).toBe(false);
-        expect(await repo.cancelRun(admin1UserId, id)).toBe(true);
+        expect(await repo.cancelRun(admin1UserId, "agent_default", id)).toBe(true);
         await administrator.query(`DELETE FROM "${schema}".agent_evaluation_runs WHERE id=$1`, [
           id,
         ]);
@@ -2909,5 +2920,213 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         storage.faults.failEvaluationFence = false;
       }
     }
+  });
+  it("评测导入快照与评审出站共用重放审计；只在当前授权和来源审计下读取评分理由", async () => {
+    const repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+    const suiteId = `suite_review_import_${suffix}`;
+    const definitionId = "agent_default";
+    const providerKey = `review_import_${suffix}`;
+    const reviewerModel = {
+      mode: "pinned" as const,
+      providerKey,
+      providerRevision: 1,
+      providerDigest: "a".repeat(64),
+      modelId: "review-model",
+    };
+    const reviewerRubric = "判断回复是否符合核对要求";
+    await administrator.query(
+      `INSERT INTO "${schema}".admin_control_config_revisions
+       (object_kind,object_key,revision,configuration,configuration_digest,created_by)
+       VALUES('model_provider',$1,1,$2::jsonb,$3,$4)`,
+      [
+        providerKey,
+        JSON.stringify({
+          providerKey,
+          displayName: "导入评审测试",
+          protocol: "openai-compatible",
+          baseUrl: "https://review.example.invalid/v1",
+          defaultModelId: reviewerModel.modelId,
+          models: [
+            {
+              id: reviewerModel.modelId,
+              name: "测试评审模型",
+              enabled: true,
+              reasoning: false,
+              input: ["text"],
+              contextWindow: 8192,
+              maxTokens: 256,
+            },
+          ],
+          credential: {
+            version: 1,
+            nonce: "A".repeat(16),
+            ciphertext: "placeholder",
+            authTag: "A".repeat(22),
+          },
+        }),
+        reviewerModel.providerDigest,
+        admin1UserId,
+      ],
+    );
+    await administrator.query(
+      `INSERT INTO "${schema}".admin_control_active_configs
+       (object_kind,object_key,revision,generation,activated_by,reason)
+       VALUES('model_provider',$1,1,1,$2,'评测测试发布')`,
+      [providerKey, admin1UserId],
+    );
+    await repo.saveSuite(admin1UserId, {
+      id: suiteId,
+      definitionId,
+      name: "导入并评审",
+      description: "",
+      reviewerModel,
+      reviewerRubric,
+      cases: [],
+    });
+    const name = "来源限定的用例名称";
+    const imported = required(
+      await repo.importCaseFromRun(admin1UserId, definitionId, suiteId, {
+        tenantId: sourceTenantId,
+        runId: normalRunId,
+        textOnly: true,
+        caseName: name,
+        assertions: [{ kind: "model_score", minimumScore: 0.8 }],
+      }),
+      "缺少导入用例",
+    );
+    expect(
+      (await repo.listSuites(admin1UserId, definitionId)).find((item) => item.id === suiteId),
+    ).toMatchObject({ reviewerModel, reviewerRubric });
+    expect(
+      (await repo.listSuites(operatorUserId, definitionId)).find((item) => item.id === suiteId),
+    ).not.toHaveProperty("reviewerRubric");
+    const setAccountStatus = (status: "active" | "disabled") =>
+      administrator.query(`UPDATE "${schema}".user_accounts SET status=$2 WHERE user_id=$1`, [
+        admin2UserId,
+        status,
+      ]);
+    const listingDuringRevocation = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql.includes("AS suite FROM agent_evaluation_suites"))
+          expect((await setAccountStatus("disabled")).rowCount).toBe(1);
+      }),
+    );
+    try {
+      const listed = (await listingDuringRevocation.listSuites(admin2UserId, definitionId)).find(
+        (item) => item.id === suiteId,
+      );
+      expect(listed).toMatchObject({ contentAccess: false, cases: [{ name: "[已脱敏导入用例]" }] });
+      expect(listed).not.toHaveProperty("reviewerModel");
+      expect(listed).not.toHaveProperty("reviewerRubric");
+    } finally {
+      await setAccountStatus("active");
+    }
+    let sent = 0;
+    let prepared = 0;
+    let mode: "valid" | "before_settlement" | "before_reservation" = "valid";
+    const scrubReplayAudit = (batchId: string) =>
+      administrator.query(
+        `UPDATE "${schema}".admin_run_content_access_audits
+          SET query_summary=jsonb_set(query_summary,'{importAuditId}','"different-import"')
+        WHERE query_summary->>'evaluationRunId'=$1 AND query_summary->>'reason'='评测重放'`,
+        [batchId],
+      );
+    const reviewReason = "可能复述真实正文的自由文本";
+    const command = new PgEvaluationCommand(runtime);
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      async () => ({ finalText: "已核对", toolNames: [], artifacts: [] }),
+      { globalLimit: 1, leaseMs: 30_000, pollMs: 60_000 },
+      async (request) => {
+        prepared++;
+        expect(request).toMatchObject({
+          rubric: reviewerRubric,
+          model: reviewerModel,
+          caseInput: imported.testCase.inputText,
+        });
+        if (mode === "before_reservation")
+          await scrubReplayAudit(`eval_review_before_reservation_${suffix}`);
+        return async () => {
+          sent++;
+          return { score: 0.95, reason: reviewReason, inputTokens: 20, outputTokens: 8 };
+        };
+      },
+    );
+    for (const state of ["valid", "before_settlement", "before_reservation"] as const) {
+      mode = state;
+      const id = `eval_review_${state}_${suffix}`;
+      await repo.startRun(admin1UserId, {
+        id,
+        suiteId,
+        definitionId,
+        revisionId: `eval_rev_${suffix}`,
+        maxConcurrency: 1,
+      });
+      const lease = required(await driver.claim(), "缺少导入评审租约");
+      expect(lease.batchId).toBe(id);
+      expect(await command.execute(lease)).toBe("active");
+      await administrator.query(`UPDATE "${schema}".runs SET status='succeeded' WHERE id=$1`, [
+        lease.plannedRunId,
+      ]);
+      if (mode === "before_settlement") expect((await scrubReplayAudit(id)).rowCount).toBe(1);
+      await driver.process(lease);
+      const detail = await repo.readRun(admin2UserId, id);
+      if (mode !== "valid") {
+        expect(detail?.results[0]).toMatchObject({ outcome: "unknown" });
+        expect(sent).toBe(1);
+        continue;
+      }
+      expect(detail?.results[0]).toMatchObject({
+        outcome: "passed",
+        score: 0.95,
+        reason: expect.stringContaining(reviewReason),
+        caseName: name,
+      });
+      const direct = await withTransaction(control, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [admin2UserId]);
+        return client.query(
+          "SELECT reason FROM agent_evaluation_model_review_results WHERE evaluation_run_id=$1",
+          [id],
+        );
+      });
+      expect(direct.rows).toEqual([]);
+      for (const actor of [operatorUserId, disabledAccountAdminId]) {
+        const redacted = await repo.readRun(actor, id);
+        expect(redacted?.results[0]).toMatchObject({
+          outcome: "passed",
+          score: 0.95,
+          caseName: "[已脱敏导入用例]",
+          assertionResults: [{ passed: true, score: 0.95 }],
+        });
+        expect(JSON.stringify(redacted)).not.toContain(reviewReason);
+        const comparison = await repo.compareRuns(actor, id, id);
+        expect(comparison?.cases[0]?.caseName).toBe("[已脱敏导入用例]");
+        expect(JSON.stringify(comparison)).not.toContain(reviewReason);
+      }
+      const setAdminRole = (role: "admin" | "operator") =>
+        administrator.query(
+          `UPDATE "${schema}".platform_control_operators SET role=$2 WHERE user_id=$1`,
+          [admin2UserId, role],
+        );
+      const raced = new PgEvaluationRepository(
+        beforeQuery(control, async (sql) => {
+          if (sql.includes("SELECT job.case_id"))
+            expect((await setAdminRole("operator")).rowCount).toBe(1);
+        }),
+      );
+      try {
+        const redacted = await raced.readRun(admin2UserId, id);
+        expect(redacted).toMatchObject({
+          contentAccess: false,
+          results: [{ caseName: "[已脱敏导入用例]", score: 0.95 }],
+        });
+        expect(JSON.stringify(redacted)).not.toContain(reviewReason);
+      } finally {
+        await setAdminRole("admin");
+      }
+    }
+    expect(prepared).toBe(2);
+    expect(sent).toBe(1);
   });
 });

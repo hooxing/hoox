@@ -1129,6 +1129,7 @@ describe("后台工具开关输入保护", () => {
 describe("真实对话评测导入控制面应用映射", () => {
   it("未认证请求返回 401，PersistenceError CONSTRAINT_VIOLATION 映射为 400", async () => {
     const evaluations = {
+      listReviewerModels: vi.fn(async () => ({ contentAccess: false, models: [] })),
       listSuites: vi.fn(async () => []),
       saveSuite: vi.fn(async () => undefined),
       deleteSuite: vi.fn(async () => false),
@@ -1183,6 +1184,7 @@ describe("真实对话评测导入控制面应用映射", () => {
   it("API Admin Access Token（agent-config:read/write）访问评测与导入接口均被 403 拒绝", async () => {
     const finishUse = vi.fn(async () => undefined);
     const evaluations = {
+      listReviewerModels: vi.fn(async () => ({ contentAccess: false, models: [] })),
       listSuites: vi.fn(async () => []),
       saveSuite: vi.fn(async () => undefined),
       deleteSuite: vi.fn(async () => false),

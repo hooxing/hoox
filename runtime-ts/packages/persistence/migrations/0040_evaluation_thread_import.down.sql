@@ -41,7 +41,23 @@ DROP VIEW IF EXISTS admin_run_import_attachments;
 DROP VIEW IF EXISTS admin_run_import_event_content;
 DROP VIEW IF EXISTS admin_run_import_input_content;
 DROP VIEW IF EXISTS admin_evaluation_execution_case;
-DROP VIEW IF EXISTS admin_evaluation_driver_job_view;
+-- 恢复 0039 的定义和 RLS；不删除评审对象，也不改变该层的视图 ACL。
+CREATE OR REPLACE VIEW admin_evaluation_review_job WITH (security_barrier=true) AS
+SELECT job.evaluation_run_id,job.case_id,job.case_snapshot->>'inputText' AS input_text,
+       job.assertions_snapshot AS assertions,job.reviewer_model,job.reviewer_rubric
+  FROM agent_evaluation_case_jobs job JOIN agent_evaluation_runs batch ON batch.id=job.evaluation_run_id
+  JOIN admin_evaluation_review_executor executor ON executor.user_id=batch.created_by AND executor.tenant_id=job.tenant_id
+ WHERE batch.id=current_setting('app.evaluation_batch',true) AND batch.cancel_requested_at IS NULL
+   AND job.claim_token::text=current_setting('app.evaluation_token',true)
+   AND job.lease_until>clock_timestamp() AND job.status IN ('starting','running');
+
+DO $$
+DECLARE control_role text := current_setting('app.admin_control_role');
+BEGIN
+  EXECUTE format($policy$ALTER POLICY evaluation_result_body ON agent_evaluation_model_review_results TO %I
+    USING(EXISTS(SELECT 1 FROM admin_evaluation_executor_scope scope
+      JOIN platform_control_operators actor USING(user_id) WHERE actor.role='admin'))$policy$,control_role);
+END $$;
 DROP VIEW IF EXISTS admin_evaluation_job_projection;
 
 DROP POLICY IF EXISTS resource_versions_eval_insert_policy ON resource_versions;

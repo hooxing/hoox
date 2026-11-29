@@ -1,3 +1,4 @@
+import { withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { randomUUID } from "node:crypto";
 import {
   type AdminControlRepository,
@@ -651,6 +652,38 @@ export class PgAdminControlRepository
     } catch (error) {
       throw mapPersistenceError(error, "创建模型 Provider 草稿");
     }
+  }
+
+  async resolveEvaluationReviewerProvider(
+    userId: string,
+    model: {
+      readonly providerKey: string;
+      readonly providerRevision: number;
+      readonly providerDigest?: string;
+    },
+    deadline: number,
+  ) {
+    return await withEvaluationDeadline(this.pool, deadline, async (client) => {
+      await client.query("SELECT set_config('app.user_id',$1,true)", [userId]);
+      if (!model.providerDigest) return undefined;
+      const result = await client.query<{ configuration: unknown; configuration_digest: string }>(
+        `SELECT revision.configuration,revision.configuration_digest
+           FROM admin_control_active_configs active
+           JOIN admin_control_config_revisions revision
+             ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
+            AND revision.revision=active.revision
+          WHERE active.object_kind='model_provider' AND active.object_key=$1 AND active.revision=$2
+            AND revision.configuration_digest=$3`,
+        [model.providerKey, model.providerRevision, model.providerDigest],
+      );
+      const row = result.rows[0];
+      const configuration = row?.configuration;
+      if (typeof configuration !== "object" || configuration === null) return undefined;
+      const credential = (configuration as Record<string, unknown>).credential;
+      if (!isEncryptedModelProviderCredential(credential)) return undefined;
+      const apiKey = this.credentialCipher.decrypt(model.providerKey, credential);
+      return { configuration: configuration as ModelProviderConfiguration, apiKey };
+    });
   }
 
   async resolveModelCredential(userId: string, providerKey: string, revision: number) {

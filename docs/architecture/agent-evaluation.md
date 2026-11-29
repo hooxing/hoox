@@ -4,11 +4,11 @@
 
 ## 执行与恢复
 
-评测集属于一个 AgentDefinition，并维护单调递增的内容版本。修改评测集时版本递增；批次在锁定评测集的同一事务中固定版本和用例快照。发布门槛在锁定评测集后核对当前版本与完整批次快照版本一致，旧版本的通过结果不能满足新内容的门槛。删除评测集和发起批次都在持久化事务中核对路径 Agent 归属，不匹配按不存在处理。
+评测集属于一个 AgentDefinition，并维护单调递增的内容版本。修改评测集时版本递增；批次在同一事务中先锁定套件行并固定版本，再读取该版本的评审模型和评分标准；校验模型后，所有用例均使用这一份配置生成快照，不重读配置表。发布门槛在锁定评测集后核对当前版本与完整批次快照版本一致，旧版本的通过结果不能满足新内容的门槛。删除评测集和发起批次都在持久化事务中核对路径 Agent 归属，不匹配按不存在处理。
 
-发起批次需要 `run_content.read`；批次固定执行者、个人 Tenant、目标 Revision 和各用例当时的输入、附件引用与断言。`operator` 可管理结构、查看结果，但不能读取正文或发起重放。数据库仅向 Admin Control 授予结构列和结果追加权限；用例输入、附件及执行快照只通过按管理员身份脱敏的投影视图或经过租约验证的命令视图读取，评测结果不开放 UPDATE/DELETE。账号必须处于 active 才能发起新的 Run 或读取正文证据；账号/Membership 失效不撤销已受理批次的取消与对账能力。
+发起批次需要 `run_content.read`；批次固定执行者、个人 Tenant、目标 Revision 和各用例当时的输入、附件引用与断言。`operator` 只读结构、可查看分数与通过状态，但不能读取正文或发起重放。评测集及用例的任何写操作（包括结构、零断言成员和套件删除）均要求账号显式 active 且具有 `run_content.read`。数据库仅向 Admin Control 授予结构列和结果追加权限；用例输入、附件及执行快照只通过按管理员身份脱敏的投影视图或经过租约验证的命令视图读取，评测结果不开放 UPDATE/DELETE。账号必须处于 active 才能发起新的 Run 或读取正文证据；账号/Membership 失效不撤销已受理批次的取消与对账能力。
 
-Admin Control API 在进程内轮询数据库，不使用 Scheduler 或单独的调度角色。数据库串行化并发名额分配，以 `SKIP LOCKED` 锁定候选用例；`starting` 和 `running` 均占用全局及本批次名额。接手过期租约只更换 token 并递增 generation，不重新分配 Run ID。锁定批次后方可取消或更新汇总；过期执行者不能写回结果。
+Admin Control API 在进程内轮询数据库，不使用 Scheduler 或单独的调度角色。数据库串行化并发名额分配，以 `SKIP LOCKED` 锁定候选用例；`starting` 和 `running` 均占用全局及本批次名额。领取事务只分配租约，不读取正文；Run 成功后才在取证的同一截止时间内加载授权快照。接手过期租约只更换 token 并递增 generation，不重新分配 Run ID。锁定批次后方可取消或更新汇总；过期执行者不能写回结果。
 
 控制面不持有 Runtime 数据库凭据。它通过已配置的 API 服务地址发送短期租约命令。API 在执行者的个人 Tenant 中复核租约、身份、Membership 和预留 Run ID，从库中取得命令，不接受调用方指定输入、Revision 或取消目标。撤销 Membership 或禁用账号后，受理命令不再创建 Run；受限清理命令仍绑定原批次、Tenant、预留 Run ID、claim token 和 generation，可取消既有 Run，或将因身份失效而无法启动的用例结算为未知并释放并发名额。受理事务创建隐藏 Thread、Workspace、`origin=evaluation` Run、指定 Revision 和 Skill 快照，并写入常规队列；不写 Playground Mock。传输失败（包括提交后丢失响应）不意味着 Run 失败：重领后按原 ID 对账。取消先终结排队用例，再以原发起人身份取消已经受理的 Run。
 
@@ -20,13 +20,15 @@ Admin Control API 在进程内轮询数据库，不使用 Scheduler 或单独的
 
 API 的评测命令受理、对账和取消均在 Tenant 事务内使用 `SET LOCAL ROLE`，快照与队列写入共用该事务；提交或回滚后自动恢复原 Runtime 角色，不能以会话级 `SET ROLE` 污染连接池。控制面的调度、正文审计与结果持久化仍使用 Admin Control，不切换 Runtime 身份。
 
-`evaluation_run_command` 仅向专用评测角色开放，逐语句核对发起人、Tenant、批次、claim token、generation、有效租约和任务状态；身份失效或取消只隐藏用例正文，保留原命令范围内的清理能力。角色切换与批次变量均不能单独授权；planned Run 绑定、评测来源隐藏及快照的 Revision、摘要和完整内容校验均保持不变。所有评测角色可 INSERT 的运行表均有面向该角色的 `RESTRICTIVE` policy，将写入约束到有效命令对应的 planned ID；Thread、Run 和 Agent 快照另强制评测来源，并确保 Revision ID、digest 和完整 content 同时匹配命令租约指定的 Revision。命令范围通过非相关的 `ARRAY(SELECT ...)` 转为按需执行的 InitPlan，不跨语句缓存租约或账号状态。
+`evaluation_run_command` 仅向派生评测角色开放，用于既有 Run 受理、对账和取消命令。结算与出站预留共用受限快照投影，只向具有有效租约且仍获授权的任务提供输入文本、断言和评审配置，不开放完整快照。导入用例还必须匹配发起人、批次及不可复用导入标识所绑定的「评测重放」审计。模型评分在 Admin Control 内执行：先按批次固定的已发布 Provider Revision 和配置 digest 解析专属凭据、解密并序列化请求，再预留该断言的一次性尝试。预留在同一事务中以共享行锁复核发起账号、平台角色、个人 Membership、批次取消状态、job 租约和当前生效的 Provider Revision，同时核对配置摘要、模型和凭据；任何不匹配均不发出请求，也不回退到部署级密钥。
+
+**预留提交是出站授权的线性化点。** 提交后立即发送准备好的请求。在提交之前生效的撤权、取消、租约变更或凭据轮换会阻止发送；排在提交之后的变更不撤回已在途调用。数据库写策略将尝试绑定到真实租约及已批准的 Provider、Revision、配置摘要与模型。每收到一条可确认的用量，即独立提交到原尝试的账本，不等待后续断言，也不要求发起人此时仍有正文权限；每笔写账有独立的 1 秒总时限，覆盖获取连接、SQL 和提交回执，不等待整段租约。预留身份不匹配、写入失败及提交结果未知分别报告；即使用例结算也失败，日志仍保留原尝试的批次、用例、代、断言序号与失败分类。提交结果未知时按原尝试核账，不为补账而重发。评分与用量分别判断：评分无效不影响记录已确认的用量，无法确认用量时不记零。
 
 评测角色为派生的 `NOLOGIN NOINHERIT` 角色，只能由受控 PostgreSQL 超级用户预置；Runtime 通过 `INHERIT FALSE, SET TRUE, ADMIN FALSE` 成员关系显式切换。生产升级先运行 `pnpm db:evaluation-role:bootstrap`，再由受限 Migrator 执行数据库迁移，步骤与失败重试见[生产评测角色升级](../operations/production-readiness.md#评测角色升级)。
 
 ## 取证和质量门槛
 
-Run 失败记为失败。成功 Run 的最终回复、工具调用来自最终 Attempt 的持久事件，Artifact 名称和类型只取成功发布的元数据。读取复用 Run 浏览器的正文权限和事务审计，操作者为发起人，原因是「评测结算」；读取证据前再次确认发起账号处于 active。权限不足、证据缺失、读取失败或依赖未启用的模型评分均记为未知，不当作断言通过。正则断言限制表达式与证据长度，并在可超时终止的 Worker Thread 中执行；Worker 超时、失败或被终止均记为未知，不阻塞 Admin Control API 主事件循环。通过率以全部用例为分母；发布事务只接受目标 Revision 满足当前评测集内容版本门槛的完整评测结果。
+Run 失败记为失败。成功 Run 的最终回复、工具调用来自最终 Attempt 的持久事件，Artifact 名称和类型只取成功发布的元数据。读取复用 Run 浏览器的正文权限和事务审计，操作者为发起人，原因是「评测结算」；读取证据前再次确认发起账号处于 active。权限不足、证据缺失、读取失败、评审模型不可用或输出无效均记为未知，不当作断言通过。证据按 JSON UTF-8 字节数限制；事件、工具、Artifact 或字段超限直接记为未知，不以截断证据作否定判断。连接池等待、数据库语句与模型调用共享截止时间。正文证据不持久化副本；评分标准保存在受限的套件配置中，模型理由只追加到受限评审事实。兼容结果字段只记分数、结论及非正文占位理由；新版详情按用例、租约代和断言序号合并真实理由，仅具备 `run_content.read` 且账号显式 active 的管理员可读取。导入用例的理由与名称还须匹配本事务的来源审计；无正文权限仍可见结构化分数与通过状态。对比复用同一批次投影，只读名称和结构化结果，不读取自由文本理由。每个模型评分断言独立评审；调用尝试、权威用量与评分结算分开追加记录，未知调用不会盲目重发。评审用量使用对应模型的计价快照，不修改被测 Run 成本。正则断言限制表达式与证据长度，并在可超时终止的 Worker Thread 中执行；Worker 超时、失败或被终止均记为未知，不阻塞 Admin Control API 主事件循环。通过率以全部用例为分母；发布事务只接受目标 Revision 满足当前评测集内容版本门槛的完整评测结果。
 
 手工用例可以引用执行者个人空间内可访问的 Artifact 或固定 `resourceId + versionId`；不以评测身份读取其他 Tenant 的源文件。
 
@@ -34,8 +36,7 @@ Run 失败记为失败。成功 Run 的最终回复、工具调用来自最终 A
 
 安全边界沿用 Admin Control 为受信任控制面的既有模型。Control 自行写入的 `admin_run_content_access_audits` 不是独立身份凭证，也不防御 Admin Control SQL 凭据失陷。D5 的防护目标是：正常 HTTP 路径下 operator、viewer、停用或缺少 active 账号记录的操作者不能越权；内部附件端点不可经公网到达；API 代理只按数据库再次核验的操作者当前权限、审计记录和来源结构化附件精确引用操作对象。旧 Run 浏览器的 `admin_run_directory.user_input` 等正文投影仍属于既有独立路径，不是 D5 的授权来源；D5 导入正文必须通过自己的先审计、显式 active 门控读取路径。
 
-
-- **导入权限、账号与脱敏约束**：仅 `platform_control_operators.role = 'admin'`、`status = 'active'` 且对应 `user_accounts` 明确存在且处于 `active` 状态（具备 `run_content.read`）的管理员可搜索、预览、导入真实对话或读取已导入用例与附件。数据库撤销 Admin Control 对导入用例结构表敏感列（`agent_evaluation_cases` 的 `name`、`assertions` 与 `agent_evaluation_case_jobs` 的 `case_name`、`assertions_snapshot`）的直接 `SELECT` 权限；无正文权限角色在 `admin_evaluation_case_projection` / `admin_evaluation_job_projection` 中不仅被置空 `inputText`、`attachments` 与 `source`，导入用例的 `name` 与 `assertions` 也统一脱敏为静态占位值 `[已脱敏导入用例]` 与空数组，其整体保存请求不得删除或覆写已导入用例；导入接口在未传自定义名称时使用静态默认名 `真实对话导入用例`，并向评测集递增 `content_version` 以使此前通过的发布门槛失效。
+- **导入权限、账号与脱敏约束**：仅 `platform_control_operators.role = 'admin'`、`status = 'active'` 且对应 `user_accounts` 明确存在且处于 `active` 状态（具备 `run_content.read`）的管理员可搜索、预览、导入真实对话或读取已导入用例与附件。数据库撤销 Admin Control 对导入用例结构表敏感列（`agent_evaluation_cases` 的 `name`、`assertions` 与 `agent_evaluation_case_jobs` 的 `case_name`、`assertions_snapshot`）的直接 `SELECT` 权限；无正文权限角色在 `admin_evaluation_case_projection` / `admin_evaluation_job_projection` 中不仅被置空 `inputText`、`attachments` 与 `source`，导入用例的 `name` 与 `assertions` 也统一脱敏为静态占位值 `[已脱敏导入用例]` 与空数组，其整体保存请求不获准写入评测集；导入接口在未传自定义名称时使用静态默认名 `真实对话导入用例`，并向评测集递增 `content_version` 以使此前通过的发布门槛失效。
 - **结构化附件事实与审计顺序**：检索来源 Run、读取 Thread 轮次、预览、导入与后续读取已导入正文/下载副本/重放运行均先写入 `admin_run_content_access_audits`（分别记录 `'评测正文读取'`、`'评测导入'`、`'评测附件读取'`、`'评测重放'`），再从 `admin_run_import_input_content`、`admin_run_import_event_content` 与 `admin_run_import_attachments` 安全屏障视图读取正文；D5 不读取旧 `admin_run_directory.user_input` 投影。其中 `admin_run_import_attachments` 与 Migrator RLS 仅采信绑定到 `(tenant_id, thread_id, run_id)` 的结构化回执 `thread_input_receipts.input_attachments`（每轮上限 20 个且源资源须 `visibility = 'searchable'`），不从对话 Markdown URL 推断附件权限；显式仅导入文本时跳过附件读取和复制。导入来源仅允许 `normal`、`api` 正式 Run（拒绝 `evaluation` 与 `playground`）。
 - **评测正文读取**：列表在同一条正文语句中复核权限、写入审计并返回用例，只解封审计返回的评测集、来源及不可复用的导入审计 ID；语句开始前已生效的撤权不得读取正文或记为已披露。详情与对比依据批次快照中的来源审计（不依赖现存用例）；可选助手回复另经显式 active 账号与同事务来源审计门控。重放先审计结构化来源，再从 `admin_evaluation_execution_case` 取得完整输入、附件和断言。执行投影无权时不返回行；批次只接受与评测集实际用例数一致的快照，不能用展示脱敏值代替断言。
 - **副本生命周期**：Admin Control API 不持有读取源 Resource 或直接操作受保护副本的对象凭据。它在 `agent_evaluation_attachment_commands` 先登记固定物理键，由 API 内部端点 `POST /internal/evaluation-attachment-command` 执行单次租约。成功复制仍未绑定；绑定与过期对账争用同一行。回收不依赖原账号，按副本 ID 与物理键检查用例和活动批次持有者。确认写者已停止时删除对象；可能仍有迟到条件写入时，以同键零字节围栏覆盖数据并保留围栏，不物理删除该键。导入用例、批次历史或未收敛台账仍在时拒绝下行迁移。
@@ -43,4 +44,5 @@ Run 失败记为失败。成功 Run 的最终回复、工具调用来自最终 A
 
 诊断轨迹是既有的独立授权例外：视觉输入路径在诊断开启时可能把源图片字节以 base64 写入轨迹；具备轨迹正文权限的管理员仍可按 Run 浏览器的既有审计路径读取，不由 D5 附件租约约束。此例外不向 operator 开放，也不改变 D5 导入只按受保护副本代理读取的契约。旧 Run 浏览器的正文投影及其门控仍保持原状；它不是 D5 导入的授权来源。
 
-当前模型评审调用未启用。
+
+启用 `model_score` 的导入用例可将输入文本与评测 Run 的证据发送到套件指定的评审 Provider；应仅选用获准处理这些内容的 Provider。评审请求不包含受保护附件的原始字节。

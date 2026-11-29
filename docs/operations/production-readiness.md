@@ -27,11 +27,15 @@
 从已应用 0031 的生产数据库升级时，发布负责人先安排数据库平台管理员（受控 PostgreSQL 超级用户）执行派生角色预置，再由数据库迁移身份执行 Schema 迁移：
 
 1. 将既有 `DATABASE_BOOTSTRAP_URL`（受控超级用户连接）和 `DATABASE_RUNTIME_ROLE` 注入一次性运维任务；不向 API、Worker、Scheduler 或 Migrator 注入该超级用户凭据。
-2. 使用发布版本执行 `pnpm db:evaluation-role:bootstrap`。该命令只创建或校验按数据库角色契约从 `DATABASE_RUNTIME_ROLE` 派生的评测角色，并建立 `INHERIT FALSE, SET TRUE, ADMIN FALSE` 的 Runtime 成员关系；不创建应用登录角色、不改密码，也不运行 Schema 迁移。
+2. 使用发布版本执行 `pnpm db:evaluation-role:bootstrap`。该命令只创建或校验按数据库角色契约从 `DATABASE_RUNTIME_ROLE` 派生的评测角色，并建立 `INHERIT FALSE, SET TRUE, ADMIN FALSE` 的 Runtime 成员关系；迁移仅向该派生角色授予既有评测命令视图读取权限；评审 Provider 凭据由 Admin Control 经既有凭据解析路径读取；不创建应用登录角色、不改密码，也不运行 Schema 迁移。
 3. 预置成功后撤销/卸载超级用户凭据，再以受限 Migrator 配置 `MIGRATION_DATABASE_URL` 等既有迁移变量执行 `pnpm db:migrate:up`。
 4. 若角色属性、已有成员关系或权限校验失败，预置事务回滚并输出不含凭据的诊断。由数据库管理员检查派生角色与授权，按变更管理流程修复不安全状态，再安全重试预置；预置成功而迁移失败时保留角色，先修复迁移失败原因，再重复 `pnpm db:migrate:up`。两条命令均可安全重试，不要把超级用户凭据交给 Migrator，也不要让 Runtime/Migrator 获得 `CREATEROLE`。
 
 `pnpm db:migrate:up` 在角色缺失时会在 DDL 前终止，并给出以上预置命令提示。不得尝试以 `db:roles:bootstrap` 或 `db:setup` 代替该生产步骤；它们是开发入口并拒绝 production。
+
+回滚评审应用前，先停止接收新批次，排空活动批次和在途调用。保留评审 Schema 时，旧镜像可继续发起普通批次；它不会执行模型评审，也不能通过旧评测接口读写受限配置。数据库拒绝旧接口直接删除带评分配置的套件；只有新版先经正文授权，在同一事务中删除配置及套件，才能完成删除。有批次引用时，两项删除一起回滚。迁移保留原有配置，不替旧配置补签摘要；要启用缺少批准摘要的旧配置，须在新版重新选择已发布模型并保存。新写入的模型理由不在旧结果字段中，已迁移的套件也不在旧列保留评分标准。旧接口对普通套件仍采用原有读写权限（例如列表会返回用例断言，operator 可删除无配置、无批次引用的套件）。回滚脚本不会自动封禁这些接口。若需保持新版正文与只读边界，只能退到有相同脱敏及鉴权能力的镜像，或在启动旧镜像前阻断不具正文权限者访问评测接口，并停用模型评审套件的编辑与运行。
+
+只有在没有受限套件配置、评审配置快照、尝试、用量及评分事实时，才允许回退评审 Schema。否则保留新数据库，只按上述条件回退应用；不要删除事实、把评分标准搬回旧列或关闭 RLS 来解除保护。
 
 `deploy/production.env.example` 是多个服务字段的合集，不是一个可以整包注入所有容器的共享秘密文件。
 
@@ -40,7 +44,7 @@
 | API | PG、S3、JWT/身份、TLS、公开 origin | 模型、Sandbox 执行、迁移器、MinIO root |
 | Scheduler | PG、轨迹对象存储清理凭据、Cube/E2B 生命周期、可选标题模型 | 主模型、API JWT 私钥、Worker Coordinator 身份 |
 | Worker | PG、S3、Sandbox、主模型 | API 身份私钥、Admin 管理凭据 |
-| Admin API | 独立管理身份、Admin Control PG、Skill Publisher PG、发布对象存储凭据及读取 Run 轨迹所需的 S3 凭据 | 普通 Runtime 全量秘密 |
+| Admin API | 独立管理身份、Admin Control PG、Skill Publisher PG、发布对象存储凭据、读取 Run 轨迹所需的 S3 凭据及后台 Provider 凭据解密配置 | 普通 Runtime 全量秘密 |
 
 Scheduler、Worker 与 Admin API 的轨迹存储配置必须指向同一个 bucket。Scheduler 使用专用只读目录连接枚举 Tenant ID，再逐 Tenant 经 Runtime RLS 清理；不复用 Worker Coordinator 身份。`RUN_TRAJECTORY_RETENTION_DAYS` 默认 30 天、允许 1–365 天。轨迹写入故障不影响 Run，但应监控不含正文的 `运行轨迹事件写入失败` 与 `运行轨迹保留清理失败` 日志。清理会先按 `blob_operation_id` 收敛 pending 提交、绑定稳定引用后再释放引用，再回收对象和移除索引；对象删除失败或提交仍在途时保留到期索引作为下一周期的重试锚点。
 

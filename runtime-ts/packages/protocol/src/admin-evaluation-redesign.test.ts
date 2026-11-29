@@ -1,0 +1,192 @@
+import { TypeCompiler } from "@sinclair/typebox/compiler";
+import { Value } from "@sinclair/typebox/value";
+import { describe, expect, it } from "vitest";
+import {
+  EvaluationCaseFileCommitHeadersSchema,
+  EvaluationPortableCaseSchema,
+  EvaluationRedesignAssertionSchema,
+  EvaluationRedesignErrorEnvelopeSchema,
+  evaluationRedesignRoutes as routes,
+} from "./admin-evaluation-redesign.js";
+import { evaluationRedesignFixtures as fixtures } from "./index.js";
+
+const target = { definitionId: "agent_demo", revisionId: "rev_demo" };
+
+describe("评测改版接口契约", () => {
+  it("夹具通过响应信封校验", () => {
+    for (const [schema, fixture] of [
+      [routes.getSuite.response, fixtures.suiteVisible],
+      [routes.listCases.response, fixtures.casesVisible],
+      [routes.listCases.response, fixtures.casesRedacted],
+      [routes.getBatchCase.response, fixtures.detailVisible],
+      [routes.getBatchCase.response, fixtures.detailRedacted],
+      [routes.getBatchCase.response, fixtures.historicalDetailWithoutEvidence],
+      [routes.getCaseTrajectory.response, fixtures.historicalTrajectoryWithoutEvidence],
+      [routes.getMatrix.response, fixtures.matrix],
+      [routes.publishRevision.response, fixtures.publishWithWarnings],
+      [EvaluationRedesignErrorEnvelopeSchema, fixtures.versionConflict],
+      [EvaluationRedesignErrorEnvelopeSchema, fixtures.publishBlocked],
+    ] as const) {
+      expect(TypeCompiler.Compile(schema).Check(JSON.parse(JSON.stringify(fixture)))).toBe(true);
+    }
+  });
+
+  it("脱敏响应拒绝用例正文、理由、工具载荷及套件评审配置", () => {
+    expect(
+      Value.Check(routes.listCases.response, {
+        ...fixtures.casesRedacted,
+        data: { ...fixtures.casesRedacted.data, items: fixtures.casesVisible.data.items },
+      }),
+    ).toBe(false);
+    expect(
+      Value.Check(routes.getBatchCase.response, {
+        ...fixtures.detailVisible,
+        data: { ...fixtures.detailVisible.data, contentAccess: false },
+      }),
+    ).toBe(false);
+    expect(
+      Value.Check(routes.getSuite.response, {
+        ...fixtures.suiteVisible,
+        data: { ...fixtures.suiteVisible.data, contentAccess: false },
+      }),
+    ).toBe(false);
+    expect(
+      Value.Check(routes.getCaseTrajectory.response, {
+        ...fixtures.historicalTrajectoryWithoutEvidence,
+        data: {
+          ...fixtures.historicalTrajectoryWithoutEvidence.data,
+          contentAccess: false,
+          events: [
+            {
+              sequence: 0,
+              occurredAt: "2026-11-29T18:00:00Z",
+              lane: "tool",
+              kind: "tool.started",
+              content: { arguments: { order_id: 123 } },
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("矩阵拒绝暴露真实对话导入用例的原名", () => {
+    const invalid = structuredClone(fixtures.matrix);
+    expect(Value.Check(routes.getMatrix.response, invalid)).toBe(true);
+    if (invalid.data.rows[0] === undefined) throw new Error("缺少矩阵夹具");
+    Object.assign(invalid.data.rows[0], { name: "原始导入用例名" });
+    expect(Value.Check(routes.getMatrix.response, invalid)).toBe(false);
+  });
+
+  it("普通写入与批量交换不得伪造来源或新建受保护副本", () => {
+    const item = fixtures.casesVisible.data.items[0];
+    if (item === undefined) throw new Error("缺少可见用例夹具");
+    const { name, content } = item;
+    const portable = { name, inputText: content.inputText, assertions: content.assertions };
+    expect(Value.Check(EvaluationPortableCaseSchema, portable)).toBe(true);
+    expect(Value.Check(EvaluationPortableCaseSchema, { ...portable, source: content.source })).toBe(
+      false,
+    );
+    expect(
+      Value.Check(EvaluationPortableCaseSchema, { ...portable, attachments: content.attachments }),
+    ).toBe(false);
+    const withCopy = {
+      ...portable,
+      attachments: [{ kind: "protected_copy", copyId: "copy_fixture" }],
+    };
+    expect(
+      Value.Check(routes.updateCases.body, {
+        expectedContentVersion: 7,
+        operations: [{ op: "add", value: withCopy }],
+      }),
+    ).toBe(false);
+    expect(
+      Value.Check(routes.updateCases.body, {
+        expectedContentVersion: 7,
+        operations: [
+          { op: "update", caseId: "case_refund", changes: { attachments: withCopy.attachments } },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      Value.Check(routes.importSourceCase.body, {
+        tenantId: "tenant_demo",
+        runId: "run_demo",
+        expectedContentVersion: 7,
+        suiteName: "不能隐式创建",
+      }),
+    ).toBe(false);
+  });
+
+  it("工具参数断言拒绝空对象、额外属性与保留键", () => {
+    const tool = { kind: "tool_called_args", toolName: "refund" };
+    const valid = { ...tool, expectedArgs: { order_id: 123, amount: 50, items: ["one", null] } };
+    expect(Value.Check(EvaluationRedesignAssertionSchema, valid)).toBe(true);
+    expect(Value.Check(EvaluationRedesignAssertionSchema, { ...tool, expectedArgs: {} })).toBe(
+      false,
+    );
+    expect(Value.Check(EvaluationRedesignAssertionSchema, { ...tool, expectedArgs: [] })).toBe(
+      false,
+    );
+    expect(Value.Check(EvaluationRedesignAssertionSchema, { ...valid, negate: true })).toBe(false);
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      expect(
+        Value.Check(EvaluationRedesignAssertionSchema, {
+          ...tool,
+          expectedArgs: { [key]: "value", allowed: 1 },
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it("发起批次、文件和矩阵请求保持版本、列数和幂等边界", () => {
+    const launch = { expectedContentVersion: 1, targets: [target], maxConcurrency: 1 };
+    expect(Value.Check(routes.launchBatches.body, launch)).toBe(true);
+    expect(
+      Value.Check(routes.launchBatches.body, { ...launch, targets: [target, { ...target }] }),
+    ).toBe(false);
+    expect(Value.Check(routes.launchBatches.body, { ...launch, reviewerModel: {} })).toBe(false);
+    expect(
+      Value.Check(routes.getMatrix.query, {
+        batchIds: "batch_one,batch_two",
+        baselineBatchId: "batch_two",
+        change: "regressed",
+      }),
+    ).toBe(true);
+    expect(
+      Value.Check(routes.getMatrix.query, { batchIds: Array(7).fill("batch_one").join(",") }),
+    ).toBe(false);
+    expect(Value.Check(routes.importCaseFile.query, { format: "csv", mode: "commit" })).toBe(false);
+    expect(Value.Check(EvaluationCaseFileCommitHeadersSchema, { "content-type": "text/csv" })).toBe(
+      false,
+    );
+    expect(
+      Value.Check(EvaluationCaseFileCommitHeadersSchema, {
+        "content-type": "text/csv",
+        "idempotency-key": "file-import-key",
+      }),
+    ).toBe(true);
+  });
+
+  it("发布拒绝旧 evaluationGate，阻断错误与告警成功分离", () => {
+    expect(Value.Check(routes.publishRevision.body, { expectedGeneration: 3 })).toBe(true);
+    expect(
+      Value.Check(routes.publishRevision.body, {
+        expectedGeneration: 3,
+        evaluationGate: { suiteId: "suite_refund" },
+      }),
+    ).toBe(false);
+    expect(Value.Check(routes.publishRevision.response, fixtures.publishBlocked)).toBe(false);
+    const { error, details: _details, ...rest } = fixtures.publishBlocked;
+    expect(Value.Check(EvaluationRedesignErrorEnvelopeSchema, { ...rest, error })).toBe(false);
+    expect(
+      Value.Check(routes.publishRevision.response, {
+        ...fixtures.publishWithWarnings,
+        data: {
+          ...fixtures.publishWithWarnings.data,
+          evaluationGateWarnings: fixtures.publishBlocked.details.rules,
+        },
+      }),
+    ).toBe(false);
+  });
+});

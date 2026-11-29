@@ -1,6 +1,7 @@
 export * from "./admin-agent-definition.js";
 export * from "./admin-control.js";
 export * from "./admin-evaluation.js";
+export * from "./admin-evaluation-redesign.js";
 export * from "./admin-external-tool.js";
 export * from "./agent-configuration.js";
 export * from "./agent-definition.js";
@@ -21,5 +22,6 @@ export * from "./schemas.js";
 export * from "./skill.js";
 export * from "./skill-admin.js";
 export * from "./team.js";
+export { evaluationRedesignFixtures } from "./testing/evaluation-redesign-fixtures.js";
 export * from "./tool-configuration.js";
 export * from "./webhook.js";

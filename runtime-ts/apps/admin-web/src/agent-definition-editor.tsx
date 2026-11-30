@@ -304,6 +304,7 @@ export function AgentDefinitionEditor({
   externalToolOptions = [],
   skillOptions = [],
   saving,
+  writeDisabled = false,
   mode = "full",
   readOnly = false,
   nextRevisionNumber,
@@ -320,6 +321,7 @@ export function AgentDefinitionEditor({
   readonly externalToolOptions?: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions?: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly saving: boolean;
+  readonly writeDisabled?: boolean | undefined;
   readonly mode?: AgentEditorMode | undefined;
   readonly readOnly?: boolean | undefined;
   readonly nextRevisionNumber?: number | undefined;
@@ -542,7 +544,7 @@ export function AgentDefinitionEditor({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || readOnly) return;
+    if (saving || readOnly || writeDisabled) return;
     setError(undefined);
     setSubmitted(true);
     if (missingName || missingDescription || missingInstructions || missingTenants) return;
@@ -609,7 +611,7 @@ export function AgentDefinitionEditor({
     }
   }
 
-  const submitBlocked = Boolean(instructionError || harnessError);
+  const submitBlocked = Boolean(instructionError || harnessError || writeDisabled);
 
   if (mode === "create") {
     const checks = [

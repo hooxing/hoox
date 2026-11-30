@@ -15,12 +15,30 @@ export const DEFAULT_DIFF_VISIBLE_LINES = 120;
 export const MAX_DIFF_EXPANDED_LINES = 400;
 const DIFF_CONTEXT_LINES = 3;
 
+export const AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS = 15_000;
+export const AGENT_PERMISSION_MAX_BACKOFF_MS = 60_000;
+
+/**
+ * 暂无独立的轻量 Agent 权限接口（/control/access 仅含 allowed，无法区分 operator 与 viewer），
+ * 因此将周期复核放宽至 15s，失败时指数退避至 60s，并关闭 TanStack Query 自带聚焦刷新改由统一前台事件入口触发。
+ */
 export const agentPermissionReauthorize = {
   staleTime: 0,
   gcTime: 0,
   refetchOnMount: "always",
-  refetchOnWindowFocus: "always",
-  refetchInterval: 2_000,
+  refetchOnWindowFocus: false,
+  refetchInterval: (query: {
+    readonly state: { readonly status: string; readonly errorUpdateCount: number };
+  }) => {
+    if (query.state.status === "error") {
+      const factor = 2 ** Math.min(Math.max(1, query.state.errorUpdateCount), 2);
+      return Math.min(
+        AGENT_PERMISSION_MAX_BACKOFF_MS,
+        AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS * factor,
+      );
+    }
+    return AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS;
+  },
   retry: false,
 } as const;
 

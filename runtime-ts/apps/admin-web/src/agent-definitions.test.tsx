@@ -8,7 +8,11 @@ import { describe, expect, it, vi } from "vitest";
 import { storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionEditor } from "./agent-definition-editor.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
-import { DEFAULT_DIFF_VISIBLE_LINES, MAX_DIFF_EXPANDED_LINES } from "./agent-harness.js";
+import {
+  AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS,
+  DEFAULT_DIFF_VISIBLE_LINES,
+  MAX_DIFF_EXPANDED_LINES,
+} from "./agent-harness.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
@@ -1751,8 +1755,8 @@ describe("后台 Agent 管理", () => {
       enter(nameInput, "生产重验防闪烁输入");
       expect(container.textContent).toContain("SECRET_PROD_REAUTH_HARNESS");
 
-      // 不依赖测试主动 invalidateQueries：推进 2000ms 由生产定期重验自动触发后台重拉并挂起。
-      await flush(2000);
+      // 不依赖测试主动 invalidateQueries：推进 15000ms 由生产定期重验自动触发后台重拉并挂起。
+      await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
       expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
       // 挂起期间表单节点保持同一实例且不丢失未保存输入。
       expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
@@ -1941,7 +1945,7 @@ describe("后台 Agent 管理", () => {
     expect(ordinaryView.textContent).not.toContain("会话已失效或权限已变更");
   });
 
-  it("编辑草稿期间执行保存可用范围与撤销其他版本保留草稿与原 generation，离开页面按钮先确认", async () => {
+  it("有未保存草稿时禁用修改可用范围与撤销/发布等基线变更操作并提示请先保存或放弃草稿，离开页面按钮先确认", async () => {
     const api = fixture(true);
     const onOpenPlayground = vi.fn();
     const onOpenEvaluations = vi.fn();
@@ -1969,34 +1973,26 @@ describe("后台 Agent 管理", () => {
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "保留中的自定义 Harness");
 
-    // 切到概览并保存「可用范围」：不应静默丢弃草稿。
+    // 切到概览：「设置可用范围」在脏稿期间必须禁用并提示「请先保存或放弃草稿」。
     clickTab(container, "概览");
     await settle();
-    act(() => button(container, "设置可用范围").click());
-    await settle();
-    select(field<HTMLSelectElement>(container, "可用范围"), "all_tenants");
-    act(() => button(container, "保存可用范围").click());
-    await settle();
-    expect(api.setAgentAvailability).toHaveBeenCalledTimes(1);
+    expect(button(container, "设置可用范围").disabled).toBe(true);
+    expect(container.textContent).toContain("请先保存或放弃草稿");
+    expect(api.setAgentAvailability).not.toHaveBeenCalled();
 
-    // 切到版本与发布并撤销另一已发布版：同样不应静默丢弃草稿。
+    // 切到版本与发布：撤销按钮在脏稿期间必须禁用并提示「请先保存或放弃草稿」。
     clickTab(container, "版本与发布");
     await settle();
     const revokeButtons = Array.from(container.querySelectorAll("button")).filter(
       (item) => item.textContent?.replace(/\s+/gu, "") === "撤销",
     );
-    const oldRevokeBtn = revokeButtons[revokeButtons.length - 1];
-    if (!oldRevokeBtn) throw new Error("未找到旧版撤销按钮");
-    act(() => oldRevokeBtn.click());
-    await settle();
-    const revokeDialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    if (!revokeDialog) throw new Error("未打开撤销确认");
-    enter(field<HTMLTextAreaElement>(revokeDialog, "撤销原因"), "清理旧版");
-    act(() => button(revokeDialog, "确认撤销").click());
-    await settle();
-    expect(api.revokeAgentRevision).toHaveBeenCalledTimes(1);
+    expect(revokeButtons.length).toBeGreaterThan(0);
+    for (const btn of revokeButtons) {
+      expect(btn.disabled).toBe(true);
+    }
+    expect(container.textContent).toContain("请先保存或放弃草稿");
 
-    // 切回配置页：未保存改动完好保留，且保存时沿用初始 generation（冲突保护不丢失）。
+    // 切回配置页：未保存改动完好保留。
     clickTab(container, "配置");
     await settle();
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
@@ -2014,16 +2010,6 @@ describe("后台 Agent 管理", () => {
     );
     act(() => button(document.body, "继续编辑").click());
     await settle();
-    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
-
-    // 冲突保护验证：此时保存草稿仍沿用开始编辑时的原始 generation（3），不静默覆盖新 generation。
-    api.saveAgentRevision.mockRejectedValueOnce(new Error("版本已更新，请刷新后重试"));
-    act(() => button(container, "保存新草稿").click());
-    await settle();
-    expect(api.saveAgentRevision).toHaveBeenCalledWith(
-      definition.id,
-      expect.objectContaining({ expectedGeneration: definition.generation }),
-    );
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
 
     // 点击「查看评测记录」弹出确认，确认后才执行跳转。
@@ -2112,6 +2098,302 @@ describe("后台 Agent 管理", () => {
       pendingCreate.resolve({ definition, revision: current });
       act(() => root.unmount());
       container.remove();
+      storeAdminSession(undefined);
+    }
+  });
+
+  it("周期复核遇到 503 临时失败时保留编辑器与草稿、提示正在重新连接并暂禁写入，恢复后可正常保存", async () => {
+    vi.useFakeTimers();
+    let mode: "ok" | "503" | "403" = "ok";
+    const api = fixture(true);
+    api.listAgentDefinitions.mockImplementation(async () => {
+      if (mode === "503") throw new AdminApiError("服务暂时不可用", 503, true);
+      if (mode === "403") throw new AdminApiError("无权访问", 403, false);
+      return {
+        canManage: true,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      };
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    const flush = async (ms = 0) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await flush(10);
+      clickTab(container, "配置");
+      await flush(10);
+      act(() => button(container, "编辑为新草稿").click());
+      await flush(10);
+
+      const nameInput = field<HTMLInputElement>(container, "显示名称");
+      enter(nameInput, "断网不丢的草稿名称");
+      const harnessInput = container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Harness 基础系统 Prompt"]',
+      );
+      if (!harnessInput) throw new Error("未找到 Harness 输入框");
+      enter(harnessInput, "断网不丢的自定义 Harness");
+
+      // 周期复核遇到 503：保留同一编辑器 DOM 与草稿内容，提示正在重新连接并禁用保存。
+      mode = "503";
+      await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
+      expect(container.textContent).toContain("正在重新连接");
+      expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
+      expect(nameInput.value).toBe("断网不丢的草稿名称");
+      expect(harnessInput.value).toBe("断网不丢的自定义 Harness");
+      expect(button(container, "保存新草稿").disabled).toBe(true);
+
+      // 重连恢复后：提示消失、保存按钮恢复可用且可提交保留的草稿。
+      mode = "ok";
+      act(() => button(container, "立即重连").click());
+      await flush(10);
+      expect(container.textContent).not.toContain("正在重新连接");
+      expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
+      expect(button(container, "保存新草稿").disabled).toBe(false);
+
+      // 若后续明确返回 403 失权：立即卸载编辑器并清除正文。
+      mode = "403";
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await flush(10);
+      expect(container.textContent).toContain("会话已失效或权限已变更");
+      expect(container.textContent).not.toContain("断网不丢的草稿名称");
+      expect(container.querySelector("textarea")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("进入待复核状态（草稿 404 或权限复核在途）时同步中止在途 YAML 导出并禁用新导出，迟到 YAML 不交付", async () => {
+    const draftA: AgentRevisionDto = {
+      ...current,
+      id: "revision_export_draft_a",
+      revision: 3,
+      status: "draft",
+      digest: "e".repeat(64),
+      content: {
+        ...current.content,
+        displayName: "待导出草稿 A",
+        harnessPrompt: "SECRET_EXPORT_DRAFT_A",
+      },
+    };
+    const draftB: AgentRevisionDto = {
+      ...draftA,
+      id: "revision_export_draft_b",
+      revision: 4,
+      content: { ...draftA.content, displayName: "触发 404 草稿 B" },
+    };
+
+    const api = fixture(true);
+    const pendingRecheck =
+      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
+    const pendingExport = Promise.withResolvers<string>();
+    let listCalls = 0;
+    api.listAgentDefinitions.mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 2) return pendingRecheck.promise;
+      return Promise.resolve({
+        canManage: true,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+    });
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(draftB), summary(draftA), summary(current)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === draftA.id) return draftA;
+      if (revisionId === draftB.id) throw new AdminApiError("草稿不存在", 404, false);
+      return current;
+    });
+    api.exportAgentConfiguration.mockImplementation(() => pendingExport.promise);
+
+    const createObjectUrlSpy = vi.fn(() => "blob:late-yaml");
+    const revokeObjectUrlSpy = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrlSpy,
+      revokeObjectURL: revokeObjectUrlSpy,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+
+    try {
+      await settle();
+      clickTab(container, "版本与发布");
+      await settle();
+      select(field<HTMLSelectElement>(container, "当前查看"), draftA.id);
+      await settle();
+      expect(container.textContent).toContain("SECRET_EXPORT_DRAFT_A");
+
+      // 对草稿 A 发起 YAML 导出并保持在途，同时比较另一已知草稿 B 触发 404 进入待复核状态。
+      act(() => button(container, "导出此版本 YAML").click());
+      await settle();
+      expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(1);
+
+      select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
+      await settle();
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+      expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
+
+      // 复核仍在途时旧的 YAML 响应迟到：必须被中止丢弃，绝不触发下载。
+      await act(async () => {
+        pendingExport.resolve("schemaVersion: 1\nharnessPrompt: SECRET_EXPORT_DRAFT_A\n");
+        await Promise.resolve();
+      });
+      await settle();
+      expect(createObjectUrlSpy).not.toHaveBeenCalled();
+      expect(anchorClickSpy).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        pendingRecheck.resolve({
+          canManage: false,
+          defaultHarnessPrompt,
+          builtinToolLimit: ["read"],
+          pinnedModelOptions: [],
+          externalToolOptions: [],
+          skillOptions: [],
+          items: [{ definition, revision: summary(current) }],
+        });
+        pendingExport.resolve("");
+        await Promise.resolve();
+      });
+    }
+  });
+
+  it("同一令牌下新建 Agent 后复核首次发现降权（canManage: false）或 403，均不得触发路由跳转", async () => {
+    // 场景一：同一令牌，创建后复核首次返回 canManage: false。
+    const onOpenDowngraded = vi.fn();
+    const downgradeApi = fixture(true);
+    let downgradeCalls = 0;
+    downgradeApi.listAgentDefinitions.mockImplementation(async () => {
+      downgradeCalls += 1;
+      return {
+        canManage: downgradeCalls === 1,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      };
+    });
+    downgradeApi.createAgentDefinition.mockResolvedValue({
+      definition: { ...definition, id: "agent_same_token_downgraded" },
+      revision: current,
+    });
+
+    const futureExpiry = new Date(Date.now() + 3_600_000).toISOString();
+    try {
+      storeAdminSession({
+        accessToken: "hoox_session_same_token_create",
+        expiresAt: futureExpiry,
+      });
+      const container = render(
+        <AgentDefinitionsPage
+          api={downgradeApi}
+          evaluationRedesignApi={evaluationFixture()}
+          destination={{ kind: "create" }}
+          onOpen={onOpenDowngraded}
+          onBack={vi.fn()}
+        />,
+      );
+      await settle();
+      enter(field<HTMLInputElement>(container, "显示名称（必填）"), "同令牌降权测试");
+      enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "验证复核实际返回值门禁");
+      enter(field<HTMLTextAreaElement>(container, "Operator 指令（必填）"), "测试指令");
+      act(() => button(container, "保存为第 1 版草稿").click());
+      await settle();
+      expect(downgradeApi.createAgentDefinition).toHaveBeenCalledTimes(1);
+      expect(onOpenDowngraded).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("当前账号只有已发布版本的读取权限");
+
+      // 场景二：同一令牌，创建后复核返回 403 失权（不得被 invalidateQueries 吞掉而错误跳转）。
+      const onOpenForbidden = vi.fn();
+      const forbiddenApi = fixture(true);
+      let forbiddenCalls = 0;
+      forbiddenApi.listAgentDefinitions.mockImplementation(async () => {
+        forbiddenCalls += 1;
+        if (forbiddenCalls > 1) throw new AdminApiError("禁止访问", 403, false);
+        return {
+          canManage: true,
+          defaultHarnessPrompt,
+          builtinToolLimit: ["read"],
+          pinnedModelOptions: [],
+          externalToolOptions: [],
+          skillOptions: [],
+          items: [{ definition, revision: summary(current) }],
+        };
+      });
+      forbiddenApi.createAgentDefinition.mockResolvedValue({
+        definition: { ...definition, id: "agent_same_token_forbidden" },
+        revision: current,
+      });
+      const forbiddenContainer = render(
+        <AgentDefinitionsPage
+          api={forbiddenApi}
+          evaluationRedesignApi={evaluationFixture()}
+          destination={{ kind: "create" }}
+          onOpen={onOpenForbidden}
+          onBack={vi.fn()}
+        />,
+      );
+      await settle();
+      enter(field<HTMLInputElement>(forbiddenContainer, "显示名称（必填）"), "同令牌 403 测试");
+      enter(field<HTMLTextAreaElement>(forbiddenContainer, "简介（必填）"), "验证 403 不跳转");
+      enter(field<HTMLTextAreaElement>(forbiddenContainer, "Operator 指令（必填）"), "测试指令");
+      act(() => button(forbiddenContainer, "保存为第 1 版草稿").click());
+      await settle();
+      expect(forbiddenApi.createAgentDefinition).toHaveBeenCalledTimes(1);
+      expect(onOpenForbidden).not.toHaveBeenCalled();
+      expect(forbiddenContainer.textContent).toContain("会话已失效或权限已变更");
+    } finally {
       storeAdminSession(undefined);
     }
   });

@@ -15,6 +15,37 @@ export interface EvaluationEvidence {
   readonly unavailable?: boolean;
 }
 
+// 评审失败只保留这些有限原因码；错误文本、模型输出与 reasoning 正文都不得进入结果或持久化字段。
+export const EVALUATION_REVIEW_REASON_CODES = [
+  "review_truncated",
+  "review_http_error",
+  "review_format_invalid",
+  "review_deadline",
+  "review_evidence_too_large",
+  "review_unavailable",
+] as const;
+export type EvaluationReviewReasonCode = (typeof EVALUATION_REVIEW_REASON_CODES)[number];
+
+const REVIEW_REASON_TEXT: Readonly<Record<EvaluationReviewReasonCode, string>> = {
+  review_truncated: "评审模型输出被截断",
+  review_http_error: "评审模型请求失败",
+  review_format_invalid: "评审模型返回格式无效",
+  review_deadline: "评审超过时限",
+  review_evidence_too_large: "评审证据超过预算",
+  review_unavailable: "评审模型不可用",
+};
+
+export function isEvaluationReviewReasonCode(value: unknown): value is EvaluationReviewReasonCode {
+  return (EVALUATION_REVIEW_REASON_CODES as readonly unknown[]).includes(value);
+}
+
+// 只接受内部抛出的原因码；其他异常一律归为不可用，避免把原始错误信息带入结果。
+function reviewFailureCode(error: unknown): EvaluationReviewReasonCode {
+  return error instanceof Error && isEvaluationReviewReasonCode(error.message)
+    ? error.message
+    : "review_unavailable";
+}
+
 export interface EvaluationAssertionResult {
   readonly passed: boolean;
   readonly reason: string;
@@ -25,7 +56,8 @@ export interface EvaluationAssertionResult {
     | "args_mismatch"
     | "evidence_unavailable"
     | "evidence_limit"
-    | "review_unavailable";
+    | EvaluationReviewReasonCode
+    | "run_not_succeeded";
 }
 
 export type EvaluationArgumentEvidence = {
@@ -328,7 +360,12 @@ export async function evaluateCase(input: {
       continue;
     }
     if (!input.reviewer || !input.reviewerModel || !input.reviewerRubric) {
-      assertionResults.push({ passed: false, reason: "评审模型未配置" });
+      assertionResults.push({
+        passed: false,
+        outcome: "unknown",
+        reason: REVIEW_REASON_TEXT.review_unavailable,
+        reasonCode: "review_unavailable",
+      });
       unknown = true;
       continue;
     }
@@ -350,7 +387,7 @@ export async function evaluateCase(input: {
         typeof score.reason !== "string" ||
         score.reason.trim().length === 0
       ) {
-        throw new TypeError("评审结果无效");
+        throw new Error("review_format_invalid");
       }
       scores.push(score.score);
       if (score.usage) reviewUsages.push({ assertionIndex, usage: score.usage });
@@ -359,8 +396,14 @@ export async function evaluateCase(input: {
         score: score.score,
         reason: `模型评分 ${score.score}：${score.reason}`,
       });
-    } catch {
-      assertionResults.push({ passed: false, reason: "评审结果未知" });
+    } catch (error) {
+      const reasonCode = reviewFailureCode(error);
+      assertionResults.push({
+        passed: false,
+        outcome: "unknown",
+        reason: REVIEW_REASON_TEXT[reasonCode],
+        reasonCode,
+      });
       unknown = true;
     }
   }

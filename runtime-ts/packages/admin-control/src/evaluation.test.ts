@@ -230,4 +230,43 @@ describe("评测确定性断言", () => {
     expect(result.outcome).toBe("unknown");
     expect(result.assertionResults.map((item) => item.passed)).toEqual([true, false, false]);
   });
+  it("评审失败按有限原因码记录，未知异常不泄露原始错误文本", async () => {
+    const result = await evaluateCase({
+      testCase: {
+        id: "case_review_reason",
+        name: "原因码",
+        inputText: "输入",
+        attachments: [],
+        assertions: [
+          { kind: "model_score", minimumScore: 0.8 },
+          { kind: "model_score", minimumScore: 0.8 },
+        ],
+      },
+      evidence,
+      reviewer: {
+        score: async ({ assertionIndex }: Parameters<EvaluationReviewerPort["score"]>[0]) => {
+          if (assertionIndex === 0) throw new Error("review_truncated");
+          throw new Error("getaddrinfo ENOTFOUND secret.example.invalid");
+        },
+      },
+      reviewerModel: { providerKey: "provider_test", providerRevision: 1, modelId: "model_test" },
+      reviewerRubric: "准确性",
+    });
+    expect(result.outcome).toBe("unknown");
+    expect(result.assertionResults).toEqual([
+      {
+        passed: false,
+        outcome: "unknown",
+        reason: "评审模型输出被截断",
+        reasonCode: "review_truncated",
+      },
+      {
+        passed: false,
+        outcome: "unknown",
+        reason: "评审模型不可用",
+        reasonCode: "review_unavailable",
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("ENOTFOUND");
+  });
 });

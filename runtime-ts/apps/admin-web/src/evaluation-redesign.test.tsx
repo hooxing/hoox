@@ -50,7 +50,6 @@ function createAgentFixture(): AgentDefinitionApiContract {
     displayName: "退款助手",
     description: "处理退款",
     operatorInstructions: "按规则退款",
-    replyLanguage: "zh-CN",
     suggestedQuestions: [],
     model: { mode: "platform_default" as const },
     tools: { mode: "platform_default" as const },
@@ -62,6 +61,7 @@ function createAgentFixture(): AgentDefinitionApiContract {
   return {
     listAgentDefinitions: vi.fn(async () => ({
       canManage: true,
+      defaultHarnessPrompt: "1. 仅使用本次 Session 声明的工具。",
       builtinToolLimit: ["read"],
       pinnedModelOptions: [],
       externalToolOptions: [],
@@ -630,6 +630,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       />,
     );
     await settle();
+    const gatesTabWarn = [...warnView.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
+      el.textContent?.includes("评测与门槛"),
+    );
+    if (!gatesTabWarn) throw new Error("未找到评测与门槛标签");
+    act(() => gatesTabWarn.click());
+    await settle();
     expect(warnView.textContent).toContain("发布门槛（评测）");
     expect(warnView.textContent).toContain("退款回归");
 
@@ -916,6 +922,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         onBack={vi.fn()}
       />,
     );
+    await settle();
+    const gatesTab = [...gateView.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
+      el.textContent?.includes("评测与门槛"),
+    );
+    if (!gatesTab) throw new Error("未找到评测与门槛标签");
+    act(() => gatesTab.click());
     await settle();
     expect(gateView.textContent).toContain("当前预检草稿：");
     expect(gateView.textContent).toContain("证据批次：");

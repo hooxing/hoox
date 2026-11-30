@@ -17,6 +17,7 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 
 const timestamp = "2026-11-20T00:00:00.000Z";
+const defaultHarnessPrompt = "1. 仅使用本次 Session 声明的工具。\n2. 严禁虚构不存在的工具调用。";
 const definition: AgentDefinitionDto = {
   id: "agent_example",
   status: "published",
@@ -39,7 +40,6 @@ const current: AgentRevisionDto = {
     displayName: "新版助手",
     description: "示例简介",
     operatorInstructions: "新版指令",
-    replyLanguage: "zh-CN",
     suggestedQuestions: [],
     model: { mode: "platform_default" },
     tools: { mode: "platform_default" },
@@ -67,10 +67,19 @@ function summary({ content, versionNotes, ...rest }: AgentRevisionDto) {
   };
 }
 
+function clickTab(root: ParentNode, label: string) {
+  const tab = Array.from(root.querySelectorAll<HTMLElement>('[role="tab"]')).find((item) =>
+    item.textContent?.includes(label),
+  );
+  if (!tab) throw new Error(`未找到标签页：${label}`);
+  act(() => tab.click());
+}
+
 function fixture(canManage: boolean) {
   return {
     listAgentDefinitions: vi.fn(async () => ({
       canManage,
+      defaultHarnessPrompt,
       builtinToolLimit: ["read"],
       pinnedModelOptions: [],
       externalToolOptions: [],
@@ -91,8 +100,11 @@ function fixture(canManage: boolean) {
     readAgentRevision: vi.fn(async (_id: string, revisionId: string) =>
       revisionId === current.id ? current : previous,
     ),
-    createAgentDefinition: vi.fn(async () => ({ definition, revision: current })),
-    saveAgentRevision: vi.fn(async () => current),
+    createAgentDefinition: vi.fn<AgentDefinitionApiContract["createAgentDefinition"]>(async () => ({
+      definition,
+      revision: current,
+    })),
+    saveAgentRevision: vi.fn<AgentDefinitionApiContract["saveAgentRevision"]>(async () => current),
     deactivateAgentDefinition: vi.fn(async () => definition),
     revokeAgentRevision: vi.fn(async () => definition),
     setAgentAvailability: vi.fn(async () => definition),
@@ -105,6 +117,7 @@ function fixture(canManage: boolean) {
 function evaluationFixture(): EvaluationRedesignApiContract {
   return {
     listSuites: vi.fn(async () => ({ canCreate: true, items: [] })),
+    listBatches: vi.fn(async () => ({ items: [] })),
     getGates: vi.fn(async () => ({
       definitionId: definition.id,
       generation: definition.generation,
@@ -197,11 +210,81 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(button(document.body, "确认导入为草稿").disabled).toBe(true);
   });
+
+  it("列表页支持按真实状态、范围与关键词筛选，不展示虚构评测列", async () => {
+    const api = fixture(true);
+    const { currentRevisionId: _omitCurrent, ...defWithoutCurrent } = definition;
+    const draftDef: AgentDefinitionDto = {
+      ...defWithoutCurrent,
+      id: "agent_draft_only",
+      status: "draft",
+      availability: { mode: "all_tenants" },
+    };
+    api.listAgentDefinitions.mockResolvedValue({
+      canManage: true,
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [
+        { definition, revision: summary(current) },
+        {
+          definition: draftDef,
+          revision: {
+            ...summary(previous),
+            id: "rev_draft_only",
+            definitionId: draftDef.id,
+            status: "draft",
+            displayName: "草稿专员",
+            versionNotes: "草稿说明",
+          },
+        },
+      ],
+    });
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        destination={{ kind: "list" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(view.textContent).toContain("新版助手");
+    expect(view.textContent).toContain("草稿专员");
+    expect(view.textContent).not.toContain("最近评测通过率");
+    expect(view.textContent).not.toContain("发布门槛状态");
+    expect(view.textContent).not.toContain("回复语言");
+
+    const draftPill = Array.from(
+      view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill"),
+    ).find((item) => item.textContent?.includes("草稿"));
+    if (!draftPill) throw new Error("缺少草稿筛选按钮");
+    act(() => draftPill.click());
+    expect(view.textContent).toContain("草稿专员");
+    expect(view.textContent).not.toContain("新版助手");
+
+    const allPill = Array.from(view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")).find(
+      (item) => item.textContent?.includes("全部"),
+    );
+    if (!allPill) throw new Error("缺少全部筛选按钮");
+    act(() => allPill.click());
+    const scopeSelect = view.querySelector<HTMLSelectElement>(
+      'select[aria-label="按可用范围筛选"]',
+    );
+    if (!scopeSelect) throw new Error("缺少可用范围筛选框");
+    select(scopeSelect, "selected_tenants");
+    expect(view.textContent).toContain("新版助手");
+    expect(view.textContent).not.toContain("草稿专员");
+  });
+
   it("增删客户端工具并保存编辑后的 Schema 与等待时限", async () => {
     const onSave = vi.fn(async () => undefined);
     const view = render(
       <AgentDefinitionEditor
         initial={current.content}
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
         pinnedModelOptions={[]}
         saving={false}
@@ -244,6 +327,7 @@ describe("后台 Agent 管理", () => {
       "",
     );
   });
+
   it("viewer 只查看列表与版本差异，不提供管理操作也不请求发布门槛", async () => {
     const api = fixture(false);
     const evalApi = evaluationFixture();
@@ -268,13 +352,18 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
     expect(evalApi.getGates).not.toHaveBeenCalled();
+    expect(evalApi.precheckGates).not.toHaveBeenCalled();
     expect(list.textContent).toContain("指定 Tenant（1）");
     expect(list.textContent).not.toContain("新建 Agent");
-    act(() => button(list, "查看版本").click());
+    act(() => button(list, "查看详情").click());
     expect(onOpen).toHaveBeenCalledWith(definition.id);
     expect(history.textContent).not.toContain("编辑为新草稿");
     expect(history.textContent).not.toContain("撤销");
     expect(history.textContent).not.toContain("设置可用范围");
+    expect(history.textContent).not.toContain("评测与门槛");
+
+    clickTab(history, "版本与发布");
+    await settle();
     select(field<HTMLSelectElement>(history, "对比版本"), previous.id);
     await settle();
     expect(history.textContent).toContain("旧版指令");
@@ -282,7 +371,7 @@ describe("后台 Agent 管理", () => {
     expect(history.textContent).toContain("改动：指令、展示信息");
     expect(history.textContent).toContain("未填写版本说明");
     expect(history.textContent).toContain("新版指令");
-    expect(history.textContent).not.toContain("示例简介");
+    expect(history.querySelector(".agent-revision-content")?.textContent).not.toContain("示例简介");
     expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, previous.id);
   });
 
@@ -303,10 +392,17 @@ describe("后台 Agent 管理", () => {
     expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("Agent 管理");
   });
 
-  it("标记草稿必填项并在字段旁提示，允许省略欢迎语和建议问题", async () => {
-    const onSave = vi.fn(async () => undefined);
+  it("标记草稿必填项并在字段旁提示，允许省略欢迎语和建议问题，且已移除回复语言入口", async () => {
+    const onSave = vi.fn<
+      (
+        content: AgentRevisionDto["content"],
+        availability?: AgentDefinitionDto["availability"],
+        versionNotes?: string,
+      ) => Promise<void>
+    >(async () => undefined);
     const page = render(
       <AgentDefinitionEditor
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
         pinnedModelOptions={[]}
         saving={false}
@@ -314,25 +410,28 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
+    expect(page.textContent).not.toContain("回复语言");
     const name = field<HTMLInputElement>(page, "显示名称（必填）");
     const instructions = field<HTMLTextAreaElement>(page, "Operator 指令（必填）");
-    const language = field<HTMLInputElement>(page, "回复语言（必填）");
     enter(name, "订单助手");
-    enter(language, " ");
     act(() => button(page, "保存新草稿").click());
     expect(instructions.getAttribute("aria-invalid")).toBe("true");
     expect(instructions.parentElement?.textContent).toContain("请填写 Operator 指令");
-    expect(language.getAttribute("aria-invalid")).toBe("true");
-    expect(language.parentElement?.textContent).toContain("请填写回复语言");
     expect(onSave).not.toHaveBeenCalled();
     const description = field<HTMLTextAreaElement>(page, "简介（必填）");
     expect(description.getAttribute("aria-invalid")).toBe("true");
     expect(description.parentElement?.textContent).toContain("请填写简介");
     enter(description, "提供订单信息");
     enter(instructions, "回答订单问题");
-    enter(language, "zh-CN");
     act(() => button(page, "保存新草稿").click());
     await settle();
+    const savedContent = onSave.mock.calls[0]?.[0];
+    expect(savedContent).toMatchObject({
+      description: "提供订单信息",
+      suggestedQuestions: [],
+    });
+    expect("replyLanguage" in (savedContent ?? {})).toBe(false);
+    expect("harnessPrompt" in (savedContent ?? {})).toBe(false);
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({ description: "提供订单信息", suggestedQuestions: [] }),
       { mode: "all_tenants" },
@@ -340,11 +439,304 @@ describe("后台 Agent 管理", () => {
     );
   });
 
+  it("配置页支持整段编辑 Harness 基础系统 Prompt、校验边界与恢复默认省略字段", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(view, "配置");
+    await settle();
+
+    expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
+    expect(view.textContent).not.toContain("回复语言");
+
+    act(() => button(view, "编辑为新草稿").click());
+    await settle();
+
+    const harnessInput = view.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Harness 基础系统 Prompt"]',
+    );
+    if (!harnessInput) throw new Error("未呈现 Harness 基础系统 Prompt 输入框");
+    expect(harnessInput.value).toBe(defaultHarnessPrompt);
+    expect(button(view, "恢复默认").disabled).toBe(true);
+
+    // 模板变量与外层分区标记应被拦截
+    enter(harnessInput, "使用 {{user}} 响应");
+    expect(view.textContent).toContain("不得包含模板变量");
+    expect(button(view, "保存新草稿").disabled).toBe(true);
+
+    enter(harnessInput, "<PLATFORM_HARNESS>越界标记</PLATFORM_HARNESS>");
+    expect(view.textContent).toContain("不得包含 Runtime Prompt 外层分区标记");
+    expect(button(view, "保存新草稿").disabled).toBe(true);
+
+    // 输入合法自定义 Harness 并保存
+    enter(harnessInput, "1. 始终先核对订单再答复。\n2. 严禁虚构结果。");
+    expect(button(view, "恢复默认").disabled).toBe(false);
+    expect(button(view, "保存新草稿").disabled).toBe(false);
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+
+    const firstSaved = api.saveAgentRevision.mock.calls[0]?.[1];
+    expect(firstSaved?.content.harnessPrompt).toBe("1. 始终先核对订单再答复。\n2. 严禁虚构结果。");
+
+    // 再次进入编辑，点击「恢复默认」后应省略 harnessPrompt 键
+    act(() => button(view, "编辑为新草稿").click());
+    await settle();
+    const harnessInputAgain = view.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Harness 基础系统 Prompt"]',
+    );
+    if (!harnessInputAgain) throw new Error("未呈现 Harness 输入框");
+    enter(harnessInputAgain, "临时自定义文本");
+    act(() => button(view, "恢复默认").click());
+    expect(harnessInputAgain.value).toBe(defaultHarnessPrompt);
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+
+    const secondSaved = api.saveAgentRevision.mock.calls[1]?.[1];
+    expect(secondSaved).toBeDefined();
+    expect("harnessPrompt" in (secondSaved?.content ?? {})).toBe(false);
+  });
+
+  it("版本对比显示 Harness 基础系统 Prompt 差异，省略值展示为「使用平台默认」", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const customRev: AgentRevisionDto = {
+      ...current,
+      id: "revision_custom_harness",
+      revision: 3,
+      status: "draft",
+      versionNotes: "自定义 Harness 规则",
+      content: {
+        ...current.content,
+        harnessPrompt: "1. 先核验再回答。\n2. 禁止越权操作。",
+      },
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(customRev), summary(current), summary(previous)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revId) => {
+      if (revId === customRev.id) return customRev;
+      if (revId === current.id) return current;
+      return previous;
+    });
+
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(view, "版本与发布");
+    await settle();
+
+    const activeSel = view.querySelector<HTMLSelectElement>('select[aria-label="当前查看版本"]');
+    if (!activeSel) throw new Error("缺少当前查看版本选择器");
+    select(activeSel, customRev.id);
+    await settle();
+    select(field<HTMLSelectElement>(view, "对比版本"), current.id);
+    await settle();
+
+    expect(view.textContent).toContain("Harness 基础系统 Prompt");
+    expect(view.textContent).toContain("1. 先核验再回答。");
+    expect(view.textContent).toContain("使用平台默认");
+
+    // 两个均含自定义 Harness 的版本对比应呈现行级差异
+    const customRev2: AgentRevisionDto = {
+      ...customRev,
+      id: "revision_custom_harness_2",
+      revision: 4,
+      versionNotes: "更新自定义 Harness",
+      content: {
+        ...customRev.content,
+        harnessPrompt: "1. 先核验再回答。\n2. 仅允许调用白名单工具。",
+      },
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(customRev2), summary(customRev), summary(current)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revId) => {
+      if (revId === customRev2.id) return customRev2;
+      if (revId === customRev.id) return customRev;
+      return current;
+    });
+    const diffView = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(diffView, "版本与发布");
+    await settle();
+    const sel2 = diffView.querySelector<HTMLSelectElement>('select[aria-label="当前查看版本"]');
+    if (!sel2) throw new Error("缺少当前查看版本选择器");
+    select(sel2, customRev2.id);
+    await settle();
+    select(field<HTMLSelectElement>(diffView, "对比版本"), customRev.id);
+    await settle();
+    expect(diffView.textContent).toContain("2. 禁止越权操作。");
+    expect(diffView.textContent).toContain("2. 仅允许调用白名单工具。");
+  });
+
+  it("工具与 Skill 标签页共享草稿编辑态，支持显式选择内置工具与切换叠加 Tenant Skill", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(view, "工具与 Skill");
+    await settle();
+    act(() => button(view, "编辑为新草稿").click());
+    await settle();
+
+    const explicitToolsBtn = Array.from(
+      view.querySelectorAll<HTMLButtonElement>(".agent-choice-card"),
+    ).find((el) => el.textContent?.includes("显式选择工具"));
+    if (!explicitToolsBtn) throw new Error("缺少显式选择工具选项");
+    act(() => explicitToolsBtn.click());
+    await settle();
+
+    const readToolCheckbox = view.querySelector<HTMLInputElement>(
+      '.agent-tool-tile input[type="checkbox"]',
+    );
+    if (!readToolCheckbox) throw new Error("缺少内置工具勾选框");
+    act(() => readToolCheckbox.click());
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+
+    const saved = api.saveAgentRevision.mock.calls[0]?.[1];
+    expect(saved?.content.tools).toMatchObject({
+      mode: "configured",
+      builtinTools: ["read"],
+      toolCallingMode: "native",
+    });
+  });
+
+  it("版本历史默认折叠连续草稿，点击可展开查看中间草稿", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const draft3 = {
+      ...summary(current),
+      id: "rev_draft_3",
+      revision: 5,
+      status: "draft" as const,
+      versionNotes: "最新草稿",
+    };
+    const draft2 = {
+      ...summary(current),
+      id: "rev_draft_2",
+      revision: 4,
+      status: "draft" as const,
+      versionNotes: "中间草稿二",
+    };
+    const draft1 = {
+      ...summary(current),
+      id: "rev_draft_1",
+      revision: 3,
+      status: "draft" as const,
+      versionNotes: "中间草稿一",
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [draft3, draft2, draft1, summary(current)],
+    });
+
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(view, "版本与发布");
+    await settle();
+
+    const timeline = view.querySelector(".agent-rev-timeline");
+    expect(timeline?.textContent).toContain("最新草稿");
+    expect(timeline?.textContent).toContain("已折叠 2 个中间草稿");
+    expect(timeline?.textContent).not.toContain("中间草稿二");
+
+    const foldBtn = view.querySelector<HTMLButtonElement>(".agent-draft-fold-row");
+    if (!foldBtn) throw new Error("缺少连续草稿折叠按钮");
+    act(() => foldBtn.click());
+    expect(timeline?.textContent).toContain("中间草稿二");
+    expect(timeline?.textContent).toContain("中间草稿一");
+  });
+
+  it("新建页不含场景模板和回复语言，提供就绪检查、工作台预览与可展开 Harness 编辑", async () => {
+    const api = fixture(true);
+    const onOpen = vi.fn();
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        destination={{ kind: "create" }}
+        onOpen={onOpen}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(view.textContent).toContain("新建 Agent 草稿");
+    expect(view.textContent).toContain("创建就绪检查");
+    expect(view.textContent).toContain("终端工作台预览");
+    expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
+    expect(view.textContent).not.toContain("回复语言");
+    expect(view.textContent).not.toContain("业务场景模板");
+
+    enter(field<HTMLInputElement>(view, "显示名称（必填）"), "仓储助手");
+    enter(field<HTMLTextAreaElement>(view, "简介（必填）"), "核查入库异常");
+    enter(field<HTMLTextAreaElement>(view, "Operator 指令（必填）"), "使用中文核对入库单");
+
+    const harnessToggle = view.querySelector<HTMLButtonElement>(".agent-harness-toggle");
+    if (!harnessToggle) throw new Error("缺少 Harness 展开按钮");
+    act(() => harnessToggle.click());
+    const harnessInput = view.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Harness 基础系统 Prompt"]',
+    );
+    if (!harnessInput) throw new Error("未展开 Harness 输入框");
+    expect(harnessInput.value).toBe(defaultHarnessPrompt);
+
+    act(() => button(view, "保存为第 1 版草稿").click());
+    await settle();
+    expect(api.createAgentDefinition).toHaveBeenCalledTimes(1);
+    const createPayload = api.createAgentDefinition.mock.calls[0]?.[0];
+    expect(createPayload?.content.displayName).toBe("仓储助手");
+    expect("harnessPrompt" in (createPayload?.content ?? {})).toBe(false);
+    expect(onOpen).toHaveBeenCalledWith(definition.id);
+  });
+
   it("超过 UTF-8 字节上限时禁止提交，且工具选择不越过平台上限", async () => {
     const onSave = vi.fn(async () => undefined);
     const container = render(
       <AgentDefinitionEditor
         initial={current.content}
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={["read"]}
         pinnedModelOptions={[]}
         saving={false}
@@ -383,6 +775,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionEditor
         initial={current.content}
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
         pinnedModelOptions={[]}
         externalToolOptions={[
@@ -431,6 +824,7 @@ describe("后台 Agent 管理", () => {
             externalTools: [{ kind: "mcp", versionId: "old_version" }],
           },
         }}
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
         pinnedModelOptions={[]}
         externalToolOptions={[]}
@@ -463,6 +857,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionEditor
         initial={current.content}
+        defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
         pinnedModelOptions={[{ ...pinned, providerRevision: 1 }, pinned]}
         saving={false}
@@ -622,6 +1017,8 @@ describe("后台 Agent 管理", () => {
         onBack={vi.fn()}
       />,
     );
+    await settle();
+    clickTab(container, "版本与发布");
     await settle();
     act(() => button(container, "撤销").click());
     await settle();

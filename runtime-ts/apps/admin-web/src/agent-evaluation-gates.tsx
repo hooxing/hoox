@@ -3,7 +3,7 @@ import type {
   EvaluationGateDecision,
   EvaluationGateRule,
 } from "@hoox/protocol";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -21,7 +21,10 @@ import { useEffect, useMemo, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   formatBpsAsPercent,
+  formatLatencyMs,
   formatPassRate,
+  formatTimestamp,
+  formatUsageCosts,
   gateStateInfo,
   isGatesBlockedError,
 } from "./evaluation-redesign-session.js";
@@ -673,5 +676,150 @@ export function AgentPublishGateModal({
         {submitError && !blockedRules && <Alert type="error" showIcon title={submitError} />}
       </Space>
     </Modal>
+  );
+}
+
+/**
+ * 展示当前 Agent 在独立评测集上的近期评测批次（基于真实 listSuites + listBatches 数据）。
+ */
+export function AgentRecentBatchesCard({
+  api,
+  definitionId,
+  revisions,
+  onOpenSuite,
+  onOpenEvaluations,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly definitionId: string;
+  readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
+}) {
+  const canListBatches = typeof api.listBatches === "function";
+  const suitesQuery = useQuery({
+    queryKey: ["admin-agent-recent-eval-suites", definitionId],
+    queryFn: () => api.listSuites({ definitionId, includeArchived: true, limit: 20 }),
+    enabled: typeof api.listSuites === "function",
+    staleTime: 30_000,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const suiteItems = suitesQuery.data?.items ?? [];
+  const batchQueries = useQueries({
+    queries: canListBatches
+      ? suiteItems.slice(0, 6).map((suite) => ({
+          queryKey: ["admin-agent-recent-eval-batches", definitionId, suite.suiteId],
+          queryFn: () => api.listBatches(suite.suiteId, { limit: 10 }),
+          staleTime: 30_000,
+          gcTime: 0,
+          retry: false,
+        }))
+      : [],
+  });
+
+  const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
+  const suiteNameById = useMemo(
+    () => new Map(suiteItems.map((suite) => [suite.suiteId, suite.name])),
+    [suiteItems],
+  );
+
+  const recentBatches = useMemo(() => {
+    const collected = batchQueries.flatMap((query) => query.data?.items ?? []);
+    return collected
+      .filter((batch) => batch.target.definitionId === definitionId)
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+      .slice(0, 10);
+  }, [batchQueries, definitionId]);
+
+  const loading = suitesQuery.isLoading || batchQueries.some((query) => query.isLoading);
+
+  return (
+    <Card
+      title="近期评测批次"
+      extra={
+        onOpenEvaluations ? (
+          <Button size="small" onClick={() => onOpenEvaluations(definitionId)}>
+            前往评测中心 →
+          </Button>
+        ) : undefined
+      }
+    >
+      {loading ? (
+        <Spin aria-label="正在读取近期评测批次" />
+      ) : recentBatches.length === 0 ? (
+        <Empty description="暂无该 Agent 的近期评测批次记录" />
+      ) : (
+        <div className="eval-redesign-table-wrap">
+          <table className="eval-redesign-table">
+            <thead>
+              <tr>
+                <th>Agent 版本</th>
+                <th>独立评测集</th>
+                <th>通过率</th>
+                <th>平均时延 / 批次费用</th>
+                <th>完成时间</th>
+                <th style={{ textAlign: "right" }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentBatches.map((batch) => {
+                const revInfo = lookupRevisionLabel(
+                  revisionMap,
+                  batch.target.definitionId,
+                  batch.target.revisionId,
+                );
+                const passRate = batch.passRate;
+                const passTagColor =
+                  passRate === null || passRate === undefined
+                    ? "default"
+                    : passRate >= 0.9
+                      ? "success"
+                      : passRate >= 0.7
+                        ? "warning"
+                        : "error";
+                return (
+                  <tr key={batch.batchId}>
+                    <td>
+                      <RevisionLabel
+                        revisionId={batch.target.revisionId}
+                        info={revInfo}
+                        fallbackStatus={batch.target.revisionStatus}
+                        batchId={batch.batchId}
+                      />
+                    </td>
+                    <td>
+                      <span>{suiteNameById.get(batch.suiteId) ?? batch.suiteId}</span>{" "}
+                      <span className="eval-mono eval-redesign-muted-line">
+                        v{batch.suiteVersion}
+                      </span>
+                    </td>
+                    <td>
+                      <Tag color={passTagColor} className="eval-mono">
+                        {passRate !== null && passRate !== undefined
+                          ? `${formatPassRate(passRate)}（${batch.passedCases}/${batch.totalCases}）`
+                          : `${batch.passedCases}/${batch.totalCases}`}
+                      </Tag>
+                    </td>
+                    <td className="eval-mono">
+                      {formatLatencyMs(batch.metrics.averageLatencyMs)} ·{" "}
+                      {formatUsageCosts(batch.metrics.runUsage)}
+                    </td>
+                    <td>{formatTimestamp(batch.finishedAt ?? batch.createdAt)}</td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      {onOpenSuite && (
+                        <Button size="small" type="link" onClick={() => onOpenSuite(batch.suiteId)}>
+                          查看矩阵
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

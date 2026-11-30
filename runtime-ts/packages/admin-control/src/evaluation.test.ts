@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  EVALUATION_REVIEWER_PROMPT_VERSION,
+  type EvaluationReviewerPort,
   evaluateAssertion,
   evaluateCase,
   evaluationReviewerPrompt,
-  EVALUATION_REVIEWER_PROMPT_VERSION,
-  type EvaluationReviewerPort,
   scoreEvaluationCase,
 } from "./evaluation.js";
 
@@ -16,6 +16,73 @@ const evidence = {
 };
 
 describe("评测确定性断言", () => {
+  it("在单次调用上比较指定键；不拼接调用、不把缺失和超限判成失败", async () => {
+    const args = {
+      kind: "tool_called_args" as const,
+      toolName: "lookup",
+      expectedArgs: { order: { id: 1, tags: [null, "50"] }, quantity: 50 },
+    };
+    const testCase = {
+      id: "case",
+      name: "参数",
+      inputText: "",
+      attachments: [],
+      assertions: [args],
+    };
+    const partial = {
+      toolName: "lookup",
+      status: "partial" as const,
+      args: { order: { tags: [null, "50"], id: 1 } },
+    };
+    await expect(
+      evaluateCase({ testCase, evidence: { ...evidence, argumentEvidence: [partial] } }),
+    ).resolves.toMatchObject({ outcome: "unknown" });
+    await expect(
+      evaluateCase({
+        testCase,
+        evidence: {
+          ...evidence,
+          argumentEvidence: [
+            { ...partial, status: "available" },
+            { toolName: "lookup", status: "available", args: { quantity: 50 } },
+          ],
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "failed" });
+    await expect(
+      evaluateCase({
+        testCase,
+        evidence: {
+          ...evidence,
+          argumentEvidence: [
+            {
+              ...partial,
+              args: { order: { tags: [null, "50"], id: 1 }, quantity: 50, other: true },
+            },
+          ],
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "passed" });
+    await expect(
+      evaluateCase({
+        testCase,
+        evidence: { ...evidence, argumentEvidence: [{ toolName: "lookup", status: "limit" }] },
+      }),
+    ).resolves.toMatchObject({
+      outcome: "unknown",
+      assertionResults: [{ reasonCode: "evidence_limit" }],
+    });
+    await expect(
+      evaluateCase({
+        testCase: { ...testCase, assertions: [args, { kind: "model_score", minimumScore: 0.9 }] },
+        evidence: { ...evidence, toolNames: [], unavailable: true, enabledTools: new Set() },
+      }),
+    ).resolves.toMatchObject({
+      outcome: "failed",
+      assertionResults: [{ reasonCode: "tool_missing" }, { outcome: "unknown" }],
+    });
+  });
+
   it("检查文本、工具与 Artifact 事实", async () => {
     expect(
       (await evaluateAssertion({ kind: "text_contains", value: "完成" }, evidence)).passed,

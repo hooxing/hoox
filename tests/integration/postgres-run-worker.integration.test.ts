@@ -5191,7 +5191,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ).resolves.toEqual({ outcome: "protocol_invalid" });
   });
 
-  it.each(["submit", "timeout", "cancel"] as const)(
+  it.each(["submit", "timeout", "cancel", "evaluation"] as const)(
     "客户端工具 %s 与 waiting、持久事件和再次投递共享同一状态机",
     async (mode) => {
       const label = `client-${mode}-${suffix}`;
@@ -5226,6 +5226,16 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         inputText: "查询指定城市",
         idempotency: { key: label, requestHash: requestDigest(label) },
       });
+      if (mode === "evaluation") {
+        await admin.query(
+          `UPDATE "${schema}".threads SET is_evaluation=true WHERE tenant_id=$1 AND id=$2`,
+          [scope.tenantId, scope.threadId],
+        );
+        await admin.query(
+          `UPDATE "${schema}".runs SET origin='evaluation' WHERE tenant_id=$1 AND id=$2`,
+          [scope.tenantId, scope.runId],
+        );
+      }
       const dispatch = () =>
         runDispatchOutbox.claim({
           tenantId: scope.tenantId,
@@ -5335,6 +5345,24 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       expect(await execute()).toMatchObject({ outcome: "ignored", reason: "waiting_for_answer" });
       expect(await dispatch()).toHaveLength(0);
       const outbox = await webhookOutbox(f);
+      if (mode === "evaluation") {
+        expect(outbox).toHaveLength(0);
+        const { rows } = await admin.query(
+          `SELECT e.arguments,e.capture_status,e.call_id,call.call_id AS dispatched
+          FROM "${schema}".evaluation_tool_argument_evidence e JOIN "${schema}".client_tool_calls call
+            USING (tenant_id,run_id,attempt_id,call_id) WHERE e.tenant_id=$1 AND e.run_id=$2`,
+          [scope.tenantId, scope.runId],
+        );
+        expect(rows).toEqual([
+          {
+            arguments: { city: "上海" },
+            capture_status: "available",
+            call_id: expect.stringMatching(/^client_/u),
+            dispatched: expect.stringMatching(/^client_/u),
+          },
+        ]);
+        return;
+      }
       expect(outbox).toHaveLength(mode === "submit" ? 3 : 2);
       const data = outbox.find((e) => e.event_type === "run.requires_action")?.payload.data;
       if (typeof data?.callId !== "string") throw new Error("未发布客户端调用");
@@ -5871,6 +5899,114 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const replay = new PgSimpleDeliveredFileRepository(runtime, { historyFilesystemEnabled: true });
     await expect(replay.commit(command)).resolves.toEqual(delivery);
     expect((await library.list({ context })).items).toEqual(recent.items);
+  });
+
+  it("评测工具只有消费真实许可才留取受限参数；普通 Run、拒绝、重放和超限不扩权", async () => {
+    const f = await fixture(`eval-argument-${suffix}`);
+    const ordinary = await fixture(`normal-argument-${suffix}`);
+    await admin.query(
+      `UPDATE "${schema}".threads SET is_evaluation=true WHERE tenant_id=$1 AND id=$2`,
+      [f.scope.tenantId, f.scope.threadId],
+    );
+    await admin.query(
+      `UPDATE "${schema}".runs SET origin='evaluation' WHERE tenant_id=$1 AND id=$2`,
+      [f.scope.tenantId, f.scope.runId],
+    );
+    async function consumed(target: typeof f, amounts: number) {
+      const claimed = await persistence.claim({
+        scope: target.scope,
+        workerId: "evidence-worker",
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("claim 失败");
+      const attemptId = claimed.snapshot.attempt.attemptId;
+      for (let sequence = 0; sequence < amounts; sequence++) {
+        const callId = `eval-call-${sequence}`;
+        const toolName = "write";
+        const registered = await persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/event/${sequence}`,
+            fence: claimed.fence,
+            expectedAttemptVersion: sequence,
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence,
+                payload: { type: "tool.started", callId, name: toolName },
+              },
+            ],
+            outbox: [],
+            effectInvocation: { callId, toolName },
+          }),
+        );
+        expect(registered.outcome).toBe("applied");
+        const issued = await persistence.issueExternalEffectPermit({
+          fence: claimed.fence,
+          expectedAttemptVersion: sequence + 1,
+          effect: "tool_execution",
+          call: { callId, toolName, argsDigest: sha256Digest("a".repeat(64)) },
+          permitDurationMs: 3000,
+        });
+        if (issued.outcome !== "authorized") throw new Error("许可未签发");
+        const input = {
+          fence: claimed.fence,
+          expectedAttemptVersion: sequence + 1,
+          permit: issued.permit,
+          evaluationArguments:
+            sequence === 0
+              ? { value: 1, password: "sensitive-placeholder" }
+              : { text: "x".repeat(3800) },
+        };
+        if (sequence === 0) {
+          const before = await admin.query(
+            `SELECT 1 FROM "${schema}".evaluation_tool_argument_evidence WHERE tenant_id=$1`,
+            [target.scope.tenantId],
+          );
+          expect(before.rowCount).toBe(0);
+          await expect(
+            persistence.consumeExternalEffectPermit({ ...input, expectedAttemptVersion: sequence }),
+          ).resolves.toMatchObject({ outcome: "conflict" });
+        }
+        await expect(persistence.consumeExternalEffectPermit(input)).resolves.toMatchObject({
+          outcome: "consumed",
+        });
+        if (sequence === 0)
+          await expect(
+            persistence.consumeExternalEffectPermit({
+              ...input,
+              evaluationArguments: { value: 2 },
+            }),
+          ).resolves.toMatchObject({ outcome: "already_consumed" });
+      }
+      return attemptId;
+    }
+    const attemptId = await consumed(f, 11);
+    await consumed(ordinary, 1);
+    const stored = await admin.query<{
+      capture_status: string;
+      arguments: unknown;
+      event_sequence: string;
+    }>(
+      `SELECT capture_status,arguments,event_sequence FROM "${schema}".evaluation_tool_argument_evidence WHERE attempt_id=$1 ORDER BY event_sequence`,
+      [attemptId],
+    );
+    expect(stored.rows[0]).toEqual({
+      capture_status: "partial",
+      arguments: { value: 1 },
+      event_sequence: "0",
+    });
+    expect(stored.rows.at(-1)).toMatchObject({ capture_status: "limit", arguments: null });
+    const normal = await admin.query(
+      `SELECT 1 FROM "${schema}".evaluation_tool_argument_evidence WHERE tenant_id=$1`,
+      [ordinary.scope.tenantId],
+    );
+    expect(normal.rowCount).toBe(0);
+    await expect(
+      withTenantTransaction(runtime, { tenantId: f.scope.tenantId }, (c) =>
+        c.query("SELECT arguments FROM evaluation_tool_argument_evidence"),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
   });
 
   it("事件、EffectInvocation 与 permit 使用同一 Attempt version 栅栏", async () => {

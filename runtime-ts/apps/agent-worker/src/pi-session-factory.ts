@@ -542,6 +542,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       }
     };
     const authorizeStartedTool = async (call: {
+      readonly evaluationArguments?: unknown;
       readonly toolVersionId?: string;
       readonly callId: string;
       readonly toolName: string;
@@ -567,8 +568,12 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           "tool_authorize",
           () =>
             input.authorizeToolEffect({
-              ...call,
+              ...(call.toolVersionId === undefined ? {} : { toolVersionId: call.toolVersionId }),
+              ...(input.origin === "evaluation" && call.evaluationArguments !== undefined
+                ? { evaluationArguments: call.evaluationArguments }
+                : {}),
               callId: runtimeCallId(call.callId),
+              toolName: call.toolName,
               argsDigest: sha256Digest(call.argsDigest),
             }),
           { toolCallId: call.callId, toolName: call.toolName },
@@ -715,6 +720,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               await authorizeStartedTool({
                 callId: request.callId,
                 toolName: "automation_update",
+                ...(input.origin === "evaluation"
+                  ? { evaluationArguments: request.arguments }
+                  : {}),
                 argsDigest: digestCanonical(request.arguments),
               });
               // 授权等待不是副作用开始；等待中取消或丢失续行许可后不得启动写入。
@@ -924,6 +932,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         return prepared.sandbox;
       },
       authorizeToolEffect: authorizeStartedTool,
+      captureEvaluationArguments: input.origin === "evaluation",
       ...(externalToolFactory === undefined
         ? {}
         : {

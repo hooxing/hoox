@@ -1280,6 +1280,14 @@ async function hasAgentEvaluationExecutionState(
   return result.rows[0]?.present === true;
 }
 
+async function hasEvaluationArgumentEvidence(client: PoolClient, schema: string) {
+  const { rows } = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.evaluation_tool_argument_evidence',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return rows[0]?.present === true;
+}
+
 async function hasEvaluationGateState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) IS NOT NULL AS present`,
@@ -1717,6 +1725,8 @@ export async function activeTablePolicy(
     policy.set("agent_evaluation_commands", new Set());
     policy.set("agent_evaluation_export_audits", new Set());
   }
+  if (await hasEvaluationArgumentEvidence(client, schema))
+    policy.set("evaluation_tool_argument_evidence", new Set(["INSERT"]));
   if (await hasEvaluationGateState(client, schema)) policy.set("agent_evaluation_gates", new Set());
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
@@ -4502,6 +4512,12 @@ async function grantAdminControlAccess(
          GRANT SELECT ON TABLE ${schema}.admin_evaluation_run_usage,${schema}.admin_evaluation_review_usage TO ${control}`,
       );
     }
+    if (await hasEvaluationArgumentEvidence(client, context.schema)) {
+      await client.query(`GRANT SELECT ON TABLE ${schema}.admin_evaluation_matrix_cells,${schema}.admin_evaluation_reviewer_differences,
+        ${schema}.admin_evaluation_cell,${schema}.admin_evaluation_cell_snapshot,${schema}.admin_evaluation_cell_attempts,
+        ${schema}.admin_evaluation_cell_events,${schema}.admin_evaluation_argument_review,${schema}.admin_evaluation_selected_run_usage TO ${control};
+        GRANT SELECT,DELETE ON TABLE ${schema}.expired_evaluation_argument_evidence TO ${control}`);
+    }
     if (await hasEvaluationGateState(client, context.schema)) {
       await client.query(
         `GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
@@ -5675,6 +5691,12 @@ export async function bootstrapRuntimeAccessOnClient(
       `GRANT SELECT, INSERT ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role};
        GRANT UPDATE(state, upload_state, updated_at, resource_id, version_id, name, media_type, blob_reference_id, blob_lifecycle_id, blob_incarnation_id, physical_object_key, sha256, size_bytes) ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role}`,
     );
+  }
+  if (await hasEvaluationArgumentEvidence(client, context.schema)) {
+    await client.query(`GRANT INSERT,SELECT(tenant_id,attempt_id,argument_bytes)
+      ON TABLE ${schema}.evaluation_tool_argument_evidence TO ${role};
+      ALTER POLICY evaluation_arguments_runtime_budget ON ${schema}.evaluation_tool_argument_evidence TO ${role};
+      ALTER POLICY evaluation_arguments_runtime_write ON ${schema}.evaluation_tool_argument_evidence TO ${role}`);
   }
   await grantSkillPublisherAccess(client, context);
   await grantTeamCoordinatorAccess(client, context);

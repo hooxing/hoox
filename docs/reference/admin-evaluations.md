@@ -2,7 +2,7 @@
 
 本文面向 Agent 管理员，列出控制面评测集管理路由。路由需要有效后台会话与 active 的平台 `admin` 或 `operator` 角色；除文件下载外使用后台 API 的标准成功/错误封套。
 
-批次及用例可独立于 Agent 管理，运行仍固定目标 Revision。批次由 Admin Control API 自动执行和结算；模型评分断言逐条使用批次快照固定的后台模型及评分标准评审成功 Run。调用在 Admin Control 内执行，先通过「评测结算」审计读取证据，再复用 Admin Control Provider Revision 凭据解析路径；不新增服务间评审入口。未配置模型、Provider 不可用、超时、响应或 Schema 无效、证据读取失败均结算为未知，尝试已记录时不盲目重发。评分理由、评分标准、含正文断言和用例输入同属正文，仅具备 `run_content.read` 且账号显式 active 的管理员可读取或修改；operator 可见分数与通过状态，但评测集与用例完全只读，不能新增、修改、删除用例或删除套件。支持从真实 Thread 导入用例。operator 不会收到输入、断言正文或评分配置；账号失效后不能读取正文或修改评测集。
+批次及用例可独立于 Agent 管理，运行仍固定目标 Revision。批次由 Admin Control API 自动执行和结算；模型评分断言逐条使用批次快照固定的后台模型及评分标准评审成功 Run。调用在 Admin Control 内执行，先通过「评测结算」审计读取证据，再复用 Admin Control Provider Revision 凭据解析路径；不新增服务间评审入口。未配置模型、Provider 不可用、超时、响应或 Schema 无效、证据读取失败均会使对应评分未知，尝试已记录时不盲目重发。明确缺少正向断言所需工具时，用例失败，不被评分未知覆盖。评分理由、评分标准、含正文断言和用例输入同属正文，仅具备 `run_content.read` 且账号显式 active 的管理员可读取或修改；operator 可见分数与通过状态，但评测集与用例完全只读，不能新增、修改、删除用例或删除套件。支持从真实 Thread 导入用例。operator 不会收到输入、断言正文或评分配置；账号失效后不能读取正文或修改评测集。
 
 ## 独立评测集接口
 
@@ -15,9 +15,11 @@
 | `POST s/cases/import`；`GET s/cases/export` | UTF-8 CSV/JSONL 文件。导入在缓冲前检查会话与正文权限，持久层再次校验；文件可预检，提交要求版本和 `Idempotency-Key`。导出要求内容版本，按页审计，有附件需显式 `attachments=omit`。只交换名称、输入与断言，不交换导入来源、附件引用或字节。CSV 单元格先编码成 JSON 字面量，不能作为表格公式执行。 |
 | `GET /evaluations/reviewer-models`；`/evaluations/import-sources/*` | 按平台权限查模型、探测权限、搜索正式 Run、列出 Thread 轮次和预览；不接收目标 Agent 作为授权参数。 |
 | `POST s/import-case`；`GET s/cases/:caseId/attachments/:copyId/content` | 导入指定真实轮次到已存在的套件（要求内容版本）；按套件、用例、副本绑定审计下载。 |
+| `GET s/matrix` | 按作业快照比较所选批次。指定 `batchIds`（逗号分隔，最多六个）、`baselineBatchId`、`change=all/changed/regressed` 与游标；默认最近四列，优先已发布 Revision。返回用例及单格变化、套件版本及评审配置差异、批次用量与覆盖度。 |
+| `GET s/batches/:batchId/cases/:caseId`；`GET s/batches/:batchId/cases/:caseId/trajectory` | 单格详情与分页轨迹。轨迹可指定 `attemptId`，默认最新 Attempt；游标绑定单格与 Attempt。正文、模型解释及已留存的工具参数仅在 `contentAccess: true` 时返回，响应禁止缓存。 |
 | `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
 
-管理员可保存工具参数断言；参数证据接通前，有调用而无参数证据的判定为未知，不作为通过。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。矩阵和用例详情轨迹尚未切换。
+`tool_called_args` 只比较实际受理的一次同名调用，按指定顶层键包含、值递归精确相等。证据缺失或被裁剪时，若不能证明匹配或不匹配，断言为未知。`not_in_batch` 不是失败；双方通过且有分数时，下降严格超过 `0.15` 才算退步。历史证据状态不改变原结论。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。结构数据不代表正文权限；丢失权限时客户端应丢弃旧正文并刷新。
 
 ## Agent 发布门槛
 

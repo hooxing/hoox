@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { AdminControlServiceError, EvaluationRedesignError } from "@hoox/admin-control";
 import type {
   AgentRevisionContentDto,
   EvaluationBatchSummary,
-  EvaluationRedesignRequest,
   EvaluationCaseResult,
   EvaluationComparison,
   EvaluationImportCaseRequest,
@@ -11,16 +11,17 @@ import type {
   EvaluationImportSourceRunPage,
   EvaluationImportSourceRunsQuery,
   EvaluationImportTurnItem,
-  EvaluationRunDetail,
-  EvaluationRunSummary,
-  EvaluationSuite,
+  EvaluationRedesignRequest,
   EvaluationReviewerModel,
   EvaluationReviewerModelOption,
   EvaluationReviewerModelOptions,
+  EvaluationRunDetail,
+  EvaluationRunSummary,
+  EvaluationSuite,
 } from "@hoox/protocol";
-import { AdminControlServiceError, EvaluationRedesignError } from "@hoox/admin-control";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
+import { PgEvaluationDetails } from "./pg-evaluation-details.js";
 import {
   importCaseFromRealRun,
   listThreadTurnsForEvaluationImport,
@@ -33,6 +34,7 @@ import {
   searchFormalRunsForEvaluationImport,
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
+import { readEvaluationMatrixRows } from "./pg-evaluation-matrix.js";
 import { approvedReviewerModel } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
@@ -135,33 +137,35 @@ function usage(
 async function summarizeBatches(
   client: PoolClient,
   rows: BatchRow[],
+  caseId?: string,
 ): Promise<EvaluationBatchSummary[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
-  const run = await client.query<UsageRow & { n: string }>(
-    `WITH facts AS MATERIALIZED (
-      SELECT j.evaluation_run_id AS n,b.total_cases AS population,
-        CASE WHEN u.model_calls>0 THEN u.input_tokens END AS input_tokens,
-        CASE WHEN u.model_calls>0 THEN u.output_tokens END AS output_tokens,
-        CASE WHEN u.model_calls>0 THEN u.cache_read_tokens END AS cache_read_tokens,u.cost,u.currency,u.latency_ms
-      FROM agent_evaluation_case_jobs j JOIN agent_evaluation_runs b ON b.id=j.evaluation_run_id AND b.tenant_id=j.tenant_id
-      JOIN admin_evaluation_run_usage u ON u.tenant_id=j.tenant_id AND u.run_id=j.run_id AND j.run_origin='evaluation'
-      WHERE b.id=ANY($1::text[])) ${usageProjection}`,
-    [ids],
-  );
   await client.query("SELECT set_config('app.evaluation_usage_batch_ids',$1,true)", [
     ids.join(","),
   ]);
+  const run = await client.query<UsageRow & { n: string }>(
+    `WITH facts AS MATERIALIZED (
+      SELECT u.evaluation_run_id AS n,CASE WHEN $2::text IS NULL THEN b.total_cases ELSE 1 END AS population,
+        CASE WHEN u.output_tokens IS NOT NULL AND u.cache_read_tokens IS NOT NULL THEN u.input_tokens END AS input_tokens,
+        CASE WHEN u.input_tokens IS NOT NULL AND u.cache_read_tokens IS NOT NULL THEN u.output_tokens END AS output_tokens,
+        CASE WHEN u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL THEN u.cache_read_tokens END AS cache_read_tokens,
+        u.cost,u.currency,u.latency_ms
+      FROM admin_evaluation_selected_run_usage u JOIN agent_evaluation_runs b ON b.id=u.evaluation_run_id AND b.tenant_id=u.tenant_id
+      WHERE b.id=ANY($1::text[]) AND ($2 IS NULL OR u.case_id=$2)) ${usageProjection}`,
+    [ids, caseId ?? null],
+  );
   const review = await client.query<UsageRow & { n: string }>(
     `WITH facts AS MATERIALIZED (
       SELECT evaluation_run_id AS n,count(*) OVER (PARTITION BY evaluation_run_id) AS population,input_tokens,output_tokens,
         0 AS cache_read_tokens,currency,cost,NULL::numeric AS latency_ms FROM admin_evaluation_review_usage
-      WHERE evaluation_run_id=ANY($1::text[])) ${usageProjection}`,
-    [ids],
+      WHERE evaluation_run_id=ANY($1::text[]) AND ($2::text IS NULL OR case_id=$2)) ${usageProjection}`,
+    [ids, caseId ?? null],
   );
   const runById = new Map(run.rows.map((row) => [row.n, row]));
   const reviewById = new Map(review.rows.map((row) => [row.n, row]));
   return rows.map((row) => {
+    const population = caseId === undefined ? row.total_cases : 1;
     const runUsage = runById.get(row.id);
     const reviewUsage = reviewById.get(row.id);
     return {
@@ -186,10 +190,10 @@ async function summarizeBatches(
       canCancel:
         row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
       metrics: {
-        runUsage: usage(runUsage, row.total_cases),
+        runUsage: usage(runUsage, population),
         reviewUsage: usage(reviewUsage, Number(reviewUsage?.population ?? 0)),
         averageLatencyMs: runUsage?.latency == null ? null : Number(runUsage.latency),
-        latencyCoverage: coverage(Number(runUsage?.latency_samples ?? 0), row.total_cases),
+        latencyCoverage: coverage(Number(runUsage?.latency_samples ?? 0), population),
       },
     };
   });
@@ -1123,6 +1127,100 @@ export class PgEvaluationRepository {
         ...(nextCursor ? { nextCursor } : {}),
       };
     });
+  }
+
+  async getMatrix(
+    actor: string,
+    suiteId: string,
+    query: EvaluationRedesignRequest<"getMatrix">["query"],
+  ): Promise<EvaluationData<"getMatrix">> {
+    const specified = query.batchIds?.split(",");
+    if (specified && new Set(specified).size !== specified.length)
+      throw new EvaluationRedesignError("INVALID_REQUEST");
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      if (
+        !(await client.query("SELECT 1 FROM agent_evaluation_suites WHERE id=$1", [suiteId]))
+          .rowCount
+      )
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const { rows } = await client.query<BatchRow>(
+        `${batchProjection} WHERE b.suite_id=$1 AND ($2::text[] IS NULL OR b.id=ANY($2))
+          ORDER BY b.created_at DESC,b.id DESC LIMIT 6`,
+        [suiteId, specified ?? null],
+      );
+      if (specified && rows.length !== specified.length)
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const newest = specified ? rows : rows.slice(0, 4);
+      const ids = specified ?? newest.map(({ id }) => id);
+      const baselineBatchId =
+        query.baselineBatchId ??
+        newest.find((b) => b.revision_status === "published")?.id ??
+        newest.at(-1)?.id;
+      if (!baselineBatchId) {
+        if (query.cursor) throw new EvaluationRedesignError("INVALID_REQUEST");
+        return { baselineBatchId: null, columns: [], rows: [] };
+      }
+      if (!ids.includes(baselineBatchId)) throw new EvaluationRedesignError("INVALID_REQUEST");
+      const page = await readEvaluationMatrixRows(client, {
+        suiteId,
+        ids,
+        newestFirst: newest.map(({ id }) => id),
+        baselineId: baselineBatchId,
+        change: query.change ?? "all",
+        limit: query.limit ?? 50,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      });
+      const batches = await summarizeBatches(client, newest);
+      const columnsById = new Map(batches.map((b) => [b.batchId, b]));
+      const baseline = columnsById.get(baselineBatchId);
+      if (!baseline) throw new EvaluationRedesignError("NOT_FOUND");
+      await client.query(
+        `SELECT set_config('app.evaluation_matrix_baseline',$1,true),
+        set_config('app.evaluation_matrix_columns',$2,true)`,
+        [baselineBatchId, ids.join(",")],
+      );
+      const differences = await client.query<{ batch_id: string; differs: boolean }>(
+        "SELECT batch_id,differs FROM admin_evaluation_reviewer_differences",
+      );
+      const reviewerDiff = new Map(differences.rows.map((row) => [row.batch_id, row.differs]));
+      await requireEvaluationRole(client, actor);
+      return {
+        ...page,
+        baselineBatchId,
+        columns: ids.map((id) => {
+          const batch = columnsById.get(id);
+          if (!batch) throw new EvaluationRedesignError("NOT_FOUND");
+          return {
+            ...batch,
+            passRateDelta:
+              batch.totalCases && baseline.totalCases ? batch.passRate - baseline.passRate : null,
+            suiteVersionDiffers: batch.suiteVersion !== baseline.suiteVersion,
+            reviewerConfigDiffers: reviewerDiff.get(id) ?? false,
+          };
+        }),
+      };
+    });
+  }
+
+  getBatchCase(actor: string, params: EvaluationRedesignRequest<"getBatchCase">["params"]) {
+    return new PgEvaluationDetails(this.pool).detail(actor, params, async (client) => {
+      const { rows } = await client.query<BatchRow>(
+        `${batchProjection} WHERE b.suite_id=$1 AND b.id=$2`,
+        [params.suiteId, params.batchId],
+      );
+      const [summary] = await summarizeBatches(client, rows, params.caseId);
+      if (!summary) throw new EvaluationRedesignError("NOT_FOUND");
+      return summary.metrics;
+    });
+  }
+
+  getCaseTrajectory(
+    actor: string,
+    params: EvaluationRedesignRequest<"getCaseTrajectory">["params"],
+    query: EvaluationRedesignRequest<"getCaseTrajectory">["query"],
+  ) {
+    return new PgEvaluationDetails(this.pool).trajectory(actor, params, query);
   }
 
   async getBatch(actor: string, suiteId: string, batchId: string) {

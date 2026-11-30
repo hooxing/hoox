@@ -396,6 +396,7 @@ export interface ExternalEffectPermit {
 }
 
 export interface ExternalEffectCall {
+  readonly evaluationArguments?: unknown;
   readonly callId: string;
   readonly toolName: string;
   readonly toolVersionId?: string;
@@ -772,6 +773,7 @@ export interface ExecutionPersistencePort {
       }
   >;
   consumeExternalEffectPermit(input: {
+    readonly evaluationArguments?: unknown;
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
     readonly permit: ExternalEffectPermit;

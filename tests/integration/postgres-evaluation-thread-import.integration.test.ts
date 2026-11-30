@@ -70,6 +70,7 @@ import {
   DEFAULT_IMPORTED_CASE_NAME,
   reclaimReleasedEvaluationBlobs,
 } from "../../runtime-ts/packages/persistence/src/pg-evaluation-import.js";
+import { evaluationMatrixRowsSql } from "../../runtime-ts/packages/persistence/src/pg-evaluation-matrix.js";
 import { findFile } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
@@ -2987,6 +2988,25 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         reason: expect.stringContaining(reviewReason),
         caseName: name,
       });
+      const cellPath = { suiteId, batchId: id, caseId: imported.testCase.id };
+      const cell = await repo.getBatchCase(admin2UserId, cellPath);
+      expect(cell).toMatchObject({
+        contentAccess: true,
+        content: {
+          source: { runId: normalRunId, origin: "normal", importAuditId: imported.auditId },
+          explanations: [{ assertionIndex: 0, reason: expect.stringContaining(reviewReason) }],
+        },
+        metrics: {
+          reviewUsage: {
+            tokens: { input: 20, output: 8, cacheRead: 0 },
+            tokenCoverage: { state: "complete", samples: 1, population: 1 },
+            costCoverage: { state: "missing" },
+          },
+        },
+      });
+      expect(
+        (await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).rows[0],
+      ).toMatchObject({ name: "[已脱敏导入用例]" });
       const direct = await withTransaction(control, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [admin2UserId]);
         return client.query(
@@ -3995,6 +4015,352 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       facts,
     };
   }
+
+  it("矩阵使用历史快照与选中批次；超过 0.15 才退步，详情失权后不返回正文", async () => {
+    const f = await gateFixture("matrix");
+    const initial = await f.suite("历史矩阵", 3);
+    const baseline = await f.launch(initial, "baseline", {
+      definitionId: "agent_default",
+      revisionId: "agent_default_revision_1",
+    });
+    const [first, second, retired] = (
+      await f.evaluations.independent.listCases(admin1UserId, initial.suiteId, {})
+    ).items;
+    assert.ok(first && second && retired);
+    const edit = await f.evaluations.independent.updateCases(admin1UserId, initial.suiteId, {
+      expectedContentVersion: initial.contentVersion,
+      operations: [
+        { op: "update", caseId: first.caseId, changes: { name: "改名后" } },
+        { op: "retire", caseId: retired.caseId },
+      ],
+    });
+    const candidate = await f.launch(
+      { ...initial, contentVersion: edit.contentVersion },
+      "candidate",
+    );
+    await f.database(async (client) => {
+      await f.complete(client, baseline, ["passed", "passed", "passed"], 1);
+      await f.complete(client, candidate, ["passed", "passed"], 2);
+      await client.query(
+        "UPDATE agent_evaluation_results SET score=0.90 WHERE evaluation_run_id=$1",
+        [baseline.batchId],
+      );
+      await client.query(
+        "UPDATE agent_evaluation_results SET score=CASE WHEN case_id=$2 THEN 0.75 ELSE 0.74999 END WHERE evaluation_run_id=$1",
+        [candidate.batchId, first.caseId],
+      );
+      await client.query(
+        "UPDATE agent_evaluation_case_jobs SET reviewer_model='{}'::jsonb,reviewer_rubric='只用于版本比较的夹具' WHERE evaluation_run_id=$1",
+        [candidate.batchId],
+      );
+      const {
+        rows: [job],
+      } = await client.query<{ run_id: string }>(
+        "SELECT run_id FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2",
+        [baseline.batchId, first.caseId],
+      );
+      assert.ok(job);
+      await client.query(
+        `INSERT INTO thread_continuity_metric_observations(tenant_id,observation_id,thread_id,run_id,metric_name,value,unit)
+        SELECT $1,$2||'-'||metric,$2,$2,metric,val,unit FROM (VALUES
+          ('model_input_tokens',10,'tokens'),('model_output_tokens',2,'tokens'),
+          ('model_cache_read_tokens',8,'tokens'),('model_generation_duration_ms',42,'milliseconds')) v(metric,val,unit)`,
+        [admin1TenantId, job.run_id],
+      );
+      await client.query(
+        `INSERT INTO run_model_pricing_snapshots(tenant_id,run_id,model_id,currency,input_per_million,output_per_million,cache_read_per_million)
+        VALUES($1,$2,'m','USD',2,4,1)`,
+        [admin1TenantId, job.run_id],
+      );
+    });
+    const matrix = await f.evaluations.getMatrix(operatorUserId, initial.suiteId, {});
+    expect(matrix.baselineBatchId).toBe(baseline.batchId);
+    const col = matrix.columns.findIndex((c) => c.batchId === candidate.batchId);
+    expect(matrix.columns[col]).toMatchObject({
+      suiteVersionDiffers: true,
+      reviewerConfigDiffers: true,
+    });
+    expect(matrix.rows.find((r) => r.caseId === first.caseId)).toMatchObject({ name: first.name });
+    expect(matrix.rows.find((r) => r.caseId === first.caseId)?.cells[col]).toMatchObject({
+      change: "unchanged",
+    });
+    expect(matrix.rows.find((r) => r.caseId === second.caseId)?.cells[col]).toMatchObject({
+      change: "regressed",
+      changeReason: "score_drop",
+    });
+    expect(matrix.rows.find((r) => r.caseId === retired.caseId)?.cells[col]).toMatchObject({
+      outcome: "not_in_batch",
+      canOpenDetail: false,
+    });
+    const regressed = await f.evaluations.getMatrix(operatorUserId, initial.suiteId, {
+      change: "regressed",
+      limit: 1,
+    });
+    expect(regressed.rows.map((r) => r.caseId)).toEqual([second.caseId]);
+    const page = await f.evaluations.getMatrix(operatorUserId, initial.suiteId, { limit: 1 });
+    assert.ok(page.nextCursor);
+    await expect(
+      f.evaluations.getMatrix(operatorUserId, initial.suiteId, {
+        cursor: page.nextCursor,
+        change: "changed",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    expect(
+      matrix.columns.find((c) => c.batchId === baseline.batchId)?.metrics.runUsage,
+    ).toMatchObject({
+      tokens: { input: 10, output: 2, cacheRead: 8 },
+      tokenCoverage: { state: "partial", samples: 1, population: 3 },
+      costCoverage: { state: "partial", samples: 1, population: 3 },
+      costs: [{ currency: "USD" }],
+    });
+    const path = { suiteId: initial.suiteId, batchId: baseline.batchId, caseId: first.caseId };
+    const detail = await f.evaluations.getBatchCase(admin1UserId, path);
+    expect(detail).toMatchObject({
+      contentAccess: true,
+      name: first.name,
+      run: { modelGenerationMs: 42 },
+      evidenceStatus: "not_recorded",
+      content: { inputText: "评测正文占位" },
+    });
+    expect(await f.evaluations.getBatchCase(operatorUserId, path)).not.toHaveProperty("content");
+    await expect(
+      f.evaluations.getCaseTrajectory(admin1UserId, path, { attemptId: "unrelated" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const doomed = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql === "SELECT * FROM admin_evaluation_cell_snapshot")
+          await f.database((c) =>
+            c.query("UPDATE user_accounts SET status='disabled' WHERE user_id=$1", [admin1UserId]),
+          );
+      }),
+    );
+    try {
+      expect(await doomed.getBatchCase(admin1UserId, path)).toMatchObject({ contentAccess: false });
+    } finally {
+      await f.database((c) =>
+        c.query("UPDATE user_accounts SET status='active' WHERE user_id=$1", [admin1UserId]),
+      );
+    }
+    const audits = await f.database((c) =>
+      c.query(
+        `SELECT 1 FROM admin_run_content_access_audits WHERE actor_user_id=$1
+      AND query_summary->>'reason'='评测结果详情' AND query_summary->>'caseId'=$2`,
+        [admin1UserId, first.caseId],
+      ),
+    );
+    expect(audits.rowCount).toBeGreaterThan(0);
+  });
+
+  it("结算按有效租约读取已绑定 Attempt 参数；详情按序取证且到期不再返回参数", async () => {
+    const f = await gateFixture("argument-detail");
+    const target = await f.suite("取证", 0);
+    const edit = await f.evaluations.independent.updateCases(admin1UserId, target.suiteId, {
+      expectedContentVersion: target.contentVersion,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "取证用例",
+            inputText: "测试",
+            attachments: [],
+            assertions: [
+              { kind: "tool_called_args", toolName: "lookup", expectedArgs: { order: 1 } },
+            ],
+          },
+        },
+      ],
+    });
+    const batch = await f.launch({ ...target, contentVersion: edit.contentVersion }, "evidence");
+    const command = new PgEvaluationCommand(runtime);
+    const attemptId = `argument_attempt_${suffix}`;
+    const driver = new PgEvaluationDriver(
+      control,
+      (x) => command.execute(x),
+      async () => ({ finalText: "已核对", toolNames: ["lookup"], artifacts: [], attemptId }),
+      { globalLimit: 1, leaseMs: 30_000, pollMs: 60_000 },
+    );
+    const lease = required(await driver.claim(), "缺少参数结算租约");
+    expect(lease.batchId).toBe(batch.batchId);
+    expect(await command.execute(lease)).toBe("active");
+    await f.database(async (c) => {
+      await c.query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
+        lease.tenantId,
+        lease.plannedRunId,
+      ]);
+      await c.query(
+        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,finished_at)
+        SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',3,now(),now()+interval '125 milliseconds'
+        FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+        [lease.tenantId, lease.plannedRunId, attemptId],
+      );
+      await c.query(
+        `INSERT INTO effect_invocations(tenant_id,attempt_id,call_id,tool_name) VALUES($1,$2,'argument_call','lookup')`,
+        [lease.tenantId, attemptId],
+      );
+      await c.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload) VALUES
+        ($1,$2,0,1,'agent_event','{"type":"tool.started","name":"lookup","callId":"argument_call"}'),
+        ($1,$2,1,1,'agent_event','{"type":"message.delta","delta":"已核对"}'),
+        ($1,$2,2,1,'agent_event','{"type":"message.completed","stopReason":"stop"}')`,
+        [lease.tenantId, attemptId],
+      );
+      await c.query(
+        `INSERT INTO evaluation_tool_argument_evidence(tenant_id,run_id,attempt_id,call_id,tool_name,event_sequence,capture_status,arguments,argument_bytes,expires_at)
+        VALUES($1,$2,$3,'argument_call','lookup',0,'available','{"order":1}',11,now()+interval '1 day')`,
+        [lease.tenantId, lease.plannedRunId, attemptId],
+      );
+    });
+    await driver.process(lease);
+    const path = { suiteId: target.suiteId, batchId: batch.batchId, caseId: lease.caseId };
+    expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
+      assertions: [{ outcome: "passed" }],
+      evidenceStatus: "available",
+      content: { finalReply: "已核对" },
+      metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
+    });
+    const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 1 });
+    expect(trajectory.events[0]).toMatchObject({
+      sequence: 0,
+      content: { arguments: { order: 1 } },
+    });
+    assert.ok(trajectory.nextCursor);
+    expect(
+      (
+        await f.evaluations.getCaseTrajectory(admin1UserId, path, { cursor: trajectory.nextCursor })
+      ).events.map((e) => e.sequence),
+    ).toEqual([1, 2]);
+    expect(
+      (await f.evaluations.getCaseTrajectory(operatorUserId, path, {})).events[0],
+    ).not.toHaveProperty("content");
+    await f.database((c) =>
+      c.query(
+        "UPDATE evaluation_tool_argument_evidence SET expires_at=now()-interval '1 second' WHERE attempt_id=$1",
+        [attemptId],
+      ),
+    );
+    const expired = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
+    expect(expired.evidenceStatus).toBe("partial");
+    expect(expired.events[0]).not.toHaveProperty("content.arguments");
+    await control.query("DELETE FROM expired_evaluation_argument_evidence");
+    expect(
+      (
+        await f.database((c) =>
+          c.query("SELECT 1 FROM evaluation_tool_argument_evidence WHERE attempt_id=$1", [
+            attemptId,
+          ]),
+        )
+      ).rowCount,
+    ).toBe(0);
+    expect((await f.evaluations.getBatchCase(admin1UserId, path)).assertions[0]).toMatchObject({
+      outcome: "passed",
+    });
+  });
+
+  it.runIf(process.env.HOOX_EVALUATION_MATRIX_EXPLAIN === "true")(
+    "记录 10000 × 6 历史作业及结果的矩阵计划",
+    async () => {
+      const f = await gateFixture("explain");
+      const target = await f.suite("矩阵预算夹具", 1);
+      const baseline = (await f.launch(target, "explain-0")).batchId;
+      const ids: [string, ...string[]] = [baseline];
+      for (let i = 1; i < 6; i++) ids.push((await f.launch(target, `explain-${i}`)).batchId);
+      await f.database(async (client) => {
+        await client.query("SET LOCAL statement_timeout = '60s'");
+        await client.query(
+          `DELETE FROM agent_evaluation_case_jobs WHERE evaluation_run_id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,assertions)
+        SELECT 'explain_case_'||lpad(i::text,5,'0'),$1,'矩阵预算用例','','[]'::jsonb FROM generate_series(1,10000) i`,
+          [target.suiteId],
+        );
+        await client.query(
+          `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,is_evaluation,agent_definition_id,created_at,updated_at)
+        VALUES($1,'explain_thread',$2,'矩阵预算','active',true,$3,now(),now())`,
+          [admin1TenantId, admin1UserId, f.definitionId],
+        );
+        await client.query(
+          `INSERT INTO agent_evaluation_case_jobs(evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot)
+        SELECT b.id,b.suite_id,c.id,'completed',b.tenant_id,'{}'::jsonb,c.name,'[]'::jsonb FROM agent_evaluation_runs b
+        JOIN agent_evaluation_cases c ON c.suite_id=b.suite_id AND c.id LIKE 'explain_case_%' WHERE b.id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+        SELECT tenant_id,planned_run_id,'explain_thread','succeeded','evaluation',now(),now() FROM agent_evaluation_case_jobs WHERE evaluation_run_id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          `UPDATE agent_evaluation_case_jobs SET run_id=planned_run_id WHERE evaluation_run_id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score)
+        SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,'passed','[]'::jsonb,
+          CASE WHEN evaluation_run_id=$1 OR case_id<'explain_case_09000' THEN 0.90 ELSE 0.74 END
+        FROM agent_evaluation_case_jobs WHERE evaluation_run_id=ANY($2)`,
+          [ids[0], ids],
+        );
+        await client.query(
+          `UPDATE agent_evaluation_runs SET total_cases=10000,passed_cases=10000,status='completed',finished_at=now() WHERE id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          `INSERT INTO thread_continuity_metric_observations(tenant_id,observation_id,thread_id,run_id,metric_name,value,unit)
+          SELECT j.tenant_id,j.run_id||metric,'explain_thread',j.run_id,metric,value,'tokens'
+          FROM agent_evaluation_case_jobs j CROSS JOIN (VALUES ('model_input_tokens',100),('model_output_tokens',50),('model_cache_read_tokens',25)) v(metric,value)
+          WHERE j.evaluation_run_id=ANY($1) AND right(j.case_id,1)='0'`,
+          [ids],
+        );
+        await client.query(
+          `INSERT INTO run_model_pricing_snapshots(tenant_id,run_id,model_id,currency,input_per_million,output_per_million,cache_read_per_million)
+          SELECT tenant_id,run_id,'m','USD',2,5,1 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=ANY($1)`,
+          [ids],
+        );
+        await client.query(
+          "ANALYZE thread_continuity_metric_observations,run_model_pricing_snapshots",
+        );
+        await client.query("ANALYZE agent_evaluation_case_jobs,agent_evaluation_results,runs");
+      });
+      await withTransaction(control, async (client) => {
+        await client.query(
+          "SELECT set_config('app.user_id',$1,true),set_config('app.evaluation_usage_batch_ids',$2,true)",
+          [operatorUserId, ids.join(",")],
+        );
+        for (const change of ["all", "regressed", "regressed"]) {
+          const explain = await client.query(
+            `EXPLAIN (ANALYZE,BUFFERS,FORMAT TEXT) ${evaluationMatrixRowsSql}`,
+            [ids, target.suiteId, ids[0], ids, null, change, 51],
+          );
+          console.info(
+            `[matrix ${change}] ${explain.rows.map((row) => row["QUERY PLAN"]).join("\n")}`,
+          );
+        }
+        const explain = await client.query(
+          "EXPLAIN (ANALYZE,BUFFERS,FORMAT TEXT) SELECT evaluation_run_id,count(input_tokens),avg(latency_ms),sum(cost) FROM admin_evaluation_selected_run_usage GROUP BY evaluation_run_id",
+        );
+        console.info(`[usage] ${explain.rows.map((row) => row["QUERY PLAN"]).join("\n")}`);
+      });
+      const page = await f.evaluations.getMatrix(operatorUserId, target.suiteId, {
+        batchIds: ids.join(","),
+        baselineBatchId: ids[0],
+        change: "regressed",
+        limit: 50,
+      });
+      expect(page.rows[0]?.caseId).toBe("explain_case_09000");
+      assert.ok(page.nextCursor);
+      const next = await f.evaluations.getMatrix(operatorUserId, target.suiteId, {
+        batchIds: ids.join(","),
+        baselineBatchId: ids[0],
+        change: "regressed",
+        limit: 50,
+        cursor: page.nextCursor,
+      });
+      expect(next.rows[0]?.caseId).toBe("explain_case_09050");
+    },
+    100_000,
+  );
 
   it("已配置门槛时旧控制面发布事务失败关闭，升级后的控制面仍可发布", async () => {
     const migrations = await loadMigrations();

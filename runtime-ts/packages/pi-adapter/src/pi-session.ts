@@ -502,6 +502,7 @@ export interface CreateSafePiSessionOptions {
   threadActiveHistory?: ThreadActiveHistoryV1;
   /** 生产 Tool Router 在每次 Sandbox 工具执行前回到 DB 重验双栅栏。 */
   authorizeToolEffect: SandboxToolEffectAuthorizer["authorizeToolEffect"];
+  captureEvaluationArguments?: boolean;
   phaseTiming?: SandboxToolEffectAuthorizer["phaseTiming"];
   /** 只有生产装配提供真实交付依赖时才注册。 */
   deliverFileToolRouter?: DeliverFilePiToolExecutorPort;
@@ -885,6 +886,7 @@ function buildSafeSessionMaterial(options: CreateSafePiSessionOptions) {
     sandboxTarget,
     {
       authorizeToolEffect: options.authorizeToolEffect,
+      captureEvaluationArguments: options.captureEvaluationArguments === true,
       ...(options.phaseTiming === undefined ? {} : { phaseTiming: options.phaseTiming }),
     },
     options.createToolObservationRecorder,

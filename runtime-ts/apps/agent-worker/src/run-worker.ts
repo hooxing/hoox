@@ -1442,11 +1442,12 @@ export class RunWorker {
       const monotonicStarted = performance.now();
       let result: Awaited<ReturnType<ExecutionPersistencePort["issueExternalEffectPermit"]>>;
       try {
+        const { evaluationArguments: _arguments, ...binding } = call;
         result = await this.dependencies.persistence.issueExternalEffectPermit({
           fence: context.fence,
           expectedAttemptVersion: context.attemptVersion,
           effect,
-          call,
+          call: binding,
           permitDurationMs: this.#externalEffectPermitMs,
         });
       } catch {
@@ -1484,6 +1485,9 @@ export class RunWorker {
           fence: context.fence,
           expectedAttemptVersion: context.attemptVersion,
           permit: result.permit,
+          ...(call.evaluationArguments === undefined
+            ? {}
+            : { evaluationArguments: call.evaluationArguments }),
         });
       } catch {
         consumed = { outcome: "unavailable" };

@@ -327,6 +327,7 @@ export interface ExternalToolExecutionPorts {
   }) => Promise<void>;
   /** 预检后领取并消费精确版本的一次性许可；返回后 Router 不再等待其他端口。 */
   readonly authorizeAndConsume: (input: {
+    readonly evaluationArguments?: unknown;
     readonly callId: string;
     readonly toolName: string;
     readonly argsDigest: Sha256Digest;
@@ -464,6 +465,7 @@ export function createExternalToolAgentTool(
       // 对账只许可重试原调用，不替代本次发包许可。消费失败由 Worker 分类，不能变成可继续的模型结果。
       try {
         const consumed = await ports.authorizeAndConsume({
+          ...(ports.runOrigin === "evaluation" ? { evaluationArguments: args } : {}),
           callId,
           toolName: tool.modelToolName,
           toolVersionId: tool.toolVersionId,

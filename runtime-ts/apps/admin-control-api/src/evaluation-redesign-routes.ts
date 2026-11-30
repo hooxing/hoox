@@ -34,6 +34,9 @@ export type IndependentEvaluationAdminPort = Pick<
   | "launchBatches"
   | "listBatches"
   | "getBatch"
+  | "getMatrix"
+  | "getBatchCase"
+  | "getCaseTrajectory"
   | "cancelIndependentBatch"
 > & {
   independent: Pick<
@@ -47,10 +50,7 @@ type AgentGatePort = Pick<
   "getEvaluationGates" | "replaceEvaluationGates" | "precheckEvaluationGates" | "publish"
 >;
 
-type ImplementedRoute = Exclude<
-  EvaluationRedesignRoute,
-  "getMatrix" | "getBatchCase" | "getCaseTrajectory"
->;
+type ImplementedRoute = EvaluationRedesignRoute;
 type Request<R extends ImplementedRoute> = EvaluationRedesignRequest<R>;
 type Response<R extends ImplementedRoute> = EvaluationRedesignResponse<R>;
 type Data<R extends ImplementedRoute> = Response<R> extends { data: infer D } ? D : Response<R>;
@@ -141,7 +141,7 @@ export function registerEvaluationRedesignRoutes(
       await reply.code(status).send(body);
     });
     scoped.addHook("onSend", async (request, reply) => {
-      if (request.routeOptions.config.evaluationFileResponse && reply.statusCode === 200) {
+      if (request.routeOptions.config.evaluationPrivateResponse) {
         void reply
           .header("cache-control", "private, no-store")
           .header("x-content-type-options", "nosniff");
@@ -157,7 +157,10 @@ export function registerEvaluationRedesignRoutes(
       scoped.route({
         method: definition.method,
         url: definition.path,
-        config: { evaluationFileResponse: download },
+        config: {
+          evaluationPrivateResponse:
+            download || key === "getBatchCase" || key === "getCaseTrajectory",
+        },
         ...(uploadRepo
           ? {
               bodyLimit: evaluationCaseFileLimits.maxBytes,
@@ -322,7 +325,12 @@ export function registerEvaluationRedesignRoutes(
     route("listBatches", (actor, { params, query }) =>
       repo.listBatches(actor, params.suiteId, query),
     );
+    route("getMatrix", (actor, { params, query }) => repo.getMatrix(actor, params.suiteId, query));
     route("getBatch", (actor, { params }) => repo.getBatch(actor, params.suiteId, params.batchId));
+    route("getBatchCase", (actor, { params }) => repo.getBatchCase(actor, params));
+    route("getCaseTrajectory", (actor, { params, query }) =>
+      repo.getCaseTrajectory(actor, params, query),
+    );
     route("cancelBatch", (actor, { params }) =>
       repo.cancelIndependentBatch(actor, params.suiteId, params.batchId),
     );
@@ -334,6 +342,6 @@ function mediaType(format: "csv" | "jsonl") {
 
 declare module "fastify" {
   interface FastifyContextConfig {
-    evaluationFileResponse?: boolean;
+    evaluationPrivateResponse?: boolean;
   }
 }

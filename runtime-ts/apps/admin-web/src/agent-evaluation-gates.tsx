@@ -3,7 +3,7 @@ import type {
   EvaluationGateDecision,
   EvaluationGateRule,
 } from "@hoox/protocol";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -18,36 +18,58 @@ import {
   Typography,
 } from "antd";
 import { useEffect, useMemo, useState } from "react";
+import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   formatBpsAsPercent,
+  formatLatencyMs,
   formatPassRate,
+  formatTimestamp,
+  formatUsageCosts,
   gateStateInfo,
+  isAuthDenied,
   isGatesBlockedError,
 } from "./evaluation-redesign-session.js";
 import {
   type AgentRevisionSummaryItem,
-  RevisionLabel,
   buildRevisionLabelMap,
   lookupRevisionLabel,
+  RevisionLabel,
 } from "./evaluation-revision-labels.js";
 
-const gatesKey = (definitionId: string) => ["admin-agent-evaluation-gates", definitionId] as const;
-const precheckKey = (definitionId: string, revisionId: string | undefined) =>
-  ["admin-agent-gate-precheck", definitionId, revisionId] as const;
+const gatesKey = (session: string, definitionId: string) =>
+  agentSessionKey(session, "gates", definitionId);
+const precheckKey = (session: string, definitionId: string, revisionId: string | undefined) =>
+  agentSessionKey(session, "gate-precheck", definitionId, revisionId);
+
+type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
 
 export function AgentEvaluationGatesPanel({
   api,
+  session,
   definitionId,
   draftRevisionId,
   revisions,
+  read,
+  write,
+  canStartWrite,
+  writeLocked,
+  draftDirty,
+  writeLockReason,
   onOpenSuite,
   onOpenLaunch,
 }: {
   readonly api: EvaluationRedesignApiContract;
+  readonly session: string;
   readonly definitionId: string;
   readonly draftRevisionId?: string | undefined;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
+  readonly read: AgentRequest;
+  readonly write: AgentRequest;
+  readonly canStartWrite: () => boolean;
+  readonly writeLocked: boolean;
+  readonly draftDirty: boolean;
+  readonly writeLockReason?: string | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
@@ -64,23 +86,24 @@ export function AgentEvaluationGatesPanel({
   const [error, setError] = useState<string>();
 
   const gatesQuery = useQuery({
-    queryKey: gatesKey(definitionId),
-    queryFn: () => api.getGates(definitionId),
+    queryKey: gatesKey(session, definitionId),
+    queryFn: () => read(() => api.getGates(definitionId)),
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
 
   const suitesQuery = useQuery({
-    queryKey: ["admin-agent-gate-suites", definitionId],
-    queryFn: () => api.listSuites({ limit: 100 }),
+    queryKey: agentSessionKey(session, "gate-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ limit: 100 })),
     staleTime: 30_000,
+    gcTime: 0,
     retry: false,
   });
 
   const precheckQuery = useQuery({
-    queryKey: precheckKey(definitionId, draftRevisionId),
-    queryFn: () => api.precheckGates(definitionId, draftRevisionId ?? ""),
+    queryKey: precheckKey(session, definitionId, draftRevisionId),
+    queryFn: () => read(() => api.precheckGates(definitionId, draftRevisionId ?? "")),
     enabled: Boolean(draftRevisionId),
     staleTime: 0,
     gcTime: 0,
@@ -120,27 +143,39 @@ export function AgentEvaluationGatesPanel({
   }, [suitesQuery.data, activeRules]);
 
   const saveMutation = useMutation({
+    mutationKey: agentSessionKey(session, "save-gates", definitionId),
+    networkMode: "always",
     gcTime: 0,
-    mutationFn: () => {
-      if (!gatesQuery.data) throw new Error("尚未读取门槛配置");
-      return api.replaceGates(definitionId, {
-        expectedGeneration: gatesQuery.data.generation,
-        rules: [...activeRules],
-      });
-    },
+    mutationFn: () =>
+      write(() => {
+        const gates = queryClient.getQueryState<typeof gatesQuery.data>(
+          gatesKey(session, definitionId),
+        );
+        if (
+          !gates?.data?.canManageGates ||
+          gates.status !== "success" ||
+          gates.fetchStatus !== "idle"
+        ) {
+          throw new Error("尚未确认发布门槛管理权限。");
+        }
+        if (!gatesQuery.data) throw new Error("尚未读取门槛配置");
+        return api.replaceGates(definitionId, {
+          expectedGeneration: gatesQuery.data.generation,
+          rules: [...activeRules],
+        });
+      }),
     onSuccess: async (updated) => {
       setDraftRules(undefined);
       setError(undefined);
       setNotice(
         `发布门槛已保存（共 ${updated.rules.length} 条规则，generation ${updated.generation}）。`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: gatesKey(definitionId) }),
-        queryClient.invalidateQueries({ queryKey: ["admin-agent-gate-precheck", definitionId] }),
-        queryClient.invalidateQueries({ queryKey: ["admin-agent-history", definitionId] }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: gatesKey(session, definitionId) });
     },
     onError: (caught) => {
+      if (isAuthDenied(caught)) {
+        return;
+      }
       setError(caught instanceof Error ? caught.message : "保存发布门槛失败，请刷新后重试。");
     },
   });
@@ -181,7 +216,11 @@ export function AgentEvaluationGatesPanel({
             <Button
               type="primary"
               loading={saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
+              disabled={writeLocked || !gatesQuery.isSuccess || gatesQuery.isFetching}
+              title={writeLockReason}
+              onClick={() => {
+                if (canStartWrite()) saveMutation.mutate();
+              }}
             >
               保存发布门槛
             </Button>
@@ -226,6 +265,9 @@ export function AgentEvaluationGatesPanel({
           )}
 
           {notice && <Alert type="success" showIcon title={notice} />}
+          {isDirty && draftDirty && (
+            <Typography.Text type="warning">{writeLockReason}，再保存发布门槛。</Typography.Text>
+          )}
           {error && (
             <Alert
               type="error"
@@ -453,10 +495,16 @@ export function AgentEvaluationGatesPanel({
 export function AgentPublishGateModal({
   open,
   api,
+  session,
   definitionId,
   revisionId,
   revisions,
   expectedGeneration,
+  read,
+  write,
+  canStartWrite,
+  writeLocked,
+  writeLockReason,
   onClose,
   onPublished,
   onOpenSuite,
@@ -464,10 +512,16 @@ export function AgentPublishGateModal({
 }: {
   readonly open: boolean;
   readonly api: EvaluationRedesignApiContract;
+  readonly session: string;
   readonly definitionId: string;
   readonly revisionId: string;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
   readonly expectedGeneration: number;
+  readonly read: AgentRequest;
+  readonly write: AgentRequest;
+  readonly canStartWrite: () => boolean;
+  readonly writeLocked: boolean;
+  readonly writeLockReason?: string | undefined;
   readonly onClose: () => void;
   readonly onPublished: (result: AdminPublishAgentRevisionWithGatesResult) => Promise<void> | void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
@@ -479,8 +533,8 @@ export function AgentPublishGateModal({
   const [submitError, setSubmitError] = useState<string>();
 
   const precheckQuery = useQuery({
-    queryKey: ["admin-publish-gate-precheck", definitionId, revisionId],
-    queryFn: () => api.precheckGates(definitionId, revisionId),
+    queryKey: agentSessionKey(session, "publish-gate-precheck", definitionId, revisionId),
+    queryFn: () => read(() => api.precheckGates(definitionId, revisionId)),
     enabled: open,
     staleTime: 0,
     gcTime: 0,
@@ -488,10 +542,11 @@ export function AgentPublishGateModal({
   });
 
   const suitesQuery = useQuery({
-    queryKey: ["admin-publish-gate-suites", definitionId],
-    queryFn: () => api.listSuites({ limit: 100 }),
+    queryKey: agentSessionKey(session, "publish-gate-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ limit: 100 })),
     enabled: open,
     staleTime: 30_000,
+    gcTime: 0,
     retry: false,
   });
 
@@ -514,17 +569,24 @@ export function AgentPublishGateModal({
   const targetRevisionInfo = lookupRevisionLabel(revisionMap, definitionId, revisionId);
 
   const publishMutation = useMutation({
+    mutationKey: agentSessionKey(session, "publish-revision", definitionId, revisionId),
+    networkMode: "always",
     gcTime: 0,
     mutationFn: () =>
-      api.publishRevision(definitionId, revisionId, {
-        expectedGeneration: precheckQuery.data?.generation ?? expectedGeneration,
-      }),
+      write(() =>
+        api.publishRevision(definitionId, revisionId, {
+          expectedGeneration: precheckQuery.data?.generation ?? expectedGeneration,
+        }),
+      ),
     onSuccess: async (result) => {
       setBlockedRules(undefined);
       setSubmitError(undefined);
       await onPublished(result);
     },
     onError: (caught) => {
+      if (isAuthDenied(caught)) {
+        return;
+      }
       if (isGatesBlockedError(caught)) {
         setBlockedRules(caught.details.rules);
         setSubmitError(caught.message);
@@ -545,10 +607,12 @@ export function AgentPublishGateModal({
       okText={decision === "allow_with_warnings" ? "带告警确认发布" : "确认发布"}
       cancelText="取消"
       confirmLoading={publishMutation.isPending}
+      okButtonProps={{ disabled: writeLocked, title: writeLockReason }}
       onCancel={() => {
         if (!publishMutation.isPending) onClose();
       }}
       onOk={() => {
+        if (!canStartWrite()) return;
         setSubmitError(undefined);
         publishMutation.mutate();
       }}
@@ -673,5 +737,154 @@ export function AgentPublishGateModal({
         {submitError && !blockedRules && <Alert type="error" showIcon title={submitError} />}
       </Space>
     </Modal>
+  );
+}
+
+/**
+ * 展示当前 Agent 在独立评测集上的近期评测批次（基于真实 listSuites + listBatches 数据）。
+ */
+export function AgentRecentBatchesCard({
+  api,
+  session,
+  definitionId,
+  revisions,
+  read,
+  onOpenSuite,
+  onOpenEvaluations,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly session: string;
+  readonly definitionId: string;
+  readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
+  readonly read: AgentRequest;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
+}) {
+  const canListBatches = typeof api.listBatches === "function";
+  const suitesQuery = useQuery({
+    queryKey: agentSessionKey(session, "recent-eval-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ definitionId, includeArchived: true, limit: 20 })),
+    enabled: typeof api.listSuites === "function",
+    staleTime: 30_000,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const suiteItems = suitesQuery.data?.items ?? [];
+  const batchQueries = useQueries({
+    queries: canListBatches
+      ? suiteItems.slice(0, 6).map((suite) => ({
+          queryKey: agentSessionKey(session, "recent-eval-batches", definitionId, suite.suiteId),
+          queryFn: () => read(() => api.listBatches(suite.suiteId, { limit: 10 })),
+          staleTime: 30_000,
+          gcTime: 0,
+          retry: false,
+        }))
+      : [],
+  });
+
+  const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
+  const suiteNameById = useMemo(
+    () => new Map(suiteItems.map((suite) => [suite.suiteId, suite.name])),
+    [suiteItems],
+  );
+
+  const recentBatches = useMemo(() => {
+    const collected = batchQueries.flatMap((query) => query.data?.items ?? []);
+    return collected
+      .filter((batch) => batch.target.definitionId === definitionId)
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+      .slice(0, 10);
+  }, [batchQueries, definitionId]);
+
+  const loading = suitesQuery.isLoading || batchQueries.some((query) => query.isLoading);
+
+  return (
+    <Card
+      title="近期评测批次"
+      extra={
+        onOpenEvaluations ? (
+          <Button size="small" onClick={() => onOpenEvaluations(definitionId)}>
+            前往评测中心 →
+          </Button>
+        ) : undefined
+      }
+    >
+      {loading ? (
+        <Spin aria-label="正在读取近期评测批次" />
+      ) : recentBatches.length === 0 ? (
+        <Empty description="暂无该 Agent 的近期评测批次记录" />
+      ) : (
+        <div className="eval-redesign-table-wrap">
+          <table className="eval-redesign-table">
+            <thead>
+              <tr>
+                <th>Agent 版本</th>
+                <th>独立评测集</th>
+                <th>通过率</th>
+                <th>平均时延 / 批次费用</th>
+                <th>完成时间</th>
+                <th style={{ textAlign: "right" }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentBatches.map((batch) => {
+                const revInfo = lookupRevisionLabel(
+                  revisionMap,
+                  batch.target.definitionId,
+                  batch.target.revisionId,
+                );
+                const passRate = batch.passRate;
+                const passTagColor =
+                  passRate === null || passRate === undefined
+                    ? "default"
+                    : passRate >= 0.9
+                      ? "success"
+                      : passRate >= 0.7
+                        ? "warning"
+                        : "error";
+                return (
+                  <tr key={batch.batchId}>
+                    <td>
+                      <RevisionLabel
+                        revisionId={batch.target.revisionId}
+                        info={revInfo}
+                        fallbackStatus={batch.target.revisionStatus}
+                        batchId={batch.batchId}
+                      />
+                    </td>
+                    <td>
+                      <span>{suiteNameById.get(batch.suiteId) ?? batch.suiteId}</span>{" "}
+                      <span className="eval-mono eval-redesign-muted-line">
+                        v{batch.suiteVersion}
+                      </span>
+                    </td>
+                    <td>
+                      <Tag color={passTagColor} className="eval-mono">
+                        {passRate !== null && passRate !== undefined
+                          ? `${formatPassRate(passRate)}（${batch.passedCases}/${batch.totalCases}）`
+                          : `${batch.passedCases}/${batch.totalCases}`}
+                      </Tag>
+                    </td>
+                    <td className="eval-mono">
+                      {formatLatencyMs(batch.metrics.averageLatencyMs)} ·{" "}
+                      {formatUsageCosts(batch.metrics.runUsage)}
+                    </td>
+                    <td>{formatTimestamp(batch.finishedAt ?? batch.createdAt)}</td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      {onOpenSuite && (
+                        <Button size="small" type="link" onClick={() => onOpenSuite(batch.suiteId)}>
+                          查看矩阵
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

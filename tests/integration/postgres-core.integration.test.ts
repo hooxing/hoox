@@ -113,6 +113,7 @@ import {
 import { WebhookSecretCipher } from "../../runtime-ts/packages/persistence/src/webhook-crypto.js";
 import {
   buildRuntimeSystemPrompt,
+  DEFAULT_AGENT_HARNESS_PROMPT,
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
 } from "../../runtime-ts/packages/prompt-builder/src/index.js";
 import type { EvaluationCase } from "../../runtime-ts/packages/protocol/src/admin-evaluation.js";
@@ -4118,13 +4119,20 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
-  it("默认 Agent Revision 使用 Prompt Builder 指令且内容摘要可校验", async () => {
+  it("历史默认 Agent Revision 校验原始摘要后忽略回复语言", async () => {
     const revision = await readDefaultAgentRevision();
     expect(revision).toBeDefined();
     if (revision === undefined) throw new Error("默认 Agent Revision 不可见");
 
     expect(revision.content.operatorInstructions).toBe(DEFAULT_AGENT_OPERATOR_INSTRUCTIONS);
-    expect(createHash("sha256").update(canonical(revision.content)).digest("hex")).toBe(
+    expect(revision.content).not.toHaveProperty("replyLanguage");
+    expect(revision.content).not.toHaveProperty("harnessPrompt");
+    const stored = await administrativePool.query<{ readonly content: Record<string, unknown> }>(
+      `SELECT content FROM "${schema}".agent_revisions WHERE id=$1`,
+      [revision.id],
+    );
+    expect(stored.rows[0]?.content).toMatchObject({ replyLanguage: "zh-CN" });
+    expect(createHash("sha256").update(canonical(stored.rows[0]?.content)).digest("hex")).toBe(
       revision.digest,
     );
   });
@@ -4536,7 +4544,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       description: "隔离测试",
       operatorInstructions: "只提供测试说明。",
       suggestedQuestions: [],
-      replyLanguage: "zh-CN",
       model: { mode: "platform_default" },
       tools: { mode: "platform_default" },
       skillVersions: [],
@@ -4573,6 +4580,18 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       });
       expect(oversized.statusCode).toBe(400);
       expect(oversized.json().error.message).toContain("operatorInstructions");
+      const harnessPrompt = "按证据作答。\n必要时请求用户补充信息。";
+      const oversizedHarness = await write(route, "agent-admin-create", {
+        ...draft,
+        content: { ...content, harnessPrompt: "字".repeat(5462) },
+      });
+      expect(oversizedHarness.statusCode).toBe(400);
+      expect(oversizedHarness.json().error.message).toContain("harnessPrompt");
+      const oldLanguage = await write(route, "agent-admin-create", {
+        ...draft,
+        content: { ...content, replyLanguage: "zh-CN" },
+      });
+      expect(oldLanguage.statusCode).toBe(400);
       const oversizedNotes = await write(route, "agent-admin-create", {
         ...draft,
         versionNotes: "说".repeat(2001),
@@ -4644,6 +4663,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(managerList.statusCode).toBe(200);
       expect(managerList.json().data).toMatchObject({
         canManage: true,
+        defaultHarnessPrompt: DEFAULT_AGENT_HARNESS_PROMPT,
         pinnedModelOptions: expect.arrayContaining([pinned]),
       });
       expect(managerList.body).not.toContain("placeholder-admin-pinned-api-key");
@@ -4663,7 +4683,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const saved = await write(revisions, "agent-admin-save", {
         expectedGeneration: 0,
         revisionId: second,
-        content: { ...content, displayName: "草稿第二版", model: pinned },
+        content: { ...content, displayName: "草稿第二版", model: pinned, harnessPrompt },
         versionNotes: "固定专用模型",
       });
       expect(saved.statusCode).toBe(201);
@@ -4671,7 +4691,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         id: second,
         revision: 2,
         status: "draft",
-        content: { model: pinned },
+        content: { model: pinned, harnessPrompt },
       });
       expect(
         (
@@ -4702,7 +4722,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           expect.objectContaining({
             id: second,
             versionNotes: "固定专用模型",
-            changedSections: expect.arrayContaining(["model", "display"]),
+            changedSections: expect.arrayContaining(["instructions", "model", "display"]),
           }),
         ]),
       );
@@ -4957,7 +4977,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       description: "测试用途",
       suggestedQuestions: [],
       operatorInstructions: "仅用于隔离 PostgreSQL 测试。",
-      replyLanguage: "zh-CN",
       model: { mode: "platform_default" as const },
       tools: {
         mode: "configured" as const,
@@ -5312,6 +5331,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       content: {
         ...defaults.content,
         operatorInstructions: "固定指令一",
+        harnessPrompt: "固定的 Harness 正文。",
         skillVersions: [{ skillId: agentSkillId, version: "1.0.0" }],
         includeTenantSkills: true,
       },
@@ -5862,6 +5882,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       readRunAgentSnapshot(client, scope),
     );
     if (snapshot === undefined) throw new Error("默认 Agent 快照不可见");
+    expect(snapshot.content).not.toHaveProperty("replyLanguage");
+    expect(snapshot.content).not.toHaveProperty("harnessPrompt");
     const prompt = (operatorInstructions: string) =>
       buildRuntimeSystemPrompt({
         schemaVersion: 1,

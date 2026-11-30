@@ -15,15 +15,18 @@ import {
   createWorkspace,
   isoTimestamp,
   membershipId,
+  rehydrateThread,
   resourceId,
   resourceVersionId,
   runId,
+  sha256Digest,
   tenantId,
   threadId,
   userId,
   workspaceId,
 } from "@hoox/domain";
 import { appendAttachmentsToLatestUserPrompt, ResourceUploadService } from "@hoox/resource";
+import { digestAgentRevisionContent } from "@hoox/run-contracts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AdminControlApiDependencies,
@@ -73,6 +76,7 @@ import {
 import { evaluationMatrixRowsSql } from "../../runtime-ts/packages/persistence/src/pg-evaluation-matrix.js";
 import { findFile } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
+import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
@@ -4760,6 +4764,155 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         evaluation_gate_details: [{ batchId: batch.batchId, state: "met" }],
       },
     ]);
+  });
+
+  it("旧草稿核对原始摘要后可用既有评测发布，运行快照投影忽略回复语言", async () => {
+    const f = await gateFixture("legacy-language");
+    const draft = required(
+      await f.agents.readAdminRevision(admin1UserId, f.definitionId, f.revisionId),
+      "缺少草稿",
+    );
+    const legacyContent = { ...draft.content, replyLanguage: "zh-CN" };
+    const legacyDigest = digestAgentRevisionContent(legacyContent);
+    await f.database((client) =>
+      client.query("UPDATE agent_revisions SET content=$2,content_digest=$3 WHERE id=$1", [
+        f.revisionId,
+        JSON.stringify(legacyContent),
+        legacyDigest,
+      ]),
+    );
+    expect(
+      (await f.agents.readAdminRevision(admin1UserId, f.definitionId, f.revisionId))?.content,
+    ).toEqual(draft.content);
+    expect(
+      (await f.agents.readRevisionForExport(admin1UserId, f.definitionId, f.revisionId))?.revision
+        .content,
+    ).toEqual(draft.content);
+    const suite = await f.suite("旧草稿的发布门槛");
+    const { generation } = await f.agents.replaceEvaluationGates({
+      actorUserId: admin1UserId,
+      definitionId: f.definitionId,
+      expectedGeneration: f.generation,
+      idempotencyKey: "gate-rules-legacy-language",
+      rules: [{ suiteId: suite.suiteId, minimumPassRateBps: 10000, mode: "block" }],
+    });
+    const command = {
+      actorUserId: operatorUserId,
+      definitionId: f.definitionId,
+      revisionId: f.revisionId,
+      expectedGeneration: generation,
+      idempotencyKey: "gate-publish-legacy-language",
+    };
+    await expect(f.agents.publish(command)).rejects.toMatchObject({
+      code: "EVALUATION_GATES_BLOCKED",
+    });
+    const batch = await f.launch(suite, "before-publication");
+    await f.database((client) => f.complete(client, batch, ["passed"], 1));
+    const evidence = { suiteId: suite.suiteId, batchId: batch.batchId, state: "met" };
+    await expect(
+      f.agents.precheckEvaluationGates(operatorUserId, f.definitionId, f.revisionId),
+    ).resolves.toMatchObject({ rules: [evidence] });
+    const before = await f.facts(command.idempotencyKey);
+    const setLegacyLanguage = (replyLanguage: string) =>
+      f.database((client) =>
+        client.query(
+          "UPDATE agent_revisions SET content=jsonb_set(content,'{replyLanguage}',to_jsonb($2::text)) WHERE id=$1",
+          [f.revisionId, replyLanguage],
+        ),
+      );
+    // 即使只有不会进入运行快照投影的字段被改动，原始摘要不符仍不能发布。
+    await setLegacyLanguage("en");
+    await expect(f.agents.publish(command)).rejects.toMatchObject({ code: "UNEXPECTED" });
+    expect(await f.facts(command.idempotencyKey)).toEqual(before);
+    await setLegacyLanguage(legacyContent.replyLanguage);
+    const published = await f.agents.publish(command);
+    expect(published).toMatchObject({
+      status: "published",
+      currentRevisionId: f.revisionId,
+      evaluationGateWarnings: [],
+    });
+    const history = await f.database((client) =>
+      client.query("SELECT id,content,content_digest FROM agent_revisions WHERE definition_id=$1", [
+        f.definitionId,
+      ]),
+    );
+    expect(history.rows).toEqual([
+      { id: f.revisionId, content: legacyContent, content_digest: legacyDigest },
+    ]);
+    const audit = await f.database((client) =>
+      client.query(
+        "SELECT revision_id,evaluation_gate_details FROM agent_definition_audits WHERE definition_id=$1 AND action='published'",
+        [f.definitionId],
+      ),
+    );
+    expect(audit.rows).toMatchObject([
+      { revision_id: f.revisionId, evaluation_gate_details: [evidence] },
+    ]);
+
+    const now = isoTimestamp("2026-11-30T00:00:00.000Z");
+    const scope = { tenantId: tenantId(admin1TenantId), userId: userId(admin1UserId) };
+    const user = createUser(scope.userId, now);
+    const { tenant, ownerMembership } = createPersonalTenant({
+      id: scope.tenantId,
+      ownerMembershipId: membershipId(`member_admin1_${suffix}`),
+      owner: user,
+      createdAt: now,
+    });
+    const thread = rehydrateThread(
+      {
+        id: `thread_legacy_published_${suffix}`,
+        tenantId: scope.tenantId,
+        createdByUserId: scope.userId,
+        agentDefinitionId: f.definitionId,
+        title: "旧草稿发布后的会话",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      },
+      tenant,
+      user,
+      ownerMembership,
+    );
+    const repositories = new PgCoreRepositories(runtime);
+    await expect(repositories.threads.create(scope, thread)).resolves.toMatchObject({
+      outcome: "created",
+    });
+    const workspace = createWorkspace({
+      id: workspaceId(`ws_legacy_published_${suffix}`),
+      thread,
+      now,
+    });
+    await expect(repositories.workspaces.create(scope, workspace)).resolves.toEqual({
+      outcome: "created",
+    });
+    const run = createRun({ id: runId(`run_legacy_published_${suffix}`), thread, now });
+    const inputText = "使用已发布版本";
+    await expect(
+      new PgRunDispatchCreation(runtime).createQueuedRun({
+        scope,
+        thread,
+        run,
+        inputText,
+        idempotency: {
+          key: "run-legacy-published",
+          requestHash: sha256Digest(sha256(Buffer.from(inputText))),
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    const snapshot = await withTenantTransaction(runtime, scope, (client) =>
+      readRunAgentSnapshot(client, {
+        tenantId: scope.tenantId,
+        threadId: thread.id,
+        runId: run.id,
+      }),
+    );
+    expect(snapshot).toEqual({
+      definitionId: f.definitionId,
+      revisionId: f.revisionId,
+      revisionDigest: legacyDigest,
+      content: draft.content,
+    });
+    expect(snapshot?.content).not.toHaveProperty("replyLanguage");
   });
 
   it("发布门槛忽略等量错绑、跨租户或缺少结果的批次，且批次版本不可改写", async () => {

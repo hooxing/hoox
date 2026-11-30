@@ -22,6 +22,7 @@ function agentsFixture(): EvaluationRedesignAgentApiContract {
   return {
     listAgentDefinitions: async () => ({
       canManage: true,
+      defaultHarnessPrompt: "1. 仅使用本次 Session 声明的工具。",
       builtinToolLimit: [],
       pinnedModelOptions: [],
       externalToolOptions: [],

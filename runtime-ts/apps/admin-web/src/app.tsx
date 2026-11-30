@@ -1348,24 +1348,33 @@ function AgentDefinitionsRoute({
   api,
   kind,
   evaluationRedesignApi,
+  controlApi,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly kind: "list" | "create" | "detail";
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
+  readonly controlApi: AdminControlApiContract;
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
   const base = "/agent-definitions";
   if (kind === "detail" && definitionId === undefined) return <Navigate to={base} replace />;
+  const loadAgentMetrics =
+    typeof controlApi.agentMetrics === "function"
+      ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
+          controlApi.agentMetrics(query)
+      : undefined;
   return (
     <AgentDefinitionsPage
       api={api}
       destination={kind === "detail" ? { kind, id: definitionId ?? "" } : { kind }}
       evaluationRedesignApi={evaluationRedesignApi}
+      loadAgentMetrics={loadAgentMetrics}
       onBack={() => navigate(base)}
       onOpen={(id) =>
         navigate(id === undefined ? `${base}/draft/new` : `${base}/${encodeURIComponent(id)}`)
       }
+      onOpenPlayground={() => navigate("/playground")}
       onOpenSuite={(suiteId) => navigate(`/evaluations/${encodeURIComponent(suiteId)}`)}
       onOpenEvaluations={(defId) =>
         navigate(`/evaluations?definitionId=${encodeURIComponent(defId)}&includeArchived=1`)
@@ -1644,6 +1653,7 @@ function AdminPlatform({
                       api={agentApi}
                       kind="list"
                       evaluationRedesignApi={evaluationRedesignApi}
+                      controlApi={activeControlApi}
                     />
                   }
                 />
@@ -1654,6 +1664,7 @@ function AdminPlatform({
                       api={agentApi}
                       kind="create"
                       evaluationRedesignApi={evaluationRedesignApi}
+                      controlApi={activeControlApi}
                     />
                   }
                 />
@@ -1664,6 +1675,7 @@ function AdminPlatform({
                       api={agentApi}
                       kind="detail"
                       evaluationRedesignApi={evaluationRedesignApi}
+                      controlApi={activeControlApi}
                     />
                   }
                 />

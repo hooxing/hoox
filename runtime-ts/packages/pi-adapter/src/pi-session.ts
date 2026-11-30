@@ -445,6 +445,8 @@ export interface CreateSafePiSessionOptions {
    * 避免未来漏传 Agent 快照时静默套用错误身份。它进入字节稳定的 system 前缀，不得含请求级数据。
    */
   operatorInstructions: string;
+  /** 只从固定的 Agent Revision 读取，不接收请求级覆盖。 */
+  harnessPrompt?: string;
   /** 只进入审计与恢复摘要，不进入模型可见前缀。 */
   agentRevisionDigest?: string;
   /** Tenant/Skill/User 只能进入低信任数据分区，不能直接替换系统 Harness。 */
@@ -1017,6 +1019,7 @@ function buildSafeSessionMaterial(options: CreateSafePiSessionOptions) {
   const builtPrompt = buildRuntimeSystemPrompt({
     schemaVersion: 1,
     operatorInstructions: options.operatorInstructions,
+    ...(options.harnessPrompt === undefined ? {} : { harnessPrompt: options.harnessPrompt }),
     capabilities: customTools.map((tool) => ({
       id: tool.name,
       description: tool.description,

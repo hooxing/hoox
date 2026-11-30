@@ -1020,6 +1020,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         };
       },
       operatorInstructions: input.agentSnapshot.content.operatorInstructions,
+      ...(input.agentSnapshot.content.harnessPrompt === undefined
+        ? {}
+        : { harnessPrompt: input.agentSnapshot.content.harnessPrompt }),
       agentRevisionDigest: input.agentSnapshot.revisionDigest,
       availableSkills: skillSnapshot.items.map((item) => ({
         name: item.invocationName,

@@ -243,11 +243,15 @@ export class AdminControlApi {
     });
   }
 
-  listAgentDefinitions(): Promise<AdminAgentDefinitionList> {
-    return this.request("/agent-definitions", { cache: "no-store" });
+  listAgentDefinitions(signal?: AbortSignal): Promise<AdminAgentDefinitionList> {
+    return this.request("/agent-definitions", { cache: "no-store", ...(signal ? { signal } : {}) });
   }
 
-  async exportAgentConfiguration(id: string, revisionId: string): Promise<string> {
+  async exportAgentConfiguration(
+    id: string,
+    revisionId: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const headers = new Headers({ Accept: "application/yaml" });
     const authorizationHeader = this.authorizationHeader();
     if (authorizationHeader !== undefined) headers.set("Authorization", authorizationHeader);
@@ -257,6 +261,7 @@ export class AdminControlApi {
         credentials: "same-origin",
         cache: "no-store",
         headers,
+        ...(signal ? { signal } : {}),
       });
     } catch {
       throw new AdminApiError("无法连接后台控制服务。", 0, true);
@@ -312,8 +317,11 @@ export class AdminControlApi {
     );
   }
 
-  listAgentRevisions(id: string): Promise<AdminAgentRevisionHistory> {
-    return this.request(`${agentPath(id)}/revisions`, { cache: "no-store" });
+  listAgentRevisions(id: string, signal?: AbortSignal): Promise<AdminAgentRevisionHistory> {
+    return this.request(`${agentPath(id)}/revisions`, {
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
   }
 
   readAgentRevision(id: string, revisionId: string): Promise<AgentRevisionDto> {

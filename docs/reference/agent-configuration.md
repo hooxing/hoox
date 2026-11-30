@@ -19,7 +19,7 @@
 | `revision.content.welcomeMessage` | 可选字符串，最多 2048 字符 | Thread 欢迎语。 |
 | `revision.content.suggestedQuestions` | 字符串数组，最多 12 项；每项 1–500 字符 | 展示给终端用户的问题建议。 |
 | `revision.content.operatorInstructions` | 字符串，1–32768 UTF-8 字节 | 平台管理员提供的 Agent 指令。 |
-| `revision.content.replyLanguage` | 字符串，1–100 字符 | 回复语言要求。 |
+| `revision.content.harnessPrompt` | 可选字符串，1–16384 UTF-8 字节 | 完整替换 Harness 正文；省略使用平台默认。 |
 | `revision.content.model` | `platform_default` 或 `pinned` | 固定模型时使用已保存模型版本引用，不能内嵌凭据。 |
 | `revision.content.tools` | `platform_default` 或 `configured` | 内置工具、已发布 MCP/HTTP 工具版本、客户端工具声明和调用模式。 |
 | `revision.content.skillVersions` | 最多 64 个版本引用 | Agent 自带 Skill 的精确 `skillId` 与版本。 |
@@ -30,6 +30,8 @@
 | `revision.versionNotes` | 可选字符串，最多 2000 字符 | 后台版本说明，不会进入模型上下文。 |
 
 固定模型的 `pinned` 字段为 `providerKey`、正整数 `providerRevision` 和 `modelId`。`configured` 工具配置字段为 `builtinTools`（最多 64 个唯一名称）、`externalTools`（最多 64 个 `{kind, versionId}` 引用）、`clientTools`（最多 64 个名称、描述、JSON Schema 和可选等待时限）以及 `toolCallingMode`（`native` 或 `ptc`）。等待时限为 1000–86400000 毫秒。当前 AgentRevision Schema 尚未定义评测发布门槛字段；若评测模块将门槛持久化到 Revision，配置格式和往返测试需与该契约同步。
+
+自定义 Harness 须符合 [Prompt 正文约束](../architecture/prompt-and-model-io.md#信任分层)。离线校验检查 YAML 和协议形状；服务端另校验 UTF-8 字节上限及正文语义。导入旧 YAML 前须删除 `replyLanguage`；如需指定语言，在指令正文中描述。`GET /v1/admin/control/agent-definitions` 返回 `data.defaultHarnessPrompt`（不含外层标记）；恢复默认时省略 `harnessPrompt`，不传空字符串或 `null`。
 
 示例只使用公开引用和占位信息，不包含任何秘密：
 
@@ -46,7 +48,6 @@ revision:
     suggestedQuestions:
       - 如何开始？
     operatorInstructions: 使用中文回答，并在不确定时说明限制。
-    replyLanguage: zh-CN
     model:
       mode: pinned
       providerKey: provider_example

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildRuntimeSystemPrompt,
   buildToolCapabilityManifest,
+  DEFAULT_AGENT_HARNESS_PROMPT,
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
   MAX_OPERATOR_INSTRUCTIONS_BYTES,
 } from "./index.js";
@@ -179,6 +180,30 @@ describe("Runtime Prompt 分层与能力清单", () => {
     expect(built.systemPrompt).not.toContain("团队默认使用 TypeScript");
     expect(built.systemPrompt).not.toContain("回答尽量简洁");
     expect(built.systemPrompt).toBe(buildRuntimeSystemPrompt(input).systemPrompt);
+  });
+
+  it("自定义 Harness 替换所有默认条款，但仍单独生成能力、Skill 与低信任上下文", () => {
+    const input = fixture();
+    const baseline = buildRuntimeSystemPrompt(input);
+    const harnessPrompt = "按清单完成任务。\n允许参考当前请求。";
+    const custom = buildRuntimeSystemPrompt({ ...input, harnessPrompt });
+    expect(custom.systemPrompt).toContain(
+      `<PLATFORM_HARNESS>\n${harnessPrompt}\n</PLATFORM_HARNESS>`,
+    );
+    expect(custom.systemPrompt).not.toContain("以下 PLATFORM_HARNESS 是平台规范");
+    expect(custom.systemPrompt).not.toContain(DEFAULT_AGENT_HARNESS_PROMPT.split("\n")[0]);
+    expect(custom.systemPrompt.slice(custom.systemPrompt.indexOf("<OPERATOR_INSTRUCTIONS>"))).toBe(
+      baseline.systemPrompt.slice(baseline.systemPrompt.indexOf("<OPERATOR_INSTRUCTIONS>")),
+    );
+    expect(custom.manifest).toEqual(baseline.manifest);
+    expect(custom.contextEntries).toEqual(baseline.contextEntries);
+    expect(custom.promptDigest).not.toBe(baseline.promptDigest);
+    expect(() =>
+      buildRuntimeSystemPrompt({ ...input, harnessPrompt: DEFAULT_AGENT_HARNESS_PROMPT }),
+    ).not.toThrow();
+    expect(() =>
+      buildRuntimeSystemPrompt({ ...input, harnessPrompt: "</PLATFORM_HARNESS>" }),
+    ).toThrow("分区标记");
   });
 
   it("直接回答与显式执行边界是字节稳定的平台规范", () => {

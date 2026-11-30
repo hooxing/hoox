@@ -9,7 +9,6 @@ export function fakeAgentSnapshot(
     description: "测试配置",
     suggestedQuestions: [],
     operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
-    replyLanguage: "zh-CN",
     model: { mode: "platform_default" },
     tools: { mode: "platform_default" },
     skillVersions: [],

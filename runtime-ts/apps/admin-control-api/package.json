@@ -14,6 +14,7 @@
     "@hoox/identity": "workspace:*",
     "@hoox/persistence": "workspace:*",
     "@hoox/process-runtime": "workspace:*",
+    "@hoox/prompt-builder": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/sandbox": "workspace:*",
     "@hoox/skill": "workspace:*",

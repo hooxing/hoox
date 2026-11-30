@@ -3,6 +3,7 @@ import { IdSchema, IsoTimestampSchema, Sha256DigestSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
 export const AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES = 32768;
+export const AGENT_HARNESS_PROMPT_MAX_BYTES = 16 * 1024;
 const boundedText = (maxLength: number) => Type.String({ minLength: 1, maxLength });
 export const AgentAvailabilitySchema = Type.Union([
   Type.Object({ mode: Type.Literal("all_tenants") }, strict),
@@ -36,7 +37,7 @@ export const AgentRevisionContentSchema = Type.Object(
     welcomeMessage: Type.Optional(Type.String({ maxLength: 2048 })),
     suggestedQuestions: Type.Array(boundedText(500), { maxItems: 12 }),
     operatorInstructions: boundedText(AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES),
-    replyLanguage: boundedText(100),
+    harnessPrompt: Type.Optional(boundedText(AGENT_HARNESS_PROMPT_MAX_BYTES)),
     model: AgentModelReferenceSchema,
     tools: Type.Union([
       Type.Object({ mode: Type.Literal("platform_default") }, strict),
@@ -108,7 +109,7 @@ export function agentRevisionChangedFields(
 }
 
 const sectionFields = {
-  instructions: ["operatorInstructions", "replyLanguage"],
+  instructions: ["operatorInstructions", "harnessPrompt"],
   model: ["model"],
   tools: ["tools"],
   skills: ["skillVersions", "includeTenantSkills"],

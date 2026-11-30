@@ -5,12 +5,20 @@
 ## 所有权与生效时机
 
 - AgentDefinition 归平台所有。Tenant 只能使用管理员发布且向它开放的 Agent。Thread 创建后不能换绑 AgentDefinition；Thread 不绑定具体 Revision。既有 Thread 默认绑定内置 Agent。
-- 工作台通过 `GET /v1/agents` 获取当前 Tenant 可用的已发布展示信息；仅返回名称、简介、头像、欢迎语和建议问题，不返回 Operator 指令或草稿。新建 Thread 可选择其中一个 Agent，未指定时绑定 `agent_default`；只有多个可用 Agent 时才显示选择控件。Thread 列表与对话头部以 Thread 的 `agentDefinitionId` 对应当前可用 Agent 名称。
+- 工作台通过 `GET /v1/agents` 获取当前 Tenant 可用的已发布展示信息；仅返回名称、简介、头像、欢迎语和建议问题，不返回 Harness、Operator 指令或草稿。新建 Thread 可选择其中一个 Agent，未指定时绑定 `agent_default`；只有多个可用 Agent 时才显示选择控件。Thread 列表与对话头部以 Thread 的 `agentDefinitionId` 对应当前可用 Agent 名称。
 - 新建 Thread 选择的 Agent 若 RLS 不可见（不存在、跨 Tenant、不在可用范围或已停用），统一返回 `404 NOT_FOUND`，不区分原因。若定义仍可见但没有可用的已发布 Revision，则返回 `409 AGENT_REVISION_UNAVAILABLE`。已有 Thread 发起 Run 时由 A3 按相同 409 错误码失败关闭。
 - Revision 发布后正文不可改写。发布新 Revision 改变后续 Run 的选择，不修改既有 Run 的内容；停用 Definition 只阻止后续 Run。
 - Revision 可带最多 2000 字符的后台版本说明，在创建草稿或编辑为新草稿时填写。发布后的 Revision 正文和说明均不可更改；控制面数据库角色没有说明字段的更新权限。说明是管理元数据，不属于 Revision 执行内容、摘要或 `RunAgentSnapshot`，不会进入模型 Prompt。后台历史显示说明摘要与相邻前一版本的配置分区变化；详情显示完整说明。旧 Revision 的说明为空。
 - 受理 Run 时在同一事务内写入 `RunAgentSnapshot`、`RunSkillSnapshot` 和其他受理事实。快照保存 Thread 绑定、Revision ID、内容摘要及完整内容（包括外部工具精确版本 ID，不含外部工具凭据）。Worker 的读取授权与错误分类见[外部工具快照读取](#外部工具快照读取)。可转成 follow-up 的 steer 候选在输入受理时一起固定两个快照，实际转入队列时不重新解析。
 - 当前 Revision 不可见、不是已发布状态或内容无法验证时，持久化返回 `agent_revision_unavailable`。自带的精确 Skill 版本缺失、撤销或校验不通过时，持久化抛出 `AGENT_REVISION_UNAVAILABLE`。两种情况均不创建 Run，也不留下部分写入；已经受理的相同幂等键仍可读回原结果。
+
+## Harness 与 Operator 指令
+
+Revision 的可选 `harnessPrompt` 完整替换平台默认 Harness 正文；不会在自定义正文前后拼接默认条款。字段省略时随平台默认，后台 Agent 列表响应提供 `data.defaultHarnessPrompt` 供编辑器预览与恢复默认。Harness 变化归入版本历史的 `instructions` 分区，逐字段比较显示 `harnessPrompt`；从自定义恢复默认也是一次变化。正文校验与固定前缀见 [Prompt 信任分层](prompt-and-model-io.md#信任分层)。
+
+Harness 只影响模型行为，不是权限边界。工具可用范围仍由 Revision 工具配置、平台限制和 Tool Router 决定；Tenant 授权和副作用许可独立执行。低信任上下文与请求级事实保持独立通道，不插入 Harness 或其他固定前缀。
+
+语言要求写在指令中，不再使用独立字段。读取历史 Revision 或 Run 快照时先验证原始持久化内容及摘要，再忽略已废弃的 `replyLanguage`；不会重写旧行或摘要，旧摘要也不等于投影后正文的摘要。新建 Revision、导入和导出使用不含该字段的现行配置契约。
 
 ## 配置文件导入与导出
 

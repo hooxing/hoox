@@ -319,7 +319,7 @@ describe("后台控制 API", () => {
       description: "测试",
       suggestedQuestions: [],
       operatorInstructions: "使用中文回答。",
-      replyLanguage: "zh-CN",
+      harnessPrompt: "先核对事实。\n缺少信息时询问用户。",
       model: { mode: "platform_default" as const },
       tools: { mode: "platform_default" as const },
       skillVersions: [],
@@ -357,7 +357,7 @@ describe("后台控制 API", () => {
     } as unknown as NonNullable<AdminControlApiDependencies["agents"]>;
     const { app } = fixture(undefined, agents);
     const url = "/v1/admin/control/agent-definitions";
-    const yaml = `schemaVersion: 1\ndefinition:\n  id: agent_transfer\n  availability:\n    mode: all_tenants\nrevision:\n  content:\n    displayName: 导入示例\n    description: 测试\n    suggestedQuestions: []\n    operatorInstructions: 使用中文回答。\n    replyLanguage: zh-CN\n    model:\n      mode: platform_default\n    tools:\n      mode: platform_default\n    skillVersions: []\n    includeTenantSkills: false\n    sandboxIdleAction: pause\n    memory:\n      mode: platform_default\n`;
+    const yaml = `schemaVersion: 1\ndefinition:\n  id: agent_transfer\n  availability:\n    mode: all_tenants\nrevision:\n  content:\n    displayName: 导入示例\n    description: 测试\n    suggestedQuestions: []\n    operatorInstructions: 使用中文回答。\n    harnessPrompt: |-\n      先核对事实。\n      缺少信息时询问用户。\n    model:\n      mode: platform_default\n    tools:\n      mode: platform_default\n    skillVersions: []\n    includeTenantSkills: false\n    sandboxIdleAction: pause\n    memory:\n      mode: platform_default\n`;
     expect(
       (
         await app.inject({
@@ -374,6 +374,8 @@ describe("后台控制 API", () => {
     expect(exported.statusCode).toBe(200);
     expect(exported.headers["content-type"]).toContain("application/yaml");
     expect(exported.body).toContain("schemaVersion: 1");
+    expect(exported.body).toContain("harnessPrompt: |-");
+    expect(exported.body).not.toContain("replyLanguage");
     expect(exported.body).not.toContain(credentialSecret);
     expect(agents.readRevisionForExport).toHaveBeenCalledWith(
       "user_admin",
@@ -411,7 +413,11 @@ describe("后台控制 API", () => {
     expect(imported.statusCode).toBe(201);
     expect(agents.validateImport).not.toHaveBeenCalled();
     expect(agents.createDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "agent_transfer", auditAction: "imported" }),
+      expect.objectContaining({
+        id: "agent_transfer",
+        auditAction: "imported",
+        content: expect.objectContaining({ harnessPrompt: content.harnessPrompt }),
+      }),
     );
     vi.mocked(agents.validateImport).mockRejectedValueOnce(
       new AgentDefinitionValidationError("请选择已保存、已启用且绑定托管凭据的模型"),

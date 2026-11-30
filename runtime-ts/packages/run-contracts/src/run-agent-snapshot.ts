@@ -1,8 +1,8 @@
 import {
   type AgentRevisionContent,
+  decodeStoredAgentRevisionContent,
   sha256Digest,
   type Sha256Digest,
-  validateAgentRevisionContent,
 } from "@hoox/domain";
 import { createHash } from "node:crypto";
 
@@ -36,5 +36,5 @@ export function verifyRunAgentContent(
   if (digestAgentRevisionContent(content) !== revisionDigest) {
     throw new Error("AGENT_SNAPSHOT_INVALID");
   }
-  return validateAgentRevisionContent(content);
+  return decodeStoredAgentRevisionContent(content);
 }

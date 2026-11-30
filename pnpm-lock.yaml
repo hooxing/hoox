@@ -97,6 +97,9 @@ importers:
       '@hoox/process-runtime':
         specifier: workspace:*
         version: link:../../packages/process-runtime
+      '@hoox/prompt-builder':
+        specifier: workspace:*
+        version: link:../../packages/prompt-builder
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -631,7 +634,11 @@ importers:
 
   runtime-ts/packages/process-runtime: {}
 
-  runtime-ts/packages/prompt-builder: {}
+  runtime-ts/packages/prompt-builder:
+    dependencies:
+      '@hoox/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   runtime-ts/packages/protocol:
     dependencies:

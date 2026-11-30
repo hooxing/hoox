@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 
-import type { AgentDefinitionDto, AgentRevisionDto } from "@hoox/protocol";
+import type { AgentDefinitionDto, AgentRevisionContentDto, AgentRevisionDto } from "@hoox/protocol";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import { storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionEditor } from "./agent-definition-editor.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
+import { DEFAULT_DIFF_VISIBLE_LINES, MAX_DIFF_EXPANDED_LINES } from "./agent-harness.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
-import type { SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import {
   AdminControlApi,
@@ -1062,5 +1066,608 @@ describe("后台 Agent 管理", () => {
       "agent-web-idempotency",
     );
     expect(fetcher.mock.calls[0]).toEqual(fetcher.mock.calls[1]);
+  });
+
+  it("共享 QueryClient 下切换会话后，立即卸载旧草稿正文、清除缓存并中止在途 YAML 导出", async () => {
+    const draftRevision: AgentRevisionDto = {
+      ...current,
+      id: "revision_secret_draft",
+      revision: 3,
+      status: "draft",
+      digest: "c".repeat(64),
+      content: {
+        ...current.content,
+        displayName: "机密草稿助手",
+        harnessPrompt: "SECRET_DRAFT_HARNESS_ALPHA",
+      },
+    };
+    let resolveExport: ((yaml: string) => void) | undefined;
+    let role: "manager" | "viewer" = "manager";
+    const api = fixture(true);
+    api.listAgentDefinitions.mockImplementation(async () => ({
+      canManage: role === "manager",
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition, revision: summary(current) }],
+    }));
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition,
+      items: role === "manager" ? [summary(draftRevision), summary(current)] : [summary(current)],
+    }));
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
+      revisionId === draftRevision.id ? draftRevision : current,
+    );
+    api.exportAgentConfiguration.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-export");
+    const revokeObjectUrlSpy = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrlSpy,
+      revokeObjectURL: revokeObjectUrlSpy,
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      const futureExpiry = new Date(Date.now() + 3_600_000).toISOString();
+      storeAdminSession({
+        accessToken: "hoox_session_manager_a",
+        expiresAt: futureExpiry,
+      });
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+      clickTab(container, "版本与发布");
+      await settle();
+      act(() => button(container, "查看版本 3").click());
+      await settle();
+      expect(container.textContent).toContain("SECRET_DRAFT_HARNESS_ALPHA");
+
+      // 发起在途 YAML 导出，在响应落地前切换为只读会话。
+      act(() => button(container, "导出此版本 YAML").click());
+      await settle();
+      expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(1);
+
+      role = "viewer";
+      act(() => {
+        storeAdminSession({
+          accessToken: "hoox_session_viewer_b",
+          expiresAt: futureExpiry,
+        });
+      });
+      await settle();
+
+      expect(container.textContent).not.toContain("SECRET_DRAFT_HARNESS_ALPHA");
+      expect(container.textContent).not.toContain("导出此版本 YAML");
+      const cachedPayloads = queryClient
+        .getQueryCache()
+        .findAll()
+        .map((entry) => JSON.stringify(entry.state.data ?? ""));
+      expect(cachedPayloads.some((text) => text.includes("SECRET_DRAFT_HARNESS_ALPHA"))).toBe(
+        false,
+      );
+
+      // 在途导出在切换会话后才返回：必须被静默丢弃，不得触发下载。
+      await act(async () => {
+        resolveExport?.("schemaVersion: 1\nharnessPrompt: SECRET_DRAFT_HARNESS_ALPHA\n");
+        await Promise.resolve();
+      });
+      await settle();
+      expect(createObjectUrlSpy).not.toHaveBeenCalled();
+      expect(anchorClickSpy).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      storeAdminSession(undefined);
+    }
+  });
+
+  it("同会话降权（canManage: true -> false）后立即卸载编辑态、清除草稿缓存并丢弃迟到草稿响应", async () => {
+    const draftRevision: AgentRevisionDto = {
+      ...current,
+      id: "revision_downgrade_draft",
+      revision: 3,
+      status: "draft",
+      digest: "d".repeat(64),
+      content: {
+        ...current.content,
+        displayName: "降权前草稿",
+        harnessPrompt: "SECRET_DRAFT_HARNESS_BETA",
+      },
+    };
+    const lateDraftRevision: AgentRevisionDto = {
+      ...draftRevision,
+      id: "revision_late_draft",
+      revision: 4,
+      content: {
+        ...draftRevision.content,
+        harnessPrompt: "LATE_SECRET_DRAFT_GAMMA",
+      },
+    };
+    let canManage = true;
+    let resolveLateDraft: ((rev: AgentRevisionDto) => void) | undefined;
+    const api = fixture(true);
+    api.listAgentDefinitions.mockImplementation(async () => ({
+      canManage,
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition, revision: summary(current) }],
+    }));
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition,
+      items: canManage
+        ? [summary(lateDraftRevision), summary(draftRevision), summary(current)]
+        : [summary(current)],
+    }));
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === draftRevision.id) return draftRevision;
+      if (revisionId === lateDraftRevision.id) {
+        return new Promise<AgentRevisionDto>((resolve) => {
+          resolveLateDraft = resolve;
+        });
+      }
+      return current;
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+      clickTab(container, "版本与发布");
+      await settle();
+      select(field<HTMLSelectElement>(container, "当前查看"), draftRevision.id);
+      await settle();
+      expect(container.textContent).toContain("SECRET_DRAFT_HARNESS_BETA");
+
+      // 再选中版本 4 使一个慢草稿请求处于在途状态。
+      select(field<HTMLSelectElement>(container, "当前查看"), lateDraftRevision.id);
+      await settle();
+      expect(resolveLateDraft).toBeTypeOf("function");
+
+      // 同一会话被降权为只读并触发列表重刷。
+      canManage = false;
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      await settle();
+
+      expect(container.textContent).not.toContain("SECRET_DRAFT_HARNESS_BETA");
+      expect(container.textContent).not.toContain("编辑为新草稿");
+      expect(container.textContent).not.toContain("评测与门槛");
+      const cachedAfterDowngrade = queryClient
+        .getQueryCache()
+        .findAll()
+        .map((entry) => JSON.stringify(entry.state.data ?? ""));
+      expect(cachedAfterDowngrade.some((text) => text.includes("SECRET_DRAFT_HARNESS_BETA"))).toBe(
+        false,
+      );
+
+      // 降权前发出的草稿响应迟到：必须被丢弃，不得重新渲染或写入缓存。
+      await act(async () => {
+        resolveLateDraft?.(lateDraftRevision);
+        await Promise.resolve();
+      });
+      await settle();
+      expect(container.textContent).not.toContain("LATE_SECRET_DRAFT_GAMMA");
+      const cachedAfterLate = queryClient
+        .getQueryCache()
+        .findAll()
+        .map((entry) => JSON.stringify(entry.state.data ?? ""));
+      expect(cachedAfterLate.some((text) => text.includes("LATE_SECRET_DRAFT_GAMMA"))).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("后台刷新保持授权编辑态不闪烁且不丢输入，接口返回 403 时立即失权清场", async () => {
+    let deny = false;
+    const api = fixture(true);
+    api.listAgentDefinitions.mockImplementation(async () => {
+      if (deny) throw new AdminApiError("当前会话无权访问", 403, false);
+      return {
+        canManage: true,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      };
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+      clickTab(container, "配置");
+      await settle();
+      act(() => button(container, "编辑为新草稿").click());
+      await settle();
+
+      const nameInput = field<HTMLInputElement>(container, "显示名称");
+      enter(nameInput, "未保存防闪烁名称");
+      expect(nameInput.value).toBe("未保存防闪烁名称");
+
+      // 同会话授权有效时触发后台刷新：不卸载表单节点、不丢失未保存输入。
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      await settle();
+      const nameInputAfterRefetch = field<HTMLInputElement>(container, "显示名称");
+      expect(nameInputAfterRefetch).toBe(nameInput);
+      expect(nameInputAfterRefetch.value).toBe("未保存防闪烁名称");
+
+      // 接口返回 403：立即失权清场并清除缓存。
+      deny = true;
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      await settle();
+      expect(container.textContent).toContain("会话已失效或权限已变更");
+      expect(container.textContent).not.toContain("未保存防闪烁名称");
+      expect(container.querySelector("textarea")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("显式固定为与默认逐字相同文本的 Harness 在保存无关改动时保持显式状态，仅恢复默认后才省略", async () => {
+    const onSavePinned = vi.fn<(content: AgentRevisionContentDto) => Promise<void>>(
+      async () => undefined,
+    );
+    const pinnedContainer = render(
+      <AgentDefinitionEditor
+        mode="config"
+        initial={{ ...current.content, harnessPrompt: defaultHarnessPrompt }}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        builtinToolLimit={["read"]}
+        pinnedModelOptions={[]}
+        saving={false}
+        onSave={onSavePinned}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    // 显式固定为与默认相同文本时应识别为「自定义」，且「恢复默认」可点击。
+    expect(pinnedContainer.textContent).toContain("自定义");
+    const resetButton = button(pinnedContainer, "恢复默认");
+    expect(resetButton.disabled).toBe(false);
+
+    // 仅修改无关字段并保存：应继续显式保留 harnessPrompt，不静默降级为跟随默认。
+    enter(field<HTMLInputElement>(pinnedContainer, "显示名称"), "仅修改名称");
+    act(() => button(pinnedContainer, "保存新草稿").click());
+    await settle();
+    expect(onSavePinned).toHaveBeenCalledTimes(1);
+    const savedPinnedContent = onSavePinned.mock.calls[0]?.[0];
+    expect(savedPinnedContent?.displayName).toBe("仅修改名称");
+    expect(savedPinnedContent ? Object.hasOwn(savedPinnedContent, "harnessPrompt") : false).toBe(
+      true,
+    );
+    expect(savedPinnedContent?.harnessPrompt).toBe(defaultHarnessPrompt);
+
+    // 点击「恢复默认」只更新 Harness，不自动提交且不清空其他输入。
+    enter(field<HTMLInputElement>(pinnedContainer, "显示名称"), "恢复默认后保留的名称");
+    act(() => button(pinnedContainer, "恢复默认").click());
+    await settle();
+    expect(onSavePinned).toHaveBeenCalledTimes(1);
+    expect(field<HTMLInputElement>(pinnedContainer, "显示名称").value).toBe("恢复默认后保留的名称");
+    expect(button(pinnedContainer, "恢复默认").disabled).toBe(true);
+
+    // 恢复默认后再保存：应省略 harnessPrompt 字段并保留其他字段改动。
+    act(() => button(pinnedContainer, "保存新草稿").click());
+    await settle();
+    expect(onSavePinned).toHaveBeenCalledTimes(2);
+    const savedResetContent = onSavePinned.mock.calls[1]?.[0];
+    expect(savedResetContent?.displayName).toBe("恢复默认后保留的名称");
+    expect(savedResetContent ? "harnessPrompt" in savedResetContent : true).toBe(false);
+
+    // 初始未设置 harnessPrompt 时，保存无关改动继续省略 harnessPrompt。
+    const onSaveDefault = vi.fn<(content: AgentRevisionContentDto) => Promise<void>>(
+      async () => undefined,
+    );
+    const defaultContainer = render(
+      <AgentDefinitionEditor
+        mode="config"
+        initial={current.content}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        builtinToolLimit={["read"]}
+        pinnedModelOptions={[]}
+        saving={false}
+        onSave={onSaveDefault}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(button(defaultContainer, "恢复默认").disabled).toBe(true);
+    enter(field<HTMLInputElement>(defaultContainer, "显示名称"), "跟随默认改名");
+    act(() => button(defaultContainer, "保存新草稿").click());
+    await settle();
+    const savedDefaultContent = onSaveDefault.mock.calls[0]?.[0];
+    expect(savedDefaultContent?.displayName).toBe("跟随默认改名");
+    expect(savedDefaultContent ? "harnessPrompt" in savedDefaultContent : true).toBe(false);
+  });
+
+  it("跨配置与工具标签页编辑建议问题、客户端工具 Schema 和 Harness 后保存不丢失任何改动", async () => {
+    const api = fixture(true);
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "配置");
+    await settle();
+    act(() => button(container, "编辑为新草稿").click());
+    await settle();
+
+    // 在「配置」标签添加建议问题并修改 Harness。
+    act(() => button(container, "+ 添加问题").click());
+    const questionInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="建议问题 1"]',
+    );
+    if (!questionInput) throw new Error("未找到建议问题输入框");
+    enter(questionInput, "如何查询工单状态？");
+
+    const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Harness 基础系统 Prompt"]',
+    );
+    if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
+    enter(harnessTextarea, "临时自定义 Harness 规则");
+
+    // 切到「工具与 Skill」标签配置内置工具与客户端工具 Schema。
+    clickTab(container, "工具与 Skill");
+    await settle();
+    const explicitToolsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".agent-choice-card"),
+    ).find((el) => el.textContent?.includes("显式选择工具"));
+    if (!explicitToolsBtn) throw new Error("缺少显式选择工具选项");
+    act(() => explicitToolsBtn.click());
+    await settle();
+    const readToolCheckbox = container.querySelector<HTMLInputElement>(
+      '.agent-tool-tile input[type="checkbox"]',
+    );
+    if (!readToolCheckbox) throw new Error("缺少内置工具勾选框");
+    act(() => readToolCheckbox.click());
+    act(() => button(container, "+ 添加客户端工具").click());
+    const byAria = (label: string) => {
+      const el = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        `[aria-label="${label}"]`,
+      );
+      if (!el) throw new Error(`缺少字段：${label}`);
+      return el;
+    };
+    enter(byAria("客户端工具名称"), "query_ticket");
+    enter(byAria("客户端工具描述"), "查询工单详情");
+    enter(
+      byAria("客户端工具参数 Schema"),
+      '{"type":"object","properties":{"ticketId":{"type":"string"}}}',
+    );
+
+    // 切回「配置」标签验证建议问题仍在，再点「恢复默认」并提交保存。
+    clickTab(container, "配置");
+    await settle();
+    const restoredQuestionInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="建议问题 1"]',
+    );
+    expect(restoredQuestionInput?.value).toBe("如何查询工单状态？");
+    act(() => button(container, "恢复默认").click());
+    await settle();
+    expect(api.saveAgentRevision).not.toHaveBeenCalled();
+
+    act(() => button(container, "保存新草稿").click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledTimes(1);
+    const saved = api.saveAgentRevision.mock.calls[0]?.[1];
+    expect(saved?.content.suggestedQuestions).toEqual(["如何查询工单状态？"]);
+    expect("harnessPrompt" in (saved?.content ?? {})).toBe(false);
+    expect(saved?.content.tools).toEqual({
+      mode: "configured",
+      builtinTools: ["read"],
+      externalTools: [],
+      clientTools: [
+        {
+          name: "query_ticket",
+          description: "查询工单详情",
+          inputSchema: { type: "object", properties: { ticketId: { type: "string" } } },
+        },
+      ],
+      toolCallingMode: "native",
+    });
+  });
+
+  it("有未保存草稿改动时，从版本历史切换编辑入口会先确认，取消保留草稿、确认后才切换", async () => {
+    const api = fixture(true);
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "配置");
+    await settle();
+    act(() => button(container, "编辑为新草稿").click());
+    await settle();
+    enter(field<HTMLInputElement>(container, "显示名称"), "尚未保存的新草稿名");
+
+    // 切到版本与发布，尝试点击旧版（revision_first）的「编辑为新草稿」。
+    clickTab(container, "版本与发布");
+    await settle();
+    const editButtons = Array.from(container.querySelectorAll("button")).filter(
+      (item) => item.textContent?.replace(/\s+/gu, "") === "编辑为新草稿",
+    );
+    const oldVersionEditButton = editButtons[editButtons.length - 1];
+    if (!oldVersionEditButton) throw new Error("未找到旧版编辑按钮");
+    act(() => oldVersionEditButton.click());
+    await settle();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("放弃当前未保存的草稿改动？");
+
+    // 点击「继续编辑」：切回配置页后未保存改动应完好保留。
+    act(() => button(document.body, "继续编辑").click());
+    await settle();
+    clickTab(container, "配置");
+    await settle();
+    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("尚未保存的新草稿名");
+
+    // 再次从版本与发布切换并点击「放弃改动并继续」：切换为基于旧版编辑。
+    clickTab(container, "版本与发布");
+    await settle();
+    const editButtonsAgain = Array.from(container.querySelectorAll("button")).filter(
+      (item) => item.textContent?.replace(/\s+/gu, "") === "编辑为新草稿",
+    );
+    act(() => editButtonsAgain[editButtonsAgain.length - 1]?.click());
+    await settle();
+    act(() => button(document.body, "放弃改动并继续").click());
+    await settle();
+    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("旧版助手");
+  });
+
+  it("大文本版本差异折叠长段未变更上下文并限制渲染行数，支持展开与查看单版全文", async () => {
+    const unchangedBlock = Array.from({ length: 30 }, (_, index) => `shared-context-${index + 1}`);
+    const baseHarness = [
+      ...unchangedBlock,
+      "header-base",
+      ...Array.from({ length: 260 }, (_, index) => `base-line-${index + 1}`),
+    ].join("\n");
+    const targetHarness = [
+      ...unchangedBlock,
+      "header-target",
+      ...Array.from({ length: 260 }, (_, index) => `target-line-${index + 1}`),
+    ].join("\n");
+
+    const baseRev: AgentRevisionDto = {
+      ...previous,
+      content: { ...previous.content, harnessPrompt: baseHarness },
+    };
+    const targetRev: AgentRevisionDto = {
+      ...current,
+      content: { ...current.content, harnessPrompt: targetHarness },
+    };
+    const api = fixture(true);
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(targetRev), summary(baseRev)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
+      revisionId === targetRev.id ? targetRev : baseRev,
+    );
+
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "版本与发布");
+    await settle();
+    select(field<HTMLSelectElement>(container, "对比版本"), baseRev.id);
+    await settle();
+
+    const harnessDiffSection = container.querySelector<HTMLElement>(
+      '[aria-label="Harness 基础系统 Prompt差异"]',
+    );
+    if (!harnessDiffSection) throw new Error("未找到 Harness 差异区");
+    const initialRows = harnessDiffSection.querySelectorAll(
+      ".agent-diff-line, .agent-diff-fold-row",
+    );
+    expect(initialRows.length).toBeLessThanOrEqual(DEFAULT_DIFF_VISIBLE_LINES);
+    expect(harnessDiffSection.textContent).toContain("已折叠");
+    expect(container.textContent).toContain("省略");
+
+    // 展开更多差异后仍受限于最大渲染行数上限。
+    act(() => button(container, "展开更多差异").click());
+    await settle();
+    const expandedRows = harnessDiffSection.querySelectorAll(
+      ".agent-diff-line, .agent-diff-fold-row",
+    );
+    expect(expandedRows.length).toBeGreaterThan(DEFAULT_DIFF_VISIBLE_LINES);
+    expect(expandedRows.length).toBeLessThanOrEqual(MAX_DIFF_EXPANDED_LINES);
+    expect(button(container, "收起差异")).toBeTruthy();
+
+    // 支持切换查看单版全文并返回差异视图。
+    act(() => button(container, "查看单版全文").click());
+    await settle();
+    const fullTextPre = container.querySelector<HTMLElement>(
+      '[aria-label="Harness 基础系统 Prompt第 2 版全文"]',
+    );
+    expect(fullTextPre?.textContent).toContain("target-line-260");
+    act(() => button(container, "返回差异视图").click());
+    await settle();
+    expect(container.querySelector('[aria-label="Harness 基础系统 Prompt差异"]')).not.toBeNull();
   });
 });

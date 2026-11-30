@@ -7625,6 +7625,45 @@ thead .eval-matrix-sticky-col {
   overflow-wrap: anywhere;
 }
 
+.agent-diff-fold-row {
+  padding: 5px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  background: var(--surface-sunken);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+.agent-diff-truncation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.agent-diff-fulltext-pane {
+  padding: 10px 12px;
+}
+
+.agent-diff-fulltext-pane pre {
+  max-height: 460px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
 /* 新建页 */
 .agent-create-grid {
   display: grid;

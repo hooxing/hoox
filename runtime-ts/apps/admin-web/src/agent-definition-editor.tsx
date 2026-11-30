@@ -1,8 +1,8 @@
 import {
-  AGENT_HARNESS_PROMPT_MAX_BYTES,
-  AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES,
   type AdminAgentDefinitionList,
   type AdminSetAgentAvailability,
+  AGENT_HARNESS_PROMPT_MAX_BYTES,
+  AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES,
   type AgentPinnedModelReferenceDto,
   type AgentRevisionContentDto,
   RUNTIME_TOOL_CATALOG,
@@ -10,8 +10,13 @@ import {
 import { Alert, Button, Card, Input, Space, Switch, Tag, Typography } from "antd";
 import { type FormEvent, useId, useMemo, useState } from "react";
 import {
+  type AgentDraftWorkspace,
+  createAgentDraftWorkspace,
   HARNESS_SHORT_HINT,
+  type HarnessDraftState,
+  resetHarnessDraftState,
   resolveHarnessPromptForSave,
+  updateHarnessDraftText,
   utf8ByteLength,
   validateHarnessPromptInput,
   validateOperatorInstructionsInput,
@@ -144,28 +149,28 @@ export function AgentWorkbenchPreview({
 }
 
 export function AgentHarnessPromptEditor({
-  value,
+  harness,
   defaultHarnessPrompt,
   readOnly,
   defaultOpen,
-  onChange,
+  onChangeText,
   onReset,
 }: {
-  readonly value: string;
+  readonly harness: HarnessDraftState;
   readonly defaultHarnessPrompt: string;
   readonly readOnly: boolean;
   readonly defaultOpen: boolean;
-  readonly onChange: (nextValue: string) => void;
+  readonly onChangeText: (nextText: string) => void;
   readonly onReset: () => void;
 }) {
   const fieldId = useId();
   const statusId = `${fieldId}-status`;
   const [open, setOpen] = useState(defaultOpen);
-  const effective = resolveHarnessPromptForSave(value, defaultHarnessPrompt);
+  const effective = resolveHarnessPromptForSave(harness);
   const isCustom = effective !== undefined;
-  const errorMessage = validateHarnessPromptInput(value, defaultHarnessPrompt);
-  const bytes = utf8ByteLength(value);
-  const canReset = !readOnly && (isCustom || value !== defaultHarnessPrompt);
+  const errorMessage = validateHarnessPromptInput(harness);
+  const bytes = utf8ByteLength(harness.text);
+  const canReset = !readOnly && (isCustom || harness.text !== defaultHarnessPrompt);
 
   return (
     <div
@@ -206,13 +211,13 @@ export function AgentHarnessPromptEditor({
               id={fieldId}
               aria-label="Harness 基础系统 Prompt"
               rows={8}
-              value={value}
+              value={harness.text}
               disabled={readOnly}
               status={errorMessage ? "error" : ""}
               aria-invalid={Boolean(errorMessage)}
               aria-describedby={statusId}
               placeholder="留空或点击「恢复默认」将使用平台默认 Harness 正文"
-              onChange={(event) => onChange(event.target.value)}
+              onChange={(event) => onChangeText(event.target.value)}
             />
           </label>
           <div id={statusId} className="agent-harness-footer" role="status">
@@ -223,7 +228,7 @@ export function AgentHarnessPromptEditor({
               {errorMessage ? (
                 <Typography.Text type="danger">{errorMessage}</Typography.Text>
               ) : isCustom ? (
-                "保存时将覆盖默认 Harness 正文"
+                "保存时将显式固定该 Harness 正文"
               ) : (
                 "当前使用平台默认（保存时省略该字段）"
               )}
@@ -275,13 +280,12 @@ function validateClientToolSchemaDraft(raw: string): string | undefined {
 
 function buildContentForSave(
   content: AgentRevisionContentDto,
-  harnessDraft: string,
-  defaultHarnessPrompt: string,
+  harness: HarnessDraftState,
   suggestedQuestions: string[],
   tools: AgentRevisionContentDto["tools"],
 ): AgentRevisionContentDto {
   const { harnessPrompt: _ignored, ...rest } = content;
-  const resolvedHarness = resolveHarnessPromptForSave(harnessDraft, defaultHarnessPrompt);
+  const resolvedHarness = resolveHarnessPromptForSave(harness);
   return {
     ...rest,
     ...(resolvedHarness === undefined ? {} : { harnessPrompt: resolvedHarness }),
@@ -303,12 +307,8 @@ export function AgentDefinitionEditor({
   mode = "full",
   readOnly = false,
   nextRevisionNumber,
-  controlledContent,
-  onControlledContentChange,
-  controlledHarnessDraft,
-  onControlledHarnessDraftChange,
-  controlledVersionNotes,
-  onControlledVersionNotesChange,
+  controlledWorkspace,
+  onControlledWorkspaceChange,
   onNavigateTools,
   onSave,
   onCancel,
@@ -323,12 +323,8 @@ export function AgentDefinitionEditor({
   readonly mode?: AgentEditorMode | undefined;
   readonly readOnly?: boolean | undefined;
   readonly nextRevisionNumber?: number | undefined;
-  readonly controlledContent?: AgentRevisionContentDto | undefined;
-  readonly onControlledContentChange?: ((next: AgentRevisionContentDto) => void) | undefined;
-  readonly controlledHarnessDraft?: string | undefined;
-  readonly onControlledHarnessDraftChange?: ((next: string) => void) | undefined;
-  readonly controlledVersionNotes?: string | undefined;
-  readonly onControlledVersionNotesChange?: ((next: string) => void) | undefined;
+  readonly controlledWorkspace?: AgentDraftWorkspace | undefined;
+  readonly onControlledWorkspaceChange?: ((next: AgentDraftWorkspace) => void) | undefined;
   readonly onNavigateTools?: (() => void) | undefined;
   readonly onSave: (
     content: AgentRevisionContentDto,
@@ -338,60 +334,32 @@ export function AgentDefinitionEditor({
   readonly onCancel: () => void;
 }) {
   const formId = useId();
-  const [localContent, setLocalContent] = useState<AgentRevisionContentDto>(
-    () => initial ?? initialContent,
+  const [localWorkspace, setLocalWorkspace] = useState<AgentDraftWorkspace>(() =>
+    createAgentDraftWorkspace(initial ?? initialContent, defaultHarnessPrompt),
   );
-  const content = controlledContent ?? localContent;
-  const setContentState = (
-    updater: (previous: AgentRevisionContentDto) => AgentRevisionContentDto,
-  ) => {
-    const next = updater(content);
-    if (onControlledContentChange) {
-      onControlledContentChange(next);
+  const workspace = controlledWorkspace ?? localWorkspace;
+  const updateWorkspace = (updater: (previous: AgentDraftWorkspace) => AgentDraftWorkspace) => {
+    const next = updater(workspace);
+    if (onControlledWorkspaceChange) {
+      onControlledWorkspaceChange(next);
     } else {
-      setLocalContent(next);
+      setLocalWorkspace(next);
     }
   };
 
-  const [localHarnessDraft, setLocalHarnessDraft] = useState<string>(
-    () => (initial ?? initialContent).harnessPrompt ?? defaultHarnessPrompt,
-  );
-  const harnessDraft = controlledHarnessDraft ?? localHarnessDraft;
-  const setHarnessDraft = (next: string) => {
-    if (onControlledHarnessDraftChange) {
-      onControlledHarnessDraftChange(next);
-    } else {
-      setLocalHarnessDraft(next);
-    }
-  };
+  const {
+    content,
+    harness,
+    questionItems,
+    questionsText,
+    clientToolSchemaDrafts,
+    clientToolRowIds,
+    versionNotes,
+  } = workspace;
 
-  const [localVersionNotes, setLocalVersionNotes] = useState("");
-  const versionNotes = controlledVersionNotes ?? localVersionNotes;
-  const setVersionNotes = (next: string) => {
-    if (onControlledVersionNotesChange) {
-      onControlledVersionNotesChange(next);
-    } else {
-      setLocalVersionNotes(next);
-    }
-  };
-
-  const [clientToolSchemaDrafts, setClientToolSchemaDrafts] = useState(() =>
-    (content.tools.mode === "configured" ? content.tools.clientTools : []).map((tool) =>
-      JSON.stringify(tool.inputSchema, null, 2),
-    ),
-  );
-  const [clientToolRowIds, setClientToolRowIds] = useState(() =>
-    (content.tools.mode === "configured" ? content.tools.clientTools : []).map(() =>
-      crypto.randomUUID(),
-    ),
-  );
   const [expandedClientTools, setExpandedClientTools] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [questionsText, setQuestionsText] = useState(() => content.suggestedQuestions.join("\n"));
-  const [questionItems, setQuestionItems] = useState<
-    readonly { readonly id: string; readonly text: string }[]
-  >(() => content.suggestedQuestions.map((text) => ({ id: crypto.randomUUID(), text })));
   const [scope, setScope] = useState("all_tenants");
   const [tenantIds, setTenantIds] = useState("");
   const [error, setError] = useState<string>();
@@ -411,7 +379,7 @@ export function AgentDefinitionEditor({
   const instructionError = validateOperatorInstructionsInput(content.operatorInstructions);
   const instructionsMessage =
     instructionError ?? (submitted && missingInstructions ? "请填写 Operator 指令。" : undefined);
-  const harnessError = validateHarnessPromptInput(harnessDraft, defaultHarnessPrompt);
+  const harnessError = validateHarnessPromptInput(harness);
 
   const pinnedModels = useMemo(
     () => new Map(pinnedModelOptions.map((model) => [pinnedModelKey(model), model])),
@@ -449,7 +417,10 @@ export function AgentDefinitionEditor({
     field: K,
     value: AgentRevisionContentDto[K],
   ) {
-    setContentState((previous) => ({ ...previous, [field]: value }));
+    updateWorkspace((previous) => ({
+      ...previous,
+      content: { ...previous.content, [field]: value },
+    }));
   }
 
   function switchToolsMode(nextMode: "platform_default" | "configured") {
@@ -466,40 +437,68 @@ export function AgentDefinitionEditor({
               toolCallingMode: "native",
             };
     const definitions = tools.mode === "configured" ? tools.clientTools : [];
-    setClientToolSchemaDrafts(definitions.map((t) => JSON.stringify(t.inputSchema, null, 2)));
-    setClientToolRowIds(definitions.map(() => crypto.randomUUID()));
-    change("tools", tools);
+    updateWorkspace((previous) => ({
+      ...previous,
+      content: { ...previous.content, tools },
+      clientToolSchemaDrafts: definitions.map((t) => JSON.stringify(t.inputSchema, null, 2)),
+      clientToolRowIds: definitions.map(() => crypto.randomUUID()),
+    }));
   }
 
   function addClientTool() {
     if (!configured || configured.clientTools.length >= 64) return;
     const rowId = crypto.randomUUID();
     const defaultSchema = { type: "object", properties: {}, additionalProperties: false };
-    change("tools", {
-      ...configured,
-      clientTools: [
-        ...configured.clientTools,
-        {
-          name: "",
-          description: "",
-          inputSchema: defaultSchema,
+    updateWorkspace((previous) => {
+      if (previous.content.tools.mode !== "configured") return previous;
+      return {
+        ...previous,
+        content: {
+          ...previous.content,
+          tools: {
+            ...previous.content.tools,
+            clientTools: [
+              ...previous.content.tools.clientTools,
+              {
+                name: "",
+                description: "",
+                inputSchema: defaultSchema,
+              },
+            ],
+          },
         },
-      ],
+        clientToolSchemaDrafts: [
+          ...previous.clientToolSchemaDrafts,
+          JSON.stringify(defaultSchema, null, 2),
+        ],
+        clientToolRowIds: [...previous.clientToolRowIds, rowId],
+      };
     });
-    setClientToolSchemaDrafts((previous) => [...previous, JSON.stringify(defaultSchema, null, 2)]);
-    setClientToolRowIds((previous) => [...previous, rowId]);
     setExpandedClientTools((previous) => new Set([...previous, rowId]));
   }
 
   function removeClientTool(index: number) {
     if (!configured) return;
     const removedId = clientToolRowIds[index];
-    change("tools", {
-      ...configured,
-      clientTools: configured.clientTools.filter((_, itemIndex) => itemIndex !== index),
+    updateWorkspace((previous) => {
+      if (previous.content.tools.mode !== "configured") return previous;
+      return {
+        ...previous,
+        content: {
+          ...previous.content,
+          tools: {
+            ...previous.content.tools,
+            clientTools: previous.content.tools.clientTools.filter(
+              (_, itemIndex) => itemIndex !== index,
+            ),
+          },
+        },
+        clientToolSchemaDrafts: previous.clientToolSchemaDrafts.filter(
+          (_, itemIndex) => itemIndex !== index,
+        ),
+        clientToolRowIds: previous.clientToolRowIds.filter((_, itemIndex) => itemIndex !== index),
+      };
     });
-    setClientToolSchemaDrafts((previous) => previous.filter((_, itemIndex) => itemIndex !== index));
-    setClientToolRowIds((previous) => previous.filter((_, itemIndex) => itemIndex !== index));
     if (removedId) {
       setExpandedClientTools((previous) => {
         const next = new Set(previous);
@@ -507,6 +506,38 @@ export function AgentDefinitionEditor({
         return next;
       });
     }
+  }
+
+  function updateClientToolSchemaDraft(index: number, nextSchemaText: string) {
+    updateWorkspace((previous) => ({
+      ...previous,
+      clientToolSchemaDrafts: previous.clientToolSchemaDrafts.map((schema, schemaIndex) =>
+        schemaIndex === index ? nextSchemaText : schema,
+      ),
+    }));
+  }
+
+  function updateQuestionItems(
+    updater: (
+      current: AgentDraftWorkspace["questionItems"],
+    ) => AgentDraftWorkspace["questionItems"],
+  ) {
+    updateWorkspace((previous) => {
+      const nextItems = updater(previous.questionItems);
+      return {
+        ...previous,
+        questionItems: nextItems,
+        questionsText: nextItems.map((entry) => entry.text).join("\n"),
+      };
+    });
+  }
+
+  function updateQuestionsText(nextText: string) {
+    updateWorkspace((previous) => ({
+      ...previous,
+      questionsText: nextText,
+      questionItems: lines(nextText).map((text) => ({ id: crypto.randomUUID(), text })),
+    }));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -520,11 +551,9 @@ export function AgentDefinitionEditor({
       if (harnessError) throw new Error(harnessError);
       if (unavailableModel) throw new Error("当前固定模型不可用，请重新选择。");
       const suggestedQuestions =
-        mode === "config"
+        mode === "config" || mode === "tools"
           ? questionItems.map((item) => item.text.trim()).filter(Boolean)
-          : mode === "tools"
-            ? [...content.suggestedQuestions]
-            : lines(questionsText);
+          : lines(questionsText);
       if (
         suggestedQuestions.length > 12 ||
         suggestedQuestions.some((item) => utf8ByteLength(item) > 500)
@@ -567,13 +596,7 @@ export function AgentDefinitionEditor({
                 return { ...tool, inputSchema: inputSchema as Record<string, unknown> };
               }),
             };
-      const payload = buildContentForSave(
-        content,
-        harnessDraft,
-        defaultHarnessPrompt,
-        suggestedQuestions,
-        tools,
-      );
+      const payload = buildContentForSave(content, harness, suggestedQuestions, tools);
       await onSave(
         payload,
         initial === undefined || mode === "create"
@@ -697,12 +720,22 @@ export function AgentDefinitionEditor({
               </label>
 
               <AgentHarnessPromptEditor
-                value={harnessDraft}
+                harness={harness}
                 defaultHarnessPrompt={defaultHarnessPrompt}
                 readOnly={false}
                 defaultOpen={false}
-                onChange={setHarnessDraft}
-                onReset={() => setHarnessDraft(defaultHarnessPrompt)}
+                onChangeText={(nextText) =>
+                  updateWorkspace((previous) => ({
+                    ...previous,
+                    harness: updateHarnessDraftText(nextText),
+                  }))
+                }
+                onReset={() =>
+                  updateWorkspace((previous) => ({
+                    ...previous,
+                    harness: resetHarnessDraftState(defaultHarnessPrompt),
+                  }))
+                }
               />
             </div>
           </Card>
@@ -801,7 +834,12 @@ export function AgentDefinitionEditor({
                   id={`${formId}-version-notes`}
                   maxLength={2000}
                   value={versionNotes}
-                  onChange={(event) => setVersionNotes(event.target.value)}
+                  onChange={(event) =>
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      versionNotes: event.target.value,
+                    }))
+                  }
                   placeholder="这次改了什么？仅供后台管理，不发送给模型"
                 />
               </label>
@@ -965,7 +1003,7 @@ export function AgentDefinitionEditor({
                         htmlType="button"
                         disabled={questionItems.length >= 12}
                         onClick={() =>
-                          setQuestionItems((current) => [
+                          updateQuestionItems((current) => [
                             ...current,
                             { id: crypto.randomUUID(), text: "" },
                           ])
@@ -987,7 +1025,7 @@ export function AgentDefinitionEditor({
                             disabled={readOnly}
                             placeholder="输入终端用户可一键发起的示例问题"
                             onChange={(event) =>
-                              setQuestionItems((current) =>
+                              updateQuestionItems((current) =>
                                 current.map((entry) =>
                                   entry.id === item.id
                                     ? { ...entry, text: event.target.value }
@@ -1001,7 +1039,7 @@ export function AgentDefinitionEditor({
                               size="small"
                               htmlType="button"
                               onClick={() =>
-                                setQuestionItems((current) =>
+                                updateQuestionItems((current) =>
                                   current.filter((entry) => entry.id !== item.id),
                                 )
                               }
@@ -1071,12 +1109,22 @@ export function AgentDefinitionEditor({
               </div>
 
               <AgentHarnessPromptEditor
-                value={harnessDraft}
+                harness={harness}
                 defaultHarnessPrompt={defaultHarnessPrompt}
                 readOnly={readOnly}
                 defaultOpen
-                onChange={setHarnessDraft}
-                onReset={() => setHarnessDraft(defaultHarnessPrompt)}
+                onChangeText={(nextText) =>
+                  updateWorkspace((previous) => ({
+                    ...previous,
+                    harness: updateHarnessDraftText(nextText),
+                  }))
+                }
+                onReset={() =>
+                  updateWorkspace((previous) => ({
+                    ...previous,
+                    harness: resetHarnessDraftState(defaultHarnessPrompt),
+                  }))
+                }
               />
             </div>
           </Card>
@@ -1219,7 +1267,12 @@ export function AgentDefinitionEditor({
                   aria-label="版本说明（可选，最多 2000 字符）"
                   maxLength={2000}
                   value={versionNotes}
-                  onChange={(event) => setVersionNotes(event.target.value)}
+                  onChange={(event) =>
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      versionNotes: event.target.value,
+                    }))
+                  }
                   placeholder="版本说明（可选，≤2000 字符，仅供后台管理，不发送给模型）"
                   style={{ maxWidth: 420 }}
                 />
@@ -1620,11 +1673,7 @@ export function AgentDefinitionEditor({
                                     status={schemaError ? "error" : ""}
                                     value={clientToolSchemaDrafts[index] ?? ""}
                                     onChange={(event) =>
-                                      setClientToolSchemaDrafts((previous) =>
-                                        previous.map((schema, schemaIndex) =>
-                                          schemaIndex === index ? event.target.value : schema,
-                                        ),
-                                      )
+                                      updateClientToolSchemaDraft(index, event.target.value)
                                     }
                                   />
                                   {schemaError && (
@@ -1684,7 +1733,12 @@ export function AgentDefinitionEditor({
                 aria-label="版本说明（可选，最多 2000 字符）"
                 maxLength={2000}
                 value={versionNotes}
-                onChange={(event) => setVersionNotes(event.target.value)}
+                onChange={(event) =>
+                  updateWorkspace((previous) => ({
+                    ...previous,
+                    versionNotes: event.target.value,
+                  }))
+                }
                 placeholder="版本说明（可选，≤2000 字符，仅供后台管理，不发送给模型）"
                 style={{ maxWidth: 420 }}
               />
@@ -1770,7 +1824,7 @@ export function AgentDefinitionEditor({
               rows={3}
               value={questionsText}
               disabled={readOnly}
-              onChange={(event) => setQuestionsText(event.target.value)}
+              onChange={(event) => updateQuestionsText(event.target.value)}
             />
           </label>
         </div>
@@ -1797,12 +1851,22 @@ export function AgentDefinitionEditor({
             </span>
           </label>
           <AgentHarnessPromptEditor
-            value={harnessDraft}
+            harness={harness}
             defaultHarnessPrompt={defaultHarnessPrompt}
             readOnly={readOnly}
             defaultOpen
-            onChange={setHarnessDraft}
-            onReset={() => setHarnessDraft(defaultHarnessPrompt)}
+            onChangeText={(nextText) =>
+              updateWorkspace((previous) => ({
+                ...previous,
+                harness: updateHarnessDraftText(nextText),
+              }))
+            }
+            onReset={() =>
+              updateWorkspace((previous) => ({
+                ...previous,
+                harness: resetHarnessDraftState(defaultHarnessPrompt),
+              }))
+            }
           />
           <label className="agent-field">
             <span>模型</span>
@@ -1950,13 +2014,7 @@ export function AgentDefinitionEditor({
                         rows={4}
                         disabled={readOnly}
                         value={clientToolSchemaDrafts[index] ?? ""}
-                        onChange={(event) =>
-                          setClientToolSchemaDrafts((previous) =>
-                            previous.map((schema, schemaIndex) =>
-                              schemaIndex === index ? event.target.value : schema,
-                            ),
-                          )
-                        }
+                        onChange={(event) => updateClientToolSchemaDraft(index, event.target.value)}
                       />
                     </div>
                     <div className="agent-field">
@@ -2149,7 +2207,9 @@ export function AgentDefinitionEditor({
             showCount
             disabled={readOnly}
             value={versionNotes}
-            onChange={(event) => setVersionNotes(event.target.value)}
+            onChange={(event) =>
+              updateWorkspace((previous) => ({ ...previous, versionNotes: event.target.value }))
+            }
             placeholder="这次改了什么？这个版本有什么特点？"
           />
         </label>

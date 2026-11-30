@@ -2,7 +2,10 @@ import type { EvaluationBatchSummary, EvaluationSuiteDetail } from "@hoox/protoc
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Empty, Segmented, Select, Space, Spin, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import type {
+  EvaluationRedesignAgentApiContract,
+  EvaluationRedesignApiContract,
+} from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
   changeReasonLabels,
@@ -19,17 +22,19 @@ import {
   outcomeLabels,
 } from "./evaluation-redesign-session.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
+import {
+  RevisionLabel,
+  formatRevisionLabel,
+  formatRevisionTooltip,
+  lookupRevisionLabel,
+  useAgentRevisionLabelMap,
+} from "./evaluation-revision-labels.js";
 
 const MAX_MATRIX_COLUMNS = 6;
 
-const revisionStatusLabels: Readonly<Record<"draft" | "published" | "revoked", string>> = {
-  draft: "草稿",
-  published: "已发布",
-  revoked: "已撤销",
-};
-
 export interface EvaluationMatrixPanelProps {
   readonly api: EvaluationRedesignApiContract;
+  readonly agents: EvaluationRedesignAgentApiContract;
   readonly session: string;
   readonly sessionToken: string | undefined;
   readonly suite: EvaluationSuiteDetail;
@@ -42,6 +47,7 @@ export interface EvaluationMatrixPanelProps {
 
 export function EvaluationMatrixPanel({
   api,
+  agents,
   session,
   sessionToken,
   suite,
@@ -186,13 +192,62 @@ export function EvaluationMatrixPanel({
     return [...byId.values()];
   }, [batchesQuery.data, extraBatches, columns]);
 
+  const revisionMap = useAgentRevisionLabelMap({
+    agents,
+    session,
+    definitionIds: allBatches.map((item) => item.target.definitionId),
+  });
+
   const batchOptions = useMemo(
     () =>
-      allBatches.map((item) => ({
-        value: item.batchId,
-        label: `${agentNameById.get(item.target.definitionId) ?? item.target.definitionId} · ${item.target.revisionId} (${revisionStatusLabels[item.target.revisionStatus]}) · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
-      })),
-    [allBatches, agentNameById],
+      allBatches.map((item) => {
+        const agentName = agentNameById.get(item.target.definitionId) ?? item.target.definitionId;
+        const info = lookupRevisionLabel(
+          revisionMap,
+          item.target.definitionId,
+          item.target.revisionId,
+        );
+        const revisionLabel = formatRevisionLabel({
+          info,
+          fallbackStatus: item.target.revisionStatus,
+        });
+        return {
+          value: item.batchId,
+          label: `${agentName} · ${revisionLabel} · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
+          title: formatRevisionTooltip({
+            revisionId: item.target.revisionId,
+            info,
+            batchId: item.batchId,
+          }),
+        };
+      }),
+    [allBatches, agentNameById, revisionMap],
+  );
+
+  const baselineOptions = useMemo(
+    () =>
+      columns.map((col) => {
+        const agentName = agentNameById.get(col.target.definitionId) ?? col.target.definitionId;
+        const info = lookupRevisionLabel(
+          revisionMap,
+          col.target.definitionId,
+          col.target.revisionId,
+        );
+        const revisionLabel = formatRevisionLabel({
+          info,
+          fallbackStatus: col.target.revisionStatus,
+        });
+        return {
+          value: col.batchId,
+          label: `${agentName} · ${revisionLabel}`,
+          title: formatRevisionTooltip({
+            revisionId: col.target.revisionId,
+            info,
+            batchId: col.batchId,
+          }),
+        };
+      }),
+    [columns, agentNameById, revisionMap],
   );
 
   const activeRowIndex = activeCell
@@ -254,14 +309,11 @@ export function EvaluationMatrixPanel({
               <span>基线列</span>
               <Select
                 aria-label="选择基线批次"
-                style={{ minWidth: 220 }}
+                style={{ minWidth: 240 }}
                 virtual={false}
                 disabled={columns.length === 0}
                 value={effectiveBaselineId ?? undefined}
-                options={columns.map((col) => ({
-                  value: col.batchId,
-                  label: `${agentNameById.get(col.target.definitionId) ?? col.target.definitionId} · ${col.target.revisionId} (${revisionStatusLabels[col.target.revisionStatus]})`,
-                }))}
+                options={baselineOptions}
                 onChange={(value) => handleBaselineChange(value)}
               />
             </div>
@@ -318,12 +370,23 @@ export function EvaluationMatrixPanel({
                     <tr key={batch.batchId}>
                       <td className="eval-mono">{batch.batchId}</td>
                       <td>
-                        <strong>
-                          {agentNameById.get(batch.target.definitionId) ??
-                            batch.target.definitionId}
-                        </strong>{" "}
-                        · <span className="eval-mono">{batch.target.revisionId}</span>{" "}
-                        <Tag>{revisionStatusLabels[batch.target.revisionStatus]}</Tag>
+                        <div className="eval-target-inline">
+                          <strong>
+                            {agentNameById.get(batch.target.definitionId) ??
+                              batch.target.definitionId}
+                          </strong>
+                          <span>·</span>
+                          <RevisionLabel
+                            revisionId={batch.target.revisionId}
+                            info={lookupRevisionLabel(
+                              revisionMap,
+                              batch.target.definitionId,
+                              batch.target.revisionId,
+                            )}
+                            fallbackStatus={batch.target.revisionStatus}
+                            batchId={batch.batchId}
+                          />
+                        </div>
                       </td>
                       <td className="eval-mono">v{batch.suiteVersion}</td>
                       <td>
@@ -427,6 +490,11 @@ export function EvaluationMatrixPanel({
                     const isBaseline = col.batchId === effectiveBaselineId;
                     const agentName =
                       agentNameById.get(col.target.definitionId) ?? col.target.definitionId;
+                    const revisionInfo = lookupRevisionLabel(
+                      revisionMap,
+                      col.target.definitionId,
+                      col.target.revisionId,
+                    );
                     return (
                       <th
                         key={col.batchId}
@@ -435,20 +503,14 @@ export function EvaluationMatrixPanel({
                         <div className="eval-col-top">
                           <div className="eval-col-identity">
                             <strong>{agentName}</strong>
-                            <span className="eval-mono">{col.target.revisionId}</span>
+                            <RevisionLabel
+                              revisionId={col.target.revisionId}
+                              info={revisionInfo}
+                              fallbackStatus={col.target.revisionStatus}
+                              batchId={col.batchId}
+                            />
                           </div>
                           <Space size={4} wrap>
-                            <Tag
-                              color={
-                                col.target.revisionStatus === "published"
-                                  ? "success"
-                                  : col.target.revisionStatus === "revoked"
-                                    ? "error"
-                                    : "default"
-                              }
-                            >
-                              {revisionStatusLabels[col.target.revisionStatus]}
-                            </Tag>
                             {isBaseline ? (
                               <Tag color="green">基线</Tag>
                             ) : (
@@ -620,6 +682,15 @@ export function EvaluationMatrixPanel({
                                   ? "processing"
                                   : "default";
 
+                        const cellRevisionLabel = formatRevisionLabel({
+                          info: lookupRevisionLabel(
+                            revisionMap,
+                            col.target.definitionId,
+                            col.target.revisionId,
+                          ),
+                          fallbackStatus: col.target.revisionStatus,
+                        });
+
                         return (
                           <td
                             key={col.batchId}
@@ -629,7 +700,7 @@ export function EvaluationMatrixPanel({
                               type="button"
                               className="eval-cell-trigger"
                               disabled={!cell.canOpenDetail}
-                              aria-label={`查看 ${row.name} 在 ${col.target.revisionId} 的结果详情`}
+                              aria-label={`查看 ${row.name} 在 ${cellRevisionLabel} (${col.target.revisionId}) 的结果详情`}
                               onClick={() => {
                                 if (cell.canOpenDetail) {
                                   setActiveCell({ batchId: col.batchId, caseId: row.caseId });
@@ -714,6 +785,15 @@ export function EvaluationMatrixPanel({
             activeColumn
               ? (agentNameById.get(activeColumn.target.definitionId) ??
                 activeColumn.target.definitionId)
+              : undefined
+          }
+          revisionInfo={
+            activeColumn
+              ? lookupRevisionLabel(
+                  revisionMap,
+                  activeColumn.target.definitionId,
+                  activeColumn.target.revisionId,
+                )
               : undefined
           }
           hadContentAccess={hadContentAccess}

@@ -20,6 +20,7 @@ import {
   triggerBlobDownload,
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
+import { RevisionLabel, type RevisionLabelEntry } from "./evaluation-revision-labels.js";
 
 type TrajectoryData = EvaluationRedesignResponse<"getCaseTrajectory">["data"];
 type TrajectoryEvent = TrajectoryData["events"][number];
@@ -45,6 +46,7 @@ export interface EvaluationResultDrawerProps {
   readonly caseId: string;
   readonly column?: EvaluationMatrix["columns"][number] | undefined;
   readonly agentName?: string | undefined;
+  readonly revisionInfo?: RevisionLabelEntry | undefined;
   readonly hadContentAccess: boolean;
   readonly canPrev: boolean;
   readonly canNext: boolean;
@@ -64,6 +66,7 @@ export function EvaluationResultDrawer({
   caseId,
   column,
   agentName,
+  revisionInfo,
   hadContentAccess,
   canPrev,
   canNext,
@@ -248,12 +251,20 @@ export function EvaluationResultDrawer({
       ) : (
         <Space orientation="vertical" style={{ width: "100%" }} size={16}>
           <div className="eval-drawer-meta">
-            <span>
+            <span className="eval-target-inline">
               目标：
-              <strong>
-                {agentName ?? column?.target.definitionId ?? "—"} ·{" "}
-                <code className="eval-mono">{column?.target.revisionId ?? "—"}</code>
-              </strong>
+              <strong>{agentName ?? column?.target.definitionId ?? "—"}</strong>
+              {column ? (
+                <>
+                  <span>·</span>
+                  <RevisionLabel
+                    revisionId={column.target.revisionId}
+                    info={revisionInfo}
+                    fallbackStatus={column.target.revisionStatus}
+                    batchId={detail.batchId}
+                  />
+                </>
+              ) : null}
             </span>
             <span>
               批次：<code className="eval-mono">{detail.batchId}</code>

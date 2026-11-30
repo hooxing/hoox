@@ -25,6 +25,12 @@ import {
   gateStateInfo,
   isGatesBlockedError,
 } from "./evaluation-redesign-session.js";
+import {
+  type AgentRevisionSummaryItem,
+  RevisionLabel,
+  buildRevisionLabelMap,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
 
 const gatesKey = (definitionId: string) => ["admin-agent-evaluation-gates", definitionId] as const;
 const precheckKey = (definitionId: string, revisionId: string | undefined) =>
@@ -34,12 +40,14 @@ export function AgentEvaluationGatesPanel({
   api,
   definitionId,
   draftRevisionId,
+  revisions,
   onOpenSuite,
   onOpenLaunch,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly definitionId: string;
   readonly draftRevisionId?: string | undefined;
+  readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
@@ -87,6 +95,8 @@ export function AgentEvaluationGatesPanel({
     return map;
   }, [suitesQuery.data]);
 
+  const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
+
   const precheckBySuiteId = useMemo(() => {
     const map = new Map<string, EvaluationGateDecision>();
     for (const rule of precheckQuery.data?.rules ?? []) {
@@ -94,6 +104,10 @@ export function AgentEvaluationGatesPanel({
     }
     return map;
   }, [precheckQuery.data]);
+
+  const draftRevisionInfo = draftRevisionId
+    ? lookupRevisionLabel(revisionMap, definitionId, draftRevisionId)
+    : undefined;
 
   const activeRules = draftRules ?? gatesQuery.data?.rules ?? [];
   const isDirty = draftRules !== undefined;
@@ -191,6 +205,17 @@ export function AgentEvaluationGatesPanel({
             的发布门槛，每条规则可设为「阻断发布」或「仅告警」。发布事务自动核验最新完整同版批次，不随
             YAML 导出或覆盖。
           </Typography.Text>
+
+          {draftRevisionId && (
+            <div className="eval-redesign-muted-line eval-target-inline">
+              <span>当前预检草稿：</span>
+              <RevisionLabel
+                revisionId={draftRevisionId}
+                info={draftRevisionInfo}
+                fallbackStatus="draft"
+              />
+            </div>
+          )}
 
           {!gatesQuery.data.canManageGates && (
             <Alert
@@ -355,6 +380,19 @@ export function AgentEvaluationGatesPanel({
                                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                                   {stateMeta.description}
                                 </Typography.Text>
+                                {precheck.batchId && (
+                                  <div className="eval-redesign-muted-line eval-target-inline">
+                                    <span>证据批次：</span>
+                                    <RevisionLabel
+                                      revisionId={draftRevisionId}
+                                      info={draftRevisionInfo}
+                                      fallbackStatus="draft"
+                                      batchId={precheck.batchId}
+                                      copyValue={precheck.batchId}
+                                      copyLabel="复制批次 ID"
+                                    />
+                                  </div>
+                                )}
                               </Space>
                             ) : (
                               <Typography.Text type="secondary">保存后刷新预检</Typography.Text>
@@ -417,6 +455,7 @@ export function AgentPublishGateModal({
   api,
   definitionId,
   revisionId,
+  revisions,
   expectedGeneration,
   onClose,
   onPublished,
@@ -427,6 +466,7 @@ export function AgentPublishGateModal({
   readonly api: EvaluationRedesignApiContract;
   readonly definitionId: string;
   readonly revisionId: string;
+  readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
   readonly expectedGeneration: number;
   readonly onClose: () => void;
   readonly onPublished: (result: AdminPublishAgentRevisionWithGatesResult) => Promise<void> | void;
@@ -470,6 +510,9 @@ export function AgentPublishGateModal({
     return map;
   }, [suitesQuery.data]);
 
+  const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
+  const targetRevisionInfo = lookupRevisionLabel(revisionMap, definitionId, revisionId);
+
   const publishMutation = useMutation({
     gcTime: 0,
     mutationFn: () =>
@@ -511,6 +554,10 @@ export function AgentPublishGateModal({
       }}
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={14}>
+        <div className="eval-redesign-muted-line eval-target-inline">
+          <span>待发布版本：</span>
+          <RevisionLabel revisionId={revisionId} info={targetRevisionInfo} fallbackStatus="draft" />
+        </div>
         <Typography.Text type="secondary">
           以下预检仅作发布前提示；最终放行、告警或阻断以服务端发布事务中的实时校验结果为准。
         </Typography.Text>
@@ -575,13 +622,28 @@ export function AgentPublishGateModal({
                           </Tag>
                           <Tag color={meta.color}>{meta.label}</Tag>
                         </Space>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          门槛 ≥ {formatBpsAsPercent(rule.minimumPassRateBps)}
-                          {rule.passRate !== undefined
-                            ? ` · 实测 ${formatPassRate(rule.passRate)}`
-                            : " · 尚无同版完整实测"}
-                          {rule.batchId ? ` · 批次 ${rule.batchId}` : ""}
-                        </Typography.Text>
+                        <div className="eval-redesign-muted-line eval-target-inline">
+                          <span>
+                            门槛 ≥ {formatBpsAsPercent(rule.minimumPassRateBps)}
+                            {rule.passRate !== undefined
+                              ? ` · 实测 ${formatPassRate(rule.passRate)}`
+                              : " · 尚无同版完整实测"}
+                          </span>
+                          {rule.batchId && (
+                            <>
+                              <span>·</span>
+                              <span>证据批次：</span>
+                              <RevisionLabel
+                                revisionId={revisionId}
+                                info={targetRevisionInfo}
+                                fallbackStatus="draft"
+                                batchId={rule.batchId}
+                                copyValue={rule.batchId}
+                                copyLabel="复制批次 ID"
+                              />
+                            </>
+                          )}
+                        </div>
                       </Space>
                       <Space size={4}>
                         {onOpenSuite && (

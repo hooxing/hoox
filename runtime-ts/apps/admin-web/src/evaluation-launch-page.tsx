@@ -18,6 +18,14 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
+import {
+  RevisionLabel,
+  type RevisionLabelEntry,
+  buildRevisionLabelMap,
+  formatRevisionLabel,
+  formatRevisionTooltip,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
 
 const MAX_LAUNCH_TARGETS = 6;
 
@@ -25,7 +33,7 @@ interface SelectedTarget {
   readonly definitionId: string;
   readonly definitionName: string;
   readonly revisionId: string;
-  readonly revisionLabel: string;
+  readonly revisionInfo?: RevisionLabelEntry | undefined;
   readonly revisionStatus: "draft" | "published";
 }
 
@@ -108,6 +116,11 @@ function SessionLaunchPage({
     [suitesQuery.data],
   );
 
+  const pickerRevisionMap = useMemo(
+    () => buildRevisionLabelMap(revisionsQuery.data?.items ?? []),
+    [revisionsQuery.data],
+  );
+
   const testableRevisions = useMemo(
     () =>
       (revisionsQuery.data?.items ?? []).filter(
@@ -131,7 +144,11 @@ function SessionLaunchPage({
         definitionId: initialTarget.definitionId,
         definitionName: matchedAgent?.revision?.displayName ?? initialTarget.definitionId,
         revisionId: matchedRevision.id,
-        revisionLabel: `版本 ${matchedRevision.revision} · ${matchedRevision.displayName}`,
+        revisionInfo: lookupRevisionLabel(
+          pickerRevisionMap,
+          initialTarget.definitionId,
+          matchedRevision.id,
+        ),
         revisionStatus: matchedRevision.status,
       },
     ]);
@@ -140,6 +157,7 @@ function SessionLaunchPage({
     targets.length,
     definitionsQuery.data,
     revisionsQuery.data,
+    pickerRevisionMap,
     testableRevisions,
   ]);
 
@@ -250,7 +268,7 @@ function SessionLaunchPage({
         definitionId: pickerDefinitionId,
         definitionName: agent?.revision?.displayName ?? pickerDefinitionId,
         revisionId: rev.id,
-        revisionLabel: `版本 ${rev.revision} · ${rev.displayName}`,
+        revisionInfo: lookupRevisionLabel(pickerRevisionMap, pickerDefinitionId, rev.id),
         revisionStatus: rev.status,
       },
     ]);
@@ -448,15 +466,19 @@ function SessionLaunchPage({
                 />
                 <Select
                   aria-label="目标 Revision"
-                  placeholder={pickerDefinitionId ? "选择草稿或已发布 Revision" : "请先选择 Agent"}
+                  placeholder={pickerDefinitionId ? "选择草稿或已发布版本" : "请先选择 Agent"}
                   disabled={!pickerDefinitionId}
                   loading={revisionsQuery.isLoading}
                   virtual={false}
                   value={pickerRevisionId || undefined}
-                  options={testableRevisions.map((rev) => ({
-                    value: rev.id,
-                    label: `版本 ${rev.revision} · ${rev.status === "published" ? "已发布" : "草稿"} · ${rev.id}`,
-                  }))}
+                  options={testableRevisions.map((rev) => {
+                    const info = lookupRevisionLabel(pickerRevisionMap, pickerDefinitionId, rev.id);
+                    return {
+                      value: rev.id,
+                      label: formatRevisionLabel({ info, fallbackStatus: rev.status }),
+                      title: formatRevisionTooltip({ revisionId: rev.id, info }),
+                    };
+                  })}
                   onChange={(value) => setPickerRevisionId(value ?? "")}
                 />
                 <Button
@@ -483,12 +505,11 @@ function SessionLaunchPage({
                         <div className="eval-target-card-top">
                           <Space wrap size={6}>
                             <strong>{target.definitionName}</strong>
-                            <Tag className="eval-mono">{target.revisionId}</Tag>
-                            <Tag
-                              color={target.revisionStatus === "published" ? "success" : "default"}
-                            >
-                              {target.revisionStatus === "published" ? "已发布" : "草稿"}
-                            </Tag>
+                            <RevisionLabel
+                              revisionId={target.revisionId}
+                              info={target.revisionInfo}
+                              fallbackStatus={target.revisionStatus}
+                            />
                           </Space>
                           <Button
                             size="small"

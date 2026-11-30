@@ -1670,4 +1670,449 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(container.querySelector('[aria-label="Harness 基础系统 Prompt差异"]')).not.toBeNull();
   });
+
+  it("生产路径定期与聚焦重验权限：授权有效时后台重刷不闪烁不丢输入，降权后自动卸载草稿并清除缓存", async () => {
+    vi.useFakeTimers();
+    const draftRevision: AgentRevisionDto = {
+      ...current,
+      id: "revision_prod_reauth_draft",
+      revision: 3,
+      status: "draft",
+      digest: "e".repeat(64),
+      content: {
+        ...current.content,
+        displayName: "生产重验草稿助手",
+        harnessPrompt: "SECRET_PROD_REAUTH_HARNESS",
+      },
+    };
+    const api = fixture(true);
+    const pendingPeriodic =
+      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
+    let listCallCount = 0;
+    let role: "manager" | "viewer" = "manager";
+    api.listAgentDefinitions.mockImplementation(() => {
+      listCallCount += 1;
+      if (listCallCount === 2) return pendingPeriodic.promise;
+      return Promise.resolve({
+        canManage: role === "manager",
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+    });
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition,
+      items: role === "manager" ? [summary(draftRevision), summary(current)] : [summary(current)],
+    }));
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
+      revisionId === draftRevision.id ? draftRevision : current,
+    );
+
+    // 显式模拟生产 app.tsx 中全局关闭 refetchOnWindowFocus 的 QueryClient 配置。
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    const flush = async (ms = 0) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await flush(10);
+      clickTab(container, "配置");
+      await flush(10);
+      select(field<HTMLSelectElement>(container, "查看版本"), draftRevision.id);
+      await flush(10);
+      act(() => button(container, "编辑为新草稿").click());
+      await flush(10);
+
+      const nameInput = field<HTMLInputElement>(container, "显示名称");
+      enter(nameInput, "生产重验防闪烁输入");
+      expect(container.textContent).toContain("SECRET_PROD_REAUTH_HARNESS");
+
+      // 不依赖测试主动 invalidateQueries：推进 2000ms 由生产定期重验自动触发后台重拉并挂起。
+      await flush(2000);
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+      // 挂起期间表单节点保持同一实例且不丢失未保存输入。
+      expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
+      expect(nameInput.value).toBe("生产重验防闪烁输入");
+
+      // 定期重验返回仍为管理员：编辑态稳定不闪烁。
+      pendingPeriodic.resolve({
+        canManage: true,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+      await flush(10);
+      expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
+      expect(nameInput.value).toBe("生产重验防闪烁输入");
+
+      // 另一处降权为 viewer 后，当前页面重获焦点即由生产 focus 监听自动触发重验并清场。
+      role = "viewer";
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await flush(10);
+      expect(api.listAgentDefinitions.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(container.textContent).not.toContain("SECRET_PROD_REAUTH_HARNESS");
+      expect(container.textContent).not.toContain("生产重验防闪烁输入");
+      expect(container.textContent).not.toContain("编辑为新草稿");
+      expect(container.textContent).not.toContain("评测与门槛");
+      const cachedPayloads = queryClient
+        .getQueryCache()
+        .findAll()
+        .map((entry) => JSON.stringify(entry.state.data ?? ""));
+      expect(cachedPayloads.some((text) => text.includes("SECRET_PROD_REAUTH_HARNESS"))).toBe(
+        false,
+      );
+    } finally {
+      pendingPeriodic.resolve({
+        canManage: false,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+      act(() => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("已知草稿返回 404 时立即隐藏当前缓存草稿并复核角色；普通非草稿 404 不误判登出", async () => {
+    const draftA: AgentRevisionDto = {
+      ...current,
+      id: "revision_draft_a",
+      revision: 3,
+      status: "draft",
+      digest: "f".repeat(64),
+      content: {
+        ...current.content,
+        displayName: "缓存草稿 A",
+        harnessPrompt: "SECRET_CACHED_DRAFT_A",
+      },
+    };
+    const draftB: AgentRevisionDto = {
+      ...draftA,
+      id: "revision_draft_b",
+      revision: 4,
+      content: { ...draftA.content, displayName: "对比草稿 B" },
+    };
+
+    const api = fixture(true);
+    const recheckList =
+      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
+    let role: "manager" | "viewer" = "manager";
+    let listCalls = 0;
+    api.listAgentDefinitions.mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 2) return recheckList.promise;
+      return Promise.resolve({
+        canManage: role === "manager",
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+    });
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition,
+      items:
+        role === "manager"
+          ? [summary(draftB), summary(draftA), summary(current)]
+          : [summary(current)],
+    }));
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === draftA.id) return draftA;
+      if (revisionId === draftB.id) throw new AdminApiError("版本不存在", 404, false);
+      return current;
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "detail", id: definition.id }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+      clickTab(container, "版本与发布");
+      await settle();
+      select(field<HTMLSelectElement>(container, "当前查看"), draftA.id);
+      await settle();
+      expect(container.textContent).toContain("SECRET_CACHED_DRAFT_A");
+
+      // 对比读取另一已知草稿收到 404：即使角色复核尚未返回，也必须立即隐藏已缓存的草稿 A。
+      select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
+      await settle();
+      expect(container.textContent).not.toContain("SECRET_CACHED_DRAFT_A");
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+
+      // 角色复核返回降权：稳定切入只读视图且清除草稿缓存。
+      role = "viewer";
+      recheckList.resolve({
+        canManage: false,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+      await settle();
+      expect(container.textContent).not.toContain("SECRET_CACHED_DRAFT_A");
+      expect(container.textContent).not.toContain("编辑为新草稿");
+    } finally {
+      recheckList.resolve({
+        canManage: false,
+        defaultHarnessPrompt,
+        builtinToolLimit: ["read"],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [{ definition, revision: summary(current) }],
+      });
+      act(() => root.unmount());
+      container.remove();
+    }
+
+    // 普通已发布版本返回 404：不应被误判为登出。
+    const ordinaryApi = fixture(true);
+    ordinaryApi.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === previous.id) throw new AdminApiError("历史版本不存在", 404, false);
+      return current;
+    });
+    const ordinaryView = render(
+      <AgentDefinitionsPage
+        api={ordinaryApi}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(ordinaryView, "版本与发布");
+    await settle();
+    select(field<HTMLSelectElement>(ordinaryView, "对比版本"), previous.id);
+    await settle();
+    expect(ordinaryView.textContent).toContain("历史版本不存在");
+    expect(ordinaryView.textContent).not.toContain("会话已失效或权限已变更");
+  });
+
+  it("编辑草稿期间执行保存可用范围与撤销其他版本保留草稿与原 generation，离开页面按钮先确认", async () => {
+    const api = fixture(true);
+    const onOpenPlayground = vi.fn();
+    const onOpenEvaluations = vi.fn();
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+        onOpenPlayground={onOpenPlayground}
+        onOpenEvaluations={onOpenEvaluations}
+      />,
+    );
+    await settle();
+    clickTab(container, "配置");
+    await settle();
+    act(() => button(container, "编辑为新草稿").click());
+    await settle();
+
+    enter(field<HTMLInputElement>(container, "显示名称"), "保留中的草稿名称");
+    const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Harness 基础系统 Prompt"]',
+    );
+    if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
+    enter(harnessTextarea, "保留中的自定义 Harness");
+
+    // 切到概览并保存「可用范围」：不应静默丢弃草稿。
+    clickTab(container, "概览");
+    await settle();
+    act(() => button(container, "设置可用范围").click());
+    await settle();
+    select(field<HTMLSelectElement>(container, "可用范围"), "all_tenants");
+    act(() => button(container, "保存可用范围").click());
+    await settle();
+    expect(api.setAgentAvailability).toHaveBeenCalledTimes(1);
+
+    // 切到版本与发布并撤销另一已发布版：同样不应静默丢弃草稿。
+    clickTab(container, "版本与发布");
+    await settle();
+    const revokeButtons = Array.from(container.querySelectorAll("button")).filter(
+      (item) => item.textContent?.replace(/\s+/gu, "") === "撤销",
+    );
+    const oldRevokeBtn = revokeButtons[revokeButtons.length - 1];
+    if (!oldRevokeBtn) throw new Error("未找到旧版撤销按钮");
+    act(() => oldRevokeBtn.click());
+    await settle();
+    const revokeDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!revokeDialog) throw new Error("未打开撤销确认");
+    enter(field<HTMLTextAreaElement>(revokeDialog, "撤销原因"), "清理旧版");
+    act(() => button(revokeDialog, "确认撤销").click());
+    await settle();
+    expect(api.revokeAgentRevision).toHaveBeenCalledTimes(1);
+
+    // 切回配置页：未保存改动完好保留，且保存时沿用初始 generation（冲突保护不丢失）。
+    clickTab(container, "配置");
+    await settle();
+    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
+    expect(
+      container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Harness 基础系统 Prompt"]')
+        ?.value,
+    ).toBe("保留中的自定义 Harness");
+
+    // 点击「Playground 试跑」先弹出脏稿确认，取消则不离开且保留草稿。
+    act(() => button(container, "Playground 试跑").click());
+    await settle();
+    expect(onOpenPlayground).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLElement>('[role="dialog"]')?.textContent).toContain(
+      "放弃当前未保存的草稿改动？",
+    );
+    act(() => button(document.body, "继续编辑").click());
+    await settle();
+    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
+
+    // 冲突保护验证：此时保存草稿仍沿用开始编辑时的原始 generation（3），不静默覆盖新 generation。
+    api.saveAgentRevision.mockRejectedValueOnce(new Error("版本已更新，请刷新后重试"));
+    act(() => button(container, "保存新草稿").click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledWith(
+      definition.id,
+      expect.objectContaining({ expectedGeneration: definition.generation }),
+    );
+    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
+
+    // 点击「查看评测记录」弹出确认，确认后才执行跳转。
+    act(() => button(container, "查看评测记录").click());
+    await settle();
+    expect(onOpenEvaluations).not.toHaveBeenCalled();
+    act(() => button(document.body, "放弃改动并继续").click());
+    await settle();
+    expect(onOpenEvaluations).toHaveBeenCalledExactlyOnceWith(definition.id);
+  });
+
+  it("新建 Agent 请求在途时切换会话或降权，迟到的创建响应不得触发新会话路由跳转", async () => {
+    const pendingCreate =
+      Promise.withResolvers<
+        Awaited<ReturnType<AgentDefinitionApiContract["createAgentDefinition"]>>
+      >();
+    let role: "manager" | "viewer" = "manager";
+    const onOpen = vi.fn();
+    const api = fixture(true);
+    api.listAgentDefinitions.mockImplementation(async () => ({
+      canManage: role === "manager",
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition, revision: summary(current) }],
+    }));
+    api.createAgentDefinition.mockImplementation(() => pendingCreate.promise);
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      const futureExpiry = new Date(Date.now() + 3_600_000).toISOString();
+      storeAdminSession({
+        accessToken: "hoox_session_creator_a",
+        expiresAt: futureExpiry,
+      });
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <AgentDefinitionsPage
+              api={api}
+              evaluationRedesignApi={evaluationFixture()}
+              destination={{ kind: "create" }}
+              onOpen={onOpen}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+      await settle();
+
+      enter(field<HTMLInputElement>(container, "显示名称（必填）"), "待创建的草稿");
+      enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "测试迟到创建响应");
+      enter(field<HTMLTextAreaElement>(container, "Operator 指令（必填）"), "测试指令");
+      act(() => button(container, "保存为第 1 版草稿").click());
+      await settle();
+      expect(api.createAgentDefinition).toHaveBeenCalledTimes(1);
+
+      // 创建仍在途时切换为另一只读会话。
+      role = "viewer";
+      act(() => {
+        storeAdminSession({
+          accessToken: "hoox_session_viewer_c",
+          expiresAt: futureExpiry,
+        });
+      });
+      await settle();
+      expect(container.textContent).toContain("当前账号只有已发布版本的读取权限");
+
+      // 旧会话创建响应迟到：必须被丢弃，不得调用 onOpen 改变新会话路由。
+      await act(async () => {
+        pendingCreate.resolve({
+          definition: { ...definition, id: "agent_late_created" },
+          revision: current,
+        });
+        await Promise.resolve();
+      });
+      await settle();
+      expect(onOpen).not.toHaveBeenCalled();
+    } finally {
+      pendingCreate.resolve({ definition, revision: current });
+      act(() => root.unmount());
+      container.remove();
+      storeAdminSession(undefined);
+    }
+  });
 });

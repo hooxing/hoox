@@ -7,12 +7,26 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
+import { AdminApiError } from "./api.js";
 
 export const HARNESS_SHORT_HINT = "这是 Agent 的基础行为说明，修改会影响所有对话";
 export const HARNESS_DEFAULT_DISPLAY_LABEL = "使用平台默认";
 export const DEFAULT_DIFF_VISIBLE_LINES = 120;
 export const MAX_DIFF_EXPANDED_LINES = 400;
 const DIFF_CONTEXT_LINES = 3;
+
+export const agentPermissionReauthorize = {
+  staleTime: 0,
+  gcTime: 0,
+  refetchOnMount: "always",
+  refetchOnWindowFocus: "always",
+  refetchInterval: 2_000,
+  retry: false,
+} as const;
+
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof AdminApiError && error.status === 404;
+}
 
 const instructionDynamicValue = /\$\{[^}]+\}|\{\{[^}]+\}\}/u;
 const harnessStructuralMarker =

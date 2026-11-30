@@ -30,9 +30,9 @@ WHERE selected.id=ANY(string_to_array(current_setting('app.evaluation_matrix_col
 DO $$ BEGIN
   EXECUTE format('CREATE POLICY evaluation_matrix_batches_owner ON agent_evaluation_runs FOR SELECT TO %I USING (true)',current_user);
   EXECUTE format('CREATE POLICY evaluation_matrix_results_owner ON agent_evaluation_results FOR SELECT TO %I USING (true)',current_user);
-  EXECUTE format('GRANT SELECT ON admin_evaluation_matrix_cells,admin_evaluation_reviewer_differences TO %I',current_setting('app.admin_control_role'));
 END $$;
 
+-- 共享运行表只读，避免建索引或装外键触发器时阻塞普通 Run 写入。证据绑定由运行角色的写入策略校验。
 CREATE TABLE evaluation_tool_argument_evidence (
   tenant_id text NOT NULL,
   run_id text NOT NULL,
@@ -45,14 +45,10 @@ CREATE TABLE evaluation_tool_argument_evidence (
   argument_bytes integer NOT NULL CHECK (argument_bytes BETWEEN 0 AND 4096),
   expires_at timestamptz NOT NULL,
   PRIMARY KEY (tenant_id,attempt_id,call_id),
-  FOREIGN KEY (tenant_id,run_id,attempt_id) REFERENCES execution_attempts(tenant_id,run_id,attempt_id),
-  FOREIGN KEY (tenant_id,attempt_id,call_id,tool_name) REFERENCES effect_invocations(tenant_id,attempt_id,call_id,tool_name),
   CHECK ((capture_status='limit')=(arguments IS NULL)),
   CHECK (arguments IS NULL OR jsonb_typeof(arguments)='object')
 );
 CREATE INDEX evaluation_tool_argument_expiration ON evaluation_tool_argument_evidence(expires_at);
-CREATE INDEX evaluation_tool_started_event ON run_events(tenant_id,attempt_id,(payload->>'callId'))
-  WHERE kind='agent_event' AND payload->>'type'='tool.started';
 ALTER TABLE evaluation_tool_argument_evidence ENABLE ROW LEVEL SECURITY;
 
 CREATE VIEW expired_evaluation_argument_evidence WITH (security_barrier=true) AS
@@ -143,7 +139,8 @@ CREATE VIEW admin_evaluation_selected_run_usage WITH (security_barrier=true) AS
 SELECT j.evaluation_run_id,j.case_id,j.tenant_id,j.run_id,
   u.input_tokens,u.output_tokens,u.cache_read_tokens,u.model_generation_ms,
   CASE WHEN a.status IN ('succeeded','failed','cancelled','recovery_required','abandoned')
-    AND a.finished_at>=a.created_at THEN extract(epoch FROM (a.finished_at-a.created_at))*1000 END AS latency_ms,
+    AND a.model_execution_started AND a.finished_at>=started.occurred_at
+    THEN extract(epoch FROM (a.finished_at-started.occurred_at))*1000 END AS latency_ms,
   CASE WHEN p.currency IS NOT NULL AND u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL
     AND u.cache_read_tokens IS NOT NULL
     AND (p.input_per_million IS NOT NULL OR p.output_per_million IS NOT NULL OR p.cache_read_per_million IS NOT NULL)
@@ -155,8 +152,15 @@ SELECT j.evaluation_run_id,j.case_id,j.tenant_id,j.run_id,
 FROM agent_evaluation_case_jobs j
 JOIN runs r ON r.tenant_id=j.tenant_id AND r.id=j.run_id AND r.origin='evaluation' AND j.run_origin='evaluation'
 LEFT JOIN run_model_pricing_snapshots p ON p.tenant_id=r.tenant_id AND p.run_id=r.id
-LEFT JOIN LATERAL (SELECT a.status,a.created_at,a.finished_at FROM execution_attempts a
+LEFT JOIN LATERAL (SELECT a.attempt_id,a.status,a.model_execution_started,a.finished_at FROM execution_attempts a
   WHERE a.tenant_id=r.tenant_id AND a.run_id=r.id ORDER BY a.created_at DESC,a.attempt_id DESC LIMIT 1) a ON true
+LEFT JOIN LATERAL (
+  SELECT e.occurred_at FROM run_events e
+  WHERE a.model_execution_started AND a.status IN ('succeeded','failed','cancelled','recovery_required','abandoned')
+    AND e.tenant_id=r.tenant_id AND e.attempt_id=a.attempt_id AND e.kind='attempt_state_changed'
+    AND e.payload->>'status'='running' AND e.payload->>'stage'='model_execution_started'
+  ORDER BY e.sequence LIMIT 1
+) started ON true
 LEFT JOIN LATERAL (
   SELECT sum(m.value) FILTER (WHERE m.metric_name='model_input_tokens') AS input_tokens,
     sum(m.value) FILTER (WHERE m.metric_name='model_output_tokens') AS output_tokens,
@@ -169,14 +173,40 @@ WHERE j.evaluation_run_id=ANY(string_to_array(current_setting('app.evaluation_us
  AND EXISTS (SELECT 1 FROM platform_control_operators actor WHERE actor.user_id=current_setting('app.user_id',true)
    AND actor.status='active' AND actor.role IN ('admin','operator'));
 
-DO $$ DECLARE runtime_role text:=nullif(current_setting('app.runtime_role',true),'');
+-- 默认权限可能包含其他服务角色；只清理新对象，既有业务表不重新装配。
+DO $$ DECLARE
+  runtime_role text:=nullif(current_setting('app.runtime_role',true),'');
+  relation_name text;
+  grantee_id oid;
 BEGIN
-  EXECUTE format('GRANT SELECT ON admin_evaluation_cell,admin_evaluation_cell_snapshot,admin_evaluation_cell_attempts,admin_evaluation_cell_events,admin_evaluation_argument_review,admin_evaluation_selected_run_usage TO %I',current_setting('app.admin_control_role'));
+  FOREACH relation_name IN ARRAY ARRAY['evaluation_tool_argument_evidence','expired_evaluation_argument_evidence',
+    'admin_evaluation_matrix_cells','admin_evaluation_reviewer_differences','admin_evaluation_cell',
+    'admin_evaluation_cell_snapshot','admin_evaluation_cell_attempts','admin_evaluation_cell_events',
+    'admin_evaluation_argument_review','admin_evaluation_selected_run_usage'] LOOP
+    FOR grantee_id IN
+      SELECT DISTINCT acl.grantee FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
+      WHERE c.oid=to_regclass(format('%I.%I',current_schema(),relation_name)) AND acl.grantee<>c.relowner
+    LOOP
+      EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE %I.%I FROM %s',current_schema(),relation_name,
+        CASE WHEN grantee_id=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(grantee_id)) END);
+    END LOOP;
+  END LOOP;
+  EXECUTE format('GRANT SELECT ON admin_evaluation_matrix_cells,admin_evaluation_reviewer_differences,admin_evaluation_cell,admin_evaluation_cell_snapshot,admin_evaluation_cell_attempts,admin_evaluation_cell_events,admin_evaluation_argument_review,admin_evaluation_selected_run_usage TO %I',current_setting('app.admin_control_role'));
   EXECUTE format('GRANT SELECT,DELETE ON expired_evaluation_argument_evidence TO %I',current_setting('app.admin_control_role'));
   IF runtime_role IS NOT NULL THEN
     EXECUTE format('GRANT INSERT,SELECT(tenant_id,attempt_id,argument_bytes) ON evaluation_tool_argument_evidence TO %I',runtime_role);
     EXECUTE format('CREATE POLICY evaluation_arguments_runtime_budget ON evaluation_tool_argument_evidence FOR SELECT TO %I USING (tenant_id=current_setting(''app.tenant_id'',true))',runtime_role);
-    EXECUTE format('CREATE POLICY evaluation_arguments_runtime_write ON evaluation_tool_argument_evidence FOR INSERT TO %I WITH CHECK (NULLIF(current_setting(''app.user_id'',true),'''') IS NULL AND tenant_id=current_setting(''app.tenant_id'',true) AND EXISTS (SELECT 1 FROM runs r WHERE r.tenant_id=evaluation_tool_argument_evidence.tenant_id AND r.id=evaluation_tool_argument_evidence.run_id AND r.origin=''evaluation'') AND (
+    EXECUTE format('CREATE POLICY evaluation_arguments_runtime_write ON evaluation_tool_argument_evidence FOR INSERT TO %I WITH CHECK (NULLIF(current_setting(''app.user_id'',true),'''') IS NULL AND tenant_id=current_setting(''app.tenant_id'',true) AND EXISTS (SELECT 1 FROM runs r WHERE r.tenant_id=evaluation_tool_argument_evidence.tenant_id AND r.id=evaluation_tool_argument_evidence.run_id AND r.origin=''evaluation'') AND
+      EXISTS (SELECT 1 FROM execution_attempts a WHERE a.tenant_id=evaluation_tool_argument_evidence.tenant_id
+        AND a.run_id=evaluation_tool_argument_evidence.run_id AND a.attempt_id=evaluation_tool_argument_evidence.attempt_id) AND
+      EXISTS (SELECT 1 FROM effect_invocations i WHERE i.tenant_id=evaluation_tool_argument_evidence.tenant_id
+        AND i.attempt_id=evaluation_tool_argument_evidence.attempt_id AND i.call_id=evaluation_tool_argument_evidence.call_id
+        AND i.tool_name=evaluation_tool_argument_evidence.tool_name) AND
+      EXISTS (SELECT 1 FROM run_events e WHERE e.tenant_id=evaluation_tool_argument_evidence.tenant_id
+        AND e.attempt_id=evaluation_tool_argument_evidence.attempt_id AND e.sequence=evaluation_tool_argument_evidence.event_sequence
+        AND e.kind=''agent_event'' AND e.payload->>''type''=''tool.started''
+        AND e.payload->>''callId''=evaluation_tool_argument_evidence.call_id
+        AND e.payload->>''name''=evaluation_tool_argument_evidence.tool_name) AND (
       EXISTS (SELECT 1 FROM external_effect_permits p WHERE p.tenant_id=evaluation_tool_argument_evidence.tenant_id
         AND p.attempt_id=evaluation_tool_argument_evidence.attempt_id AND p.call_id=evaluation_tool_argument_evidence.call_id
         AND p.tool_name=evaluation_tool_argument_evidence.tool_name AND p.effect=''tool_execution'' AND p.consumed_at IS NOT NULL)

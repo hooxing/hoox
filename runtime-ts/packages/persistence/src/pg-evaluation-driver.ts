@@ -40,6 +40,8 @@ type ReviewUsage = {
 };
 // 写账不能占满下一断言的取证预算；每笔从确认用量起单独限时，含池等待和 COMMIT。
 const USAGE_APPEND_TIMEOUT_MS = 1_000;
+const ARGUMENT_RETENTION_TIMEOUT_MS = 1_000;
+type ArgumentRetentionIssue = "backlog" | "delete_failed" | "commit_unknown";
 type WriteFailure = "write_failed" | "commit_unknown";
 type UsageFailure = { assertionIndex: number; outcome: "attempt_denied" | WriteFailure };
 function writeFailure(error: unknown): WriteFailure {
@@ -87,7 +89,12 @@ export class PgEvaluationDriver {
       run: string,
       deadline: number,
     ) => Promise<EvaluationEvidence>,
-    private readonly options: { globalLimit: number; leaseMs: number; pollMs: number },
+    private readonly options: {
+      globalLimit: number;
+      leaseMs: number;
+      pollMs: number;
+      onArgumentRetentionIssue?: (issue: ArgumentRetentionIssue) => void;
+    },
     private readonly prepareReview?: (input: {
       readonly userId: string;
       readonly model: EvaluationReviewerModel;
@@ -108,7 +115,7 @@ export class PgEvaluationDriver {
     >,
     private readonly onTickMaintenance?: () => Promise<unknown>,
   ) {
-    for (const value of Object.values(options))
+    for (const value of [options.globalLimit, options.leaseMs, options.pollMs])
       if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("评测调度参数无效");
   }
   async claim(): Promise<Lease | undefined> {
@@ -489,16 +496,35 @@ export class PgEvaluationDriver {
       return result.rowCount === 1;
     });
   }
+  private async pruneExpiredArguments(): Promise<void> {
+    let issue: ArgumentRetentionIssue | undefined;
+    try {
+      const backlog = await withEvaluationDeadline(
+        this.pool,
+        performance.now() + ARGUMENT_RETENTION_TIMEOUT_MS,
+        async (sql) => {
+          await sql.query(`WITH expired AS (
+            SELECT tenant_id,attempt_id,call_id FROM expired_evaluation_argument_evidence
+            ORDER BY expires_at LIMIT 1000
+          ) DELETE FROM expired_evaluation_argument_evidence e USING expired x
+            WHERE (e.tenant_id,e.attempt_id,e.call_id)=(x.tenant_id,x.attempt_id,x.call_id)`);
+          const remaining = await sql.query<{ backlog: boolean }>(
+            "SELECT EXISTS (SELECT 1 FROM expired_evaluation_argument_evidence) AS backlog",
+          );
+          return remaining.rows[0]?.backlog === true;
+        },
+      );
+      if (backlog) issue = "backlog";
+    } catch (error) {
+      issue = error instanceof TransactionCommitUnknownError ? "commit_unknown" : "delete_failed";
+    }
+    if (issue) this.options.onArgumentRetentionIssue?.(issue);
+  }
+
   async tick() {
+    await this.pruneExpiredArguments();
     const lease = await this.claim();
     if (lease) await this.process(lease);
-    await this.pool
-      .query(`WITH expired AS (
-      SELECT tenant_id,attempt_id,call_id FROM expired_evaluation_argument_evidence
-      ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
-    ) DELETE FROM expired_evaluation_argument_evidence e USING expired x
-      WHERE (e.tenant_id,e.attempt_id,e.call_id)=(x.tenant_id,x.attempt_id,x.call_id)`)
-      .catch(() => undefined);
     await this.onTickMaintenance?.().catch(() => undefined);
     return !!lease;
   }

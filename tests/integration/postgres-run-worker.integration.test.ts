@@ -82,7 +82,7 @@ import {
   bootstrapEvaluationRole,
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
-import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -756,6 +756,116 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         DROP ROLE ${roles.map((role) => `"${role}"`).join(",")}`);
     }
     await admin?.end();
+  });
+
+  it("0044 提交前，普通 Run 仍能通过真实 Worker 事务追加事件", async () => {
+    const f = await fixture(`arguments-rollout-${suffix}`);
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "rollout-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("普通 Run 未领取");
+    const security = {
+      runtimeRole,
+      migratorRole,
+      skillPublisherRole,
+      workerCoordinatorRole,
+      teamCoordinatorRole,
+      adminControlRole,
+      webhookDispatcherRole,
+      trajectoryDirectoryRole,
+      schema,
+    };
+    const probe = createPostgresPool({
+      connectionString: runtimeConnectionString,
+      schema,
+      maxConnections: 1,
+    });
+    let tested = false;
+    let probeFailure: unknown;
+    try {
+      await probe.query("SET lock_timeout='500ms'");
+      await migrateDown(migrator, {
+        ...security,
+        targetVersion: 43,
+        allowDestructive: true,
+        environment: "test",
+      });
+      const pausedMigrator = {
+        async connect() {
+          const client = await migrator.connect();
+          return {
+            release: client.release.bind(client),
+            async query(sql: string, ...params: unknown[]) {
+              if (sql === "COMMIT")
+                try {
+                  // 执行完 0044、权限装配与校验；在锁还未释放时，从另一 Runtime 连接写入。
+                  const locks = await client.query<{ relname: string; mode: string }>(
+                    `SELECT c.relname,l.mode FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
+                    JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE l.pid=pg_backend_pid() AND n.nspname=$1
+                      AND c.relname IN ('run_events','execution_attempts','effect_invocations','runs')`,
+                    [schema],
+                  );
+                  console.info("[0044 shared locks]", locks.rows);
+                  expect(locks.rows).toContainEqual({
+                    relname: "run_events",
+                    mode: "AccessShareLock",
+                  });
+                  expect(
+                    locks.rows.every(({ mode }) =>
+                      ["AccessShareLock", "RowShareLock"].includes(mode),
+                    ),
+                  ).toBe(true);
+                  const callId = "rollout-probe";
+                  const name = "write";
+                  const writer = new PgExecutionPersistence(probe);
+                  expect(
+                    await writer.mutate(
+                      signed({
+                        idempotencyKey: `${claimed.snapshot.attempt.attemptId}/rollout`,
+                        fence: claimed.fence,
+                        expectedAttemptVersion: 0,
+                        events: [
+                          {
+                            schemaVersion: 1,
+                            kind: "agent_event",
+                            sequence: 0,
+                            payload: { type: "tool.started", callId, name },
+                          },
+                        ],
+                        effectInvocation: { callId, toolName: name },
+                        outbox: [],
+                      }),
+                    ),
+                  ).toMatchObject({ outcome: "applied" });
+                  expect(
+                    (
+                      await admin.query(
+                        `SELECT 1 FROM "${schema}".run_events WHERE tenant_id=$1 AND attempt_id=$2 AND sequence=0`,
+                        [f.scope.tenantId, claimed.snapshot.attempt.attemptId],
+                      )
+                    ).rowCount,
+                  ).toBe(1);
+                  tested = true;
+                } catch (error) {
+                  probeFailure = error;
+                  throw error;
+                }
+              return Reflect.apply(client.query, client, [sql, ...params]);
+            },
+          };
+        },
+      } as unknown as Pool;
+      await migrateUp(pausedMigrator, security).catch((error: unknown) => {
+        throw probeFailure ?? error;
+      });
+      expect(tested).toBe(true);
+    } finally {
+      await probe.end();
+      if (!tested) await migrateUp(migrator, security);
+    }
   });
 
   it("Playground Run 在执行与 PostgreSQL 写入边界都不能暂停正式定时任务", async () => {
@@ -5920,7 +6030,27 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       if (claimed.outcome !== "claimed") throw new Error("claim 失败");
       const attemptId = claimed.snapshot.attempt.attemptId;
-      for (let sequence = 0; sequence < amounts; sequence++) {
+      const parentCallId = "ptc-program";
+      expect(
+        await persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/ptc-root`,
+            fence: claimed.fence,
+            expectedAttemptVersion: 0,
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 0,
+                payload: { type: "tool.started", callId: parentCallId, name: "run_code" },
+              },
+            ],
+            outbox: [],
+            effectInvocation: { callId: parentCallId, toolName: "run_code" },
+          }),
+        ),
+      ).toMatchObject({ outcome: "applied" });
+      for (let sequence = 1; sequence <= amounts; sequence++) {
         const callId = `eval-call-${sequence}`;
         const toolName = "write";
         const registered = await persistence.mutate(
@@ -5933,7 +6063,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
                 schemaVersion: 1,
                 kind: "agent_event",
                 sequence,
-                payload: { type: "tool.started", callId, name: toolName },
+                payload: { type: "tool.started", callId, name: toolName, parentCallId },
               },
             ],
             outbox: [],
@@ -5954,11 +6084,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           expectedAttemptVersion: sequence + 1,
           permit: issued.permit,
           evaluationArguments:
-            sequence === 0
+            sequence === 1
               ? { value: 1, password: "sensitive-placeholder" }
               : { text: "x".repeat(3800) },
         };
-        if (sequence === 0) {
+        if (sequence === 1) {
           const before = await admin.query(
             `SELECT 1 FROM "${schema}".evaluation_tool_argument_evidence WHERE tenant_id=$1`,
             [target.scope.tenantId],
@@ -5971,7 +6101,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         await expect(persistence.consumeExternalEffectPermit(input)).resolves.toMatchObject({
           outcome: "consumed",
         });
-        if (sequence === 0)
+        if (sequence === 1)
           await expect(
             persistence.consumeExternalEffectPermit({
               ...input,
@@ -5991,10 +6121,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       `SELECT capture_status,arguments,event_sequence FROM "${schema}".evaluation_tool_argument_evidence WHERE attempt_id=$1 ORDER BY event_sequence`,
       [attemptId],
     );
+    expect(stored.rows.some(({ event_sequence }) => event_sequence === "0")).toBe(false);
     expect(stored.rows[0]).toEqual({
       capture_status: "partial",
       arguments: { value: 1 },
-      event_sequence: "0",
+      event_sequence: "1",
     });
     expect(stored.rows.at(-1)).toMatchObject({ capture_status: "limit", arguments: null });
     const normal = await admin.query(

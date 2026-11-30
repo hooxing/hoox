@@ -609,6 +609,7 @@ export class PgEvaluationRepository {
     return withTransaction(
       this.pool,
       async (client) => {
+        await requireEvaluationRole(client, actorUserId);
         const contentAccess = await resolveActiveEvaluationContentAccess(client, actorUserId);
         return { contentAccess };
       },

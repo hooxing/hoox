@@ -2665,6 +2665,7 @@ async function activeTeamCoordinatorTablePolicy(
   // Team Coordinator 只为解散时的批量取消入队：订阅表仅有列级 SELECT（见 grantWebhookAccess），
   // Outbox 只保留继承自 Runtime 的 INSERT。
   policy.delete("tenant_webhooks");
+  policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
@@ -3603,8 +3604,12 @@ async function assertActiveRuntimeWhitelist(
     }
   }
 
-  if (tablePolicy.has("skill_namespace_publishers")) {
-    const namespaceSelect = await client.query<{
+  for (const [table, allowedColumns] of [
+    ["skill_namespace_publishers", ["user_id", "revoked_at"]],
+    ["evaluation_tool_argument_evidence", ["tenant_id", "attempt_id", "argument_bytes"]],
+  ] as const) {
+    if (!tablePolicy.has(table)) continue;
+    const selectedColumns = await client.query<{
       column_name: string;
       allowed: boolean;
     }>(
@@ -3617,15 +3622,15 @@ async function assertActiveRuntimeWhitelist(
               ) AS allowed
          FROM information_schema.columns column_state
         WHERE column_state.table_schema=$2
-          AND column_state.table_name='skill_namespace_publishers'
+          AND column_state.table_name=$3
         ORDER BY column_state.ordinal_position`,
-      [context.runtimeRole, context.schema],
+      [context.runtimeRole, context.schema, table],
     );
-    for (const row of namespaceSelect.rows) {
-      if (row.allowed !== ["user_id", "revoked_at"].includes(row.column_name)) {
+    for (const row of selectedColumns.rows) {
+      if (row.allowed !== allowedColumns.some((column) => column === row.column_name)) {
         throw new PersistenceError(
           "CONSTRAINT_VIOLATION",
-          `Runtime 命名空间授权列权限偏离白名单：${row.column_name}`,
+          `Runtime 列级 SELECT 权限偏离白名单：${table}.${row.column_name}`,
         );
       }
     }
@@ -5000,6 +5005,17 @@ async function assertWebhookBoundary(
     if (usage.rows[0]?.usage !== schemaUsage || usage.rows[0]?.create !== false)
       throw new PersistenceError("CONSTRAINT_VIOLATION", `${role} 的 Schema 权限偏离白名单`);
   }
+}
+
+/** 只校验已装配的权限，不以 ALTER POLICY 重绑既有角色。 */
+export async function verifyRuntimeAccessOnClient(
+  client: PoolClient,
+  context: MigrationSecurityContext,
+): Promise<void> {
+  await assertBootstrapContextSafe(client, context);
+  await assertActiveRuntimeWhitelist(client, context);
+  await assertWebhookBoundary(client, context, await findStaleSchedulerRoles(client, context));
+  await assertEvaluationRoleSafe(client, context.runtimeRole);
 }
 
 /** 在既有迁移事务中收敛 ACL，供 down 保证 DDL 与权限回收原子提交。 */

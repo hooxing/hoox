@@ -9,6 +9,7 @@ vi.mock("./role-bootstrap.js", () => ({
   assertMigrationContextSafe: vi.fn(),
   bootstrapRuntimeAccessOnClient: vi.fn(),
   teardownRuntimeSchemaAccessOnClient: vi.fn(),
+  verifyRuntimeAccessOnClient: vi.fn(),
 }));
 
 const security = {

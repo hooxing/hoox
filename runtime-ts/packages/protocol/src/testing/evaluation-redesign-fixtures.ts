@@ -203,7 +203,7 @@ export const evaluationRedesignFixtures = {
   } satisfies EvaluationRedesignResponse<"getCaseTrajectory">,
   versionConflict: {
     ...envelope,
-    error: { code: "CONFLICT", message: "评测集内容版本已变化", retryable: true },
+    error: { code: "CONFLICT", message: "评测集内容版本已变化", retryable: false },
     details: { kind: "content_version", suiteId: summary.suiteId, currentContentVersion: 8 },
   } satisfies EvaluationRedesignErrorEnvelope,
   publishWithWarnings: {

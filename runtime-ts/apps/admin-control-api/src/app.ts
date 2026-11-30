@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { BrandingError, type BrandingAdminPort } from "@hoox/admin-control";
+import {
+  BrandingError,
+  type BrandingAdminPort,
+  EvaluationRedesignError,
+} from "@hoox/admin-control";
 import { SaveBrandingRequestSchema, type SaveBrandingRequest } from "@hoox/protocol";
 import { DomainError } from "@hoox/domain";
 import {
@@ -940,6 +944,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
     return "dependency_unavailable";
   }
   if (error instanceof AdminControlApiFailure) return error.kind;
+  if (error instanceof EvaluationRedesignError && error.code === "FORBIDDEN") return "forbidden";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_NOT_AUTHORIZED")
     return "unauthorized";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_CONFLICT") return "conflict";

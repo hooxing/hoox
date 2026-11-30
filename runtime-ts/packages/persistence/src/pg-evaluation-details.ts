@@ -145,9 +145,13 @@ function eventShape(event: Event) {
   };
 }
 
-function eventContent({ event_type, payload, arguments: args }: Event) {
-  if (!payload) return {};
-  const { delta, name, type: _type, callId: _callId, ...fields } = payload;
+export function eventContent({
+  event_type,
+  payload,
+  arguments: args,
+}: Pick<Event, "event_type" | "payload" | "arguments">) {
+  if (!payload && !args) return {};
+  const { delta, name, type: _type, callId: _callId, ...fields } = payload ?? {};
   return {
     content: {
       ...(typeof delta === "string" &&

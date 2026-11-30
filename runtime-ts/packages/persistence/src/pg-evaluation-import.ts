@@ -500,10 +500,11 @@ export async function listThreadTurnsForEvaluationImport(
           LIMIT 100`,
         [tenantId, threadId],
       );
-      if (structuralRows.rows.length === 0) return undefined;
-      for (const row of structuralRows.rows) {
-        assertFormalOrigin(row.origin);
-      }
+      if (
+        structuralRows.rows.length === 0 ||
+        structuralRows.rows.some(({ origin }) => origin !== "normal" && origin !== "api")
+      )
+        return undefined;
       const auditId = await writeImportAudit(client, {
         actorUserId,
         tenantId,
@@ -603,8 +604,8 @@ async function loadAuditedTurnForImport(
     [input.tenantId, input.runId],
   );
   const metadata = metadataResult.rows[0];
-  if (metadata === undefined) return undefined;
-  const origin = assertFormalOrigin(metadata.origin);
+  if (metadata?.origin !== "normal" && metadata?.origin !== "api") return undefined;
+  const origin = metadata.origin;
 
   const auditId = await writeImportAudit(client, {
     actorUserId: input.actorUserId,

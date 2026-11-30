@@ -24,7 +24,7 @@ import {
   workspaceId,
 } from "@hoox/domain";
 import { appendAttachmentsToLatestUserPrompt, ResourceUploadService } from "@hoox/resource";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AdminControlApiDependencies,
   createAdminControlApiApp,
@@ -1220,7 +1220,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       noAccountOperatorId,
       noAccountAdminId,
     ]) {
-      expect(await repo.checkImportContentAccess(actor), actor).toEqual({ contentAccess: false });
+      if (actor === viewerUserId || actor === disabledOperatorAdminId) {
+        await expect(repo.checkImportContentAccess(actor)).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      } else {
+        expect(await repo.checkImportContentAccess(actor), actor).toEqual({ contentAccess: false });
+      }
       await expect(repo.searchImportSourceRuns(actor, {})).rejects.toMatchObject({
         code: "CONSTRAINT_VIOLATION",
       });
@@ -1650,20 +1656,20 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     ] as const) {
       await expect(
         repo.listImportThreadTurns(admin1UserId, sourceTenantId, badThread),
-      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+      ).resolves.toBeUndefined();
       await expect(
         repo.previewImportSourceRun(admin1UserId, {
           tenantId: sourceTenantId,
           runId: badRun,
           includeAssistantReply: false,
         }),
-      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+      ).resolves.toBeUndefined();
       await expect(
         repo.importCaseFromRun(admin1UserId, "agent_default", `suite_spoof_${suffix}`, {
           tenantId: sourceTenantId,
           runId: badRun,
         }),
-      ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
+      ).resolves.toBeUndefined();
     }
 
     // 4d. 只读 protectedCopyReader 拒绝 */resource/*，store 拒绝租户前缀不匹配
@@ -3205,14 +3211,38 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     // Run 先排队，第一次 Attempt 后又等待重试；只统计最后一次 Attempt 的 1750ms。
     await administrator.query(
       `INSERT INTO "${schema}".execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
-          status,stage,created_at,finished_at)
+          status,stage,created_at,finished_at,model_execution_started)
         SELECT input.tenant_id,input.run_id || attempt.suffix,input.run_id,input.thread_id,input.workspace_id,input.root_run_id,
-          attempt.status,'finished',r.created_at+attempt.started,r.created_at+attempt.finished
+          attempt.status,'finished',r.created_at+attempt.started,r.created_at+attempt.finished,attempt.started_model
         FROM "${schema}".run_execution_inputs input JOIN "${schema}".runs r ON r.tenant_id=input.tenant_id AND r.id=input.run_id
-        CROSS JOIN (VALUES ('_abandoned','abandoned',interval '1 minute',interval '2 minutes'),
-          ('_succeeded','succeeded',interval '5 minutes',interval '5 minutes 1.75 seconds'))
-          AS attempt(suffix,status,started,finished) WHERE input.tenant_id=$1 AND input.run_id=$2`,
+        CROSS JOIN (VALUES ('_abandoned','abandoned',interval '1 minute',interval '2 minutes',false),
+          ('_succeeded','succeeded',interval '5 minutes',interval '5 minutes 2.75 seconds',true))
+          AS attempt(suffix,status,started,finished,started_model) WHERE input.tenant_id=$1 AND input.run_id=$2`,
       [admin1TenantId, oldReviewLease.plannedRunId],
+    );
+    for (const status of ["failed", "cancelled"]) {
+      await administrator.query(
+        `UPDATE "${schema}".execution_attempts SET status=$3,model_execution_started=false
+         WHERE tenant_id=$1 AND attempt_id=$2`,
+        [admin1TenantId, `${oldReviewLease.plannedRunId}_succeeded`, status],
+      );
+      expect(await repo.getBatch(operatorUserId, historySuite, reviewBatch)).toMatchObject({
+        metrics: { averageLatencyMs: null, latencyCoverage: { state: "missing", samples: 0 } },
+      });
+    }
+    await administrator.query(
+      `UPDATE "${schema}".execution_attempts SET status='succeeded',model_execution_started=true
+       WHERE tenant_id=$1 AND attempt_id=$2`,
+      [admin1TenantId, `${oldReviewLease.plannedRunId}_succeeded`],
+    );
+    expect(await repo.getBatch(operatorUserId, historySuite, reviewBatch)).toMatchObject({
+      metrics: { averageLatencyMs: null, latencyCoverage: { state: "missing", samples: 0 } },
+    });
+    await administrator.query(
+      `INSERT INTO "${schema}".run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at)
+       SELECT tenant_id,attempt_id,0,1,'attempt_state_changed','{"status":"running","stage":"model_execution_started"}',
+              created_at+interval '1 second' FROM "${schema}".execution_attempts WHERE tenant_id=$1 AND attempt_id=$2`,
+      [admin1TenantId, `${oldReviewLease.plannedRunId}_succeeded`],
     );
     expect(await repo.getBatch(operatorUserId, historySuite, reviewBatch)).toMatchObject({
       metrics: { averageLatencyMs: 1750, latencyCoverage: { state: "complete", samples: 1 } },
@@ -3465,6 +3495,70 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         "content-type": "application/x-ndjson",
         "idempotency-key": "test-case-file-0001",
       };
+      const sources = "/v1/admin/control/evaluations/import-sources";
+      actor = viewerUserId;
+      expect(await app.inject({ url: `${sources}/access` })).toMatchObject({ statusCode: 403 });
+      actor = operatorUserId;
+      expect((await app.inject({ url: `${sources}/access` })).json().data).toEqual({
+        contentAccess: false,
+      });
+      actor = admin1UserId;
+      expect((await app.inject({ url: `${sources}/access` })).json().data).toEqual({
+        contentAccess: true,
+      });
+      for (const [badThread, badRun] of [
+        [playgroundThreadId, playgroundRunId],
+        [evalThreadId, evalRunId],
+        ["absent-thread", "absent-run"],
+      ]) {
+        expect(
+          await app.inject({ url: `${sources}/threads/${sourceTenantId}/${badThread}/turns` }),
+        ).toMatchObject({ statusCode: 404 });
+        expect(
+          await app.inject({
+            method: "POST",
+            url: `${sources}/preview`,
+            payload: { tenantId: sourceTenantId, runId: badRun },
+          }),
+        ).toMatchObject({ statusCode: 404 });
+      }
+      const uploadChecks = [
+        {
+          format: "jsonl",
+          contentType: 'Application/X-Ndjson; charset="UTF-8"',
+          body: payload,
+          status: 200,
+        },
+        {
+          format: "csv",
+          contentType: "text/csv; charset=utf-8",
+          body: 'name_json,input_text_json,assertions_json\n"""name""","""input""",[]\n',
+          status: 200,
+        },
+        {
+          format: "csv",
+          contentType: "application/x-ndjson; charset=utf-8",
+          body: payload,
+          status: 415,
+        },
+        {
+          format: "jsonl",
+          contentType: "application/x-ndjson; charset=latin1",
+          body: payload,
+          status: 415,
+        },
+      ];
+      for (const { format, contentType, body, status } of uploadChecks) {
+        const response = await app.inject({
+          method: "POST",
+          url: `${base}/cases/import?format=${format}&mode=validate`,
+          headers: { "content-type": contentType },
+          payload: body,
+        });
+        expect(response.statusCode, response.body).toBe(status);
+        if (status === 200)
+          expect(response.json().data.report).toMatchObject({ valid: true, rowCount: 1 });
+      }
       const upload = `${base}/cases/import?format=jsonl&mode=commit&expectedContentVersion=1`;
       const spoof = await app.inject({
         method: "POST",
@@ -3498,6 +3592,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       });
       expect(update.statusCode, update.body).toBe(409);
       expect(update.json()).toMatchObject({
+        error: { code: "CONFLICT", retryable: false },
         details: { kind: "content_version", currentContentVersion: 2 },
       });
       const exported = await app.inject({
@@ -4165,6 +4260,11 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
             attachments: [],
             assertions: [
               { kind: "tool_called_args", toolName: "lookup", expectedArgs: { order: 1 } },
+              {
+                kind: "tool_called_args",
+                toolName: "run_code",
+                expectedArgs: { code: "return 1" },
+              },
             ],
           },
         },
@@ -4176,7 +4276,12 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const driver = new PgEvaluationDriver(
       control,
       (x) => command.execute(x),
-      async () => ({ finalText: "已核对", toolNames: ["lookup"], artifacts: [], attemptId }),
+      async () => ({
+        finalText: "已核对",
+        toolNames: ["run_code", "lookup"],
+        artifacts: [],
+        attemptId,
+      }),
       { globalLimit: 1, leaseMs: 30_000, pollMs: 60_000 },
     );
     const lease = required(await driver.claim(), "缺少参数结算租约");
@@ -4188,39 +4293,110 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         lease.plannedRunId,
       ]);
       await c.query(
-        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,finished_at)
-        SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',3,now(),now()+interval '125 milliseconds'
+        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,finished_at,model_execution_started)
+        SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',5,now(),now()+interval '1125 milliseconds',true
         FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
         [lease.tenantId, lease.plannedRunId, attemptId],
       );
       await c.query(
-        `INSERT INTO effect_invocations(tenant_id,attempt_id,call_id,tool_name) VALUES($1,$2,'argument_call','lookup')`,
+        `INSERT INTO effect_invocations(tenant_id,attempt_id,call_id,tool_name) VALUES($1,$2,'ptc_root','run_code'),($1,$2,'argument_call','lookup')`,
         [lease.tenantId, attemptId],
       );
       await c.query(
-        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload) VALUES
-        ($1,$2,0,1,'agent_event','{"type":"tool.started","name":"lookup","callId":"argument_call"}'),
-        ($1,$2,1,1,'agent_event','{"type":"message.delta","delta":"已核对"}'),
-        ($1,$2,2,1,'agent_event','{"type":"message.completed","stopReason":"stop"}')`,
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at) VALUES
+        ($1,$2,0,1,'attempt_state_changed','{"status":"running","stage":"model_execution_started"}',now()+interval '1 second'),
+        ($1,$2,1,1,'agent_event','{"type":"tool.started","name":"run_code","callId":"ptc_root"}',now()),
+        ($1,$2,2,1,'agent_event','{"type":"tool.started","name":"lookup","callId":"argument_call","parentCallId":"ptc_root"}',now()),
+        ($1,$2,3,1,'agent_event','{"type":"message.delta","delta":"已核对"}',now()),
+        ($1,$2,4,1,'agent_event','{"type":"message.completed","stopReason":"stop"}',now())`,
         [lease.tenantId, attemptId],
-      );
-      await c.query(
-        `INSERT INTO evaluation_tool_argument_evidence(tenant_id,run_id,attempt_id,call_id,tool_name,event_sequence,capture_status,arguments,argument_bytes,expires_at)
-        VALUES($1,$2,$3,'argument_call','lookup',0,'available','{"order":1}',11,now()+interval '1 day')`,
-        [lease.tenantId, lease.plannedRunId, attemptId],
       );
     });
+    // 第一条证据在回退事务开始时尚不可见；提交发生在回退等待排他锁期间。
+    const writer = await migrator.connect();
+    let down: Promise<unknown> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        `INSERT INTO evaluation_tool_argument_evidence(tenant_id,run_id,attempt_id,call_id,tool_name,event_sequence,capture_status,arguments,argument_bytes,expires_at)
+         VALUES($1,$2,$3,'argument_call','lookup',2,'available','{"order":1}',11,now()+interval '1 day')`,
+        [lease.tenantId, lease.plannedRunId, attemptId],
+      );
+      down = migrateDown(migrator, {
+        ...security,
+        targetVersion: 43,
+        allowDestructive: true,
+        environment: "test",
+      }).catch((error: unknown) => error);
+      await vi.waitFor(
+        async () => {
+          const lock = await writer.query(
+            `SELECT mode FROM pg_locks WHERE relation='evaluation_tool_argument_evidence'::regclass AND NOT granted`,
+          );
+          expect(lock.rows).toEqual([{ mode: "AccessExclusiveLock" }]);
+        },
+        { timeout: 3000 },
+      );
+      await writer.query("COMMIT");
+      expect(await down).toMatchObject({ cause: { code: "P0001" } });
+      expect(
+        (
+          await writer.query(
+            "SELECT 1 FROM evaluation_tool_argument_evidence WHERE attempt_id=$1",
+            [attemptId],
+          )
+        ).rowCount,
+      ).toBe(1);
+    } finally {
+      await writer.query("ROLLBACK");
+      writer.release();
+      await down;
+    }
+    if (process.env.HOOX_EVALUATION_MATRIX_EXPLAIN === "true") {
+      await f.database(async (c) => {
+        await c.query(
+          `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,created_at,finished_at)
+           SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'abandoned','finished',now()-interval '1 day',now()-interval '23 hours'
+           FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+          [lease.tenantId, lease.plannedRunId, `${attemptId}_old`],
+        );
+        await c.query(
+          `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+           SELECT $1,$2,s,1,'agent_event','{"type":"tool.started","name":"irrelevant","callId":"old"}'
+           FROM generate_series(0,19999) s`,
+          [lease.tenantId, `${attemptId}_old`],
+        );
+        await c.query("ANALYZE run_events");
+      });
+      await withTransaction(control, async (c) => {
+        await c.query(
+          `SELECT set_config('app.evaluation_batch',$1,true),set_config('app.user_id',$2,true),
+          set_config('app.tenant_id',$3,true),set_config('app.evaluation_token',$4,true)`,
+          [lease.batchId, lease.userId, lease.tenantId, lease.token],
+        );
+        const explain = await c.query(
+          `EXPLAIN (ANALYZE,BUFFERS) SELECT started_name,capture_status,arguments FROM admin_evaluation_argument_review
+           WHERE evaluation_run_id=$1 AND case_id=$2 AND ($3::text IS NULL OR attempt_id=$3) ORDER BY event_sequence LIMIT 129`,
+          [lease.batchId, lease.caseId, attemptId],
+        );
+        const plan = explain.rows.map((row) => row["QUERY PLAN"]).join("\n");
+        console.info(`[argument review] ${plan}`);
+        expect(plan).toContain("run_events_pkey");
+        expect(plan).not.toMatch(/Seq Scan on run_events /);
+      });
+    }
     await driver.process(lease);
     const path = { suiteId: target.suiteId, batchId: batch.batchId, caseId: lease.caseId };
     expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
-      assertions: [{ outcome: "passed" }],
-      evidenceStatus: "available",
+      assertions: [{ outcome: "passed" }, { outcome: "unknown" }],
+      evidenceStatus: "partial",
       content: { finalReply: "已核对" },
       metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
     });
-    const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 1 });
-    expect(trajectory.events[0]).toMatchObject({
-      sequence: 0,
+    const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 3 });
+    expect(trajectory.events[1]).not.toHaveProperty("content.arguments");
+    expect(trajectory.events[2]).toMatchObject({
+      sequence: 2,
       content: { arguments: { order: 1 } },
     });
     assert.ok(trajectory.nextCursor);
@@ -4228,9 +4404,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       (
         await f.evaluations.getCaseTrajectory(admin1UserId, path, { cursor: trajectory.nextCursor })
       ).events.map((e) => e.sequence),
-    ).toEqual([1, 2]);
+    ).toEqual([3, 4]);
     expect(
-      (await f.evaluations.getCaseTrajectory(operatorUserId, path, {})).events[0],
+      (await f.evaluations.getCaseTrajectory(operatorUserId, path, {})).events[2],
     ).not.toHaveProperty("content");
     await f.database((c) =>
       c.query(
@@ -4240,8 +4416,48 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     const expired = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
     expect(expired.evidenceStatus).toBe("partial");
-    expect(expired.events[0]).not.toHaveProperty("content.arguments");
-    await control.query("DELETE FROM expired_evaluation_argument_evidence");
+    expect(expired.events[2]).not.toHaveProperty("content.arguments");
+    const retentionIssues: string[] = [];
+    const broken = new PgEvaluationDriver(
+      control,
+      async () => {
+        throw new Error("故意让用例处理失败");
+      },
+      async () => {
+        throw new Error("不应读证据");
+      },
+      {
+        globalLimit: 1,
+        leaseMs: 30_000,
+        pollMs: 60_000,
+        onArgumentRetentionIssue: (issue) => retentionIssues.push(issue),
+      },
+    );
+    await f.launch({ ...target, contentVersion: edit.contentVersion }, "retention");
+    await f.database(async (c) => {
+      // 超过单轮预算一条，验证确实清理且调度处理随后失败不会回滚清理。
+      await c.query(
+        `INSERT INTO evaluation_tool_argument_evidence
+          (tenant_id,run_id,attempt_id,call_id,tool_name,event_sequence,capture_status,argument_bytes,expires_at)
+         SELECT $1,$2,$3,'budget-'||n,'lookup',2,'limit',0,now()-interval '2 seconds'
+         FROM generate_series(1,1000) n`,
+        [lease.tenantId, lease.plannedRunId, attemptId],
+      );
+    });
+    await expect(broken.tick()).rejects.toThrow("故意让用例处理失败");
+    expect(retentionIssues).toEqual(["backlog"]);
+    expect(
+      (await control.query("SELECT call_id FROM expired_evaluation_argument_evidence")).rows,
+    ).toEqual([{ call_id: "argument_call" }]);
+    await f.database(async (c) => {
+      await c.query("LOCK TABLE evaluation_tool_argument_evidence IN ACCESS EXCLUSIVE MODE");
+      const started = performance.now();
+      await expect(broken.tick()).resolves.toBe(false);
+      expect(performance.now() - started).toBeLessThan(3000);
+    });
+    expect(retentionIssues).toEqual(["backlog", "delete_failed"]);
+    await expect(broken.tick()).resolves.toBe(false);
+    expect(retentionIssues).toEqual(["backlog", "delete_failed"]);
     expect(
       (
         await f.database((c) =>

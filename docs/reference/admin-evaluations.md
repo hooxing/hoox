@@ -19,7 +19,9 @@
 | `GET s/batches/:batchId/cases/:caseId`；`GET s/batches/:batchId/cases/:caseId/trajectory` | 单格详情与分页轨迹。轨迹可指定 `attemptId`，默认最新 Attempt；游标绑定单格与 Attempt。正文、模型解释及已留存的工具参数仅在 `contentAccess: true` 时返回，响应禁止缓存。 |
 | `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
 
-`tool_called_args` 只比较实际受理的一次同名调用，按指定顶层键包含、值递归精确相等。证据缺失或被裁剪时，若不能证明匹配或不匹配，断言为未知。`not_in_batch` 不是失败；双方通过且有分数时，下降严格超过 `0.15` 才算退步。历史证据状态不改变原结论。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。结构数据不代表正文权限；丢失权限时客户端应丢弃旧正文并刷新。
+`tool_called_args` 只比较实际受理的一次同名调用，按指定顶层键包含、值递归精确相等。证据缺失或被裁剪时，若不能证明匹配或不匹配，断言为未知。PTC 根 `run_code` 不保留脚本参数；通过工具执行许可的子调用可独立匹配。`not_in_batch` 不是失败；双方通过且有分数时，下降严格超过 `0.15` 才算退步。历史证据状态不改变原结论。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。结构数据不代表正文权限；丢失权限时客户端应丢弃旧正文并刷新。
+
+`averageLatencyMs` 是最新 Attempt 从持久化的模型执行开始检查点到终结的毫秒数（批次按有效样本平均），不计排队或启动准备。未终结、未实际启动即失败或取消、开始证据缺失或过期等情形不计样本；用 `latencyCoverage` 区分缺失和部分覆盖。
 
 ## Agent 发布门槛
 
@@ -61,8 +63,8 @@
 | --- | --- | --- |
 | `.../import-sources/access` | `GET` | 探测当前操作者是否具备 `run_content.read` 导入与正文权限（仅返回 `{ contentAccess }`，不写入正文审计）。 |
 | `.../import-sources/runs` | `POST` | 检索可导入的正式来源 Run（仅返回 `origin IN ('normal', 'api')`，支持 `tenantId`、`threadId`、`runId`、`agentDefinitionId`、`agentRevisionId`、`origin`、`status`、`from`、`to`、`search`、`cursor`、`limit` 筛选）并写 `reason = "评测导入"` 审计。 |
-| `.../import-sources/threads/:tenantId/:threadId/turns` | `GET` | 按时间顺序返回指定正式 Thread 内的可导入轮次；若 Thread 含 `evaluation` 或 `playground` 来源 Run 则拒绝，写 `reason = "评测导入"` 审计。 |
-| `.../import-sources/preview` | `POST` | 按 `{ tenantId, runId, includeAssistantReply?, textOnly? }` 预览洁净用户输入与稳定附件清单；`includeAssistantReply` 默认为 `false`，仅在显式开启时读取助手最终回复并生成可选断言模板，写 `reason = "评测导入"` 审计。 |
+| `.../import-sources/threads/:tenantId/:threadId/turns` | `GET` | 按时间顺序返回指定正式 Thread 内的可导入轮次；若来源不存在或是 `evaluation`、`playground` 则返回 `404`；读取获准轮次时写 `reason = "评测导入"` 审计。 |
+| `.../import-sources/preview` | `POST` | 按 `{ tenantId, runId, includeAssistantReply?, textOnly? }` 预览洁净用户输入与稳定附件清单，非正式或不存在的来源返回 `404`；`includeAssistantReply` 默认为 `false`，仅在显式开启时读取助手最终回复并生成可选断言模板，写 `reason = "评测导入"` 审计。 |
 | `.../suites/:suiteId/cases/:caseId/attachments/:copyId/content` | `GET` | 校验路径 `(definitionId, suiteId, caseId, copyId)` 归属并先写 `reason = "评测附件读取"` 审计，经 API 内部代理读取受保护附件副本正文，以 `cache-control: private, no-store`、`x-content-type-options: nosniff`、`content-disposition: attachment` 与 `application/octet-stream` 返回（不回传源 `X-Original-Media-Type` 响应头）。 |
 
 - 预览和导入均支持 `textOnly: true`，例如旧轮次缺少可信附件记录时选择「仅导入文本」。该模式移除正文中的附件标记，不读取附件清单、不签发复制命令；默认仍核验可信附件记录。可独立选择是否读取助手回复。

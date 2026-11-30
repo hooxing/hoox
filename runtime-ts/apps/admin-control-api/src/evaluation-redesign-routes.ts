@@ -1,3 +1,4 @@
+import { MIMEType } from "node:util";
 import {
   AdminControlServiceError,
   EvaluationRedesignError,
@@ -169,9 +170,10 @@ export function registerEvaluationRedesignRoutes(
                 if (!(await uploadRepo.checkImportContentAccess(actor)).contentAccess)
                   throw new EvaluationRedesignError("FORBIDDEN");
                 uploadActors.set(request, actor);
-                const media = request.headers["content-type"];
-                if (media !== "text/csv" && media !== "application/x-ndjson")
+                const media = caseFileMediaType(request.headers["content-type"]);
+                if (media === undefined)
                   throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+                request.headers["content-type"] = media;
                 const encoding = request.headers["content-encoding"];
                 if (encoding !== undefined && encoding !== "identity")
                   throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
@@ -336,6 +338,20 @@ export function registerEvaluationRedesignRoutes(
     );
   });
 }
+function caseFileMediaType(header: string | undefined) {
+  if (!header) return undefined;
+  try {
+    const mime = new MIMEType(header);
+    const charset = mime.params.get("charset");
+    if (charset !== null && charset.toLowerCase() !== "utf-8") return undefined;
+    return mime.essence === "text/csv" || mime.essence === "application/x-ndjson"
+      ? mime.essence
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function mediaType(format: "csv" | "jsonl") {
   return format === "csv" ? "text/csv" : "application/x-ndjson";
 }

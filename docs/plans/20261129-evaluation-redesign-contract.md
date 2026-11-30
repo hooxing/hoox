@@ -41,7 +41,7 @@
 | `precheckGates` | `GET R/evaluation-gates` | — | `200 {definitionId,revisionId,generation,decision,rules}`；仅预检，不授权发布。 |
 | `publishRevision` | `POST R/publish` | 幂等键，`{expectedGeneration}`；传旧 `evaluationGate` 一律 `400` | `200` Agent 定义字段和 `evaluationGateWarnings`（无告警为 `[]`）；`409 EVALUATION_GATES_BLOCKED` 附 `details:{definitionId,revisionId,rules}`，发布未生效。 |
 
-版本冲突用 `details:{kind:"content_version",suiteId,currentContentVersion}`；前端重新读取并保留未提交编辑，不能自动覆盖新版本。阻断错误与无关的 `409 CONFLICT` 不混用。`412` 不用于归档版本冲突。
+版本冲突用 `details:{kind:"content_version",suiteId,currentContentVersion}`，`error.retryable` 为 `false`；前端重新读取并保留未提交编辑，不能用原幂等键重试或自动覆盖新版本。阻断错误与无关的 `409 CONFLICT` 不混用。`412` 不用于归档版本冲突。
 
 文件上传 `Content-Type` 为 `text/csv` 或 `application/x-ndjson`，与 `format` 一致；最多 1000 条、8 MiB。JSONL 每行 `{name,inputText,assertions}`；CSV 表头 `name_json,input_text_json,assertions_json`，各单元格先 JSON 编码、再 CSV 引号转义。`report` 给行号、字段和错误代码，不回显原始值。文件不包含来源、附件引用或字节；导出需审计；所选范围内存在附件时，调用方必须显式确认仅导出文本和断言。下载均为 `private, no-store`、`nosniff`、附件下载；导出额外返回 `X-Evaluation-Content-Version`、可选 `X-Evaluation-Next-Cursor` 和对应媒体类型（含 `charset=utf-8`）。
 

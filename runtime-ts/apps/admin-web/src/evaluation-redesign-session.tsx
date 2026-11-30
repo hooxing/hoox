@@ -356,6 +356,11 @@ export const assertionReasonCodeLabels: Readonly<
     | "args_mismatch"
     | "evidence_unavailable"
     | "evidence_limit"
+    | "review_truncated"
+    | "review_http_error"
+    | "review_format_invalid"
+    | "review_deadline"
+    | "review_evidence_too_large"
     | "review_unavailable"
     | "run_not_succeeded",
     string
@@ -365,7 +370,12 @@ export const assertionReasonCodeLabels: Readonly<
   args_mismatch: "工具调用参数不匹配",
   evidence_unavailable: "参数或运行取证不可用",
   evidence_limit: "参数取证超出记录预算",
-  review_unavailable: "评审模型未返回有效评分",
+  review_truncated: "评审模型输出被截断（输出预算耗尽）",
+  review_http_error: "评审模型请求失败",
+  review_format_invalid: "评审模型返回格式无效",
+  review_deadline: "评审超过时限",
+  review_evidence_too_large: "评审证据超过预算",
+  review_unavailable: "评审模型不可用",
   run_not_succeeded: "底层 Run 未成功结束",
 };
 

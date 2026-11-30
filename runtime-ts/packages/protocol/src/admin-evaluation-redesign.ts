@@ -568,6 +568,11 @@ const AssertionSummary = Type.Object(
         "args_mismatch",
         "evidence_unavailable",
         "evidence_limit",
+        "review_truncated",
+        "review_http_error",
+        "review_format_invalid",
+        "review_deadline",
+        "review_evidence_too_large",
         "review_unavailable",
         "run_not_succeeded",
       ),
@@ -594,6 +599,8 @@ const CaseDetailContent = Type.Object(
   {
     ...CaseContent.properties,
     finalReply: Type.Optional(Type.String()),
+    // judged：回复来自评分取证的 Attempt；historical：0045 之前的结果，证据可能不一致；unjudged：本次未取得证据。
+    replyBasis: Type.Optional(literals("judged", "historical", "unjudged")),
     explanations: Type.Array(
       Type.Object(
         {

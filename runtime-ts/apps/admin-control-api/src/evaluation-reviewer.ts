@@ -1,7 +1,14 @@
-import { evaluationReviewerPrompt, type EvaluationEvidence } from "@hoox/admin-control";
+import {
+  evaluationReviewerPrompt,
+  type EvaluationEvidence,
+  type EvaluationReviewReasonCode,
+} from "@hoox/admin-control";
 import type { ModelProviderConfiguration } from "@hoox/admin-control";
 
-const EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS = 256;
+// 所有评审模型统一使用 min(maxTokens, 2048) 作为输出上限。上限只是封顶，不改变短 JSON 的实际输出量；
+// 不依赖管理员配置的 reasoning 标志（它不能在 Demo 上核对），因为强制思考模型的推理 token 会占用输出预算，
+// 固定 256 会导致 finish_reason=length。
+const EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS = 2048;
 const MAX_RESPONSE_BYTES = 32 * 1024;
 const MAX_REASON_LENGTH = 2_000;
 const RESPONSE_SCHEMA = Object.freeze({
@@ -33,7 +40,7 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
   const model = input.configuration.models.find(
     (candidate) => candidate.id === input.model.modelId && candidate.enabled,
   );
-  if (!model) throw new Error("reviewer_model_unavailable");
+  if (!model) throw new Error("review_unavailable");
   const userTurn = JSON.stringify({
     rubric: input.rubric,
     assertionIndex: input.assertionIndex,
@@ -42,17 +49,23 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
     toolNames: input.evidence.toolNames,
     artifacts: input.evidence.artifacts,
   });
-  if (Buffer.byteLength(userTurn, "utf8") > 48 * 1024)
-    throw new Error("reviewer_evidence_too_large");
-  if (input.signal.aborted) throw new Error("reviewer_deadline_exceeded");
+  if (Buffer.byteLength(userTurn, "utf8") > 48 * 1024) throw new Error("review_evidence_too_large");
+  if (input.signal.aborted) throw new Error("review_deadline");
+  const structured = !requiresJsonObjectFormat(input.configuration.baseUrl);
+  // 不支持 json_schema 的 Provider 只能收到 json_object；Schema 写入系统提示，严格解析规则保持不变。
+  const systemPrompt = structured
+    ? evaluationReviewerPrompt()
+    : `${evaluationReviewerPrompt()}\n输出必须是符合以下 JSON Schema 的 JSON 对象：${JSON.stringify(RESPONSE_SCHEMA.schema)}`;
   const body = JSON.stringify({
     model: model.id,
     max_tokens: Math.min(model.maxTokens, EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS),
     stream: false,
-    tools: [],
-    response_format: { type: "json_schema", json_schema: RESPONSE_SCHEMA },
+    // 空数组在部分 OpenAI 兼容网关上会被拒绝，因此没有工具时直接省略该字段。
+    response_format: structured
+      ? { type: "json_schema", json_schema: RESPONSE_SCHEMA }
+      : { type: "json_object" },
     messages: [
-      { role: "system", content: evaluationReviewerPrompt() },
+      { role: "system", content: systemPrompt },
       { role: "user", content: userTurn },
     ],
   });
@@ -64,31 +77,101 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
     headers: { authorization: `Bearer ${input.apiKey}`, "content-type": "application/json" },
     body,
   };
-  return async () => readReviewResponse(await fetch(url, init), model.pricing);
+  return async (): Promise<ReviewOutcome> => {
+    let response: Response;
+    try {
+      response = await fetch(url, init);
+    } catch {
+      // 不保留底层错误文本：它可能包含 URL、代理信息或网关返回的任意内容。
+      return reviewFailure(
+        input.signal.aborted ? "review_deadline" : "review_http_error",
+        model.pricing,
+      );
+    }
+    return readReviewResponse(response, model.pricing, input.signal);
+  };
+}
+
+// 识别范围：z.ai 与 bigmodel.cn 及其子域（忽略末尾的根域点）。这些端点的文档只列出 json_object；
+// 其他 Provider 保持原有 json_schema 请求。返回 false 时不做猜测，沿用原行为。
+function requiresJsonObjectFormat(baseUrl: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(baseUrl).hostname.toLowerCase().replace(/\.$/u, "");
+  } catch {
+    return false;
+  }
+  return (
+    hostname === "z.ai" ||
+    hostname.endsWith(".z.ai") ||
+    hostname === "bigmodel.cn" ||
+    hostname.endsWith(".bigmodel.cn")
+  );
+}
+
+export interface ReviewScored {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly pricing: ModelProviderConfiguration["models"][number]["pricing"];
+  readonly score?: number;
+  readonly reason?: string;
+  readonly reasonCode?: EvaluationReviewReasonCode;
+}
+type ReviewOutcome = ReviewScored;
+
+function reviewFailure(
+  reasonCode: EvaluationReviewReasonCode,
+  pricing: ModelProviderConfiguration["models"][number]["pricing"],
+): ReviewOutcome {
+  return { pricing, reasonCode };
 }
 
 async function readReviewResponse(
   response: Response,
   pricing: ModelProviderConfiguration["models"][number]["pricing"],
-) {
-  const raw = await readBoundedText(response, MAX_RESPONSE_BYTES);
-  const ambiguous = ambiguousFields(raw);
-  const payload: unknown = JSON.parse(raw);
-  if (!isRecord(payload)) throw new Error("reviewer_response_invalid");
+  signal: AbortSignal,
+): Promise<ReviewOutcome> {
+  let raw: string;
+  try {
+    raw = await readBoundedText(response, MAX_RESPONSE_BYTES);
+  } catch {
+    return reviewFailure(signal.aborted ? "review_deadline" : "review_format_invalid", pricing);
+  }
+  // 非 2xx 先于报文格式判断：HTML 错误页应归为 HTTP 错误，而不是格式无效。
+  // 报文若恰好是 JSON 且含明确用量，仍保留用量（与原行为一致）。
+  if (!response.ok) {
+    let usage: ReturnType<typeof readUsage>;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (isRecord(parsed) && !ambiguousFields(raw).has("usage")) usage = readUsage(parsed.usage);
+    } catch {
+      usage = undefined;
+    }
+    return { ...usage, pricing, reasonCode: "review_http_error" };
+  }
+  let payload: unknown;
+  let ambiguous: Set<string>;
+  try {
+    ambiguous = ambiguousFields(raw);
+    payload = JSON.parse(raw);
+  } catch {
+    return reviewFailure("review_format_invalid", pricing);
+  }
+  if (!isRecord(payload)) return reviewFailure("review_format_invalid", pricing);
   const usage = ambiguous.has("usage") ? undefined : readUsage(payload.usage);
   const usageSnapshot = { ...usage, pricing };
 
   // 用量先独立返回；评分格式或完成状态无效时，调用方仍能追加权威 usage。
-  if (
-    !response.ok ||
-    ambiguous.has("choices") ||
-    !Array.isArray(payload.choices) ||
-    payload.choices.length !== 1
-  )
-    return usageSnapshot;
+  // 原因码只来自固定枚举，不携带报文正文、reasoning 或底层错误。
+  if (ambiguous.has("choices") || !Array.isArray(payload.choices) || payload.choices.length !== 1)
+    return { ...usageSnapshot, reasonCode: "review_format_invalid" };
   const choice = payload.choices[0];
-  if (!isRecord(choice) || choice.finish_reason !== "stop" || !isRecord(choice.message))
-    return usageSnapshot;
+  if (!isRecord(choice)) return { ...usageSnapshot, reasonCode: "review_format_invalid" };
+  // 推理耗尽输出预算时 content 为空，这里必须显式报告截断，而不是当作格式错误静默丢弃。
+  if (choice.finish_reason === "length")
+    return { ...usageSnapshot, reasonCode: "review_truncated" };
+  if (choice.finish_reason !== "stop" || !isRecord(choice.message))
+    return { ...usageSnapshot, reasonCode: "review_format_invalid" };
   const message = choice.message;
   if (
     message.role !== "assistant" ||
@@ -98,13 +181,14 @@ async function readReviewResponse(
     typeof message.content !== "string" ||
     Buffer.byteLength(message.content, "utf8") > 4_096
   )
-    return usageSnapshot;
+    return { ...usageSnapshot, reasonCode: "review_format_invalid" };
   let parsed: unknown;
   try {
-    if (ambiguousFields(message.content).size) return usageSnapshot;
+    if (ambiguousFields(message.content).size)
+      return { ...usageSnapshot, reasonCode: "review_format_invalid" };
     parsed = JSON.parse(message.content);
   } catch {
-    return usageSnapshot;
+    return { ...usageSnapshot, reasonCode: "review_format_invalid" };
   }
   if (
     !isRecord(parsed) ||
@@ -118,7 +202,7 @@ async function readReviewResponse(
     parsed.reason.length > MAX_REASON_LENGTH ||
     !isPersistableReason(parsed.reason)
   )
-    return usageSnapshot;
+    return { ...usageSnapshot, reasonCode: "review_format_invalid" };
   return { ...usageSnapshot, score: parsed.score, reason: parsed.reason };
 }
 

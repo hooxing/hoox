@@ -13,6 +13,11 @@ import {
   evaluationPage,
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
+import {
+  evaluationFinalReply,
+  evidenceAttemptFor,
+  evidenceBasisOf,
+} from "./evaluation-final-reply.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 type Path = EvaluationRedesignRequest<"getBatchCase">["params"];
@@ -51,6 +56,7 @@ type Event = {
 type Result = {
   outcome: Detail["outcome"];
   score: string | null;
+  evidence_attempt_id: string | null;
   assertion_results: {
     passed?: boolean;
     score?: number;
@@ -187,11 +193,14 @@ export class PgEvaluationDetails {
         "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",
       );
       const result = (
-        await client.query<Result>(`SELECT r.outcome,r.score,r.assertion_results FROM agent_evaluation_results r
+        await client.query<Result>(`SELECT r.outcome,r.score,r.assertion_results,r.evidence_attempt_id FROM agent_evaluation_results r
         JOIN admin_evaluation_cell c ON (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)=
           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`)
       ).rows[0];
-      await auditCell(client, actor, p, cell, attempts[0]?.attempt_id);
+      // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
+      const attempt = evidenceAttemptFor(attempts, result);
+      const basis = evidenceBasisOf(result);
+      await auditCell(client, actor, p, cell, attempt?.attempt_id);
       const {
         rows: [snapshot],
       } = await client.query<{
@@ -213,22 +222,31 @@ export class PgEvaluationDetails {
           ).rows
         : [];
       let finalReply: string | undefined;
-      if (snapshot && attempts[0]) {
+      if (snapshot && attempt) {
         await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
-          attempts[0].attempt_id,
+          attempt.attempt_id,
         ]);
-        const { rows } = await client.query<{ reply: string | null }>(`WITH completed AS (
-          SELECT sequence,payload->>'stopReason' AS stop_reason FROM admin_evaluation_cell_events
-          WHERE event_type='message.completed' AND payload IS NOT NULL ORDER BY sequence DESC LIMIT 2
-        ), deltas AS MATERIALIZED (
-          SELECT sequence,payload->>'delta' AS delta FROM admin_evaluation_cell_events
-          WHERE event_type='message.delta' AND sequence < (SELECT max(sequence) FROM completed)
-            AND sequence > coalesce((SELECT sequence FROM completed ORDER BY sequence DESC OFFSET 1 LIMIT 1),-1)
-            AND (SELECT stop_reason FROM completed ORDER BY sequence DESC LIMIT 1)<>'toolUse'
-          ORDER BY sequence LIMIT 1025
-        ) SELECT (SELECT string_agg(delta,'' ORDER BY sequence) FROM deltas) AS reply
-          WHERE (SELECT count(*)<=1024 AND sum(octet_length(delta))<=65536 FROM deltas)`);
-        finalReply = rows[0]?.reply ?? undefined;
+        // 与取证相同的整 Attempt 预算（pg-admin-run-explorer 的 auditedEvents）：超过则不展示回复，
+        // 保证详情不会展示评分者看不到的内容，也不把超大载荷拉进 Node 内存。
+        const budget = await client.query<{ bytes: string; too_many: boolean }>(
+          `SELECT COALESCE(sum(octet_length(payload::text)),0)::text AS bytes,
+                  count(*)>10000 AS too_many
+             FROM admin_evaluation_cell_events`,
+        );
+        const withinBudget =
+          budget.rows[0] !== undefined &&
+          !budget.rows[0].too_many &&
+          Number(budget.rows[0].bytes) <= 128 * 1024;
+        if (withinBudget) {
+          const { rows } = await client.query<{ type: string; payload: Record<string, unknown> }>(
+            `SELECT event_type AS type,payload FROM admin_evaluation_cell_events
+             WHERE kind='agent_event' AND event_type IN ('message.delta','message.completed')
+             ORDER BY sequence`,
+          );
+          const reply = evaluationFinalReply(rows).finalText;
+          if (reply !== undefined && Buffer.byteLength(reply, "utf8") <= 32 * 1024)
+            finalReply = reply;
+        }
       }
       const metric = await metrics(client);
       const modelGenerationMs = cell.run_id
@@ -279,7 +297,7 @@ export class PgEvaluationDetails {
               : cell.status),
         ...(result?.score == null ? {} : { score: Number(result.score) }),
         assertions,
-        evidenceStatus: evidenceStatus(attempts[0], allowed, cell.run_id),
+        evidenceStatus: evidenceStatus(attempt, allowed, cell.run_id),
         metrics: metric,
         ...(cell.run_id
           ? {
@@ -307,6 +325,7 @@ export class PgEvaluationDetails {
             attachments: snapshot.attachments,
             ...(snapshot.source ? { source: snapshot.source } : {}),
             ...(finalReply === undefined ? {} : { finalReply }),
+            ...(basis === undefined ? {} : { replyBasis: basis }),
             explanations,
           },
         };
@@ -324,13 +343,20 @@ export class PgEvaluationDetails {
   ): Promise<Trajectory> {
     return withTransaction(this.pool, async (client) => {
       const cell = await bindCell(client, actor, p);
-      const {
-        rows: [attempt],
-      } = await client.query<Attempt>(
-        `SELECT * FROM admin_evaluation_cell_attempts
-        WHERE ($1::text IS NULL OR attempt_id=$1) ORDER BY created_at DESC,attempt_id DESC LIMIT 1`,
-        [q.attemptId ?? null],
+      // 未指定 attemptId 时与详情使用同一评分 Attempt，避免同一用例的回复与轨迹来自不同 Attempt。
+      const { rows: attempts } = await client.query<Attempt>(
+        "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",
       );
+      const judged = (
+        await client.query<{ evidence_attempt_id: string | null }>(
+          `SELECT r.evidence_attempt_id FROM agent_evaluation_results r
+           JOIN admin_evaluation_cell c ON (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)=
+             (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`,
+        )
+      ).rows[0];
+      const attempt = q.attemptId
+        ? attempts.find((item) => item.attempt_id === q.attemptId)
+        : evidenceAttemptFor(attempts, judged);
       if (q.attemptId && !attempt) throw new EvaluationRedesignError("NOT_FOUND");
       await auditCell(client, actor, p, cell, attempt?.attempt_id);
       const page = evaluationPage(q.cursor, [

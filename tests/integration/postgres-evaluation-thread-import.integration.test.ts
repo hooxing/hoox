@@ -4246,6 +4246,53 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(audits.rowCount).toBeGreaterThan(0);
   });
 
+  it("证据读取失败的新结果不回退到最新 Attempt：详情不展示回复且标注未取证，轨迹不带 Attempt", async () => {
+    const f = await gateFixture("unjudged");
+    const target = await f.suite("未取证", 1);
+    const batch = await f.launch(target, "unjudged");
+    const command = new PgEvaluationCommand(runtime);
+    const driver = new PgEvaluationDriver(
+      control,
+      (x) => command.execute(x),
+      async () => {
+        throw new Error("证据读取失败");
+      },
+      { globalLimit: 1, leaseMs: 30_000, pollMs: 60_000 },
+    );
+    // 在无其他排队任务时领取，保证领取的正是本批次。
+    const lease = required(await driver.claim(), "缺少未取证租约");
+    expect(lease.batchId).toBe(batch.batchId);
+    expect(await command.execute(lease)).toBe("active");
+    const visibleAttempt = `${lease.plannedRunId}_visible`;
+    await f.database(async (c) => {
+      await c.query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
+        lease.tenantId,
+        lease.plannedRunId,
+      ]);
+      // 若错误地回退到最新 Attempt，下面的回复就会被展示。
+      await c.query(
+        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,finished_at,model_execution_started)
+        SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',3,now()+interval '1 hour',now()+interval '1 hour 1 second',true
+        FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+        [lease.tenantId, lease.plannedRunId, visibleAttempt],
+      );
+      await c.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at) VALUES
+        ($1,$2,0,1,'attempt_state_changed','{"status":"running","stage":"model_execution_started"}',now()),
+        ($1,$2,1,1,'agent_event','{"type":"message.delta","delta":"不应展示"}',now()),
+        ($1,$2,2,1,'agent_event','{"type":"message.completed","stopReason":"stop"}',now())`,
+        [lease.tenantId, visibleAttempt],
+      );
+    });
+    await driver.process(lease);
+    const path = { suiteId: target.suiteId, batchId: batch.batchId, caseId: lease.caseId };
+    const detail = await f.evaluations.getBatchCase(admin1UserId, path);
+    expect(detail).toMatchObject({ content: { replyBasis: "unjudged" } });
+    expect(detail).not.toHaveProperty("content.finalReply");
+    const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
+    expect(trajectory).not.toHaveProperty("attemptId");
+  });
+
   it("结算按有效租约读取已绑定 Attempt 参数；详情按序取证且到期不再返回参数", async () => {
     const f = await gateFixture("argument-detail");
     const target = await f.suite("取证", 0);
@@ -4394,6 +4441,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
     });
     const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 3 });
+    expect(trajectory.attemptId).toBe(attemptId);
     expect(trajectory.events[1]).not.toHaveProperty("content.arguments");
     expect(trajectory.events[2]).toMatchObject({
       sequence: 2,
@@ -4417,6 +4465,29 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const expired = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
     expect(expired.evidenceStatus).toBe("partial");
     expect(expired.events[2]).not.toHaveProperty("content.arguments");
+    // 评分之后出现的更新 Attempt（回复不同）不得改写详情与默认轨迹，二者仍取评分记录的 Attempt。
+    // 批次指标口径（最新 Attempt 的耗时）不在本用例断言范围内。
+    await f.database(async (c) => {
+      await c.query(
+        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,finished_at,model_execution_started)
+        SELECT tenant_id,$3,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',3,now()+interval '1 hour',now()+interval '1 hour 1 second',true
+        FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+        [lease.tenantId, lease.plannedRunId, `${attemptId}_later`],
+      );
+      await c.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at) VALUES
+        ($1,$2,0,1,'attempt_state_changed','{"status":"running","stage":"model_execution_started"}',now()),
+        ($1,$2,1,1,'agent_event','{"type":"message.delta","delta":"后续回复"}',now()),
+        ($1,$2,2,1,'agent_event','{"type":"message.completed","stopReason":"stop"}',now())`,
+        [lease.tenantId, `${attemptId}_later`],
+      );
+    });
+    expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
+      content: { finalReply: "已核对" },
+    });
+    expect((await f.evaluations.getCaseTrajectory(admin1UserId, path, {})).attemptId).toBe(
+      attemptId,
+    );
     const retentionIssues: string[] = [];
     const broken = new PgEvaluationDriver(
       control,

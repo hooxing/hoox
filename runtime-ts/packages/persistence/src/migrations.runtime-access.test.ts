@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { runtimeAccessPath } from "./migrations.js";
+
+const m = (version: number, name: string) => ({ version, name });
+const v43 = m(43, "bound_evaluation_gate_evidence");
+const v44 = m(44, "evaluation_result_projections");
+const v45 = m(45, "evaluation_evidence_attempt");
+const v46 = m(46, "future_change");
+const all = [v43, v44, v45];
+
+describe("迁移运行器的运行时 ACL 处理路径", () => {
+  it.each([
+    ["0044 与 0045 同批待执行", { migrations: all, pending: [v44, v45] }, "verify"],
+    ["仅 0045 待执行（已有 0044）", { migrations: all, pending: [v45] }, "verify"],
+    ["仅 0044 待执行（0045 尚未加入目录）", { migrations: [v43, v44], pending: [v44] }, "verify"],
+    ["无待执行迁移，最新为 0045", { migrations: all, pending: [] }, "verify"],
+    ["全新建库：43 与 0044、0045 同批", { migrations: all, pending: all }, "bootstrap"],
+    ["待执行包含集合外的 43", { migrations: all, pending: [v43, v44, v45] }, "bootstrap"],
+    ["最新迁移为集合外的 46", { migrations: [v44, v45, v46], pending: [v46] }, "bootstrap"],
+    [
+      "待执行 0044、0045 与集合外的 46",
+      { migrations: [v44, v45, v46], pending: [v44, v45, v46] },
+      "bootstrap",
+    ],
+    [
+      "最新为 0045 但版本名不符",
+      { migrations: [v43, m(45, "renamed")], pending: [m(45, "renamed")] },
+      "bootstrap",
+    ],
+    [
+      "外部迁移目录，即使组合合法",
+      { migrations: all, pending: [v44, v45], customDirectory: true },
+      "bootstrap",
+    ],
+    ["目录为空", { migrations: [], pending: [] }, "bootstrap"],
+  ])("%s → 选择对应路径", (_name, input, expected) => {
+    expect(runtimeAccessPath({ customDirectory: false, ...input })).toBe(expected);
+  });
+});

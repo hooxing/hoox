@@ -14,6 +14,7 @@ import {
 } from "@hoox/admin-control";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
@@ -358,20 +359,14 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       },
       "REPEATABLE READ",
     );
-    const toolNames: string[] = [];
-    let text = "",
-      finalText: string | undefined;
-    for (const row of events) {
-      if (row.kind !== "agent_event") continue;
-      const event = row.payload as Record<string, unknown>;
-      if (event.type === "tool.started" && typeof event.name === "string")
-        toolNames.push(event.name);
-      if (event.type === "message.delta" && typeof event.delta === "string") text += event.delta;
-      if (event.type === "message.completed") {
-        finalText = event.stopReason === "toolUse" ? undefined : text;
-        text = "";
-      }
-    }
+    const { finalText, toolNames } = evaluationFinalReply(
+      events
+        .filter((row) => row.kind === "agent_event")
+        .map((row) => {
+          const payload = row.payload as Record<string, unknown>;
+          return { type: String(payload.type), payload };
+        }),
+    );
     if (finalText === undefined) throw new Error("缺少最终回复");
     if (toolNames.length > 128) throw new Error("评测工具数超过取证预算");
     const evidence = { finalText, toolNames, artifacts };

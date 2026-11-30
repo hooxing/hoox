@@ -12,6 +12,7 @@ import type {
   EvaluationRedesignAssertion,
   EvaluationReviewerModel,
 } from "@hoox/protocol";
+import { UNJUDGED_EVIDENCE_ATTEMPT } from "./evaluation-final-reply.js";
 import { refreshEvaluationBatch } from "./pg-evaluation.js";
 import type { EvaluationCommand, EvaluationCommandResult } from "./pg-evaluation-command.js";
 import {
@@ -62,6 +63,25 @@ export class EvaluationUsageAppendError extends Error {
 type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
   assertionResults: readonly EvaluationAssertionResult[];
 };
+const REVIEW_FAILURE_CODES = new Set([
+  "review_truncated",
+  "review_http_error",
+  "review_format_invalid",
+  "review_deadline",
+  "review_evidence_too_large",
+  "review_unavailable",
+]);
+
+// 把评审链路的任意异常折叠为固定原因码；未知异常统一为不可用，超时优先标为 deadline。
+function reviewFailureCodeOf(error: unknown, deadlineAborted: boolean): string {
+  if (deadlineAborted) return "review_deadline";
+  const message = error instanceof Error ? error.message : "";
+  if (message === "reviewer_deadline_exceeded" || message === "evaluation_deadline_exceeded")
+    return "review_deadline";
+  if (message === "reviewer_evidence_too_large") return "review_evidence_too_large";
+  return REVIEW_FAILURE_CODES.has(message) ? message : "review_unavailable";
+}
+
 async function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) throw new Error("evaluation_deadline_exceeded");
   return await new Promise<T>((resolve, reject) => {
@@ -111,6 +131,7 @@ export class PgEvaluationDriver {
         readonly pricing?: ReviewUsage["pricing"];
         readonly score?: number;
         readonly reason?: string;
+        readonly reasonCode?: string;
       }>
     >,
     private readonly onTickMaintenance?: () => Promise<unknown>,
@@ -237,6 +258,8 @@ export class PgEvaluationDriver {
     const usageFailures: UsageFailure[] = [];
     let assertions: readonly EvaluationRedesignAssertion[] = [];
     let result: Settlement | undefined;
+    // 评分实际取证的 Attempt；未取得证据（含未进入评分）时写入哨兵，详情不得回退到其他 Attempt。
+    let judgedAttemptId: string = UNJUDGED_EVIDENCE_ATTEMPT;
     if (status === "succeeded") {
       try {
         const expires = performance.now() + 15_000;
@@ -247,6 +270,8 @@ export class PgEvaluationDriver {
           () => this.readEvidence(userId, tenantId, plannedRunId, expires),
           deadline,
         ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
+        if (evidence.attemptId !== undefined && !evidence.unavailable)
+          judgedAttemptId = evidence.attemptId;
         const revision = snapshot.revision_content;
         const tools = revision?.tools;
         const enabledTools =
@@ -278,6 +303,7 @@ export class PgEvaluationDriver {
                   throw new Error("review_rubric_missing");
                 const rubric = snapshot.reviewer_rubric,
                   model = snapshot.reviewer_model;
+                // 只把原因码交给评估引擎；底层错误文本可能含 URL、凭据或正文，不能外泄。
                 const send = await abortable(
                   () =>
                     prepare({
@@ -291,13 +317,17 @@ export class PgEvaluationDriver {
                       assertionIndex: request.assertionIndex,
                     }),
                   deadline,
-                );
+                ).catch((error: unknown) => {
+                  throw new Error(reviewFailureCodeOf(error, deadline.aborted));
+                });
                 // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
                 if (!(await this.reserveReview(lease, request.assertionIndex, model, expires)))
-                  throw new Error("review_not_reserved");
+                  throw new Error("review_unavailable");
                 const pending = send();
                 reserved.add(request.assertionIndex);
-                const reviewed = await pending;
+                const reviewed = await pending.catch((error: unknown) => {
+                  throw new Error(reviewFailureCodeOf(error, deadline.aborted));
+                });
                 if (reviewed.inputTokens !== undefined && reviewed.outputTokens !== undefined) {
                   try {
                     await this.recordReviewUsage(lease, request.assertionIndex, {
@@ -317,7 +347,7 @@ export class PgEvaluationDriver {
                   }
                 }
                 if (reviewed.score === undefined || !reviewed.reason)
-                  throw new Error("review_result_unknown");
+                  throw new Error(reviewed.reasonCode ?? "review_format_invalid");
                 return { score: reviewed.score, passed: false, reason: reviewed.reason };
               },
             }
@@ -390,13 +420,14 @@ export class PgEvaluationDriver {
         if (!updated.rowCount) return;
         if (result && updated.rows[0]?.run_id) {
           // 旧镜像直接返回这两列；这里只写非正文摘要，真实理由由同代的受限事实补全。
+          // 未得分的评审条目 reason 只是固定的原因标签，可以保留；已得分条目不写评审理由正文。
           const legacy = result.assertionResults.map((entry, index) =>
             assertions[index]?.kind === "model_score"
-              ? { ...entry, reason: entry.score === undefined ? "评审结果未知" : "模型评分已记录" }
+              ? { ...entry, reason: entry.score === undefined ? entry.reason : "模型评分已记录" }
               : entry,
           );
           await client.query(
-            `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
+            `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason,evidence_attempt_id) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6,$7 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
             [
               lease.batchId,
               lease.caseId,
@@ -406,6 +437,7 @@ export class PgEvaluationDriver {
               legacy.length
                 ? legacy.map((item) => item.reason).join("；")
                 : (result.reason ?? null),
+              judgedAttemptId,
             ],
           );
         }

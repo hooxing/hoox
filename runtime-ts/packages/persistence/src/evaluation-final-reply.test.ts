@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluationFinalReply } from "./evaluation-final-reply.js";
+import { evaluationFinalReply, evidenceAttemptFor } from "./evaluation-final-reply.js";
 
 const delta = (text: string) => ({ type: "message.delta", payload: { delta: text } });
 const completed = (stopReason: string) => ({ type: "message.completed", payload: { stopReason } });
@@ -38,5 +38,34 @@ describe("评测最终回复取文本规则", () => {
       completed("stop"),
     ]);
     expect(result).toEqual({ finalText: "正文", toolNames: [] });
+  });
+  it("门控未通过的 NULL 载荷按无内容处理，不抛错", () => {
+    expect(
+      evaluationFinalReply([
+        { type: "message.delta", payload: null },
+        { type: "message.completed", payload: null },
+      ]),
+    ).toEqual({ finalText: "", toolNames: [] });
+  });
+});
+
+describe("评分 Attempt 选择", () => {
+  const attempts = [{ attempt_id: "att_new" }, { attempt_id: "att_old" }];
+
+  it("有结果且记录了评分 Attempt 时只取该 ID，即使它不是最新", () => {
+    expect(evidenceAttemptFor(attempts, { evidence_attempt_id: "att_old" })).toEqual({
+      attempt_id: "att_old",
+    });
+  });
+
+  it("记录的 Attempt 不在列表中时不回退到其他 Attempt", () => {
+    expect(evidenceAttemptFor(attempts, { evidence_attempt_id: "att_missing" })).toBeUndefined();
+  });
+
+  it("历史结果未记录 Attempt 时回退到最新 Attempt，无结果时同样", () => {
+    expect(evidenceAttemptFor(attempts, { evidence_attempt_id: null })).toEqual({
+      attempt_id: "att_new",
+    });
+    expect(evidenceAttemptFor(attempts, undefined)).toEqual({ attempt_id: "att_new" });
   });
 });

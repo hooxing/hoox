@@ -39,6 +39,12 @@ export interface MigrationDownOptions extends MigrationSourceOptions, MigrationS
   readonly runtimeRole: string;
 }
 
+// version -> name。新增此类迁移时必须同时确认其不修改 ACL、不新增需要授权的对象。
+const aclNeutralMigrations = new Map<number, string>([
+  [44, "evaluation_result_projections"],
+  [45, "evaluation_evidence_attempt"],
+]);
+
 const defaultMigrationDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
 const migrationPattern = /^(\d{4})_([a-z0-9_]+)\.(up|down)\.sql$/;
 
@@ -183,12 +189,14 @@ export async function migrateUpWithReport(
       await assertMigrationContextSafe(client, options);
       // 0044 自带新增对象的授权。单独上线或重跑时仅校验，避免全库 ALTER POLICY 阻塞普通 Run；
       // 首次建库、跨版本升级、外部迁移目录仍完整装配，既有 ACL 需要修复时单独运行 ACL bootstrap。
+      // 下列迁移只做结果投影与可空列新增，不改变 ACL。它们在同一次上线中待执行时只校验，
+      // 不重新收敛全库 ACL，避免在迁移事务内对运行表取 AccessExclusive 锁阻塞普通 Run（M4 0044 探针）。
       const head = migrations.at(-1);
       if (
         options.directory === undefined &&
-        head?.version === 44 &&
-        head.name === "evaluation_result_projections" &&
-        pending.every((migration) => migration === head)
+        head !== undefined &&
+        aclNeutralMigrations.get(head.version) === head.name &&
+        pending.every((migration) => aclNeutralMigrations.get(migration.version) === migration.name)
       ) {
         await verifyRuntimeAccessOnClient(client, options);
       } else {

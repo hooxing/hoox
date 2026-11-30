@@ -257,6 +257,8 @@ export class PgEvaluationDriver {
     const usageFailures: UsageFailure[] = [];
     let assertions: readonly EvaluationRedesignAssertion[] = [];
     let result: Settlement | undefined;
+    // 评分实际取证的 Attempt；结果详情按此 ID 展示同一 Attempt。
+    let judgedAttemptId: string | undefined;
     if (status === "succeeded") {
       try {
         const expires = performance.now() + 15_000;
@@ -267,6 +269,7 @@ export class PgEvaluationDriver {
           () => this.readEvidence(userId, tenantId, plannedRunId, expires),
           deadline,
         ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
+        judgedAttemptId = evidence.attemptId;
         const revision = snapshot.revision_content;
         const tools = revision?.tools;
         const enabledTools =
@@ -422,7 +425,7 @@ export class PgEvaluationDriver {
               : entry,
           );
           await client.query(
-            `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
+            `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason,evidence_attempt_id) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6,$7 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
             [
               lease.batchId,
               lease.caseId,
@@ -432,6 +435,7 @@ export class PgEvaluationDriver {
               legacy.length
                 ? legacy.map((item) => item.reason).join("；")
                 : (result.reason ?? null),
+              judgedAttemptId ?? null,
             ],
           );
         }

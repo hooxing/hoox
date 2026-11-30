@@ -1,14 +1,7 @@
 import type {
-  EvaluationAssertion,
-  EvaluationImportCaseRequest,
-  EvaluationImportCaseResult,
-  EvaluationImportPreview,
-  EvaluationImportPreviewRequest,
-  EvaluationImportSourceRunItem,
-  EvaluationImportSourceRunPage,
-  EvaluationImportSourceRunsQuery,
-  EvaluationImportTurnItem,
-  EvaluationSuite,
+  EvaluationRedesignAssertion,
+  EvaluationRedesignRequest,
+  EvaluationRedesignResponse,
 } from "@hoox/protocol";
 import {
   Alert,
@@ -25,27 +18,13 @@ import {
   Typography,
 } from "antd";
 import { useCallback, useEffect, useState } from "react";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import { isAuthDenied, isContentVersionConflict } from "./evaluation-redesign-session.js";
 
-export interface EvaluationImportApi {
-  readonly searchEvaluationImportRuns?: (
-    definitionId: string,
-    query: EvaluationImportSourceRunsQuery,
-  ) => Promise<EvaluationImportSourceRunPage>;
-  readonly listEvaluationImportTurns?: (
-    definitionId: string,
-    tenantId: string,
-    threadId: string,
-  ) => Promise<{ readonly items: readonly EvaluationImportTurnItem[] }>;
-  readonly previewEvaluationImportRun?: (
-    definitionId: string,
-    input: EvaluationImportPreviewRequest,
-  ) => Promise<EvaluationImportPreview>;
-  readonly importEvaluationCaseFromRun?: (
-    definitionId: string,
-    suiteId: string,
-    input: EvaluationImportCaseRequest,
-  ) => Promise<EvaluationImportCaseResult>;
-}
+type SourceRunItem = EvaluationRedesignResponse<"searchImportSources">["data"]["items"][number];
+type SourceTurnItem = EvaluationRedesignResponse<"listImportTurns">["data"]["items"][number];
+type ImportPreview = EvaluationRedesignResponse<"previewImportSource">["data"];
+type ImportedCaseResult = EvaluationRedesignResponse<"importSourceCase">["data"];
 
 interface FilterState {
   tenantId: string;
@@ -65,63 +44,57 @@ const initialFilters: FilterState = {
   search: "",
 };
 
-const NEW_SUITE_VALUE = "__new_suite__";
+const DEFAULT_IMPORTED_CASE_NAME = "真实对话导入用例";
 
-function messageFrom(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message.length > 0 ? error.message : fallback;
-}
-
-export function EvaluationThreadImportModal({
+export function EvaluationRedesignThreadImportModal({
   open,
-  definitionId,
-  suites,
-  defaultSuiteId,
+  suiteId,
+  suiteName,
+  expectedContentVersion,
   api,
   onClose,
+  onAccessRevoked,
   onImported,
 }: {
   readonly open: boolean;
-  readonly definitionId: string;
-  readonly suites: readonly EvaluationSuite[];
-  readonly defaultSuiteId?: string | undefined;
-  readonly api: EvaluationImportApi;
+  readonly suiteId: string;
+  readonly suiteName: string;
+  readonly expectedContentVersion: number;
+  readonly api: EvaluationRedesignApiContract;
   readonly onClose: () => void;
-  readonly onImported: (result: EvaluationImportCaseResult) => Promise<void> | void;
+  readonly onAccessRevoked: () => void;
+  readonly onImported: (result: ImportedCaseResult) => Promise<void> | void;
 }) {
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [filters, setFilters] = useState<FilterState>(initialFilters);
-  const [runs, setRuns] = useState<readonly EvaluationImportSourceRunItem[]>([]);
+  const [runs, setRuns] = useState<readonly SourceRunItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
-  const [turns, setTurns] = useState<readonly EvaluationImportTurnItem[]>([]);
+  const [turns, setTurns] = useState<readonly SourceTurnItem[]>([]);
   const [selectedThread, setSelectedThread] = useState<{
     readonly tenantId: string;
     readonly threadId: string;
     readonly threadTitle: string | null;
   }>();
   const [textOnly, setTextOnly] = useState(false);
-  const [preview, setPreview] = useState<EvaluationImportPreview>();
+  const [preview, setPreview] = useState<ImportPreview>();
   const [includeAssistantReply, setIncludeAssistantReply] = useState(false);
   const [referenceContains, setReferenceContains] = useState("");
-  const [targetSuiteSelection, setTargetSuiteSelection] = useState<string>(
-    defaultSuiteId ?? suites[0]?.id ?? NEW_SUITE_VALUE,
-  );
-  const [newSuiteName, setNewSuiteName] = useState("");
-  const [caseName, setCaseName] = useState("");
+  const [caseName, setCaseName] = useState(DEFAULT_IMPORTED_CASE_NAME);
+  const [versionToSubmit, setVersionToSubmit] = useState(expectedContentVersion);
+  const [conflictVersion, setConflictVersion] = useState<number>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
 
-  const firstSuiteId = suites[0]?.id;
+  useEffect(() => {
+    setVersionToSubmit(expectedContentVersion);
+  }, [expectedContentVersion]);
 
   const runSearch = useCallback(
     async (activeFilters: FilterState, appendCursor?: string) => {
-      if (!api.searchEvaluationImportRuns) {
-        setError("当前环境未接入真实对话导入接口");
-        return;
-      }
       setLoading(true);
       setError(undefined);
       try {
-        const query: EvaluationImportSourceRunsQuery = {
+        const query: EvaluationRedesignRequest<"searchImportSources">["body"] = {
           limit: 20,
           ...(activeFilters.tenantId.trim() ? { tenantId: activeFilters.tenantId.trim() } : {}),
           ...(activeFilters.threadId.trim() ? { threadId: activeFilters.threadId.trim() } : {}),
@@ -133,21 +106,21 @@ export function EvaluationThreadImportModal({
           ...(activeFilters.search.trim() ? { search: activeFilters.search.trim() } : {}),
           ...(appendCursor ? { cursor: appendCursor } : {}),
         };
-        const page = await api.searchEvaluationImportRuns(definitionId, query);
+        const page = await api.searchImportSources(query);
         setRuns((current) => (appendCursor ? [...current, ...page.items] : [...page.items]));
         setNextCursor(page.nextCursor);
       } catch (caught) {
-        setError(messageFrom(caught, "检索真实对话失败"));
+        if (isAuthDenied(caught)) {
+          onAccessRevoked();
+          return;
+        }
+        setError(caught instanceof Error ? caught.message : "检索真实对话失败");
       } finally {
         setLoading(false);
       }
     },
-    [api, definitionId],
+    [api, onAccessRevoked],
   );
-
-  function searchRuns(appendCursor?: string) {
-    return runSearch(filters, appendCursor);
-  }
 
   useEffect(() => {
     if (!open) {
@@ -160,8 +133,8 @@ export function EvaluationThreadImportModal({
       setPreview(undefined);
       setIncludeAssistantReply(false);
       setReferenceContains("");
-      setNewSuiteName("");
-      setCaseName("");
+      setCaseName(DEFAULT_IMPORTED_CASE_NAME);
+      setConflictVersion(undefined);
       setError(undefined);
       return;
     }
@@ -172,18 +145,17 @@ export function EvaluationThreadImportModal({
     setPreview(undefined);
     setIncludeAssistantReply(false);
     setReferenceContains("");
-    setNewSuiteName("");
-    setCaseName("");
-    setTargetSuiteSelection(defaultSuiteId ?? firstSuiteId ?? NEW_SUITE_VALUE);
+    setCaseName(DEFAULT_IMPORTED_CASE_NAME);
+    setConflictVersion(undefined);
+    setVersionToSubmit(expectedContentVersion);
     void runSearch(initialFilters);
-  }, [open, defaultSuiteId, firstSuiteId, runSearch]);
+  }, [open, expectedContentVersion, runSearch]);
 
-  async function selectThread(run: EvaluationImportSourceRunItem) {
-    if (!api.listEvaluationImportTurns) return;
+  async function selectThread(run: SourceRunItem) {
     setLoading(true);
     setError(undefined);
     try {
-      const result = await api.listEvaluationImportTurns(definitionId, run.tenantId, run.threadId);
+      const result = await api.listImportTurns(run.tenantId, run.threadId);
       setSelectedThread({
         tenantId: run.tenantId,
         threadId: run.threadId,
@@ -192,70 +164,82 @@ export function EvaluationThreadImportModal({
       setTurns(result.items);
       setStep(1);
     } catch (caught) {
-      setError(messageFrom(caught, "读取 Thread 轮次失败"));
+      if (isAuthDenied(caught)) {
+        onAccessRevoked();
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : "读取 Thread 轮次失败");
     } finally {
       setLoading(false);
     }
   }
 
   async function loadPreview(tenantId: string, runId: string, withReply: boolean) {
-    if (!api.previewEvaluationImportRun) return;
     setLoading(true);
     setError(undefined);
     try {
-      const data = await api.previewEvaluationImportRun(definitionId, {
+      const data = await api.previewImportSource({
         tenantId,
         runId,
         includeAssistantReply: withReply,
-        ...(textOnly ? { textOnly } : {}),
+        ...(textOnly ? { textOnly: true } : {}),
       });
       setPreview(data);
       setIncludeAssistantReply(withReply);
       const firstSuggestion = data.suggestedAssertions.find(
-        (item): item is Extract<EvaluationAssertion, { kind: "text_contains" }> =>
+        (item): item is Extract<EvaluationRedesignAssertion, { kind: "text_contains" }> =>
           item.kind === "text_contains",
       );
       setReferenceContains(withReply ? (firstSuggestion?.value ?? "") : "");
+      // 默认名称固定为静态占位，绝不从用户输入、Thread 标题或 Run ID 派生。
       setCaseName((current) =>
-        current.trim().length > 0 && step === 2 ? current : "真实对话导入用例",
+        current.trim().length > 0 && step === 2 ? current : DEFAULT_IMPORTED_CASE_NAME,
       );
       setStep(2);
     } catch (caught) {
-      setError(messageFrom(caught, "预览对话轮次失败"));
+      if (isAuthDenied(caught)) {
+        onAccessRevoked();
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : "预览对话轮次失败");
     } finally {
       setLoading(false);
     }
   }
 
   async function submitImport() {
-    if (!preview || !api.importEvaluationCaseFromRun) return;
-    const creatingNewSuite = targetSuiteSelection === NEW_SUITE_VALUE;
-    const suiteId = creatingNewSuite ? `eval_suite_${crypto.randomUUID()}` : targetSuiteSelection;
-    if (creatingNewSuite && newSuiteName.trim().length === 0) {
-      setError("请填写新建评测集名称");
-      return;
-    }
+    if (!preview) return;
     const trimmedRef = referenceContains.trim();
-    const assertions: EvaluationAssertion[] =
+    const assertions: EvaluationRedesignAssertion[] =
       includeAssistantReply && trimmedRef.length > 0
         ? [{ kind: "text_contains", value: trimmedRef }]
         : [];
     setLoading(true);
     setError(undefined);
+    setConflictVersion(undefined);
     try {
-      const result = await api.importEvaluationCaseFromRun(definitionId, suiteId, {
+      const result = await api.importSourceCase(suiteId, {
         tenantId: preview.tenantId,
         runId: preview.runId,
+        expectedContentVersion: versionToSubmit,
         ...(caseName.trim() ? { caseName: caseName.trim() } : {}),
         includeAssistantReply,
-        ...(textOnly ? { textOnly } : {}),
+        ...(textOnly ? { textOnly: true } : {}),
         assertions,
-        ...(creatingNewSuite ? { suiteName: newSuiteName.trim() } : {}),
       });
       await onImported(result);
       onClose();
     } catch (caught) {
-      setError(messageFrom(caught, "导入评测用例失败"));
+      if (isAuthDenied(caught)) {
+        onAccessRevoked();
+        return;
+      }
+      if (isContentVersionConflict(caught)) {
+        setConflictVersion(caught.details.currentContentVersion);
+        setError(caught.message);
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : "导入评测用例失败");
     } finally {
       setLoading(false);
     }
@@ -265,7 +249,7 @@ export function EvaluationThreadImportModal({
     <Modal
       open={open}
       onCancel={onClose}
-      title="从真实对话导入评测用例"
+      title={`从真实对话导入评测用例 · ${suiteName}`}
       width={900}
       footer={null}
       destroyOnHidden
@@ -280,7 +264,26 @@ export function EvaluationThreadImportModal({
             { title: "预览并导入" },
           ]}
         />
-        {error && <Alert type="error" title={error} showIcon />}
+        {conflictVersion !== undefined && (
+          <Alert
+            type="warning"
+            showIcon
+            title={`版本冲突：评测集已更新至 v${conflictVersion}`}
+            action={
+              <Button
+                size="small"
+                onClick={() => {
+                  setVersionToSubmit(conflictVersion);
+                  setConflictVersion(undefined);
+                  setError(undefined);
+                }}
+              >
+                改用最新版本 v{conflictVersion} 重试
+              </Button>
+            }
+          />
+        )}
+        {error && conflictVersion === undefined && <Alert type="error" title={error} showIcon />}
         <Checkbox
           checked={textOnly}
           disabled={loading || step === 2}
@@ -351,7 +354,7 @@ export function EvaluationThreadImportModal({
                   { value: "cancelled", label: "cancelled" },
                 ]}
               />
-              <Button type="primary" loading={loading} onClick={() => void searchRuns()}>
+              <Button type="primary" loading={loading} onClick={() => void runSearch(filters)}>
                 搜索正式对话
               </Button>
             </Space>
@@ -361,24 +364,13 @@ export function EvaluationThreadImportModal({
             ) : (
               <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                 {runs.map((run) => (
-                  <div
-                    key={`${run.tenantId}:${run.runId}`}
-                    style={{
-                      border: "1px solid #d9d9d9",
-                      borderRadius: 6,
-                      padding: 10,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 12,
-                    }}
-                  >
+                  <div key={`${run.tenantId}:${run.runId}`} className="eval-import-row">
                     <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
                       <Space wrap>
                         <Typography.Text strong>{run.threadTitle || run.threadId}</Typography.Text>
                         <Tag>{run.origin}</Tag>
                         <Tag>{run.status}</Tag>
-                        <Typography.Text type="secondary">
+                        <Typography.Text type="secondary" className="eval-mono">
                           {run.tenantId} · {run.runId}
                         </Typography.Text>
                       </Space>
@@ -403,7 +395,7 @@ export function EvaluationThreadImportModal({
                   </div>
                 ))}
                 {nextCursor && (
-                  <Button loading={loading} onClick={() => void searchRuns(nextCursor)}>
+                  <Button loading={loading} onClick={() => void runSearch(filters, nextCursor)}>
                     加载更多
                   </Button>
                 )}
@@ -424,24 +416,13 @@ export function EvaluationThreadImportModal({
               </Button>
             </Space>
             {turns.map((turn, index) => (
-              <div
-                key={turn.runId}
-                style={{
-                  border: "1px solid #d9d9d9",
-                  borderRadius: 6,
-                  padding: 10,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 12,
-                }}
-              >
+              <div key={turn.runId} className="eval-import-row">
                 <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
                   <Space wrap>
                     <Tag color="blue">第 {index + 1} 轮</Tag>
                     <Tag>{turn.origin}</Tag>
                     <Tag>{turn.status}</Tag>
-                    <Typography.Text type="secondary">
+                    <Typography.Text type="secondary" className="eval-mono">
                       {turn.runId} · 附件 {turn.attachmentCount}
                     </Typography.Text>
                   </Space>
@@ -536,25 +517,9 @@ export function EvaluationThreadImportModal({
             )}
 
             <Space wrap style={{ width: "100%" }}>
-              <Select
-                aria-label="目标评测集"
-                value={targetSuiteSelection}
-                onChange={setTargetSuiteSelection}
-                style={{ width: 240 }}
-                options={[
-                  ...suites.map((suite) => ({ value: suite.id, label: suite.name })),
-                  { value: NEW_SUITE_VALUE, label: "＋ 新建评测集并导入" },
-                ]}
-              />
-              {targetSuiteSelection === NEW_SUITE_VALUE && (
-                <Input
-                  aria-label="新评测集名称"
-                  placeholder="输入新评测集名称"
-                  value={newSuiteName}
-                  onChange={(e) => setNewSuiteName(e.target.value)}
-                  style={{ width: 220 }}
-                />
-              )}
+              <Tag className="eval-mono">
+                目标评测集：{suiteName} (v{versionToSubmit})
+              </Tag>
               <Input
                 aria-label="导入用例名称"
                 placeholder="输入用例名称"

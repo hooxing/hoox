@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import { measureExecutionPhase, type ExecutionPhaseTimingObserver } from "@hoox/domain";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ControlledToolReceiptSource, ToolObservationResult } from "@hoox/context-policy";
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
+import { type ExecutionPhaseTimingObserver, measureExecutionPhase } from "@hoox/domain";
 import { type SandboxHandle, SandboxRuntimeError } from "@hoox/sandbox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 
@@ -77,9 +77,11 @@ const WriteArgumentsSchema = Type.Object({
 type WriteArguments = Static<typeof WriteArgumentsSchema>;
 
 export interface SandboxToolEffectAuthorizer {
+  readonly captureEvaluationArguments?: boolean;
   readonly phaseTiming?: ExecutionPhaseTimingObserver;
   /** 每次工具副作用前都向 Runtime DB 重新领取短时许可。 */
   authorizeToolEffect(input: {
+    readonly evaluationArguments?: unknown;
     readonly callId: string;
     readonly toolName: string;
     readonly argsDigest: string;
@@ -669,6 +671,7 @@ async function authorizeTool(
 ): ReturnType<SandboxToolEffectAuthorizer["authorizeToolEffect"]> {
   try {
     return await authorizer.authorizeToolEffect({
+      ...(authorizer.captureEvaluationArguments === true ? { evaluationArguments: args } : {}),
       callId,
       toolName,
       argsDigest: createHash("sha256").update(canonicalJson(args)).digest("hex"),

@@ -9,6 +9,7 @@ import {
   bootstrapRuntimeAccessOnClient,
   type MigrationSecurityContext,
   teardownRuntimeSchemaAccessOnClient,
+  verifyRuntimeAccessOnClient,
 } from "./role-bootstrap.js";
 
 interface Migration {
@@ -165,9 +166,10 @@ export async function migrateUpWithReport(
           );
         }
       }
-      let appliedCount = 0;
-      for (const migration of migrations) {
-        if (applied.some((record) => record.version === migration.version)) continue;
+      const pending = migrations.filter(
+        (migration) => !applied.some((record) => record.version === migration.version),
+      );
+      for (const migration of pending) {
         // 迁移内不依赖延迟约束，避免 UPDATE 后的待处理触发器事件阻塞 ALTER TABLE。
         // 已合并迁移不可修改；在执行器层逐项设置，不改变迁移 SQL 与 checksum。
         await client.query("SET CONSTRAINTS ALL IMMEDIATE");
@@ -176,13 +178,23 @@ export async function migrateUpWithReport(
           "INSERT INTO runtime_schema_migrations(version, name, checksum) VALUES ($1, $2, $3)",
           [migration.version, migration.name, migration.checksum],
         );
-        appliedCount += 1;
       }
       // 首版 manifest 禁止 routine；迁移 SQL 若创建函数/过程/聚合，必须在提交前整体回滚。
       await assertMigrationContextSafe(client, options);
-      // 业务 DDL、迁移记录与 Runtime ACL 必须原子提交，白名单断言失败会回滚首次建表。
-      await bootstrapRuntimeAccessOnClient(client, options);
-      return { records: await appliedMigrations(client), appliedCount };
+      // 0044 自带新增对象的授权。单独上线或重跑时仅校验，避免全库 ALTER POLICY 阻塞普通 Run；
+      // 首次建库、跨版本升级、外部迁移目录仍完整装配，既有 ACL 需要修复时单独运行 ACL bootstrap。
+      const head = migrations.at(-1);
+      if (
+        options.directory === undefined &&
+        head?.version === 44 &&
+        head.name === "evaluation_result_projections" &&
+        pending.every((migration) => migration === head)
+      ) {
+        await verifyRuntimeAccessOnClient(client, options);
+      } else {
+        await bootstrapRuntimeAccessOnClient(client, options);
+      }
+      return { records: await appliedMigrations(client), appliedCount: pending.length };
     });
   } catch (error) {
     // mapPersistenceError 已保留脱敏 SQLSTATE；重复定义 cause 会在其不可配置时遮蔽原始迁移错误。

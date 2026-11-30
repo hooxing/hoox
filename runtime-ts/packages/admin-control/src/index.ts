@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 export * from "./agent-definition.js";
 export * from "./branding.js";
 export * from "./evaluation.js";
+export * from "./evaluation-case-file.js";
 export * from "./external-tools.js";
 export * from "./run-compaction-settings.js";
 export * from "./run-explorer.js";

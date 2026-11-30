@@ -1,4 +1,14 @@
 import type { AgentAvailability, AgentRevisionContent } from "@hoox/domain";
+import type {
+  AdminPublishAgentRevisionWithGatesResult,
+  EvaluationGateRule,
+  EvaluationRedesignResponse,
+} from "@hoox/protocol";
+
+export type AgentEvaluationGateConfiguration = EvaluationRedesignResponse<"getGates">["data"];
+export type AgentEvaluationGatePrecheck = EvaluationRedesignResponse<"precheckGates">["data"];
+export type AgentPublishResult = StoredAgentDefinition &
+  Pick<AdminPublishAgentRevisionWithGatesResult, "evaluationGateWarnings">;
 
 export interface StoredAgentDefinition {
   readonly id: string;
@@ -50,7 +60,6 @@ export interface AgentDefinitionCommandInput {
 }
 export interface PublishAgentRevisionInput extends AgentDefinitionCommandInput {
   readonly revisionId: string;
-  readonly evaluationGate?: { readonly suiteId: string; readonly minimumPassRate: number };
 }
 export interface RevokeAgentRevisionInput extends PublishAgentRevisionInput {
   readonly reason: string;
@@ -61,7 +70,7 @@ export interface AgentDefinitionRepositoryPort {
     readonly revision: StoredAgentRevision;
   }>;
   createDraftRevision(input: CreateAgentRevisionDraftInput): Promise<StoredAgentRevision>;
-  publish(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
+  publish(input: PublishAgentRevisionInput): Promise<AgentPublishResult>;
   deactivate(input: AgentDefinitionCommandInput): Promise<StoredAgentDefinition>;
   revoke(input: RevokeAgentRevisionInput): Promise<StoredAgentDefinition>;
   readVisibleCurrent(
@@ -106,6 +115,20 @@ export interface AgentDefinitionAdminRepositoryPort
     AgentDefinitionRepositoryPort,
     "createDraft" | "createDraftRevision" | "publish" | "deactivate" | "revoke"
   > {
+  getEvaluationGates(
+    actorUserId: string,
+    definitionId: string,
+  ): Promise<AgentEvaluationGateConfiguration>;
+  replaceEvaluationGates(
+    input: AgentDefinitionCommandInput & {
+      rules: EvaluationGateRule[];
+    },
+  ): Promise<AgentEvaluationGateConfiguration>;
+  precheckEvaluationGates(
+    actorUserId: string,
+    definitionId: string,
+    revisionId: string,
+  ): Promise<AgentEvaluationGatePrecheck>;
   validateImport(
     actorUserId: string,
     configuration: {

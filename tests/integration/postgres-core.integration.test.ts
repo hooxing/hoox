@@ -2215,31 +2215,30 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
       [actor],
     );
-    // origin/main 的操作身份绑定及删除语句，不经过新版仓储。
-    await expect(
-      withTransaction(adminControlPool, async (client) => {
-        await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
-        expect(
-          (
-            await client.query(
-              "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active' AND role IN ('admin','operator')",
-              [actor],
-            )
-          ).rows,
-        ).toEqual([{ role: "operator" }]);
-        return client.query(
-          "DELETE FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2",
-          [suite.id, suite.definitionId],
-        );
-      }),
-    ).rejects.toMatchObject({ code: "23503" });
+    // 旧镜像直接删除套件；0041 的 RLS 在外键检查前过滤 operator 无权删除的行。
+    const deletion = await withTransaction(adminControlPool, async (client) => {
+      await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
+      expect(
+        (
+          await client.query(
+            "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active' AND role IN ('admin','operator')",
+            [actor],
+          )
+        ).rows,
+      ).toEqual([{ role: "operator" }]);
+      return client.query("DELETE FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2", [
+        suite.id,
+        suite.definitionId,
+      ]);
+    });
+    expect(deletion.rowCount).toBe(0);
     await sql.query(
       `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
       [actor],
     );
-    expect((await repo.listSuites(actor, suite.definitionId))[0]?.reviewerRubric).toBe(
-      suite.reviewerRubric,
-    );
+    expect(await repo.listSuites(actor, suite.definitionId)).toMatchObject([
+      { id: suite.id, reviewerModel: suite.reviewerModel, reviewerRubric: suite.reviewerRubric },
+    ]);
     expect(await repo.deleteSuite(actor, suite.definitionId, suite.id)).toBe(true);
     expect(await repo.listSuites(actor, suite.definitionId)).toEqual([]);
   });

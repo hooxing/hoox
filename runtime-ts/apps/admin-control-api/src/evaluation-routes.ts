@@ -1,29 +1,23 @@
 import {
   EvaluationReviewerModelOptionsSchema,
   EvaluationComparisonSchema,
-  EvaluationImportCaseRequestSchema,
-  EvaluationImportCaseResultSchema,
   EvaluationImportPreviewRequestSchema,
   EvaluationImportPreviewSchema,
   EvaluationImportSourceRunPageSchema,
   EvaluationImportSourceRunsQuerySchema,
   EvaluationImportTurnListSchema,
   EvaluationRunDetailSchema,
-  EvaluationRunRequestSchema,
   EvaluationRunSummarySchema,
   EvaluationSuiteSchema,
   IdSchema,
   successEnvelopeSchema,
   type EvaluationComparison,
-  type EvaluationImportCaseRequest,
-  type EvaluationImportCaseResult,
   type EvaluationImportPreview,
   type EvaluationImportPreviewRequest,
   type EvaluationImportSourceRunPage,
   type EvaluationImportSourceRunsQuery,
   type EvaluationImportTurnItem,
   type EvaluationRunDetail,
-  type EvaluationRunRequest,
   type EvaluationRunSummary,
   type EvaluationSuite,
   type EvaluationReviewerModelOptions,
@@ -34,10 +28,6 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 const base = "/v1/admin/control/agent-definitions/:definitionId/evaluations";
 const path = Type.Object({ definitionId: IdSchema }, { additionalProperties: false });
-const evaluationSuitePath = Type.Object(
-  { definitionId: IdSchema, suiteId: IdSchema },
-  { additionalProperties: false },
-);
 const evaluationRunPath = Type.Object(
   { definitionId: IdSchema, runId: IdSchema },
   { additionalProperties: false },
@@ -57,8 +47,6 @@ const compareQuery = Type.Object(
 export interface EvaluationAdminPort {
   listReviewerModels(actorUserId: string): Promise<EvaluationReviewerModelOptions>;
   listSuites(actorUserId: string, definitionId: string): Promise<readonly EvaluationSuite[]>;
-  saveSuite(actorUserId: string, suite: EvaluationSuite): Promise<void>;
-  deleteSuite(actorUserId: string, definitionId: string, suiteId: string): Promise<boolean>;
   checkImportContentAccess(actorUserId: string): Promise<{ readonly contentAccess: boolean }>;
   searchImportSourceRuns(
     actorUserId: string,
@@ -78,12 +66,6 @@ export interface EvaluationAdminPort {
       readonly textOnly?: boolean;
     },
   ): Promise<EvaluationImportPreview | undefined>;
-  importCaseFromRun(
-    actorUserId: string,
-    definitionId: string,
-    suiteId: string,
-    input: EvaluationImportCaseRequest,
-  ): Promise<EvaluationImportCaseResult | undefined>;
   readProtectedAttachmentContent(
     actorUserId: string,
     input: {
@@ -101,10 +83,6 @@ export interface EvaluationAdminPort {
       }
     | undefined
   >;
-  startRun(
-    actorUserId: string,
-    input: EvaluationRunRequest & { readonly definitionId: string; readonly suiteId: string },
-  ): Promise<EvaluationRunSummary | undefined>;
   listRuns(actorUserId: string, definitionId: string): Promise<readonly EvaluationRunSummary[]>;
   readRun(
     actorUserId: string,
@@ -148,58 +126,6 @@ export function registerEvaluationRoutes(
         request,
         await evaluations.listSuites(await helpers.actor(request), request.params.definitionId),
       ),
-  );
-  app.put<{ Params: { definitionId: string }; Body: EvaluationSuite }>(
-    base,
-    {
-      preValidation: async (request) => {
-        helpers.requireJson(request);
-      },
-      schema: { params: path, body: EvaluationSuiteSchema, response: response(Type.Null()) },
-    },
-    async (request, reply) => {
-      if (request.body.definitionId !== request.params.definitionId) return helpers.notFound();
-      await evaluations.saveSuite(await helpers.actor(request), request.body);
-      return reply.send(helpers.success(request, null));
-    },
-  );
-  app.delete<{ Params: { definitionId: string; suiteId: string } }>(
-    `${base}/:suiteId`,
-    {
-      schema: { params: evaluationSuitePath, response: response(Type.Null()) },
-    },
-    async (request) => {
-      const deleted = await evaluations.deleteSuite(
-        await helpers.actor(request),
-        request.params.definitionId,
-        request.params.suiteId,
-      );
-      if (!deleted) return helpers.notFound();
-      return helpers.success(request, null);
-    },
-  );
-  app.post<{
-    Params: { definitionId: string; suiteId: string };
-    Body: EvaluationRunRequest;
-  }>(
-    `${base}/:suiteId/runs`,
-    {
-      preValidation: async (request) => helpers.requireJson(request),
-      schema: {
-        params: evaluationSuitePath,
-        body: EvaluationRunRequestSchema,
-        response: response(EvaluationRunSummarySchema),
-      },
-    },
-    async (request) => {
-      const started = await evaluations.startRun(await helpers.actor(request), {
-        ...request.body,
-        definitionId: request.params.definitionId,
-        suiteId: request.params.suiteId,
-      });
-      if (!started) return helpers.notFound();
-      return helpers.success(request, started);
-    },
   );
   app.get<{ Params: { definitionId: string } }>(
     `${base}/runs`,
@@ -335,30 +261,6 @@ export function registerEvaluationRoutes(
         includeAssistantReply: request.body.includeAssistantReply ?? false,
         ...(request.body.textOnly === undefined ? {} : { textOnly: request.body.textOnly }),
       });
-      if (!result) return helpers.notFound();
-      return helpers.success(request, result);
-    },
-  );
-  app.post<{
-    Params: { definitionId: string; suiteId: string };
-    Body: EvaluationImportCaseRequest;
-  }>(
-    `${base}/suites/:suiteId/import-case`,
-    {
-      preValidation: async (request) => helpers.requireJson(request),
-      schema: {
-        params: evaluationSuitePath,
-        body: EvaluationImportCaseRequestSchema,
-        response: response(EvaluationImportCaseResultSchema),
-      },
-    },
-    async (request) => {
-      const result = await evaluations.importCaseFromRun(
-        await helpers.actor(request),
-        request.params.definitionId,
-        request.params.suiteId,
-        request.body,
-      );
       if (!result) return helpers.notFound();
       return helpers.success(request, result);
     },

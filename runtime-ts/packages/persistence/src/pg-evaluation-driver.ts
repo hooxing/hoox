@@ -1,23 +1,31 @@
+import { randomUUID } from "node:crypto";
+import {
+  type EvaluationArgumentEvidence,
+  type EvaluationAssertionResult,
+  type EvaluationEvidence,
+  type EvaluationReviewerPort,
+  evaluateCase,
+} from "@hoox/admin-control";
+import type {
+  AgentRevisionContentDto,
+  EvaluationCaseResult,
+  EvaluationRedesignAssertion,
+  EvaluationReviewerModel,
+} from "@hoox/protocol";
+import { refreshEvaluationBatch } from "./pg-evaluation.js";
+import type { EvaluationCommand, EvaluationCommandResult } from "./pg-evaluation-command.js";
 import {
   type EvaluationSql,
   remainingEvaluationMs,
   withEvaluationDeadline,
 } from "./pg-evaluation-deadline.js";
-import { randomUUID } from "node:crypto";
-import {
-  type EvaluationEvidence,
-  evaluateCase,
-  type EvaluationReviewerPort,
-} from "@hoox/admin-control";
-import type { EvaluationCase, EvaluationCaseResult, EvaluationReviewerModel } from "@hoox/protocol";
-import { refreshEvaluationBatch } from "./pg-evaluation.js";
-import type { EvaluationCommand, EvaluationCommandResult } from "./pg-evaluation-command.js";
 import { type Pool, TransactionCommitUnknownError, withTransaction } from "./postgres.js";
 
 type Lease = EvaluationCommand & { caseId: string };
 type ReviewSnapshot = {
   input_text: string;
-  assertions: EvaluationCase["assertions"];
+  assertions: EvaluationRedesignAssertion[];
+  revision_content: AgentRevisionContentDto;
   reviewer_model: EvaluationReviewerModel | null;
   reviewer_rubric: string | null;
 };
@@ -32,6 +40,8 @@ type ReviewUsage = {
 };
 // 写账不能占满下一断言的取证预算；每笔从确认用量起单独限时，含池等待和 COMMIT。
 const USAGE_APPEND_TIMEOUT_MS = 1_000;
+const ARGUMENT_RETENTION_TIMEOUT_MS = 1_000;
+type ArgumentRetentionIssue = "backlog" | "delete_failed" | "commit_unknown";
 type WriteFailure = "write_failed" | "commit_unknown";
 type UsageFailure = { assertionIndex: number; outcome: "attempt_denied" | WriteFailure };
 function writeFailure(error: unknown): WriteFailure {
@@ -50,7 +60,7 @@ export class EvaluationUsageAppendError extends Error {
 }
 
 type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
-  assertionResults: ReadonlyArray<{ passed: boolean; reason: string; score?: number }>;
+  assertionResults: readonly EvaluationAssertionResult[];
 };
 async function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) throw new Error("evaluation_deadline_exceeded");
@@ -79,7 +89,12 @@ export class PgEvaluationDriver {
       run: string,
       deadline: number,
     ) => Promise<EvaluationEvidence>,
-    private readonly options: { globalLimit: number; leaseMs: number; pollMs: number },
+    private readonly options: {
+      globalLimit: number;
+      leaseMs: number;
+      pollMs: number;
+      onArgumentRetentionIssue?: (issue: ArgumentRetentionIssue) => void;
+    },
     private readonly prepareReview?: (input: {
       readonly userId: string;
       readonly model: EvaluationReviewerModel;
@@ -100,7 +115,7 @@ export class PgEvaluationDriver {
     >,
     private readonly onTickMaintenance?: () => Promise<unknown>,
   ) {
-    for (const value of Object.values(options))
+    for (const value of [options.globalLimit, options.leaseMs, options.pollMs])
       if (!Number.isSafeInteger(value) || value < 1) throw new TypeError("评测调度参数无效");
   }
   async claim(): Promise<Lease | undefined> {
@@ -174,14 +189,36 @@ export class PgEvaluationDriver {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
       const result = await client.query<ReviewSnapshot>(
-        `SELECT projection.assertions,projection.input_text,projection.reviewer_model,projection.reviewer_rubric
+        `SELECT projection.assertions,projection.input_text,projection.reviewer_model,projection.reviewer_rubric,r.content AS revision_content
            FROM admin_evaluation_review_job projection
            JOIN agent_evaluation_case_jobs job USING(evaluation_run_id,case_id)
+           JOIN agent_evaluation_runs b ON b.id=job.evaluation_run_id
+           JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
           WHERE job.evaluation_run_id=$1 AND job.case_id=$2 AND job.generation=$3 AND job.planned_run_id=$4`,
         [lease.batchId, lease.caseId, lease.generation, lease.plannedRunId],
       );
       if (!result.rows[0]) throw new Error("evaluation_snapshot_unavailable");
       return result.rows[0];
+    });
+  }
+  private async readArguments(lease: Lease, attemptId: string | undefined, expires: number) {
+    return withEvaluationDeadline(this.pool, expires, async (client) => {
+      await bind(client, lease.batchId, lease.userId, lease.tenantId);
+      await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+      const { rows } = await client.query<{
+        started_name: string;
+        capture_status: EvaluationArgumentEvidence["status"] | null;
+        arguments: EvaluationArgumentEvidence["args"] | null;
+      }>(
+        `SELECT started_name,capture_status,arguments FROM admin_evaluation_argument_review
+         WHERE evaluation_run_id=$1 AND case_id=$2 AND ($3::text IS NULL OR attempt_id=$3) ORDER BY event_sequence LIMIT 129`,
+        [lease.batchId, lease.caseId, attemptId ?? null],
+      );
+      return rows.slice(0, 128).map((row) => ({
+        toolName: row.started_name,
+        status: row.capture_status ?? ("not_recorded" as const),
+        ...(row.arguments ? { args: row.arguments } : {}),
+      }));
     });
   }
   async process(lease: Lease): Promise<void> {
@@ -198,7 +235,7 @@ export class PgEvaluationDriver {
     const hasRun = status !== "not_started" && status !== "unavailable";
     const reserved = new Set<number>();
     const usageFailures: UsageFailure[] = [];
-    let assertions: EvaluationCase["assertions"] = [];
+    let assertions: readonly EvaluationRedesignAssertion[] = [];
     let result: Settlement | undefined;
     if (status === "succeeded") {
       try {
@@ -206,17 +243,33 @@ export class PgEvaluationDriver {
         const deadline = AbortSignal.timeout(remainingEvaluationMs(expires));
         const snapshot = await this.loadSnapshot(lease, expires);
         assertions = snapshot.assertions;
-        const evidence = await abortable(
+        const evidence: EvaluationEvidence = await abortable(
           () => this.readEvidence(userId, tenantId, plannedRunId, expires),
           deadline,
-        );
+        ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
+        const revision = snapshot.revision_content;
+        const tools = revision?.tools;
+        const enabledTools =
+          tools?.mode === "configured" &&
+          tools.toolCallingMode === "native" &&
+          !tools.externalTools.length &&
+          !revision.includeTenantSkills &&
+          !revision.skillVersions.length
+            ? new Set<string>([
+                ...tools.builtinTools,
+                ...tools.clientTools.map((tool) => tool.name),
+              ])
+            : undefined;
+        const argumentEvidence = assertions.some((a) => a.kind === "tool_called_args")
+          ? await this.readArguments(lease, evidence.attemptId, expires).catch(() => undefined)
+          : undefined;
         const testCase = {
           id: lease.caseId,
           name: lease.caseId,
           inputText: snapshot.input_text,
           attachments: [],
           assertions,
-        } as EvaluationCase;
+        };
         const prepare = this.prepareReview;
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
@@ -271,7 +324,12 @@ export class PgEvaluationDriver {
           : undefined;
         result = await evaluateCase({
           testCase,
-          evidence,
+          signal: deadline,
+          evidence: {
+            ...evidence,
+            ...(enabledTools ? { enabledTools } : {}),
+            ...(argumentEvidence ? { argumentEvidence } : {}),
+          },
           ...(reviewer === undefined ? {} : { reviewer }),
           ...(snapshot.reviewer_model === null ? {} : { reviewerModel: snapshot.reviewer_model }),
           ...(snapshot.reviewer_rubric === null
@@ -438,7 +496,33 @@ export class PgEvaluationDriver {
       return result.rowCount === 1;
     });
   }
+  private async pruneExpiredArguments(): Promise<void> {
+    let issue: ArgumentRetentionIssue | undefined;
+    try {
+      const backlog = await withEvaluationDeadline(
+        this.pool,
+        performance.now() + ARGUMENT_RETENTION_TIMEOUT_MS,
+        async (sql) => {
+          await sql.query(`WITH expired AS (
+            SELECT tenant_id,attempt_id,call_id FROM expired_evaluation_argument_evidence
+            ORDER BY expires_at LIMIT 1000
+          ) DELETE FROM expired_evaluation_argument_evidence e USING expired x
+            WHERE (e.tenant_id,e.attempt_id,e.call_id)=(x.tenant_id,x.attempt_id,x.call_id)`);
+          const remaining = await sql.query<{ backlog: boolean }>(
+            "SELECT EXISTS (SELECT 1 FROM expired_evaluation_argument_evidence) AS backlog",
+          );
+          return remaining.rows[0]?.backlog === true;
+        },
+      );
+      if (backlog) issue = "backlog";
+    } catch (error) {
+      issue = error instanceof TransactionCommitUnknownError ? "commit_unknown" : "delete_failed";
+    }
+    if (issue) this.options.onArgumentRetentionIssue?.(issue);
+  }
+
   async tick() {
+    await this.pruneExpiredArguments();
     const lease = await this.claim();
     if (lease) await this.process(lease);
     await this.onTickMaintenance?.().catch(() => undefined);

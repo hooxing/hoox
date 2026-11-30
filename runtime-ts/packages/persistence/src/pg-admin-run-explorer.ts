@@ -1,4 +1,3 @@
-import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { randomUUID } from "node:crypto";
 import {
   type ControlOperatorRole,
@@ -15,6 +14,7 @@ import {
 } from "@hoox/admin-control";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
 
@@ -321,7 +321,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     runId: string,
     deadline = performance.now() + 15_000,
   ): Promise<EvaluationEvidence> {
-    const { events, artifacts } = await withEvaluationDeadline(
+    const { events, artifacts, attemptId } = await withEvaluationDeadline(
       this.pool,
       deadline,
       async (client) => {
@@ -349,6 +349,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
         if (artifacts.rows.length > 128) throw new Error("评测 Artifact 数超过取证预算");
         return {
           events,
+          attemptId: attempt,
           artifacts: artifacts.rows.map(({ name, type }) => {
             if (name === null || type === null) throw new Error("评测 Artifact 字段超过取证预算");
             return { name, type };
@@ -376,7 +377,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     const evidence = { finalText, toolNames, artifacts };
     if (Buffer.byteLength(JSON.stringify(evidence), "utf8") > 32 * 1024)
       throw new Error("评测证据超过 32 KiB JSON 字节预算");
-    return evidence;
+    return { ...evidence, attemptId };
   }
 
   private async read<T>(

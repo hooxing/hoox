@@ -194,6 +194,10 @@ async function assembleRealService(
       new PgSkillPublicationAuthorization(skillPublisherPool),
       new PgSkillPublicationRepository(skillPublisherPool, activePublisher),
     );
+    const evaluations = new PgEvaluationRepository(
+      controlPool,
+      evaluationAttachmentProxyClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
+    );
     const dependencies = {
       ...(configuration.demoReleaseId === undefined
         ? {}
@@ -241,10 +245,8 @@ async function assembleRealService(
         },
       ),
       agents: new PgAgentDefinitionRepository(controlPool),
-      evaluations: new PgEvaluationRepository(
-        controlPool,
-        evaluationAttachmentProxyClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
-      ),
+      evaluations,
+      independentEvaluations: evaluations,
       runs: new RunExplorerService(
         explorer,
         () => `run_content_${randomUUID().replaceAll("-", "")}`,
@@ -289,7 +291,12 @@ async function assembleRealService(
         controlPool,
         evaluationCommandClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
         (user, tenant, run, deadline) => explorer.evaluationEvidence(user, tenant, run, deadline),
-        { pollMs, globalLimit: configuration.evaluationGlobalConcurrency ?? 8, leaseMs: 30000 },
+        {
+          pollMs,
+          globalLimit: configuration.evaluationGlobalConcurrency ?? 8,
+          leaseMs: 30000,
+          onArgumentRetentionIssue: (issue) => console.warn("评测参数留存清理未完成", { issue }),
+        },
         async ({
           userId,
           model,

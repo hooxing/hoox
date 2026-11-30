@@ -1261,12 +1261,59 @@ async function hasAgentEvaluationState(client: PoolClient, schema: string): Prom
   return result.rows[0]?.present === true;
 }
 
+async function hasIndependentEvaluationState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.agent_evaluation_commands',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationExecutionState(
   client: PoolClient,
   schema: string,
 ): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_case_jobs',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function hasEvaluationArgumentEvidence(client: PoolClient, schema: string) {
+  const { rows } = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.evaluation_tool_argument_evidence',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return rows[0]?.present === true;
+}
+
+async function hasEvaluationGateState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) IS NOT NULL AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+const evaluationBatchSettlementColumns = [
+  "status",
+  "cancel_requested_at",
+  "passed_cases",
+  "failed_cases",
+  "unknown_cases",
+  "finished_at",
+  "cancelled_at",
+];
+
+async function hasBoundEvaluationGateEvidence(
+  client: PoolClient,
+  schema: string,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_attribute
+      WHERE attrelid=to_regclass(format('%I.agent_definition_audits',$1::text))
+        AND attname='evaluation_gate_evidence_version' AND NOT attisdropped) AS present`,
     [schema],
   );
   return result.rows[0]?.present === true;
@@ -1674,6 +1721,13 @@ export async function activeTablePolicy(
       policy.set(table, new Set());
     }
   }
+  if (await hasIndependentEvaluationState(client, schema)) {
+    policy.set("agent_evaluation_commands", new Set());
+    policy.set("agent_evaluation_export_audits", new Set());
+  }
+  if (await hasEvaluationArgumentEvidence(client, schema))
+    policy.set("evaluation_tool_argument_evidence", new Set(["INSERT"]));
+  if (await hasEvaluationGateState(client, schema)) policy.set("agent_evaluation_gates", new Set());
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
   }
@@ -2611,6 +2665,7 @@ async function activeTeamCoordinatorTablePolicy(
   // Team Coordinator 只为解散时的批量取消入队：订阅表仅有列级 SELECT（见 grantWebhookAccess），
   // Outbox 只保留继承自 Runtime 的 INSERT。
   policy.delete("tenant_webhooks");
+  policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
@@ -2845,10 +2900,15 @@ async function assertAdminControlBoundary(
     allowed.set("agent_definition_commands", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_definition_audits", new Set(["SELECT", "INSERT"]));
   }
+  const boundEvaluationEvidence =
+    enabled && (await hasBoundEvaluationGateEvidence(client, context.schema));
   if (enabled) {
     allowed.set("agent_evaluation_suites", new Set(["SELECT", "INSERT", "UPDATE", "DELETE"]));
     allowed.set("agent_evaluation_cases", new Set(["INSERT", "UPDATE", "DELETE"]));
-    allowed.set("agent_evaluation_runs", new Set(["SELECT", "INSERT", "UPDATE"]));
+    allowed.set(
+      "agent_evaluation_runs",
+      new Set(boundEvaluationEvidence ? ["SELECT", "INSERT"] : ["SELECT", "INSERT", "UPDATE"]),
+    );
     allowed.set("agent_evaluation_results", new Set(["SELECT", "INSERT"]));
     if (await hasAgentEvaluationReviewState(client, context.schema)) {
       allowed.set(
@@ -2859,6 +2919,17 @@ async function assertAdminControlBoundary(
       allowed.set("agent_evaluation_model_usage", new Set(["INSERT"]));
       allowed.set("agent_evaluation_model_review_results", new Set(["SELECT", "INSERT"]));
     }
+  }
+  const independentEvaluationEnabled =
+    enabled && (await hasIndependentEvaluationState(client, context.schema));
+  if (independentEvaluationEnabled) {
+    allowed.set("agent_evaluation_commands", new Set(["SELECT", "INSERT"]));
+    allowed.set("agent_evaluation_export_audits", new Set(["INSERT"]));
+    allowed.set("admin_evaluation_run_usage", new Set(["SELECT"]));
+    allowed.set("admin_evaluation_review_usage", new Set(["SELECT"]));
+  }
+  if (enabled && (await hasEvaluationGateState(client, context.schema))) {
+    allowed.set("agent_evaluation_gates", new Set(["SELECT", "INSERT", "DELETE"]));
   }
   const evaluationImportEnabled =
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
@@ -2961,6 +3032,8 @@ async function assertAdminControlBoundary(
     );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_definition_tenants", new Set(["available"]));
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
+  if (boundEvaluationEvidence)
+    updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
     updatePolicy.set(
       "agent_evaluation_case_jobs",
@@ -3045,7 +3118,13 @@ async function assertAdminControlBoundary(
     selectPolicy.set(
       "agent_evaluation_cases",
       evaluationImportEnabled
-        ? new Set(["id", "suite_id", "created_at", "updated_at"])
+        ? new Set([
+            "id",
+            "suite_id",
+            "created_at",
+            "updated_at",
+            ...(independentEvaluationEnabled ? ["removed_at"] : []),
+          ])
         : new Set(["id", "suite_id", "name", "assertions", "created_at", "updated_at"]),
     );
   }
@@ -3525,8 +3604,12 @@ async function assertActiveRuntimeWhitelist(
     }
   }
 
-  if (tablePolicy.has("skill_namespace_publishers")) {
-    const namespaceSelect = await client.query<{
+  for (const [table, allowedColumns] of [
+    ["skill_namespace_publishers", ["user_id", "revoked_at"]],
+    ["evaluation_tool_argument_evidence", ["tenant_id", "attempt_id", "argument_bytes"]],
+  ] as const) {
+    if (!tablePolicy.has(table)) continue;
+    const selectedColumns = await client.query<{
       column_name: string;
       allowed: boolean;
     }>(
@@ -3539,15 +3622,15 @@ async function assertActiveRuntimeWhitelist(
               ) AS allowed
          FROM information_schema.columns column_state
         WHERE column_state.table_schema=$2
-          AND column_state.table_name='skill_namespace_publishers'
+          AND column_state.table_name=$3
         ORDER BY column_state.ordinal_position`,
-      [context.runtimeRole, context.schema],
+      [context.runtimeRole, context.schema, table],
     );
-    for (const row of namespaceSelect.rows) {
-      if (row.allowed !== ["user_id", "revoked_at"].includes(row.column_name)) {
+    for (const row of selectedColumns.rows) {
+      if (row.allowed !== allowedColumns.some((column) => column === row.column_name)) {
         throw new PersistenceError(
           "CONSTRAINT_VIOLATION",
-          `Runtime 命名空间授权列权限偏离白名单：${row.column_name}`,
+          `Runtime 列级 SELECT 权限偏离白名单：${table}.${row.column_name}`,
         );
       }
     }
@@ -4400,9 +4483,16 @@ async function grantAdminControlAccess(
              ? `GRANT SELECT(id,suite_id,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
              : `GRANT SELECT(id,suite_id,name,assertions,created_at,updated_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};`
 }
-         GRANT SELECT,INSERT,UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_runs TO ${control};
          GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_results TO ${control};
          GRANT SELECT ON TABLE ${schema}.admin_evaluation_case_projection TO ${control}`,
+      );
+      await client.query(
+        (await hasBoundEvaluationGateEvidence(client, context.schema))
+          ? `REVOKE UPDATE ON TABLE ${schema}.agent_evaluation_runs FROM ${control};
+             GRANT UPDATE(${evaluationBatchSettlementColumns.join(",")})
+               ON TABLE ${schema}.agent_evaluation_runs TO ${control}`
+          : `GRANT UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control}`,
       );
     }
     if (await hasAgentEvaluationExecutionState(client, context.schema)) {
@@ -4417,6 +4507,25 @@ async function grantAdminControlAccess(
       );
       await client.query(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_executor_scope,${schema}.admin_evaluation_artifact_evidence,${schema}.admin_evaluation_queue TO ${control}`,
+      );
+    }
+    if (await hasIndependentEvaluationState(client, context.schema)) {
+      await client.query(
+        `GRANT SELECT(removed_at) ON TABLE ${schema}.agent_evaluation_cases TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_commands TO ${control};
+         GRANT INSERT ON TABLE ${schema}.agent_evaluation_export_audits TO ${control};
+         GRANT SELECT ON TABLE ${schema}.admin_evaluation_run_usage,${schema}.admin_evaluation_review_usage TO ${control}`,
+      );
+    }
+    if (await hasEvaluationArgumentEvidence(client, context.schema)) {
+      await client.query(`GRANT SELECT ON TABLE ${schema}.admin_evaluation_matrix_cells,${schema}.admin_evaluation_reviewer_differences,
+        ${schema}.admin_evaluation_cell,${schema}.admin_evaluation_cell_snapshot,${schema}.admin_evaluation_cell_attempts,
+        ${schema}.admin_evaluation_cell_events,${schema}.admin_evaluation_argument_review,${schema}.admin_evaluation_selected_run_usage TO ${control};
+        GRANT SELECT,DELETE ON TABLE ${schema}.expired_evaluation_argument_evidence TO ${control}`);
+    }
+    if (await hasEvaluationGateState(client, context.schema)) {
+      await client.query(
+        `GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
       );
     }
     if (evaluationImportEnabled) {
@@ -4896,6 +5005,17 @@ async function assertWebhookBoundary(
     if (usage.rows[0]?.usage !== schemaUsage || usage.rows[0]?.create !== false)
       throw new PersistenceError("CONSTRAINT_VIOLATION", `${role} 的 Schema 权限偏离白名单`);
   }
+}
+
+/** 只校验已装配的权限，不以 ALTER POLICY 重绑既有角色。 */
+export async function verifyRuntimeAccessOnClient(
+  client: PoolClient,
+  context: MigrationSecurityContext,
+): Promise<void> {
+  await assertBootstrapContextSafe(client, context);
+  await assertActiveRuntimeWhitelist(client, context);
+  await assertWebhookBoundary(client, context, await findStaleSchedulerRoles(client, context));
+  await assertEvaluationRoleSafe(client, context.runtimeRole);
 }
 
 /** 在既有迁移事务中收敛 ACL，供 down 保证 DDL 与权限回收原子提交。 */
@@ -5587,6 +5707,12 @@ export async function bootstrapRuntimeAccessOnClient(
       `GRANT SELECT, INSERT ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role};
        GRANT UPDATE(state, upload_state, updated_at, resource_id, version_id, name, media_type, blob_reference_id, blob_lifecycle_id, blob_incarnation_id, physical_object_key, sha256, size_bytes) ON TABLE ${schema}.agent_evaluation_materialization_staging TO ${role}`,
     );
+  }
+  if (await hasEvaluationArgumentEvidence(client, context.schema)) {
+    await client.query(`GRANT INSERT,SELECT(tenant_id,attempt_id,argument_bytes)
+      ON TABLE ${schema}.evaluation_tool_argument_evidence TO ${role};
+      ALTER POLICY evaluation_arguments_runtime_budget ON ${schema}.evaluation_tool_argument_evidence TO ${role};
+      ALTER POLICY evaluation_arguments_runtime_write ON ${schema}.evaluation_tool_argument_evidence TO ${role}`);
   }
   await grantSkillPublisherAccess(client, context);
   await grantTeamCoordinatorAccess(client, context);

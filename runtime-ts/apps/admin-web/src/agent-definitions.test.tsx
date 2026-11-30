@@ -13,6 +13,7 @@ import {
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 
 const timestamp = "2026-11-20T00:00:00.000Z";
@@ -92,8 +93,6 @@ function fixture(canManage: boolean) {
     ),
     createAgentDefinition: vi.fn(async () => ({ definition, revision: current })),
     saveAgentRevision: vi.fn(async () => current),
-    publishAgentRevision: vi.fn(async () => definition),
-    listEvaluationSuites: vi.fn(async () => []),
     deactivateAgentDefinition: vi.fn(async () => definition),
     revokeAgentRevision: vi.fn(async () => definition),
     setAgentAvailability: vi.fn(async () => definition),
@@ -101,6 +100,35 @@ function fixture(canManage: boolean) {
     validateAgentConfiguration: vi.fn(async () => ({ valid: true })),
     importAgentConfiguration: vi.fn(async () => ({ definition, revision: current })),
   } satisfies AgentDefinitionApiContract;
+}
+
+function evaluationFixture(): EvaluationRedesignApiContract {
+  return {
+    listSuites: vi.fn(async () => ({ canCreate: true, items: [] })),
+    getGates: vi.fn(async () => ({
+      definitionId: definition.id,
+      generation: definition.generation,
+      canManageGates: true,
+      rules: [],
+    })),
+    replaceGates: vi.fn(async (_id, body) => ({
+      definitionId: definition.id,
+      generation: body.expectedGeneration + 1,
+      canManageGates: true,
+      rules: body.rules,
+    })),
+    precheckGates: vi.fn(async (_defId, revisionId) => ({
+      definitionId: definition.id,
+      revisionId,
+      generation: definition.generation,
+      decision: "allow" as const,
+      rules: [],
+    })),
+    publishRevision: vi.fn(async () => ({
+      ...definition,
+      evaluationGateWarnings: [],
+    })),
+  } as unknown as EvaluationRedesignApiContract;
 }
 
 describe("后台 Agent 管理", () => {
@@ -216,12 +244,14 @@ describe("后台 Agent 管理", () => {
       "",
     );
   });
-  it("viewer 只查看列表与版本差异，不提供管理操作", async () => {
+  it("viewer 只查看列表与版本差异，不提供管理操作也不请求发布门槛", async () => {
     const api = fixture(false);
+    const evalApi = evaluationFixture();
     const onOpen = vi.fn();
     const list = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evalApi}
         destination={{ kind: "list" }}
         onOpen={onOpen}
         onBack={vi.fn()}
@@ -230,12 +260,14 @@ describe("后台 Agent 管理", () => {
     const history = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evalApi}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
       />,
     );
     await settle();
+    expect(evalApi.getGates).not.toHaveBeenCalled();
     expect(list.textContent).toContain("指定 Tenant（1）");
     expect(list.textContent).not.toContain("新建 Agent");
     act(() => button(list, "查看版本").click());
@@ -510,6 +542,7 @@ describe("后台 Agent 管理", () => {
 
   it("发布时保留草稿已固定的版本说明", async () => {
     const api = fixture(true);
+    const evalApi = evaluationFixture();
     api.listAgentRevisions.mockResolvedValue({
       definition,
       items: [{ ...summary(current), status: "draft" }],
@@ -517,6 +550,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evalApi}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
@@ -527,13 +561,14 @@ describe("后台 Agent 管理", () => {
     await settle();
     act(() => button(document.body, "确认发布").click());
     await settle();
-    expect(api.publishAgentRevision).toHaveBeenCalledWith(definition.id, current.id, {
+    expect(evalApi.publishRevision).toHaveBeenCalledWith(definition.id, current.id, {
       expectedGeneration: definition.generation,
     });
   });
 
-  it("发布确认说明评测门槛会在发布事务中验证", async () => {
+  it("发布确认通过真实门槛接口预检并说明最终以服务端发布事务为准", async () => {
     const api = fixture(true);
+    const evalApi = evaluationFixture();
     api.listAgentRevisions.mockResolvedValue({
       definition,
       items: [{ ...summary(current), status: "draft" }],
@@ -541,6 +576,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evalApi}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
@@ -549,8 +585,8 @@ describe("后台 Agent 管理", () => {
     await settle();
     act(() => button(container, "发布").click());
     await settle();
-    expect(document.body.textContent).toContain("完整评测结果");
-    expect(api.listEvaluationSuites).toHaveBeenCalledWith(definition.id);
+    expect(document.body.textContent).toContain("服务端发布事务中的实时校验结果为准");
+    expect(evalApi.precheckGates).toHaveBeenCalledWith(definition.id, current.id);
   });
 
   it("设置 Tenant 范围提交读取时的 generation", async () => {
@@ -558,6 +594,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evaluationFixture()}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
@@ -579,6 +616,7 @@ describe("后台 Agent 管理", () => {
     const container = render(
       <AgentDefinitionsPage
         api={api}
+        evaluationRedesignApi={evaluationFixture()}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}

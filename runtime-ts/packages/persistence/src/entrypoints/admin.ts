@@ -11,6 +11,7 @@ export * from "../pg-agent-definition.js";
 export * from "../evaluation-attachment-store.js";
 export * from "../pg-evaluation-attachment-proxy.js";
 export * from "../pg-evaluation.js";
+export { EvaluationImportForbidden } from "../pg-evaluation-import.js";
 export * from "../pg-evaluation-driver.js";
 export * from "../pg-external-tool-admin.js";
 export * from "../pg-external-tools.js";

@@ -1508,6 +1508,7 @@ async function assembleWorkerRuntime(
     const worker = new RunWorker(
       {
         persistence: new PgExecutionPersistence(pool, {
+          evaluationArgumentRetentionDays: configuration.model.trajectoryRetentionDays,
           threadContextWriteEnabled: configuration.threadContext.writeEnabled,
           threadInputRoutingV2Enabled: configuration.threadContext.inputRoutingEnabled,
           threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,

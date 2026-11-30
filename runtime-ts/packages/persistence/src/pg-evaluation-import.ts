@@ -1,3 +1,4 @@
+import { assertEvaluationArguments, EvaluationRedesignError } from "@hoox/admin-control";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   EvaluationAssertion,
@@ -13,6 +14,8 @@ import type {
   EvaluationImportSourceRunsQuery,
   EvaluationImportTurnItem,
   EvaluationProtectedCopyAttachment,
+  EvaluationRedesignAssertion,
+  EvaluationRedesignRequest,
 } from "@hoox/protocol";
 import { readFileReferences } from "@hoox/protocol/file-references";
 import {
@@ -86,7 +89,7 @@ export async function requireActiveEvaluationAdmin(
   actorUserId: string,
 ): Promise<void> {
   if (!(await resolveActiveEvaluationContentAccess(client, actorUserId))) {
-    throw new PersistenceError(
+    throw new EvaluationImportForbidden(
       "CONSTRAINT_VIOLATION",
       "仅具备 run_content.read 权限的 active admin 可访问真实对话评测导入",
     );
@@ -109,6 +112,8 @@ export async function resolveEvaluationActorRole(
   if (role === "admin" || role === "operator") return role;
   return undefined;
 }
+
+export class EvaluationImportForbidden extends PersistenceError {}
 
 /** 严格要求平台 admin 与其对应的 user_accounts 均为 active，不再把缺失账号视为有效。 */
 export async function resolveActiveEvaluationContentAccess(
@@ -495,10 +500,11 @@ export async function listThreadTurnsForEvaluationImport(
           LIMIT 100`,
         [tenantId, threadId],
       );
-      if (structuralRows.rows.length === 0) return undefined;
-      for (const row of structuralRows.rows) {
-        assertFormalOrigin(row.origin);
-      }
+      if (
+        structuralRows.rows.length === 0 ||
+        structuralRows.rows.some(({ origin }) => origin !== "normal" && origin !== "api")
+      )
+        return undefined;
       const auditId = await writeImportAudit(client, {
         actorUserId,
         tenantId,
@@ -598,8 +604,8 @@ async function loadAuditedTurnForImport(
     [input.tenantId, input.runId],
   );
   const metadata = metadataResult.rows[0];
-  if (metadata === undefined) return undefined;
-  const origin = assertFormalOrigin(metadata.origin);
+  if (metadata?.origin !== "normal" && metadata?.origin !== "api") return undefined;
+  const origin = metadata.origin;
 
   const auditId = await writeImportAudit(client, {
     actorUserId: input.actorUserId,
@@ -737,16 +743,67 @@ export async function previewRunForEvaluationImport(
   }
 }
 
-export async function importCaseFromRealRun(
+type IndependentImport = EvaluationRedesignRequest<"importSourceCase">["body"];
+type ImportedCase = Omit<EvaluationImportCaseResult, "testCase"> & {
+  testCase: Omit<EvaluationCase, "assertions"> & { assertions: EvaluationRedesignAssertion[] };
+};
+
+export function importCaseFromRealRun(
   pool: Pool,
   attachmentProxy: EvaluationAttachmentProxyPort | undefined,
   actorUserId: string,
   definitionId: string,
   suiteId: string,
   input: EvaluationImportCaseRequest,
-): Promise<EvaluationImportCaseResult | undefined> {
+): Promise<EvaluationImportCaseResult | undefined>;
+export function importCaseFromRealRun(
+  pool: Pool,
+  attachmentProxy: EvaluationAttachmentProxyPort | undefined,
+  actorUserId: string,
+  definitionId: undefined,
+  suiteId: string,
+  input: IndependentImport,
+): Promise<ImportedCase | undefined>;
+export async function importCaseFromRealRun(
+  pool: Pool,
+  attachmentProxy: EvaluationAttachmentProxyPort | undefined,
+  actorUserId: string,
+  definitionId: string | undefined,
+  suiteId: string,
+  input: EvaluationImportCaseRequest | IndependentImport,
+): Promise<ImportedCase | undefined> {
+  const legacy = "expectedContentVersion" in input ? undefined : input;
+  const expected = "expectedContentVersion" in input ? input.expectedContentVersion : undefined;
+  if (input.assertions) assertEvaluationArguments({ assertions: input.assertions });
+  const lookup = async (client: PoolClient, lock: boolean) => {
+    if (
+      definitionId !== undefined &&
+      !(await client.query("SELECT 1 FROM agent_definitions WHERE id=$1", [definitionId])).rowCount
+    )
+      return { valid: false, exists: false };
+    const row = (
+      await client.query<{
+        definition_id: string | null;
+        content_version: string;
+        archived_at: Date | null;
+      }>(
+        `SELECT definition_id,content_version,archived_at FROM agent_evaluation_suites WHERE id=$1 ${lock ? "FOR UPDATE" : ""}`,
+        [suiteId],
+      )
+    ).rows[0];
+    if (definitionId !== undefined && row && row.definition_id !== definitionId)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "目标评测集不属于当前 Agent");
+    if (expected !== undefined && row && Number(row.content_version) !== expected)
+      throw new EvaluationRedesignError("CONFLICT", {
+        kind: "content_version",
+        suiteId,
+        currentContentVersion: Number(row.content_version),
+      });
+    if (row && row.archived_at !== null) throw new EvaluationRedesignError("CONFLICT");
+    return { valid: !!row || !!legacy?.suiteName?.trim(), exists: !!row };
+  };
   const includeAssistantReply = input.includeAssistantReply ?? false;
-  const caseId = input.caseId ?? `eval_case_${randomUUID()}`;
+  const caseId = legacy?.caseId ?? `eval_case_${randomUUID()}`;
   let loaded: Awaited<ReturnType<typeof loadAuditedTurnForImport>> | undefined;
   let plannedCopies: PreparedProtectedAttachmentCopy[] = [];
   let definitionAndSuiteValid = false;
@@ -754,35 +811,13 @@ export async function importCaseFromRealRun(
   try {
     const firstPhase = await withTransaction(pool, async (client) => {
       await requireActiveEvaluationAdmin(client, actorUserId);
-      const definition = await client.query<{ readonly id: string }>(
-        "SELECT id FROM agent_definitions WHERE id = $1",
-        [definitionId],
-      );
-      if (definition.rowCount === 0) {
+      const { valid } = await lookup(client, false);
+      if (!valid)
         return {
           valid: false as const,
           loaded: undefined,
           copies: [] as PreparedProtectedAttachmentCopy[],
         };
-      }
-      const existingSuite = await client.query<{ readonly definition_id: string }>(
-        "SELECT definition_id FROM agent_evaluation_suites WHERE id = $1",
-        [suiteId],
-      );
-      const suiteRow = existingSuite.rows[0];
-      if (suiteRow !== undefined && suiteRow.definition_id !== definitionId) {
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "目标评测集不属于当前 Agent");
-      }
-      if (
-        suiteRow === undefined &&
-        (input.suiteName === undefined || input.suiteName.trim().length === 0)
-      ) {
-        return {
-          valid: false as const,
-          loaded: undefined,
-          copies: [] as PreparedProtectedAttachmentCopy[],
-        };
-      }
       const turn = await loadAuditedTurnForImport(client, {
         actorUserId,
         tenantId: input.tenantId,
@@ -790,7 +825,7 @@ export async function importCaseFromRealRun(
         includeAssistantReply,
         ...(input.textOnly === undefined ? {} : { textOnly: input.textOnly }),
         stage: "import",
-        definitionId,
+        ...(definitionId === undefined ? {} : { definitionId }),
         suiteId,
       });
       if (turn === undefined) {
@@ -868,6 +903,7 @@ export async function importCaseFromRealRun(
     loaded = firstPhase.loaded;
     plannedCopies = firstPhase.copies;
   } catch (error) {
+    if (error instanceof EvaluationRedesignError) throw error;
     throw mapPersistenceError(error, "准备导入真实对话评测用例");
   }
   if (!definitionAndSuiteValid || loaded === undefined) return undefined;
@@ -912,26 +948,17 @@ export async function importCaseFromRealRun(
   try {
     return await withTransaction(pool, async (client) => {
       await requireActiveEvaluationAdmin(client, actorUserId);
-      const definition = await client.query<{ readonly id: string }>(
-        "SELECT id FROM agent_definitions WHERE id = $1",
-        [definitionId],
-      );
-      if (definition.rowCount === 0) return undefined;
-      const existingSuite = await client.query<{ readonly definition_id: string }>(
-        "SELECT definition_id FROM agent_evaluation_suites WHERE id = $1 FOR UPDATE",
-        [suiteId],
-      );
-      const suiteRow = existingSuite.rows[0];
-      if (suiteRow !== undefined && suiteRow.definition_id !== definitionId) {
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "目标评测集不属于当前 Agent");
-      }
-      if (suiteRow === undefined) {
-        const suiteName = input.suiteName?.trim();
-        if (!suiteName) return undefined;
+      const { valid, exists } = await lookup(client, true);
+      if (!valid) throw new EvaluationRedesignError("NOT_FOUND");
+      await requireActiveEvaluationAdmin(client, actorUserId);
+      if (!exists) {
+        const suiteName = legacy?.suiteName?.trim();
+        if (!suiteName || definitionId === undefined)
+          throw new EvaluationRedesignError("NOT_FOUND");
         await client.query(
           `INSERT INTO agent_evaluation_suites(id, definition_id, name, description, created_by)
            VALUES ($1, $2, $3, $4, $5)`,
-          [suiteId, definitionId, suiteName, input.suiteDescription?.trim() ?? "", actorUserId],
+          [suiteId, definitionId, suiteName, legacy?.suiteDescription?.trim() ?? "", actorUserId],
         );
       }
 
@@ -1047,6 +1074,7 @@ export async function importCaseFromRealRun(
     }
     await markAbandonedCopiesForReclaim(pool, actorUserId, plannedCopies).catch(() => undefined);
     await reclaimReleasedEvaluationBlobs(pool, attachmentProxy).catch(() => 0);
+    if (error instanceof EvaluationRedesignError) throw error;
     throw mapPersistenceError(error, "保存真实对话导入的评测用例");
   }
 }
@@ -1058,15 +1086,15 @@ function buildImportResult(input: {
   readonly caseName: string;
   readonly cleanInputText: string;
   readonly caseAttachments: readonly EvaluationProtectedCopyAttachment[];
-  readonly assertions: readonly EvaluationAssertion[];
+  readonly assertions: readonly EvaluationRedesignAssertion[];
   readonly origin: EvaluationCaseSourceOrigin;
   readonly run: RunDirectoryRow;
   readonly actorUserId: string;
   readonly importedAt: string;
   readonly includeAssistantReply: boolean;
   readonly assistantReply?: string;
-}): EvaluationImportCaseResult {
-  const testCase: EvaluationCase = {
+}): ImportedCase {
+  const testCase: ImportedCase["testCase"] = {
     id: input.caseId,
     name: input.caseName,
     inputText: input.cleanInputText,
@@ -1101,10 +1129,10 @@ async function reconcileUnknownImportCommit(
     readonly caseName: string;
     readonly loaded: NonNullable<Awaited<ReturnType<typeof loadAuditedTurnForImport>>>;
     readonly caseAttachments: readonly EvaluationProtectedCopyAttachment[];
-    readonly assertions: readonly EvaluationAssertion[];
+    readonly assertions: readonly EvaluationRedesignAssertion[];
     readonly includeAssistantReply: boolean;
   },
-): Promise<EvaluationImportCaseResult | undefined> {
+): Promise<ImportedCase | undefined> {
   return withTransaction(
     pool,
     async (client) => {
@@ -1168,7 +1196,7 @@ export async function readProtectedEvaluationAttachment(
   attachmentProxy: EvaluationAttachmentProxyPort | undefined,
   actorUserId: string,
   input: {
-    readonly definitionId: string;
+    readonly definitionId?: string;
     readonly suiteId: string;
     readonly caseId: string;
     readonly copyId: string;
@@ -1215,11 +1243,11 @@ export async function readProtectedEvaluationAttachment(
                   att.source_resource_id, att.source_version_id
              FROM agent_evaluation_case_attachments att
              JOIN agent_evaluation_suites suite ON suite.id = att.suite_id
-            WHERE suite.definition_id = $1
+            WHERE ($1::text IS NULL OR suite.definition_id=$1) AND suite.archived_at IS NULL
               AND att.suite_id = $2
               AND att.case_id = $3
               AND att.copy_id = $4`,
-          [input.definitionId, input.suiteId, input.caseId, input.copyId],
+          [input.definitionId ?? null, input.suiteId, input.caseId, input.copyId],
         )
       ).rows[0];
       if (row === undefined) return undefined;
@@ -1231,7 +1259,7 @@ export async function readProtectedEvaluationAttachment(
         returnedRunCount: 1,
         summary: {
           reason: "评测附件读取",
-          definitionId: input.definitionId,
+          ...(input.definitionId === undefined ? {} : { definitionId: input.definitionId }),
           suiteId: input.suiteId,
           caseId: input.caseId,
           copyId: input.copyId,

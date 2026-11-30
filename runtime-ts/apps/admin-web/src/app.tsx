@@ -32,6 +32,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import { BrandingSettings } from "./branding-settings.js";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
@@ -54,7 +55,13 @@ import {
   type AgentDefinitionApiContract,
 } from "./control-api.js";
 import { AdminControlConsole } from "./control-console.js";
-import { EvaluationsPage } from "./evaluations.js";
+import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
+import {
+  defaultEvaluationRedesignApi,
+  type EvaluationRedesignApiContract,
+} from "./evaluation-redesign-api.js";
+import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
+import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
 import { ExternalToolsPage } from "./external-tools.js";
 import { InstallationProgress } from "./installation-progress.js";
 import { IntegrationApiKeysPage } from "./integration-api-keys.js";
@@ -1183,12 +1190,131 @@ const defaultPageMetadata = {
   description: "平台健康、关键指标与近期变更",
 } as const;
 
-/** 菜单与页头按一级路径匹配；Run 详情等子路由归属其列表菜单项。 */
+/** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
 function navigationKey(pathname: string): string {
   if (pathname.startsWith("/external-tools/")) return "/external-tools";
   if (pathname.startsWith("/runs/")) return "/runs";
   if (pathname.startsWith("/agent-definitions/")) return "/agent-definitions";
+  if (pathname.startsWith("/evaluations/")) return "/evaluations";
   return pathname;
+}
+
+function EvaluationSuitesListRoute({
+  api,
+  agents,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly agents: AgentDefinitionApiContract;
+}) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialDefinitionId = searchParams.get("definitionId") ?? undefined;
+  const initialIncludeArchived = searchParams.get("includeArchived") === "1";
+  return (
+    <EvaluationSuitesPage
+      api={api}
+      agents={agents}
+      {...(initialDefinitionId === undefined ? {} : { initialDefinitionId })}
+      {...(initialIncludeArchived ? { initialIncludeArchived: true } : {})}
+      onOpenSuite={(suiteId, tab) =>
+        navigate(
+          tab === "cases"
+            ? `/evaluations/${encodeURIComponent(suiteId)}/cases`
+            : `/evaluations/${encodeURIComponent(suiteId)}`,
+        )
+      }
+      onOpenLaunch={(suiteId) =>
+        navigate(
+          suiteId ? `/evaluations/${encodeURIComponent(suiteId)}/launch` : "/evaluations/launch",
+        )
+      }
+      onOpenAgent={(definitionId) =>
+        navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
+      }
+    />
+  );
+}
+
+function EvaluationSuiteDetailRoute({
+  api,
+  agents,
+  defaultTab,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly agents: AgentDefinitionApiContract;
+  readonly defaultTab: "runs" | "cases";
+}) {
+  const navigate = useNavigate();
+  const { suiteId } = useParams();
+  const [searchParams] = useSearchParams();
+  if (suiteId === undefined) return <Navigate to="/evaluations" replace />;
+  const batchIdsParam = searchParams.get("batchIds");
+  const initialBatchIds = batchIdsParam
+    ? batchIdsParam
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : undefined;
+  return (
+    <EvaluationSuiteDetailPage
+      key={`${suiteId}:${defaultTab}`}
+      api={api}
+      agents={agents}
+      suiteId={suiteId}
+      defaultTab={defaultTab}
+      {...(initialBatchIds === undefined ? {} : { initialBatchIds })}
+      onBack={() => navigate("/evaluations")}
+      onOpenLaunch={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/launch`)}
+      onOpenAgent={(definitionId) =>
+        navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
+      }
+      onTabChange={(tab) =>
+        navigate(
+          tab === "cases"
+            ? `/evaluations/${encodeURIComponent(suiteId)}/cases`
+            : `/evaluations/${encodeURIComponent(suiteId)}`,
+          { replace: true },
+        )
+      }
+    />
+  );
+}
+
+function EvaluationLaunchRoute({
+  api,
+  agents,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly agents: AgentDefinitionApiContract;
+}) {
+  const navigate = useNavigate();
+  const { suiteId } = useParams();
+  const [searchParams] = useSearchParams();
+  const definitionId = searchParams.get("definitionId") ?? undefined;
+  const revisionId = searchParams.get("revisionId") ?? undefined;
+  return (
+    <EvaluationLaunchPage
+      api={api}
+      agents={agents}
+      {...(suiteId === undefined ? {} : { initialSuiteId: suiteId })}
+      {...(definitionId === undefined
+        ? {}
+        : {
+            initialTarget: {
+              definitionId,
+              ...(revisionId === undefined ? {} : { revisionId }),
+            },
+          })}
+      onBack={() =>
+        navigate(suiteId ? `/evaluations/${encodeURIComponent(suiteId)}` : "/evaluations")
+      }
+      onLaunched={(launchedSuiteId, batchIds) => {
+        const query =
+          batchIds.length > 0 ? `?batchIds=${encodeURIComponent(batchIds.join(","))}` : "";
+        navigate(`/evaluations/${encodeURIComponent(launchedSuiteId)}${query}`);
+      }}
+    />
+  );
 }
 
 function RunExplorerListRoute({ api }: { readonly api: RunExplorerApiContract }) {
@@ -1221,9 +1347,11 @@ function RunExplorerDetailRoute({ api }: { readonly api: RunExplorerApiContract 
 function AgentDefinitionsRoute({
   api,
   kind,
+  evaluationRedesignApi,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly kind: "list" | "create" | "detail";
+  readonly evaluationRedesignApi: EvaluationRedesignApiContract;
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
@@ -1233,10 +1361,20 @@ function AgentDefinitionsRoute({
     <AgentDefinitionsPage
       api={api}
       destination={kind === "detail" ? { kind, id: definitionId ?? "" } : { kind }}
+      evaluationRedesignApi={evaluationRedesignApi}
       onBack={() => navigate(base)}
       onOpen={(id) =>
         navigate(id === undefined ? `${base}/draft/new` : `${base}/${encodeURIComponent(id)}`)
       }
+      onOpenSuite={(suiteId) => navigate(`/evaluations/${encodeURIComponent(suiteId)}`)}
+      onOpenEvaluations={(defId) =>
+        navigate(`/evaluations?definitionId=${encodeURIComponent(defId)}&includeArchived=1`)
+      }
+      onOpenLaunch={(suiteId, defId, revId) => {
+        const query = new URLSearchParams({ definitionId: defId });
+        if (revId) query.set("revisionId", revId);
+        navigate(`/evaluations/${encodeURIComponent(suiteId)}/launch?${query.toString()}`);
+      }}
     />
   );
 }
@@ -1246,12 +1384,14 @@ function AdminPlatform({
   controlApi,
   runApi,
   agentApi,
+  evaluationRedesignApi,
   onLogout,
 }: {
   readonly apiClient: SkillAdminApiContract;
   readonly controlApi?: AdminControlApiContract;
   readonly runApi: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
+  readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   /** 仅真实管理台提供；注入客户端的测试与嵌入场景不渲染退出入口。 */
   readonly onLogout?: () => void;
 }) {
@@ -1499,19 +1639,67 @@ function AdminPlatform({
                 />
                 <Route
                   path="/agent-definitions"
-                  element={<AgentDefinitionsRoute api={agentApi} kind="list" />}
+                  element={
+                    <AgentDefinitionsRoute
+                      api={agentApi}
+                      kind="list"
+                      evaluationRedesignApi={evaluationRedesignApi}
+                    />
+                  }
                 />
                 <Route
                   path="/agent-definitions/draft/new"
-                  element={<AgentDefinitionsRoute api={agentApi} kind="create" />}
+                  element={
+                    <AgentDefinitionsRoute
+                      api={agentApi}
+                      kind="create"
+                      evaluationRedesignApi={evaluationRedesignApi}
+                    />
+                  }
                 />
                 <Route
                   path="/agent-definitions/:definitionId"
-                  element={<AgentDefinitionsRoute api={agentApi} kind="detail" />}
+                  element={
+                    <AgentDefinitionsRoute
+                      api={agentApi}
+                      kind="detail"
+                      evaluationRedesignApi={evaluationRedesignApi}
+                    />
+                  }
                 />
                 <Route
                   path="/evaluations"
-                  element={<EvaluationsPage agents={agentApi} api={defaultManagementApi} />}
+                  element={
+                    <EvaluationSuitesListRoute api={evaluationRedesignApi} agents={agentApi} />
+                  }
+                />
+                <Route
+                  path="/evaluations/launch"
+                  element={<EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />}
+                />
+                <Route
+                  path="/evaluations/:suiteId"
+                  element={
+                    <EvaluationSuiteDetailRoute
+                      api={evaluationRedesignApi}
+                      agents={agentApi}
+                      defaultTab="runs"
+                    />
+                  }
+                />
+                <Route
+                  path="/evaluations/:suiteId/cases"
+                  element={
+                    <EvaluationSuiteDetailRoute
+                      api={evaluationRedesignApi}
+                      agents={agentApi}
+                      defaultTab="cases"
+                    />
+                  }
+                />
+                <Route
+                  path="/evaluations/:suiteId/launch"
+                  element={<EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />}
                 />
                 <Route
                   path="/playground"
@@ -1560,12 +1748,14 @@ export function App({
   controlApi,
   runApi,
   agentApi,
+  evaluationRedesignApi,
   initialPath,
 }: {
   readonly apiClient?: SkillAdminApiContract;
   readonly controlApi?: AdminControlApiContract;
   readonly runApi?: RunExplorerApiContract;
   readonly agentApi?: AgentDefinitionApiContract;
+  readonly evaluationRedesignApi?: EvaluationRedesignApiContract;
   /** 仅用于注入客户端的内存路由（测试与嵌入）；真实管理台以浏览器地址为准。 */
   readonly initialPath?: string;
 }) {
@@ -1664,6 +1854,7 @@ export function App({
             {...(controlApi === undefined ? {} : { controlApi })}
             runApi={runApi ?? defaultRunApi}
             agentApi={agentApi ?? defaultManagementApi}
+            evaluationRedesignApi={evaluationRedesignApi ?? defaultEvaluationRedesignApi}
             {...(apiClient === undefined && controlApi === undefined ? { onLogout: logout } : {})}
           />
         </QueryClientProvider>

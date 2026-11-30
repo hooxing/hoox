@@ -43,6 +43,7 @@ import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { PersistenceError } from "./errors.js";
 import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
+import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
 import {
   DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
@@ -82,6 +83,7 @@ class RuntimeWriteAbort extends Error {
 }
 
 export interface PgRunWorkerStateOptions {
+  readonly evaluationArgumentRetentionDays?: number;
   /** 故障测试可在 COMMIT 后抛错，模拟客户端没有收到提交响应。 */
   readonly afterCommit?: (operation: "mutate") => void | Promise<void>;
   readonly threadContextWriteEnabled?: boolean;
@@ -1672,6 +1674,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   }
 
   async consumeExternalEffectPermit(input: {
+    readonly evaluationArguments?: unknown;
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
     readonly permit: ExternalEffectPermit;
@@ -1751,6 +1754,21 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 WHERE tenant_id=$1 AND permit_id=$2 AND consumed_at IS NULL`,
               [input.fence.scope.tenantId, input.permit.permitId, databaseNow],
             );
+            if (
+              row?.run_origin === "evaluation" &&
+              input.permit.effect === "tool_execution" &&
+              input.evaluationArguments !== undefined
+            ) {
+              await appendEvaluationArguments(client, {
+                tenantId: input.fence.scope.tenantId,
+                runId: input.fence.scope.runId,
+                attemptId: String(row.attempt_id),
+                callId: input.permit.callId,
+                toolName: input.permit.toolName,
+                value: input.evaluationArguments,
+                retentionDays: this.options.evaluationArgumentRetentionDays ?? 30,
+              });
+            }
             return { outcome: "consumed", databaseNow } as const;
           },
         );
@@ -2500,6 +2518,16 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             databaseNow,
           )),
         };
+        if (row.run_origin === "evaluation")
+          await appendEvaluationArguments(client, {
+            tenantId: command.fence.scope.tenantId,
+            runId: command.fence.scope.runId,
+            attemptId: String(row.attempt_id),
+            callId: action.callId,
+            toolName: action.toolName,
+            value: action.arguments,
+            retentionDays: this.options.evaluationArgumentRetentionDays ?? 30,
+          });
       }
       await client.query(
         `WITH inserted AS (INSERT INTO run_events(

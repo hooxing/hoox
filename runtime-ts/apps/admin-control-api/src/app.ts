@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { BrandingError, type BrandingAdminPort } from "@hoox/admin-control";
+import {
+  BrandingError,
+  type BrandingAdminPort,
+  EvaluationRedesignError,
+} from "@hoox/admin-control";
 import { SaveBrandingRequestSchema, type SaveBrandingRequest } from "@hoox/protocol";
 import { DomainError } from "@hoox/domain";
 import {
@@ -95,6 +99,10 @@ import type { IdentityAdminService } from "./identity-configuration.js";
 import type { PiModelCatalogPort } from "./pi-model-catalog.js";
 import { registerIntegrationRoutes, type IntegrationAdminPort } from "./integration-routes.js";
 import { registerRunExplorerRoutes, type RunExplorerRouteService } from "./run-explorer-routes.js";
+import {
+  registerEvaluationRedesignRoutes,
+  type IndependentEvaluationAdminPort,
+} from "./evaluation-redesign-routes.js";
 import { registerEvaluationRoutes, type EvaluationAdminPort } from "./evaluation-routes.js";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 import type { SkillPublicationService } from "@hoox/skill";
@@ -143,6 +151,7 @@ export interface AdminControlApiDependencies {
   readonly externalTools?: ExternalToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
   readonly evaluations?: EvaluationAdminPort;
+  readonly independentEvaluations?: IndependentEvaluationAdminPort;
   readonly auth: AuthContextResolver;
   readonly control: ControlServiceContract;
   readonly controlAccess?: { resolveRole(userId: string): Promise<string | undefined> };
@@ -382,6 +391,18 @@ export function createAdminControlApiApp(
         throw new AdminControlApiFailure("not_found");
       },
     });
+  }
+  if (dependencies.independentEvaluations || dependencies.agents) {
+    registerEvaluationRedesignRoutes(
+      app,
+      {
+        ...(dependencies.independentEvaluations
+          ? { evaluations: dependencies.independentEvaluations }
+          : {}),
+        ...(dependencies.agents ? { agents: dependencies.agents } : {}),
+      },
+      { actor, requireJson },
+    );
   }
   if (dependencies.evaluations) {
     registerEvaluationRoutes(app, dependencies.evaluations, {
@@ -923,6 +944,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
     return "dependency_unavailable";
   }
   if (error instanceof AdminControlApiFailure) return error.kind;
+  if (error instanceof EvaluationRedesignError && error.code === "FORBIDDEN") return "forbidden";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_NOT_AUTHORIZED")
     return "unauthorized";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_CONFLICT") return "conflict";

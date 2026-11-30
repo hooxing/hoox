@@ -4,6 +4,7 @@ import {
   agentDefinitionAccess,
   agentRevisionChangedSections,
   type ControlOperatorRole,
+  EvaluationRedesignError,
 } from "@hoox/admin-control";
 import {
   type AgentAvailability,
@@ -13,9 +14,15 @@ import {
   validateAgentRevisionContent,
   validateAgentVersionNotes,
 } from "@hoox/domain";
+import type { EvaluationGateRule } from "@hoox/protocol";
 import type { QueryResultRow } from "pg";
 import type {
   AgentDefinitionAdminRepositoryPort,
+  AgentDefinitionCommandInput,
+  AgentEvaluationGateConfiguration,
+  AgentEvaluationGatePrecheck,
+  AgentPublishResult,
+  PublishAgentRevisionInput,
   AgentDefinitionRepositoryPort,
   SetAgentAvailabilityInput,
   StoredAgentDefinition,
@@ -25,6 +32,14 @@ import type {
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js";
 import { mapSavedModelProviderConfiguration } from "./pg-admin-control.js";
+import {
+  evaluationGateBlocks,
+  lockEvaluationGateSuites,
+  readEvaluationGateDecisions,
+  readEvaluationGates,
+  unmetEvaluationGateWarnings,
+} from "./pg-evaluation-gates.js";
+import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
@@ -167,6 +182,7 @@ async function adminRead<T>(
       { readOnly: true, isolationLevel: "REPEATABLE READ" },
     );
   } catch (error) {
+    if (error instanceof EvaluationRedesignError) throw error;
     throw mapPersistenceError(error, "读取 Agent 管理数据");
   }
 }
@@ -783,98 +799,209 @@ export class PgAgentDefinitionRepository
     }
   }
 
-  async publish(input: {
-    actorUserId: string;
-    definitionId: string;
-    revisionId: string;
-    idempotencyKey: string;
-    expectedGeneration: number;
-    evaluationGate?: { readonly suiteId: string; readonly minimumPassRate: number };
-  }): Promise<StoredAgentDefinition> {
+  async getEvaluationGates(
+    actorUserId: string,
+    definitionId: string,
+  ): Promise<AgentEvaluationGateConfiguration> {
+    return adminRead(this.pool, actorUserId, async (client, canManage) => {
+      if (!canManage) throw new AgentDefinitionAccessError();
+      const definition = await readDefinition(client, definitionId);
+      if (!definition) throw new EvaluationRedesignError("NOT_FOUND");
+      return {
+        definitionId,
+        generation: Number(definition.generation),
+        canManageGates: await resolveActiveEvaluationContentAccess(client, actorUserId),
+        rules: await readEvaluationGates(client, definitionId),
+      };
+    });
+  }
+
+  async replaceEvaluationGates(
+    input: AgentDefinitionCommandInput & { rules: EvaluationGateRule[] },
+  ): Promise<AgentEvaluationGateConfiguration> {
     try {
+      return await admin(this.pool, input.actorUserId, async (client) => {
+        const { actorUserId, definitionId, idempotencyKey, expectedGeneration } = input;
+        if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
+          throw new EvaluationRedesignError("FORBIDDEN");
+        const ids = input.rules.map((rule) => rule.suiteId);
+        if (new Set(ids).size !== ids.length) throw new EvaluationRedesignError("INVALID_REQUEST");
+        const request = { action: "evaluation_gates_changed", ...input };
+        const replay = await lockIdempotency(client, idempotencyKey, request);
+        if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
+          throw new EvaluationRedesignError("FORBIDDEN");
+        if (replay !== undefined) return replay as AgentEvaluationGateConfiguration;
+        const definition = await readDefinition(client, definitionId, true);
+        if (!definition) throw new EvaluationRedesignError("NOT_FOUND");
+        if (Number(definition.generation) !== expectedGeneration)
+          throw new EvaluationRedesignError("CONFLICT");
+        const before = await readEvaluationGates(client, definitionId);
+        const suites = await lockEvaluationGateSuites(client, [
+          ...new Set([...ids, ...before.map((rule) => rule.suiteId)]),
+        ]);
+        if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
+          throw new EvaluationRedesignError("FORBIDDEN");
+        if (ids.some((id) => !suites.has(id))) throw new EvaluationRedesignError("NOT_FOUND");
+        if (ids.some((id) => suites.get(id) !== null))
+          throw new EvaluationRedesignError("CONFLICT");
+        await client.query("DELETE FROM agent_evaluation_gates WHERE definition_id=$1", [
+          definitionId,
+        ]);
+        await client.query(
+          `INSERT INTO agent_evaluation_gates(definition_id,suite_id,minimum_pass_rate_bps,mode,updated_by)
+           SELECT $1,g."suiteId",g."minimumPassRateBps",g.mode,$2
+           FROM jsonb_to_recordset($3::jsonb) AS g("suiteId" text,"minimumPassRateBps" integer,mode text)`,
+          [definitionId, actorUserId, JSON.stringify(input.rules)],
+        );
+        const {
+          rows: [updated],
+        } = await client.query<{ generation: string }>(
+          "UPDATE agent_definitions SET generation=generation+1,updated_at=clock_timestamp() WHERE id=$1 RETURNING generation",
+          [definitionId],
+        );
+        if (!updated) throw new AgentDefinitionAccessError();
+        const rules = await readEvaluationGates(client, definitionId);
+        await client.query(
+          `INSERT INTO agent_definition_audits(actor_user_id,definition_id,action,generation,reason,evaluation_gate_details)
+           VALUES($1,$2,'evaluation_gates_changed',$3,'替换 Agent 发布门槛',$4::jsonb)`,
+          [actorUserId, definitionId, updated.generation, JSON.stringify({ before, after: rules })],
+        );
+        if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
+          throw new EvaluationRedesignError("FORBIDDEN");
+        const result = {
+          definitionId,
+          generation: Number(updated.generation),
+          rules,
+          canManageGates: true,
+        };
+        await recordCommand(client, idempotencyKey, request, result);
+        return result;
+      });
+    } catch (error) {
+      if (error instanceof EvaluationRedesignError) throw error;
+      throw mapPersistenceError(error, "替换 Agent 发布门槛");
+    }
+  }
+
+  async precheckEvaluationGates(
+    actorUserId: string,
+    definitionId: string,
+    revisionId: string,
+  ): Promise<AgentEvaluationGatePrecheck> {
+    return adminRead(this.pool, actorUserId, async (client, canManage) => {
+      if (!canManage) throw new AgentDefinitionAccessError();
+      const definition = await readDefinition(client, definitionId);
+      if (
+        !definition ||
+        !(
+          await client.query("SELECT 1 FROM agent_revisions WHERE id=$1 AND definition_id=$2", [
+            revisionId,
+            definitionId,
+          ])
+        ).rowCount
+      )
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const rules = await readEvaluationGateDecisions(client, definitionId, revisionId);
+      const decision = evaluationGateBlocks(rules)
+        ? "block"
+        : unmetEvaluationGateWarnings(rules).length > 0
+          ? "allow_with_warnings"
+          : "allow";
+      return {
+        definitionId,
+        revisionId,
+        generation: Number(definition.generation),
+        decision,
+        rules,
+      };
+    });
+  }
+
+  async publish(input: PublishAgentRevisionInput): Promise<AgentPublishResult> {
+    try {
+      if ("evaluationGate" in input) throw new EvaluationRedesignError("INVALID_REQUEST");
       return await admin(this.pool, input.actorUserId, async (client) => {
         const request = { ...input };
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
-        if (replay !== undefined) return replay as StoredAgentDefinition;
+        if (!(await resolveAgentAccess(client, input.actorUserId)).canManage)
+          throw new AgentDefinitionAccessError();
+        if (replay !== undefined) {
+          const stored = replay as StoredAgentDefinition & Partial<AgentPublishResult>;
+          return { ...stored, evaluationGateWarnings: stored.evaluationGateWarnings ?? [] };
+        }
         const definition = await readDefinition(client, input.definitionId, true);
-        if (!definition || Number(definition.generation) !== input.expectedGeneration)
+        if (!definition) throw new EvaluationRedesignError("NOT_FOUND");
+        if (Number(definition.generation) !== input.expectedGeneration)
           throw new PersistenceError("CONFLICT", "Agent generation 已变化");
         if (!["draft", "published", "disabled"].includes(definition.status))
           throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent 当前状态不能发布");
         const revision = await readRevision(client, input.revisionId);
-        if (
-          !revision ||
-          revision.definition_id !== input.definitionId ||
-          revision.status !== "draft"
-        )
+        if (!revision || revision.definition_id !== input.definitionId)
+          throw new EvaluationRedesignError("NOT_FOUND");
+        if (revision.status !== "draft")
           throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent 草稿 Revision 不存在");
         await validateDraft(client, revision.content);
-        if (input.evaluationGate !== undefined) {
-          const suite = await client.query<{ content_version: string }>(
-            "SELECT content_version::text FROM agent_evaluation_suites WHERE id=$1 AND definition_id=$2 FOR UPDATE",
-            [input.evaluationGate.suiteId, input.definitionId],
-          );
-          const suiteVersion = suite.rows[0]?.content_version;
-          const gate =
-            suiteVersion === undefined
-              ? undefined
-              : await client.query<{
-                  total_cases: string;
-                  passed_cases: string;
-                  result_count: string;
-                }>(
-                  `SELECT run.total_cases::text,
-                    count(result.case_id) FILTER (WHERE result.outcome='passed')::text AS passed_cases,
-                    count(result.case_id)::text AS result_count
-               FROM agent_evaluation_suites suite
-               JOIN agent_evaluation_runs run ON run.suite_id=suite.id
-               LEFT JOIN agent_evaluation_results result ON result.evaluation_run_id=run.id
-              WHERE suite.id=$1 AND suite.definition_id=$2 AND run.revision_id=$3
-                AND run.suite_version=$4 AND suite.content_version=$4
-                AND run.status='completed' AND run.total_cases>0
-              GROUP BY run.id ORDER BY run.finished_at DESC LIMIT 1`,
-                  [
-                    input.evaluationGate.suiteId,
-                    input.definitionId,
-                    input.revisionId,
-                    suiteVersion,
-                  ],
-                );
-          const result = gate?.rows[0];
-          if (
-            result === undefined ||
-            Number(result.result_count) !== Number(result.total_cases) ||
-            Number(result.passed_cases) / Number(result.total_cases) <
-              input.evaluationGate.minimumPassRate
-          ) {
-            throw new PersistenceError(
-              "CONSTRAINT_VIOLATION",
-              "指定评测集尚无该 Revision 的完整评测结果，或通过率未达到发布门槛",
-            );
-          }
+        const policy = await readEvaluationGates(client, input.definitionId);
+        await lockEvaluationGateSuites(
+          client,
+          policy.map((rule) => rule.suiteId),
+        );
+        if (!(await resolveAgentAccess(client, input.actorUserId)).canManage)
+          throw new AgentDefinitionAccessError();
+        const rules = await readEvaluationGateDecisions(
+          client,
+          input.definitionId,
+          input.revisionId,
+        );
+        if (rules.length !== policy.length) throw new AgentDefinitionAccessError();
+        if (evaluationGateBlocks(rules)) {
+          throw new EvaluationRedesignError("EVALUATION_GATES_BLOCKED", {
+            definitionId: input.definitionId,
+            revisionId: input.revisionId,
+            rules,
+          });
         }
         await client.query(
           "UPDATE agent_definition_tenants SET available=true WHERE definition_id=$1",
           [input.definitionId],
         );
-        await client.query(
+        const updatedDefinition = await client.query(
           "UPDATE agent_definitions SET status='published',generation=generation+1,current_revision_id=$2,updated_at=clock_timestamp() WHERE id=$1",
           [input.definitionId, input.revisionId],
         );
-        await client.query("UPDATE agent_revisions SET status='published' WHERE id=$1", [
-          input.revisionId,
-        ]);
+        const updatedRevision = await client.query(
+          "UPDATE agent_revisions SET status='published' WHERE id=$1 AND definition_id=$2",
+          [input.revisionId, input.definitionId],
+        );
+        if (
+          updatedDefinition.rowCount !== 1 ||
+          updatedRevision.rowCount !== 1 ||
+          !(await resolveAgentAccess(client, input.actorUserId)).canManage
+        )
+          throw new AgentDefinitionAccessError();
         const row = await readDefinition(client, input.definitionId);
         if (!row) throw new TypeError("Agent 发布后记录缺失");
-        const result = mapDefinition(row, await scopeIds(client, row.id, true));
+        const result = {
+          ...mapDefinition(row, await scopeIds(client, row.id, true)),
+          evaluationGateWarnings: unmetEvaluationGateWarnings(rules),
+        };
         await client.query(
-          "INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason) VALUES($1,$2,$3,'published',$4,'发布 Agent Revision')",
-          [input.actorUserId, input.definitionId, input.revisionId, row.generation],
+          `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason,evaluation_gate_details,evaluation_gate_evidence_version)
+           VALUES($1,$2,$3,'published',$4,'发布 Agent Revision',$5::jsonb,$6)`,
+          [
+            input.actorUserId,
+            input.definitionId,
+            input.revisionId,
+            row.generation,
+            rules.length ? JSON.stringify(rules) : null,
+            rules.length ? 1 : null,
+          ],
         );
         await recordCommand(client, input.idempotencyKey, request, result);
         return result;
       });
     } catch (error) {
+      if (error instanceof EvaluationRedesignError) throw error;
       throw mapPersistenceError(error, "发布 Agent Revision");
     }
   }

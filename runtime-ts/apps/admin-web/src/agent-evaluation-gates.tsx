@@ -17,8 +17,8 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { agentSessionKey, useAgentSessionIdentity } from "./agent-harness.js";
+import { useEffect, useMemo, useState } from "react";
+import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   formatBpsAsPercent,
@@ -42,29 +42,39 @@ const gatesKey = (session: string, definitionId: string) =>
 const precheckKey = (session: string, definitionId: string, revisionId: string | undefined) =>
   agentSessionKey(session, "gate-precheck", definitionId, revisionId);
 
+type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
+
 export function AgentEvaluationGatesPanel({
   api,
   session,
   definitionId,
   draftRevisionId,
   revisions,
-  onAuthRevoked,
+  read,
+  write,
+  canStartWrite,
+  writeLocked,
+  draftDirty,
+  writeLockReason,
   onOpenSuite,
   onOpenLaunch,
 }: {
   readonly api: EvaluationRedesignApiContract;
-  readonly session?: string | undefined;
+  readonly session: string;
   readonly definitionId: string;
   readonly draftRevisionId?: string | undefined;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
-  readonly onAuthRevoked?: (() => void) | undefined;
+  readonly read: AgentRequest;
+  readonly write: AgentRequest;
+  readonly canStartWrite: () => boolean;
+  readonly writeLocked: boolean;
+  readonly draftDirty: boolean;
+  readonly writeLockReason?: string | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
 }) {
-  const { session: fallbackSession } = useAgentSessionIdentity(api);
-  const effectiveSession = session ?? fallbackSession;
   const queryClient = useQueryClient();
   const [draftRules, setDraftRules] = useState<readonly EvaluationGateRule[] | undefined>(
     undefined,
@@ -76,38 +86,29 @@ export function AgentEvaluationGatesPanel({
   const [error, setError] = useState<string>();
 
   const gatesQuery = useQuery({
-    queryKey: gatesKey(effectiveSession, definitionId),
-    queryFn: () => api.getGates(definitionId),
+    queryKey: gatesKey(session, definitionId),
+    queryFn: () => read(() => api.getGates(definitionId)),
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
 
   const suitesQuery = useQuery({
-    queryKey: agentSessionKey(effectiveSession, "gate-suites", definitionId),
-    queryFn: () => api.listSuites({ limit: 100 }),
+    queryKey: agentSessionKey(session, "gate-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ limit: 100 })),
     staleTime: 30_000,
     gcTime: 0,
     retry: false,
   });
 
   const precheckQuery = useQuery({
-    queryKey: precheckKey(effectiveSession, definitionId, draftRevisionId),
-    queryFn: () => api.precheckGates(definitionId, draftRevisionId ?? ""),
+    queryKey: precheckKey(session, definitionId, draftRevisionId),
+    queryFn: () => read(() => api.precheckGates(definitionId, draftRevisionId ?? "")),
     enabled: Boolean(draftRevisionId),
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
-
-  const authDenied =
-    isAuthDenied(gatesQuery.error) ||
-    isAuthDenied(suitesQuery.error) ||
-    isAuthDenied(precheckQuery.error);
-
-  useLayoutEffect(() => {
-    if (authDenied) onAuthRevoked?.();
-  }, [authDenied, onAuthRevoked]);
 
   const suiteNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -142,34 +143,37 @@ export function AgentEvaluationGatesPanel({
   }, [suitesQuery.data, activeRules]);
 
   const saveMutation = useMutation({
-    mutationKey: agentSessionKey(effectiveSession, "save-gates", definitionId),
+    mutationKey: agentSessionKey(session, "save-gates", definitionId),
+    networkMode: "always",
     gcTime: 0,
-    mutationFn: () => {
-      if (!gatesQuery.data) throw new Error("尚未读取门槛配置");
-      return api.replaceGates(definitionId, {
-        expectedGeneration: gatesQuery.data.generation,
-        rules: [...activeRules],
-      });
-    },
+    mutationFn: () =>
+      write(() => {
+        const gates = queryClient.getQueryState<typeof gatesQuery.data>(
+          gatesKey(session, definitionId),
+        );
+        if (
+          !gates?.data?.canManageGates ||
+          gates.status !== "success" ||
+          gates.fetchStatus !== "idle"
+        ) {
+          throw new Error("尚未确认发布门槛管理权限。");
+        }
+        if (!gatesQuery.data) throw new Error("尚未读取门槛配置");
+        return api.replaceGates(definitionId, {
+          expectedGeneration: gatesQuery.data.generation,
+          rules: [...activeRules],
+        });
+      }),
     onSuccess: async (updated) => {
       setDraftRules(undefined);
       setError(undefined);
       setNotice(
         `发布门槛已保存（共 ${updated.rules.length} 条规则，generation ${updated.generation}）。`,
       );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: gatesKey(effectiveSession, definitionId) }),
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(effectiveSession, "gate-precheck", definitionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(effectiveSession, "history"),
-        }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: gatesKey(session, definitionId) });
     },
     onError: (caught) => {
       if (isAuthDenied(caught)) {
-        onAuthRevoked?.();
         return;
       }
       setError(caught instanceof Error ? caught.message : "保存发布门槛失败，请刷新后重试。");
@@ -212,7 +216,11 @@ export function AgentEvaluationGatesPanel({
             <Button
               type="primary"
               loading={saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
+              disabled={writeLocked || !gatesQuery.isSuccess || gatesQuery.isFetching}
+              title={writeLockReason}
+              onClick={() => {
+                if (canStartWrite()) saveMutation.mutate();
+              }}
             >
               保存发布门槛
             </Button>
@@ -257,6 +265,9 @@ export function AgentEvaluationGatesPanel({
           )}
 
           {notice && <Alert type="success" showIcon title={notice} />}
+          {isDirty && draftDirty && (
+            <Typography.Text type="warning">{writeLockReason}，再保存发布门槛。</Typography.Text>
+          )}
           {error && (
             <Alert
               type="error"
@@ -489,7 +500,11 @@ export function AgentPublishGateModal({
   revisionId,
   revisions,
   expectedGeneration,
-  onAuthRevoked,
+  read,
+  write,
+  canStartWrite,
+  writeLocked,
+  writeLockReason,
   onClose,
   onPublished,
   onOpenSuite,
@@ -497,12 +512,16 @@ export function AgentPublishGateModal({
 }: {
   readonly open: boolean;
   readonly api: EvaluationRedesignApiContract;
-  readonly session?: string | undefined;
+  readonly session: string;
   readonly definitionId: string;
   readonly revisionId: string;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
   readonly expectedGeneration: number;
-  readonly onAuthRevoked?: (() => void) | undefined;
+  readonly read: AgentRequest;
+  readonly write: AgentRequest;
+  readonly canStartWrite: () => boolean;
+  readonly writeLocked: boolean;
+  readonly writeLockReason?: string | undefined;
   readonly onClose: () => void;
   readonly onPublished: (result: AdminPublishAgentRevisionWithGatesResult) => Promise<void> | void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
@@ -510,14 +529,12 @@ export function AgentPublishGateModal({
     | ((suiteId: string, definitionId: string, revisionId: string) => void)
     | undefined;
 }) {
-  const { session: fallbackSession } = useAgentSessionIdentity(api);
-  const effectiveSession = session ?? fallbackSession;
   const [blockedRules, setBlockedRules] = useState<readonly EvaluationGateDecision[]>();
   const [submitError, setSubmitError] = useState<string>();
 
   const precheckQuery = useQuery({
-    queryKey: agentSessionKey(effectiveSession, "publish-gate-precheck", definitionId, revisionId),
-    queryFn: () => api.precheckGates(definitionId, revisionId),
+    queryKey: agentSessionKey(session, "publish-gate-precheck", definitionId, revisionId),
+    queryFn: () => read(() => api.precheckGates(definitionId, revisionId)),
     enabled: open,
     staleTime: 0,
     gcTime: 0,
@@ -525,18 +542,13 @@ export function AgentPublishGateModal({
   });
 
   const suitesQuery = useQuery({
-    queryKey: agentSessionKey(effectiveSession, "publish-gate-suites", definitionId),
-    queryFn: () => api.listSuites({ limit: 100 }),
+    queryKey: agentSessionKey(session, "publish-gate-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ limit: 100 })),
     enabled: open,
     staleTime: 30_000,
     gcTime: 0,
     retry: false,
   });
-
-  const authDenied = isAuthDenied(precheckQuery.error) || isAuthDenied(suitesQuery.error);
-  useLayoutEffect(() => {
-    if (authDenied) onAuthRevoked?.();
-  }, [authDenied, onAuthRevoked]);
 
   useEffect(() => {
     if (open) {
@@ -557,12 +569,15 @@ export function AgentPublishGateModal({
   const targetRevisionInfo = lookupRevisionLabel(revisionMap, definitionId, revisionId);
 
   const publishMutation = useMutation({
-    mutationKey: agentSessionKey(effectiveSession, "publish-revision", definitionId, revisionId),
+    mutationKey: agentSessionKey(session, "publish-revision", definitionId, revisionId),
+    networkMode: "always",
     gcTime: 0,
     mutationFn: () =>
-      api.publishRevision(definitionId, revisionId, {
-        expectedGeneration: precheckQuery.data?.generation ?? expectedGeneration,
-      }),
+      write(() =>
+        api.publishRevision(definitionId, revisionId, {
+          expectedGeneration: precheckQuery.data?.generation ?? expectedGeneration,
+        }),
+      ),
     onSuccess: async (result) => {
       setBlockedRules(undefined);
       setSubmitError(undefined);
@@ -570,7 +585,6 @@ export function AgentPublishGateModal({
     },
     onError: (caught) => {
       if (isAuthDenied(caught)) {
-        onAuthRevoked?.();
         return;
       }
       if (isGatesBlockedError(caught)) {
@@ -593,10 +607,12 @@ export function AgentPublishGateModal({
       okText={decision === "allow_with_warnings" ? "带告警确认发布" : "确认发布"}
       cancelText="取消"
       confirmLoading={publishMutation.isPending}
+      okButtonProps={{ disabled: writeLocked, title: writeLockReason }}
       onCancel={() => {
         if (!publishMutation.isPending) onClose();
       }}
       onOk={() => {
+        if (!canStartWrite()) return;
         setSubmitError(undefined);
         publishMutation.mutate();
       }}
@@ -732,24 +748,22 @@ export function AgentRecentBatchesCard({
   session,
   definitionId,
   revisions,
-  onAuthRevoked,
+  read,
   onOpenSuite,
   onOpenEvaluations,
 }: {
   readonly api: EvaluationRedesignApiContract;
-  readonly session?: string | undefined;
+  readonly session: string;
   readonly definitionId: string;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
-  readonly onAuthRevoked?: (() => void) | undefined;
+  readonly read: AgentRequest;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
 }) {
-  const { session: fallbackSession } = useAgentSessionIdentity(api);
-  const effectiveSession = session ?? fallbackSession;
   const canListBatches = typeof api.listBatches === "function";
   const suitesQuery = useQuery({
-    queryKey: agentSessionKey(effectiveSession, "recent-eval-suites", definitionId),
-    queryFn: () => api.listSuites({ definitionId, includeArchived: true, limit: 20 }),
+    queryKey: agentSessionKey(session, "recent-eval-suites", definitionId),
+    queryFn: () => read(() => api.listSuites({ definitionId, includeArchived: true, limit: 20 })),
     enabled: typeof api.listSuites === "function",
     staleTime: 30_000,
     gcTime: 0,
@@ -760,25 +774,14 @@ export function AgentRecentBatchesCard({
   const batchQueries = useQueries({
     queries: canListBatches
       ? suiteItems.slice(0, 6).map((suite) => ({
-          queryKey: agentSessionKey(
-            effectiveSession,
-            "recent-eval-batches",
-            definitionId,
-            suite.suiteId,
-          ),
-          queryFn: () => api.listBatches(suite.suiteId, { limit: 10 }),
+          queryKey: agentSessionKey(session, "recent-eval-batches", definitionId, suite.suiteId),
+          queryFn: () => read(() => api.listBatches(suite.suiteId, { limit: 10 })),
           staleTime: 30_000,
           gcTime: 0,
           retry: false,
         }))
       : [],
   });
-
-  const authDenied =
-    isAuthDenied(suitesQuery.error) || batchQueries.some((query) => isAuthDenied(query.error));
-  useLayoutEffect(() => {
-    if (authDenied) onAuthRevoked?.();
-  }, [authDenied, onAuthRevoked]);
 
   const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
   const suiteNameById = useMemo(

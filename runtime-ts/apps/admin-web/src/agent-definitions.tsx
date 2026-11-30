@@ -35,8 +35,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
-import { readAdminAccessToken } from "./admin-session.js";
+import { subscribeAdminSession } from "./admin-session.js";
+import { AgentAccess, agentWriteLock } from "./agent-access.js";
 import {
   AgentDefinitionEditor,
   AgentWorkbenchPreview,
@@ -77,9 +79,7 @@ import {
   formatLatencyMs,
   formatPassRate,
   gateStateInfo,
-  isAuthDenied,
   triggerBlobDownload,
-  useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import {
   buildRevisionLabelMap,
@@ -103,18 +103,6 @@ const revisionKey = (session: string, scope: string, id: string, revisionId?: st
     : agentSessionKey(session, "revision", scope, id);
 
 export type AgentDetailTab = "overview" | "config" | "tools" | "versions" | "gates";
-
-async function guardSessionResponse<T>(
-  expectedToken: string | undefined,
-  isStale: () => boolean,
-  request: () => Promise<T>,
-): Promise<T> {
-  const data = await request();
-  if (expectedToken !== readAdminAccessToken() || isStale()) {
-    throw new Error("会话或权限已变更，已丢弃过期响应。");
-  }
-  return data;
-}
 
 export function useAgentDefinitions(api: AgentDefinitionApiContract, session?: string) {
   const { session: fallbackSession } = useAgentSessionIdentity(api);
@@ -210,14 +198,9 @@ function SessionAgentDefinitionsPage({
 }) {
   const client = useQueryClient();
   const purge = usePurgeAgentSession(session);
-  const [accessRevoked, setAccessRevoked] = useState(false);
-  const accessRevokedRef = useRef(false);
-  const destinationKindRef = useRef(destination.kind);
-  destinationKindRef.current = destination.kind;
-  const permissionStateRef = useRef<{
-    canManage: boolean | undefined;
-    epoch: number;
-  }>({ canManage: undefined, epoch: 0 });
+  const [access] = useState(() => new AgentAccess(sessionToken));
+  const accessState = useSyncExternalStore(access.subscribe, access.getSnapshot);
+  const { scope: permissionScope, denied } = accessState;
   const prevScopeRef = useRef<string | undefined>(undefined);
   const [importOpen, setImportOpen] = useState(false);
   const [importResult, setImportResult] = useState<string>();
@@ -225,38 +208,34 @@ function SessionAgentDefinitionsPage({
   const [statusFilter, setStatusFilter] = useState<"all" | keyof typeof agentStatusLabels>("all");
   const [scopeFilter, setScopeFilter] = useState<"all" | "all_tenants" | "selected_tenants">("all");
 
-  const handleAuthRevoked = useCallback(() => {
-    accessRevokedRef.current = true;
-    setAccessRevoked(true);
-    setImportOpen(false);
-    purge();
-  }, [purge]);
+  useLayoutEffect(() => {
+    access.start();
+    const unsubscribe = subscribeAdminSession(access.checkToken);
+    return () => {
+      unsubscribe();
+      access.stop();
+    };
+  }, [access]);
 
-  // 参照评测页权限复核策略：在无独立轻量权限接口时使用 15s 周期复核 + 失败退避，
-  // 并合并 focus 与 visibilitychange 到单一前台重验入口，避免重复回源。
   const query = useQuery({
     ...agentPermissionReauthorize,
     queryKey: listKey(session),
-    queryFn: () =>
-      guardSessionResponse(
-        sessionToken,
-        () => accessRevokedRef.current,
-        () => api.listAgentDefinitions(),
-      ),
-    enabled: !accessRevoked,
+    networkMode: "always",
+    queryFn: ({ signal }) => access.verify(signal, () => api.listAgentDefinitions(signal)),
+    enabled: !denied,
   });
 
   const refetchList = query.refetch;
-  const revalidatePermissions = useCallback(async () => {
-    if (accessRevokedRef.current) return;
-    await refetchList({ cancelRefetch: false });
-  }, [refetchList]);
+  const revalidatePermissions = useCallback(
+    () => refetchList({ cancelRefetch: false }),
+    [refetchList],
+  );
 
   useEffect(() => {
-    if (accessRevoked) return;
+    if (denied) return;
     const handleForeground = () => {
-      if (document.visibilityState === "hidden" || accessRevokedRef.current) return;
-      void refetchList({ cancelRefetch: false });
+      if (document.visibilityState === "hidden" || !access.isCurrent(permissionScope)) return;
+      void revalidatePermissions();
     };
     window.addEventListener("focus", handleForeground);
     document.addEventListener("visibilitychange", handleForeground);
@@ -264,66 +243,17 @@ function SessionAgentDefinitionsPage({
       window.removeEventListener("focus", handleForeground);
       document.removeEventListener("visibilitychange", handleForeground);
     };
-  }, [accessRevoked, refetchList]);
+  }, [access, denied, permissionScope, revalidatePermissions]);
 
-  // 变更完成后以本次权限复核的实际返回值做门禁，不依赖延迟提交的 React ref，也不吞掉 401/403。
-  const verifyCanManageAfterCreate = useCallback(async (): Promise<boolean> => {
-    if (
-      accessRevokedRef.current ||
-      sessionToken !== readAdminAccessToken() ||
-      destinationKindRef.current !== "create"
-    ) {
-      return false;
-    }
-    const result = await refetchList({ cancelRefetch: false, throwOnError: false });
-    if (
-      accessRevokedRef.current ||
-      sessionToken !== readAdminAccessToken() ||
-      destinationKindRef.current !== "create"
-    ) {
-      return false;
-    }
-    if (result.error !== null && result.error !== undefined) {
-      if (isAuthDenied(result.error)) {
-        handleAuthRevoked();
-      }
-      return false;
-    }
-    return result.status === "success" && result.data?.canManage === true;
-  }, [handleAuthRevoked, refetchList, sessionToken]);
-
-  const listAuthDenied = isAuthDenied(query.error);
   useLayoutEffect(() => {
-    if (listAuthDenied) handleAuthRevoked();
-  }, [handleAuthRevoked, listAuthDenied]);
-
-  const currentCanManage = query.data?.canManage;
-  if (
-    currentCanManage !== undefined &&
-    permissionStateRef.current.canManage !== undefined &&
-    permissionStateRef.current.canManage !== currentCanManage
-  ) {
-    permissionStateRef.current = {
-      canManage: currentCanManage,
-      epoch: permissionStateRef.current.epoch + 1,
-    };
-  } else if (currentCanManage !== undefined && permissionStateRef.current.canManage === undefined) {
-    permissionStateRef.current = {
-      canManage: currentCanManage,
-      epoch: permissionStateRef.current.epoch,
-    };
-  }
-  const permissionScope =
-    currentCanManage === undefined
-      ? undefined
-      : `${currentCanManage ? "manage" : "view"}:${permissionStateRef.current.epoch}`;
+    if (denied) purge();
+  }, [denied, purge]);
 
   useLayoutEffect(() => {
     const previousScope = prevScopeRef.current;
     prevScopeRef.current = permissionScope;
     if (
       previousScope !== undefined &&
-      permissionScope !== undefined &&
       previousScope !== permissionScope &&
       previousScope.startsWith("manage:")
     ) {
@@ -353,7 +283,7 @@ function SessionAgentDefinitionsPage({
     }
   }, [client, permissionScope, session]);
 
-  if (accessRevoked || listAuthDenied) {
+  if (denied) {
     return <Alert type="error" showIcon title="会话已失效或权限已变更，请重新登录后刷新。" />;
   }
 
@@ -368,9 +298,11 @@ function SessionAgentDefinitionsPage({
         action={<Button onClick={() => void refetchList()}>重试</Button>}
       />
     );
-  if (!query.data || !permissionScope) return <Spin aria-label="正在读取 Agent 列表" />;
-  const reconnecting = query.isError && !listAuthDenied;
-  const permissionRevalidating = query.isFetching || reconnecting;
+  if (!query.data || query.data.canManage !== accessState.canManage) {
+    return <Spin aria-label="正在读取 Agent 列表" />;
+  }
+  const reconnecting = query.isError;
+  const writeLocked = Boolean(agentWriteLock(accessState, "draft"));
   const reconnectingBanner = reconnecting ? (
     <Alert
       type="warning"
@@ -401,15 +333,18 @@ function SessionAgentDefinitionsPage({
         <CreateAgent
           api={api}
           session={session}
-          sessionToken={sessionToken}
-          writeLocked={reconnecting}
-          verifyCanManageAfterCreate={verifyCanManageAfterCreate}
+          access={access}
+          permissionScope={permissionScope}
+          writeLocked={writeLocked}
+          verifyCanManageAfterCreate={async () => {
+            const result = await refetchList({ cancelRefetch: true });
+            return result.isSuccess && result.data.canManage;
+          }}
           defaultHarnessPrompt={defaultHarnessPrompt}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
-          onAuthRevoked={handleAuthRevoked}
           onOpen={onOpen}
           onBack={onBack}
         />
@@ -426,12 +361,10 @@ function SessionAgentDefinitionsPage({
           key={`${session}:${destination.id}:${permissionScope}`}
           api={api}
           session={session}
-          sessionToken={sessionToken}
+          access={access}
           permissionScope={permissionScope}
           id={destination.id}
           canManage={canManage}
-          writeLocked={reconnecting}
-          permissionRevalidating={permissionRevalidating}
           defaultHarnessPrompt={defaultHarnessPrompt}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
@@ -439,7 +372,6 @@ function SessionAgentDefinitionsPage({
           skillOptions={skillOptions}
           evaluationRedesignApi={evaluationRedesignApi}
           loadAgentMetrics={loadAgentMetrics}
-          onAuthRevoked={handleAuthRevoked}
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
           onOpenPlayground={onOpenPlayground}
@@ -482,10 +414,10 @@ function SessionAgentDefinitionsPage({
         </div>
         {canManage && (
           <Space>
-            <Button disabled={reconnecting} onClick={() => setImportOpen(true)}>
+            <Button disabled={writeLocked} onClick={() => setImportOpen(true)}>
               导入 YAML
             </Button>
-            <Button type="primary" disabled={reconnecting} onClick={() => onOpen()}>
+            <Button type="primary" disabled={writeLocked} onClick={() => onOpen()}>
               新建 Agent
             </Button>
           </Space>
@@ -495,15 +427,16 @@ function SessionAgentDefinitionsPage({
       {canManage && (
         <AgentConfigurationImport
           api={api}
-          sessionToken={sessionToken}
+          access={access}
+          permissionScope={permissionScope}
+          writeLocked={writeLocked}
           items={items}
           open={importOpen}
-          onAuthRevoked={handleAuthRevoked}
           onClose={() => setImportOpen(false)}
-          onImported={(message) => {
+          onImported={async (message) => {
             setImportOpen(false);
             setImportResult(message);
-            void query.refetch();
+            await revalidatePermissions();
           }}
         />
       )}
@@ -671,20 +604,22 @@ function revisionId() {
 
 function AgentConfigurationImport({
   api,
-  sessionToken,
+  access,
+  permissionScope,
   items,
+  writeLocked,
   open,
-  onAuthRevoked,
   onClose,
   onImported,
 }: {
   readonly api: AgentDefinitionApiContract;
-  readonly sessionToken: string | undefined;
+  readonly access: AgentAccess;
+  readonly permissionScope: string;
+  readonly writeLocked: boolean;
   readonly items: AdminAgentDefinitionList["items"];
   readonly open: boolean;
-  readonly onAuthRevoked: () => void;
   readonly onClose: () => void;
-  readonly onImported: (message: string) => void;
+  readonly onImported: (message: string) => Promise<void>;
 }) {
   const [yaml, setYaml] = useState("");
   const [definitionId, setDefinitionId] = useState("");
@@ -711,44 +646,42 @@ function AgentConfigurationImport({
     setError(undefined);
   };
   async function validate() {
+    if (access.writeLock(permissionScope, "baseline")) return;
     setBusy(true);
     setError(undefined);
     const version = inputVersion.current;
     try {
-      const result = await api.validateAgentConfiguration(
-        yaml,
-        definitionId || undefined,
-        selected?.generation,
+      const result = await access.read(permissionScope, () =>
+        api.validateAgentConfiguration(yaml, definitionId || undefined, selected?.generation),
       );
-      if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
+      if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
       if (version === inputVersion.current) setValidation(result);
     } catch (reason) {
-      if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
-      if (isAuthDenied(reason)) {
-        onAuthRevoked();
-        return;
-      }
+      if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
       setError(reason instanceof Error ? reason.message : "配置校验失败");
     } finally {
       if (mountedRef.current) setBusy(false);
     }
   }
   async function confirmImport() {
+    if (!validation?.valid || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      await api.importAgentConfiguration(yaml, definitionId || undefined, selected?.generation);
-      if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
-      onImported(
-        definitionId ? "已追加新的草稿 Revision，未发布。" : "已导入新的 Agent 草稿，未发布。",
+      await access.write(
+        permissionScope,
+        "baseline",
+        () => api.importAgentConfiguration(yaml, definitionId || undefined, selected?.generation),
+        async () => {
+          if (!mountedRef.current) return;
+          changeYaml("");
+          await onImported(
+            definitionId ? "已追加新的草稿 Revision，未发布。" : "已导入新的 Agent 草稿，未发布。",
+          );
+        },
       );
-      changeYaml("");
     } catch (reason) {
-      if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
-      if (isAuthDenied(reason)) {
-        onAuthRevoked();
-        return;
-      }
+      if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
       setError(reason instanceof Error ? reason.message : "导入失败");
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -769,7 +702,7 @@ function AgentConfigurationImport({
         <Button
           key="validate"
           loading={busy}
-          disabled={!yaml.trim()}
+          disabled={writeLocked || !yaml.trim()}
           onClick={() => void validate()}
         >
           校验配置
@@ -778,7 +711,7 @@ function AgentConfigurationImport({
           key="import"
           type="primary"
           loading={busy}
-          disabled={!validation?.valid}
+          disabled={writeLocked || !validation?.valid}
           onClick={() => void confirmImport()}
         >
           确认导入为草稿
@@ -852,7 +785,8 @@ function AgentConfigurationImport({
 function CreateAgent({
   api,
   session,
-  sessionToken,
+  access,
+  permissionScope,
   writeLocked,
   verifyCanManageAfterCreate,
   defaultHarnessPrompt,
@@ -860,13 +794,13 @@ function CreateAgent({
   pinnedModelOptions,
   externalToolOptions,
   skillOptions,
-  onAuthRevoked,
   onOpen,
   onBack,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
-  readonly sessionToken: string | undefined;
+  readonly access: AgentAccess;
+  readonly permissionScope: string;
   readonly writeLocked: boolean;
   readonly verifyCanManageAfterCreate: () => Promise<boolean>;
   readonly defaultHarnessPrompt: string;
@@ -874,7 +808,6 @@ function CreateAgent({
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
-  readonly onAuthRevoked: () => void;
   readonly onOpen: (id: string) => void;
   readonly onBack: () => void;
 }) {
@@ -889,14 +822,28 @@ function CreateAgent({
   const [firstRevision] = useState(revisionId);
   const create = useMutation({
     mutationKey: agentSessionKey(session, "create-agent", id),
+    networkMode: "always",
     gcTime: 0,
     mutationFn: (input: Parameters<typeof api.createAgentDefinition>[0]) =>
-      api.createAgentDefinition(input),
-    onError: (caught) => {
-      if (mountedRef.current && sessionToken === readAdminAccessToken() && isAuthDenied(caught)) {
-        onAuthRevoked();
-      }
-    },
+      access.write(
+        permissionScope,
+        "baseline",
+        () => {
+          if (!mountedRef.current) throw new Error("已离开新建 Agent 页面。");
+          return api.createAgentDefinition(input);
+        },
+        async (result) => {
+          // 只能依据本次复核的实际结果导航，不能使用上一次 React 提交的权限。
+          if (
+            mountedRef.current &&
+            (await verifyCanManageAfterCreate()) &&
+            mountedRef.current &&
+            access.isConfirmed(permissionScope)
+          ) {
+            onOpen(result.definition.id);
+          }
+        },
+      ),
   });
   return (
     <div className="agent-page agent-page-wide">
@@ -920,7 +867,8 @@ function CreateAgent({
         writeDisabled={writeLocked}
         onCancel={onBack}
         onSave={async (content, availability = allTenants, versionNotes) => {
-          const result = await create.mutateAsync({
+          if (access.writeLock(permissionScope, "baseline")) return;
+          await create.mutateAsync({
             id,
             revisionId: firstRevision,
             expectedGeneration: 0,
@@ -928,13 +876,6 @@ function CreateAgent({
             ...(versionNotes === undefined ? {} : { versionNotes }),
             availability,
           });
-          // 会话切换、降权或离开新建页后迟到的创建结果必须丢弃；用本次权限复核实际结果判断是否可导航。
-          if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
-          const stillCanManage = await verifyCanManageAfterCreate();
-          if (!stillCanManage || !mountedRef.current || sessionToken !== readAdminAccessToken()) {
-            return;
-          }
-          onOpen(result.definition.id);
         }}
       />
     </div>
@@ -1016,12 +957,10 @@ type PendingDiscardAction =
 function AgentHistory({
   api,
   session,
-  sessionToken,
+  access,
   permissionScope,
   id,
   canManage,
-  writeLocked,
-  permissionRevalidating,
   defaultHarnessPrompt,
   builtinToolLimit,
   pinnedModelOptions,
@@ -1029,7 +968,6 @@ function AgentHistory({
   skillOptions,
   evaluationRedesignApi,
   loadAgentMetrics,
-  onAuthRevoked,
   onRevalidatePermissions,
   onBack,
   onOpenPlayground,
@@ -1039,12 +977,10 @@ function AgentHistory({
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
-  readonly sessionToken: string | undefined;
+  readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly id: string;
   readonly canManage: boolean;
-  readonly writeLocked: boolean;
-  readonly permissionRevalidating: boolean;
   readonly defaultHarnessPrompt: string;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
@@ -1054,8 +990,7 @@ function AgentHistory({
   readonly loadAgentMetrics?:
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
-  readonly onAuthRevoked: () => void;
-  readonly onRevalidatePermissions: () => Promise<void>;
+  readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
@@ -1065,19 +1000,40 @@ function AgentHistory({
     | undefined;
 }) {
   const client = useQueryClient();
+  const accessState = useSyncExternalStore(access.subscribe, access.getSnapshot);
+  const { checkingDraft: hideDraftForRevalidation, draftDirty: isDraftDirty } = accessState;
+  const writeLocked = Boolean(agentWriteLock(accessState, "draft"));
+  const baselineLockReason = agentWriteLock(accessState, "baseline");
+  const baselineLocked = Boolean(baselineLockReason);
   const mountedRef = useRef(true);
+  const [historyOwner] = useState(() => Symbol());
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      access.cancelDownloads();
+      access.setDraftDirty(false);
+      access.setHistoryUnavailable(historyOwner, false);
     };
-  }, []);
+  }, [access, historyOwner]);
 
-  const isStale = useCallback(() => !mountedRef.current, []);
-
+  const read = <T,>(request: () => Promise<T>) => access.read(permissionScope, request);
   const history = useQuery({
     queryKey: historyKey(session, id, permissionScope),
-    queryFn: () => guardSessionResponse(sessionToken, isStale, () => api.listAgentRevisions(id)),
+    queryFn: ({ signal }) =>
+      access.read(
+        permissionScope,
+        async () => {
+          const result = await api.listAgentRevisions(id);
+          if (mountedRef.current && !signal.aborted)
+            access.setHistoryUnavailable(historyOwner, false);
+          return result;
+        },
+        () => {
+          if (mountedRef.current && !signal.aborted)
+            access.setHistoryUnavailable(historyOwner, true);
+        },
+      ),
     enabled: id !== "",
     gcTime: 0,
     staleTime: 0,
@@ -1096,8 +1052,7 @@ function AgentHistory({
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
   const [pendingDiscardAction, setPendingDiscardAction] = useState<PendingDiscardAction>();
-  const [draftRevalidating, setDraftRevalidating] = useState(false);
-  const revalidatedDraft404KeysRef = useRef<Set<string>>(new Set());
+  const revalidatedDrafts = useRef(new Set<string>());
   const [revokeWork, setRevokeWork] = useState<RevokeWork>();
   const [deactivateOpen, setDeactivateOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -1110,13 +1065,9 @@ function AgentHistory({
   const [transferError, setTransferError] = useState<string>();
   const mutation = useMutation({
     mutationKey: agentSessionKey(session, "mutation", id),
+    networkMode: "always",
     gcTime: 0,
     mutationFn: async (write: () => Promise<unknown>) => write(),
-    onError: (caught) => {
-      if (mountedRef.current && sessionToken === readAdminAccessToken() && isAuthDenied(caught)) {
-        onAuthRevoked();
-      }
-    },
   });
 
   const rawItems = history.data?.items ?? [];
@@ -1141,102 +1092,67 @@ function AgentHistory({
       ? definition.currentRevisionId
       : undefined) ??
     items[0]?.id;
-  const active = useAgentRevision(
-    api,
-    session,
-    sessionToken,
-    permissionScope,
-    id,
-    activeRevisionId,
-    isStale,
-  );
+  const readRevision = (revisionId: string) =>
+    access
+      .read(
+        permissionScope,
+        () => api.readAgentRevision(id, revisionId),
+        (error) => {
+          // 草稿对降权后的账号返回 404。必须在查询 Promise 结算前撤销下载世代。
+          if (
+            mountedRef.current &&
+            isNotFoundError(error) &&
+            items.some((item) => item.id === revisionId && item.status === "draft") &&
+            !revalidatedDrafts.current.has(revisionId) &&
+            access.requireDraftReview(permissionScope)
+          ) {
+            revalidatedDrafts.current.add(revisionId);
+            void onRevalidatePermissions();
+          }
+        },
+      )
+      .then((revision) => {
+        revalidatedDrafts.current.delete(revisionId);
+        return revision;
+      });
+
+  const active = useAgentRevision(readRevision, session, permissionScope, id, activeRevisionId);
   const overviewRevisionId =
     (definition?.currentRevisionId && items.some((item) => item.id === definition.currentRevisionId)
       ? definition.currentRevisionId
       : undefined) ?? items[0]?.id;
   const overviewRevision = useAgentRevision(
-    api,
+    readRevision,
     session,
-    sessionToken,
     permissionScope,
     id,
     overviewRevisionId === activeRevisionId ? undefined : overviewRevisionId,
-    isStale,
   );
   const safeComparison =
     comparison && items.some((item) => item.id === comparison) ? comparison : "";
   const compare = useAgentRevision(
-    api,
+    readRevision,
     session,
-    sessionToken,
     permissionScope,
     id,
     activeTab === "versions" && safeComparison !== activeRevisionId
       ? safeComparison || undefined
       : undefined,
-    isStale,
   );
-
-  // 已知草稿读取返回 404 时可能是服务端已降权为 viewer（草稿对 viewer 返回 404）；
-  // 立即隐藏当前页面中的草稿正文、中止在途导出并主动复核角色，同时不把普通资源 404 一律当作登出。
-  const isKnownDraft = (revId: string | undefined) =>
-    Boolean(revId && items.some((item) => item.id === revId && item.status === "draft"));
-  const draft404TargetId =
-    isNotFoundError(active.error) && isKnownDraft(activeRevisionId)
-      ? activeRevisionId
-      : isNotFoundError(overviewRevision.error) && isKnownDraft(overviewRevisionId)
-        ? overviewRevisionId
-        : isNotFoundError(compare.error) && isKnownDraft(safeComparison)
-          ? safeComparison
-          : undefined;
-  const draft404RevalidationKey =
-    draft404TargetId !== undefined ? `${permissionScope}:${draft404TargetId}` : undefined;
-  const pendingDraft404Revalidation = Boolean(
-    draft404RevalidationKey && !revalidatedDraft404KeysRef.current.has(draft404RevalidationKey),
-  );
-  const hideDraftForRevalidation = draftRevalidating || pendingDraft404Revalidation;
-
-  // 进入待复核状态（草稿 404、权限复核在途或重连中）时同步中止全部在途 YAML 导出并禁止新导出，
-  // 仅在确认仍有管理权限后才重新开放。
-  const exportScope =
-    canManage && !writeLocked && !permissionRevalidating && !hideDraftForRevalidation
-      ? `${session}:${permissionScope}`
-      : undefined;
-  const downloadGuard = useProtectedDownloadGuard(exportScope, sessionToken, onAuthRevoked);
-
-  useLayoutEffect(() => {
-    if (
-      !draft404RevalidationKey ||
-      revalidatedDraft404KeysRef.current.has(draft404RevalidationKey)
-    ) {
-      return;
-    }
-    revalidatedDraft404KeysRef.current.add(draft404RevalidationKey);
-    downloadGuard.abortAll();
-    setDraftRevalidating(true);
-    const key = revisionKey(session, permissionScope, id);
-    void client.cancelQueries({ queryKey: key });
-    client.removeQueries({ queryKey: key });
-    void onRevalidatePermissions().finally(() => {
-      if (mountedRef.current) setDraftRevalidating(false);
-    });
-  }, [
-    client,
-    downloadGuard,
-    draft404RevalidationKey,
-    id,
-    onRevalidatePermissions,
-    permissionScope,
-    session,
-  ]);
 
   const allowDraftDisplay = canManage && !hideDraftForRevalidation;
   const safeActiveData =
-    active.data && (allowDraftDisplay || active.data.status !== "draft") ? active.data : undefined;
+    !revalidatedDrafts.current.has(activeRevisionId ?? "") &&
+    active.data &&
+    (allowDraftDisplay || active.data.status !== "draft")
+      ? active.data
+      : undefined;
   const rawOverviewRevision =
     overviewRevisionId === activeRevisionId ? active.data : overviewRevision.data;
   const resolvedOverviewRevision =
-    rawOverviewRevision && (allowDraftDisplay || rawOverviewRevision.status !== "draft")
+    !revalidatedDrafts.current.has(overviewRevisionId ?? "") &&
+    rawOverviewRevision &&
+    (allowDraftDisplay || rawOverviewRevision.status !== "draft")
       ? rawOverviewRevision
       : undefined;
   const safeCompareData =
@@ -1247,10 +1163,7 @@ function AgentHistory({
   // 仅管理员读取发布门槛预检，保持只读角色（viewer）绝不请求门槛接口的安全边界。
   const draftPrecheckQuery = useQuery({
     queryKey: agentSessionKey(session, "gate-precheck", id, latestDraft?.id),
-    queryFn: () =>
-      guardSessionResponse(sessionToken, isStale, () =>
-        evaluationRedesignApi.precheckGates(id, latestDraft?.id ?? ""),
-      ),
+    queryFn: () => read(() => evaluationRedesignApi.precheckGates(id, latestDraft?.id ?? "")),
     enabled: canManage && Boolean(latestDraft?.id),
     staleTime: 0,
     gcTime: 0,
@@ -1266,9 +1179,7 @@ function AgentHistory({
   const metricsQuery = useQuery({
     queryKey: agentSessionKey(session, "overview-metrics", id, metricsWindow.from),
     queryFn: () =>
-      guardSessionResponse(
-        sessionToken,
-        isStale,
+      read(
         () =>
           loadAgentMetrics?.({
             from: metricsWindow.from,
@@ -1283,23 +1194,8 @@ function AgentHistory({
     retry: false,
   });
 
-  const authDenied =
-    isAuthDenied(history.error) ||
-    isAuthDenied(active.error) ||
-    isAuthDenied(overviewRevision.error) ||
-    isAuthDenied(compare.error) ||
-    isAuthDenied(draftPrecheckQuery.error) ||
-    isAuthDenied(metricsQuery.error);
-
+  // 编辑器挂载前固定基线，避免首个输入事件漏记脏稿。
   useLayoutEffect(() => {
-    if (authDenied) {
-      downloadGuard.abortAll();
-      onAuthRevoked();
-    }
-  }, [authDenied, downloadGuard, onAuthRevoked]);
-
-  // 启动编辑会话时以当前已加载的 Revision 正文初始化统一共享草稿工作区。
-  useEffect(() => {
     if (!draftSession || !safeActiveData || safeActiveData.id !== draftSession.revisionId) return;
     if (draftWorkspace !== undefined) return;
     const initialWorkspace = createAgentDraftWorkspace(
@@ -1311,15 +1207,22 @@ function AgentHistory({
   }, [draftSession, safeActiveData, draftWorkspace, defaultHarnessPrompt]);
 
   const isEditing = Boolean(draftSession && canManage);
-  const isDraftDirty = Boolean(
-    isEditing &&
-      draftWorkspace &&
-      draftBaseWorkspace &&
-      isAgentDraftWorkspaceDirty(draftWorkspace, draftBaseWorkspace),
-  );
+  function changeDraftWorkspace(next: AgentDraftWorkspace) {
+    if (access.getSnapshot().writing || !access.isCurrent(permissionScope)) return;
+    setDraftWorkspace(next);
+    access.setDraftDirty(
+      Boolean(draftBaseWorkspace && isAgentDraftWorkspaceDirty(next, draftBaseWorkspace)),
+    );
+  }
 
   function applyStartEditDraft(targetRevisionId: string, preferredTab?: "config" | "tools") {
-    if (!definition || !canManage || definition.status === "revoked") return;
+    if (
+      !definition ||
+      definition.status === "revoked" ||
+      access.writeLock(permissionScope, "draft")
+    )
+      return;
+    access.setDraftDirty(false);
     setSelected(targetRevisionId);
     if (safeActiveData && safeActiveData.id === targetRevisionId) {
       const initialWorkspace = createAgentDraftWorkspace(
@@ -1334,7 +1237,9 @@ function AgentHistory({
     }
     setDraftSession({
       revisionId: targetRevisionId,
-      generation: definition.generation,
+      generation:
+        client.getQueryData<AdminAgentRevisionHistory>(historyKey(session, id, permissionScope))
+          ?.definition.generation ?? definition.generation,
       newRevisionId: revisionId(),
     });
     if (preferredTab) {
@@ -1345,13 +1250,19 @@ function AgentHistory({
   }
 
   function cancelEditDraft() {
+    access.setDraftDirty(false);
     setDraftSession(undefined);
     setDraftWorkspace(undefined);
     setDraftBaseWorkspace(undefined);
   }
 
   function requestStartEditDraft(targetRevisionId: string, preferredTab?: "config" | "tools") {
-    if (!definition || !canManage || definition.status === "revoked") return;
+    if (
+      !definition ||
+      definition.status === "revoked" ||
+      access.writeLock(permissionScope, "draft")
+    )
+      return;
     if (isEditing && draftSession?.revisionId === targetRevisionId) {
       setActiveTab(preferredTab ?? "config");
       return;
@@ -1410,40 +1321,83 @@ function AgentHistory({
     applyStartEditDraft(pending.revisionId, pending.preferredTab);
   }
 
+  async function refreshDetail() {
+    const historyFilter = { queryKey: historyKey(session, id, permissionScope) };
+    // 写入前发出的历史请求不能作为下一次编辑的 generation 基线。
+    await client.cancelQueries(historyFilter);
+    await Promise.all([
+      client.invalidateQueries(historyFilter),
+      onRevalidatePermissions(),
+      client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) }),
+      client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) }),
+    ]);
+  }
+
+  const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
+
+  function writeBaseline<T>(write: () => Promise<T>) {
+    return writeDetail("baseline", write);
+  }
+
+  function writeDetail<T>(kind: "baseline" | "draft", write: () => Promise<T>) {
+    return access.write(
+      permissionScope,
+      kind,
+      () => {
+        if (!mountedRef.current) throw new Error("已离开 Agent 详情。");
+        return write();
+      },
+      async () => {
+        if (mountedRef.current) cancelEditDraft();
+        await refreshDetail();
+      },
+    );
+  }
+
   async function run(
     write: () => Promise<unknown>,
     message: string,
-    options?: { readonly clearDraft?: boolean },
+    kind: "baseline" | "draft" = "baseline",
   ) {
+    if (access.writeLock(permissionScope, kind)) return;
     setNotice(undefined);
     await mutation.mutateAsync(async () => {
-      await write();
-      if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
+      await writeDetail(kind, write);
+      if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
       setEditingScope(false);
       setRevokeWork(undefined);
       setDeactivateOpen(false);
-      // 仅草稿保存成功时退出编辑态；保存可用范围、撤销其他版本等无关操作保留未保存草稿与原始 generation。
-      if (options?.clearDraft) {
-        cancelEditDraft();
-      }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: historyKey(session, id, permissionScope) }),
-        client.invalidateQueries({ queryKey: listKey(session) }),
-        client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) }),
-        client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) }),
-      ]);
-    });
-    if (mountedRef.current && sessionToken === readAdminAccessToken()) {
       setNotice(message);
-    }
+    });
+  }
+
+  function saveDraft(
+    content: AgentRevisionContentDto,
+    _availability?: AdminSetAgentAvailability["availability"],
+    versionNotes?: string,
+  ) {
+    if (!draftSession) return Promise.resolve();
+    return run(
+      async () => {
+        const result = await api.saveAgentRevision(id, {
+          content,
+          ...(versionNotes === undefined ? {} : { versionNotes }),
+          expectedGeneration: draftSession.generation,
+          revisionId: draftSession.newRevisionId,
+        });
+        if (mountedRef.current && access.isCurrent(permissionScope)) setSelected(result.id);
+      },
+      "已保存新草稿，当前发布版本未变更。",
+      "draft",
+    );
   }
 
   function exportYaml(targetRevisionId: string) {
-    if (!exportScope) return;
-    void downloadGuard
-      .runDownload(
-        exportScope,
-        () => api.exportAgentConfiguration(id, targetRevisionId),
+    if (!mountedRef.current) return;
+    void access
+      .download(
+        permissionScope,
+        (signal) => api.exportAgentConfiguration(id, targetRevisionId, signal),
         (yaml) => {
           triggerBlobDownload(
             new Blob([yaml], { type: "application/yaml" }),
@@ -1453,14 +1407,8 @@ function AgentHistory({
         },
       )
       .catch((caught: unknown) => {
-        if (!isAuthDenied(caught)) {
-          setTransferError(caught instanceof Error ? caught.message : "导出配置失败");
-        }
+        setTransferError(caught instanceof Error ? caught.message : "导出配置失败");
       });
-  }
-
-  if (authDenied) {
-    return <Alert type="error" showIcon title="会话已失效或权限已变更，请重新登录后刷新。" />;
   }
 
   if (history.isError && !history.data)
@@ -1478,7 +1426,7 @@ function AgentHistory({
       </div>
     );
   if (!history.data || !definition) return <Spin aria-label="正在读取版本历史" />;
-  const historyReconnecting = history.isError && !authDenied;
+  const historyReconnecting = history.isError;
 
   const displayedName = currentSummary?.displayName ?? items[0]?.displayName ?? id;
   const avatarText = Array.from(displayedName)[0] ?? "A";
@@ -1584,7 +1532,7 @@ function AgentHistory({
             <Button
               size="small"
               type="primary"
-              disabled={busy || !activeRevisionId}
+              disabled={writeLocked || !activeRevisionId}
               onClick={() => {
                 if (activeRevisionId) requestStartEditDraft(activeRevisionId, tab);
               }}
@@ -1662,7 +1610,7 @@ function AgentHistory({
             )}
             {definition.status !== "revoked" && !isEditing && (
               <Button
-                disabled={busy || !activeRevisionId}
+                disabled={writeLocked || !activeRevisionId}
                 onClick={() => {
                   if (activeRevisionId) requestStartEditDraft(activeRevisionId);
                 }}
@@ -1673,7 +1621,7 @@ function AgentHistory({
             {latestDraft && definition.status !== "revoked" && !isEditing && (
               <Button
                 type="primary"
-                disabled={busy || writeLocked}
+                disabled={baselineLocked}
                 onClick={() =>
                   setPublishTarget({
                     revisionId: latestDraft.id,
@@ -1685,7 +1633,7 @@ function AgentHistory({
               </Button>
             )}
             {definition.status === "published" && !isEditing && (
-              <Button disabled={busy || writeLocked} onClick={() => setDeactivateOpen(true)}>
+              <Button disabled={baselineLocked} onClick={() => setDeactivateOpen(true)}>
                 停用 Agent
               </Button>
             )}
@@ -2040,18 +1988,10 @@ function AgentHistory({
                 extra={
                   canManage &&
                   !editingScope && (
-                    <Tooltip
-                      title={
-                        isDraftDirty
-                          ? "请先保存或放弃草稿"
-                          : writeLocked
-                            ? "正在重新连接，暂时禁止写入"
-                            : undefined
-                      }
-                    >
+                    <Tooltip title={baselineLockReason}>
                       <Button
                         size="small"
-                        disabled={busy || writeLocked || isDraftDirty}
+                        disabled={baselineLocked}
                         onClick={() => setEditingScope(true)}
                       >
                         设置可用范围
@@ -2060,10 +2000,16 @@ function AgentHistory({
                   )
                 }
               >
+                {isDraftDirty && (
+                  <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                    请先保存或放弃草稿，再修改可用范围。
+                  </Typography.Text>
+                )}
                 {editingScope && canManage ? (
                   <AvailabilityEditor
                     definition={definition}
-                    saving={busy || writeLocked || isDraftDirty}
+                    saving={busy}
+                    writeLocked={baselineLocked}
                     onCancel={() => setEditingScope(false)}
                     onSave={(availability) =>
                       run(
@@ -2079,11 +2025,6 @@ function AgentHistory({
                 ) : (
                   <div className="agent-fields">
                     <strong>{availabilityText(definition.availability)}</strong>
-                    {isDraftDirty && (
-                      <Typography.Text type="warning" style={{ fontSize: 12 }}>
-                        请先保存或放弃草稿，再修改可用范围。
-                      </Typography.Text>
-                    )}
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       {definition.availability.mode === "all_tenants"
                         ? "当前对平台内全部个人与团队 Tenant 开放。修改后立即影响新建对话可见性。"
@@ -2142,27 +2083,12 @@ function AgentHistory({
               skillOptions={skillOptions}
               nextRevisionNumber={nextRevisionNumber}
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
-              onControlledWorkspaceChange={isEditing ? setDraftWorkspace : undefined}
+              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
               onNavigateTools={() => setActiveTab("tools")}
               saving={busy}
               writeDisabled={writeLocked}
               onCancel={requestCancelEditDraft}
-              onSave={(content, _availability, versionNotes) =>
-                run(
-                  async () => {
-                    if (!draftSession) return;
-                    const result = await api.saveAgentRevision(id, {
-                      content,
-                      ...(versionNotes === undefined ? {} : { versionNotes }),
-                      expectedGeneration: draftSession.generation,
-                      revisionId: draftSession.newRevisionId,
-                    });
-                    setSelected(result.id);
-                  },
-                  "已保存新草稿，当前发布版本未变更。",
-                  { clearDraft: true },
-                )
-              }
+              onSave={saveDraft}
             />
           ) : (
             <Spin />
@@ -2193,26 +2119,11 @@ function AgentHistory({
               skillOptions={skillOptions}
               nextRevisionNumber={nextRevisionNumber}
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
-              onControlledWorkspaceChange={isEditing ? setDraftWorkspace : undefined}
+              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
               saving={busy}
               writeDisabled={writeLocked}
               onCancel={requestCancelEditDraft}
-              onSave={(content, _availability, versionNotes) =>
-                run(
-                  async () => {
-                    if (!draftSession) return;
-                    const result = await api.saveAgentRevision(id, {
-                      content,
-                      ...(versionNotes === undefined ? {} : { versionNotes }),
-                      expectedGeneration: draftSession.generation,
-                      revisionId: draftSession.newRevisionId,
-                    });
-                    setSelected(result.id);
-                  },
-                  "已保存新草稿，当前发布版本未变更。",
-                  { clearDraft: true },
-                )
-              }
+              onSave={saveDraft}
             />
           ) : (
             <Spin />
@@ -2276,10 +2187,9 @@ function AgentHistory({
                               canManage={canManage}
                               definitionRevoked={definition.status === "revoked"}
                               busy={busy}
-                              baselineLocked={isDraftDirty || writeLocked}
-                              baselineLockReason={
-                                isDraftDirty ? "请先保存或放弃草稿" : "正在重新连接，暂时禁止写入"
-                              }
+                              editLocked={writeLocked}
+                              baselineLocked={baselineLocked}
+                              baselineLockReason={baselineLockReason}
                               nested
                               onSelect={() => setSelected(item.id)}
                               onEdit={() => requestStartEditDraft(item.id, "config")}
@@ -2318,10 +2228,9 @@ function AgentHistory({
                     canManage={canManage}
                     definitionRevoked={definition.status === "revoked"}
                     busy={busy}
-                    baselineLocked={isDraftDirty || writeLocked}
-                    baselineLockReason={
-                      isDraftDirty ? "请先保存或放弃草稿" : "正在重新连接，暂时禁止写入"
-                    }
+                    editLocked={writeLocked}
+                    baselineLocked={baselineLocked}
+                    baselineLockReason={baselineLockReason}
                     onSelect={() => setSelected(item.id)}
                     onEdit={() => requestStartEditDraft(item.id, "config")}
                     onPublish={() =>
@@ -2404,7 +2313,7 @@ function AgentHistory({
                 {canManage && safeActiveData && (
                   <Button
                     size="small"
-                    disabled={!exportScope || busy}
+                    disabled={accessState.status !== "confirmed"}
                     onClick={() => exportYaml(safeActiveData.id)}
                   >
                     导出此版本 YAML
@@ -2458,13 +2367,18 @@ function AgentHistory({
       {activeTab === "gates" && canManage && (
         <div className="agent-tab-panel">
           <AgentEvaluationGatesPanel
+            write={writeBaseline}
+            canStartWrite={canStartBaselineWrite}
+            writeLocked={baselineLocked}
+            draftDirty={isDraftDirty}
+            writeLockReason={baselineLockReason}
             key={`${session}:${id}`}
             api={evaluationRedesignApi}
             session={session}
             definitionId={id}
             draftRevisionId={latestDraft?.id}
             revisions={items}
-            onAuthRevoked={onAuthRevoked}
+            read={read}
             onOpenSuite={guardedOpenSuite}
             onOpenLaunch={guardedOpenLaunch}
           />
@@ -2473,7 +2387,7 @@ function AgentHistory({
             session={session}
             definitionId={id}
             revisions={items}
-            onAuthRevoked={onAuthRevoked}
+            read={read}
             onOpenSuite={guardedOpenSuite}
             onOpenEvaluations={guardedOpenEvaluations}
           />
@@ -2487,7 +2401,10 @@ function AgentHistory({
           title="放弃当前未保存的草稿改动？"
           okText="放弃改动并继续"
           cancelText="继续编辑"
-          okButtonProps={{ danger: true }}
+          okButtonProps={{
+            danger: true,
+            disabled: pendingDiscardAction.kind === "switch" && writeLocked,
+          }}
           onCancel={() => setPendingDiscardAction(undefined)}
           onOk={confirmDiscardAction}
         >
@@ -2504,7 +2421,7 @@ function AgentHistory({
           title={`确认停用「${displayedName}」？`}
           okText="确认停用"
           cancelText="取消"
-          okButtonProps={{ danger: true }}
+          okButtonProps={{ danger: true, disabled: baselineLocked, title: baselineLockReason }}
           confirmLoading={busy}
           onCancel={() => {
             if (!busy) setDeactivateOpen(false);
@@ -2536,7 +2453,8 @@ function AgentHistory({
           confirmLoading={busy}
           okButtonProps={{
             danger: true,
-            disabled: !reason.trim() || utf8ByteLength(reason.trim()) > 500,
+            disabled: baselineLocked || !reason.trim() || utf8ByteLength(reason.trim()) > 500,
+            title: baselineLockReason,
           }}
           onCancel={() => {
             if (!busy) setRevokeWork(undefined);
@@ -2581,12 +2499,16 @@ function AgentHistory({
           revisionId={publishTarget.revisionId}
           revisions={items}
           expectedGeneration={publishTarget.generation}
-          onAuthRevoked={onAuthRevoked}
+          read={read}
+          write={writeBaseline}
+          canStartWrite={canStartBaselineWrite}
+          writeLocked={baselineLocked}
+          writeLockReason={baselineLockReason}
           onClose={() => setPublishTarget(undefined)}
           onOpenSuite={guardedOpenSuite}
           onOpenLaunch={guardedOpenLaunch}
-          onPublished={async (result) => {
-            if (!mountedRef.current || sessionToken !== readAdminAccessToken()) return;
+          onPublished={(result) => {
+            if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             setPublishTarget(undefined);
             setPublishWarnings(result.evaluationGateWarnings);
             setNotice(
@@ -2594,12 +2516,6 @@ function AgentHistory({
                 ? "版本已发布（存在仅告警评测门槛未满足，详情见下方告警）。"
                 : "版本已发布。",
             );
-            await Promise.all([
-              client.invalidateQueries({ queryKey: historyKey(session, id, permissionScope) }),
-              client.invalidateQueries({ queryKey: listKey(session) }),
-              client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) }),
-              client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) }),
-            ]);
           }}
         />
       )}
@@ -2615,6 +2531,7 @@ function RevisionHistoryRow({
   canManage,
   definitionRevoked,
   busy,
+  editLocked,
   baselineLocked = false,
   baselineLockReason,
   nested = false,
@@ -2630,6 +2547,7 @@ function RevisionHistoryRow({
   readonly canManage: boolean;
   readonly definitionRevoked: boolean;
   readonly busy: boolean;
+  readonly editLocked: boolean;
   readonly baselineLocked?: boolean | undefined;
   readonly baselineLockReason?: string | undefined;
   readonly nested?: boolean | undefined;
@@ -2669,7 +2587,7 @@ function RevisionHistoryRow({
           查看版本 {item.revision}
         </Button>
         {canManage && !definitionRevoked && (
-          <Button size="small" disabled={busy} onClick={onEdit}>
+          <Button size="small" disabled={busy || editLocked} onClick={onEdit}>
             编辑为新草稿
           </Button>
         )}
@@ -2704,11 +2622,13 @@ function RevisionHistoryRow({
 function AvailabilityEditor({
   definition,
   saving,
+  writeLocked,
   onSave,
   onCancel,
 }: {
   readonly definition: AgentDefinitionDto;
   readonly saving: boolean;
+  readonly writeLocked: boolean;
   readonly onSave: (value: AdminSetAgentAvailability["availability"]) => Promise<void>;
   readonly onCancel: () => void;
 }) {
@@ -2721,7 +2641,7 @@ function AvailabilityEditor({
   const [error, setError] = useState<string>();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || writeLocked) return;
     setError(undefined);
     try {
       await onSave(parseAvailability(mode, text));
@@ -2734,7 +2654,7 @@ function AvailabilityEditor({
       <AvailabilityFields mode={mode} text={text} onMode={setMode} onText={setText} />
       {error && <Alert type="error" showIcon title={error} />}
       <Space>
-        <Button type="primary" htmlType="submit" loading={saving}>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={writeLocked}>
           保存可用范围
         </Button>
         <Button onClick={onCancel} disabled={saving}>
@@ -2746,20 +2666,15 @@ function AvailabilityEditor({
 }
 
 function useAgentRevision(
-  api: AgentDefinitionApiContract,
+  read: (revisionId: string) => Promise<AgentRevisionDto>,
   session: string,
-  sessionToken: string | undefined,
   permissionScope: string,
   id: string,
   revisionId: string | undefined,
-  isStale: () => boolean,
 ) {
   return useQuery({
     queryKey: revisionKey(session, permissionScope, id, revisionId),
-    queryFn: () =>
-      guardSessionResponse(sessionToken, isStale, () =>
-        api.readAgentRevision(id, revisionId ?? ""),
-      ),
+    queryFn: () => read(revisionId ?? ""),
     enabled: revisionId !== undefined,
     gcTime: 0,
     staleTime: 0,

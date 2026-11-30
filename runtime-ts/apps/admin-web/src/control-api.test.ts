@@ -36,6 +36,20 @@ function requestKeys(fetcher: ReturnType<typeof vi.fn<typeof fetch>>): (string |
 }
 
 describe("后台控制 Web API", () => {
+  it("Agent YAML 导出将下载守卫的取消信号传到 fetch", async () => {
+    const yaml = "schemaVersion: 1\n";
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(yaml));
+    const api = new AdminControlApi(fetcher);
+    const { signal } = new AbortController();
+    await expect(
+      api.exportAgentConfiguration("agent_example", "revision_example", signal),
+    ).resolves.toBe(yaml);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      "/v1/admin/control/agent-definitions/agent_example/revisions/revision_example/export",
+      expect.objectContaining({ cache: "no-store", signal }),
+    );
+  });
+
   it("独立读取当前会话的控制面权限", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ data: { allowed: false } }));
     const api = new AdminControlApi(fetcher);

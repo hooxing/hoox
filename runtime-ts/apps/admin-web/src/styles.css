@@ -5507,6 +5507,7 @@ thead .eval-matrix-sticky-col {
 
 .eval-col-identity {
   display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -5518,6 +5519,55 @@ thead .eval-matrix-sticky-col {
 .eval-col-identity span {
   color: var(--text-tertiary);
   font-size: var(--text-xs);
+}
+
+.eval-target-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.eval-revision-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.eval-revision-label-text {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.eval-revision-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.eval-revision-copy-btn:hover {
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+}
+
+.eval-revision-copy-btn:focus-visible {
+  outline: 2px solid var(--brand-green);
+  outline-offset: 1px;
 }
 
 .eval-col-rate-row {

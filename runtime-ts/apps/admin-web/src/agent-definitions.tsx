@@ -652,6 +652,7 @@ function AgentHistory({
           api={evaluationRedesignApi}
           definitionId={id}
           draftRevisionId={items.find((item) => item.status === "draft")?.id}
+          revisions={items}
           onOpenSuite={onOpenSuite}
           onOpenLaunch={onOpenLaunch}
         />
@@ -887,6 +888,7 @@ function AgentHistory({
           api={evaluationRedesignApi}
           definitionId={id}
           revisionId={publishTarget.revisionId}
+          revisions={items}
           expectedGeneration={publishTarget.generation}
           onClose={() => setPublishTarget(undefined)}
           onOpenSuite={onOpenSuite}

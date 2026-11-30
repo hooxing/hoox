@@ -31,6 +31,11 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
+import {
+  RevisionLabel,
+  lookupRevisionLabel,
+  useAgentRevisionLabelMap,
+} from "./evaluation-revision-labels.js";
 
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;
@@ -164,6 +169,11 @@ function SessionSuitesPage({
   });
 
   const items = suitesQuery.data?.items ?? [];
+  const revisionMap = useAgentRevisionLabelMap({
+    agents,
+    session,
+    definitionIds: items.map((suite) => suite.recentBatch?.target.definitionId),
+  });
   const canCreate = suitesQuery.data?.canCreate === true;
   const activeCount = items.filter((item) => item.status === "active").length;
   const gatedCount = items.filter((item) => item.gateDefinitionIds.length > 0).length;
@@ -348,10 +358,22 @@ function SessionSuitesPage({
                                 {formatPassRate(recent.passRate)}
                               </strong>
                             </Space>
-                            <div className="eval-redesign-muted-line">
-                              {agentNameById.get(recent.target.definitionId) ??
-                                recent.target.definitionId}{" "}
-                              · <span className="eval-mono">{recent.target.revisionId}</span>
+                            <div className="eval-redesign-muted-line eval-target-inline">
+                              <span>
+                                {agentNameById.get(recent.target.definitionId) ??
+                                  recent.target.definitionId}
+                              </span>
+                              <span>·</span>
+                              <RevisionLabel
+                                revisionId={recent.target.revisionId}
+                                info={lookupRevisionLabel(
+                                  revisionMap,
+                                  recent.target.definitionId,
+                                  recent.target.revisionId,
+                                )}
+                                fallbackStatus={recent.target.revisionStatus}
+                                batchId={recent.batchId}
+                              />
                             </div>
                           </div>
                         ) : (

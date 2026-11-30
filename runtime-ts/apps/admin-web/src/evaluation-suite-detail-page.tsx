@@ -298,6 +298,7 @@ function SessionSuiteDetail({
             children: (
               <EvaluationMatrixPanel
                 api={api}
+                agents={agents}
                 session={session}
                 sessionToken={sessionToken}
                 suite={suite}

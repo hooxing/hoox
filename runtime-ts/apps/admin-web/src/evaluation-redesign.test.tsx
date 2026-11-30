@@ -819,4 +819,122 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       }),
     );
   });
+
+  it("评测集列表、结果矩阵、详情抽屉、发起运行页和 Agent 门槛页均用可读版本标签展示 Revision 且不把原始 ID 放进主文本", async () => {
+    const api = createRedesignApiFixture();
+    const agents = createAgentFixture();
+
+    // 1. 评测集列表「最近运行批次」+ 结果矩阵列头/选择器/历史批次 + 结果详情抽屉
+    const root = render(
+      <App
+        apiClient={{} as SkillAdminApiContract}
+        controlApi={
+          { getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract
+        }
+        agentApi={agents}
+        evaluationRedesignApi={api}
+        initialPath="/evaluations"
+      />,
+    );
+    await settle();
+
+    expect(root.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(root.textContent).not.toContain("rev_draft");
+    expect(
+      root.querySelector<HTMLElement>('.eval-revision-label-text[title*="rev_draft"]'),
+    ).not.toBeNull();
+
+    act(() => button(root, "退款回归").click());
+    await settle();
+
+    expect(root.textContent).toContain("第 1 版 · 初始版本 · 已发布");
+    expect(root.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(root.textContent).not.toContain("rev_published");
+    expect(root.textContent).not.toContain("rev_draft");
+
+    // 校验对比批次多选与基线选择均显示可读版本标签
+    const baselineControl = root.querySelector<HTMLElement>('[aria-label="选择基线批次"]');
+    expect(baselineControl?.closest(".ant-select")?.textContent).toContain(
+      "退款助手 · 第 1 版 · 初始版本 · 已发布",
+    );
+    const compareControl = root.querySelector<HTMLElement>('[aria-label="选择对比批次"]');
+    expect(compareControl?.closest(".ant-select")?.textContent).toContain(
+      "退款助手 · 第 2 版 · 优化退款参数 · 草稿",
+    );
+    expect(compareControl?.closest(".ant-select")?.textContent).not.toContain("rev_draft");
+
+    // 展开历史批次表也不把原始 revisionId 放进主文本
+    act(() => button(root, "历史批次 (2)").click());
+    await settle();
+    expect(root.textContent).not.toContain("rev_published");
+    expect(root.textContent).not.toContain("rev_draft");
+
+    // 点击矩阵格子打开结果详情抽屉
+    const trigger = root.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
+    if (!trigger) throw new Error("未找到矩阵单元格按钮");
+    act(() => trigger.click());
+    await settle();
+
+    const drawer = document.body.querySelector<HTMLElement>(".ant-drawer-body");
+    if (!drawer) throw new Error("未打开结果详情抽屉");
+    expect(drawer.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(drawer.textContent).not.toContain("rev_draft");
+    expect(
+      drawer.querySelector<HTMLElement>('.eval-revision-label-text[title*="rev_draft"]'),
+    ).not.toBeNull();
+    act(() => button(document.body, "关闭").click());
+    await settle();
+
+    // 2. 发起运行页的目标选择与已选目标卡片
+    const launchView = render(
+      <MemoryRouter>
+        <EvaluationLaunchPage
+          api={api}
+          agents={agents}
+          initialSuiteId="suite_refund"
+          initialTarget={{ definitionId: "agent_refund", revisionId: "rev_draft" }}
+          onBack={vi.fn()}
+          onLaunched={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(launchView.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(launchView.textContent).not.toContain("rev_draft");
+    const launchRevSelect = launchView.querySelector<HTMLElement>('[aria-label="目标 Revision"]');
+    expect(launchRevSelect?.closest(".ant-select")?.textContent).toContain(
+      "第 2 版 · 优化退款参数 · 草稿",
+    );
+
+    // 3. Agent 发布门槛面板与发布确认弹窗的证据批次
+    const gateView = render(
+      <AgentDefinitionsPage
+        api={agents}
+        evaluationRedesignApi={api}
+        destination={{ kind: "detail", id: "agent_refund" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(gateView.textContent).toContain("当前预检草稿：");
+    expect(gateView.textContent).toContain("证据批次：");
+    expect(gateView.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(gateView.textContent).not.toContain("batch_warning");
+    expect(
+      gateView.querySelector<HTMLElement>('.eval-revision-label-text[title*="batch_warning"]'),
+    ).not.toBeNull();
+
+    act(() => button(gateView, "发布").click());
+    await settle();
+    const publishDialog = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
+      (el) => el.textContent?.includes("发布版本 · 评测门槛核验"),
+    );
+    if (!publishDialog) throw new Error("未打开发布确认弹窗");
+    expect(publishDialog.textContent).toContain("待发布版本：");
+    expect(publishDialog.textContent).toContain("证据批次：");
+    expect(publishDialog.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(publishDialog.textContent).not.toContain("batch_warning");
+    expect(publishDialog.textContent).not.toContain("rev_draft");
+  });
 });

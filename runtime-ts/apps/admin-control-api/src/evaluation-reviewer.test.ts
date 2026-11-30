@@ -190,7 +190,7 @@ describe("Admin Control 模型评审调用", () => {
     ).rejects.toThrow("review_evidence_too_large");
     expect(fetch).not.toHaveBeenCalled();
   });
-  it("推理模型使用 2048 输出预算，非推理模型保持 256 并受模型上限约束", async () => {
+  it("所有评审模型统一使用 min(maxTokens, 2048) 输出预算，不依赖 reasoning 标志", async () => {
     const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
@@ -199,19 +199,17 @@ describe("Admin Control 模型评审调用", () => {
         return response({});
       }),
     );
-    const baseModel = configuration.models.slice(0, 1);
+    const base = configuration.models.slice(0, 1);
+    const big = { ...configuration, models: base.map((m) => ({ ...m, maxTokens: 8192 })) };
+    const small = { ...configuration, models: base.map((m) => ({ ...m, maxTokens: 512 })) };
     const reasoning = {
       ...configuration,
-      models: baseModel.map((model) => ({ ...model, reasoning: true, maxTokens: 8192 })),
+      models: base.map((m) => ({ ...m, reasoning: true, maxTokens: 8192 })),
     };
-    await callEvaluationReviewer({ ...input, configuration: reasoning });
-    const small = {
-      ...configuration,
-      models: baseModel.map((model) => ({ ...model, reasoning: true, maxTokens: 512 })),
-    };
+    await callEvaluationReviewer({ ...input, configuration: big });
     await callEvaluationReviewer({ ...input, configuration: small });
-    await callEvaluationReviewer(input);
-    expect(bodies.map((body) => body.max_tokens)).toEqual([2048, 512, 256]);
+    await callEvaluationReviewer({ ...input, configuration: reasoning });
+    expect(bodies.map((body) => body.max_tokens)).toEqual([2048, 512, 2048]);
   });
 
   it("没有工具时省略 tools 字段", async () => {
@@ -303,5 +301,14 @@ describe("Admin Control 模型评审调用", () => {
     );
     const result = await callEvaluationReviewer({ ...input, signal: controller.signal });
     expect(result).toMatchObject({ reasonCode: "review_deadline" });
+  });
+  it("非 JSON 的 5xx 错误页归为 HTTP 错误而不是格式无效", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })),
+    );
+    const result = await callEvaluationReviewer(input);
+    expect(result).toMatchObject({ reasonCode: "review_http_error" });
+    expect(result).not.toHaveProperty("score");
   });
 });

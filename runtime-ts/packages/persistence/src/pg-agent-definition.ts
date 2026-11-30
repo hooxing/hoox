@@ -96,13 +96,13 @@ function mapDefinition(
     updatedAt: timestamp(row.updated_at),
   });
 }
-function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
+function decodeRevisionContent(row: RevisionRow): AgentRevisionContent {
   if (digest(row.content) !== row.content_digest) throw new TypeError("AgentRevision 摘要不匹配");
   const { longTermMemoryEnabled, ...contentWithMemory } = row.content as AgentRevisionContent & {
     readonly longTermMemoryEnabled?: boolean;
   };
   // 初始种子只在读取时投影为当前协议，历史正文与摘要保持不变。
-  const content = decodeStoredAgentRevisionContent(
+  return decodeStoredAgentRevisionContent(
     row.id === "agent_default_revision_1" && typeof longTermMemoryEnabled === "boolean"
       ? {
           ...contentWithMemory,
@@ -110,6 +110,9 @@ function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
         }
       : row.content,
   );
+}
+function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
+  const content = decodeRevisionContent(row);
   return Object.freeze({
     id: row.id,
     definitionId: row.definition_id,
@@ -237,11 +240,7 @@ async function listPinnedModelOptions(client: PoolClient): Promise<PinnedModel[]
 }
 
 // 保存草稿允许引用尚未激活的 Provider 版本；发布必须引用 active 版本，因为运行时只能读取 active 或已固定的 Revision。
-async function validateDraft(
-  client: PoolClient,
-  value: AgentRevisionContent,
-  options: { requireActiveProvider?: boolean } = {},
-) {
+async function validateDraft(client: PoolClient, value: AgentRevisionContent) {
   let content: AgentRevisionContent;
   try {
     content = validateAgentRevisionContent(value);
@@ -249,6 +248,15 @@ async function validateDraft(
     if (error instanceof DomainError) throw new AgentDefinitionValidationError(error.message);
     throw error;
   }
+  await validateRevisionReferences(client, content);
+  return content;
+}
+
+async function validateRevisionReferences(
+  client: PoolClient,
+  content: AgentRevisionContent,
+  options: { requireActiveProvider?: boolean } = {},
+): Promise<void> {
   if (content.model.mode === "pinned") {
     const { providerKey, providerRevision, modelId } = content.model;
     const result = await client.query<{ configuration: unknown }>(
@@ -374,7 +382,6 @@ async function validateDraft(
       );
     }
   }
-  return content;
 }
 
 function availabilityIds(availability: AgentAvailability) {
@@ -959,7 +966,9 @@ export class PgAgentDefinitionRepository
           throw new EvaluationRedesignError("NOT_FOUND");
         if (revision.status !== "draft")
           throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent 草稿 Revision 不存在");
-        await validateDraft(client, revision.content, { requireActiveProvider: true });
+        await validateRevisionReferences(client, decodeRevisionContent(revision), {
+          requireActiveProvider: true,
+        });
         const policy = await readEvaluationGates(client, input.definitionId);
         await lockEvaluationGateSuites(
           client,

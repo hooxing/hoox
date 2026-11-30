@@ -4391,6 +4391,109 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("AgentDefinition 发布引用未激活的模型 Provider 版本时拒绝、保存草稿仍允许；并发激活须等待发布判定后再生效", async () => {
+    const manager = await createFixture("pinned_publish_guard");
+    await migratorPool.query(
+      "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active')",
+      [manager.user.id],
+    );
+    const { service, providerKey, configurations, context, config } = pinnedModelFixture();
+    const defaults = await readDefaultAgentRevision();
+    if (!defaults) throw new Error("默认 Agent Revision 不可见");
+    const agents = new PgAgentDefinitionRepository(adminControlPool);
+    // 草稿 Provider 版本从未激活。
+    const draftProvider = await service.createModelDraft(
+      context(manager.user.id, "pinned-guard-draft-provider"),
+      { ...configurations, apiKey: "placeholder-guard-draft-key" },
+    );
+    const draftReference = {
+      mode: "pinned",
+      providerKey,
+      providerRevision: draftProvider.revision,
+      modelId: "model-selected",
+    } as const;
+    const draftAgent = await agents.createDraft({
+      actorUserId: manager.user.id,
+      id: "agent_pinned_guard_draft",
+      revisionId: "agent_pinned_guard_draft_revision",
+      expectedGeneration: 0,
+      idempotencyKey: "pinned-guard-draft-agent",
+      availability: { mode: "all_tenants" },
+      content: { ...defaults.content, model: draftReference },
+    });
+    expect(draftAgent.revision.id).toBe("agent_pinned_guard_draft_revision");
+    await expect(
+      agents.publish({
+        actorUserId: manager.user.id,
+        definitionId: draftAgent.definition.id,
+        revisionId: draftAgent.revision.id,
+        expectedGeneration: 0,
+        idempotencyKey: "pinned-guard-draft-publish",
+      }),
+    ).rejects.toThrow("未激活");
+    // 已激活的固定版本 P：发布前由另一事务把 active 切换到草稿版本，发布必须等待该事务提交并按最新 active 判定。
+    const pinned = await service.saveModelConfiguration(
+      context(manager.user.id, "pinned-guard-active-provider"),
+      {
+        ...configurations,
+        expectedGeneration: await config.generation(manager.user.id),
+        apiKey: "placeholder-guard-active-key",
+      },
+    );
+    const pinnedReference = {
+      mode: "pinned",
+      providerKey,
+      providerRevision: pinned.revision,
+      modelId: "model-selected",
+    } as const;
+    const pinnedAgent = await agents.createDraft({
+      actorUserId: manager.user.id,
+      id: "agent_pinned_guard_active",
+      revisionId: "agent_pinned_guard_active_revision",
+      expectedGeneration: 0,
+      idempotencyKey: "pinned-guard-active-agent",
+      availability: { mode: "all_tenants" },
+      content: { ...defaults.content, model: pinnedReference },
+    });
+    const holder = await migratorPool.connect();
+    try {
+      await holder.query("BEGIN");
+      // 模拟并发激活：在未提交事务中把 active 行切换到草稿版本。
+      await holder.query(
+        "UPDATE admin_control_active_configs SET object_key=$1,revision=$2 WHERE object_kind='model_provider'",
+        [providerKey, draftProvider.revision],
+      );
+      let settled = false;
+      const publishing = agents
+        .publish({
+          actorUserId: manager.user.id,
+          definitionId: pinnedAgent.definition.id,
+          revisionId: pinnedAgent.revision.id,
+          expectedGeneration: 0,
+          idempotencyKey: "pinned-guard-active-publish",
+        })
+        .finally(() => {
+          settled = true;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+      await holder.query("COMMIT");
+      await expect(publishing).rejects.toThrow("未激活");
+    } finally {
+      holder.release();
+    }
+    // 提交后 active 已指向草稿版本，固定的激活版本不再 active，因此再次发布仍被拒绝。
+    await expect(
+      agents.publish({
+        actorUserId: manager.user.id,
+        definitionId: pinnedAgent.definition.id,
+        revisionId: pinnedAgent.revision.id,
+        expectedGeneration: 0,
+        idempotencyKey: "pinned-guard-retry-publish",
+      }),
+    ).rejects.toThrow("未激活");
+  });
+
   it("后台 Agent 管理拒绝草稿越权并原子更新可用范围", async () => {
     const operator = await createFixture("agent_admin_operator");
     const viewer = await createFixture("agent_admin_viewer");

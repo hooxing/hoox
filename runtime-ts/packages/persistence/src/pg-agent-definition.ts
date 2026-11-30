@@ -264,12 +264,14 @@ async function validateDraft(
     )
       throw new AgentDefinitionValidationError("请选择已保存、已启用且绑定托管凭据的模型");
     if (options.requireActiveProvider) {
-      const active = await client.query(
-        `SELECT 1 FROM admin_control_active_configs
-          WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
-        [providerKey, providerRevision],
+      // model_provider 的 active 行只有一行（object_kind 为主键）。FOR SHARE 锁住该行，使并发激活等待到发布提交之后，
+      // 避免“检查时仍 active、提交前被替换”的 TOCTOU；锁后按最新行内容比较。
+      const active = await client.query<{ object_key: string; revision: string }>(
+        `SELECT object_key,revision::text FROM admin_control_active_configs
+          WHERE object_kind='model_provider' FOR SHARE`,
       );
-      if (!active.rowCount)
+      const current = active.rows[0];
+      if (current?.object_key !== providerKey || Number(current.revision) !== providerRevision)
         throw new AgentDefinitionValidationError(
           `发布引用的模型 Provider「${providerKey}」版本 ${providerRevision} 未激活，请先激活该版本或改选已激活版本；保存草稿不受此限制`,
         );

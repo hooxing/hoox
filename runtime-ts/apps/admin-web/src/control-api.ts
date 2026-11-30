@@ -317,8 +317,11 @@ export class AdminControlApi {
     );
   }
 
-  listAgentRevisions(id: string): Promise<AdminAgentRevisionHistory> {
-    return this.request(`${agentPath(id)}/revisions`, { cache: "no-store" });
+  listAgentRevisions(id: string, signal?: AbortSignal): Promise<AdminAgentRevisionHistory> {
+    return this.request(`${agentPath(id)}/revisions`, {
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
   }
 
   readAgentRevision(id: string, revisionId: string): Promise<AgentRevisionDto> {

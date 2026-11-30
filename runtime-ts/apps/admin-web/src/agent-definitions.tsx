@@ -38,7 +38,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { subscribeAdminSession } from "./admin-session.js";
-import { AgentAccess, agentWriteLock } from "./agent-access.js";
+import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
 import {
   AgentDefinitionEditor,
   AgentWorkbenchPreview,
@@ -54,7 +54,6 @@ import {
 } from "./agent-evaluation-gates.js";
 import {
   type AgentDraftWorkspace,
-  agentPermissionReauthorize,
   agentSessionKey,
   computeBoundedLineDiff,
   createAgentDraftWorkspace,
@@ -218,18 +217,34 @@ function SessionAgentDefinitionsPage({
   }, [access]);
 
   const query = useQuery({
-    ...agentPermissionReauthorize,
-    queryKey: listKey(session),
+    // 权限复核不能复用 Playground 不带期限的名单请求。
+    queryKey: [...listKey(session), "permissions"],
     networkMode: "always",
-    queryFn: ({ signal }) => access.verify(signal, () => api.listAgentDefinitions(signal)),
+    queryFn: ({ signal }) =>
+      access.verify(signal, (readSignal) => api.listAgentDefinitions(readSignal)),
     enabled: !denied,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    // 名单用于区分可管理与只读；没有同等权限语义的轻量接口。
+    refetchInterval: access.permissionInterval,
+    retry: false,
   });
 
   const refetchList = query.refetch;
-  const revalidatePermissions = useCallback(
-    () => refetchList({ cancelRefetch: false }),
-    [refetchList],
-  );
+  const revalidatePermissions = useCallback(async () => {
+    const result = await refetchList({ cancelRefetch: false });
+    // 404 可能合并进已取样、但尚未提交查询结果的复核；旧成功不能吞掉新证据。
+    if (
+      result.isSuccess &&
+      access.isCurrent(permissionScope) &&
+      access.getSnapshot().checkingDraft
+    ) {
+      void refetchList({ cancelRefetch: false });
+    }
+    return result;
+  }, [access, permissionScope, refetchList]);
 
   useEffect(() => {
     if (denied) return;
@@ -1007,37 +1022,53 @@ function AgentHistory({
   const baselineLocked = Boolean(baselineLockReason);
   const mountedRef = useRef(true);
   const [historyOwner] = useState(() => Symbol());
+  const [historyRecovery] = useState(() => new AgentReadRecovery());
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       access.cancelDownloads();
       access.setDraftDirty(false);
-      access.setHistoryUnavailable(historyOwner, false);
+      access.setHistoryReadState(historyOwner);
     };
   }, [access, historyOwner]);
 
   const read = <T,>(request: () => Promise<T>) => access.read(permissionScope, request);
+  const historyQueryKey = historyKey(session, id, permissionScope);
   const history = useQuery({
-    queryKey: historyKey(session, id, permissionScope),
+    queryKey: historyQueryKey,
     queryFn: ({ signal }) =>
       access.read(
         permissionScope,
-        async () => {
-          const result = await api.listAgentRevisions(id);
-          if (mountedRef.current && !signal.aborted)
-            access.setHistoryUnavailable(historyOwner, false);
-          return result;
+        () => {
+          if (mountedRef.current) access.setHistoryReadState(historyOwner, "pending");
+          return historyRecovery.run(signal, (readSignal) =>
+            api.listAgentRevisions(id, readSignal),
+          );
         },
         () => {
           if (mountedRef.current && !signal.aborted)
-            access.setHistoryUnavailable(historyOwner, true);
+            access.setHistoryReadState(historyOwner, "disconnected");
         },
       ),
     enabled: id !== "",
+    networkMode: "always",
+    refetchInterval: () => historyRecovery.interval(),
     gcTime: 0,
     staleTime: 0,
     retry: false,
+  });
+  useLayoutEffect(() => {
+    // 先让查询提交新 generation，再解除断开状态；不能用缓存中的旧基线重开编辑。
+    const state = client.getQueryState(historyQueryKey);
+    if (
+      history.isSuccess &&
+      state?.status === "success" &&
+      state.fetchStatus === "idle" &&
+      state.data === history.data
+    ) {
+      access.setHistoryReadState(historyOwner);
+    }
   });
 
   const [activeTab, setActiveTab] = useState<AgentDetailTab>("overview");
@@ -1052,7 +1083,6 @@ function AgentHistory({
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
   const [pendingDiscardAction, setPendingDiscardAction] = useState<PendingDiscardAction>();
-  const revalidatedDrafts = useRef(new Set<string>());
   const [revokeWork, setRevokeWork] = useState<RevokeWork>();
   const [deactivateOpen, setDeactivateOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -1093,28 +1123,21 @@ function AgentHistory({
       : undefined) ??
     items[0]?.id;
   const readRevision = (revisionId: string) =>
-    access
-      .read(
-        permissionScope,
-        () => api.readAgentRevision(id, revisionId),
-        (error) => {
-          // 草稿对降权后的账号返回 404。必须在查询 Promise 结算前撤销下载世代。
-          if (
-            mountedRef.current &&
-            isNotFoundError(error) &&
-            items.some((item) => item.id === revisionId && item.status === "draft") &&
-            !revalidatedDrafts.current.has(revisionId) &&
-            access.requireDraftReview(permissionScope)
-          ) {
-            revalidatedDrafts.current.add(revisionId);
-            void onRevalidatePermissions();
-          }
-        },
-      )
-      .then((revision) => {
-        revalidatedDrafts.current.delete(revisionId);
-        return revision;
-      });
+    access.read(
+      permissionScope,
+      () => api.readAgentRevision(id, revisionId),
+      (error) => {
+        // 同一在途读取由查询去重；每次新 404 都推进复核序号，并在查询结算前作废下载。
+        if (
+          mountedRef.current &&
+          isNotFoundError(error) &&
+          items.some((item) => item.id === revisionId && item.status === "draft") &&
+          access.requireDraftReview(permissionScope)
+        ) {
+          void onRevalidatePermissions();
+        }
+      },
+    );
 
   const active = useAgentRevision(readRevision, session, permissionScope, id, activeRevisionId);
   const overviewRevisionId =
@@ -1142,18 +1165,17 @@ function AgentHistory({
 
   const allowDraftDisplay = canManage && !hideDraftForRevalidation;
   const safeActiveData =
-    !revalidatedDrafts.current.has(activeRevisionId ?? "") &&
+    !isNotFoundError(active.error) &&
     active.data &&
     (allowDraftDisplay || active.data.status !== "draft")
       ? active.data
       : undefined;
-  const rawOverviewRevision =
-    overviewRevisionId === activeRevisionId ? active.data : overviewRevision.data;
+  const overview = overviewRevisionId === activeRevisionId ? active : overviewRevision;
   const resolvedOverviewRevision =
-    !revalidatedDrafts.current.has(overviewRevisionId ?? "") &&
-    rawOverviewRevision &&
-    (allowDraftDisplay || rawOverviewRevision.status !== "draft")
-      ? rawOverviewRevision
+    !isNotFoundError(overview.error) &&
+    overview.data &&
+    (allowDraftDisplay || overview.data.status !== "draft")
+      ? overview.data
       : undefined;
   const safeCompareData =
     compare.isSuccess && compare.data && (allowDraftDisplay || compare.data.status !== "draft")
@@ -1322,15 +1344,10 @@ function AgentHistory({
   }
 
   async function refreshDetail() {
-    const historyFilter = { queryKey: historyKey(session, id, permissionScope) };
+    const historyFilter = { queryKey: historyQueryKey };
     // 写入前发出的历史请求不能作为下一次编辑的 generation 基线。
     await client.cancelQueries(historyFilter);
-    await Promise.all([
-      client.invalidateQueries(historyFilter),
-      onRevalidatePermissions(),
-      client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) }),
-      client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) }),
-    ]);
+    await Promise.all([client.invalidateQueries(historyFilter), onRevalidatePermissions()]);
   }
 
   const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
@@ -1339,8 +1356,8 @@ function AgentHistory({
     return writeDetail("baseline", write);
   }
 
-  function writeDetail<T>(kind: "baseline" | "draft", write: () => Promise<T>) {
-    return access.write(
+  async function writeDetail<T>(kind: "baseline" | "draft", write: () => Promise<T>) {
+    const result = await access.write(
       permissionScope,
       kind,
       () => {
@@ -1352,6 +1369,11 @@ function AgentHistory({
         await refreshDetail();
       },
     );
+    if (mountedRef.current && access.isCurrent(permissionScope)) {
+      void client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) });
+      void client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) });
+    }
+    return result;
   }
 
   async function run(

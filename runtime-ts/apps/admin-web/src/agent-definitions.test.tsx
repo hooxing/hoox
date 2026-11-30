@@ -6,13 +6,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { storeAdminSession } from "./admin-session.js";
-import { AgentDefinitionEditor } from "./agent-definition-editor.js";
-import { AgentDefinitionsPage } from "./agent-definitions.js";
 import {
   AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS,
-  DEFAULT_DIFF_VISIBLE_LINES,
-  MAX_DIFF_EXPANDED_LINES,
-} from "./agent-harness.js";
+  AGENT_REQUIRED_READ_TIMEOUT_MS,
+} from "./agent-access.js";
+import { AgentDefinitionEditor } from "./agent-definition-editor.js";
+import { AgentDefinitionsPage } from "./agent-definitions.js";
+import { DEFAULT_DIFF_VISIBLE_LINES, MAX_DIFF_EXPANDED_LINES } from "./agent-harness.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
@@ -85,7 +85,7 @@ function clickTab(root: ParentNode, label: string) {
 
 function fixture(canManage: boolean) {
   return {
-    listAgentDefinitions: vi.fn(async () => ({
+    listAgentDefinitions: vi.fn<AgentDefinitionApiContract["listAgentDefinitions"]>(async () => ({
       canManage,
       defaultHarnessPrompt,
       builtinToolLimit: ["read"],
@@ -101,7 +101,7 @@ function fixture(canManage: boolean) {
       ],
       items: [{ definition, revision: summary(current) }],
     })),
-    listAgentRevisions: vi.fn(async () => ({
+    listAgentRevisions: vi.fn<AgentDefinitionApiContract["listAgentRevisions"]>(async () => ({
       definition,
       items: [summary(current), summary(previous)],
     })),
@@ -163,6 +163,12 @@ function editableGatesFixture() {
     rules: [{ suiteId: "suite_default", minimumPassRateBps: 9500, mode: "warn" }],
   });
   return api;
+}
+
+async function advanceAgentTimers(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 async function failAccessReview(api: ReturnType<typeof fixture>) {
@@ -431,7 +437,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(api.listAgentRevisions).toHaveBeenCalledWith(definition.id);
+    expect(api.listAgentRevisions).toHaveBeenCalledWith(definition.id, expect.any(AbortSignal));
     expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("Agent 管理");
   });
 
@@ -2331,6 +2337,192 @@ describe("后台 Agent 管理", () => {
     },
   );
 
+  it("挂起的权限响应体有期限，连续失败退避且成功后重置，保留已打开的紧急撤销", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fixture(true);
+      const list = await api.listAgentDefinitions();
+      const lateBody = Promise.withResolvers<{ data: typeof list }>();
+      const hangingResponse = Response.json({ data: list });
+      const readBody = vi.spyOn(hangingResponse, "json").mockReturnValue(lateBody.promise);
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => Response.json({ data: list }))
+        .mockResolvedValueOnce(Response.json({ data: list }))
+        .mockResolvedValueOnce(hangingResponse)
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ data: list }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }));
+      const control = new AdminControlApi(fetcher, undefined, undefined, () => undefined);
+      api.listAgentDefinitions.mockImplementation((signal) => control.listAgentDefinitions(signal));
+      const view = render(
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={evaluationFixture()}
+          destination={{ kind: "detail", id: definition.id }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      await advanceAgentTimers(20);
+      clickTab(view, "版本与发布");
+      await advanceAgentTimers(20);
+      act(() => button(view, "撤销").click());
+      await advanceAgentTimers(20);
+      const reason = field<HTMLTextAreaElement>(document.body, "撤销原因");
+      enter(reason, "等待后台恢复的撤销原因");
+      const submit = button(document.body, "确认撤销");
+      expect(submit.disabled).toBe(false);
+
+      act(() => window.dispatchEvent(new Event("focus")));
+      await advanceAgentTimers(AGENT_REQUIRED_READ_TIMEOUT_MS - 1);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(readBody).toHaveBeenCalledOnce();
+      const signal = fetcher.mock.calls[1]?.[1]?.signal;
+      if (!signal) throw new Error("名单读取未传入取消信号");
+      expect(signal.aborted).toBe(false);
+      expect(submit.disabled).toBe(true);
+      expect(view.textContent).not.toContain("权限复核暂时失败");
+
+      await advanceAgentTimers(20);
+      expect(signal.aborted).toBe(true);
+      expect(view.textContent).toContain("权限复核暂时失败");
+      expect(reason.value).toBe("等待后台恢复的撤销原因");
+      await act(async () => lateBody.resolve({ data: list }));
+      await advanceAgentTimers(29_000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(submit.disabled).toBe(true);
+      act(() => submit.click());
+      expect(api.revokeAgentRevision).not.toHaveBeenCalled();
+
+      await advanceAgentTimers(1_000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await advanceAgentTimers(59_000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await advanceAgentTimers(1_000);
+      expect(fetcher).toHaveBeenCalledTimes(4);
+      expect(submit.disabled).toBe(false);
+      expect(fetcher.mock.calls[3]?.[1]?.signal).not.toBe(signal);
+      expect(reason.value).toBe("等待后台恢复的撤销原因");
+
+      await advanceAgentTimers(15_000);
+      expect(fetcher).toHaveBeenCalledTimes(5);
+      expect(submit.disabled).toBe(true);
+      await advanceAgentTimers(29_000);
+      expect(fetcher).toHaveBeenCalledTimes(5);
+      await advanceAgentTimers(1_000);
+      expect(fetcher).toHaveBeenCalledTimes(6);
+      expect(submit.disabled).toBe(false);
+      act(() => submit.click());
+      await advanceAgentTimers(20);
+      expect(api.revokeAgentRevision).toHaveBeenCalledExactlyOnceWith(definition.id, current.id, {
+        expectedGeneration: definition.generation,
+        reason: "等待后台恢复的撤销原因",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("写后基线悬挂时有界断开，退避读到新基线后不等待版本正文或门槛预检即可紧急撤销", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = fixture(true);
+      const evaluation = evaluationFixture();
+      const draft = {
+        ...current,
+        id: "revision_baseline_draft",
+        revision: 3,
+        status: "draft",
+      } as const;
+      const baseline = { definition, items: [summary(draft), summary(current), summary(previous)] };
+      const updated = {
+        ...definition,
+        status: "disabled" as const,
+        generation: definition.generation + 1,
+      };
+      const lateHistory = Promise.withResolvers<Response>();
+      const fetchHistory = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ data: baseline }))
+        .mockReturnValueOnce(lateHistory.promise)
+        .mockImplementation(async () =>
+          Response.json({ data: { ...baseline, definition: updated } }),
+        );
+      const control = new AdminControlApi(fetchHistory, undefined, undefined, () => undefined);
+      api.listAgentRevisions.mockImplementation((id, signal) =>
+        control.listAgentRevisions(id, signal),
+      );
+      api.deactivateAgentDefinition.mockResolvedValue(updated);
+      const view = render(
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={evaluation}
+          destination={{ kind: "detail", id: definition.id }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      await advanceAgentTimers(20);
+      clickTab(view, "版本与发布");
+      select(field<HTMLSelectElement>(view, "对比版本"), previous.id);
+      await advanceAgentTimers(20);
+      const comparison = Promise.withResolvers<AgentRevisionDto>();
+      const precheck =
+        Promise.withResolvers<Awaited<ReturnType<typeof evaluation.precheckGates>>>();
+      api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
+        revisionId === previous.id ? comparison.promise : current,
+      );
+      vi.mocked(evaluation.precheckGates).mockReturnValue(precheck.promise);
+      vi.mocked(evaluation.precheckGates).mockClear();
+      api.readAgentRevision.mockClear();
+
+      act(() => button(view, "停用 Agent").click());
+      await advanceAgentTimers(20);
+      act(() => button(document.body, "确认停用").click());
+      await advanceAgentTimers(20);
+      const revoke = button(view, "撤销");
+      expect(api.deactivateAgentDefinition).toHaveBeenCalledOnce();
+      expect(fetchHistory).toHaveBeenCalledTimes(2);
+      expect(fetchHistory.mock.calls[1]?.[0]).toBe(
+        `/v1/admin/control/agent-definitions/${definition.id}/revisions`,
+      );
+      const signal = fetchHistory.mock.calls[1]?.[1]?.signal;
+      if (!signal) throw new Error("版本历史读取未传入取消信号");
+      expect(signal.aborted).toBe(false);
+      expect(revoke.disabled).toBe(true);
+
+      await advanceAgentTimers(AGENT_REQUIRED_READ_TIMEOUT_MS);
+      expect(signal.aborted).toBe(true);
+      expect(view.textContent).toContain("版本历史刷新暂时失败");
+      expect(view.textContent).toContain("已停用。正在执行的 Run 不受停用影响。");
+      expect(revoke.disabled).toBe(true);
+      expect(evaluation.precheckGates).toHaveBeenCalledOnce();
+      expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, previous.id);
+      await act(async () => lateHistory.resolve(Response.json({ data: baseline })));
+      await advanceAgentTimers(29_000);
+      expect(fetchHistory).toHaveBeenCalledTimes(2);
+      expect(revoke.disabled).toBe(true);
+      await advanceAgentTimers(1_000);
+      expect(fetchHistory).toHaveBeenCalledTimes(3);
+      expect(fetchHistory.mock.calls[2]?.[1]?.signal).not.toBe(signal);
+      expect(view.textContent).not.toContain("版本历史刷新暂时失败");
+      expect(revoke.disabled).toBe(false);
+
+      act(() => revoke.click());
+      await advanceAgentTimers(20);
+      enter(field<HTMLTextAreaElement>(document.body, "撤销原因"), "必要读取已恢复");
+      act(() => button(document.body, "确认撤销").click());
+      await advanceAgentTimers(20);
+      expect(api.revokeAgentRevision).toHaveBeenCalledExactlyOnceWith(definition.id, current.id, {
+        expectedGeneration: updated.generation,
+        reason: "必要读取已恢复",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("门槛修改在临时断开时保留；保存及基线刷新完成前不能开启草稿编辑", async () => {
     const api = fixture(true);
     const evaluation = editableGatesFixture();
@@ -2426,7 +2618,7 @@ describe("后台 Agent 管理", () => {
     );
   });
 
-  it("草稿 404 与旧 YAML 同批结算时，在 React 提交前中止传输且不交付 Blob", async () => {
+  it("同一已知草稿连续两次独立 404，均在 React 提交前中止旧 YAML 且不交付 Blob", async () => {
     const draftA: AgentRevisionDto = {
       ...current,
       id: "revision_export_draft_a",
@@ -2447,34 +2639,36 @@ describe("后台 Agent 管理", () => {
     };
 
     const api = fixture(true);
-    const pendingRecheck =
-      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
-    const pendingRead = Promise.withResolvers<AgentRevisionDto>();
-    const pendingExport = Promise.withResolvers<string>();
-    let listCalls = 0;
-    api.listAgentDefinitions.mockImplementation(() => {
-      listCalls += 1;
-      if (listCalls === 2) return pendingRecheck.promise;
-      return Promise.resolve({
-        canManage: true,
-        defaultHarnessPrompt,
-        builtinToolLimit: ["read"],
-        pinnedModelOptions: [],
-        externalToolOptions: [],
-        skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
-      });
+    const round = (canManage: boolean) => ({
+      canManage,
+      recheck: Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>(),
+      read: Promise.withResolvers<AgentRevisionDto>(),
+      yaml: Promise.withResolvers<string>(),
     });
+    const rounds = [round(true), round(false)] as const;
+    const managerList = await api.listAgentDefinitions();
+    api.listAgentDefinitions
+      .mockClear()
+      .mockReturnValueOnce(Promise.resolve(managerList))
+      .mockReturnValueOnce(rounds[0].recheck.promise)
+      .mockReturnValueOnce(rounds[1].recheck.promise);
+    let draftBReads = 0;
     api.listAgentRevisions.mockResolvedValue({
       definition,
       items: [summary(draftB), summary(draftA), summary(current)],
     });
-    api.readAgentRevision.mockImplementation((_id, revisionId) => {
-      if (revisionId === draftA.id) return Promise.resolve(draftA);
-      if (revisionId === draftB.id) return pendingRead.promise;
-      return Promise.resolve(current);
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === draftA.id) return draftA;
+      if (revisionId === draftB.id) {
+        const next = rounds[draftBReads++];
+        if (!next) throw new Error("草稿 B 读取次数超出预期");
+        return next.read.promise;
+      }
+      return current;
     });
-    api.exportAgentConfiguration.mockImplementation(() => pendingExport.promise);
+    api.exportAgentConfiguration
+      .mockReturnValueOnce(rounds[0].yaml.promise)
+      .mockReturnValueOnce(rounds[1].yaml.promise);
 
     const createObjectUrlSpy = vi.fn(() => "blob:late-yaml");
     const revokeObjectUrlSpy = vi.fn();
@@ -2505,56 +2699,117 @@ describe("后台 Agent 管理", () => {
       await settle();
       expect(container.textContent).toContain("SECRET_EXPORT_DRAFT_A");
 
-      // 对草稿 A 发起 YAML 导出并保持在途，同时比较另一已知草稿 B 触发 404 进入待复核状态。
-      act(() => button(container, "导出此版本 YAML").click());
-      await settle();
-      expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(1);
+      for (const [index, { recheck, read, yaml, canManage }] of rounds.entries()) {
+        act(() => button(container, "导出此版本 YAML").click());
+        await settle();
+        expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(index + 1);
 
-      select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
-      await settle();
-      const signal = api.exportAgentConfiguration.mock.calls[0]?.[2];
-      if (!signal) throw new Error("导出没有传入 AbortSignal");
-      expect(signal.aborted).toBe(false);
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(1);
-      const beforeCommit = vi.fn(() => {
-        const buttonInOldRender = button(container, "导出此版本 YAML");
-        const oldView = {
-          draftVisible: container.textContent?.includes("SECRET_EXPORT_DRAFT_A"),
-          disabled: buttonInOldRender.disabled,
-        };
-        buttonInOldRender.click();
-        return oldView;
-      });
-      signal.addEventListener("abort", beforeCommit, { once: true });
-
-      await act(async () => {
-        pendingRead.reject(new AdminApiError("草稿不存在", 404, false));
-        pendingExport.resolve("schemaVersion: 1\nharnessPrompt: SECRET_EXPORT_DRAFT_A\n");
-        await Promise.resolve();
-      });
-      await settle();
-      expect(beforeCommit.mock.results[0]?.value).toEqual({ draftVisible: true, disabled: false });
-      expect(signal.aborted).toBe(true);
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
-      expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(1);
-      expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
-      expect(createObjectUrlSpy).not.toHaveBeenCalled();
-      expect(anchorClickSpy).not.toHaveBeenCalled();
-    } finally {
-      await act(async () => {
-        pendingRecheck.resolve({
-          canManage: false,
-          defaultHarnessPrompt,
-          builtinToolLimit: ["read"],
-          pinnedModelOptions: [],
-          externalToolOptions: [],
-          skillOptions: [],
-          items: [{ definition, revision: summary(current) }],
+        select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
+        await settle();
+        const signal = api.exportAgentConfiguration.mock.calls[index]?.[2];
+        if (!signal) throw new Error("导出没有传入 AbortSignal");
+        expect(signal.aborted).toBe(false);
+        expect(draftBReads).toBe(index + 1);
+        expect(api.listAgentDefinitions).toHaveBeenCalledTimes(index + 1);
+        const beforeCommit = vi.fn(() => {
+          const oldButton = button(container, "导出此版本 YAML");
+          const oldView = {
+            draftVisible: container.textContent?.includes("SECRET_EXPORT_DRAFT_A"),
+            disabled: oldButton.disabled,
+          };
+          oldButton.click();
+          return oldView;
         });
-        pendingExport.resolve("");
-        await Promise.resolve();
-      });
+        signal.addEventListener("abort", beforeCommit, { once: true });
+
+        await act(async () => {
+          read.reject(new AdminApiError("草稿不存在", 404, false));
+          yaml.resolve("schemaVersion: 1\nharnessPrompt: SECRET_EXPORT_DRAFT_A\n");
+        });
+        await settle();
+        expect(beforeCommit.mock.results[0]?.value).toEqual({
+          draftVisible: true,
+          disabled: false,
+        });
+        expect(signal.aborted).toBe(true);
+        expect(api.listAgentDefinitions).toHaveBeenCalledTimes(index + 2);
+        expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(index + 1);
+        expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
+        expect(createObjectUrlSpy).not.toHaveBeenCalled();
+        expect(anchorClickSpy).not.toHaveBeenCalled();
+
+        await act(async () => recheck.resolve({ ...managerList, canManage }));
+        await settle();
+        if (canManage) {
+          expect(container.textContent).toContain("SECRET_EXPORT_DRAFT_A");
+          expect(button(container, "导出此版本 YAML").disabled).toBe(false);
+          // 权限已复核，但没有任何成功读取 B 的请求；重新选择 B 触发独立读取。
+          select(field<HTMLSelectElement>(container, "对比版本"), "");
+          await settle();
+        }
+      }
+      expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
+    } finally {
+      for (const { recheck, read, yaml } of rounds) {
+        recheck.resolve({ ...managerList, canManage: false });
+        read.resolve(draftB);
+        yaml.resolve("");
+      }
     }
+  });
+
+  it("名单已取样但查询仍在结算时，草稿 404 合并到旧复核也会立即补发新复核", async () => {
+    const api = fixture(true);
+    const managerList = await api.listAgentDefinitions();
+    const sampled = Promise.withResolvers<typeof managerList>();
+    const newReview = Promise.withResolvers<typeof managerList>();
+    api.listAgentDefinitions
+      .mockClear()
+      .mockResolvedValueOnce(managerList)
+      .mockReturnValueOnce(sampled.promise)
+      .mockReturnValueOnce(newReview.promise);
+    const draft = {
+      ...current,
+      id: "revision_review_boundary",
+      revision: 3,
+      status: "draft",
+    } as const;
+    const revision = Promise.withResolvers<AgentRevisionDto>();
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(draft), summary(current)],
+    });
+    api.readAgentRevision.mockImplementation((_id, revisionId) =>
+      revisionId === draft.id ? revision.promise : Promise.resolve(current),
+    );
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(view, "版本与发布");
+    select(field<HTMLSelectElement>(view, "对比版本"), draft.id);
+    await settle();
+    act(() => window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      sampled.resolve(managerList);
+      await Promise.resolve();
+      revision.reject(new AdminApiError("草稿不存在", 404, false));
+    });
+    await settle();
+    expect(api.listAgentDefinitions).toHaveBeenCalledTimes(3);
+    expect(button(view, "编辑为新草稿").disabled).toBe(true);
+    await act(async () => newReview.resolve(managerList));
+    await settle();
+    expect(button(view, "编辑为新草稿").disabled).toBe(false);
   });
 
   it("已确认 Agent 管理权也不能绕过门槛单独的 canManageGates 检查", async () => {

@@ -1,7 +1,54 @@
 import { readAdminAccessToken } from "./admin-session.js";
 import { isAuthDenied } from "./evaluation-redesign-session.js";
 
+export const AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS = 15_000;
+export const AGENT_REQUIRED_READ_TIMEOUT_MS = 10_000;
+
+export class AgentReadRecovery {
+  private failures = 0;
+
+  interval(periodic = false): number | false {
+    if (!periodic && this.failures === 0) return false;
+    return AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS * 2 ** this.failures;
+  }
+
+  async run<T>(signal: AbortSignal, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (signal.aborted) throw signal.reason;
+    const controller = new AbortController();
+    let cleanup: (() => void) | undefined;
+    try {
+      // 即使底层忽略取消或仍在读响应体，也必须结算本次读取，不能接受迟到结果。
+      const result = await new Promise<T>((resolve, reject) => {
+        const abort = (reason: unknown) => {
+          reject(reason);
+          controller.abort(reason);
+        };
+        const cancel = () => abort(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        const timeout = setTimeout(
+          () => abort(new Error("后台请求超时，请重试。")),
+          AGENT_REQUIRED_READ_TIMEOUT_MS,
+        );
+        cleanup = () => {
+          clearTimeout(timeout);
+          signal.removeEventListener("abort", cancel);
+        };
+        void request(controller.signal).then(resolve, reject);
+      });
+      if (controller.signal.aborted) throw controller.signal.reason;
+      this.failures = 0;
+      return result;
+    } catch (error) {
+      if (!signal.aborted) this.failures = Math.min(this.failures + 1, 2);
+      throw error;
+    } finally {
+      cleanup?.();
+    }
+  }
+}
+
 type AccessStatus = "confirmed" | "pending" | "disconnected" | "revoked";
+type HistoryReadState = "pending" | "disconnected";
 type WriteKind = "baseline" | "draft";
 
 const draftBaselineLock = "请先保存或放弃草稿";
@@ -31,9 +78,10 @@ export class AgentAccess {
   private denied = false;
   private roleGeneration = 0;
   private verificationId = 0;
+  private readonly permissionRecovery = new AgentReadRecovery();
   private draftReview = 0;
   private reviewedDraft = 0;
-  private readonly unavailableHistories = new Set<symbol>();
+  private readonly historyReads = new Map<symbol, HistoryReadState>();
   private writing = false;
   private draftDirty = false;
   private downloadGeneration = 0;
@@ -55,9 +103,10 @@ export class AgentAccess {
     const status =
       this.denied || this.canManage === false
         ? "revoked"
-        : this.verification === "disconnected" || this.unavailableHistories.size > 0
+        : this.verification === "disconnected" ||
+            [...this.historyReads.values()].includes("disconnected")
           ? "disconnected"
-          : checkingDraft
+          : checkingDraft || this.historyReads.size > 0
             ? "pending"
             : this.verification;
     return {
@@ -112,9 +161,11 @@ export class AgentAccess {
     this.update();
   }
 
+  readonly permissionInterval = () => this.permissionRecovery.interval(true);
+
   async verify<T extends { readonly canManage: boolean }>(
     signal: AbortSignal,
-    request: () => Promise<T>,
+    request: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
     if (!this.isSessionCurrent()) throw new Error("会话已变更。");
     const id = ++this.verificationId;
@@ -122,26 +173,27 @@ export class AgentAccess {
     this.update();
     const current = () => !signal.aborted && this.isSessionCurrent() && this.verificationId === id;
     try {
-      while (current()) {
-        const draftReview = this.draftReview;
-        const result = await request();
-        if (!current()) break;
-        if (this.canManage !== undefined && this.canManage !== result.canManage) {
-          this.roleGeneration += 1;
-          this.draftDirty = false;
-          this.unavailableHistories.clear();
-        }
-        this.canManage = result.canManage;
-        this.reviewedDraft = draftReview;
-        // 明确降权立即生效；旧复核的成功结果不能确认在该请求开始之后才发生的草稿 404。
-        if (!result.canManage || draftReview === this.draftReview) {
+      return await this.permissionRecovery.run(signal, async (readSignal) => {
+        while (current() && !readSignal.aborted) {
+          const draftReview = this.draftReview;
+          const result = await request(readSignal);
+          if (readSignal.aborted) throw readSignal.reason;
+          if (!current()) break;
+          // 明确降权立即生效；旧名单确认不了该请求开始后才发生的草稿 404。
+          if (result.canManage && draftReview !== this.draftReview) continue;
+          if (this.canManage !== undefined && this.canManage !== result.canManage) {
+            this.roleGeneration += 1;
+            this.draftDirty = false;
+            this.historyReads.clear();
+          }
+          this.canManage = result.canManage;
           this.reviewedDraft = this.draftReview;
           this.verification = result.canManage ? "confirmed" : "revoked";
           this.update();
           return result;
         }
-      }
-      throw new Error("会话或权限已变更，已丢弃过期响应。");
+        throw new Error("会话或权限已变更，已丢弃过期响应。");
+      });
     } catch (error) {
       if (current()) {
         if (isAuthDenied(error)) this.revoke();
@@ -161,11 +213,10 @@ export class AgentAccess {
     return true;
   }
 
-  setHistoryUnavailable(owner: symbol, unavailable: boolean) {
-    const previous = this.unavailableHistories.has(owner);
-    if (previous === unavailable) return;
-    if (unavailable) this.unavailableHistories.add(owner);
-    else this.unavailableHistories.delete(owner);
+  setHistoryReadState(owner: symbol, state?: HistoryReadState) {
+    if (this.historyReads.get(owner) === state) return;
+    if (state === undefined) this.historyReads.delete(owner);
+    else this.historyReads.set(owner, state);
     this.update();
   }
 

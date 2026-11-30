@@ -444,8 +444,17 @@ export function EvaluationResultDrawer({
                 <div className="eval-io-block">
                   <div className="eval-io-head">Agent 最终回复</div>
                   <div className="eval-io-body">
-                    {detail.content.finalReply ?? "（本次运行未产出文本回复）"}
+                    {detail.content.finalReply ??
+                      (detail.content.replyBasis === "unjudged"
+                        ? "（本次评分未取得证据，未展示回复）"
+                        : "（本次运行未产出文本回复）")}
                   </div>
+                  {detail.content.replyBasis === "historical" && (
+                    <div className="eval-io-body" role="note">
+                      历史结果，证据可能不一致：该结果写入于记录评分 Attempt 之前，回复取自最新
+                      Attempt。
+                    </div>
+                  )}
                 </div>
               </Space>
             ) : (

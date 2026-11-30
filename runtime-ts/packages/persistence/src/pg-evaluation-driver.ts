@@ -12,6 +12,7 @@ import type {
   EvaluationRedesignAssertion,
   EvaluationReviewerModel,
 } from "@hoox/protocol";
+import { UNJUDGED_EVIDENCE_ATTEMPT } from "./evaluation-final-reply.js";
 import { refreshEvaluationBatch } from "./pg-evaluation.js";
 import type { EvaluationCommand, EvaluationCommandResult } from "./pg-evaluation-command.js";
 import {
@@ -257,8 +258,8 @@ export class PgEvaluationDriver {
     const usageFailures: UsageFailure[] = [];
     let assertions: readonly EvaluationRedesignAssertion[] = [];
     let result: Settlement | undefined;
-    // 评分实际取证的 Attempt；结果详情按此 ID 展示同一 Attempt。
-    let judgedAttemptId: string | undefined;
+    // 评分实际取证的 Attempt；未取得证据（含未进入评分）时写入哨兵，详情不得回退到其他 Attempt。
+    let judgedAttemptId: string = UNJUDGED_EVIDENCE_ATTEMPT;
     if (status === "succeeded") {
       try {
         const expires = performance.now() + 15_000;
@@ -269,7 +270,8 @@ export class PgEvaluationDriver {
           () => this.readEvidence(userId, tenantId, plannedRunId, expires),
           deadline,
         ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
-        judgedAttemptId = evidence.attemptId;
+        if (evidence.attemptId !== undefined && !evidence.unavailable)
+          judgedAttemptId = evidence.attemptId;
         const revision = snapshot.revision_content;
         const tools = revision?.tools;
         const enabledTools =
@@ -435,7 +437,7 @@ export class PgEvaluationDriver {
               legacy.length
                 ? legacy.map((item) => item.reason).join("；")
                 : (result.reason ?? null),
-              judgedAttemptId ?? null,
+              judgedAttemptId,
             ],
           );
         }

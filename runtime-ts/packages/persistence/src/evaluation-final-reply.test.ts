@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { evaluationFinalReply, evidenceAttemptFor } from "./evaluation-final-reply.js";
+import {
+  evaluationFinalReply,
+  evidenceAttemptFor,
+  evidenceBasisOf,
+  UNJUDGED_EVIDENCE_ATTEMPT,
+} from "./evaluation-final-reply.js";
 
 const delta = (text: string) => ({ type: "message.delta", payload: { delta: text } });
 const completed = (stopReason: string) => ({ type: "message.completed", payload: { stopReason } });
@@ -67,5 +72,17 @@ describe("评分 Attempt 选择", () => {
       attempt_id: "att_new",
     });
     expect(evidenceAttemptFor(attempts, undefined)).toEqual({ attempt_id: "att_new" });
+  });
+  it("未取证的新结果绝不回退到最新 Attempt", () => {
+    expect(
+      evidenceAttemptFor(attempts, { evidence_attempt_id: UNJUDGED_EVIDENCE_ATTEMPT }),
+    ).toBeUndefined();
+    expect(evidenceBasisOf({ evidence_attempt_id: UNJUDGED_EVIDENCE_ATTEMPT })).toBe("unjudged");
+  });
+
+  it("区分三种依据：已取证、历史结果、进行中", () => {
+    expect(evidenceBasisOf({ evidence_attempt_id: "att_old" })).toBe("judged");
+    expect(evidenceBasisOf({ evidence_attempt_id: null })).toBe("historical");
+    expect(evidenceBasisOf(undefined)).toBeUndefined();
   });
 });

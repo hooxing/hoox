@@ -26,14 +26,38 @@ export function evaluationFinalReply(events: Iterable<EvaluationReplyEvent>): {
   return { finalText, toolNames };
 }
 
-// 结果详情选择的 Attempt 与评分取证一致的唯一规则：
-// - 有结果且记录了评分 Attempt：只能取该 ID（找不到则不展示任何 Attempt 的正文）；
-// - 有结果但未记录（迁移前的历史结果）：回退到最新 Attempt，与当时的取证选择一致；
-// - 无结果：展示最新 Attempt。
+// evidence_attempt_id 的三种取值含义（新结果只能写前两种之一）：
+// - 非空：评分实际取证的 Attempt，详情与轨迹只能取该 ID；
+// - UNJUDGED（空串）：本次评分未取得证据（取证失败、超时或未进入评分），绝不回退到其他 Attempt；
+// - NULL：0045 迁移之前写入的历史结果，取证依据已无法确认，展示时须标注证据可能不一致。
+export const UNJUDGED_EVIDENCE_ATTEMPT = "";
+
+export type EvidenceBasis = "judged" | "historical" | "unjudged";
+
+export function evidenceBasisOf(
+  result: { readonly evidence_attempt_id: string | null } | undefined,
+): EvidenceBasis | undefined {
+  if (!result) return undefined;
+  if (result.evidence_attempt_id === null) return "historical";
+  return result.evidence_attempt_id === UNJUDGED_EVIDENCE_ATTEMPT ? "unjudged" : "judged";
+}
+
+// 结果详情与默认轨迹选择 Attempt 的唯一规则：
+// - 无结果（进行中）：展示最新 Attempt；
+// - 已评分且记录了 Attempt：只取该 ID，找不到则为 undefined；
+// - 未取证：undefined，不展示任何 Attempt 的正文；
+// - 历史结果（NULL）：回退到最新 Attempt，展示端须标注“证据可能不一致”。
 export function evidenceAttemptFor<T extends { readonly attempt_id: string }>(
   attempts: readonly T[],
   result: { readonly evidence_attempt_id: string | null } | undefined,
 ): T | undefined {
-  if (!result || result.evidence_attempt_id === null) return attempts[0];
-  return attempts.find((item) => item.attempt_id === result.evidence_attempt_id);
+  if (!result) return attempts[0];
+  switch (evidenceBasisOf(result)) {
+    case "historical":
+      return attempts[0];
+    case "unjudged":
+      return undefined;
+    default:
+      return attempts.find((item) => item.attempt_id === result.evidence_attempt_id);
+  }
 }

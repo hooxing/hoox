@@ -13,7 +13,11 @@ import {
   evaluationPage,
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
-import { evaluationFinalReply, evidenceAttemptFor } from "./evaluation-final-reply.js";
+import {
+  evaluationFinalReply,
+  evidenceAttemptFor,
+  evidenceBasisOf,
+} from "./evaluation-final-reply.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 type Path = EvaluationRedesignRequest<"getBatchCase">["params"];
@@ -195,6 +199,7 @@ export class PgEvaluationDetails {
       ).rows[0];
       // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
       const attempt = evidenceAttemptFor(attempts, result);
+      const basis = evidenceBasisOf(result);
       await auditCell(client, actor, p, cell, attempt?.attempt_id);
       const {
         rows: [snapshot],
@@ -320,6 +325,7 @@ export class PgEvaluationDetails {
             attachments: snapshot.attachments,
             ...(snapshot.source ? { source: snapshot.source } : {}),
             ...(finalReply === undefined ? {} : { finalReply }),
+            ...(basis === undefined ? {} : { replyBasis: basis }),
             explanations,
           },
         };

@@ -13,6 +13,7 @@ import {
   evaluationPage,
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
+import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 type Path = EvaluationRedesignRequest<"getBatchCase">["params"];
@@ -51,6 +52,7 @@ type Event = {
 type Result = {
   outcome: Detail["outcome"];
   score: string | null;
+  judged_attempt_id: string | null;
   assertion_results: {
     passed?: boolean;
     score?: number;
@@ -187,11 +189,18 @@ export class PgEvaluationDetails {
         "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",
       );
       const result = (
-        await client.query<Result>(`SELECT r.outcome,r.score,r.assertion_results FROM agent_evaluation_results r
+        await client.query<Result>(`SELECT r.outcome,r.score,r.assertion_results,(SELECT a.attempt_id FROM admin_evaluation_cell_attempts a
+          WHERE a.created_at<=r.created_at ORDER BY a.created_at DESC,a.attempt_id DESC LIMIT 1) AS judged_attempt_id
+        FROM agent_evaluation_results r
         JOIN admin_evaluation_cell c ON (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)=
           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`)
       ).rows[0];
-      await auditCell(client, actor, p, cell, attempts[0]?.attempt_id);
+      // 与评分取证选择同一 Attempt：评分时取的是结算前已存在的最新 Attempt（见 pg-evaluation-driver 的 evidence 读取），
+      // 因此这里取 created_at 不晚于结果结算时间的最新 Attempt；无结果时展示最新 Attempt。
+      const attempt = result
+        ? attempts.find((item) => item.attempt_id === result.judged_attempt_id)
+        : attempts[0];
+      await auditCell(client, actor, p, cell, attempt?.attempt_id);
       const {
         rows: [snapshot],
       } = await client.query<{
@@ -213,22 +222,21 @@ export class PgEvaluationDetails {
           ).rows
         : [];
       let finalReply: string | undefined;
-      if (snapshot && attempts[0]) {
+      if (snapshot && attempt) {
         await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
-          attempts[0].attempt_id,
+          attempt.attempt_id,
         ]);
-        const { rows } = await client.query<{ reply: string | null }>(`WITH completed AS (
-          SELECT sequence,payload->>'stopReason' AS stop_reason FROM admin_evaluation_cell_events
-          WHERE event_type='message.completed' AND payload IS NOT NULL ORDER BY sequence DESC LIMIT 2
-        ), deltas AS MATERIALIZED (
-          SELECT sequence,payload->>'delta' AS delta FROM admin_evaluation_cell_events
-          WHERE event_type='message.delta' AND sequence < (SELECT max(sequence) FROM completed)
-            AND sequence > coalesce((SELECT sequence FROM completed ORDER BY sequence DESC OFFSET 1 LIMIT 1),-1)
-            AND (SELECT stop_reason FROM completed ORDER BY sequence DESC LIMIT 1)<>'toolUse'
-          ORDER BY sequence LIMIT 1025
-        ) SELECT (SELECT string_agg(delta,'' ORDER BY sequence) FROM deltas) AS reply
-          WHERE (SELECT count(*)<=1024 AND sum(octet_length(delta))<=65536 FROM deltas)`);
-        finalReply = rows[0]?.reply ?? undefined;
+        // 上限与评分取证一致的预算：超过则不展示回复，而不是截断后误导阅读。
+        const { rows } = await client.query<{ type: string; payload: Record<string, unknown> }>(
+          `SELECT event_type AS type,payload FROM admin_evaluation_cell_events
+           WHERE kind='agent_event' AND event_type IN ('message.delta','message.completed')
+           ORDER BY sequence LIMIT 16385`,
+        );
+        if (rows.length <= 16384) {
+          const reply = evaluationFinalReply(rows).finalText;
+          if (reply !== undefined && Buffer.byteLength(reply, "utf8") <= 32 * 1024)
+            finalReply = reply;
+        }
       }
       const metric = await metrics(client);
       const modelGenerationMs = cell.run_id
@@ -279,7 +287,7 @@ export class PgEvaluationDetails {
               : cell.status),
         ...(result?.score == null ? {} : { score: Number(result.score) }),
         assertions,
-        evidenceStatus: evidenceStatus(attempts[0], allowed, cell.run_id),
+        evidenceStatus: evidenceStatus(attempt, allowed, cell.run_id),
         metrics: metric,
         ...(cell.run_id
           ? {

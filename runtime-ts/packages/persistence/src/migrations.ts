@@ -39,11 +39,44 @@ export interface MigrationDownOptions extends MigrationSourceOptions, MigrationS
   readonly runtimeRole: string;
 }
 
-// version -> name。新增此类迁移时必须同时确认其不修改 ACL、不新增需要授权的对象。
-const aclNeutralMigrations = new Map<number, string>([
+// version -> name：允许走 verify-only 路径的迁移（见 runtimeAccessPath）。
+// 依据：这些迁移的授权与 RLS 变更全部写在各自的 SQL 中（0044 为新增对象授权，并对既有表
+// 的策略与列授权做 REVOKE/GRANT 与 CREATE POLICY；0045 只新增可空列，沿用表级授权），
+// 因而不依赖事后的全量 ACL 收敛。verify-only 只校验、不修复漂移；ACL 漂移须单独运行 ACL bootstrap。
+// 新增条目前必须确认其 SQL 自包含完成授权，且不在事务内依赖全量收敛。
+const verifyOnlyMigrations = new Map<number, string>([
   [44, "evaluation_result_projections"],
   [45, "evaluation_evidence_attempt"],
 ]);
+
+export type RuntimeAccessPath = "verify" | "bootstrap";
+
+/**
+ * 决定迁移事务末尾的运行时 ACL 处理方式。
+ * - verify：只校验（避免全量 ALTER POLICY 在迁移事务内对运行表取排他锁，阻塞普通 Run）；
+ * - bootstrap：全量收敛 ACL。
+ * 仅当使用内置目录、且最新迁移在 verify 集合内、且所有待执行迁移都在该集合内时才选择 verify；
+ * 其余组合（外部目录、含集合外迁移、最新迁移不在集合内）一律 bootstrap。
+ */
+export function runtimeAccessPath(input: {
+  readonly customDirectory: boolean;
+  readonly migrations: readonly MigrationRef[];
+  readonly pending: readonly MigrationRef[];
+}): RuntimeAccessPath {
+  const head = input.migrations.at(-1);
+  if (input.customDirectory || head === undefined) return "bootstrap";
+  if (verifyOnlyMigrations.get(head.version) !== head.name) return "bootstrap";
+  return input.pending.every(
+    (migration) => verifyOnlyMigrations.get(migration.version) === migration.name,
+  )
+    ? "verify"
+    : "bootstrap";
+}
+
+interface MigrationRef {
+  readonly version: number;
+  readonly name: string;
+}
 
 const defaultMigrationDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
 const migrationPattern = /^(\d{4})_([a-z0-9_]+)\.(up|down)\.sql$/;
@@ -187,16 +220,13 @@ export async function migrateUpWithReport(
       }
       // 首版 manifest 禁止 routine；迁移 SQL 若创建函数/过程/聚合，必须在提交前整体回滚。
       await assertMigrationContextSafe(client, options);
-      // 0044 自带新增对象的授权。单独上线或重跑时仅校验，避免全库 ALTER POLICY 阻塞普通 Run；
-      // 首次建库、跨版本升级、外部迁移目录仍完整装配，既有 ACL 需要修复时单独运行 ACL bootstrap。
-      // 下列迁移只做结果投影与可空列新增，不改变 ACL。它们在同一次上线中待执行时只校验，
-      // 不重新收敛全库 ACL，避免在迁移事务内对运行表取 AccessExclusive 锁阻塞普通 Run（M4 0044 探针）。
-      const head = migrations.at(-1);
+      // 选择规则与前提见 runtimeAccessPath：首次建库、外部目录与其他组合仍完整收敛 ACL。
       if (
-        options.directory === undefined &&
-        head !== undefined &&
-        aclNeutralMigrations.get(head.version) === head.name &&
-        pending.every((migration) => aclNeutralMigrations.get(migration.version) === migration.name)
+        runtimeAccessPath({
+          customDirectory: options.directory !== undefined,
+          migrations,
+          pending,
+        }) === "verify"
       ) {
         await verifyRuntimeAccessOnClient(client, options);
       } else {

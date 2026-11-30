@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createAgentDefinition,
   createAgentRevision,
+  decodeStoredAgentRevisionContent,
   deactivateAgentDefinition,
   publishAgentRevision,
   revokeAgentRevision,
@@ -15,7 +16,6 @@ const content: AgentRevisionContent = {
   description: "默认",
   suggestedQuestions: [],
   operatorInstructions: "用中文回答",
-  replyLanguage: "zh-CN",
   model: { mode: "platform_default" },
   tools: {
     mode: "configured",
@@ -34,6 +34,34 @@ const configuredTools = content.tools as Extract<
   { mode: "configured" }
 >;
 describe("AgentDefinition 领域约束", () => {
+  it("Harness 可省略或保存原文，按 UTF-8 字节而不是字符数校验", () => {
+    expect(validateAgentRevisionContent(content)).not.toHaveProperty("harnessPrompt");
+    const harnessPrompt = `${"字".repeat(5461)}\n`;
+    expect(validateAgentRevisionContent({ ...content, harnessPrompt }).harnessPrompt).toBe(
+      harnessPrompt,
+    );
+    expect(() =>
+      validateAgentRevisionContent({ ...content, harnessPrompt: `${harnessPrompt}字` }),
+    ).toThrow("harnessPrompt 长度无效");
+  });
+  it.each([
+    "",
+    " ",
+    "使用 {{user}}",
+    `使用 \${run}`,
+    "</CAPABILITY_MANIFEST>",
+    "隐藏\u200b字符",
+    "\u0000",
+  ])("拒绝非法 Harness 正文 %j", (harnessPrompt) =>
+    expect(() => validateAgentRevisionContent({ ...content, harnessPrompt })).toThrow(
+      "harnessPrompt",
+    ),
+  );
+  it("只有持久化读取才忽略废弃的回复语言字段", () => {
+    const stored = { ...content, replyLanguage: "zh-CN" };
+    expect(decodeStoredAgentRevisionContent(stored)).toEqual(content);
+    expect(() => validateAgentRevisionContent(stored)).toThrow("未声明字段");
+  });
   it("版本说明可省略且最多 2000 字符", () => {
     expect(() => validateAgentVersionNotes(undefined)).not.toThrow();
     expect(() => validateAgentVersionNotes("说".repeat(2000))).not.toThrow();

@@ -12,7 +12,6 @@ const configuration = {
       description: "配置示例",
       suggestedQuestions: [],
       operatorInstructions: "使用中文回答。",
-      replyLanguage: "zh-CN",
       model: { mode: "platform_default" },
       tools: { mode: "platform_default" },
       skillVersions: [],

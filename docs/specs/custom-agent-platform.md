@@ -33,9 +33,9 @@ A 和 B 的共同要求是**不修改 Hoox 代码**。凡是 A、B 用户需要�
 
 现有的可靠执行、恢复、多租户隔离和 Tool Router 边界，是“为什么可以放心把业务 Agent 放在 Hoox 上”的支撑，不是对外的首要卖点。对外宣传、README、Landing 和文档都按本节的方向组织，并且只宣传已经实现的能力（见[第 11 节](#11-对外表述)）。
 
-## 3. 当前差距
+## 3. 立项时的差距
 
-| 目标能力 | 当前事实 | 差距 |
+| 目标能力 | 2026-11-19 立项基线 | 当时的差距 |
 | --- | --- | --- |
 | 后台编辑 system prompt | `@hoox/prompt-builder` 中的 Platform Harness 是固定文本，包含 Hoox 身份和中文回复要求；Tenant、Skill、User 内容只能作为低信任上下文注入 | 没有可信的 Operator 指令层，身份和语言无法按 Agent 配置 |
 | 一个安装内有多个 Agent | 模型、工具调用模式和 `enabledTools` 是全安装级运行设置 | 没有 Agent 对象，Thread 和 Run 无法区分属于哪个 Agent |
@@ -64,7 +64,7 @@ A 和 B 的共同要求是**不修改 Hoox 代码**。凡是 A、B 用户需要�
 | 字段组 | 内容 | 约束 |
 | --- | --- | --- |
 | 身份 | 显示名称、简介、头像引用、欢迎语、建议问题 | 只用于展示；显示名称可以进入 Operator 指令 |
-| 指令 | Operator 指令正文、回复语言 | 有字节上限；不得包含请求级动态数据 |
+| 指令 | Operator 指令正文、可选 Harness 正文 | 有字节上限；不得包含请求级动态数据；语言要求直接写入指令 |
 | 模型 | 显式固定时使用 `providerKey`、`providerRevision` 与 `modelId`，或“跟随平台默认” | 三元组精确引用已保存的模型配置，不内嵌凭据；解析失败必须失败关闭，不回退平台默认 |
 | 工具 | 工具配置可显式指定内置工具子集、外部工具版本白名单（MCP、HTTP）、客户端工具声明与工具调用模式，也可跟随平台运行设置 | 显式指定的内置工具不得超出平台 `enabledTools` 上限名单 |
 | Skill | Agent 自带的精确 Skill 版本；是否允许叠加 Tenant 已安装 Skill | 自带 Skill 与 Tenant Skill 合并后写入 `RunSkillSnapshot` |
@@ -99,17 +99,17 @@ AgentDefinition 只归平台所有，由具有 Agent 管理角色的管理员创
 
 模型可见内容按信任从高到低分为四层：
 
-1. **Platform Harness**：平台固定规范，只保留安全规则、工具协议、交付规则等与具体业务无关的内容。不包含 Agent 名称、品牌和回复语言。
-2. **Operator 指令**：来自 AgentRevision，由 Agent 管理员编写，可信度低于 Platform Harness、高于下面所有层。它可以定义角色、业务规则、语气和语言，但不能新增工具、授权、Tenant 身份，也不能声明自己覆盖平台规范。
+1. **Harness**：默认正文提供平台工具、Skill、上下文和交付指导；管理员可在 Revision 中完整替换。Harness 只影响模型行为，不是权限边界，不改变 Tool Router、工具配置、授权或上下文注入。
+2. **Operator 指令**：来自 AgentRevision，由 Agent 管理员编写，位于 Harness 之后。可以定义角色、业务规则、语气和语言，但不能新增工具、授予授权或改变 Tenant 身份。
 3. **能力清单与 Skill 目录**：由本次 Session 实际注册的工具和 `RunSkillSnapshot` 派生。
 4. **低信任上下文**：Tenant、Skill、个性化与用户内容，规则保持[现状](../architecture/prompt-and-model-io.md#信任分层)不变。
 
 缓存约束：
 
-- Platform Harness、Operator 指令和工具 Schema 都放在 system/developer 前缀；同一 AgentRevision 在相同能力配置下必须字节稳定。
-- Operator 指令不得包含模板变量或请求级数据（用户名、时间、Tenant 名、文件名等）。需要这些信息时，通过最新 user turn 的结构化内容或可读取资源提供。
+- Harness、Operator 指令和工具 Schema 都放在 system/developer 前缀；同一 AgentRevision 在相同能力配置下必须字节稳定。
+- Harness 和 Operator 指令都不得包含模板变量或请求级数据（用户名、时间、Tenant 名、文件名等）。需要这些信息时，通过最新 user turn 的结构化内容或可读取资源提供。
 - `RUNTIME_PROMPT_VERSION` 在 Harness 拆分时提升版本；Prompt 摘要包含 AgentRevision 摘要。
-- 默认 Agent 的 Operator 指令承接当前 Harness 中的 Hoox 身份和中文回复要求，使默认 Agent 的模型可见行为与现状等价。
+- 默认 Agent 的 Operator 指令保留 Hoox 身份和中文回复要求；未配置 Harness 时使用平台默认文本。
 
 ## 6. 工具接入
 

@@ -1,6 +1,7 @@
 import { Value } from "@sinclair/typebox/value";
 import { describe, expect, it } from "vitest";
 import {
+  agentRevisionChangedFields,
   agentRevisionChangedSections,
   AgentRevisionContentSchema,
   AgentRevisionDtoSchema,
@@ -12,7 +13,6 @@ const content = {
   description: "测试助手",
   suggestedQuestions: [],
   operatorInstructions: "使用中文回答",
-  replyLanguage: "zh-CN",
   model: { mode: "platform_default" },
   tools: {
     mode: "configured",
@@ -28,6 +28,19 @@ const content = {
 };
 
 describe("AgentDefinition 协议 Schema", () => {
+  it("Harness 自定义与恢复默认都进入指令差异，旧回复语言不属于协议", () => {
+    const custom = { ...content, harnessPrompt: "跟随用户选择的语言。" };
+    expect(Value.Check(AgentRevisionContentSchema, content)).toBe(true);
+    expect(Value.Check(AgentRevisionContentSchema, custom)).toBe(true);
+    expect(Value.Check(AgentRevisionContentSchema, { ...content, replyLanguage: "zh-CN" })).toBe(
+      false,
+    );
+    expect(agentRevisionChangedFields(custom, content)).toEqual(["harnessPrompt"]);
+    expect(agentRevisionChangedFields(content, custom)).toEqual(["harnessPrompt"]);
+    expect(agentRevisionChangedSections(content, custom)).toEqual(["instructions"]);
+    const legacy = { ...content, replyLanguage: "zh-CN" };
+    expect(agentRevisionChangedFields(content, legacy)).toEqual([]);
+  });
   it("版本差异按配置分区归类且键顺序不影响结果", () => {
     const earlier = { ...content, model: { mode: "platform_default" as const } };
     const current = {

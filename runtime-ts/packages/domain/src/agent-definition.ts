@@ -17,7 +17,7 @@ export interface AgentRevisionContent {
   readonly welcomeMessage?: string;
   readonly suggestedQuestions: readonly string[];
   readonly operatorInstructions: string;
-  readonly replyLanguage: string;
+  readonly harnessPrompt?: string;
   readonly model:
     | { readonly mode: "platform_default" }
     | {
@@ -76,6 +76,31 @@ export interface AgentRevisionData {
 export type AgentRevision = Entity<"AgentRevision", AgentRevisionData>;
 
 const instructionDynamicValue = /\$\{[^}]+\}|\{\{[^}]+\}\}/u;
+const harnessStructuralMarker =
+  /<\/?(?:PLATFORM_HARNESS|OPERATOR_INSTRUCTIONS|CAPABILITY_MANIFEST|AVAILABLE_SKILLS|RUNTIME_UNTRUSTED_CONTEXT|RUNTIME_PERSONALIZATION_CONTEXT)(?=[\s/>])|\[\/?runtime_prompt(?=[\s\]])/iu;
+const nonAuditCharacters =
+  /\u034f|[\p{Cc}\p{Cf}\p{Cs}\u115f\u1160\u3164\uffa0]|[\ufe00-\ufe0d\u{e0100}-\u{e01ef}]/u;
+const MAX_HARNESS_PROMPT_BYTES = 16 * 1024;
+
+export function validateAgentHarnessPrompt(text: unknown): asserts text is string {
+  domainInvariant(
+    typeof text === "string" && text.trim().length > 0 && text === text.normalize("NFC"),
+    "INVALID_ARGUMENT",
+    "harnessPrompt 必须是非空 NFC 字符串",
+  );
+  nonempty(text, "harnessPrompt", MAX_HARNESS_PROMPT_BYTES);
+  domainInvariant(
+    !instructionDynamicValue.test(text),
+    "INVALID_ARGUMENT",
+    "harnessPrompt 不得包含模板变量",
+  );
+  domainInvariant(
+    !harnessStructuralMarker.test(text) && !nonAuditCharacters.test(text.replaceAll("\n", "")),
+    "INVALID_ARGUMENT",
+    "harnessPrompt 不得包含 Runtime Prompt 分区标记、控制或不可见字符",
+  );
+}
+
 function exactKeys(value: unknown, allowed: readonly string[], field: string): void {
   domainInvariant(
     typeof value === "object" && value !== null && !Array.isArray(value),
@@ -105,7 +130,7 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
       "welcomeMessage",
       "suggestedQuestions",
       "operatorInstructions",
-      "replyLanguage",
+      "harnessPrompt",
       "model",
       "tools",
       "skillVersions",
@@ -200,7 +225,7 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
   nonempty(value.displayName, "displayName", 200);
   nonempty(value.description, "description", 2048);
   nonempty(value.operatorInstructions, "operatorInstructions", 32768);
-  nonempty(value.replyLanguage, "replyLanguage", 100);
+  if (value.harnessPrompt !== undefined) validateAgentHarnessPrompt(value.harnessPrompt);
   domainInvariant(
     !instructionDynamicValue.test(value.operatorInstructions),
     "INVALID_ARGUMENT",
@@ -262,6 +287,14 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
   );
   return normalized;
 }
+/** 仅用于持久化读取；调用方必须先核对未投影的原始内容摘要。 */
+export function decodeStoredAgentRevisionContent(
+  value: AgentRevisionContent & { readonly replyLanguage?: unknown },
+): AgentRevisionContent {
+  const { replyLanguage: _obsolete, ...content } = value;
+  return validateAgentRevisionContent(content);
+}
+
 export function createAgentDefinition(input: AgentDefinitionData): AgentDefinition {
   domainInvariant(
     /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u.test(input.id),

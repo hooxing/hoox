@@ -11,6 +11,7 @@ import {
   type AgentRevisionContent,
   DomainError,
   tenantId,
+  decodeStoredAgentRevisionContent,
   validateAgentRevisionContent,
   validateAgentVersionNotes,
 } from "@hoox/domain";
@@ -101,7 +102,7 @@ function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
     readonly longTermMemoryEnabled?: boolean;
   };
   // 初始种子只在读取时投影为当前协议，历史正文与摘要保持不变。
-  const content = validateAgentRevisionContent(
+  const content = decodeStoredAgentRevisionContent(
     row.id === "agent_default_revision_1" && typeof longTermMemoryEnabled === "boolean"
       ? {
           ...contentWithMemory,

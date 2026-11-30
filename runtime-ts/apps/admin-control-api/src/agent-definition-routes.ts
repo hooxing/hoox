@@ -6,6 +6,7 @@ import {
   AgentDefinitionValidationError,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
+import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
   AdminAgentDefinitionListSchema,
   type AdminAgentGeneration,
@@ -69,7 +70,11 @@ export function registerAgentDefinitionRoutes(
   app.get(
     base,
     { schema: { response: response(AdminAgentDefinitionListSchema) } },
-    async (request) => success(request, await agents.listDefinitions(await actor(request))),
+    async (request) =>
+      success(request, {
+        ...(await agents.listDefinitions(await actor(request))),
+        defaultHarnessPrompt: DEFAULT_AGENT_HARNESS_PROMPT,
+      }),
   );
   app.get<{ Params: DefinitionPath }>(
     `${base}/:definitionId/revisions`,

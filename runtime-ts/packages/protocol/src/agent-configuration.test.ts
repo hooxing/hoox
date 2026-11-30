@@ -15,7 +15,7 @@ const configuration = {
       description: "配置示例",
       suggestedQuestions: ["如何开始？"],
       operatorInstructions: "使用中文回答。",
-      replyLanguage: "zh-CN",
+      harnessPrompt: "优先核对证据。\n缺少事实时先提问。",
       model: { mode: "platform_default" as const },
       tools: { mode: "platform_default" as const },
       skillVersions: [],
@@ -42,6 +42,25 @@ describe("Agent YAML 配置文件", () => {
     const yaml = serializeAgentConfiguration(configuration);
     expect(serializeAgentConfiguration(parseAgentConfiguration(yaml))).toBe(yaml);
     expect(yaml.startsWith("schemaVersion: 1\n")).toBe(true);
+  });
+
+  it("往返保存 Harness 正文，导入和导出都拒绝废弃的回复语言字段", () => {
+    const yaml = serializeAgentConfiguration(configuration);
+    expect(parseAgentConfiguration(yaml).revision.content.harnessPrompt).toBe(
+      configuration.revision.content.harnessPrompt,
+    );
+    expect(yaml).not.toContain("replyLanguage");
+    expect(
+      errors(yaml.replace("    displayName:", "    replyLanguage: zh-CN\n    displayName:")),
+    ).toContainEqual(
+      expect.objectContaining({ path: "/revision/content/replyLanguage", code: "UNKNOWN_FIELD" }),
+    );
+    expect(() =>
+      serializeAgentConfiguration({
+        ...configuration,
+        revision: { content: { ...configuration.revision.content, replyLanguage: "zh-CN" } },
+      }),
+    ).toThrow(AgentConfigurationError);
   });
 
   it("只导出引用和配置，不会夹带秘密字段或值", () => {

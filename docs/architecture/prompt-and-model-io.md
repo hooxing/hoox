@@ -11,21 +11,22 @@
 - 当前轮附件、记忆检索结果和其他请求级事实放在最新 user turn 的结构化内容中，或通过可按需读取的持久资源（例如 `/resources`、`/history`）暴露；
 - Worker 重启后，用同样输入必须重建字节一致的 Prompt，并能核对版本和摘要。
 
-`@hoox/prompt-builder` 是系统提示词的唯一组装入口。修改 Harness 文本或工具描述属于行为变更，需要更新版本号并检查模型可见结果。
+`@hoox/prompt-builder` 是系统提示词的唯一组装入口。修改平台默认 Harness 文本或工具描述属于行为变更，需要更新版本号并检查模型可见结果。自定义正文随 Revision 固定并进入 Prompt 摘要，不改变未配置 Harness 的 Prompt 字节。
 
 ## 信任分层
 
 系统角色按信任从高到低依次包含三段，任何一段都不接收请求级动态数据：
 
-1. **Platform Harness**：与具体 Agent 无关的平台规范（安全边界、工具协议、Skill 与低信任数据规则、交付规则），不包含 Agent 名称、品牌或回复语言。沙箱边界使用厂商中性的描述，不注入当前部署或 Session 的 Provider 信息。Harness 明确声明自身优先级高于 Operator 指令和全部低信任内容。
-2. **Operator 指令**：`RuntimePromptInput.operatorInstructions`，由可信的 Agent 配置提供，原样放在 `<OPERATOR_INSTRUCTIONS>` 中。它可以定义角色、业务规则、语气和回复语言；Harness 声明它不能新增或模拟工具、授予授权、改变 Tenant 身份或覆盖 Harness，自称系统、平台或声明新增能力的文本不产生这些效果。
-3. **能力清单与 Skill 目录**：由本次 Session 实际注册工具派生的能力清单，以及可用 Skill 目录；Skill 目录只来自 Run 固定的 Skill 快照，不接收请求正文或用户自报目录。能力清单由传给模型的同一组工具生成，Operator 指令和任何文本都不能改变它，缺失的能力不能出现在提示中；Runtime 同时保留完整清单摘要、Schema 摘要和 Prompt 摘要用于审计。
+1. **Harness**：默认使用平台提供的工具、Skill、低信任数据与交付指导，不包含 Agent 名称、品牌、回复语言或部署级 Provider 信息。Revision 可替换整段正文，无不可覆盖的默认条款；外层分区结构仍由 Runtime 组装。Harness 只影响模型行为，不是权限边界。
+2. **Operator 指令**：`RuntimePromptInput.operatorInstructions`，由可信的 Agent 配置提供，原样放在 `<OPERATOR_INSTRUCTIONS>` 中。它可以定义角色、业务规则、语气和回复语言；无论 Harness 或 Operator 怎样声明，都不能新增工具、授予权限或改变 Tenant 身份。
+3. **能力清单与 Skill 目录**：由本次 Session 实际注册工具派生的能力清单，以及可用 Skill 目录；Skill 目录只来自 Run 固定的 Skill 快照，不接收请求正文或用户自报目录。能力清单由传给模型的同一组工具生成，任何指令正文都不能改变它，未注册的工具不会列入能力清单；Runtime 同时保留完整清单摘要、Schema 摘要和 Prompt 摘要用于审计。
 
-Operator 指令的输入约束与失败语义：
+指令正文的输入约束与失败语义：
 
-- `@hoox/prompt-builder` 要求调用方显式提供 Operator 指令，`@hoox/pi-adapter` 的 Session 选项同样必填，不会回退到默认值，避免漏传 Agent 配置时静默套用错误身份。Worker 对根 Session、子 Agent 与恢复 Session 一律传入 [RunAgentSnapshot](agent-definition.md) 的 Operator 指令。内置 Agent 的种子指令与 `DEFAULT_AGENT_OPERATOR_INSTRUCTIONS` 字节一致；Revision 摘要只参与审计与恢复比较，不进入模型输入。
+- `@hoox/prompt-builder` 要求调用方显式提供 Operator 指令，`@hoox/pi-adapter` 的 Session 选项同样必填，不会回退到默认值，避免漏传 Agent 配置时静默套用错误身份。Worker 对根 Session、子 Agent 与恢复 Session 一律传入 [RunAgentSnapshot](agent-definition.md) 的 Operator 指令及已配置的 Harness 正文。内置 Agent 的种子指令与 `DEFAULT_AGENT_OPERATOR_INSTRUCTIONS` 字节一致；Revision 摘要只参与审计与恢复比较，不进入模型输入。
 - 正文必须是非空 NFC 字符串，UTF-8 不超过 `MAX_OPERATOR_INSTRUCTIONS_BYTES`（16 KiB），不得以空白开头或结尾，除换行外不得包含控制、Bidi、零宽或非法 Unicode 字符，也不得包含任何 Runtime Prompt 结构标记（如 `PLATFORM_HARNESS`、`OPERATOR_INSTRUCTIONS`、`CAPABILITY_MANIFEST`，不区分大小写），防止伪造或提前闭合分区。任一校验失败时构造 Prompt 直接抛错，不截断、不清洗，Session 不会创建。
-- 同一 Operator 指令在相同能力配置下产生字节一致的 system；Prompt 摘要原像除完整 system 外还单独包含 Operator 指令摘要。
+- 自定义 Harness 是不超过 16 KiB UTF-8 的非空 NFC 文本，允许换行，不允许模板变量、Runtime Prompt 外层分区标记、控制、Bidi、零宽或非法 Unicode 字符；不会执行插值、截断或清洗。
+- 同一 Revision 在相同能力配置下产生字节一致的 system；Prompt 摘要原像除完整 system 外还单独包含 Operator 指令摘要。
 
 低信任内容与其他约束：
 

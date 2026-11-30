@@ -75,6 +75,7 @@ const AgentRevisionSummarySchema = Type.Object(
 export const AdminAgentDefinitionListSchema = Type.Object(
   {
     canManage: Type.Boolean(),
+    defaultHarnessPrompt: Type.String(),
     builtinToolLimit: Type.Array(Type.String()),
     pinnedModelOptions: Type.Array(AgentPinnedModelReferenceSchema),
     skillOptions: Type.Array(

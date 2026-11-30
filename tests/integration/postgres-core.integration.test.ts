@@ -4205,19 +4205,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const { cipher, config, service, providerKey, configurations, context } = pinnedModelFixture();
     const key = "placeholder-agent-pinned-api-key";
-    const provider = await service.createModelDraft(
-      context(manager.user.id, "pinned-model-runtime-draft"),
-      {
-        ...configurations,
-        apiKey: key,
-      },
-    );
-    const active = await service.saveModelConfiguration(
-      context(manager.user.id, "pinned-model-runtime-active"),
+    // 发布要求固定的 Provider Revision 处于 active，因此先保存并激活 provider；
+    // 发布后再保存一个更新的 active 版本，使固定版本成为非 active，运行时仍必须精确解析它。
+    const provider = await service.saveModelConfiguration(
+      context(manager.user.id, "pinned-model-runtime-pinned"),
       {
         ...configurations,
         expectedGeneration: await config.generation(manager.user.id),
-        apiKey: "placeholder-distinct-active-model-key",
+        apiKey: key,
       },
     );
     try {
@@ -4246,6 +4241,15 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expectedGeneration: 0,
         idempotencyKey: "pinned-runtime-agent-publish",
       });
+      const active = await service.saveModelConfiguration(
+        context(manager.user.id, "pinned-model-runtime-active"),
+        {
+          ...configurations,
+          expectedGeneration: await config.generation(manager.user.id),
+          apiKey: "placeholder-distinct-active-model-key",
+        },
+      );
+      expect(active.revision).toBeGreaterThan(provider.revision);
       const thread = rehydrateThread(
         {
           ...manager.thread,
@@ -4364,6 +4368,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           )
         )?.model,
       ).toEqual(resolved.model);
+      // 固定版本曾经激活，激活事件受外键保护；测试夹具只清理其激活审计以模拟版本缺失。
+      await migratorPool.query(
+        "DELETE FROM admin_control_activation_events WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2",
+        [providerKey, provider.revision],
+      );
       await migratorPool.query(
         "DELETE FROM admin_control_config_revisions WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2",
         [providerKey, provider.revision],

@@ -235,7 +235,12 @@ async function listPinnedModelOptions(client: PoolClient): Promise<PinnedModel[]
   );
 }
 
-async function validateDraft(client: PoolClient, value: AgentRevisionContent) {
+// 保存草稿允许引用尚未激活的 Provider 版本；发布必须引用 active 版本，因为运行时只能读取 active 或已固定的 Revision。
+async function validateDraft(
+  client: PoolClient,
+  value: AgentRevisionContent,
+  options: { requireActiveProvider?: boolean } = {},
+) {
   let content: AgentRevisionContent;
   try {
     content = validateAgentRevisionContent(value);
@@ -258,6 +263,17 @@ async function validateDraft(client: PoolClient, value: AgentRevisionContent) {
       )
     )
       throw new AgentDefinitionValidationError("请选择已保存、已启用且绑定托管凭据的模型");
+    if (options.requireActiveProvider) {
+      const active = await client.query(
+        `SELECT 1 FROM admin_control_active_configs
+          WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
+        [providerKey, providerRevision],
+      );
+      if (!active.rowCount)
+        throw new AgentDefinitionValidationError(
+          `发布引用的模型 Provider「${providerKey}」版本 ${providerRevision} 未激活，请先激活该版本或改选已激活版本；保存草稿不受此限制`,
+        );
+    }
   }
   if (content.skillVersions.length > 0) {
     const skills = await client.query<{
@@ -940,7 +956,7 @@ export class PgAgentDefinitionRepository
           throw new EvaluationRedesignError("NOT_FOUND");
         if (revision.status !== "draft")
           throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent 草稿 Revision 不存在");
-        await validateDraft(client, revision.content);
+        await validateDraft(client, revision.content, { requireActiveProvider: true });
         const policy = await readEvaluationGates(client, input.definitionId);
         await lockEvaluationGateSuites(
           client,

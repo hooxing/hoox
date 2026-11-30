@@ -27,6 +27,7 @@ import {
   isAuthDenied,
   isContentVersionConflict,
   isSuiteInUseConflict,
+  reviewerModelKey,
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
@@ -34,6 +35,8 @@ import {
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: EvaluationRedesignAgentApiContract;
+  readonly initialDefinitionId?: string;
+  readonly initialIncludeArchived?: boolean;
   readonly contentAccess?: boolean;
   readonly onOpenSuite: (suiteId: string, tab?: "runs" | "cases") => void;
   readonly onOpenLaunch: (suiteId?: string) => void;
@@ -48,6 +51,8 @@ export function EvaluationSuitesPage(props: EvaluationSuitesPageProps) {
 function SessionSuitesPage({
   api,
   agents,
+  initialDefinitionId,
+  initialIncludeArchived,
   session,
   onOpenSuite,
   onOpenLaunch,
@@ -56,9 +61,9 @@ function SessionSuitesPage({
   const queryClient = useQueryClient();
   const purge = usePurgeEvaluationSession(session);
   const [search, setSearch] = useState("");
-  const [definitionId, setDefinitionId] = useState<string>();
+  const [definitionId, setDefinitionId] = useState<string | undefined>(initialDefinitionId);
   const [gatedOnly, setGatedOnly] = useState(false);
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(initialIncludeArchived === true);
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [createOpen, setCreateOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<EvaluationSuiteSummary>();
@@ -176,11 +181,13 @@ function SessionSuitesPage({
           </Typography.Text>
         </div>
         <Space wrap>
-          <Button onClick={() => onOpenLaunch()}>发起运行</Button>
           {canCreate && (
-            <Button type="primary" onClick={() => setCreateOpen(true)}>
-              新建评测集
-            </Button>
+            <>
+              <Button onClick={() => onOpenLaunch()}>发起运行</Button>
+              <Button type="primary" onClick={() => setCreateOpen(true)}>
+                新建评测集
+              </Button>
+            </>
           )}
         </Space>
       </div>
@@ -391,7 +398,7 @@ function SessionSuitesPage({
                           >
                             用例
                           </Button>
-                          {suite.status === "active" && (
+                          {canCreate && suite.status === "active" && (
                             <Button
                               size="small"
                               type="link"
@@ -532,7 +539,7 @@ function CreateSuiteModal({
     mutationFn: () => {
       const trimmedName = name.trim();
       if (!trimmedName) throw new Error("请填写评测集名称");
-      const matchedModel = models?.find((item) => JSON.stringify(item) === selectedModelKey);
+      const matchedModel = models?.find((item) => reviewerModelKey(item) === selectedModelKey);
       if (matchedModel && rubric.trim().length === 0) {
         throw new Error("配置评审模型时请填写评分标准");
       }
@@ -596,7 +603,7 @@ function CreateSuiteModal({
                 value={selectedModelKey}
                 onChange={setSelectedModelKey}
                 options={models.map((item) => ({
-                  value: JSON.stringify(item),
+                  value: reviewerModelKey(item),
                   label: `${item.providerKey} · ${item.modelId} (rev ${item.providerRevision})`,
                 }))}
               />

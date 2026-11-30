@@ -471,6 +471,18 @@ export function isBatchActive(status: EvaluationBatchSummary["status"]): boolean
   return status === "queued" || status === "running";
 }
 
+/**
+ * 规范化评审模型标识键，避免 PostgreSQL jsonb 重排对象键序后与客户端 JSON.stringify 不一致。
+ */
+export function reviewerModelKey(model: {
+  readonly providerKey: string;
+  readonly providerRevision: number;
+  readonly modelId: string;
+  readonly providerDigest?: string | undefined;
+}): string {
+  return `${model.providerKey}\u0000${model.providerRevision}\u0000${model.modelId}\u0000${model.providerDigest ?? ""}`;
+}
+
 export const caseFileIssueCodeLabels: Readonly<Record<string, string>> = {
   INVALID_HEADER: "表头不符合规范",
   INVALID_ROW: "行格式或列数错误",

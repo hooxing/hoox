@@ -13,6 +13,7 @@ import {
   evaluationRedesignReauthorize,
   isAuthDenied,
   isContentVersionConflict,
+  reviewerModelKey,
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
@@ -370,13 +371,37 @@ function EditSuiteMetaModal({
 }) {
   const [name, setName] = useState(suite.name);
   const [description, setDescription] = useState(suite.description);
-  const [selectedModelKey, setSelectedModelKey] = useState<string | undefined>(
-    suite.reviewer ? JSON.stringify(suite.reviewer.model) : undefined,
-  );
+  const initialModelKey = suite.reviewer ? reviewerModelKey(suite.reviewer.model) : undefined;
+  const [selectedModelKey, setSelectedModelKey] = useState<string | undefined>(initialModelKey);
   const [rubric, setRubric] = useState(suite.reviewer?.rubric ?? "");
   const [expectedVersion, setExpectedVersion] = useState(suite.contentVersion);
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [error, setError] = useState<string>();
+
+  const modelOptions = useMemo(() => {
+    const entries = models.map((item) => ({
+      key: reviewerModelKey(item),
+      model: item as Extract<
+        EvaluationSuiteDetail,
+        { readonly contentAccess: true }
+      >["reviewer"] extends { readonly model: infer M } | null
+        ? M
+        : never,
+      label: `${item.providerKey} · ${item.modelId} (rev ${item.providerRevision})`,
+    }));
+    if (
+      suite.reviewer &&
+      initialModelKey !== undefined &&
+      !entries.some((entry) => entry.key === initialModelKey)
+    ) {
+      entries.unshift({
+        key: initialModelKey,
+        model: suite.reviewer.model,
+        label: `${suite.reviewer.model.providerKey} · ${suite.reviewer.model.modelId} (rev ${suite.reviewer.model.providerRevision} · 当前已配置)`,
+      });
+    }
+    return entries;
+  }, [models, suite.reviewer, initialModelKey]);
 
   const updateMutation = useMutation({
     gcTime: 0,
@@ -384,7 +409,7 @@ function EditSuiteMetaModal({
     mutationFn: () => {
       const trimmedName = name.trim();
       if (!trimmedName) throw new Error("评测集名称不能为空");
-      const matchedModel = models.find((item) => JSON.stringify(item) === selectedModelKey);
+      const matchedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
       if (matchedModel && rubric.trim().length === 0) {
         throw new Error("配置评审模型时请填写评分标准");
       }
@@ -455,9 +480,9 @@ function EditSuiteMetaModal({
             placeholder="不配置评审模型"
             value={selectedModelKey}
             onChange={setSelectedModelKey}
-            options={models.map((item) => ({
-              value: JSON.stringify(item),
-              label: `${item.providerKey} · ${item.modelId} (rev ${item.providerRevision})`,
+            options={modelOptions.map((item) => ({
+              value: item.key,
+              label: item.label,
             }))}
           />
         </div>

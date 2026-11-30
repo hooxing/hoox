@@ -432,10 +432,15 @@ function SessionLaunchPage({
                   showSearch={{ optionFilterProp: "label" }}
                   virtual={false}
                   value={pickerDefinitionId || undefined}
-                  options={(definitionsQuery.data?.items ?? []).map(({ definition, revision }) => ({
-                    value: definition.id,
-                    label: revision?.displayName ?? definition.id,
-                  }))}
+                  options={(definitionsQuery.data?.items ?? [])
+                    .filter(
+                      ({ definition }) =>
+                        definition.status !== "disabled" && definition.status !== "revoked",
+                    )
+                    .map(({ definition, revision }) => ({
+                      value: definition.id,
+                      label: revision?.displayName ?? definition.id,
+                    }))}
                   onChange={(value) => {
                     setPickerDefinitionId(value ?? "");
                     setPickerRevisionId("");
@@ -568,7 +573,18 @@ function SessionLaunchPage({
           {previewQuery.isFetching ? (
             <Spin aria-label="正在预检评测批次" />
           ) : previewQuery.isError ? (
-            <Alert type="error" showIcon title={previewQuery.error.message} />
+            <Alert
+              type={isContentVersionConflict(previewQuery.error) ? "warning" : "error"}
+              showIcon
+              title={previewQuery.error.message}
+              action={
+                isContentVersionConflict(previewQuery.error) ? (
+                  <Button size="small" onClick={() => void suiteDetailQuery.refetch()}>
+                    刷新最新版本
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : previewQuery.data ? (
             <dl className="eval-summary-dl">
               <div>

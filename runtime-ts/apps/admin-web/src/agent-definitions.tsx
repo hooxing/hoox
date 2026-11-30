@@ -8,24 +8,10 @@ import type {
   AgentRevisionContentDto,
   AgentRevisionDto,
   AgentRevisionSection,
-  EvaluationSuite,
 } from "@hoox/protocol";
 import { agentRevisionChangedFields } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Button,
-  Card,
-  Empty,
-  Input,
-  InputNumber,
-  Modal,
-  Select,
-  Space,
-  Spin,
-  Tag,
-  Typography,
-} from "antd";
+import { Alert, Button, Card, Empty, Input, Modal, Space, Spin, Tag, Typography } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
 import {
   AgentDefinitionEditor,
@@ -36,7 +22,10 @@ import {
 } from "./agent-definition-editor.js";
 import { AgentEvaluationGatesPanel, AgentPublishGateModal } from "./agent-evaluation-gates.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
-import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import {
+  defaultEvaluationRedesignApi,
+  type EvaluationRedesignApiContract,
+} from "./evaluation-redesign-api.js";
 import {
   formatBpsAsPercent,
   formatPassRate,
@@ -82,10 +71,11 @@ function RevisionStatus({ status }: { readonly status: keyof typeof agentStatusL
 export function AgentDefinitionsPage({
   api,
   destination,
-  evaluationRedesignApi,
+  evaluationRedesignApi = defaultEvaluationRedesignApi,
   onOpen,
   onBack,
   onOpenSuite,
+  onOpenEvaluations,
   onOpenLaunch,
 }: {
   readonly api: AgentDefinitionApiContract;
@@ -96,6 +86,7 @@ export function AgentDefinitionsPage({
   readonly onOpen: (id?: string) => void;
   readonly onBack: () => void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
@@ -150,6 +141,7 @@ export function AgentDefinitionsPage({
         evaluationRedesignApi={evaluationRedesignApi}
         onBack={onBack}
         onOpenSuite={onOpenSuite}
+        onOpenEvaluations={onOpenEvaluations}
         onOpenLaunch={onOpenLaunch}
       />
     );
@@ -449,6 +441,7 @@ function AgentHistory({
   evaluationRedesignApi,
   onBack,
   onOpenSuite,
+  onOpenEvaluations,
   onOpenLaunch,
 }: {
   readonly api: AgentDefinitionApiContract;
@@ -458,9 +451,10 @@ function AgentHistory({
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
-  readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
+  readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly onBack: () => void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
@@ -475,11 +469,7 @@ function AgentHistory({
   const [publishWarnings, setPublishWarnings] = useState<
     AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"]
   >([]);
-  const [evaluationSuiteId, setEvaluationSuiteId] = useState<string>();
-  const [minimumPassRate, setMinimumPassRate] = useState(0.8);
   const reasonId = useId();
-  const evaluationSuiteFieldId = useId();
-  const minimumPassRateFieldId = useId();
   const [notice, setNotice] = useState<string>();
   const [transferError, setTransferError] = useState<string>();
   const mutation = useMutation({
@@ -498,12 +488,6 @@ function AgentHistory({
     id,
     !edit && comparison !== activeRevisionId ? comparison || undefined : undefined,
   );
-  const evaluationSuites = useQuery({
-    queryKey: ["admin-evaluation-suites", id],
-    queryFn: () => api.listEvaluationSuites(id),
-    enabled: publishTarget !== undefined && canManage && evaluationRedesignApi === undefined,
-    gcTime: 0,
-  });
 
   async function run(write: () => Promise<unknown>, message: string) {
     setNotice(undefined);
@@ -554,6 +538,9 @@ function AgentHistory({
         </div>
         <Space wrap>
           <RevisionStatus status={definition.status} />
+          {canManage && onOpenEvaluations && !work && (
+            <Button onClick={() => onOpenEvaluations(id)}>查看评测记录</Button>
+          )}
           {canManage && definition.status === "published" && !work && (
             <Button
               disabled={busy}
@@ -659,7 +646,7 @@ function AgentHistory({
           </>
         )}
       </Card>
-      {evaluationRedesignApi && !edit && (
+      {canManage && !edit && (
         <AgentEvaluationGatesPanel
           key={id}
           api={evaluationRedesignApi}
@@ -761,14 +748,12 @@ function AgentHistory({
                         <Button
                           type="primary"
                           disabled={busy}
-                          onClick={() => {
-                            setEvaluationSuiteId(undefined);
-                            setMinimumPassRate(0.8);
+                          onClick={() =>
                             setPublishTarget({
                               revisionId: item.id,
                               generation: definition.generation,
-                            });
-                          }}
+                            })
+                          }
                         >
                           发布
                         </Button>
@@ -895,7 +880,7 @@ function AgentHistory({
           {mutation.error && <Alert type="error" showIcon title={mutation.error.message} />}
         </Modal>
       )}
-      {canManage && publishTarget && evaluationRedesignApi && (
+      {canManage && publishTarget && (
         <AgentPublishGateModal
           key={publishTarget.revisionId}
           open
@@ -922,69 +907,6 @@ function AgentHistory({
             ]);
           }}
         />
-      )}
-      {canManage && publishTarget && !evaluationRedesignApi && (
-        <Modal
-          open
-          title="发布版本"
-          okText="确认发布"
-          cancelText="取消"
-          confirmLoading={busy}
-          onCancel={() => {
-            if (!busy) setPublishTarget(undefined);
-          }}
-          onOk={() => {
-            const target = publishTarget;
-            action(
-              () =>
-                api.publishAgentRevision(id, target.revisionId, {
-                  expectedGeneration: target.generation,
-                  ...(evaluationSuiteId
-                    ? { evaluationGate: { suiteId: evaluationSuiteId, minimumPassRate } }
-                    : {}),
-                }),
-              "版本已发布。",
-            );
-            setPublishTarget(undefined);
-          }}
-        >
-          <p>可选评测门槛会在发布事务中校验此 Revision 的完整评测结果。</p>
-          {evaluationSuites.isLoading ? (
-            <Spin aria-label="正在读取评测集" />
-          ) : evaluationSuites.isError ? (
-            <Alert type="error" showIcon title={evaluationSuites.error.message} />
-          ) : (
-            <>
-              <label className="agent-field" htmlFor={evaluationSuiteFieldId}>
-                <span>评测集（留空则不设置门槛）</span>
-                <Select
-                  id={evaluationSuiteFieldId}
-                  allowClear
-                  value={evaluationSuiteId}
-                  options={(evaluationSuites.data ?? []).map((suite: EvaluationSuite) => ({
-                    value: suite.id,
-                    label: suite.name,
-                  }))}
-                  onChange={setEvaluationSuiteId}
-                />
-              </label>
-              {evaluationSuiteId && (
-                <label className="agent-field" htmlFor={minimumPassRateFieldId}>
-                  <span>最低通过率</span>
-                  <InputNumber
-                    id={minimumPassRateFieldId}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={minimumPassRate}
-                    onChange={(value) => setMinimumPassRate(value ?? 0)}
-                  />
-                </label>
-              )}
-            </>
-          )}
-          {mutation.error && <Alert type="error" showIcon title={mutation.error.message} />}
-        </Modal>
       )}
     </div>
   );

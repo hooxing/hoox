@@ -807,7 +807,20 @@ export function EvaluationCasesPanel({
               type="error"
               showIcon
               title={casesQuery.error.message}
-              action={<Button onClick={() => void casesQuery.refetch()}>重试</Button>}
+              action={
+                isContentVersionConflict(casesQuery.error) ? (
+                  <Button
+                    onClick={() => {
+                      setPinnedVersion(undefined);
+                      setCursorHistory([undefined]);
+                    }}
+                  >
+                    刷新到最新版本
+                  </Button>
+                ) : (
+                  <Button onClick={() => void casesQuery.refetch()}>重试</Button>
+                )
+              }
             />
           </div>
         ) : !casesData ? (
@@ -1138,7 +1151,13 @@ export function EvaluationCasesPanel({
           <div className="eval-redesign-footer">
             <Button
               disabled={cursorHistory.length <= 1 || casesQuery.isFetching || dirtyCount > 0}
-              onClick={() => setCursorHistory((prev) => prev.slice(0, -1))}
+              onClick={() => {
+                setCursorHistory((prev) => {
+                  const next = prev.slice(0, -1);
+                  if (next.length <= 1) setPinnedVersion(undefined);
+                  return next;
+                });
+              }}
             >
               上一页
             </Button>
@@ -1450,7 +1469,7 @@ function CaseFileImportModal({
             }
           />
         )}
-        {error && conflictVersion === undefined && !report && (
+        {error && conflictVersion === undefined && !(report && !report.valid) && (
           <Alert type="error" showIcon title={error} />
         )}
       </Space>

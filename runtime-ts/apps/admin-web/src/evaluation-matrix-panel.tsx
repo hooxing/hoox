@@ -65,6 +65,12 @@ export function EvaluationMatrixPanel({
     readonly caseId: string;
   }>();
   const [cancelNotice, setCancelNotice] = useState<string>();
+  const [extraBatches, setExtraBatches] = useState<readonly EvaluationBatchSummary[]>([]);
+  const [extraBatchesNextCursor, setExtraBatchesNextCursor] = useState<string | undefined>(
+    undefined,
+  );
+  const [loadingMoreBatches, setLoadingMoreBatches] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
   const resetPagination = () => setCursorHistory([undefined]);
@@ -76,6 +82,28 @@ export function EvaluationMatrixPanel({
     gcTime: 0,
     retry: false,
   });
+
+  const nextBatchesCursor =
+    extraBatches.length > 0 ? extraBatchesNextCursor : batchesQuery.data?.nextCursor;
+
+  async function loadMoreBatches() {
+    if (!nextBatchesCursor || loadingMoreBatches) return;
+    setLoadingMoreBatches(true);
+    try {
+      const page = await api.listBatches(suite.suiteId, {
+        cursor: nextBatchesCursor,
+        limit: 50,
+      });
+      setExtraBatches((prev) => [...prev, ...page.items]);
+      setExtraBatchesNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (isAuthDenied(caught)) {
+        onAccessRevoked();
+      }
+    } finally {
+      setLoadingMoreBatches(false);
+    }
+  }
 
   const batchIdsParam =
     selectedBatchIds && selectedBatchIds.length > 0 ? selectedBatchIds.join(",") : undefined;
@@ -146,17 +174,26 @@ export function EvaluationMatrixPanel({
   const rows = matrix?.rows ?? [];
   const effectiveBaselineId = matrix?.baselineBatchId ?? baselineBatchId ?? undefined;
 
-  const batchOptions = useMemo(() => {
+  const allBatches = useMemo(() => {
     const byId = new Map<string, EvaluationBatchSummary>();
     for (const item of batchesQuery.data?.items ?? []) byId.set(item.batchId, item);
+    for (const item of extraBatches) {
+      if (!byId.has(item.batchId)) byId.set(item.batchId, item);
+    }
     for (const col of columns) {
       if (!byId.has(col.batchId)) byId.set(col.batchId, col);
     }
-    return [...byId.values()].map((item) => ({
-      value: item.batchId,
-      label: `${agentNameById.get(item.target.definitionId) ?? item.target.definitionId} · ${item.target.revisionId} (${revisionStatusLabels[item.target.revisionStatus]}) · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
-    }));
-  }, [batchesQuery.data, columns, agentNameById]);
+    return [...byId.values()];
+  }, [batchesQuery.data, extraBatches, columns]);
+
+  const batchOptions = useMemo(
+    () =>
+      allBatches.map((item) => ({
+        value: item.batchId,
+        label: `${agentNameById.get(item.target.definitionId) ?? item.target.definitionId} · ${item.target.revisionId} (${revisionStatusLabels[item.target.revisionStatus]}) · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
+      })),
+    [allBatches, agentNameById],
+  );
 
   const activeRowIndex = activeCell
     ? rows.findIndex((row) => row.caseId === activeCell.caseId)
@@ -168,7 +205,7 @@ export function EvaluationMatrixPanel({
   const handleBatchSelectionChange = (values: string[]) => {
     const unique = [...new Set(values)].slice(0, MAX_MATRIX_COLUMNS);
     setSelectedBatchIds(unique.length > 0 ? unique : undefined);
-    if (baselineBatchId && unique.length > 0 && !unique.includes(baselineBatchId)) {
+    if (baselineBatchId && (unique.length === 0 || !unique.includes(baselineBatchId))) {
       setBaselineBatchId(undefined);
     }
     resetPagination();
@@ -245,11 +282,110 @@ export function EvaluationMatrixPanel({
           </Space>
 
           <Space wrap>
+            {allBatches.length > 0 && (
+              <Button onClick={() => setHistoryOpen((prev) => !prev)}>
+                {historyOpen
+                  ? "收起历史批次"
+                  : `历史批次 (${allBatches.length}${nextBatchesCursor ? "+" : ""})`}
+              </Button>
+            )}
             <Button onClick={() => void matrixQuery.refetch()} loading={matrixQuery.isFetching}>
               刷新矩阵
             </Button>
           </Space>
         </div>
+
+        {historyOpen && allBatches.length > 0 && (
+          <div className="eval-redesign-table-wrap">
+            <table className="eval-redesign-table" aria-label="历史运行批次只读列表">
+              <thead>
+                <tr>
+                  <th>批次 ID</th>
+                  <th>目标 Agent / Revision</th>
+                  <th>套件版本</th>
+                  <th>状态与通过率</th>
+                  <th>发起时间</th>
+                  <th style={{ textAlign: "right" }}>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {allBatches.map((batch) => {
+                  const activeIds = selectedBatchIds
+                    ? [...selectedBatchIds]
+                    : columns.map((col) => col.batchId);
+                  const inMatrix = activeIds.includes(batch.batchId);
+                  return (
+                    <tr key={batch.batchId}>
+                      <td className="eval-mono">{batch.batchId}</td>
+                      <td>
+                        <strong>
+                          {agentNameById.get(batch.target.definitionId) ??
+                            batch.target.definitionId}
+                        </strong>{" "}
+                        · <span className="eval-mono">{batch.target.revisionId}</span>{" "}
+                        <Tag>{revisionStatusLabels[batch.target.revisionStatus]}</Tag>
+                      </td>
+                      <td className="eval-mono">v{batch.suiteVersion}</td>
+                      <td>
+                        <Space size={6} wrap>
+                          <Tag>{batchStatusLabels[batch.status]}</Tag>
+                          <span className="eval-mono">
+                            {formatPassRate(batch.passRate)} ({batch.passedCases}/{batch.totalCases}
+                            )
+                          </span>
+                        </Space>
+                      </td>
+                      <td className="eval-mono">{formatTimestamp(batch.createdAt)}</td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <Space size={4}>
+                          {inMatrix ? (
+                            <Tag color="blue">已在矩阵中</Tag>
+                          ) : (
+                            <Button
+                              size="small"
+                              type="link"
+                              disabled={activeIds.length >= MAX_MATRIX_COLUMNS}
+                              onClick={() =>
+                                handleBatchSelectionChange([...activeIds, batch.batchId])
+                              }
+                            >
+                              加入对比
+                            </Button>
+                          )}
+                          {batch.canCancel && (
+                            <Button
+                              size="small"
+                              danger
+                              type="text"
+                              loading={
+                                cancelMutation.isPending &&
+                                cancelMutation.variables === batch.batchId
+                              }
+                              onClick={() => cancelMutation.mutate(batch.batchId)}
+                            >
+                              取消批次
+                            </Button>
+                          )}
+                        </Space>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {nextBatchesCursor && (
+              <div className="eval-redesign-footer">
+                <Button
+                  size="small"
+                  loading={loadingMoreBatches}
+                  onClick={() => void loadMoreBatches()}
+                >
+                  加载更多历史批次
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="eval-redesign-matrix-hint">
           <span>

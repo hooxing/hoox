@@ -13,6 +13,7 @@ import type {
   EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
+import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
 import { button, render, settle } from "./testing/admin-component.js";
 
 const timestamp = "2026-11-29T18:00:00.000Z";
@@ -610,6 +611,205 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       pendingImportAccess.resolve({ contentAccess: true });
       pendingDetail.resolve(evaluationRedesignFixtures.detailVisible.data);
       vi.useRealTimers();
+    }
+  });
+
+  it("operator 对评测集列表和详情完全只读，不能新建或归档，但可查看矩阵并取消活跃批次且不读取正文", async () => {
+    const cancelBatch = vi.fn(async () => ({
+      batchId: "batch_running",
+      cancellation: "requested" as const,
+    }));
+    const [baseColumn, currentColumn] = evaluationRedesignFixtures.matrix.data.columns;
+    if (!baseColumn || !currentColumn) throw new Error("缺少矩阵夹具列");
+    const runningColumn = {
+      ...currentColumn,
+      batchId: "batch_running",
+      status: "running" as const,
+      canCancel: true,
+    };
+    const suiteSummary = {
+      suiteId: "suite_refund",
+      name: "退款回归",
+      description: "只读套件",
+      contentVersion: 7,
+      status: "active" as const,
+      caseCount: 1,
+      gateDefinitionIds: [],
+      updatedAt: timestamp,
+    };
+    const api = baseApi({
+      listSuites: vi.fn(async () => ({ canCreate: false, items: [suiteSummary] })),
+      getSuite: vi.fn(async () => suiteRedacted()),
+      listReviewerModels: vi.fn(async () => ({ contentAccess: false as const, models: [] })),
+      listCases: vi.fn(async () => evaluationRedesignFixtures.casesRedacted.data),
+      getMatrix: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.matrix.data,
+        columns: [baseColumn, runningColumn],
+      })),
+      listBatches: vi.fn(async () => ({ items: [runningColumn] })),
+      cancelBatch,
+    });
+
+    const listView = render(
+      <MemoryRouter>
+        <EvaluationSuitesPage
+          api={api}
+          agents={agentsFixture()}
+          onOpenSuite={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(listView.textContent).toContain("退款回归");
+    const listButtons = [...listView.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(listButtons).not.toContain("新建评测集");
+    expect(listButtons).not.toContain("归档");
+    expect(listButtons).not.toContain("发起运行");
+
+    const detailView = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={api}
+          agents={agentsFixture()}
+          suiteId="suite_refund"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(detailView.textContent).toContain("只读脱敏视图");
+    expect(detailView.textContent).not.toContain("编辑评测集与评审配置");
+    expect(detailView.textContent).not.toContain("发起运行");
+
+    act(() => button(detailView, "取消批次").click());
+    await settle();
+    expect(cancelBatch).toHaveBeenCalledExactlyOnceWith("suite_refund", "batch_running");
+    expect(api.getBatchCase).not.toHaveBeenCalled();
+    expect(api.getCaseTrajectory).not.toHaveBeenCalled();
+  });
+
+  it("同一会话降权后清除已完成详情与轨迹缓存，并忽略旧权限的迟到响应", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const lateTrajectory = Promise.withResolvers<{
+      contentAccess: true;
+      attemptId: string;
+      evidenceStatus: "available";
+      events: {
+        sequence: number;
+        occurredAt: string;
+        lane: "tool";
+        kind: string;
+        content: { toolName: string; text: string };
+      }[];
+    }>();
+    let downgraded = false;
+    const getCaseTrajectory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        contentAccess: true as const,
+        attemptId: "attempt_fixture",
+        evidenceStatus: "available" as const,
+        events: [
+          {
+            sequence: 1,
+            occurredAt: timestamp,
+            lane: "tool" as const,
+            kind: "tool.completed",
+            content: { toolName: "refund", text: "首屏机密轨迹正文" },
+          },
+        ],
+      })
+      .mockReturnValueOnce(lateTrajectory.promise);
+
+    const api = baseApi({
+      getSuite: vi.fn(async () =>
+        downgraded ? suiteRedacted() : evaluationRedesignFixtures.suiteVisible.data,
+      ),
+      listReviewerModels: vi.fn(async () =>
+        downgraded
+          ? { contentAccess: false as const, models: [] }
+          : { contentAccess: true as const, models: [] },
+      ),
+      getCaseTrajectory,
+    });
+
+    try {
+      const page = render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <EvaluationSuiteDetailPage
+              api={api}
+              agents={agentsFixture()}
+              suiteId="suite_refund"
+              onBack={vi.fn()}
+              onOpenLaunch={vi.fn()}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await settle();
+
+      const cellBtn = page.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
+      if (!cellBtn) throw new Error("缺少矩阵单元格按钮");
+      act(() => cellBtn.click());
+      await settle();
+      expect(document.body.textContent).toContain("单次调用匹配两个参数。");
+
+      const trajQuery = client
+        .getQueryCache()
+        .findAll()
+        .find((q) => q.queryKey[0] === "admin-eval-redesign" && q.queryKey[2] === "trajectory");
+      if (!trajQuery) throw new Error("缺少轨迹缓存");
+      const sessionPrefix = trajQuery.queryKey.slice(0, 2);
+
+      // 触发在途轨迹重拉后发生同会话降权
+      act(() => {
+        void client.invalidateQueries({ queryKey: trajQuery.queryKey });
+      });
+      await settle();
+      expect(getCaseTrajectory).toHaveBeenCalledTimes(2);
+
+      downgraded = true;
+      await act(() =>
+        client.invalidateQueries({
+          queryKey: [...sessionPrefix, "suite"],
+        }),
+      );
+      await settle();
+
+      // 迟到的旧权限轨迹响应到达后必须被忽略，绝不渲染或重新落入正文
+      lateTrajectory.resolve({
+        contentAccess: true,
+        attemptId: "attempt_fixture",
+        evidenceStatus: "available",
+        events: [
+          {
+            sequence: 2,
+            occurredAt: timestamp,
+            lane: "tool",
+            kind: "tool.completed",
+            content: { toolName: "refund", text: "迟到的机密轨迹正文" },
+          },
+        ],
+      });
+      await settle();
+
+      expect(document.body.textContent).not.toContain("单次调用匹配两个参数。");
+      expect(document.body.textContent).not.toContain("迟到的机密轨迹正文");
+      expect(page.textContent).toContain("会话失效或权限已变化");
+      for (const q of client.getQueryCache().findAll({ queryKey: sessionPrefix })) {
+        expect(q.state.data).toBeUndefined();
+      }
+    } finally {
+      lateTrajectory.resolve({
+        contentAccess: true,
+        attemptId: "attempt_fixture",
+        evidenceStatus: "available",
+        events: [],
+      });
+      client.clear();
     }
   });
 });

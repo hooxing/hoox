@@ -78,8 +78,6 @@ function createAgentFixture(): AgentDefinitionApiContract {
     })),
     createAgentDefinition: vi.fn(),
     saveAgentRevision: vi.fn(),
-    publishAgentRevision: vi.fn(),
-    listEvaluationSuites: vi.fn(async () => []),
     deactivateAgentDefinition: vi.fn(),
     revokeAgentRevision: vi.fn(),
     setAgentAvailability: vi.fn(),
@@ -301,8 +299,8 @@ function createRedesignApiFixture(
   };
 }
 
-describe("评测改版前端页面（契约夹具验证）", () => {
-  it("独立导航启用后从评测集列表打开详情默认落在结果矩阵，支持基线切换与变化筛选", async () => {
+describe("评测改版前端页面（同版启用与真实接口形状验证）", () => {
+  it("新界面默认启用：从评测集列表打开详情默认落在结果矩阵，支持基线切换、变化筛选与历史批次浏览", async () => {
     const api = createRedesignApiFixture({
       getMatrix: vi.fn(async (_suiteId, query) => ({
         ...evaluationRedesignFixtures.matrix.data,
@@ -323,7 +321,6 @@ describe("评测改版前端页面（契约夹具验证）", () => {
         }
         agentApi={agents}
         evaluationRedesignApi={api}
-        enableEvaluationRedesign
         initialPath="/evaluations"
       />,
     );
@@ -424,7 +421,7 @@ describe("评测改版前端页面（契约夹具验证）", () => {
         new EvaluationRedesignApiError(
           evaluationRedesignFixtures.versionConflict.error.message,
           409,
-          true,
+          false,
           evaluationRedesignFixtures.versionConflict.error.code,
           evaluationRedesignFixtures.versionConflict.details,
         ),
@@ -688,5 +685,138 @@ describe("评测改版前端页面（契约夹具验证）", () => {
     expect(apiBlock.publishRevision).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("有阻断规则未满足");
     expect(blockView.textContent).not.toContain("版本已发布。");
+  });
+
+  it("编辑评测集元数据兼容 PostgreSQL jsonb 重排键序的评审模型，不误清已有评审配置", async () => {
+    const reorderedModel = {
+      mode: "pinned" as const,
+      modelId: "gpt-4.1",
+      providerKey: "openai",
+      providerDigest: "a".repeat(64),
+      providerRevision: 1,
+    };
+    const updateSuite = vi.fn(async (_id, body) => ({
+      ...evaluationRedesignFixtures.suiteVisible.data,
+      name: body.changes.name ?? evaluationRedesignFixtures.suiteVisible.data.name,
+      contentVersion: body.expectedContentVersion + 1,
+      reviewer: body.changes.reviewer ?? null,
+    }));
+    const api = createRedesignApiFixture({
+      getSuite: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.suiteVisible.data,
+        reviewer: { model: reorderedModel, rubric: "必须说明退款金额" },
+      })),
+      updateSuite,
+    });
+    const agents = createAgentFixture();
+
+    const root = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={api}
+          agents={agents}
+          suiteId="suite_refund"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+
+    act(() => button(root, "编辑评测集与评审配置").click());
+    await settle();
+    const nameInput = document.body.querySelector<HTMLInputElement>(
+      '[aria-label="编辑评测集名称"]',
+    );
+    if (!nameInput) throw new Error("缺少编辑评测集名称输入框");
+    enter(nameInput, "退款回归-已更新");
+    act(() => button(document.body, "保存更新").click());
+    await settle();
+
+    expect(updateSuite).toHaveBeenCalledWith("suite_refund", {
+      expectedContentVersion: 7,
+      changes: {
+        name: "退款回归-已更新",
+        description: "合成评测数据",
+        reviewer: {
+          model: {
+            mode: "pinned",
+            providerKey: "openai",
+            providerRevision: 1,
+            modelId: "gpt-4.1",
+            providerDigest: "a".repeat(64),
+          },
+          rubric: "必须说明退款金额",
+        },
+      },
+    });
+  });
+
+  it("从 Agent 详情页可通过「查看评测记录」跳入独立评测集并预填该 Agent 与归档筛选，矩阵可展开只读历史批次", async () => {
+    const firstColumn = evaluationRedesignFixtures.matrix.data.columns[0];
+    if (!firstColumn) throw new Error("缺少矩阵夹具列");
+    const historicBatch = {
+      ...firstColumn,
+      batchId: "batch_historic_extra",
+      createdAt: "2026-11-28T10:00:00.000Z",
+    };
+    const listBatches = vi
+      .fn<EvaluationRedesignApiContract["listBatches"]>()
+      .mockResolvedValueOnce({
+        items: evaluationRedesignFixtures.matrix.data.columns.map(
+          ({ passRateDelta: _d, suiteVersionDiffers: _v, reviewerConfigDiffers: _r, ...rest }) =>
+            rest,
+        ),
+        nextCursor: "cur_batches_2",
+      })
+      .mockResolvedValueOnce({
+        items: [historicBatch],
+      });
+    const api = createRedesignApiFixture({ listBatches });
+    const agents = createAgentFixture();
+
+    const root = render(
+      <App
+        apiClient={{} as SkillAdminApiContract}
+        controlApi={
+          { getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract
+        }
+        agentApi={agents}
+        evaluationRedesignApi={api}
+        initialPath="/agent-definitions/agent_refund"
+      />,
+    );
+    await settle();
+
+    act(() => button(root, "查看评测记录").click());
+    await settle();
+    expect(api.listSuites).toHaveBeenCalledWith(
+      expect.objectContaining({
+        definitionId: "agent_refund",
+        includeArchived: true,
+      }),
+    );
+
+    act(() => button(root, "退款回归").click());
+    await settle();
+    act(() => button(root, "历史批次 (2+)").click());
+    await settle();
+    expect(root.textContent).toContain("batch_published");
+
+    act(() => button(root, "加载更多历史批次").click());
+    await settle();
+    expect(listBatches).toHaveBeenLastCalledWith("suite_refund", {
+      cursor: "cur_batches_2",
+      limit: 50,
+    });
+    expect(root.textContent).toContain("batch_historic_extra");
+    act(() => button(root, "加入对比").click());
+    await settle();
+    expect(api.getMatrix).toHaveBeenLastCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        batchIds: "batch_published,batch_current,batch_historic_extra",
+      }),
+    );
   });
 });

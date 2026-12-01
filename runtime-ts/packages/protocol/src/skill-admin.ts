@@ -95,6 +95,7 @@ export type SkillSubmissionFileDto = Static<typeof SkillSubmissionFileDtoSchema>
 export const SkillSubmissionDtoSchema = Type.Object(
   {
     submissionId: IdSchema,
+    skillId: Type.Optional(IdSchema),
     canonicalKey: CanonicalSkillKeySchema,
     displayName: SkillDisplayNameSchema,
     publisher: SkillPublisherSchema,

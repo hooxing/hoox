@@ -567,14 +567,22 @@ function SessionAgentDefinitionsPage({
           </div>
           <div className="agent-table-wrap">
             <table className="agent-table">
+              <colgroup>
+                <col style={{ width: "21%" }} />
+                <col style={{ width: "10%" }} />
+                <col style={{ width: "24%" }} />
+                <col style={{ width: "14%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: 210 }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ width: "28%" }}>Agent</th>
-                  <th style={{ width: "11%" }}>状态</th>
-                  <th style={{ width: "28%" }}>当前版本</th>
-                  <th style={{ width: "12%" }}>可用范围</th>
-                  <th style={{ width: "11%" }}>最近更新</th>
-                  <th style={{ width: "10%", textAlign: "right" }}>操作</th>
+                  <th>Agent</th>
+                  <th>状态</th>
+                  <th>当前版本</th>
+                  <th>可用范围</th>
+                  <th>最近更新</th>
+                  <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
               </thead>
               <tbody>

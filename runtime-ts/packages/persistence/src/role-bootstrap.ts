@@ -3882,6 +3882,7 @@ const adminControlPolicyBindings = Object.freeze([
   ["admin_access_tokens", "admin_access_tokens_admin_policy", "control"],
   ["admin_access_token_audits", "admin_access_token_audits_migrator_policy", "migrator"],
   ["admin_access_token_audits", "admin_access_token_audits_admin_policy", "control"],
+  ["skills", "skills_admin_statistics_read_policy", "migrator"],
   ["skills", "skills_agent_admin_read_policy", "control"],
   ["skill_versions", "skill_versions_agent_admin_read_policy", "control"],
   ["skill_version_files", "skill_version_files_agent_admin_read_policy", "control"],

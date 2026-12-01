@@ -82,7 +82,6 @@ import {
   ConversationComposer,
   compactWorkspaceMedia,
   EmptyConversation,
-  InlineArtifactDelivery,
   NavigationSidebar,
   NewThreadAgentWelcome,
   type PendingThreadInputView,
@@ -905,6 +904,31 @@ function AuthenticatedWorkspace({
 
   useEffect(() => {
     const threadId = state.selectedThreadId;
+    if (threadId === undefined) return;
+    const expected = navigationRef.current.capture();
+    let stopped = false;
+    const currentRunId = state.run?.id;
+    const runIds = new Set<string>();
+    for (const message of state.threadContext ?? []) {
+      if (message.runId !== undefined && message.runId !== currentRunId) runIds.add(message.runId);
+    }
+    void Promise.all(
+      [...runIds].map(
+        async (runId) => [runId, await apiClient.listArtifacts(threadId, runId)] as const,
+      ),
+    )
+      .then((entries) => {
+        if (stopped || !navigationRef.current.isCurrent(expected)) return;
+        for (const [runId, artifacts] of entries) dispatch({ type: "artifacts", runId, artifacts });
+      })
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+    };
+  }, [apiClient, state.selectedThreadId, state.threadContext, state.run?.id]);
+
+  useEffect(() => {
+    const threadId = state.selectedThreadId;
     if (threadId === undefined || apiClient.listThreadContext === undefined) {
       dispatch({ type: "threadContext", items: undefined });
       return;
@@ -1017,7 +1041,7 @@ function AuthenticatedWorkspace({
           if (threadSnapshot !== undefined) {
             dispatch({ type: "threadUpdated", thread: threadSnapshot });
           }
-          dispatch({ type: "artifacts", artifacts });
+          dispatch({ type: "artifacts", runId, artifacts });
           if (apiClient.listThreadContext !== undefined) {
             dispatch({ type: "threadContext", items: threadContext });
           }
@@ -1551,10 +1575,15 @@ function AuthenticatedWorkspace({
       }
     }
   };
+  const artifactRunId = (artifactId: string) =>
+    Object.entries(state.artifactsByRun).find(([, artifacts]) =>
+      artifacts.some((artifact) => artifact.id === artifactId),
+    )?.[0] ?? state.run?.id;
   const download = async (artifactId: string) => {
     if (!state.selectedThreadId || !state.run) return;
     const threadId = state.selectedThreadId;
-    const runId = state.run.id;
+    const runId = artifactRunId(artifactId);
+    if (runId === undefined) return;
     await openArtifact(
       () => apiClient.downloadArtifact(threadId, runId, artifactId),
       "获取下载地址失败",
@@ -1563,9 +1592,10 @@ function AuthenticatedWorkspace({
   const preview = async (artifactId: string) => {
     if (!state.selectedThreadId || !state.run) return;
     const threadId = state.selectedThreadId;
-    const runId = state.run.id;
+    const runId = artifactRunId(artifactId);
+    if (runId === undefined) return;
     const expectedNavigation = navigationRef.current.capture();
-    const artifact = state.artifacts.find((item) => item.id === artifactId);
+    const artifact = state.artifactsByRun[runId]?.find((item) => item.id === artifactId);
     if (readPreviewContent && artifact?.resourceVersionId) {
       previewContext.open({
         threadId,
@@ -1978,6 +2008,11 @@ function AuthenticatedWorkspace({
                   <ThreadTranscript
                     key={state.selectionGeneration}
                     messages={state.threadContext ?? []}
+                    artifactsByRun={
+                      moduleVisible(branding, "artifacts") ? state.artifactsByRun : {}
+                    }
+                    onPreviewArtifact={(artifactId) => void preview(artifactId)}
+                    onDownloadArtifact={(artifactId) => void download(artifactId)}
                     {...(runFeedbackApi === undefined ? {} : { feedbackApi: runFeedbackApi })}
                     threadId={selected.id}
                     pendingInputs={queuedInputsWaitingForRecovery}
@@ -1994,13 +2029,7 @@ function AuthenticatedWorkspace({
                       ? {}
                       : { currentRun: state.run, currentRunEvents: state.events })}
                   />
-                  {state.run ? (
-                    <InlineArtifactDelivery
-                      artifacts={moduleVisible(branding, "artifacts") ? state.artifacts : []}
-                      onPreview={(artifactId) => void preview(artifactId)}
-                      onDownload={(artifactId) => void download(artifactId)}
-                    />
-                  ) : currentRecovery?.status === "loading" ? (
+                  {!state.run && currentRecovery?.status === "loading" ? (
                     <RunRecoveryLoading />
                   ) : currentRecovery?.status === "pending" ? null : (
                     <EmptyConversation />

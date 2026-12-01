@@ -6326,7 +6326,8 @@ thead .eval-matrix-sticky-col {
 
 .agent-table {
   width: 100%;
-  min-width: 820px;
+  min-width: 1020px;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -6342,10 +6343,16 @@ thead .eval-matrix-sticky-col {
 }
 
 .agent-table td {
-  padding: 14px 16px;
+  padding: 12px 10px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
   font-size: var(--text-sm);
+}
+
+.agent-table th:last-child,
+.agent-table td:last-child {
+  min-width: 210px;
+  white-space: nowrap;
 }
 
 .agent-table tbody tr:last-child td {

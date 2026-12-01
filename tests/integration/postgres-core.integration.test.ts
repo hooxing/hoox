@@ -6458,7 +6458,34 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const baseline = await repository.read(first.user.id);
     const second = await createFixture("stats_b");
+    const publishedSkillId = "skill_stats_published";
     try {
+      await withTenantTransaction(migratorPool, first.scope, async (client) => {
+        await client.query(
+          "INSERT INTO skills(id,canonical_key,publisher,display_name,recommended_version,status) VALUES ($1,$2,$3,$4,$5,$6)",
+          [publishedSkillId, "stats-published", "统计测试", "已发布统计测试", "2.0.0", "active"],
+        );
+        await client.query(
+          "INSERT INTO skill_versions(skill_id,version,description,compatibility,package_digest,entrypoint_path,entrypoint_digest,package_blob_ref,security_status,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10),($1,$11,$12,$4,$13,$6,$14,$15,$9,$10)",
+          [
+            publishedSkillId,
+            "1.0.0",
+            "旧版本",
+            "runtime >= 1",
+            "a".repeat(64),
+            "SKILL.md",
+            "b".repeat(64),
+            "stats/old",
+            "verified",
+            "available",
+            "2.0.0",
+            "当前版本",
+            "c".repeat(64),
+            "d".repeat(64),
+            "stats/current",
+          ],
+        );
+      });
       for (const [index, fixture] of [first, second].entries()) {
         await administrativePool.query(
           `INSERT INTO "${schema}".user_accounts
@@ -6506,6 +6533,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(statistics.conversations.total).toBe(baseline.conversations.total + 1);
       expect(statistics.runs.total).toBe(baseline.runs.total + 1);
       expect(statistics.users.total).toBe(baseline.users.total + 2);
+      expect(statistics.skills.published).toBe(baseline.skills.published + 1);
       expect(statistics.modelUsage24h).toMatchObject({
         inputTokens: 300,
         outputTokens: 40,
@@ -6576,6 +6604,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       );
       expect(role.rows).toEqual([{ rolsuper: false, rolbypassrls: false }]);
     } finally {
+      await withTenantTransaction(migratorPool, first.scope, async (client) => {
+        await client.query("DELETE FROM skill_versions WHERE skill_id=$1", [publishedSkillId]);
+        await client.query("DELETE FROM skills WHERE id=$1", [publishedSkillId]);
+      });
       await administrativePool.query(
         `DELETE FROM "${schema}".thread_continuity_metric_observations WHERE tenant_id=ANY($1::text[])`,
         [[first.tenant.id, second.tenant.id]],

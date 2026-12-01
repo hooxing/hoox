@@ -111,6 +111,8 @@ export const optionalEnvironmentKeys = Object.freeze([
   "OTEL_EXPORT_SAMPLE_RATE",
   "OTEL_EXPORT_CONTENT_ENABLED",
   "POSTGRES_HOST_PORT",
+  "QUICKSTART_OWNER_ID",
+  "QUICKSTART_COMPOSE_PROJECT_NAME",
   "POSTGRES_BOOTSTRAP_USER",
   "POSTGRES_BOOTSTRAP_PASSWORD",
   "THREAD_CONTEXT_COMPACTION_SOFT_LIMIT_PERCENT",
@@ -171,6 +173,7 @@ export const optionalEnvironmentKeys = Object.freeze([
 ]);
 
 const placeholderOnlyKeys = new Set([
+  "QUICKSTART_OWNER_ID",
   "HOOX_TOKEN",
   "POSTGRES_BOOTSTRAP_PASSWORD",
   "DATABASE_URL",
@@ -222,6 +225,7 @@ const nullablePlaceholderKeys = new Set([
 ]);
 
 function looksLikePlaceholder(key, value) {
+  if (key === "QUICKSTART_OWNER_ID") return value.startsWith("replace-");
   if (
     key === "DATABASE_URL" ||
     key === "DATABASE_WORKER_COORDINATOR_URL" ||

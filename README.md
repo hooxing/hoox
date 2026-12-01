@@ -79,45 +79,34 @@ flowchart LR
 
 ## 快速开始
 
-### 环境要求
+在线体验 Demo：[https://hoox.aisay.cc](https://hoox.aisay.cc)（暂不提供访客账号）。
 
-- Node.js `24.18.0`、Corepack 与 pnpm `10.15.1`
-- Docker Compose v2
-- E2B Sandbox（也可在后台选择 CubeSandbox 或腾讯云 AGS）
-- 任意 OpenAI 兼容模型端点；模型和 E2B 密钥均在后台配置
+**前置条件：** Git、Node.js `24.18.0`、Corepack/pnpm `10.15.1`、已启动的 Docker Compose v2。首次构建和镜像下载通常需 10–30 分钟；已有依赖时约 5–15 分钟。模型调用需要一个 OpenAI-compatible API Key；生成和交付文件还需要 Sandbox 账号（例如 [E2B](https://e2b.dev/)），申请后在后台「设置 → Sandbox」填写凭据。没有 Sandbox 时仍可创建管理员、导入 Agent、配置模型并体验不依赖沙箱的文本对话；文件工具不可用。
 
-Compose 默认提供 MinIO；启用 `local-postgres` profile 后另提供本地 PostgreSQL 17。也可改用外部专用 PostgreSQL。完整准备说明见[开发环境准备](docs/development.md)。
+1. 克隆并安装依赖：
+   ```sh
+   git clone https://github.com/hooxing/hoox.git
+   cd hoox
+   corepack pnpm install --frozen-lockfile
+   ```
+2. 一键启动隔离的 PostgreSQL、MinIO 与全部应用服务：
+   ```sh
+   corepack pnpm quickstart
+   ```
+   首次运行会生成随机本地凭据并仅写入 `.env`（文件权限受限）。Compose project 名由仓库绝对路径生成并写入 `.env` 固定，不同 clone/worktree 使用不同 project 名和卷；若本 clone 的 project 已有容器/卷，启动会停止并提示，不会接管或清理既有资源。端口仍是固定本地端口，冲突时停止退出，不会杀进程。每次创建的容器和卷带有本次随机所有权标记；数据库和对象存储只绑定回环地址。
+3. 打开 `http://127.0.0.1:4174/admin/`，按本机首次设置流程创建管理员；回环访问不需要安装令牌。后台配置模型 Provider、模型和 API Key。
+4. 在后台「Agent 配置」选择「导入 YAML」，导入 `examples/agents/general-work-assistant.yaml`，再按需发布并开始对话。导入是显式操作，不会修改已有 Agent；要生成/下载文件，请先配置 Sandbox。
 
-### 首次配置（macOS、Linux、Windows）
+### 常见问题
 
-本地 PostgreSQL 由 `local-postgres` profile 显式启用。启用前必须将 `.env` 中的 `POSTGRES_BOOTSTRAP_PASSWORD` 设为非空本地密码，并与 `DATABASE_BOOTSTRAP_URL` 密码一致；替换其余占位配置。
+- **端口冲突：** 启动器会报告冲突端口且不会杀进程。停止你确认属于自己的占用服务后重试；不要为了启动而关闭现有 PostgreSQL、MinIO 或 SeaweedFS。
+- **Docker 未就绪：** 启动 Docker Desktop/Engine，确认 `docker compose version` 可用后重试。
+- **迁移失败：** 查看终端错误，确认 `.env` 未被手工改坏；修正原因后可执行 `corepack pnpm db:migrate:up` 重试迁移；若角色 bootstrap 尚未完成，再执行 `corepack pnpm db:roles:bootstrap`。不要修改已执行迁移或手工改 checksum。
+- **模型无响应：** 检查后台 Provider 的 endpoint、模型 ID、Key 和网络连通性；Key 不应写入仓库或日志。
+- **Sandbox/文件失败：** 在后台 Sandbox 设置中核对 Provider 与凭据。无 Sandbox 时可进行普通文本对话，但不能完成沙箱文件生成与交付。
+- **如何安全清理：** 执行 `corepack pnpm quickstart:clean`。命令会列出本次所有权标记匹配的容器和卷，输入 `yes` 后才删除；同名 project 中没有本次标记的资源会保留。此操作会永久删除本次 PostgreSQL/MinIO 数据；需要保留数据时不要确认。最后可自行备份或删除本机 `.env`。
 
-```sh
-cp .env.example .env
-corepack pnpm install --frozen-lockfile
-docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .env up -d
-corepack pnpm db:setup
-```
-
-Windows PowerShell 使用 `Copy-Item .env.example .env` 完成复制。
-
-`.env` 只保存在本机。若使用外部 PostgreSQL，保留原命令 `docker compose -f docker-compose.dev.yml --env-file .env up -d`，只启动 MinIO。配置范围见[配置参考](docs/reference/configuration.md)。
-
-### 启动开发工作台
-
-```sh
-corepack pnpm dev:up
-```
-
-首次打开 `http://127.0.0.1:4173/admin/` 创建管理员，再在后台配置 E2B 与任意 OpenAI 兼容模型，即可执行第一个任务。CubeSandbox、腾讯云 AGS 是可选方案。Windows 也可使用 `./scripts/start-development.ps1`。
-
-### 验证工程基线
-
-```sh
-corepack pnpm check:clean-workspace
-```
-
-真实 PostgreSQL、CubeSandbox、E2B 等外部服务测试默认按用途单独执行，不会被普通单元测试静默触发。完整命令见[命令参考](docs/reference/commands.md)。
+手动配置和完整开发命令见[开发环境准备](docs/development.md)；工程检查见[命令参考](docs/reference/commands.md)。
 
 ## 仓库结构
 

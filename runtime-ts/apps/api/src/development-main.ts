@@ -16,8 +16,24 @@ try {
     throw new Error("API_NOT_READY");
   }
   console.info("API 开发进程已启动");
-} catch {
-  // 入口只输出稳定信息；配置、数据库驱动异常和秘密值都不能进入控制台。
+} catch (error) {
+  // 入口只输出稳定信息；仅 Quickstart 诊断模式可显示严格脱敏的错误摘要。
   console.error("API 开发进程启动失败");
+  if (process.env.HOOX_QUICKSTART_DIAGNOSTICS === "true" && error instanceof Error) {
+    let diagnostic = error.message;
+    const environmentValues = Object.values(process.env).filter(
+      (value): value is string => value !== undefined && value.length >= 4,
+    );
+    for (const value of environmentValues) {
+      diagnostic = diagnostic.replaceAll(value, "[REDACTED]");
+      diagnostic = diagnostic.replaceAll(encodeURIComponent(value), "[REDACTED]");
+    }
+    diagnostic = diagnostic.replace(/postgres(?:ql)?:\/\/[^\s'"<>]+/giu, "[REDACTED_DATABASE_URL]");
+    diagnostic = diagnostic.replace(
+      /(?:password|secret|token|credential|api[_-]?key)(\s*[:=]\s*)[^\s,;]+/giu,
+      "$1[REDACTED]",
+    );
+    console.error(`API 启动诊断（脱敏）：${error.name}: ${diagnostic.slice(0, 500)}`);
+  }
   process.exitCode = 1;
 }

@@ -1,0 +1,82 @@
+services:
+  postgres:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: agent_runtime_dev
+      POSTGRES_USER: ${POSTGRES_BOOTSTRAP_USER:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?required}
+    ports:
+      - 127.0.0.1:${POSTGRES_HOST_PORT:?required}:5432
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+  minio:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
+    # MinIO 已撤下官方公开镜像；固定摘要指向公开的上游未修改字节副本。
+    image: dappros/minio@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0
+    command: server /data --console-address :9001
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    ports:
+      - 127.0.0.1:${MINIO_HOST_PORT:?required}:9000
+      - 127.0.0.1:${MINIO_CONSOLE_HOST_PORT:?required}:9001
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:9000/minio/health/live
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+  minio-init:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
+    # MinIO Client 上游已归档；使用其最后版的签名重建镜像并固定多架构摘要。
+    image: heyvaldemar/minio-client@sha256:738912df80015b817bbd49bb8c6c0323de1b482e680098ab84b156816100954c
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+      S3_BUCKET: ${S3_BUCKET:-agent-runtime-dev}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?required}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?required}
+      SKILL_PUBLISHER_S3_ACCESS_KEY_ID: ${SKILL_PUBLISHER_S3_ACCESS_KEY_ID:?required}
+      SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY: ${SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY:?required}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set runtime http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "runtime/$${S3_BUCKET}"
+        mc anonymous set none "runtime/$${S3_BUCKET}"
+        mc admin user add runtime "$${S3_ACCESS_KEY_ID}" "$${S3_SECRET_ACCESS_KEY}"
+        mc admin policy attach runtime readwrite --user "$${S3_ACCESS_KEY_ID}"
+        mc admin user add runtime "$${SKILL_PUBLISHER_S3_ACCESS_KEY_ID}" "$${SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY}"
+        mc admin policy attach runtime readwrite --user "$${SKILL_PUBLISHER_S3_ACCESS_KEY_ID}"
+volumes:
+  postgres_data:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
+  minio_data:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}

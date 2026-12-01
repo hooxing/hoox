@@ -1,6 +1,7 @@
 name: 持续集成
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -60,6 +61,49 @@ jobs:
 
       - name: 生产配置契约与依赖漏洞审计
         run: pnpm config:check:production && pnpm security:audit:production
+
+
+  developer-quickstart:
+    name: 开发者快速上手（Compose E2E）
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 记录端到端验证起始时间
+        id: quickstart_timer
+        run: echo "started_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 确认隔离 Compose project 未被预先使用
+        run: node scripts/assert-quickstart-isolated.mjs
+
+      - name: 按 README 一键启动完整开发环境
+        run: pnpm quickstart
+
+      - name: 验证首次管理员设置并导入示例 Agent
+        env:
+          QUICKSTART_STARTED_AT: ${{ steps.quickstart_timer.outputs.started_at }}
+        run: node scripts/verify-quickstart-ci.mjs
+        id: verify-agent
+
+      - name: 清理并验证仅移除 Quickstart 创建的容器与卷
+        if: ${{ always() }}
+        run: node scripts/cleanup-quickstart-ci.mjs
 
   process-portability:
     name: 进程骨架（${{ matrix.os }}）

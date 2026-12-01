@@ -51,19 +51,34 @@ See the [roadmap](docs/roadmap.md) for remaining work and the [v0.1.0 release no
 
 ## Quick start
 
-Requirements: Node.js `24.18.0` with Corepack and pnpm `10.15.1`, Docker Compose v2, an E2B sandbox (CubeSandbox and Tencent Cloud AGS are optional) and any OpenAI-compatible model endpoint. Model and sandbox keys are configured in the admin console. See the [development setup](docs/development.md) (Chinese) for details.
+Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently available).
 
-```sh
-cp .env.example .env
-corepack pnpm install --frozen-lockfile
-docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .env up -d
-corepack pnpm db:setup
-corepack pnpm dev:up
-```
+**Requirements:** Git, Node.js `24.18.0`, Corepack/pnpm `10.15.1`, and a running Docker Compose v2. First build and image downloads usually take 10–30 minutes; with dependencies cached, allow 5–15 minutes. Model calls require an OpenAI-compatible API key. Generating and delivering files also requires a Sandbox account (for example, [E2B](https://e2b.dev/)); add its credentials under **Settings → Sandbox** in the admin console. Without a Sandbox, you can create an administrator, import an Agent, configure a model, and try text conversations that do not require sandbox tools, but file tools are unavailable.
 
-Before enabling the `local-postgres` profile, set a non-empty local `POSTGRES_BOOTSTRAP_PASSWORD` in `.env` that matches the password in `DATABASE_BOOTSTRAP_URL`, and replace the remaining placeholders. On Windows PowerShell use `Copy-Item .env.example .env`. To use an external PostgreSQL, run `docker compose -f docker-compose.dev.yml --env-file .env up -d` instead, which starts MinIO only.
+1. Clone the repository and install dependencies:
+   ```sh
+   git clone https://github.com/hooxing/hoox.git
+   cd hoox
+   corepack pnpm install --frozen-lockfile
+   ```
+2. Start isolated PostgreSQL, MinIO, and all application services:
+   ```sh
+   corepack pnpm quickstart
+   ```
+   The first run generates random local credentials stored only in a permission-restricted `.env`. Port conflicts stop startup with a message; the script never kills processes or removes data. Services bind to loopback, and Compose uses its own `hoox-quickstart` project and volumes.
+3. Open `http://127.0.0.1:4174/admin/`, create the local administrator using the existing first-run setup, then configure a model provider, model, and API key. Loopback setup does not require an installation token.
+4. In **Agent Configuration**, choose **Import YAML** and import `examples/agents/general-work-assistant.yaml`; publish it as needed and start a conversation. Import is explicit and does not modify existing Agents. Configure a Sandbox before requesting generated/downloadable files.
 
-Then open `http://127.0.0.1:4173/admin/`, create the administrator, configure E2B and a model in the admin console, and run your first task.
+### FAQ
+
+- **Port conflict:** The script reports the occupied port and does not terminate processes. Stop only a service you recognize and own, then retry. Do not stop existing PostgreSQL, MinIO, or SeaweedFS services just to start Hoox.
+- **Docker is not ready:** Start Docker Desktop/Engine and verify `docker compose version`, then retry.
+- **Migration failed:** Review the error and check that `.env` has not been manually corrupted, then rerun `corepack pnpm db:setup`. Never edit an applied migration or checksum.
+- **Model does not respond:** Check the provider endpoint, model ID, API key, and network access in the admin console. Do not commit keys or put them in logs.
+- **Sandbox/files failed:** Check the provider and credentials under Sandbox settings. Text conversations that do not require sandbox tools remain available without a Sandbox; sandbox file generation/delivery does not.
+- **Safely remove this quickstart:** Use `.tmp/development-runtime/pids.json` to identify and stop only this run app processes, then remove only its Compose project: `docker compose --project-name hoox-quickstart --env-file .env -f docker-compose.quickstart.yml down --volumes`. This deletes this project PostgreSQL/MinIO data; verify the project name and back up anything needed first. Never run an unscoped `down -v` or delete other Compose volumes. Back up or remove the local `.env` separately.
+
+See [development setup](docs/development.md) for manual configuration and [command reference](docs/reference/commands.md) for engineering checks.
 
 ## Architecture in brief
 

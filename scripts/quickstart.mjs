@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 
@@ -28,6 +28,31 @@ function run(command, commandArgs, options = {}) {
   if (result.error || result.status !== 0)
     throw new Error(`${command} 命令失败${result.error ? `：${result.error.message}` : ""}`);
 }
+function dockerList(commandArgs) {
+  const result = spawnSync("docker", commandArgs, { encoding: "utf8" });
+  if (result.status !== 0)
+    throw new Error(result.stderr || "无法检查 Docker 资源；为保护数据已停止。");
+  return result.stdout.trim().split(/\r?\n/u).filter(Boolean);
+}
+function assertProjectEmpty() {
+  const containers = dockerList([
+    "ps",
+    "-aq",
+    "--filter",
+    `label=com.docker.compose.project=${project}`,
+  ]);
+  const volumes = dockerList([
+    "volume",
+    "ls",
+    "-q",
+    "--filter",
+    `label=com.docker.compose.project=${project}`,
+  ]);
+  if (containers.length || volumes.length)
+    throw new Error(
+      `Compose project ${project} 已有容器（${containers.length}）或卷（${volumes.length}）。为避免接管或删除既有数据，拒绝启动；请自行确认所有权后另选 project 名，勿直接清理。`,
+    );
+}
 function secret() {
   return randomBytes(32).toString("base64url");
 }
@@ -45,6 +70,8 @@ try {
   const docker = spawnSync("docker", ["compose", "version"], { cwd: root, stdio: "ignore" });
   if (docker.status !== 0)
     throw new Error("Docker Compose v2 不可用；请先启动 Docker Desktop/Engine。");
+  assertProjectEmpty();
+  const ownerId = randomUUID();
   const ports = {
     POSTGRES_HOST_PORT: 55432,
     MINIO_HOST_PORT: 19110,
@@ -69,6 +96,7 @@ try {
     hoox_webhook_dispatcher: secret(),
   };
   const env = {
+    QUICKSTART_OWNER_ID: ownerId,
     POSTGRES_HOST_PORT: String(ports.POSTGRES_HOST_PORT),
     POSTGRES_BOOTSTRAP_USER: "database_admin",
     POSTGRES_BOOTSTRAP_PASSWORD: bootstrapPassword,

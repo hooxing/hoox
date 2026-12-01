@@ -1,19 +1,48 @@
 import { spawnSync } from "node:child_process";
 
 const project = "hoox-quickstart";
-function docker(args) {
-  const result = spawnSync("docker", args, { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(result.stderr || "Docker resource inspection failed");
-  return result.stdout.trim().split(/\r?\n/u).filter(Boolean);
+const guardVolume = "hoox-quickstart-preexisting-guard";
+function run(args, allowFailure = false) {
+  const result = spawnSync(args[0], args.slice(1), { encoding: "utf8" });
+  if (!allowFailure && result.status !== 0)
+    throw new Error(result.stderr || `${args.join(" ")} failed`);
+  return result;
 }
-const containers = docker(["ps", "-aq", "--filter", `label=com.docker.compose.project=${project}`]);
-const volumes = docker([
+const initialContainers = run([
+  "docker",
+  "ps",
+  "-aq",
+  "--filter",
+  `label=com.docker.compose.project=${project}`,
+]).stdout.trim();
+const initialVolumes = run([
+  "docker",
   "volume",
   "ls",
   "-q",
   "--filter",
   `label=com.docker.compose.project=${project}`,
+]).stdout.trim();
+if (initialContainers || initialVolumes)
+  throw new Error(`Compose project ${project} has pre-existing containers or volumes`);
+run([
+  "docker",
+  "volume",
+  "create",
+  "--label",
+  `com.docker.compose.project=${project}`,
+  guardVolume,
 ]);
-if (containers.length || volumes.length)
-  throw new Error(`Refusing to run: project ${project} already owns containers or volumes`);
-console.log(`Compose project ${project} has no pre-existing containers or volumes.`);
+const blocked = run(["node", "scripts/quickstart.mjs"], true);
+const guardExists = run([
+  "docker",
+  "volume",
+  "ls",
+  "-q",
+  "--filter",
+  `name=${guardVolume}`,
+]).stdout.trim();
+run(["docker", "volume", "rm", guardVolume]);
+if (blocked.status === 0 || !blocked.stderr.includes("拒绝启动") || guardExists !== guardVolume)
+  throw new Error("Quickstart did not safely refuse a pre-existing Compose project volume");
+console.log("Quickstart safely refuses a pre-existing project volume without removing it.");

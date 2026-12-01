@@ -78,7 +78,8 @@
     "dev:trajectory": "corepack pnpm --filter @hoox/trajectory build && corepack pnpm --filter @hoox/trajectory-web build && node --env-file-if-exists=.env runtime-ts/apps/trajectory-web/dist/bin.js",
     "security:audit:production": "corepack pnpm audit --prod --audit-level=moderate",
     "dev:up": "node scripts/start-development.mjs",
-    "quickstart": "node scripts/quickstart.mjs"
+    "quickstart": "node scripts/quickstart.mjs",
+    "quickstart:clean": "node scripts/cleanup-quickstart.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.82.1",

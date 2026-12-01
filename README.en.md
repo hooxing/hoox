@@ -65,7 +65,7 @@ Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently
    ```sh
    corepack pnpm quickstart
    ```
-   The first run generates random local credentials stored only in a permission-restricted `.env`. Port conflicts stop startup with a message; the script never kills processes or removes data. Services bind to loopback, and Compose uses its own `hoox-quickstart` project and volumes.
+   The first run generates random local credentials stored only in a permission-restricted `.env`. Port conflicts, or existing containers/volumes in the `hoox-quickstart` project, stop startup; the script never takes over or removes existing resources. Containers and volumes created by each run carry a unique ownership marker. Services bind to loopback.
 3. Open `http://127.0.0.1:4174/admin/`, create the local administrator using the existing first-run setup, then configure a model provider, model, and API key. Loopback setup does not require an installation token.
 4. In **Agent Configuration**, choose **Import YAML** and import `examples/agents/general-work-assistant.yaml`; publish it as needed and start a conversation. Import is explicit and does not modify existing Agents. Configure a Sandbox before requesting generated/downloadable files.
 
@@ -73,10 +73,10 @@ Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently
 
 - **Port conflict:** The script reports the occupied port and does not terminate processes. Stop only a service you recognize and own, then retry. Do not stop existing PostgreSQL, MinIO, or SeaweedFS services just to start Hoox.
 - **Docker is not ready:** Start Docker Desktop/Engine and verify `docker compose version`, then retry.
-- **Migration failed:** Review the error and check that `.env` has not been manually corrupted, then rerun `corepack pnpm db:setup`. Never edit an applied migration or checksum.
+- **Migration failed:** Review the error and check that `.env` has not been manually corrupted, then retry migrations with `corepack pnpm db:migrate:up`; if role bootstrap did not finish, run `corepack pnpm db:roles:bootstrap` first. Never edit an applied migration or checksum.
 - **Model does not respond:** Check the provider endpoint, model ID, API key, and network access in the admin console. Do not commit keys or put them in logs.
 - **Sandbox/files failed:** Check the provider and credentials under Sandbox settings. Text conversations that do not require sandbox tools remain available without a Sandbox; sandbox file generation/delivery does not.
-- **Safely remove this quickstart:** Use `.tmp/development-runtime/pids.json` to identify and stop only this run app processes, then remove only its Compose project: `docker compose --project-name hoox-quickstart --env-file .env -f docker-compose.quickstart.yml down --volumes`. This deletes this project PostgreSQL/MinIO data; verify the project name and back up anything needed first. Never run an unscoped `down -v` or delete other Compose volumes. Back up or remove the local `.env` separately.
+- **Safely remove this quickstart:** Run `corepack pnpm quickstart:clean`. It lists containers and volumes with this run’s ownership marker and deletes them only after you type `yes`; unmarked resources in the same project are retained. This permanently deletes this run’s PostgreSQL/MinIO data, so do not confirm if you need it. Back up or remove the local `.env` separately.
 
 See [development setup](docs/development.md) for manual configuration and [command reference](docs/reference/commands.md) for engineering checks.
 

@@ -111,6 +111,7 @@ export const optionalEnvironmentKeys = Object.freeze([
   "OTEL_EXPORT_SAMPLE_RATE",
   "OTEL_EXPORT_CONTENT_ENABLED",
   "POSTGRES_HOST_PORT",
+  "QUICKSTART_OWNER_ID",
   "POSTGRES_BOOTSTRAP_USER",
   "POSTGRES_BOOTSTRAP_PASSWORD",
   "THREAD_CONTEXT_COMPACTION_SOFT_LIMIT_PERCENT",
@@ -171,6 +172,7 @@ export const optionalEnvironmentKeys = Object.freeze([
 ]);
 
 const placeholderOnlyKeys = new Set([
+  "QUICKSTART_OWNER_ID",
   "HOOX_TOKEN",
   "POSTGRES_BOOTSTRAP_PASSWORD",
   "DATABASE_URL",

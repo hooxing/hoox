@@ -1,5 +1,7 @@
 services:
   postgres:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
     image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
@@ -19,6 +21,8 @@ services:
       retries: 20
       start_period: 5s
   minio:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
     # MinIO 已撤下官方公开镜像；固定摘要指向公开的上游未修改字节副本。
     image: dappros/minio@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0
     command: server /data --console-address :9001
@@ -42,6 +46,8 @@ services:
       retries: 20
       start_period: 5s
   minio-init:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
     # MinIO Client 上游已归档；使用其最后版的签名重建镜像并固定多架构摘要。
     image: heyvaldemar/minio-client@sha256:738912df80015b817bbd49bb8c6c0323de1b482e680098ab84b156816100954c
     restart: "no"
@@ -69,4 +75,8 @@ services:
         mc admin policy attach runtime readwrite --user "$${SKILL_PUBLISHER_S3_ACCESS_KEY_ID}"
 volumes:
   postgres_data:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}
   minio_data:
+    labels:
+      com.hoox.quickstart.owner: ${QUICKSTART_OWNER_ID:?required}

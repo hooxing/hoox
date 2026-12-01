@@ -4450,6 +4450,119 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       },
       metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
     });
+    async function recordArtifact(
+      id: string,
+      recordedAttempt: string,
+      mediaType: string,
+      published: boolean,
+    ) {
+      await f.database(async (c) => {
+        // 此处只验证已发布元数据投影，不构造对象存储生命周期夹具。
+        await c.query("SET LOCAL session_replication_role=replica");
+        await c.query(
+          `INSERT INTO artifact_publications(tenant_id,id,thread_id,run_id,attempt_id,workspace_id,root_run_id,resource_id,resource_version_id,name,purpose,blob_reference_id,blob_purpose,blob_lifecycle_id,blob_incarnation_id,physical_object_key,digest,media_type,size)
+           SELECT tenant_id,$2,thread_id,run_id,$3,workspace_id,root_run_id,'res','v1',$2,'diagnostic','ref','resource',gen_random_uuid(),gen_random_uuid(),'object',repeat('a',64),$4,1
+           FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$5`,
+          [lease.tenantId, id, recordedAttempt, mediaType, lease.plannedRunId],
+        );
+        if (published)
+          await c.query(
+            "INSERT INTO artifact_publication_settlements(tenant_id,artifact_id,target) VALUES($1,$2,'published')",
+            [lease.tenantId, id],
+          );
+      });
+    }
+    expect(await f.evaluations.getBatchCase(admin2UserId, path)).toMatchObject({
+      contentAccess: true,
+      content: { actualArtifacts: [] },
+    });
+    await recordArtifact("结果.txt", attemptId, "text/plain", true);
+    await recordArtifact("未发布.txt", attemptId, "text/plain", false);
+    const crossTenant = await f.evaluations.getBatchCase(admin2UserId, path);
+    expect(crossTenant).toMatchObject({
+      contentAccess: true,
+      run: { tenantId: admin1TenantId },
+      content: { actualArtifacts: [{ name: "结果.txt", mediaType: "text/plain" }] },
+    });
+    expect(await f.evaluations.getBatchCase(operatorUserId, path)).not.toHaveProperty("content");
+    const oldAudit = await f.database((c) =>
+      c.query<{ audit_id: string }>(
+        "SELECT audit_id FROM admin_run_content_access_audits WHERE actor_user_id=$1 AND attempt_id=$2 AND query_summary->>'reason'='评测结果详情' LIMIT 1",
+        [admin2UserId, attemptId],
+      ),
+    );
+    await withTransaction(control, async (c) => {
+      await c.query(
+        `SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true),
+          set_config('app.evaluation_cell_suite',$3,true),set_config('app.evaluation_cell_batch',$4,true),
+          set_config('app.evaluation_cell_case',$5,true),set_config('app.evaluation_cell_attempt',$6,true),
+          set_config('app.evaluation_cell_audit',$7,true)`,
+        [
+          admin2UserId,
+          lease.tenantId,
+          path.suiteId,
+          path.batchId,
+          path.caseId,
+          attemptId,
+          required(oldAudit.rows[0], "缺少单格审计").audit_id,
+        ],
+      );
+      expect((await c.query("SELECT * FROM admin_evaluation_cell_artifacts")).rows).toEqual([]);
+      const audit = `cross_tenant_settlement_${suffix}`;
+      await c.query(
+        `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
+         VALUES($1,$2,$3,$4,$5,'{"reason":"评测结算"}',1)`,
+        [audit, admin2UserId, lease.tenantId, lease.plannedRunId, attemptId],
+      );
+      await c.query(
+        "SELECT set_config('app.run_content_audit_id',$1,true),set_config('app.evaluation_cell_audit',$1,true)",
+        [audit],
+      );
+      expect((await c.query("SELECT * FROM admin_evaluation_artifact_evidence")).rows).toEqual([]);
+      expect((await c.query("SELECT * FROM admin_evaluation_cell_artifacts")).rows).toEqual([]);
+    });
+    const downgraded = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql.includes("FROM admin_evaluation_cell_artifacts"))
+          await f.database((c) =>
+            c.query("UPDATE platform_control_operators SET role='operator' WHERE user_id=$1", [
+              admin2UserId,
+            ]),
+          );
+      }),
+    );
+    try {
+      const noLongerAllowed = await downgraded.getBatchCase(admin2UserId, path);
+      expect(noLongerAllowed).toMatchObject({ contentAccess: false });
+      expect(noLongerAllowed).not.toHaveProperty("content");
+    } finally {
+      await f.database((c) =>
+        c.query("UPDATE platform_control_operators SET role='admin' WHERE user_id=$1", [
+          admin2UserId,
+        ]),
+      );
+    }
+    await recordArtifact("类型超限.txt", attemptId, "x".repeat(129), true);
+    await f.database((c) =>
+      c.query(
+        `UPDATE run_events SET payload=payload||jsonb_build_object('oversized',repeat('x',45000)) WHERE tenant_id=$1 AND attempt_id=$2 AND sequence<3`,
+        [lease.tenantId, attemptId],
+      ),
+    );
+    const overBudget = await f.evaluations.getBatchCase(admin2UserId, path);
+    expect(overBudget).toMatchObject({ contentAccess: true });
+    expect(overBudget).not.toHaveProperty("content.actualArtifacts");
+    expect(overBudget).not.toHaveProperty("content.actualToolCalls");
+    await f.database(async (c) => {
+      await c.query(
+        "UPDATE run_events SET payload=payload-'oversized' WHERE tenant_id=$1 AND attempt_id=$2 AND sequence<3",
+        [lease.tenantId, attemptId],
+      );
+      await c.query(
+        "DELETE FROM artifact_publication_settlements WHERE tenant_id=$1 AND artifact_id='类型超限.txt'",
+        [lease.tenantId],
+      );
+    });
     const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 3 });
     expect(trajectory.attemptId).toBe(attemptId);
     expect(trajectory.events[1]).not.toHaveProperty("content.arguments");
@@ -4468,9 +4581,23 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     ).not.toHaveProperty("content");
     await f.database((c) =>
       c.query(
+        "UPDATE evaluation_tool_argument_evidence SET capture_status='partial' WHERE attempt_id=$1",
+        [attemptId],
+      ),
+    );
+    expect(await f.evaluations.getBatchCase(admin1UserId, path)).toHaveProperty(
+      "content.actualToolCalls",
+      [{ toolName: "run_code" }, { toolName: "lookup" }],
+    );
+    await f.database((c) =>
+      c.query(
         "UPDATE evaluation_tool_argument_evidence SET expires_at=now()-interval '1 second' WHERE attempt_id=$1",
         [attemptId],
       ),
+    );
+    expect(await f.evaluations.getBatchCase(admin1UserId, path)).toHaveProperty(
+      "content.actualToolCalls",
+      [{ toolName: "run_code" }, { toolName: "lookup" }],
     );
     const expired = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
     expect(expired.evidenceStatus).toBe("partial");
@@ -4492,12 +4619,25 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         [lease.tenantId, `${attemptId}_later`],
       );
     });
+    await recordArtifact("另一 Attempt.txt", `${attemptId}_later`, "text/plain", true);
     expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
-      content: { finalReply: "已核对" },
+      content: {
+        finalReply: "已核对",
+        actualArtifacts: [{ name: "结果.txt", mediaType: "text/plain" }],
+      },
     });
     expect((await f.evaluations.getCaseTrajectory(admin1UserId, path, {})).attemptId).toBe(
       attemptId,
     );
+    await f.database((c) =>
+      c.query("DELETE FROM run_events WHERE tenant_id=$1 AND attempt_id=$2", [
+        lease.tenantId,
+        attemptId,
+      ]),
+    );
+    const expiredEvents = await f.evaluations.getBatchCase(admin1UserId, path);
+    expect(expiredEvents).toMatchObject({ contentAccess: true, evidenceStatus: "expired" });
+    expect(expiredEvents).not.toHaveProperty("content.actualToolCalls");
     const retentionIssues: string[] = [];
     const broken = new PgEvaluationDriver(
       control,

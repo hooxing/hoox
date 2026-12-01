@@ -10,6 +10,7 @@ const v47 = m(47, "agent_revision_creator_names");
 const v48 = m(48, "agent_creator_display_name_acl");
 const v49 = m(49, "p2_evaluation_result_artifacts");
 const v50 = m(50, "p2_remove_evaluation_publication_gate");
+const v51 = m(51, "p2_audited_evaluation_details");
 const all = [v43, v44, v45, v46, v47, v48, v49, v50];
 
 describe("迁移运行器的运行时 ACL 处理路径", () => {
@@ -19,6 +20,7 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["仅 0044 待执行（0045 尚未加入目录）", { migrations: [v43, v44], pending: [v44] }, "verify"],
     ["0046-0050 同批待执行", { migrations: all, pending: [v46, v47, v48, v49, v50] }, "verify"],
     ["仅 0050 待执行（0049 已应用）", { migrations: all, pending: [v50] }, "verify"],
+    ["仅 0051 待执行（0050 已应用）", { migrations: [...all, v51], pending: [v51] }, "verify"],
     ["无待执行迁移，最新为 0050", { migrations: all, pending: [] }, "verify"],
     ["全新建库：43 与 0044-0050 同批", { migrations: all, pending: all }, "bootstrap"],
     [

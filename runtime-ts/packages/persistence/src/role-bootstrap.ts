@@ -1381,6 +1381,14 @@ async function hasAdminRunExplorerState(client: PoolClient, schema: string): Pro
   return result.rows[0]?.present === true;
 }
 
+async function hasEvaluationCellArtifacts(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT to_regclass(format('%I.admin_evaluation_cell_artifacts',$1::text)) IS NOT NULL AS present",
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAdminRunTrajectoryState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.admin_run_trajectory_directory',$1::text)) IS NOT NULL AS present",
@@ -3207,6 +3215,7 @@ async function assertAdminControlBoundary(
         "admin_evaluation_case_projection",
         "admin_evaluation_job_projection",
         "admin_evaluation_executor_scope",
+        "admin_evaluation_cell_artifacts",
         "admin_evaluation_artifact_evidence",
         "admin_evaluation_queue",
         "admin_run_import_attachments",
@@ -3218,7 +3227,17 @@ async function assertAdminControlBoundary(
       ],
     ],
   );
+  const evaluationCellArtifactsEnabled =
+    enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   for (const row of viewPrivileges.rows) {
+    if (row.view_name === "admin_evaluation_cell_artifacts") {
+      if (row.allowed !== evaluationCellArtifactsEnabled)
+        throw new PersistenceError(
+          "CONSTRAINT_VIOLATION",
+          `Admin Control 受限视图权限偏离白名单：${row.view_name}.SELECT`,
+        );
+      continue;
+    }
     const expected =
       row.view_name === "admin_runtime_statistics"
         ? enabled
@@ -4529,6 +4548,11 @@ async function grantAdminControlAccess(
         ${schema}.admin_evaluation_cell,${schema}.admin_evaluation_cell_snapshot,${schema}.admin_evaluation_cell_attempts,
         ${schema}.admin_evaluation_cell_events,${schema}.admin_evaluation_argument_review,${schema}.admin_evaluation_selected_run_usage TO ${control};
         GRANT SELECT,DELETE ON TABLE ${schema}.expired_evaluation_argument_evidence TO ${control}`);
+    }
+    if (await hasEvaluationCellArtifacts(client, context.schema)) {
+      await client.query(
+        `GRANT SELECT ON TABLE ${schema}.admin_evaluation_cell_artifacts TO ${control}`,
+      );
     }
     if (await hasEvaluationGateState(client, context.schema)) {
       await client.query(

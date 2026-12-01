@@ -1013,13 +1013,41 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         `REVOKE SELECT(display_name) ON TABLE "${target.context.schema}".user_accounts FROM "${target.context.adminControlRole}"`,
       );
 
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(50);
+      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
       const privileges = await target.pool.query<{ display_name: boolean; email: boolean }>(
         `SELECT has_column_privilege($1,format('%I.user_accounts',$2::text),'display_name','SELECT') AS display_name,
                 has_column_privilege($1,format('%I.user_accounts',$2::text),'email','SELECT') AS email`,
         [target.context.adminControlRole, target.context.schema],
       );
       expect(privileges.rows).toEqual([{ display_name: true, email: false }]);
+      const verifyArtifactAccess = () =>
+        target.pool.query(
+          `SELECT has_table_privilege($1,format('%I.admin_evaluation_cell_artifacts',$3::text),'SELECT') AS detail_control,
+                has_table_privilege($2,format('%I.admin_evaluation_cell_artifacts',$3::text),'SELECT') AS detail_runtime,
+                has_table_privilege($1,format('%I.artifact_publications',$3::text),'SELECT') AS raw_control`,
+          [target.context.adminControlRole, target.context.runtimeRole, target.context.schema],
+        );
+      await expect(verifyArtifactAccess()).resolves.toMatchObject({
+        rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
+      });
+      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 50,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).resolves.toHaveLength(50);
+      await expect(
+        target.pool.query("SELECT to_regclass($1) AS projection", [
+          `${target.context.schema}.admin_evaluation_cell_artifacts`,
+        ]),
+      ).resolves.toMatchObject({ rows: [{ projection: null }] });
+      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
+      await expect(verifyArtifactAccess()).resolves.toMatchObject({
+        rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
+      });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });
       await target.close();
@@ -5289,6 +5317,143 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expectedGeneration: 0,
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    const target = { actorUserId: manager.user.id, definitionId: published.id };
+    const recover = {
+      ...target,
+      revisionId: secondRevision.id,
+      expectedGeneration: 7,
+      idempotencyKey: "agent-recover-v2",
+    };
+    await expect(repository.publish(recover)).resolves.toMatchObject({
+      status: "published",
+      currentRevisionId: secondRevision.id,
+      generation: 8,
+    });
+    expect(await repository.readCurrentPublished(manager.tenant.id, published.id)).toMatchObject({
+      id: secondRevision.id,
+    });
+    expect(await repository.readCurrentPublished(other.tenant.id, published.id)).toBeUndefined();
+
+    const rejectedKey = "agent-republish-revoked-noncurrent";
+    const facts = () =>
+      administrativePool.query(
+        `SELECT d.current_revision_id,d.generation,d.status,
+        (SELECT count(*)::int FROM "${schema}".agent_definition_audits a WHERE a.definition_id=d.id) AS audits,
+        EXISTS(SELECT 1 FROM "${schema}".agent_definition_commands k WHERE k.idempotency_key=$2) AS command
+       FROM "${schema}".agent_definitions d WHERE d.id=$1`,
+        [published.id, rejectedKey],
+      );
+    const beforeRejected = (await facts()).rows;
+    await expect(
+      repository.publish({
+        ...target,
+        revisionId: draft.revision.id,
+        expectedGeneration: 8,
+        idempotencyKey: rejectedKey,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONSTRAINT_VIOLATION",
+      message: expect.stringContaining("撤销"),
+    });
+    expect((await facts()).rows).toEqual(beforeRejected);
+    expect(beforeRejected[0]).toMatchObject({
+      current_revision_id: secondRevision.id,
+      generation: "8",
+      command: false,
+    });
+
+    const disable = await repository.deactivate({
+      ...target,
+      expectedGeneration: 8,
+      idempotencyKey: "agent-disable-before-recover",
+    });
+    expect(disable.currentRevisionId).toBe(secondRevision.id);
+    await expect(
+      repository.publish({
+        ...recover,
+        expectedGeneration: 9,
+        idempotencyKey: "agent-republish-disabled-current",
+      }),
+    ).resolves.toMatchObject({
+      status: "published",
+      currentRevisionId: secondRevision.id,
+      generation: 10,
+    });
+
+    const next = await repository.createDraftRevision({
+      ...target,
+      revisionId: "agent_scope_revision_3",
+      content,
+      expectedGeneration: 10,
+      idempotencyKey: "agent-revision-create-3",
+    });
+    await repository.publish({
+      ...target,
+      revisionId: next.id,
+      expectedGeneration: 11,
+      idempotencyKey: "agent-publish-scope-3",
+    });
+    const publishRace = {
+      ...recover,
+      expectedGeneration: 12,
+      idempotencyKey: "agent-publish-race",
+    };
+    const revokeRace = {
+      ...target,
+      revisionId: secondRevision.id,
+      reason: "并发撤销",
+      expectedGeneration: 12,
+      idempotencyKey: "agent-revoke-race",
+    };
+    const { concurrent } = await withTransaction(administrativePool, async (client) => {
+      await client.query(`SELECT 1 FROM "${schema}".agent_definitions WHERE id=$1 FOR UPDATE`, [
+        published.id,
+      ]);
+      const concurrent = Promise.allSettled([
+        repository.publish(publishRace),
+        repository.revoke(revokeRace),
+      ]);
+      await expect
+        .poll(
+          async () =>
+            (
+              await administrativePool.query(
+                `SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'
+          AND query LIKE '%FROM agent_definitions WHERE id=$1 FOR UPDATE'`,
+                [adminControlRole],
+              )
+            ).rowCount,
+          { timeout: 3000 },
+        )
+        .toBe(2);
+      return { concurrent };
+    });
+    const [publishResult, revokeResult] = await concurrent;
+    const current = await repository.readCurrentPublished(manager.tenant.id, published.id);
+    if (revokeResult.status === "fulfilled") {
+      expect(publishResult).toMatchObject({ status: "rejected", reason: { code: "CONFLICT" } });
+      expect(current?.id).toBe(next.id);
+      await expect(
+        repository.publish({ ...publishRace, expectedGeneration: 13 }),
+      ).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        message: expect.stringContaining("撤销"),
+      });
+    } else {
+      expect(revokeResult.reason).toMatchObject({ code: "CONFLICT" });
+      expect(publishResult).toMatchObject({ status: "fulfilled", value: { generation: 13 } });
+      expect(current?.id).toBe(secondRevision.id);
+      await expect(
+        repository.revoke({ ...revokeRace, expectedGeneration: 13 }),
+      ).resolves.toMatchObject({ status: "revoked", generation: 14 });
+      expect(
+        await repository.readCurrentPublished(manager.tenant.id, published.id),
+      ).toBeUndefined();
+      await expect(repository.publish(publishRace)).resolves.toMatchObject({ generation: 13 });
+      expect(
+        await repository.readCurrentPublished(manager.tenant.id, published.id),
+      ).toBeUndefined();
+    }
     const revokeDraft = await repository.createDraft({
       actorUserId: manager.user.id,
       id: "agent_revoke_test",

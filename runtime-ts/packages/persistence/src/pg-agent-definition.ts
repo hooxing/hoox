@@ -160,15 +160,18 @@ async function resolveAgentAccess(client: PoolClient, actorUserId: string) {
   return access;
 }
 
+async function requireAgentManager(client: PoolClient, actorUserId: string) {
+  if (!(await resolveAgentAccess(client, actorUserId)).canManage)
+    throw new AgentDefinitionAccessError();
+}
+
 async function admin<T>(
   pool: Pool,
   actorUserId: string,
   action: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   return withTransaction(pool, async (client) => {
-    if (!(await resolveAgentAccess(client, actorUserId)).canManage) {
-      throw new AgentDefinitionAccessError();
-    }
+    await requireAgentManager(client, actorUserId);
     return action(client);
   });
 }
@@ -452,6 +455,36 @@ async function readDefinition(
     [id],
   );
   return row.rows[0];
+}
+async function lockRevisionCommand(
+  client: PoolClient,
+  input: Pick<
+    AgentDefinitionCommandInput,
+    "actorUserId" | "definitionId" | "expectedGeneration"
+  > & {
+    revisionId: string;
+  },
+  action: "publish" | "revoke",
+) {
+  // 发布和撤销共用 Definition 行锁；锁内读取撤销事实，不能只看 Revision 状态列。
+  const definition = await readDefinition(client, input.definitionId, true);
+  await requireAgentManager(client, input.actorUserId);
+  if (!definition && action === "publish") throw new EvaluationRedesignError("NOT_FOUND");
+  if (!definition || Number(definition.generation) !== input.expectedGeneration)
+    throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+  const revision = await readRevision(client, input.revisionId);
+  if (!revision || revision.definition_id !== definition.id) {
+    if (action === "publish") throw new EvaluationRedesignError("NOT_FOUND");
+    throw new PersistenceError("CONSTRAINT_VIOLATION", "已发布 Revision 不存在");
+  }
+  if (action === "revoke" && revision.status !== "published")
+    throw new PersistenceError("CONSTRAINT_VIOLATION", "已发布 Revision 不存在");
+  if (revision.status === "revoked" || (await revocationExists(client, revision.id)))
+    throw new PersistenceError(
+      action === "revoke" ? "CONFLICT" : "CONSTRAINT_VIOLATION",
+      "Agent Revision 已撤销",
+    );
+  return { definition, revision };
 }
 async function scopeIds(
   client: PoolClient,
@@ -990,27 +1023,15 @@ export class PgAgentDefinitionRepository
       return await admin(this.pool, input.actorUserId, async (client) => {
         const request = { ...input };
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
-        if (!(await resolveAgentAccess(client, input.actorUserId)).canManage)
-          throw new AgentDefinitionAccessError();
+        await requireAgentManager(client, input.actorUserId);
         if (replay !== undefined) {
           return { ...(replay as StoredAgentDefinition), evaluationGateWarnings: [] };
         }
-        const definition = await readDefinition(client, input.definitionId, true);
-        if (!definition) throw new EvaluationRedesignError("NOT_FOUND");
-        if (Number(definition.generation) !== input.expectedGeneration)
-          throw new PersistenceError("CONFLICT", "Agent generation 已变化");
-        if (!["draft", "published", "disabled"].includes(definition.status))
-          throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent 当前状态不能发布");
-        const revision = await readRevision(client, input.revisionId);
-        if (!revision || revision.definition_id !== input.definitionId)
-          throw new EvaluationRedesignError("NOT_FOUND");
-        if (revision.status === "revoked")
-          throw new PersistenceError("CONSTRAINT_VIOLATION", "已撤销的 Agent Revision 不能发布");
+        const { revision } = await lockRevisionCommand(client, input, "publish");
         await validateRevisionReferences(client, decodeRevisionContent(revision), {
           requireActiveProvider: true,
         });
-        if (!(await resolveAgentAccess(client, input.actorUserId)).canManage)
-          throw new AgentDefinitionAccessError();
+        await requireAgentManager(client, input.actorUserId);
         await client.query(
           "UPDATE agent_definition_tenants SET available=true WHERE definition_id=$1",
           [input.definitionId],
@@ -1023,11 +1044,7 @@ export class PgAgentDefinitionRepository
           "UPDATE agent_revisions SET status='published' WHERE id=$1 AND definition_id=$2",
           [input.revisionId, input.definitionId],
         );
-        if (
-          updatedDefinition.rowCount !== 1 ||
-          updatedRevision.rowCount !== 1 ||
-          !(await resolveAgentAccess(client, input.actorUserId)).canManage
-        )
+        if (updatedDefinition.rowCount !== 1 || updatedRevision.rowCount !== 1)
           throw new AgentDefinitionAccessError();
         const row = await readDefinition(client, input.definitionId);
         if (!row) throw new TypeError("Agent 发布后记录缺失");
@@ -1049,6 +1066,7 @@ export class PgAgentDefinitionRepository
           ],
         );
         await recordCommand(client, input.idempotencyKey, request, result);
+        await requireAgentManager(client, input.actorUserId);
         return result;
       });
     } catch (error) {
@@ -1110,17 +1128,9 @@ export class PgAgentDefinitionRepository
       return await admin(this.pool, input.actorUserId, async (client) => {
         const request = { ...input };
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
+        await requireAgentManager(client, input.actorUserId);
         if (replay !== undefined) return replay as StoredAgentDefinition;
-        const def = await readDefinition(client, input.definitionId, true);
-        if (!def || Number(def.generation) !== input.expectedGeneration)
-          throw new PersistenceError("CONFLICT", "Agent generation 已变化");
-        const revision = await readRevision(client, input.revisionId);
-        if (
-          !revision ||
-          revision.definition_id !== input.definitionId ||
-          revision.status !== "published"
-        )
-          throw new PersistenceError("CONSTRAINT_VIOLATION", "已发布 Revision 不存在");
+        const { definition: def } = await lockRevisionCommand(client, input, "revoke");
         await client.query("INSERT INTO agent_revision_revocations(revision_id) VALUES($1)", [
           input.revisionId,
         ]);
@@ -1142,6 +1152,7 @@ export class PgAgentDefinitionRepository
           [input.actorUserId, input.definitionId, input.revisionId, row.generation, input.reason],
         );
         await recordCommand(client, input.idempotencyKey, request, result);
+        await requireAgentManager(client, input.actorUserId);
         return result;
       });
     } catch (error) {

@@ -168,7 +168,7 @@ describe("评测改版接口契约", () => {
     ).toBe(true);
   });
 
-  it("发布拒绝旧 evaluationGate，阻断错误与告警成功分离", () => {
+  it("发布请求不接受门槛配置，旧响应告警字段保留兼容", () => {
     expect(Value.Check(routes.publishRevision.body, { expectedGeneration: 3 })).toBe(true);
     expect(
       Value.Check(routes.publishRevision.body, {
@@ -176,17 +176,15 @@ describe("评测改版接口契约", () => {
         evaluationGate: { suiteId: "suite_refund" },
       }),
     ).toBe(false);
-    expect(Value.Check(routes.publishRevision.response, fixtures.publishBlocked)).toBe(false);
-    const { error, details: _details, ...rest } = fixtures.publishBlocked;
-    expect(Value.Check(EvaluationRedesignErrorEnvelopeSchema, { ...rest, error })).toBe(false);
+    expect(Value.Check(routes.publishRevision.response, fixtures.publishWithWarnings)).toBe(true);
     expect(
       Value.Check(routes.publishRevision.response, {
         ...fixtures.publishWithWarnings,
         data: {
           ...fixtures.publishWithWarnings.data,
-          evaluationGateWarnings: fixtures.publishBlocked.details.rules,
+          evaluationGateWarnings: [],
         },
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 });

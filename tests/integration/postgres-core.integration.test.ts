@@ -1013,7 +1013,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         `REVOKE SELECT(display_name) ON TABLE "${target.context.schema}".user_accounts FROM "${target.context.adminControlRole}"`,
       );
 
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(48);
+      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(50);
       const privileges = await target.pool.query<{ display_name: boolean; email: boolean }>(
         `SELECT has_column_privilege($1,format('%I.user_accounts',$2::text),'display_name','SELECT') AS display_name,
                 has_column_privilege($1,format('%I.user_accounts',$2::text),'email','SELECT') AS email`,
@@ -5201,6 +5201,28 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       "agent_scope_test",
     );
     expect(visibleSelection?.revision?.content.displayName).toBe("测试助手第二版");
+    const republishedHistory = await repository.publish({
+      actorUserId: manager.user.id,
+      definitionId: draft.definition.id,
+      revisionId: draft.revision.id,
+      idempotencyKey: "agent-republish-history-v1",
+      expectedGeneration: secondPublish.generation,
+    });
+    expect(republishedHistory).toMatchObject({
+      currentRevisionId: draft.revision.id,
+      generation: secondPublish.generation + 1,
+      evaluationGateWarnings: [],
+    });
+    await expect(
+      administrativePool.query<{ reason: string }>(
+        `SELECT reason FROM "${schema}".agent_definition_audits
+         WHERE definition_id=$1 AND revision_id=$2 AND action='published'
+         ORDER BY audit_id DESC LIMIT 1`,
+        [draft.definition.id, draft.revision.id],
+      ),
+    ).resolves.toMatchObject({
+      rows: [expect.objectContaining({ reason: "重新发布历史版本：第 1 版" })],
+    });
     expect(
       await repository.readVisibleCurrent(other.tenant.id, "agent_scope_test"),
     ).toBeUndefined();
@@ -5239,9 +5261,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         actorUserId: manager.user.id,
         definitionId: published.id,
         idempotencyKey: "agent-disable-scope-1",
-        expectedGeneration: 4,
+        expectedGeneration: 5,
       }),
-    ).resolves.toMatchObject({ status: "disabled", generation: 5 });
+    ).resolves.toMatchObject({ status: "disabled", generation: 6 });
     expect(
       await repository.readVisibleCurrent(manager.tenant.id, "agent_scope_test"),
     ).toBeUndefined();
@@ -5252,9 +5274,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         revisionId: draft.revision.id,
         reason: "测试撤销",
         idempotencyKey: "agent-revoke-old-revision",
-        expectedGeneration: 5,
+        expectedGeneration: 6,
       }),
-    ).resolves.toMatchObject({ status: "disabled", generation: 6 });
+    ).resolves.toMatchObject({ status: "revoked", generation: 7 });
     expect(
       (await repository.listAvailable(manager.tenant.id)).map((item) => item.definition.id),
     ).not.toContain("agent_scope_test");

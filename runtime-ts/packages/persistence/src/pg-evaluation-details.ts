@@ -119,7 +119,10 @@ async function auditCell(
       p.caseId,
     ],
   );
-  await client.query("SELECT set_config('app.evaluation_cell_audit',$1,true)", [audit]);
+  await client.query(
+    "SELECT set_config('app.evaluation_cell_audit',$1,true),set_config('app.run_content_audit_id',$1,true),set_config('app.tenant_id',$2,true)",
+    [audit, row.tenant_id],
+  );
 }
 
 function evidenceStatus(
@@ -176,6 +179,42 @@ async function finalAccess(client: PoolClient, actor: string) {
   return (
     (await client.query<{ body_access: boolean }>("SELECT body_access FROM admin_evaluation_cell"))
       .rows[0]?.body_access === true
+  );
+}
+
+async function actualToolCalls(client: PoolClient) {
+  const budget = await client.query<{ bytes: string; too_many: boolean }>(
+    `SELECT COALESCE(sum(octet_length(payload::text)),0)::text AS bytes,
+            count(*)>10000 AS too_many FROM admin_evaluation_cell_events`,
+  );
+  if (
+    budget.rows[0] === undefined ||
+    budget.rows[0].too_many ||
+    Number(budget.rows[0].bytes) > 128 * 1024
+  )
+    return [];
+  const { rows } = await client.query<{
+    payload: Record<string, unknown> | null;
+    arguments: Record<string, unknown> | null;
+  }>(
+    `SELECT payload,arguments FROM admin_evaluation_cell_events
+     WHERE event_type='tool.started' ORDER BY sequence LIMIT 129`,
+  );
+  if (rows.length > 128) return [];
+  return rows.flatMap(({ payload, arguments: args }) =>
+    typeof payload?.name === "string"
+      ? [{ toolName: payload.name, ...(args ? { arguments: args } : {}) }]
+      : [],
+  );
+}
+
+async function actualArtifacts(client: PoolClient) {
+  const { rows } = await client.query<{ name: string | null; media_type: string | null }>(
+    "SELECT name,media_type FROM admin_evaluation_artifact_evidence LIMIT 129",
+  );
+  if (rows.length > 128) return [];
+  return rows.flatMap(({ name, media_type }) =>
+    name !== null && media_type !== null ? [{ name, mediaType: media_type }] : [],
   );
 }
 
@@ -302,6 +341,7 @@ export class PgEvaluationDetails {
         ...(cell.run_id
           ? {
               run: {
+                tenantId: cell.tenant_id,
                 runId: cell.run_id,
                 modelGenerationMs:
                   modelGenerationMs == null ? null : Math.round(Number(modelGenerationMs)),
@@ -325,6 +365,8 @@ export class PgEvaluationDetails {
             attachments: snapshot.attachments,
             ...(snapshot.source ? { source: snapshot.source } : {}),
             ...(finalReply === undefined ? {} : { finalReply }),
+            ...(attempt ? { actualToolCalls: await actualToolCalls(client) } : {}),
+            ...(attempt ? { actualArtifacts: await actualArtifacts(client) } : {}),
             ...(basis === undefined ? {} : { replyBasis: basis }),
             explanations,
           },

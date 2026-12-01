@@ -4967,6 +4967,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const manager = await createFixture("agent_manager");
     const other = await createFixture("agent_other_tenant");
     const viewer = await createFixture("agent_viewer");
+    await administrativePool.query(
+      `INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at)
+       VALUES($1,$2,$3,$3,'Agent 管理者','scrypt-v1',decode(repeat('00',16),'hex'),decode(repeat('00',32),'hex'),now(),now())`,
+      [manager.user.id, manager.tenant.id, `${manager.user.id}@example.invalid`],
+    );
     await migratorPool.query(
       "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active'),($2,'viewer','active')",
       [manager.user.id, viewer.user.id],

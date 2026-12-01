@@ -14,8 +14,8 @@ overrides:
   brace-expansion@2.1.4: 2.1.7
   '@cubesandbox/sdk>undici': 6.29.1
   e2b>undici8: npm:undici@8.12.2
-  e2b>glob: 14.0.2
-  glob@14.0.2>minimatch: 11.0.1
+  e2b>glob: 14.0.6
+  glob@14.0.6>minimatch: 11.0.1
   zod@>=4.0.0 <5.0.0: 4.6.6
 
 pnpmfileChecksum: sha256-LDQ4T7QmVxnWjL4XKLvw41iiYIwS0qQOjX9mKjvfcEk=
@@ -149,8 +149,8 @@ importers:
         specifier: 19.1.1
         version: 19.1.1(react@19.1.1)
       react-router-dom:
-        specifier: 7.18.2
-        version: 7.18.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 7.18.5
+        version: 7.18.5(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
     devDependencies:
       '@types/node':
         specifier: 24.13.3
@@ -3113,8 +3113,8 @@ packages:
   get-tsconfig@4.14.0:
     resolution: {integrity: sha512-yTb+8DXzDREzgvYmh6s9vHsSVCHeC0G3PI5bEXNBHtmshPnO+S5O7qgLEOn0I5QvMy6kpZN8K1NKGyilLb93wA==}
 
-  glob@14.0.2:
-    resolution: {integrity: sha512-vfMgTR2djMHPUchsJMLpZlYQvtjVL+mHpEr5wPpoCbQs2vr/FBNK+3Gnl9Ara1DSs4Aeg4eG9HiADb5/rkY/ZA==}
+  glob@14.0.6:
+    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
     engines: {node: 18 || 20 || >=22}
 
   glob@7.2.3:
@@ -3863,15 +3863,15 @@ packages:
     resolution: {integrity: sha512-z6F7K9bV85EfseRCp2bzrpyQ0Gkw1uLoCel9XBVWPg/TjRj94SkJzUTGfOa4bs7iJvBWtQG0Wq7wnI0syw3EBQ==}
     engines: {node: '>=0.10.0'}
 
-  react-router-dom@7.18.2:
-    resolution: {integrity: sha512-AIKJ/jgGlFb3EbfCXk5Gzshiwt+l3mqbCrNjmEWMMjqQxNJ3svBa6bgzFyCC2Sw3RA0VWF1kg3uQf2OFhxb8hw==}
+  react-router-dom@7.18.5:
+    resolution: {integrity: sha512-9HcfDMU6JJ/fp6gJZYGwNE6RknVGS4kBjH1HkNw959mCJi70TVwdipQWv2FEol9uGpi+SZTFtVpJPtEQfayeOw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: '>=18'
       react-dom: '>=18'
 
-  react-router@7.18.2:
-    resolution: {integrity: sha512-aUVMjFm3GAPTTZL7oYr5E7ETiqfQCHRLH+B+5afnICvf0r7kkK4eR6SMuwbSTJw/7t+12khT/Kahij49fqOCIg==}
+  react-router@7.18.5:
+    resolution: {integrity: sha512-dTgvcXDOrLPrlLHrcZAqWveiK1hMSqN+rGAJzegP8HtmNkfRxOoshGWBNX3ZJ0cZjOHkRdlUJtaIhZMLLyGyPw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: '>=18'
@@ -6710,7 +6710,7 @@ snapshots:
       chalk: 5.6.2
       compare-versions: 6.1.1
       dockerfile-ast: 0.7.1
-      glob: 14.0.2
+      glob: 14.0.6
       openapi-fetch: 0.14.1
       platform: 1.3.6
       tar: 7.5.22
@@ -6962,7 +6962,7 @@ snapshots:
     dependencies:
       resolve-pkg-maps: 1.0.0
 
-  glob@14.0.2:
+  glob@14.0.6:
     dependencies:
       minimatch: 11.0.1
       minipass: 7.1.3
@@ -7910,13 +7910,13 @@ snapshots:
 
   react-refresh@0.17.0: {}
 
-  react-router-dom@7.18.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  react-router-dom@7.18.5(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
     dependencies:
       react: 19.1.1
       react-dom: 19.1.1(react@19.1.1)
-      react-router: 7.18.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+      react-router: 7.18.5(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
 
-  react-router@7.18.2(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  react-router@7.18.5(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
     dependencies:
       cookie: 1.1.1
       react: 19.1.1

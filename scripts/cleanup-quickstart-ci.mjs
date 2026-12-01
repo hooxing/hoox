@@ -35,15 +35,17 @@ const ownedVolumes = docker([
 ]);
 const guardVolume = "quickstart-unowned-cleanup-guard";
 const secondProjectVolume = `${secondProject}_isolation_guard`;
+docker(["volume", "create", "--label", `com.docker.compose.project=${project}`, guardVolume]);
 const guardContainer = docker([
   "create",
   "--name",
   "quickstart-unowned-cleanup-guard",
   "--label",
   `com.docker.compose.project=${project}`,
+  "--volume",
+  `${guardVolume}:/var/lib/postgresql/data`,
   "postgres:17.12-alpine",
 ])[0];
-docker(["volume", "create", "--label", `com.docker.compose.project=${project}`, guardVolume]);
 docker([
   "volume",
   "create",
@@ -78,7 +80,9 @@ if (
   JSON.stringify(finalVolumes) !==
   JSON.stringify(baselineVolumes.filter((name) => !ownedVolumes.includes(name)))
 )
-  throw new Error("Cleanup changed volumes beyond this Quickstart owner marker");
+  throw new Error(
+    `Cleanup changed volumes beyond this Quickstart owner marker: unexpected ${finalVolumes.filter((name) => !baselineVolumes.includes(name)).join(", ") || "(none)"}; missing ${baselineVolumes.filter((name) => !ownedVolumes.includes(name) && !finalVolumes.includes(name)).join(", ") || "(none)"}`,
+  );
 console.log(
   `Cleanup verified: removed only ${ownedContainers.length} marked containers and ${ownedVolumes.length} marked volumes; project ${secondProject} remained isolated.`,
 );

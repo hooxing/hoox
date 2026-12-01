@@ -53,7 +53,7 @@ describe("mergeEvents", () => {
     expect(afterRecovery).toMatchObject({ eventAttemptId: "attempt_2", events: [newEvent] });
   });
 
-  it("startRun 原子清空上一 Run 的事件、Attempt 和产物", () => {
+  it("startRun 清空当前 Run 投影但保留前序 Run 的交付物", () => {
     const run = {
       id: "run_2",
       threadId: "thread_1",
@@ -83,12 +83,28 @@ describe("mergeEvents", () => {
           updatedAt: "",
         },
       ],
+      artifactsByRun: {
+        run_1: [
+          {
+            id: "artifact_1",
+            name: "旧产物",
+            status: "published" as const,
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+      },
     };
     expect(workspaceReducer(dirty, { type: "startRun", run })).toMatchObject({
       run,
       eventAttemptId: undefined,
       events: [],
       artifacts: [],
+      artifactsByRun: {
+        run_1: [
+          { id: "artifact_1", name: "旧产物", status: "published", createdAt: "", updatedAt: "" },
+        ],
+      },
     });
   });
 

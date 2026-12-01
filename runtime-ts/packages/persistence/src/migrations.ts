@@ -43,9 +43,9 @@ export interface MigrationDownOptions extends MigrationSourceOptions, MigrationS
 // 依据：这些迁移的授权与 RLS 变更全部写在各自的 SQL 中，不依赖事后的全量 ACL 收敛：
 // 0044 为新增对象授权，并对既有表的策略与列授权做 REVOKE/GRANT 与 CREATE POLICY；0045、0046
 // 只改新增列或既有列约束；0047 使用事务内临时策略完成创建者名称回填；0048 为该功能补齐
-// Admin Control 的单列读取授权。verify-only 只校验、不修复漂移；每项迁移必须自行完成授权，
-// ACL 白名单验证会在同一事务内紧接迁移执行。新增条目前必须确认其 SQL 自包含完成授权，
-// 且不在事务内依赖全量收敛。
+// Admin Control 的单列读取授权；0053 只更新受限统计视图，0054 在自己的 SQL 中绑定 Migrator 读取策略。
+// verify-only 只校验、不修复漂移；每项迁移必须自行完成授权，ACL 白名单验证会在同一事务内紧接迁移执行。
+// 新增条目前必须确认其 SQL 自包含完成授权，且不在事务内依赖全量收敛。
 const verifyOnlyMigrations = new Map<number, string>([
   [44, "evaluation_result_projections"],
   [45, "evaluation_evidence_attempt"],
@@ -56,6 +56,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [50, "p2_remove_evaluation_publication_gate"],
   [51, "p2_audited_evaluation_details"],
   [52, "retire_evaluation_gate_bindings"],
+  [53, "admin_published_skill_count"],
+  [54, "admin_statistics_skill_rls"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

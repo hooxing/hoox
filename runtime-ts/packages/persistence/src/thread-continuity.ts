@@ -143,7 +143,7 @@ export class PgThreadContinuityReadRepository implements ThreadContinuityReadPor
                   stream.current_window_number::text AS window_number,
                   (SELECT count(*)::text FROM thread_follow_up_queue queue
                     WHERE queue.tenant_id=$1 AND queue.thread_id=$2
-                      AND queue.state IN ('queued','active')) AS queue_depth,
+                      AND queue.state='queued') AS queue_depth,
                   (SELECT session.state FROM thread_sandbox_sessions session
                     WHERE session.tenant_id=$1 AND session.thread_id=$2
                     ORDER BY session.generation DESC LIMIT 1) AS sandbox_state

@@ -134,6 +134,12 @@ describe("管理员 Skill 发布协议", () => {
     ).toBe(true);
   });
 
+  it("已发布 Skill 响应可携带服务端精确目录 ID", () => {
+    expect(
+      Value.Check(SkillSubmissionDtoSchema, { ...submission, skillId: "skill_exact_version_id" }),
+    ).toBe(true);
+  });
+
   it("创建请求限制 256 个文件和单项 45 MiB Base64 字符", () => {
     expect(CreateSkillSubmissionRequestSchema.properties.files.maxItems).toBe(
       MAX_SKILL_SUBMISSION_FILES,

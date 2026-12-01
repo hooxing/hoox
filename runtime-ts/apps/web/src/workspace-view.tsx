@@ -86,6 +86,9 @@ function CurrentAgentTurn({
   messages = [],
   feedbackApi,
   onEndRun,
+  artifacts = [],
+  onPreviewArtifact,
+  onDownloadArtifact,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
@@ -95,6 +98,9 @@ function CurrentAgentTurn({
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
   >;
   readonly onEndRun?: () => void;
+  readonly artifacts?: readonly Artifact[];
+  readonly onPreviewArtifact?: (artifactId: string) => void;
+  readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
   const projected = useConversationBlocks(events);
   const fallback = terminalFallbackAnswer(run, events, projected);
@@ -125,6 +131,15 @@ function CurrentAgentTurn({
           <RunFeedbackControl api={feedbackApi} threadId={run.threadId} runId={run.id} />
         )}
       {question !== undefined && <AssistantMessage label="需要你的输入" text={question} />}
+      {artifacts.length > 0 &&
+        onPreviewArtifact !== undefined &&
+        onDownloadArtifact !== undefined && (
+          <InlineArtifactDelivery
+            artifacts={artifacts}
+            onPreview={onPreviewArtifact}
+            onDownload={onDownloadArtifact}
+          />
+        )}
     </>
   );
 }
@@ -1102,6 +1117,9 @@ export function ThreadTranscript({
   feedbackApi,
   threadId,
   onEndRun,
+  artifactsByRun = {},
+  onPreviewArtifact,
+  onDownloadArtifact,
 }: {
   readonly messages: readonly ThreadContextMessage[];
   readonly pendingInputs?: readonly PendingThreadInputView[];
@@ -1115,6 +1133,9 @@ export function ThreadTranscript({
   >;
   readonly threadId?: string;
   readonly onEndRun?: () => void;
+  readonly artifactsByRun?: Readonly<Record<string, readonly Artifact[]>>;
+  readonly onPreviewArtifact?: (artifactId: string) => void;
+  readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
   if (messages.length === 0 && pendingInputs.length === 0 && currentRun === undefined) return null;
   const transcriptItems = buildThreadTranscriptItems(messages);
@@ -1163,6 +1184,9 @@ export function ThreadTranscript({
               run={currentRun}
               events={segmentEvents}
               messages={item.messages}
+              artifacts={artifactsByRun[item.runId] ?? []}
+              {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
+              {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
               {...(feedbackApi === undefined ? {} : { feedbackApi })}
               {...(onEndRun === undefined ? {} : { onEndRun })}
             />
@@ -1183,6 +1207,15 @@ export function ThreadTranscript({
               messages={item.messages}
               {...(loadSegmentEvents === undefined ? {} : { loadRunEvents: loadSegmentEvents })}
             />
+            {(artifactsByRun[item.runId]?.length ?? 0) > 0 &&
+              onPreviewArtifact !== undefined &&
+              onDownloadArtifact !== undefined && (
+                <InlineArtifactDelivery
+                  artifacts={artifactsByRun[item.runId] ?? []}
+                  onPreview={onPreviewArtifact}
+                  onDownload={onDownloadArtifact}
+                />
+              )}
             {feedbackApi !== undefined && threadId !== undefined && (
               <RunFeedbackControl api={feedbackApi} threadId={threadId} runId={item.runId} />
             )}
@@ -1214,6 +1247,9 @@ export function ThreadTranscript({
         key={`current-run-tail-${currentRun.id}-${currentRunTail?.sequence ?? "unknown"}`}
         run={currentRun}
         events={tailEvents}
+        artifacts={artifactsByRun[currentRun.id] ?? []}
+        {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
+        {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
         {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
@@ -1227,6 +1263,9 @@ export function ThreadTranscript({
         key={`current-${currentRun.id}`}
         run={currentRun}
         events={currentRunEvents}
+        artifacts={artifactsByRun[currentRun.id] ?? []}
+        {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
+        {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
         {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
@@ -1421,7 +1460,7 @@ function threadInputDispositionLabel(input: PendingThreadInputView): string {
       return "已进入当前任务";
     case "queued":
       if (input.waitingForPreviousRun) return "等上一轮结束 · 已排入下一任务";
-      return `已排入下一任务${input.queueSequence === undefined ? "" : ` · 第 ${input.queueSequence} 位`}`;
+      return `已排入下一任务${input.queueSequence === undefined ? "" : ` · 第 ${Math.max(1, input.queueSequence - 1)} 位`}`;
     case "cancelled":
       return "已取消";
     case "rejected":

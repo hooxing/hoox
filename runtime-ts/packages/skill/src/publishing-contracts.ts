@@ -57,6 +57,7 @@ export interface SkillPublicationFileDescriptor {
 
 export interface SkillPublicationSubmission extends SkillPublicationMetadata {
   readonly submissionId: string;
+  readonly skillId?: string;
   readonly status: SkillPublicationStatus;
   readonly securityStatus: "restricted";
   readonly packageDigest: string;

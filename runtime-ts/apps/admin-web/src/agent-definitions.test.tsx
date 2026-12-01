@@ -384,6 +384,11 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
+    expect(
+      view.querySelector(".agent-table colgroup col:last-child")?.getAttribute("style"),
+    ).toContain("210px");
+    expect(view.textContent).toContain("工作台");
+    expect(view.textContent).toContain("查看详情");
     expect(view.textContent).toContain("新版助手");
     expect(view.textContent).toContain("草稿专员");
     expect(view.textContent).not.toContain("最近评测通过率");
@@ -3263,8 +3268,8 @@ describe("后台 Agent 管理", () => {
     const evalApi = evaluationFixture();
     const publishedSubmission = {
       submissionId: "sub_inline_1",
-      skillId: "skill_inline_contract",
       canonicalKey: "contract-check",
+      skillId: "skill_inline_contract",
       displayName: "合同条款校验",
       publisher: "法务团队",
       description: "核对标准协议关键条款",
@@ -3377,6 +3382,15 @@ describe("后台 Agent 管理", () => {
     // 已自动绑定到当前新建表单的已选 Skill 列表中
     expect(container.textContent).toContain("合同条款校验");
     expect(container.textContent).toContain("已选 Skill（1 / 64）");
+    const availableSkillRows = container.querySelectorAll(
+      ".agent-skill-pane:first-child .agent-skill-row",
+    );
+    const availableSkillIds = [...availableSkillRows].map(
+      (row) => row.querySelector("code")?.textContent,
+    );
+    expect(availableSkillIds).toContain("skill_inline_contract");
+    expect(availableSkillIds).not.toContain("contract-check");
+    expect(new Set(availableSkillIds).size).toBe(availableSkillIds.length);
   });
 
   it("版本历史里任意未撤销的旧已发布版本可通过「发布此版本」一次确认重新上线，已撤销版本不显示发布入口", async () => {

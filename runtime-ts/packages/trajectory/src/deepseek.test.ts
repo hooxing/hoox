@@ -20,6 +20,26 @@ function event(
 }
 
 describe("projectInternalTrajectory", () => {
+  it("错误事件摘要保留错误码与信息，结构化详情可继续展开", () => {
+    const projection = projectInternalTrajectory([
+      event(1, 10, "error", {
+        type: "error",
+        code: "PERSISTENCE_UNAVAILABLE",
+        message: "运行状态暂时无法可靠保存，本次任务已中断。",
+        source: "terminal_fallback",
+      }),
+    ]);
+    expect(projection.records[0]).toMatchObject({
+      label: "ERROR",
+      summary: "PERSISTENCE_UNAVAILABLE · 运行状态暂时无法可靠保存，本次任务已中断。",
+      isError: true,
+      detail: {
+        code: "PERSISTENCE_UNAVAILABLE",
+        message: "运行状态暂时无法可靠保存，本次任务已中断。",
+      },
+    });
+  });
+
   it("没有等待起点的旧轨迹显示未采集，组合时不制造零等待", () => {
     const projection = projectInternalTrajectory([
       event(1, 10, "message_end", {

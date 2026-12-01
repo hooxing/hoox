@@ -134,6 +134,7 @@ function evaluationFixture(): EvaluationRedesignApiContract {
     listSuites: vi.fn(async () => ({ canCreate: true, items: [] })),
     getSuite: vi.fn(async (suiteId: string) => ({
       suiteId,
+      contentAccess: true as const,
       name: "客服工单回归",
       description: "验证工单分流与工具调用",
       status: "active" as const,
@@ -3422,6 +3423,62 @@ describe("后台 Agent 管理", () => {
       expectedGeneration: definition.generation,
     });
   });
+
+  it.each(["disabled", "revoked"] as const)(
+    "Agent %s 时可一次确认重新发布未撤销版本，不将保留指针标为线上",
+    async (status) => {
+      const api = fixture(true);
+      const evalApi = inlineEvaluationFixture();
+      const revoked = {
+        ...previous,
+        id: "revision_revoked",
+        revision: 3,
+        status: "revoked" as const,
+      };
+      const offline = {
+        ...definition,
+        status,
+        currentRevisionId: status === "disabled" ? current.id : revoked.id,
+      };
+      api.listAgentRevisions.mockResolvedValue({
+        definition: offline,
+        items: [summary(revoked), summary(current), summary(previous)],
+      });
+      const root = render(
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={evalApi}
+          destination={{ kind: "detail", id: definition.id, initialTab: "versions" }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      await settle();
+      expect(root.textContent).not.toContain("当前线上");
+      const findRow = (revision: number) =>
+        [...root.querySelectorAll("li")].find((item) =>
+          item.textContent?.includes(`查看版本 ${revision}`),
+        );
+      const eligible = findRow(status === "disabled" ? current.revision : previous.revision);
+      const ineligible = findRow(revoked.revision);
+      if (!eligible || !ineligible) throw new Error("未渲染版本历史");
+      expect(ineligible.textContent).not.toContain("发布此版本");
+      act(() => button(eligible, "发布此版本").click());
+      await settle();
+      expect(document.body.textContent).toContain(
+        `确认重新发布第 ${status === "disabled" ? current.revision : previous.revision} 版`,
+      );
+      act(() => button(document.body, "确认发布").click());
+      await settle();
+      expect(evalApi.publishRevision).toHaveBeenCalledExactlyOnceWith(
+        definition.id,
+        status === "disabled" ? current.id : previous.id,
+        {
+          expectedGeneration: definition.generation,
+        },
+      );
+    },
+  );
 
   it("Agent 详情页「评测」标签支持就地选评测集、预估、发起评测并从结果区直接发布草稿", async () => {
     const api = fixture(true);

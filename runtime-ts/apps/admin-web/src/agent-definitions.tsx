@@ -50,6 +50,8 @@ import {
 import {
   AgentInlineEvaluationPanel,
   AgentPublishModal,
+  canPublishAgentRevision,
+  findOnlineRevision,
   useAgentRecentEvaluationBatches,
 } from "./agent-evaluation-gates.js";
 import {
@@ -437,7 +439,6 @@ function SessionAgentDefinitionsPage({
           key={`${session}:${destination.id}:${permissionScope}`}
           api={api}
           session={session}
-          sessionToken={sessionToken}
           access={access}
           permissionScope={permissionScope}
           id={destination.id}
@@ -1062,7 +1063,6 @@ type PendingDiscardAction =
 function AgentHistory({
   api,
   session,
-  sessionToken,
   access,
   permissionScope,
   id,
@@ -1088,7 +1088,6 @@ function AgentHistory({
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
-  readonly sessionToken: string | undefined;
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly id: string;
@@ -1134,6 +1133,8 @@ function AgentHistory({
   }, [access, historyOwner]);
 
   const read = <T,>(request: () => Promise<T>) => access.read(permissionScope, request);
+  const readEvaluation = <T,>(request: () => Promise<T>) =>
+    access.read(permissionScope, request, undefined, { revokeOnAuthDenied: false });
   const historyQueryKey = historyKey(session, id, permissionScope);
   const history = useQuery({
     queryKey: historyQueryKey,
@@ -1213,9 +1214,9 @@ function AgentHistory({
     [canManage, rawItems],
   );
   const definition = history.data?.definition;
-  const currentSummary = items.find((item) => item.id === definition?.currentRevisionId);
-  const currentPublishedRevision =
-    currentSummary?.status === "published" ? currentSummary.revision : undefined;
+  const currentSummary = findOnlineRevision(definition, items);
+  const onlineRevisionId = currentSummary?.id;
+  const currentPublishedRevision = currentSummary?.revision;
   // 只有版本号严格晚于当前线上已发布版本的草稿才视为「待发布草稿」，避免发布新版后残留旧草稿触发催发横幅。
   const latestDraft = canManage
     ? items.find(
@@ -1307,7 +1308,7 @@ function AgentHistory({
     api: evaluationRedesignApi,
     session,
     definitionId: id,
-    read,
+    read: readEvaluation,
     enabled: canManage,
   });
 
@@ -1472,6 +1473,21 @@ function AgentHistory({
 
   const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
 
+  function publishableHistory(revisionId: string) {
+    const state = client.getQueryState<NonNullable<typeof history.data>>(historyQueryKey);
+    if (state?.status !== "success" || !state.data) return undefined;
+    const { definition: liveDefinition, items: liveItems } = state.data;
+    const revision = liveItems.find((item) => item.id === revisionId);
+    const onlineId = findOnlineRevision(liveDefinition, liveItems)?.id;
+    return canPublishAgentRevision(revision, onlineId) ? liveDefinition : undefined;
+  }
+
+  function requestPublish(revisionId: string) {
+    const liveDefinition = publishableHistory(revisionId);
+    if (!liveDefinition || !canStartBaselineWrite()) return;
+    setPublishTarget({ revisionId, generation: liveDefinition.generation });
+  }
+
   function writeBaseline<T>(write: () => Promise<T>) {
     return writeDetail("baseline", write);
   }
@@ -1579,7 +1595,9 @@ function AgentHistory({
   const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
   const workbenchUrl = `/app?agent=${encodeURIComponent(id)}`;
   const isPublishedOverview =
-    definition.currentRevisionId !== undefined && resolvedOverviewRevision?.status === "published";
+    onlineRevisionId !== undefined &&
+    resolvedOverviewRevision?.id === onlineRevisionId &&
+    resolvedOverviewRevision.status === "published";
   const copyWorkbenchLink = () => {
     const shareUrl =
       typeof window !== "undefined" ? `${window.location.origin}${workbenchUrl}` : workbenchUrl;
@@ -1786,16 +1804,11 @@ function AgentHistory({
                   编辑为新草稿
                 </Button>
               )}
-              {latestDraft && definition.status !== "revoked" && !isEditing && (
+              {latestDraft && !isEditing && (
                 <Button
                   type="primary"
                   disabled={baselineLocked}
-                  onClick={() =>
-                    setPublishTarget({
-                      revisionId: latestDraft.id,
-                      generation: definition.generation,
-                    })
-                  }
+                  onClick={() => requestPublish(latestDraft.id)}
                 >
                   发布第 {latestDraft.revision} 版
                 </Button>
@@ -2135,9 +2148,7 @@ function AgentHistory({
                                 info={info}
                                 fallbackStatus={item.status}
                               />
-                              {item.id === definition.currentRevisionId && (
-                                <Tag color="success">当前线上</Tag>
-                              )}
+                              {item.id === onlineRevisionId && <Tag color="success">当前线上</Tag>}
                             </div>
                             <div className="agent-mini-rev-meta">
                               {formatAgentTimestamp(item.createdAt)} · {formatAgentCreator(item)}
@@ -2388,7 +2399,7 @@ function AgentHistory({
                               key={item.id}
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === definition.currentRevisionId}
+                              isCurrent={item.id === onlineRevisionId}
                               isSuperseded
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
@@ -2400,12 +2411,7 @@ function AgentHistory({
                               nested
                               onSelect={() => setSelected(item.id)}
                               onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() =>
-                                setPublishTarget({
-                                  revisionId: item.id,
-                                  generation: definition.generation,
-                                })
-                              }
+                              onPublish={() => requestPublish(item.id)}
                               onRevoke={() => {
                                 mutation.reset();
                                 setReason("");
@@ -2457,7 +2463,7 @@ function AgentHistory({
                               key={item.id}
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === definition.currentRevisionId}
+                              isCurrent={item.id === onlineRevisionId}
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
                               definitionRevoked={definition.status === "revoked"}
@@ -2468,12 +2474,7 @@ function AgentHistory({
                               nested
                               onSelect={() => setSelected(item.id)}
                               onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() =>
-                                setPublishTarget({
-                                  revisionId: item.id,
-                                  generation: definition.generation,
-                                })
-                              }
+                              onPublish={() => requestPublish(item.id)}
                               onRevoke={() => {
                                 mutation.reset();
                                 setReason("");
@@ -2498,7 +2499,7 @@ function AgentHistory({
                     key={item.id}
                     item={item}
                     info={lookupRevisionLabel(revisionMap, id, item.id)}
-                    isCurrent={item.id === definition.currentRevisionId}
+                    isCurrent={item.id === onlineRevisionId}
                     isSelected={activeRevisionId === item.id}
                     canManage={canManage}
                     definitionRevoked={definition.status === "revoked"}
@@ -2508,12 +2509,7 @@ function AgentHistory({
                     baselineLockReason={baselineLockReason}
                     onSelect={() => setSelected(item.id)}
                     onEdit={() => requestStartEditDraft(item.id, "config")}
-                    onPublish={() =>
-                      setPublishTarget({
-                        revisionId: item.id,
-                        generation: definition.generation,
-                      })
-                    }
+                    onPublish={() => requestPublish(item.id)}
                     onRevoke={() => {
                       mutation.reset();
                       setReason("");
@@ -2645,22 +2641,19 @@ function AgentHistory({
             key={`${session}:${id}`}
             api={evaluationRedesignApi}
             session={session}
-            sessionToken={sessionToken}
             definitionId={id}
             agentName={displayedName}
-            currentRevisionId={definition.currentRevisionId}
+            currentRevisionId={onlineRevisionId}
             latestDraft={latestDraft}
             revisions={items}
             definitionRevoked={definition.status === "revoked"}
-            read={read}
+            read={readEvaluation}
+            write={(request) => access.write(permissionScope, "evaluation", request)}
+            writeLocked={writeLocked}
+            isScopeCurrent={() => access.isCurrent(permissionScope)}
             baselineLocked={baselineLocked}
             baselineLockReason={baselineLockReason}
-            onRequestPublish={(revId) =>
-              setPublishTarget({
-                revisionId: revId,
-                generation: definition.generation,
-              })
-            }
+            onRequestPublish={requestPublish}
             onOpenSuite={guardedOpenSuite}
             onOpenEvaluations={guardedOpenEvaluations}
             onOpenRun={guardedOpenRun}
@@ -2776,10 +2769,18 @@ function AgentHistory({
           revisionId={publishTarget.revisionId}
           revisions={items}
           expectedGeneration={publishTarget.generation}
-          read={read}
-          write={writeBaseline}
-          canStartWrite={canStartBaselineWrite}
-          writeLocked={baselineLocked}
+          read={readEvaluation}
+          write={(request) =>
+            writeBaseline(() => {
+              if (!publishableHistory(publishTarget.revisionId))
+                throw new Error("此版本当前不可发布。");
+              return request();
+            })
+          }
+          canStartWrite={() =>
+            canStartBaselineWrite() && Boolean(publishableHistory(publishTarget.revisionId))
+          }
+          writeLocked={baselineLocked || !publishableHistory(publishTarget.revisionId)}
           writeLockReason={baselineLockReason}
           onClose={() => setPublishTarget(undefined)}
           onOpenSuite={
@@ -2877,7 +2878,7 @@ function RevisionHistoryRow({
             编辑为新草稿
           </Button>
         )}
-        {canManage && !definitionRevoked && item.status !== "revoked" && !isCurrent && (
+        {canManage && canPublishAgentRevision(item, isCurrent ? item.id : undefined) && (
           <Button
             size="small"
             type={item.status === "draft" && !isSuperseded ? "primary" : "default"}

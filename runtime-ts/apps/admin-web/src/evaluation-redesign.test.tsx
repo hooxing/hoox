@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 
 import { evaluationRedesignFixtures } from "@hoox/protocol";
-import { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
-import type { SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
-import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import {
-  EvaluationRedesignApiError,
   type EvaluationRedesignApiContract,
+  EvaluationRedesignApiError,
 } from "./evaluation-redesign-api.js";
+import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { button, enter, render, settle } from "./testing/admin-component.js";
 
@@ -673,6 +675,189 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(onLaunched).toHaveBeenCalledWith("suite_refund", ["batch_current"]);
   });
 
+  it.each(["令牌切换", "同令牌降权", "离开发起页"])(
+    "独立发起在途时%s，迟到响应不能导航或保留批次 ID",
+    async (change) => {
+      const agents = createAgentFixture();
+      const api = createRedesignApiFixture();
+      const successfulLaunch = await api.launchBatches("suite_refund", {
+        expectedContentVersion: 7,
+        targets: [{ definitionId: "agent_refund", revisionId: "rev_draft" }],
+        maxConcurrency: 4,
+      });
+      const pending = Promise.withResolvers<typeof successfulLaunch>();
+      vi.mocked(api.launchBatches).mockClear().mockReturnValue(pending.promise);
+      const onLaunched = vi.fn();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const originalToken = "hoox_session_launch_admin_fixture";
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      act(() => storeAdminSession({ accessToken: originalToken, expiresAt }));
+
+      function Route() {
+        const [launchOpen, setLaunchOpen] = useState(true);
+        return launchOpen ? (
+          <EvaluationLaunchPage
+            api={api}
+            agents={agents}
+            initialSuiteId="suite_refund"
+            initialTarget={{ definitionId: "agent_refund", revisionId: "rev_draft" }}
+            onBack={() => setLaunchOpen(false)}
+            onLaunched={onLaunched}
+          />
+        ) : (
+          <span>已离开发起页</span>
+        );
+      }
+
+      try {
+        const root = render(
+          <QueryClientProvider client={client}>
+            <Route />
+          </QueryClientProvider>,
+        );
+        await settle();
+        const suiteKey = client
+          .getQueryCache()
+          .findAll()
+          .find(
+            ({ queryKey }) =>
+              queryKey[2] === "launch-suite-detail" && queryKey[3] === "suite_refund",
+          )?.queryKey;
+        if (!suiteKey) throw new Error("未找到发起页的权限查询");
+        act(() => button(root, "发起评测运行（1 个目标）").click());
+        await settle();
+        expect(api.launchBatches).toHaveBeenCalledTimes(1);
+
+        if (change === "令牌切换") {
+          act(() =>
+            storeAdminSession({ accessToken: "hoox_session_launch_new_fixture", expiresAt }),
+          );
+        } else if (change === "同令牌降权") {
+          const { reviewer: _reviewer, ...suite } = evaluationRedesignFixtures.suiteVisible.data;
+          vi.mocked(api.getSuite).mockResolvedValue({
+            ...suite,
+            contentAccess: false,
+            permissions: { canWrite: false, canLaunch: false, canExport: false },
+          });
+          await act(async () => {
+            await client.invalidateQueries({ queryKey: suiteKey });
+          });
+          await settle();
+          expect(readAdminAccessToken()).toBe(originalToken);
+          expect(root.textContent).toContain("会话失效或权限已变化");
+          expect(root.textContent).not.toContain("工具缺失预警");
+        } else {
+          act(() => button(root, "取消并返回").click());
+          expect(root.textContent).toContain("已离开发起页");
+        }
+
+        await act(async () => pending.resolve(successfulLaunch));
+        await settle();
+        expect(onLaunched).not.toHaveBeenCalled();
+        expect(root.textContent).not.toContain("batch_current");
+        expect(client.getQueryCache().findAll({ queryKey: suiteKey.slice(0, 2) })).toEqual([]);
+        expect(client.getMutationCache().findAll({ mutationKey: suiteKey.slice(0, 2) })).toEqual(
+          [],
+        );
+      } finally {
+        act(() => storeAdminSession(undefined));
+      }
+    },
+  );
+
+  it.each(["评测集脱敏", "抽屉脱敏", "取消被拒绝"])(
+    "Agent 就地评测%s时清除正文、预检与矩阵，保留 Agent 管理权限",
+    async (source) => {
+      const agents = createAgentFixture();
+      const matrix = evaluationRedesignFixtures.matrix.data;
+      const column = matrix.columns.find((item) => item.batchId === "batch_current");
+      if (!column) throw new Error("夹具缺少批次");
+      const running = { ...column, status: "running" as const, canCancel: true };
+      const api = createRedesignApiFixture({
+        listBatches: vi.fn(async () => ({ items: [running] })),
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const originalToken = "hoox_session_inline_admin_fixture";
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      act(() => storeAdminSession({ accessToken: originalToken, expiresAt }));
+      try {
+        const root = render(
+          <QueryClientProvider client={client}>
+            <AgentDefinitionsPage
+              api={agents}
+              evaluationRedesignApi={api}
+              destination={{ kind: "detail", id: "agent_refund", initialTab: "evaluations" }}
+              onOpen={vi.fn()}
+              onBack={vi.fn()}
+            />
+          </QueryClientProvider>,
+        );
+        await settle();
+        expect(root.textContent).toContain("发起前预检");
+        act(() => button(root, "查看明细").click());
+        await settle();
+        expect(document.body.textContent).toContain("已为测试订单退款。");
+        expect(root.textContent).toContain("[已脱敏导入用例]");
+        const suiteKey = client
+          .getQueryCache()
+          .findAll()
+          .find(
+            ({ queryKey }) => queryKey[2] === "inline-eval-suite" && queryKey[4] === "suite_refund",
+          )?.queryKey;
+        if (!suiteKey) throw new Error("未找到就地评测的权限查询");
+
+        const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.launchBatches>>>();
+        if (source === "评测集脱敏") {
+          vi.mocked(api.launchBatches).mockReturnValue(pending.promise);
+          act(() => button(root, "发起评测").click());
+          await settle();
+          expect(api.launchBatches).toHaveBeenCalledTimes(1);
+          const { reviewer: _reviewer, ...suite } = evaluationRedesignFixtures.suiteVisible.data;
+          vi.mocked(api.getSuite).mockResolvedValue({
+            ...suite,
+            contentAccess: false,
+            permissions: { canWrite: false, canLaunch: false, canExport: false },
+          });
+          await act(async () => {
+            await client.invalidateQueries({ queryKey: suiteKey });
+          });
+        } else if (source === "抽屉脱敏") {
+          vi.mocked(api.getBatchCase).mockResolvedValue(
+            evaluationRedesignFixtures.detailRedacted.data,
+          );
+          await act(async () => {
+            await client.invalidateQueries({ queryKey: [...suiteKey.slice(0, 2), "batch-case"] });
+          });
+        } else {
+          vi.mocked(api.cancelBatch).mockRejectedValue(new AdminApiError("不允许取消", 403, false));
+          act(() => button(root, "取消批次").click());
+          await settle();
+          expect(api.cancelBatch).toHaveBeenCalledExactlyOnceWith("suite_refund", "batch_current");
+        }
+
+        await settle();
+        expect(readAdminAccessToken()).toBe(originalToken);
+        expect(root.textContent).toContain("会话失效或权限已变化");
+        expect(root.textContent).toContain("版本与发布");
+        expect(root.textContent).not.toContain("发起前预检");
+        expect(root.textContent).not.toContain("[已脱敏导入用例]");
+        expect(document.body.textContent).not.toContain("已为测试订单退款。");
+        expect(client.getQueryCache().findAll({ queryKey: suiteKey.slice(0, 2) })).toEqual([]);
+        expect(client.getMutationCache().findAll({ mutationKey: suiteKey.slice(0, 2) })).toEqual(
+          [],
+        );
+        if (source === "评测集脱敏") {
+          await act(async () => pending.resolve({ batches: [running], missingTools: [] }));
+          await settle();
+          expect(root.textContent).not.toContain("已发起评测");
+          expect(client.getQueryCache().findAll({ queryKey: suiteKey.slice(0, 2) })).toEqual([]);
+        }
+      } finally {
+        act(() => storeAdminSession(undefined));
+      }
+    },
+  );
+
   it("Agent 发布确认仅展示最近评测结果作参考，无论通过率或历史版本均可一次确认发布且不调用门槛预检", async () => {
     const agents = createAgentFixture();
     const api = createRedesignApiFixture({
@@ -716,6 +901,112 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       expectedGeneration: 3,
     });
   });
+
+  it("发布参考遍历相关评测集（含归档）并由服务端按 Agent 和版本找最近批次，不用列表截断的结果", async () => {
+    const agents = createAgentFixture();
+    const api = createRedesignApiFixture();
+    const original = (await api.listSuites()).items[0];
+    const column = evaluationRedesignFixtures.matrix.data.columns.find(
+      (item) => item.batchId === "batch_current",
+    );
+    if (!original || !column) throw new Error("夹具缺少评测集或批次");
+    const suites = Array.from({ length: 12 }, (_, index) => ({
+      ...original,
+      suiteId: `suite_shared_${index}`,
+    }));
+    const archived = {
+      ...original,
+      suiteId: "suite_archived",
+      status: "archived" as const,
+      name: "归档历史最新评测",
+    };
+    vi.mocked(api.listSuites).mockImplementation(async (query) =>
+      query?.cursor === "second-page"
+        ? { canCreate: true, items: [archived] }
+        : { canCreate: true, items: suites, nextCursor: "second-page" },
+    );
+    vi.mocked(api.listBatches).mockImplementation(async (suiteId, query) => ({
+      items:
+        query?.definitionId === "agent_refund" && query.revisionId === "rev_draft"
+          ? [
+              {
+                ...column,
+                suiteId,
+                createdAt: suiteId === archived.suiteId ? "2026-12-01T04:00:00Z" : timestamp,
+              },
+            ]
+          : Array.from({ length: 10 }, (_, index) => ({
+              ...column,
+              suiteId,
+              batchId: `batch_other_${index}`,
+              target: { ...column.target, definitionId: "agent_other" },
+            })),
+    }));
+    const root = render(
+      <AgentDefinitionsPage
+        api={agents}
+        evaluationRedesignApi={api}
+        destination={{ kind: "detail", id: "agent_refund" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    act(() => button(root, "发布第 2 版").click());
+    await settle();
+    expect(api.listSuites).toHaveBeenCalledWith({
+      definitionId: "agent_refund",
+      includeArchived: true,
+      limit: 100,
+      cursor: "second-page",
+    });
+    expect(api.listBatches).toHaveBeenCalledWith("suite_archived", {
+      definitionId: "agent_refund",
+      revisionId: "rev_draft",
+      limit: 1,
+    });
+    expect(document.body.textContent).toContain("最近一次「归档历史最新评测」全部通过");
+    expect(document.body.textContent).not.toContain("尚未运行过评测");
+  });
+
+  it.each(["查询未完成", "查询无权限"])(
+    "评测参考%s时不会阻断发布，也不会断言从未评测",
+    async (state) => {
+      const agents = createAgentFixture();
+      const api = createRedesignApiFixture();
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.listSuites>>>();
+      vi.mocked(api.listSuites).mockImplementation((query) => {
+        if (query?.definitionId && query.limit === 100) {
+          return state === "查询未完成"
+            ? pending.promise
+            : Promise.reject(new AdminApiError("评测参考无访问权限", 403, false));
+        }
+        return Promise.resolve({ canCreate: true, items: [] });
+      });
+      const root = render(
+        <AgentDefinitionsPage
+          api={agents}
+          evaluationRedesignApi={api}
+          destination={{ kind: "detail", id: "agent_refund" }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      await settle();
+      act(() => button(root, "发布第 2 版").click());
+      await settle();
+      if (state === "查询无权限")
+        expect(document.body.textContent).toContain("未查到该版本的最近评测结果");
+      expect(document.body.textContent).not.toContain("尚未运行过评测");
+      expect(button(document.body, "确认发布").disabled).toBe(false);
+      act(() => button(document.body, "确认发布").click());
+      await settle();
+      expect(api.publishRevision).toHaveBeenCalledExactlyOnceWith("agent_refund", "rev_draft", {
+        expectedGeneration: 3,
+      });
+      pending.resolve({ canCreate: true, items: [] });
+    },
+  );
 
   it("编辑评测集元数据兼容 PostgreSQL jsonb 重排键序的评审模型，不误清已有评审配置", async () => {
     const reorderedModel = {
@@ -1110,6 +1401,75 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(drawer2?.textContent).toContain("当前接口暂未返回实际工具调用明细");
     expect(drawer2?.textContent).toContain("当前接口暂未返回实际产物明细");
   });
+
+  it.each(["过期", "证据裁剪", "已知为空"])(
+    "评测抽屉区分%s，缺失的工具参数不是空对象",
+    async (state) => {
+      const base = evaluationRedesignFixtures.detailVisible.data;
+      const api = createRedesignApiFixture({
+        getBatchCase: vi.fn(async () => ({
+          ...base,
+          outcome: "failed" as const,
+          evidenceStatus: state === "过期" ? ("expired" as const) : ("available" as const),
+          assertions: [0, 1, 2].map((assertionIndex) => ({
+            assertionIndex,
+            outcome: "failed" as const,
+          })),
+          content: {
+            ...base.content,
+            assertions: [
+              { kind: "tool_called" as const, toolName: "lookup" },
+              {
+                kind: "tool_called_args" as const,
+                toolName: "lookup",
+                expectedArgs: { key: "value" },
+              },
+              { kind: "artifact_exists" as const, name: "summary.txt" },
+            ],
+            ...(state === "证据裁剪"
+              ? { actualToolCalls: [{ toolName: "lookup" }] }
+              : { actualToolCalls: [], actualArtifacts: [] }),
+          },
+        })),
+      });
+      render(
+        <EvaluationResultDrawer
+          open
+          api={api}
+          session="evidence-fixture"
+          sessionToken={undefined}
+          suiteId="suite_refund"
+          batchId="batch_current"
+          caseId="case_refund"
+          hadContentAccess
+          canPrev={false}
+          canNext={false}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          onClose={vi.fn()}
+          onAccessRevoked={vi.fn()}
+        />,
+      );
+      await settle();
+      const drawer = document.body.querySelector(".ant-drawer-body");
+      if (!drawer) throw new Error("未打开结果详情抽屉");
+      if (state === "已知为空") {
+        expect(drawer.textContent).toContain("本次运行未调用任何工具");
+        expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
+        expect(drawer.textContent).toContain("未调用工具 lookup");
+      } else {
+        expect(drawer.textContent).toContain("当前接口暂未返回实际工具参数明细");
+        expect(drawer.textContent).toContain("当前接口暂未返回实际产物明细");
+        expect(drawer.textContent).not.toContain("本次运行未调用任何工具");
+        expect(drawer.textContent).not.toContain("本次运行未产出任何交付产物");
+        expect(drawer.textContent).not.toContain("未调用工具 lookup");
+        expect(drawer.textContent).not.toContain("复制实际参数");
+        expect(
+          [...drawer.querySelectorAll(".eval-diff-box.is-actual")].map((item) => item.textContent),
+        ).not.toContain("{}");
+      }
+    },
+  );
 
   it("结果详情抽屉默认折叠 40+ 条思考型模型 thinking.delta，并在展开时展示 reasoning 与受控换行容器", async () => {
     const thinkingDeltas = Array.from({ length: 43 }, (_, idx) => ({

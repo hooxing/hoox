@@ -1,5 +1,5 @@
 import type { EvaluationRedesignResponse } from "@hoox/protocol";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Tag, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import type {
@@ -7,24 +7,26 @@ import type {
   EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
 import {
+  canLaunchEvaluationSuite,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
   formatCoverageBadge,
   formatLatencyMs,
   formatUsageCosts,
   formatUsageTokens,
-  isAuthDenied,
   isContentVersionConflict,
+  readConfirmedEvaluationSuite,
+  requireLaunchableEvaluationSuite,
+  useEvaluationOperationGuard,
   useEvaluationSessionIdentity,
-  usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
 import {
-  RevisionLabel,
-  type RevisionLabelEntry,
   buildRevisionLabelMap,
   formatRevisionLabel,
   formatRevisionTooltip,
   lookupRevisionLabel,
+  RevisionLabel,
+  type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
 
 const MAX_LAUNCH_TARGETS = 6;
@@ -48,11 +50,38 @@ export interface EvaluationLaunchPageProps {
 }
 
 export function EvaluationLaunchPage(props: EvaluationLaunchPageProps) {
-  const { session } = useEvaluationSessionIdentity(props.api, props.contentAccess);
-  return <SessionLaunchPage key={session} session={session} {...props} />;
+  const identity = useEvaluationSessionIdentity(props.api, props.contentAccess);
+  const { definitionId, revisionId } = props.initialTarget ?? {};
+  return (
+    <SessionLaunchPage
+      key={JSON.stringify([identity.session, props.initialSuiteId, definitionId, revisionId])}
+      {...props}
+      sessionToken={identity.sessionToken}
+    />
+  );
 }
 
-function SessionLaunchPage({
+function SessionLaunchPage(
+  props: EvaluationLaunchPageProps & {
+    readonly sessionToken: string | undefined;
+  },
+) {
+  const [session] = useState(() => crypto.randomUUID());
+  const guard = useEvaluationOperationGuard(session, props.sessionToken);
+  if (guard.revoked || props.contentAccess === false) {
+    return (
+      <div className="eval-redesign-page">
+        <div>
+          <Button onClick={props.onBack}>返回评测集列表</Button>
+        </div>
+        <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />
+      </div>
+    );
+  }
+  return <EvaluationLaunchForm {...props} session={session} guard={guard} />;
+}
+
+function EvaluationLaunchForm({
   api,
   agents,
   initialSuiteId,
@@ -60,8 +89,12 @@ function SessionLaunchPage({
   session,
   onBack,
   onLaunched,
-}: EvaluationLaunchPageProps & { readonly session: string }) {
-  const purge = usePurgeEvaluationSession(session);
+  guard,
+}: EvaluationLaunchPageProps & {
+  readonly session: string;
+  readonly guard: ReturnType<typeof useEvaluationOperationGuard>;
+}) {
+  const queryClient = useQueryClient();
   const [suiteId, setSuiteId] = useState<string>(initialSuiteId ?? "");
   const [pickerDefinitionId, setPickerDefinitionId] = useState<string>(
     initialTarget?.definitionId ?? "",
@@ -69,37 +102,37 @@ function SessionLaunchPage({
   const [pickerRevisionId, setPickerRevisionId] = useState<string>(initialTarget?.revisionId ?? "");
   const [targets, setTargets] = useState<readonly SelectedTarget[]>([]);
   const [maxConcurrency, setMaxConcurrency] = useState<number>(4);
-  const [launchedResult, setLaunchedResult] =
-    useState<EvaluationRedesignResponse<"launchBatches">["data"]>();
+  const [launchedResult, setLaunchedResult] = useState<{
+    suiteId: string;
+    result: EvaluationRedesignResponse<"launchBatches">["data"];
+  }>();
   const [conflictVersion, setConflictVersion] = useState<number>();
-  const [accessRevoked, setAccessRevoked] = useState(false);
 
   const suitesQuery = useQuery({
     queryKey: evaluationRedesignKey(session, "launch-suites"),
-    queryFn: () => api.listSuites({ limit: 100 }),
+    queryFn: () => guard.run(() => api.listSuites({ limit: 100 })),
     staleTime: 0,
     gcTime: 0,
-    enabled: !accessRevoked,
   });
 
+  const suiteKey = evaluationRedesignKey(session, "launch-suite-detail", suiteId);
   const suiteDetailQuery = useQuery({
     ...evaluationRedesignReauthorize,
-    queryKey: evaluationRedesignKey(session, "launch-suite-detail", suiteId),
-    queryFn: () => api.getSuite(suiteId),
-    enabled: suiteId !== "" && !accessRevoked,
+    queryKey: suiteKey,
+    queryFn: () => guard.readContent(() => api.getSuite(suiteId)),
+    enabled: suiteId !== "",
   });
 
   const definitionsQuery = useQuery({
     queryKey: evaluationRedesignKey(session, "launch-agents"),
-    queryFn: () => agents.listAgentDefinitions(),
+    queryFn: () => guard.run(() => agents.listAgentDefinitions()),
     staleTime: 30_000,
-    enabled: !accessRevoked,
   });
 
   const revisionsQuery = useQuery({
     queryKey: evaluationRedesignKey(session, "launch-revisions", pickerDefinitionId),
-    queryFn: () => agents.listAgentRevisions(pickerDefinitionId),
-    enabled: pickerDefinitionId !== "" && !accessRevoked,
+    queryFn: () => guard.run(() => agents.listAgentRevisions(pickerDefinitionId)),
+    enabled: pickerDefinitionId !== "",
     staleTime: 0,
     gcTime: 0,
   });
@@ -190,71 +223,56 @@ function SessionLaunchPage({
       targetPayload.map((item) => `${item.definitionId}:${item.revisionId}`).join(","),
     ),
     queryFn: () =>
-      api.previewBatch(suiteId, {
-        expectedContentVersion: suiteDetail?.contentVersion ?? 1,
-        targets: targetPayload,
-        maxConcurrency,
-      }),
-    enabled:
-      Boolean(suiteDetail) &&
-      suiteDetail?.permissions.canLaunch === true &&
-      suiteDetail.status === "active" &&
-      targetPayload.length > 0 &&
-      !accessRevoked,
+      guard.run(() =>
+        api.previewBatch(suiteId, {
+          expectedContentVersion: suiteDetail?.contentVersion ?? 1,
+          targets: targetPayload,
+          maxConcurrency,
+        }),
+      ),
+    enabled: canLaunchEvaluationSuite(suiteDetail) && targetPayload.length > 0,
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
 
+  const currentSuite = (id: string) =>
+    readConfirmedEvaluationSuite(
+      queryClient,
+      evaluationRedesignKey(session, "launch-suite-detail", id),
+    );
+
   const launchMutation = useMutation({
     gcTime: 0,
+    networkMode: "always",
     mutationKey: evaluationRedesignKey(session, "launch-batches", suiteId),
-    mutationFn: () => {
-      if (!suiteDetail) throw new Error("请先选择评测集");
-      if (targetPayload.length === 0) throw new Error("请至少添加一个被测目标");
-      return api.launchBatches(suiteId, {
-        expectedContentVersion: suiteDetail.contentVersion,
-        targets: targetPayload,
-        maxConcurrency,
-      });
-    },
-    onSuccess: (result) => {
-      setConflictVersion(undefined);
-      setLaunchedResult(result);
-      onLaunched(
-        suiteId,
-        result.batches.map((b) => b.batchId),
-      );
-    },
+    mutationFn: () =>
+      guard.run(
+        () => {
+          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite(suiteId));
+          if (targetPayload.length === 0) throw new Error("请至少添加一个被测目标");
+          return api.launchBatches(suiteId, {
+            expectedContentVersion: suite.contentVersion,
+            targets: targetPayload,
+            maxConcurrency,
+          });
+        },
+        (result) => {
+          if (!canLaunchEvaluationSuite(currentSuite(suiteId))) return;
+          setConflictVersion(undefined);
+          setLaunchedResult({ suiteId, result });
+          onLaunched(
+            suiteId,
+            result.batches.map((batch) => batch.batchId),
+          );
+        },
+      ),
     onError: (caught) => {
-      if (isAuthDenied(caught)) {
-        setAccessRevoked(true);
-        purge();
-        return;
-      }
-      if (isContentVersionConflict(caught)) {
+      if (guard.isCurrent() && isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
       }
     },
   });
-
-  useEffect(() => {
-    if (
-      isAuthDenied(suitesQuery.error) ||
-      isAuthDenied(suiteDetailQuery.error) ||
-      isAuthDenied(previewQuery.error) ||
-      isAuthDenied(definitionsQuery.error)
-    ) {
-      setAccessRevoked(true);
-      purge();
-    }
-  }, [
-    suitesQuery.error,
-    suiteDetailQuery.error,
-    previewQuery.error,
-    definitionsQuery.error,
-    purge,
-  ]);
 
   function addTarget() {
     if (!pickerDefinitionId || !pickerRevisionId) return;
@@ -284,30 +302,20 @@ function SessionLaunchPage({
     setPickerRevisionId("");
   }
 
+  const preview = canLaunchEvaluationSuite(suiteDetail) ? previewQuery.data : undefined;
   const missingByTarget = useMemo(() => {
     const map = new Map<
       string,
       { readonly toolName: string; readonly affectedCaseCount: number }[]
     >();
-    for (const item of previewQuery.data?.missingTools ?? []) {
+    for (const item of preview?.missingTools ?? []) {
       const key = `${item.target.definitionId}:${item.target.revisionId}`;
       const list = map.get(key) ?? [];
       list.push({ toolName: item.toolName, affectedCaseCount: item.affectedCaseCount });
       map.set(key, list);
     }
     return map;
-  }, [previewQuery.data]);
-
-  if (accessRevoked) {
-    return (
-      <div className="eval-redesign-page">
-        <div>
-          <Button onClick={onBack}>返回评测集列表</Button>
-        </div>
-        <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />
-      </div>
-    );
-  }
+  }, [preview]);
 
   return (
     <div className="eval-redesign-page">
@@ -333,14 +341,14 @@ function SessionLaunchPage({
         <Alert
           type="success"
           showIcon
-          title={`已成功发起 ${launchedResult.batches.length} 个评测批次`}
+          title={`已成功发起 ${launchedResult.result.batches.length} 个评测批次`}
           description={
             <Space orientation="vertical" size={6}>
               <span>
                 批次 ID：
-                {launchedResult.batches.map((b) => b.batchId).join("、")}
+                {launchedResult.result.batches.map((b) => b.batchId).join("、")}
               </span>
-              {launchedResult.missingTools.length > 0 && (
+              {launchedResult.result.missingTools.length > 0 && (
                 <span>提示：部分目标缺少断言要求的工具，结算时对应断言将照常判失败。</span>
               )}
             </Space>
@@ -348,12 +356,17 @@ function SessionLaunchPage({
           action={
             <Button
               type="primary"
-              onClick={() =>
-                onLaunched(
-                  suiteId,
-                  launchedResult.batches.map((b) => b.batchId),
+              onClick={() => {
+                if (
+                  !guard.isCurrent() ||
+                  !canLaunchEvaluationSuite(currentSuite(launchedResult.suiteId))
                 )
-              }
+                  return;
+                onLaunched(
+                  launchedResult.suiteId,
+                  launchedResult.result.batches.map((batch) => batch.batchId),
+                );
+              }}
             >
               前往结果矩阵
             </Button>
@@ -603,45 +616,45 @@ function SessionLaunchPage({
                 ) : undefined
               }
             />
-          ) : previewQuery.data ? (
+          ) : preview ? (
             <dl className="eval-summary-dl">
               <div>
                 <dt>评测集版本</dt>
-                <dd className="eval-mono">v{previewQuery.data.suiteVersion}</dd>
+                <dd className="eval-mono">v{preview.suiteVersion}</dd>
               </div>
               <div>
                 <dt>有效用例数</dt>
-                <dd className="eval-mono">{previewQuery.data.totalCases}</dd>
+                <dd className="eval-mono">{preview.totalCases}</dd>
               </div>
               <div>
                 <dt>计划创建总 Run 数</dt>
-                <dd className="eval-mono">{previewQuery.data.totalRuns}</dd>
+                <dd className="eval-mono">{preview.totalRuns}</dd>
               </div>
               <div>
                 <dt>工具缺失预警</dt>
-                <dd>{previewQuery.data.missingTools.length} 项</dd>
+                <dd>{preview.missingTools.length} 项</dd>
               </div>
               <div>
                 <dt>参考 Run 用量与费用</dt>
                 <dd className="eval-mono">
-                  {previewQuery.data.estimate
-                    ? `${formatUsageTokens(previewQuery.data.estimate.runUsage)} · ${formatUsageCosts(previewQuery.data.estimate.runUsage)}`
+                  {preview.estimate
+                    ? `${formatUsageTokens(preview.estimate.runUsage)} · ${formatUsageCosts(preview.estimate.runUsage)}`
                     : "暂无历史可比样本"}
                 </dd>
               </div>
               <div>
                 <dt>参考评审用量与费用</dt>
                 <dd className="eval-mono">
-                  {previewQuery.data.estimate
-                    ? `${formatUsageTokens(previewQuery.data.estimate.reviewUsage)} · ${formatUsageCosts(previewQuery.data.estimate.reviewUsage)}`
+                  {preview.estimate
+                    ? `${formatUsageTokens(preview.estimate.reviewUsage)} · ${formatUsageCosts(preview.estimate.reviewUsage)}`
                     : "暂无历史可比样本"}
                 </dd>
               </div>
               <div>
                 <dt>参考平均延迟</dt>
                 <dd className="eval-mono">
-                  {previewQuery.data.estimate
-                    ? `${formatLatencyMs(previewQuery.data.estimate.averageLatencyMs)} (${formatCoverageBadge(previewQuery.data.estimate.latencyCoverage)})`
+                  {preview.estimate
+                    ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage)})`
                     : "—"}
                 </dd>
               </div>
@@ -669,9 +682,7 @@ function SessionLaunchPage({
               block
               loading={launchMutation.isPending}
               disabled={
-                !suiteDetail?.permissions.canLaunch ||
-                suiteDetail.status !== "active" ||
-                suiteDetail.caseCount === 0 ||
+                !canLaunchEvaluationSuite(suiteDetail) ||
                 targets.length === 0 ||
                 Boolean(launchedResult)
               }

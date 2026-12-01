@@ -87,7 +87,7 @@ function describeToolArgsMismatch(
   expectedArgs: Readonly<Record<string, unknown>>,
   actualArgs: Readonly<Record<string, unknown>> | undefined,
 ): string | undefined {
-  if (!actualArgs) return "实际调用未携带参数对象。";
+  if (!actualArgs) return undefined;
   const diffs: string[] = [];
   for (const [key, expectedVal] of Object.entries(expectedArgs)) {
     const actualVal = actualArgs[key];
@@ -106,11 +106,13 @@ function FailedAssertionComparison({
   finalReply,
   actualToolCalls,
   actualArtifacts,
+  completeEvidence,
 }: {
   readonly assertion: EvaluationRedesignAssertion;
   readonly score?: number | undefined;
   readonly finalReply?: string | undefined;
   readonly actualToolCalls?: readonly EvaluationActualToolCall[] | undefined;
+  readonly completeEvidence: boolean;
   readonly actualArtifacts?: readonly EvaluationActualArtifact[] | undefined;
 }) {
   if (assertion.kind === "text_contains" || assertion.kind === "text_regex") {
@@ -167,7 +169,7 @@ function FailedAssertionComparison({
           <div className="eval-diff-label">
             <strong>实际调用的工具：</strong>
           </div>
-          {actualToolCalls !== undefined ? (
+          {actualToolCalls && (actualToolCalls.length > 0 || completeEvidence) ? (
             <pre className="eval-diff-box is-actual">
               {actualToolCalls.length > 0
                 ? actualToolCalls.map((call) => call.toolName).join("、")
@@ -186,26 +188,20 @@ function FailedAssertionComparison({
   if (assertion.kind === "tool_called_args") {
     const expectedJson = JSON.stringify(assertion.expectedArgs, null, 2);
     const matchingCalls = actualToolCalls?.filter((call) => call.toolName === assertion.toolName);
-    const firstMatched = matchingCalls?.[0];
+    const availableArgs =
+      matchingCalls?.map((call) => call.arguments).filter((args) => args !== undefined) ?? [];
+    const argsMissing = matchingCalls?.some((call) => call.arguments === undefined) ?? false;
+    const toolNotCalled = completeEvidence && matchingCalls?.length === 0;
     const actualJson =
-      matchingCalls && matchingCalls.length > 0
-        ? JSON.stringify(
-            matchingCalls.length === 1
-              ? (firstMatched?.arguments ?? {})
-              : matchingCalls.map((call) => call.arguments ?? {}),
-            null,
-            2,
-          )
+      availableArgs.length > 0
+        ? JSON.stringify(availableArgs.length === 1 ? availableArgs[0] : availableArgs, null, 2)
         : undefined;
-    const diffNote =
-      matchingCalls !== undefined
-        ? matchingCalls.length === 0
-          ? `未检测到工具 ${assertion.toolName} 的调用；实际调用的工具：${
-              actualToolCalls && actualToolCalls.length > 0
-                ? actualToolCalls.map((call) => call.toolName).join("、")
-                : "无"
-            }。`
-          : describeToolArgsMismatch(assertion.expectedArgs, firstMatched?.arguments)
+    const diffNote = toolNotCalled
+      ? `未检测到工具 ${assertion.toolName} 的调用；实际调用的工具：${
+          actualToolCalls?.map((call) => call.toolName).join("、") || "无"
+        }。`
+      : matchingCalls?.length === 1 && !argsMissing && completeEvidence
+        ? describeToolArgsMismatch(assertion.expectedArgs, availableArgs[0])
         : undefined;
     return (
       <section className="eval-assertion-comparison" aria-label="断言比对明细">
@@ -224,7 +220,7 @@ function FailedAssertionComparison({
               </Button>
             )}
           </div>
-          {actualToolCalls !== undefined ? (
+          {actualJson || toolNotCalled ? (
             <pre className="eval-diff-box is-actual">
               {actualJson ?? `（未调用工具 ${assertion.toolName}）`}
             </pre>
@@ -233,6 +229,9 @@ function FailedAssertionComparison({
               当前接口暂未返回实际工具参数明细，请展开下方「执行轨迹」中工具{" "}
               <code className="eval-mono">{assertion.toolName}</code> 步骤核对实际入参。
             </div>
+          )}
+          {actualJson && argsMissing && (
+            <div className="eval-diff-fallback">部分调用的参数证据不可用。</div>
           )}
         </div>
         {diffNote && <div className="eval-diff-miss-note">{diffNote}</div>}
@@ -254,7 +253,7 @@ function FailedAssertionComparison({
           <div className="eval-diff-label">
             <strong>实际交付产物：</strong>
           </div>
-          {actualArtifacts !== undefined ? (
+          {actualArtifacts && (actualArtifacts.length > 0 || completeEvidence) ? (
             <pre className="eval-diff-box is-actual">
               {actualArtifacts.length > 0
                 ? actualArtifacts
@@ -303,6 +302,10 @@ export interface EvaluationResultDrawerProps {
   readonly agentName?: string | undefined;
   readonly revisionInfo?: RevisionLabelEntry | undefined;
   readonly hadContentAccess: boolean;
+  readonly isAccessCurrent?: () => boolean;
+  readonly readContent?: <T extends { readonly contentAccess: boolean }>(
+    request: () => Promise<T>,
+  ) => Promise<T>;
   readonly canPrev: boolean;
   readonly canNext: boolean;
   readonly onPrev: () => void;
@@ -324,6 +327,8 @@ export function EvaluationResultDrawer({
   agentName,
   revisionInfo,
   hadContentAccess,
+  isAccessCurrent,
+  readContent = (request) => request(),
   canPrev,
   canNext,
   onPrev,
@@ -343,7 +348,7 @@ export function EvaluationResultDrawer({
   const detailQuery = useQuery({
     ...evaluationRedesignReauthorize,
     queryKey: evaluationRedesignKey(session, "batch-case", suiteId, batchId, caseId),
-    queryFn: ({ signal }) => api.getBatchCase(suiteId, batchId, caseId, signal),
+    queryFn: ({ signal }) => readContent(() => api.getBatchCase(suiteId, batchId, caseId, signal)),
     enabled: open,
   });
 
@@ -358,15 +363,17 @@ export function EvaluationResultDrawer({
       selectedAttemptId ?? "",
     ),
     queryFn: ({ signal }) =>
-      api.getCaseTrajectory(
-        suiteId,
-        batchId,
-        caseId,
-        {
-          ...(selectedAttemptId === undefined ? {} : { attemptId: selectedAttemptId }),
-          limit: 50,
-        },
-        signal,
+      readContent(() =>
+        api.getCaseTrajectory(
+          suiteId,
+          batchId,
+          caseId,
+          {
+            ...(selectedAttemptId === undefined ? {} : { attemptId: selectedAttemptId }),
+            limit: 50,
+          },
+          signal,
+        ),
       ),
     enabled: open && detailQuery.isSuccess && detailQuery.isFetchedAfterMount,
   });
@@ -403,13 +410,15 @@ export function EvaluationResultDrawer({
   }, [authRejected, abortAll, onAccessRevoked]);
 
   async function handleDownloadAttachment(copyId: string, name: string) {
-    if (!downloadScope) return;
+    if (!downloadScope || isAccessCurrent?.() === false) return;
     setDownloadError(undefined);
     try {
       await runDownload(
         downloadScope,
         (signal) => api.downloadAttachment(suiteId, caseId, copyId, signal),
-        (blob) => triggerBlobDownload(blob, name),
+        (blob) => {
+          if (isAccessCurrent?.() !== false) triggerBlobDownload(blob, name);
+        },
       );
     } catch (caught) {
       if (!isAuthDenied(caught)) {
@@ -420,14 +429,17 @@ export function EvaluationResultDrawer({
 
   async function loadMoreTrajectory() {
     const cursor = extraNextCursor ?? trajectoryQuery.data?.nextCursor;
-    if (!cursor || loadingMore) return;
+    if (!cursor || loadingMore || isAccessCurrent?.() === false) return;
     setLoadingMore(true);
     try {
-      const page = await api.getCaseTrajectory(suiteId, batchId, caseId, {
-        ...(selectedAttemptId === undefined ? {} : { attemptId: selectedAttemptId }),
-        cursor,
-        limit: 50,
-      });
+      const page = await readContent(() =>
+        api.getCaseTrajectory(suiteId, batchId, caseId, {
+          ...(selectedAttemptId === undefined ? {} : { attemptId: selectedAttemptId }),
+          cursor,
+          limit: 50,
+        }),
+      );
+      if (isAccessCurrent?.() === false) return;
       if (hadContentAccess && !page.contentAccess) {
         onAccessRevoked();
         return;
@@ -683,6 +695,7 @@ export function EvaluationResultDrawer({
                               assertion={snapshotAssertion}
                               score={item.score}
                               finalReply={detail.content.finalReply}
+                              completeEvidence={detail.evidenceStatus === "available"}
                               actualToolCalls={
                                 Array.isArray(p2Content?.actualToolCalls)
                                   ? p2Content.actualToolCalls

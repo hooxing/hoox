@@ -20,7 +20,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
 import type {
   EvaluationRedesignApiContract,
@@ -28,6 +28,8 @@ import type {
 } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
+  canLaunchEvaluationSuite,
+  evaluationRedesignKey,
   evaluationRedesignReauthorize,
   formatCoverageBadge,
   formatLatencyMs,
@@ -38,15 +40,19 @@ import {
   isBatchActive,
   isContentVersionConflict,
   outcomeLabels,
+  readConfirmedEvaluationSuite,
+  requireLaunchableEvaluationSuite,
+  useEvaluationOperationGuard,
+  useEvaluationSessionIdentity,
 } from "./evaluation-redesign-session.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import {
   type AgentRevisionSummaryItem,
-  RevisionLabel,
   buildRevisionLabelMap,
   formatRevisionLabel,
   formatRevisionTooltip,
   lookupRevisionLabel,
+  RevisionLabel,
 } from "./evaluation-revision-labels.js";
 
 type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
@@ -56,6 +62,26 @@ export type AgentPublishResult =
   | (AgentDefinitionDto & {
       readonly evaluationGateWarnings?: AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"];
     });
+
+export function findOnlineRevision(
+  definition: AgentDefinitionDto | undefined,
+  revisions: readonly AgentRevisionSummaryItem[],
+) {
+  return definition?.status === "published"
+    ? revisions.find(
+        (item) => item.id === definition.currentRevisionId && item.status === "published",
+      )
+    : undefined;
+}
+
+export function canPublishAgentRevision(
+  revision: AgentRevisionSummaryItem | undefined,
+  onlineRevisionId: string | undefined,
+) {
+  return (
+    revision !== undefined && revision.status !== "revoked" && revision.id !== onlineRevisionId
+  );
+}
 
 export interface AgentRecentBatchItem extends EvaluationBatchSummary {
   readonly suiteName: string;
@@ -84,19 +110,21 @@ export function useAgentRecentEvaluationBatches({
   read,
   enabled,
   extraSuiteIds = [],
+  key = agentSessionKey,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly session: string;
   readonly definitionId: string;
   readonly read: AgentRequest;
   readonly enabled: boolean;
+  readonly key?: typeof agentSessionKey;
   readonly extraSuiteIds?: readonly string[];
 }) {
   const canListSuites = enabled && typeof api.listSuites === "function";
   const canListBatches = enabled && typeof api.listBatches === "function";
 
   const relatedSuitesQuery = useQuery({
-    queryKey: agentSessionKey(session, "recent-eval-suites", definitionId),
+    queryKey: key(session, "recent-eval-suites", definitionId),
     queryFn: () => read(() => api.listSuites({ definitionId, includeArchived: true, limit: 20 })),
     enabled: canListSuites,
     staleTime: 15_000,
@@ -105,7 +133,7 @@ export function useAgentRecentEvaluationBatches({
   });
 
   const activeSuitesQuery = useQuery({
-    queryKey: agentSessionKey(session, "active-eval-suites", definitionId),
+    queryKey: key(session, "active-eval-suites", definitionId),
     queryFn: () => read(() => api.listSuites({ limit: 100 })),
     enabled: canListSuites,
     staleTime: 30_000,
@@ -138,8 +166,8 @@ export function useAgentRecentEvaluationBatches({
   const batchQueries = useQueries({
     queries: canListBatches
       ? targetSuiteIds.map((suiteId) => ({
-          queryKey: agentSessionKey(session, "recent-eval-batches", definitionId, suiteId),
-          queryFn: () => read(() => api.listBatches(suiteId, { limit: 10 })),
+          queryKey: key(session, "recent-eval-batches", definitionId, suiteId),
+          queryFn: () => read(() => api.listBatches(suiteId, { definitionId, limit: 10 })),
           staleTime: 10_000,
           gcTime: 0,
           retry: false,
@@ -193,27 +221,9 @@ export function useAgentRecentEvaluationBatches({
   };
 }
 
-export function AgentInlineEvaluationPanel({
-  api,
-  session,
-  sessionToken,
-  definitionId,
-  agentName,
-  currentRevisionId,
-  latestDraft,
-  revisions,
-  definitionRevoked,
-  read,
-  baselineLocked,
-  baselineLockReason,
-  onRequestPublish,
-  onOpenSuite,
-  onOpenEvaluations,
-  onOpenRun,
-}: {
+interface AgentInlineEvaluationPanelProps {
   readonly api: EvaluationRedesignApiContract;
   readonly session: string;
-  readonly sessionToken: string | undefined;
   readonly definitionId: string;
   readonly agentName: string;
   readonly currentRevisionId?: string | undefined;
@@ -221,6 +231,9 @@ export function AgentInlineEvaluationPanel({
   readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly definitionRevoked: boolean;
   readonly read: AgentRequest;
+  readonly write: AgentRequest;
+  readonly writeLocked: boolean;
+  readonly isScopeCurrent: () => boolean;
   readonly baselineLocked: boolean;
   readonly baselineLockReason?: string | undefined;
   readonly onRequestPublish: (revisionId: string) => void;
@@ -237,6 +250,52 @@ export function AgentInlineEvaluationPanel({
     | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+}
+
+export function AgentInlineEvaluationPanel(props: AgentInlineEvaluationPanelProps) {
+  const identity = useEvaluationSessionIdentity(props.api);
+  return <AgentInlineEvaluationSession key={identity.session} {...props} identity={identity} />;
+}
+
+function AgentInlineEvaluationSession(
+  props: AgentInlineEvaluationPanelProps & {
+    readonly identity: ReturnType<typeof useEvaluationSessionIdentity>;
+  },
+) {
+  const guard = useEvaluationOperationGuard(
+    props.identity.session,
+    props.identity.sessionToken,
+    props.isScopeCurrent,
+  );
+  if (guard.revoked) {
+    return <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />;
+  }
+  return <AgentInlineEvaluationForm {...props} guard={guard} />;
+}
+
+function AgentInlineEvaluationForm({
+  api,
+  session: agentSession,
+  identity: { session, sessionToken },
+  guard,
+  definitionId,
+  agentName,
+  currentRevisionId,
+  latestDraft,
+  revisions,
+  definitionRevoked,
+  read,
+  write,
+  writeLocked,
+  baselineLocked,
+  baselineLockReason,
+  onRequestPublish,
+  onOpenSuite,
+  onOpenEvaluations,
+  onOpenRun,
+}: AgentInlineEvaluationPanelProps & {
+  readonly identity: ReturnType<typeof useEvaluationSessionIdentity>;
+  readonly guard: ReturnType<typeof useEvaluationOperationGuard>;
 }) {
   const queryClient = useQueryClient();
   const testableRevisions = useMemo(
@@ -263,7 +322,6 @@ export function AgentInlineEvaluationPanel({
   const [launchNotice, setLaunchNotice] = useState<string>();
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [activeCaseId, setActiveCaseId] = useState<string>();
-  const [drawerAccessRevoked, setDrawerAccessRevoked] = useState(false);
 
   useEffect(() => {
     if (
@@ -284,7 +342,8 @@ export function AgentInlineEvaluationPanel({
     api,
     session,
     definitionId,
-    read,
+    read: (request) => guard.run(() => read(request)),
+    key: evaluationRedesignKey,
     enabled: true,
     extraSuiteIds: launchedSuiteIds,
   });
@@ -299,11 +358,17 @@ export function AgentInlineEvaluationPanel({
     }
   }, [activeSuites, selectedSuiteId]);
 
+  const suiteKey = evaluationRedesignKey(
+    session,
+    "inline-eval-suite",
+    definitionId,
+    selectedSuiteId,
+  );
   const suiteDetailQuery = useQuery({
     ...evaluationRedesignReauthorize,
-    queryKey: agentSessionKey(session, "inline-eval-suite", definitionId, selectedSuiteId),
-    queryFn: () => read(() => api.getSuite(selectedSuiteId)),
-    enabled: selectedSuiteId !== "" && typeof api.getSuite === "function" && !drawerAccessRevoked,
+    queryKey: suiteKey,
+    queryFn: () => guard.readContent(() => read(() => api.getSuite(selectedSuiteId))),
+    enabled: selectedSuiteId !== "" && typeof api.getSuite === "function",
   });
 
   const suiteDetail =
@@ -312,7 +377,7 @@ export function AgentInlineEvaluationPanel({
       : undefined;
 
   const previewQuery = useQuery({
-    queryKey: agentSessionKey(
+    queryKey: evaluationRedesignKey(
       session,
       "inline-eval-preview",
       definitionId,
@@ -322,78 +387,79 @@ export function AgentInlineEvaluationPanel({
       maxConcurrency,
     ),
     queryFn: () =>
-      read(() =>
-        api.previewBatch(selectedSuiteId, {
-          expectedContentVersion: suiteDetail?.contentVersion ?? 1,
-          targets: [{ definitionId, revisionId: selectedRevisionId }],
-          maxConcurrency,
-        }),
+      guard.run(() =>
+        read(() =>
+          api.previewBatch(selectedSuiteId, {
+            expectedContentVersion: suiteDetail?.contentVersion ?? 1,
+            targets: [{ definitionId, revisionId: selectedRevisionId }],
+            maxConcurrency,
+          }),
+        ),
       ),
     enabled:
-      Boolean(suiteDetail) &&
-      suiteDetail?.status === "active" &&
-      suiteDetail.permissions.canLaunch &&
-      suiteDetail.caseCount > 0 &&
+      canLaunchEvaluationSuite(suiteDetail) &&
       selectedRevisionId !== "" &&
-      typeof api.previewBatch === "function" &&
-      !drawerAccessRevoked,
+      typeof api.previewBatch === "function",
     staleTime: 0,
     gcTime: 0,
     retry: false,
   });
 
+  const currentSuite = () => readConfirmedEvaluationSuite(queryClient, suiteKey);
+
+  function refreshBatches(suiteId: string) {
+    for (const key of [evaluationRedesignKey(session), agentSessionKey(agentSession)]) {
+      void queryClient.invalidateQueries({
+        queryKey: [...key, "recent-eval-suites", definitionId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...key, "recent-eval-batches", definitionId, suiteId],
+      });
+    }
+  }
+
   const launchMutation = useMutation({
-    mutationKey: agentSessionKey(session, "inline-eval-launch", definitionId),
+    mutationKey: evaluationRedesignKey(session, "inline-eval-launch", definitionId),
     networkMode: "always",
     gcTime: 0,
-    mutationFn: () => {
-      const suiteKey = agentSessionKey(session, "inline-eval-suite", definitionId, selectedSuiteId);
-      const liveSuite =
-        queryClient.getQueryData<Awaited<ReturnType<EvaluationRedesignApiContract["getSuite"]>>>(
-          suiteKey,
-        ) ?? suiteDetail;
-      if (!liveSuite) throw new Error("请先选择评测集");
-      if (!selectedRevisionId) throw new Error("请先选择要验证的版本");
-      if (!liveSuite.permissions.canLaunch) {
-        throw new Error("当前账号没有发起该评测集运行的权限。");
-      }
-      if (liveSuite.caseCount === 0) {
-        throw new Error("该评测集暂无用例，请先添加用例。");
-      }
-      return api.launchBatches(selectedSuiteId, {
-        expectedContentVersion: liveSuite.contentVersion,
-        targets: [{ definitionId, revisionId: selectedRevisionId }],
-        maxConcurrency,
-      });
-    },
-    onSuccess: async (result) => {
-      setLaunchError(undefined);
-      setConflictVersion(undefined);
-      const launchedBatch = result.batches[0];
-      setLaunchedSuiteIds((prev) =>
-        prev.includes(selectedSuiteId) ? prev : [selectedSuiteId, ...prev],
-      );
-      if (launchedBatch) {
-        setSelectedBatchId(launchedBatch.batchId);
-        setRevFilter("all");
-        setLaunchNotice(
-          `已发起评测（${suiteDetail?.name ?? selectedSuiteId}），结果将在下方实时更新。`,
-        );
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(session, "recent-eval-suites", definitionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(session, "recent-eval-batches", definitionId, selectedSuiteId),
-        }),
-      ]);
-    },
+    mutationFn: () =>
+      guard.run(
+        () => {
+          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite());
+          if (
+            definitionRevoked ||
+            !testableRevisions.some((item) => item.id === selectedRevisionId)
+          ) {
+            throw new Error("请先选择要验证的版本");
+          }
+          return write(() =>
+            api.launchBatches(selectedSuiteId, {
+              expectedContentVersion: suite.contentVersion,
+              targets: [{ definitionId, revisionId: selectedRevisionId }],
+              maxConcurrency,
+            }),
+          );
+        },
+        (result) => {
+          if (!canLaunchEvaluationSuite(currentSuite())) return;
+          setLaunchError(undefined);
+          setConflictVersion(undefined);
+          const launchedBatch = result.batches[0];
+          setLaunchedSuiteIds((prev) =>
+            prev.includes(selectedSuiteId) ? prev : [selectedSuiteId, ...prev],
+          );
+          if (launchedBatch) {
+            setSelectedBatchId(launchedBatch.batchId);
+            setRevFilter("all");
+            setLaunchNotice(
+              `已发起评测（${suiteDetail?.name ?? selectedSuiteId}），结果将在下方实时更新。`,
+            );
+          }
+          refreshBatches(selectedSuiteId);
+        },
+      ),
     onError: (caught) => {
-      if (isAuthDenied(caught)) {
-        setDrawerAccessRevoked(true);
-        return;
-      }
+      if (!guard.isCurrent()) return;
       if (isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
         setLaunchError(caught.message);
@@ -417,7 +483,7 @@ export function AgentInlineEvaluationPanel({
   );
 
   const selectedBatchMatrixQuery = useQuery({
-    queryKey: agentSessionKey(
+    queryKey: evaluationRedesignKey(
       session,
       "inline-eval-matrix",
       definitionId,
@@ -425,13 +491,15 @@ export function AgentInlineEvaluationPanel({
       selectedBatch?.batchId ?? "",
     ),
     queryFn: () =>
-      read(() =>
-        api.getMatrix(selectedBatch?.suiteId ?? "", {
-          batchIds: selectedBatch?.batchId ?? "",
-          limit: 50,
-        }),
+      guard.run(() =>
+        read(() =>
+          api.getMatrix(selectedBatch?.suiteId ?? "", {
+            batchIds: selectedBatch?.batchId ?? "",
+            limit: 50,
+          }),
+        ),
       ),
-    enabled: Boolean(selectedBatch) && typeof api.getMatrix === "function" && !drawerAccessRevoked,
+    enabled: Boolean(selectedBatch) && typeof api.getMatrix === "function",
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -443,25 +511,39 @@ export function AgentInlineEvaluationPanel({
   });
 
   const cancelMutation = useMutation({
-    mutationKey: agentSessionKey(session, "inline-eval-cancel", definitionId),
+    mutationKey: evaluationRedesignKey(session, "inline-eval-cancel", definitionId),
+    networkMode: "always",
     gcTime: 0,
-    mutationFn: (batch: AgentRecentBatchItem) => api.cancelBatch(batch.suiteId, batch.batchId),
-    onSuccess: async (_result, batch) => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(session, "recent-eval-batches", definitionId, batch.suiteId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: agentSessionKey(
-            session,
-            "inline-eval-matrix",
-            definitionId,
-            batch.suiteId,
-            batch.batchId,
-          ),
-        }),
-      ]);
-    },
+    mutationFn: (batch: AgentRecentBatchItem) =>
+      guard.run(
+        () => {
+          const latest = queryClient.getQueryState<{
+            readonly items: readonly EvaluationBatchSummary[];
+          }>(evaluationRedesignKey(session, "recent-eval-batches", definitionId, batch.suiteId));
+          if (
+            latest?.status !== "success" ||
+            !latest.data?.items.some(
+              (item) =>
+                item.batchId === batch.batchId && item.canCancel && isBatchActive(item.status),
+            )
+          ) {
+            throw new Error("该评测批次已不可取消，请刷新后重试。");
+          }
+          return write(() => api.cancelBatch(batch.suiteId, batch.batchId));
+        },
+        () => {
+          refreshBatches(batch.suiteId);
+          void queryClient.invalidateQueries({
+            queryKey: evaluationRedesignKey(
+              session,
+              "inline-eval-matrix",
+              definitionId,
+              batch.suiteId,
+              batch.batchId,
+            ),
+          });
+        },
+      ),
   });
 
   const revisionFilterOptions = useMemo(() => {
@@ -510,30 +592,15 @@ export function AgentInlineEvaluationPanel({
   const selectedBatchRevision = selectedBatch
     ? revisions.find((item) => item.id === selectedBatch.target.revisionId)
     : undefined;
-  const canPublishSelectedBatch =
-    Boolean(selectedBatch) &&
-    !definitionRevoked &&
-    selectedBatchRevision !== undefined &&
-    selectedBatchRevision.status !== "revoked" &&
-    selectedBatchRevision.id !== currentRevisionId;
-
-  const handleDrawerRevoked = useCallback(() => {
-    setActiveCaseId(undefined);
-    setDrawerAccessRevoked(true);
-  }, []);
+  const canPublishSelectedBatch = canPublishAgentRevision(selectedBatchRevision, currentRevisionId);
 
   const canLaunchSelected =
-    Boolean(suiteDetail) &&
-    suiteDetail?.status === "active" &&
-    suiteDetail.permissions.canLaunch &&
-    suiteDetail.caseCount > 0 &&
-    selectedRevisionId !== "" &&
-    !definitionRevoked;
+    canLaunchEvaluationSuite(suiteDetail) && selectedRevisionId !== "" && !definitionRevoked;
 
   return (
     <div className="agent-eval-panel">
       {/* 草稿温和推荐条（绝不阻挡） */}
-      {latestDraft && !definitionRevoked && (
+      {latestDraft && (
         <section className="agent-eval-guide-bar" aria-label="草稿推荐评测提示">
           <div className="agent-eval-guide-copy">
             <strong>第 {latestDraft.revision} 版草稿待发布 · 建议先在下方跑一次评测</strong>
@@ -551,15 +618,6 @@ export function AgentInlineEvaluationPanel({
             跳过评测，直接发布
           </Button>
         </section>
-      )}
-
-      {drawerAccessRevoked && (
-        <Alert
-          type="error"
-          showIcon
-          title="会话失效或权限已变化，请重新登录并刷新。"
-          description="为保护评测正文与受保护附件，已清除本地正文缓存并关闭结果抽屉。"
-        />
       )}
 
       {/* 区块 A：就地发起评测 */}
@@ -686,7 +744,7 @@ export function AgentInlineEvaluationPanel({
                   <Button
                     type="primary"
                     loading={launchMutation.isPending}
-                    disabled={!canLaunchSelected}
+                    disabled={!canLaunchSelected || writeLocked}
                     title={
                       suiteDetail && !suiteDetail.permissions.canLaunch
                         ? "当前账号没有发起该评测集运行的权限"
@@ -1007,6 +1065,7 @@ export function AgentInlineEvaluationPanel({
                           size="small"
                           danger
                           loading={cancelMutation.isPending}
+                          disabled={writeLocked}
                           onClick={() => cancelMutation.mutate(selectedBatch)}
                         >
                           取消批次
@@ -1118,7 +1177,7 @@ export function AgentInlineEvaluationPanel({
         )}
       </Card>
 
-      {selectedBatch && activeCaseId && !drawerAccessRevoked && (
+      {selectedBatch && activeCaseId && (
         <EvaluationResultDrawer
           key={`${selectedBatch.batchId}:${activeCaseId}`}
           open
@@ -1135,7 +1194,9 @@ export function AgentInlineEvaluationPanel({
             definitionId,
             selectedBatch.target.revisionId,
           )}
-          hadContentAccess={suiteDetail?.contentAccess === true}
+          hadContentAccess={false}
+          isAccessCurrent={guard.isCurrent}
+          readContent={guard.readContent}
           canPrev={activeRowIndex > 0}
           canNext={activeRowIndex >= 0 && activeRowIndex < selectedRows.length - 1}
           onPrev={() => {
@@ -1147,8 +1208,14 @@ export function AgentInlineEvaluationPanel({
             if (next) setActiveCaseId(next.caseId);
           }}
           onClose={() => setActiveCaseId(undefined)}
-          onAccessRevoked={handleDrawerRevoked}
-          {...(onOpenRun ? { onOpenRun } : {})}
+          onAccessRevoked={guard.revoke}
+          {...(onOpenRun
+            ? {
+                onOpenRun: (tenantId, runId) => {
+                  if (guard.isCurrent()) onOpenRun(tenantId, runId);
+                },
+              }
+            : {})}
         />
       )}
     </div>
@@ -1158,6 +1225,53 @@ export function AgentInlineEvaluationPanel({
 /**
  * 轻量发布确认弹窗：彻底移除发布门槛阻断，仅展示该 Agent / 目标版本的最近评测结果作为参考。
  */
+async function findLatestRevisionEvaluation(
+  api: EvaluationRedesignApiContract,
+  definitionId: string,
+  revisionId: string,
+  signal: AbortSignal,
+): Promise<AgentRecentBatchItem | null> {
+  let latest: AgentRecentBatchItem | null = null;
+  let cursor: string | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await api.listSuites({
+      definitionId,
+      includeArchived: true,
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (let offset = 0; offset < page.items.length; offset += 8) {
+      signal.throwIfAborted();
+      await Promise.all(
+        page.items.slice(offset, offset + 8).map(async (suite) => {
+          const { items } = await api.listBatches(suite.suiteId, {
+            definitionId,
+            revisionId,
+            limit: 1,
+          });
+          const batch = items.find(
+            (item) =>
+              item.target.definitionId === definitionId && item.target.revisionId === revisionId,
+          );
+          if (!batch) return;
+          const time = Date.parse(batch.createdAt);
+          const latestTime = latest ? Date.parse(latest.createdAt) : -Infinity;
+          if (
+            !latest ||
+            time > latestTime ||
+            (time === latestTime && batch.batchId > latest.batchId)
+          ) {
+            latest = { ...batch, suiteName: suite.name };
+          }
+        }),
+      );
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return latest;
+}
+
 export function AgentPublishModal({
   open,
   api,
@@ -1201,12 +1315,14 @@ export function AgentPublishModal({
 }) {
   const [submitError, setSubmitError] = useState<string>();
 
-  const { batches, loading: batchesLoading } = useAgentRecentEvaluationBatches({
-    api,
-    session,
-    definitionId,
-    read,
-    enabled: open,
+  const latestEvaluation = useQuery({
+    queryKey: agentSessionKey(session, "publish-eval-reference", definitionId, revisionId),
+    enabled: open && typeof api.listSuites === "function" && typeof api.listBatches === "function",
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }) =>
+      read(() => findLatestRevisionEvaluation(api, definitionId, revisionId, signal)),
   });
 
   useEffect(() => {
@@ -1220,22 +1336,18 @@ export function AgentPublishModal({
   const targetSummary = (revisions ?? []).find((item) => item.id === revisionId);
   const isRepublishHistory = targetSummary?.status === "published";
 
-  const targetRevisionBatch = useMemo(
-    () => batches.find((batch) => batch.target.revisionId === revisionId),
-    [batches, revisionId],
-  );
-  const latestAgentBatch = batches[0];
+  const targetRevisionBatch = latestEvaluation.isSuccess ? latestEvaluation.data : undefined;
+  const targetRevoked = targetSummary?.status === "revoked";
 
   const publishMutation = useMutation({
     mutationKey: agentSessionKey(session, "publish-revision", definitionId, revisionId),
     networkMode: "always",
     gcTime: 0,
     mutationFn: () =>
-      write(() =>
-        api.publishRevision(definitionId, revisionId, {
-          expectedGeneration,
-        }),
-      ),
+      write(() => {
+        if (targetRevoked) throw new Error("已撤销版本不可发布。");
+        return api.publishRevision(definitionId, revisionId, { expectedGeneration });
+      }),
     onSuccess: async (result) => {
       setSubmitError(undefined);
       await onPublished(result);
@@ -1262,12 +1374,12 @@ export function AgentPublishModal({
       okText="确认发布"
       cancelText="取消"
       confirmLoading={publishMutation.isPending}
-      okButtonProps={{ disabled: writeLocked, title: writeLockReason }}
+      okButtonProps={{ disabled: writeLocked || targetRevoked, title: writeLockReason }}
       onCancel={() => {
         if (!publishMutation.isPending) onClose();
       }}
       onOk={() => {
-        if (!canStartWrite()) return;
+        if (targetRevoked || !canStartWrite()) return;
         setSubmitError(undefined);
         publishMutation.mutate();
       }}
@@ -1291,7 +1403,7 @@ export function AgentPublishModal({
         </div>
 
         {/* 最近评测结果参考卡片（永不阻挡发布） */}
-        {batchesLoading ? (
+        {latestEvaluation.isLoading ? (
           <Spin size="small" aria-label="正在加载最近评测结果参考" />
         ) : targetRevisionBatch ? (
           isBatchActive(targetRevisionBatch.status) ? (
@@ -1301,7 +1413,8 @@ export function AgentPublishModal({
               title={`评测参考：第 ${targetSummary?.revision ?? ""} 版有一条「${targetRevisionBatch.suiteName}」评测正在运行中`}
               description="评测结果仅作参考，不阻挡发布。你可直接确认发布，或稍后在「评测」页签查看完成结果。"
             />
-          ) : targetRevisionBatch.totalCases > 0 &&
+          ) : targetRevisionBatch.status === "completed" &&
+            targetRevisionBatch.totalCases > 0 &&
             targetRevisionBatch.passedCases === targetRevisionBatch.totalCases ? (
             <Alert
               type="success"
@@ -1349,12 +1462,8 @@ export function AgentPublishModal({
           <Alert
             type="info"
             showIcon
-            title="评测参考：该版本尚未运行过评测（不影响直接发布）"
-            description={
-              latestAgentBatch
-                ? `该 Agent 最近一次评测为「${latestAgentBatch.suiteName}」（${formatPassRate(latestAgentBatch.passRate)}）。评测是推荐步骤而非强制门槛，你可直接确认发布，或先前往「评测」页签验证当前版本。`
-                : "评测是推荐步骤而非强制门槛，你可直接确认发布，或先前往「评测」页签选评测集验证。"
-            }
+            title="评测参考：未查到该版本的最近评测结果（不影响直接发布）"
+            description="评测是推荐步骤而非强制门槛。"
             action={
               onGoToEvaluations && (
                 <Button

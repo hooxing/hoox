@@ -1,6 +1,6 @@
 CREATE OR REPLACE VIEW admin_runtime_statistics WITH (security_barrier=true) AS
 WITH business_runs AS NOT MATERIALIZED (SELECT * FROM runs WHERE origin<>'playground'),
-business_threads AS NOT MATERIALIZED (SELECT * FROM threads t WHERE NOT t.is_playground),
+business_threads AS NOT MATERIALIZED (SELECT t.created_at,t.created_by_user_id,t.updated_at,t.status,t.is_playground FROM threads t WHERE NOT t.is_playground),
 business_metrics AS NOT MATERIALIZED (
   SELECT metric.* FROM thread_continuity_metric_observations metric
    WHERE NOT EXISTS (SELECT 1 FROM runs pg WHERE pg.tenant_id=metric.tenant_id AND pg.id=metric.run_id AND pg.origin='playground')

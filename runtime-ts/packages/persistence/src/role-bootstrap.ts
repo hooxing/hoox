@@ -4131,6 +4131,13 @@ async function rebindRoleScopedPolicies(
         !(await hasSkillNamespaceState(client, context.schema))
       )
         continue;
+      if (policy === "skills_admin_statistics_read_policy") {
+        const exists = await client.query<{ present: boolean }>(
+          "SELECT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname=$1 AND tablename=$2 AND policyname=$3) AS present",
+          [context.schema, table, policy],
+        );
+        if (!exists.rows[0]?.present) continue;
+      }
       const role =
         target === "migrator"
           ? context.migratorRole

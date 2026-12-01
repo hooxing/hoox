@@ -205,7 +205,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
         `SELECT ${directoryColumns}
            FROM admin_run_directory
           WHERE ($1::text IS NULL OR tenant_id=$1)
-            AND ($2::text IS NULL OR status=$2)
+            AND ($2::text IS NULL OR ($2='recovery_required' AND latest_attempt_status='recovery_required') OR ($2<>'recovery_required' AND status=$2 AND COALESCE(latest_attempt_status,'')<>'recovery_required'))
             AND ($3::timestamptz IS NULL OR created_at>=$3)
             AND ($4::timestamptz IS NULL OR created_at<=$4)
             AND ($5::text IS NULL OR agent_definition_id=$5)

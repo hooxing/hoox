@@ -69,7 +69,8 @@ async function bindCell(client: PoolClient, actor: string, p: Path) {
   await requireEvaluationRole(client, actor);
   await client.query(
     `SELECT set_config('app.evaluation_cell_suite',$1,true),
-    set_config('app.evaluation_cell_batch',$2,true),set_config('app.evaluation_cell_case',$3,true)`,
+    set_config('app.evaluation_cell_batch',$2,true),set_config('app.evaluation_cell_case',$3,true),
+    set_config('app.evaluation_cell_audit','',true),set_config('app.evaluation_cell_attempt','',true)`,
     [p.suiteId, p.batchId, p.caseId],
   );
   const row = (await client.query<Case>("SELECT * FROM admin_evaluation_cell")).rows[0];
@@ -119,7 +120,10 @@ async function auditCell(
       p.caseId,
     ],
   );
-  await client.query("SELECT set_config('app.evaluation_cell_audit',$1,true)", [audit]);
+  await client.query(
+    "SELECT set_config('app.evaluation_cell_audit',$1,true),set_config('app.tenant_id',$2,true)",
+    [audit, row.tenant_id],
+  );
 }
 
 function evidenceStatus(
@@ -179,6 +183,93 @@ async function finalAccess(client: PoolClient, actor: string) {
   );
 }
 
+async function readAuditedAttempt<T>(
+  client: PoolClient,
+  actor: string,
+  p: Path,
+  cell: Case,
+  attempt: Attempt | undefined,
+  read: () => Promise<T>,
+) {
+  await auditCell(client, actor, p, cell, attempt?.attempt_id);
+  await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
+    attempt?.attempt_id ?? "",
+  ]);
+  const data = await read();
+  // 所有异步正文读取完成后重查；其后只组装响应，事务局部绑定随事务结束清理。
+  return { data, allowed: await finalAccess(client, actor) };
+}
+
+async function attemptEvents(client: PoolClient, attempt: Attempt) {
+  const { rows } = await client.query<{
+    count: number;
+    first: string;
+    last: string;
+    type: string | null;
+    payload: Record<string, unknown> | null;
+    arguments: Record<string, unknown> | null;
+  }>(
+    `WITH budget AS (
+       SELECT count(*)::int AS count, min(sequence)::text AS first, max(sequence)::text AS last FROM (
+         SELECT sequence,payload,body_access FROM admin_evaluation_cell_events LIMIT 10001
+       ) bounded
+       HAVING bool_and(body_access) AND count(*)<=10000
+         AND sum(octet_length(payload::text))<=131072
+     )
+     SELECT budget.count,budget.first,budget.last,e.event_type AS type,e.payload,e.arguments
+     FROM budget LEFT JOIN admin_evaluation_cell_events e
+       ON e.kind='agent_event' AND e.event_type IN ('tool.started','message.delta','message.completed')
+     ORDER BY e.sequence`,
+  );
+  if (!rows[0]) return {};
+  const reply = evaluationFinalReply(
+    rows.flatMap(({ type, payload }) => (type === null ? [] : [{ type, payload }])),
+  ).finalText;
+  const calls = rows.filter((event) => event.type === "tool.started");
+  const complete =
+    rows[0].first === "0" &&
+    rows[0].last === String(rows[0].count - 1) &&
+    String(rows[0].count) === attempt.next_event_sequence &&
+    calls.length <= 128;
+  // 留存可能只剩部分序列；不把缺失的调用当作没有调用。
+  const toolCalls = complete
+    ? calls.map(({ payload, arguments: args }) => {
+        const toolName = payload?.name;
+        if (
+          typeof toolName !== "string" ||
+          toolName.length === 0 ||
+          Array.from(toolName).length > 128
+        )
+          return undefined;
+        return { toolName, ...(args === null ? {} : { arguments: args }) };
+      })
+    : undefined;
+  return {
+    finalReply:
+      reply !== undefined && Buffer.byteLength(reply, "utf8") <= 32 * 1024 ? reply : undefined,
+    actualToolCalls: toolCalls?.every((call) => call !== undefined) ? toolCalls : undefined,
+  };
+}
+
+async function actualArtifacts(client: PoolClient) {
+  const { rows } = await client.query<{
+    name: string | null;
+    media_type: string | null;
+    valid: boolean;
+  }>(
+    `SELECT name,media_type,COALESCE(length(name)<=256 AND length(media_type)<=128,false) AS valid
+     FROM admin_evaluation_cell_artifacts LIMIT 129`,
+  );
+  if (rows.length === 0 || rows.length > 128) return undefined;
+  if (rows.length === 1 && rows[0]?.name === null && rows[0].media_type === null) return [];
+  const artifacts: NonNullable<Content["actualArtifacts"]> = [];
+  for (const { name, media_type, valid } of rows) {
+    if (!valid || name === null || media_type === null) return undefined;
+    artifacts.push({ name, mediaType: media_type });
+  }
+  return artifacts;
+}
+
 export class PgEvaluationDetails {
   constructor(private readonly pool: Pool) {}
 
@@ -200,64 +291,50 @@ export class PgEvaluationDetails {
       // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
       const attempt = evidenceAttemptFor(attempts, result);
       const basis = evidenceBasisOf(result);
-      await auditCell(client, actor, p, cell, attempt?.attempt_id);
-      const {
-        rows: [snapshot],
-      } = await client.query<{
-        case_name: string;
-        input_text: string;
-        assertions: Content["assertions"];
-        attachments: Content["attachments"];
-        source: Content["source"] | null;
-      }>("SELECT * FROM admin_evaluation_cell_snapshot");
-      const explanations = snapshot
-        ? (
-            await client.query<{ assertionIndex: number; reason: string }>(
-              `SELECT f.assertion_index AS "assertionIndex",left(f.reason,2000) AS reason
-         FROM agent_evaluation_model_review_results f JOIN admin_evaluation_cell c
-           ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.run_id,c.generation)=
-              (f.evaluation_run_id,f.suite_id,f.case_id,f.tenant_id,f.run_id,f.generation)
-         WHERE c.body_access ORDER BY f.assertion_index`,
-            )
-          ).rows
-        : [];
-      let finalReply: string | undefined;
-      if (snapshot && attempt) {
-        await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
-          attempt.attempt_id,
-        ]);
-        // 与取证相同的整 Attempt 预算（pg-admin-run-explorer 的 auditedEvents）：超过则不展示回复，
-        // 保证详情不会展示评分者看不到的内容，也不把超大载荷拉进 Node 内存。
-        const budget = await client.query<{ bytes: string; too_many: boolean }>(
-          `SELECT COALESCE(sum(octet_length(payload::text)),0)::text AS bytes,
-                  count(*)>10000 AS too_many
-             FROM admin_evaluation_cell_events`,
-        );
-        const withinBudget =
-          budget.rows[0] !== undefined &&
-          !budget.rows[0].too_many &&
-          Number(budget.rows[0].bytes) <= 128 * 1024;
-        if (withinBudget) {
-          const { rows } = await client.query<{ type: string; payload: Record<string, unknown> }>(
-            `SELECT event_type AS type,payload FROM admin_evaluation_cell_events
-             WHERE kind='agent_event' AND event_type IN ('message.delta','message.completed')
-             ORDER BY sequence`,
-          );
-          const reply = evaluationFinalReply(rows).finalText;
-          if (reply !== undefined && Buffer.byteLength(reply, "utf8") <= 32 * 1024)
-            finalReply = reply;
-        }
-      }
-      const metric = await metrics(client);
-      const modelGenerationMs = cell.run_id
-        ? (
-            await client.query<{ duration_ms: string | null }>(
-              "SELECT model_generation_ms AS duration_ms FROM admin_evaluation_selected_run_usage WHERE evaluation_run_id=$1 AND case_id=$2",
-              [p.batchId, p.caseId],
-            )
-          ).rows[0]?.duration_ms
-        : null;
-      const allowed = (await finalAccess(client, actor)) && !!snapshot;
+      const { data, allowed: liveAccess } = await readAuditedAttempt(
+        client,
+        actor,
+        p,
+        cell,
+        attempt,
+        async () => {
+          const {
+            rows: [snapshot],
+          } = await client.query<{
+            case_name: string;
+            input_text: string;
+            assertions: Content["assertions"];
+            attachments: Content["attachments"];
+            source: Content["source"] | null;
+          }>("SELECT * FROM admin_evaluation_cell_snapshot");
+          const explanations = snapshot
+            ? (
+                await client.query<{ assertionIndex: number; reason: string }>(
+                  `SELECT f.assertion_index AS "assertionIndex",left(f.reason,2000) AS reason
+           FROM agent_evaluation_model_review_results f JOIN admin_evaluation_cell c
+             ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.run_id,c.generation)=
+                (f.evaluation_run_id,f.suite_id,f.case_id,f.tenant_id,f.run_id,f.generation)
+           WHERE c.body_access ORDER BY f.assertion_index`,
+                )
+              ).rows
+            : [];
+          const evidence = snapshot && attempt ? await attemptEvents(client, attempt) : {};
+          const artifacts =
+            snapshot && attempt && result ? await actualArtifacts(client) : undefined;
+          const metric = await metrics(client);
+          const modelGenerationMs = cell.run_id
+            ? (
+                await client.query<{ duration_ms: string | null }>(
+                  "SELECT model_generation_ms AS duration_ms FROM admin_evaluation_selected_run_usage WHERE evaluation_run_id=$1 AND case_id=$2",
+                  [p.batchId, p.caseId],
+                )
+              ).rows[0]?.duration_ms
+            : null;
+          return { snapshot, explanations, evidence, artifacts, metric, modelGenerationMs };
+        },
+      );
+      const { snapshot, explanations, evidence, artifacts, metric, modelGenerationMs } = data;
+      const allowed = liveAccess && !!snapshot;
       const assertions = cell.assertion_kinds.map((kind, assertionIndex): Assertion => {
         const entry = result?.assertion_results[assertionIndex];
         const outcome =
@@ -302,6 +379,7 @@ export class PgEvaluationDetails {
         ...(cell.run_id
           ? {
               run: {
+                tenantId: cell.tenant_id,
                 runId: cell.run_id,
                 modelGenerationMs:
                   modelGenerationMs == null ? null : Math.round(Number(modelGenerationMs)),
@@ -324,7 +402,11 @@ export class PgEvaluationDetails {
             assertions: snapshot.assertions,
             attachments: snapshot.attachments,
             ...(snapshot.source ? { source: snapshot.source } : {}),
-            ...(finalReply === undefined ? {} : { finalReply }),
+            ...(evidence.finalReply === undefined ? {} : { finalReply: evidence.finalReply }),
+            ...(result && evidence.actualToolCalls !== undefined
+              ? { actualToolCalls: evidence.actualToolCalls }
+              : {}),
+            ...(artifacts === undefined ? {} : { actualArtifacts: artifacts }),
             ...(basis === undefined ? {} : { replyBasis: basis }),
             explanations,
           },
@@ -358,7 +440,6 @@ export class PgEvaluationDetails {
         ? attempts.find((item) => item.attempt_id === q.attemptId)
         : evidenceAttemptFor(attempts, judged);
       if (q.attemptId && !attempt) throw new EvaluationRedesignError("NOT_FOUND");
-      await auditCell(client, actor, p, cell, attempt?.attempt_id);
       const page = evaluationPage(q.cursor, [
         "trajectory",
         p.suiteId,
@@ -374,15 +455,21 @@ export class PgEvaluationDetails {
       )
         throw new EvaluationRedesignError("INVALID_REQUEST");
       const limit = q.limit ?? 50;
-      await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
-        attempt?.attempt_id ?? "",
-      ]);
-      const { rows } = await client.query<Event>(
-        `SELECT sequence,occurred_at,event_type,call_id,payload,arguments
-        FROM admin_evaluation_cell_events WHERE sequence>$1 ORDER BY sequence LIMIT $2`,
-        [after, limit + 1],
+      const { data: rows, allowed } = await readAuditedAttempt(
+        client,
+        actor,
+        p,
+        cell,
+        attempt,
+        async () =>
+          (
+            await client.query<Event>(
+              `SELECT sequence,occurred_at,event_type,call_id,payload,arguments
+          FROM admin_evaluation_cell_events WHERE sequence>$1 ORDER BY sequence LIMIT $2`,
+              [after, limit + 1],
+            )
+          ).rows,
       );
-      const allowed = await finalAccess(client, actor);
       const pagination = {
         evidenceStatus: evidenceStatus(attempt, allowed, cell.run_id),
         ...(attempt ? { attemptId: attempt.attempt_id } : {}),

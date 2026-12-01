@@ -158,6 +158,53 @@ afterEach(() => {
 });
 
 describe("Agent 工作台恢复接入", () => {
+  it("结束 recovery_required Run 后立即恢复对后续队列 Run 的发现", async () => {
+    const activeThread = thread("thread_recovery_queue");
+    const interrupted: Run = {
+      ...run("run_recovery", activeThread.id),
+      status: "running",
+      executionStatus: "recovery_required",
+    };
+    const endedRun: Run = { ...run(interrupted.id, activeThread.id), status: "failed" };
+    const queued = { ...run("run_queued", activeThread.id), status: "queued" as const };
+    let ended = false;
+    const api = apiFixture({
+      listThreads: vi.fn(async () => [activeThread]),
+      listLatestRuns: vi.fn(async () => (ended ? [queued] : [interrupted])),
+      getRun: vi.fn(async (_threadId, runId) =>
+        runId === queued.id ? queued : ended ? endedRun : interrupted,
+      ),
+      listEvents: vi.fn(async () => ({
+        attemptId: "attempt_recovery",
+        items: [
+          {
+            eventId: "recovery-notice",
+            sequence: 0,
+            kind: "agent_event" as const,
+            type: "runtime.notice",
+            payload: {
+              level: "error",
+              code: "PERSISTENCE_UNAVAILABLE",
+              message: "运行状态暂时无法可靠保存，本次任务已中断。",
+            },
+            occurredAt: activeThread.createdAt,
+          },
+        ],
+      })),
+      cancelRun: vi.fn(async () => {
+        ended = true;
+        return endedRun;
+      }),
+    });
+    const { container } = mount(api);
+    await settleEffects();
+    const endButton = container.querySelector<HTMLButtonElement>(".run-failure-notice button");
+    expect(endButton).not.toBeNull();
+    act(() => endButton?.click());
+    await settleEffects();
+    expect(api.cancelRun).toHaveBeenCalledWith(activeThread.id, interrupted.id);
+    expect(container.querySelector('[data-run-id="run_queued"]')).not.toBeNull();
+  });
   it("隐藏团队与交付物面板不改变数据权限，团队发布入口也隐藏", async () => {
     const personalThread = thread("branding_personal");
     const latest = run("branding_run", personalThread.id);

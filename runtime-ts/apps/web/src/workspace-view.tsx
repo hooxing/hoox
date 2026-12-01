@@ -85,6 +85,7 @@ function CurrentAgentTurn({
   events,
   messages = [],
   feedbackApi,
+  onEndRun,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
@@ -93,6 +94,7 @@ function CurrentAgentTurn({
     RuntimeApi,
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
   >;
+  readonly onEndRun?: () => void;
 }) {
   const projected = useConversationBlocks(events);
   const fallback = terminalFallbackAnswer(run, events, projected);
@@ -114,7 +116,9 @@ function CurrentAgentTurn({
   const question = buildRunProgress(events).waitingQuestion;
   return (
     <>
-      {blocks.length > 0 && <AgentTurn run={run} blocks={blocks} />}
+      {blocks.length > 0 && (
+        <AgentTurn run={run} blocks={blocks} {...(onEndRun === undefined ? {} : { onEndRun })} />
+      )}
       {feedbackApi !== undefined &&
         !run.executionStatus &&
         ["succeeded", "failed", "cancelled"].includes(run.status) && (
@@ -377,7 +381,18 @@ function terminalFallbackAnswer(
   events: readonly RunEvent[],
   blocks: readonly ConversationBlock[],
 ): Extract<ConversationBlock, { type: "answer" }> | undefined {
-  if (blocks.some((block) => block.type === "answer")) return undefined;
+  const failureNotice = [...events].reverse().find((event) => {
+    if (event.type !== "runtime.notice") return false;
+    const payload = event.payload;
+    return (
+      typeof payload === "object" &&
+      payload !== null &&
+      "level" in payload &&
+      payload.level === "error"
+    );
+  });
+  if (failureNotice === undefined && blocks.some((block) => block.type === "answer"))
+    return undefined;
   const terminal =
     run.status === "failed" ||
     run.status === "cancelled" ||
@@ -385,7 +400,11 @@ function terminalFallbackAnswer(
   if (!terminal) return undefined;
   const code = [...events]
     .reverse()
-    .map((event) => (event.type === "attempt_state_changed" ? event.payload : undefined))
+    .map((event) =>
+      event.type === "attempt_state_changed" || event.type === "runtime.notice"
+        ? event.payload
+        : undefined,
+    )
     .map((payload) =>
       typeof payload === "object" && payload !== null && "code" in payload
         ? (payload as { readonly code?: unknown }).code
@@ -431,9 +450,11 @@ function terminalFallbackText(run: Run, code: string | undefined): string {
 export function RunTranscript({
   run,
   events,
+  onEndRun,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
+  readonly onEndRun?: () => void;
 }) {
   const { configuration } = useBranding();
   const progress = buildRunProgress(events);
@@ -449,7 +470,9 @@ export function RunTranscript({
     return null;
   return (
     <section className="assistant-transcript" aria-label={`${configuration.productName} 正文`}>
-      {blocks.length > 0 && <AgentTurn run={run} blocks={blocks} />}
+      {blocks.length > 0 && (
+        <AgentTurn run={run} blocks={blocks} {...(onEndRun === undefined ? {} : { onEndRun })} />
+      )}
       {progress.waitingQuestion !== undefined && (
         <AssistantMessage label="需要你的输入" text={progress.waitingQuestion} />
       )}
@@ -596,12 +619,14 @@ function AgentTurn({
   onProcessExpand,
   processLoading = false,
   processLoadFailed = false,
+  onEndRun,
 }: {
   readonly run: Run;
   readonly blocks: readonly ConversationBlock[];
   readonly onProcessExpand?: () => void;
   readonly processLoading?: boolean;
   readonly processLoadFailed?: boolean;
+  readonly onEndRun?: () => void;
 }) {
   const { configuration } = useBranding();
   const markerIndex = blocks.findLastIndex((block) => block.type === "finalization");
@@ -616,6 +641,16 @@ function AgentTurn({
   const answerBlocks = finalizationActive
     ? blocks.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
     : blocks.filter((block) => block.type !== "finalization");
+  const fallbackError = answerBlocks.find(
+    (block): block is Extract<ConversationBlock, { type: "answer" }> =>
+      block.type === "answer" && block.id.startsWith("runtime-terminal-fallback-"),
+  );
+  const visibleAnswerBlocks =
+    fallbackError === undefined
+      ? answerBlocks
+      : answerBlocks.filter(
+          (block) => block !== fallbackError && !block.id.startsWith("runtime-notice-"),
+        );
   const renderBlocks = (items: readonly ConversationBlock[]) =>
     buildConversationSections(items).map((section) =>
       section.type === "activity" ? (
@@ -667,7 +702,22 @@ function AgentTurn({
               </div>
             </details>
           )}
-          {renderBlocks(answerBlocks)}
+          {renderBlocks(visibleAnswerBlocks)}
+          {fallbackError !== undefined && (
+            <div className="run-failure-notice" role="alert">
+              <TriangleAlert size={17} aria-hidden="true" />
+              <span>
+                {run.executionStatus === "recovery_required"
+                  ? "结果未能确认，需要结束本次运行后才能继续。"
+                  : fallbackError.text}
+              </span>
+              {run.executionStatus === "recovery_required" && onEndRun !== undefined && (
+                <button type="button" className="danger" onClick={onEndRun}>
+                  结束本次运行
+                </button>
+              )}
+            </div>
+          )}
           {finalizationActive && answerBlocks.length === 0 && marker.status === "started" && (
             <div className="final-answer-placeholder">
               <LoaderCircle className="spin" size={14} aria-hidden="true" />
@@ -1051,6 +1101,7 @@ export function ThreadTranscript({
   loadAttachmentUrl,
   feedbackApi,
   threadId,
+  onEndRun,
 }: {
   readonly messages: readonly ThreadContextMessage[];
   readonly pendingInputs?: readonly PendingThreadInputView[];
@@ -1063,6 +1114,7 @@ export function ThreadTranscript({
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
   >;
   readonly threadId?: string;
+  readonly onEndRun?: () => void;
 }) {
   if (messages.length === 0 && pendingInputs.length === 0 && currentRun === undefined) return null;
   const transcriptItems = buildThreadTranscriptItems(messages);
@@ -1112,6 +1164,7 @@ export function ThreadTranscript({
               events={segmentEvents}
               messages={item.messages}
               {...(feedbackApi === undefined ? {} : { feedbackApi })}
+              {...(onEndRun === undefined ? {} : { onEndRun })}
             />
           );
         }
@@ -1162,6 +1215,7 @@ export function ThreadTranscript({
         run={currentRun}
         events={tailEvents}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
+        {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
     );
   } else if (
@@ -1174,6 +1228,7 @@ export function ThreadTranscript({
         run={currentRun}
         events={currentRunEvents}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
+        {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
     );
   }
@@ -1353,6 +1408,7 @@ export type PendingThreadInputView = {
     | "rejected";
   readonly queueSequence?: number;
   readonly rejectionCode?: string;
+  readonly waitingForPreviousRun?: boolean;
 };
 
 function threadInputDispositionLabel(input: PendingThreadInputView): string {
@@ -1364,6 +1420,7 @@ function threadInputDispositionLabel(input: PendingThreadInputView): string {
     case "steered":
       return "已进入当前任务";
     case "queued":
+      if (input.waitingForPreviousRun) return "等上一轮结束 · 已排入下一任务";
       return `已排入下一任务${input.queueSequence === undefined ? "" : ` · 第 ${input.queueSequence} 位`}`;
     case "cancelled":
       return "已取消";

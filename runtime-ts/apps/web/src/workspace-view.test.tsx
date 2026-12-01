@@ -483,6 +483,61 @@ describe("工作台展示组件", () => {
     expect(transcript).toContain("中断前的思考。");
   });
 
+  it("恢复确认状态以错误卡显示，并通过结束运行回调提供安全收口", () => {
+    const interrupted: Run = { ...running, executionStatus: "recovery_required" };
+    const onEndRun = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          <ThreadTranscript
+            messages={[]}
+            currentRun={interrupted}
+            currentRunEvents={[
+              agentEvent(0, "runtime.notice", {
+                level: "error",
+                code: "PERSISTENCE_UNAVAILABLE",
+                message: "运行状态暂时无法可靠保存，本次任务已中断。",
+              }),
+            ]}
+            onEndRun={onEndRun}
+          />,
+        ),
+      );
+      expect(container.querySelector(".run-failure-notice")?.textContent).toContain(
+        "结果未能确认，需要结束本次运行后才能继续。",
+      );
+      const endButton = Array.from(
+        container.querySelectorAll<HTMLButtonElement>(".run-failure-notice button"),
+      ).find((candidate) => candidate.textContent?.includes("结束本次运行"));
+      expect(endButton).toBeDefined();
+      act(() => endButton?.click());
+      expect(onEndRun).toHaveBeenCalledOnce();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("等待恢复收口的排队消息说明阻塞条件，不伪装为普通序号", () => {
+    const html = renderToStaticMarkup(
+      <ThreadTranscript
+        messages={[]}
+        pendingInputs={[
+          {
+            localId: "queued-input",
+            text: "继续",
+            disposition: "queued",
+            queueSequence: 2,
+            waitingForPreviousRun: true,
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain("等上一轮结束 · 已排入下一任务");
+    expect(html).not.toContain("第 2 位");
+  });
+
   it("失败运行没有模型回复时仍显示按稳定错误码生成的兜底回复", () => {
     const failed: Run = { ...running, status: "failed" };
     const html = renderToStaticMarkup(

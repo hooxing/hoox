@@ -2232,6 +2232,24 @@ h2 {
   color: #923833;
   background: #fff8f6;
 }
+.run-failure-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid #efbdb7;
+  border-radius: 9px;
+  color: #923833;
+  background: #fff0ed;
+  font-size: 14px;
+}
+.run-failure-notice > span {
+  flex: 1;
+}
+.run-failure-notice .danger {
+  flex: 0 0 auto;
+}
 
 .section-heading {
   display: flex;

@@ -17,7 +17,6 @@ const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/u;
 const digestPattern = /^[0-9a-f]{64}$/u;
 const mediaTypePattern =
   /^[\w!#$&^_.+-]+\/[\w!#$&^_.+-]+(?:\s*;\s*[\w!#$&^_.+-]+=(?:"[^"\r\n]*"|[\w!#$&^_.+-]+))*$/u;
-const spdxPattern = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,99}$/u;
 const forbiddenExecutableExtension = /\.(?:com|dll|dylib|exe|msi|scr|so)$/iu;
 const secretMarker = /-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}/u;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -134,7 +133,7 @@ function canonicalMetadata(metadata: SkillPublicationMetadata): SkillPublication
     compatibility: metadata.compatibility,
     sourceUrl: metadata.sourceUrl,
     sourceRevision: metadata.sourceRevision,
-    licenseSpdx: metadata.licenseSpdx,
+    ...(metadata.licenseSpdx === undefined ? {} : { licenseSpdx: metadata.licenseSpdx }),
   });
 }
 
@@ -150,7 +149,6 @@ function validateMetadata(metadata: SkillPublicationMetadata): void {
   plainText(metadata.description, 2_048, "Skill 描述无效");
   plainText(metadata.compatibility, 500, "Skill 兼容性无效");
   optionalPlainText(metadata.sourceRevision, 200, "Skill 来源版本无效");
-  skillInvariant(spdxPattern.test(metadata.licenseSpdx), "INVALID_REQUEST", "Skill 许可证无效");
   if (metadata.sourceUrl.length === 0) return;
   let source: URL;
   try {

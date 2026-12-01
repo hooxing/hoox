@@ -2091,6 +2091,52 @@ describe("Fastify API 契约", () => {
       (await disabled.app.inject({ method: "POST", url: "/v1/auth/register" })).statusCode,
     ).toBe(404);
   });
+  it("/v1/auth/me 仅根据服务端控制面权限返回管理员能力", async () => {
+    const localAccounts = {
+      register: vi.fn(),
+      login: vi.fn(),
+      exchangeBetterAuthIdentity: vi.fn(),
+      resolve: vi.fn(async ({ authorization }: { readonly authorization: string | undefined }) =>
+        authorization === "Bearer hoox_session_admin" ||
+        authorization === "Bearer hoox_session_member"
+          ? { userId: userId(authorization.endsWith("admin") ? "user_admin" : "user_member") }
+          : undefined,
+      ),
+      getProfile: vi.fn(async (principal: AuthPrincipal) => ({
+        id: principal.userId,
+        displayName: "当前用户",
+        email: "current@example.invalid",
+      })),
+      logout: vi.fn(),
+    } satisfies NonNullable<ApiDependencies["localAccounts"]>;
+    const canAccessControl = vi.fn(async (id: string) => id === "user_admin");
+    const { app } = fixture({
+      localAccounts,
+      installation: {
+        repository: {
+          initialized: async () => true,
+          isAdministrator: async () => false,
+          canStartAdminSession: async () => false,
+          canAccessControl,
+        },
+        administratorAccounts: localAccounts,
+        runtimeEnvironment: "test",
+      },
+    });
+    openApps.push(app);
+    const admin = await app.inject({
+      url: "/v1/auth/me",
+      headers: { authorization: "Bearer hoox_session_admin" },
+    });
+    expect(admin.json().data).toMatchObject({ id: "user_admin", canAccessAdmin: true });
+    const member = await app.inject({
+      url: "/v1/auth/me",
+      headers: { authorization: "Bearer hoox_session_member" },
+    });
+    expect(member.json().data).toMatchObject({ id: "user_member", canAccessAdmin: false });
+    expect(canAccessControl.mock.calls.map(([id]) => id)).toEqual(["user_admin", "user_member"]);
+  });
+
   it("Demo 后台访问探针只接受配置管理员的有效 Hoox 会话", async () => {
     const localAccounts = {
       register: vi.fn(),

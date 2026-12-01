@@ -9,6 +9,7 @@ export const AccountProfileDtoSchema = Type.Object(
     id: IdSchema,
     displayName: Type.String({ minLength: 2, maxLength: 32 }),
     email: Type.String({ minLength: 3, maxLength: 254 }),
+    canAccessAdmin: Type.Optional(Type.Boolean()),
   },
   { ...strict, $id: "v1.AccountProfileDto" },
 );

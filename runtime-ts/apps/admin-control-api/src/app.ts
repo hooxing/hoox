@@ -154,7 +154,12 @@ export interface AdminControlApiDependencies {
   readonly independentEvaluations?: IndependentEvaluationAdminPort;
   readonly auth: AuthContextResolver;
   readonly control: ControlServiceContract;
-  readonly controlAccess?: { resolveRole(userId: string): Promise<string | undefined> };
+  readonly controlAccess?: {
+    resolveRole(userId: string): Promise<string | undefined>;
+    resolveActor?(
+      userId: string,
+    ): Promise<{ readonly displayName: string; readonly email: string } | undefined>;
+  };
   readonly demoReleaseId?: string;
   readonly accessTokens?: PgAdminAccessTokenRepository;
   readonly identity: IdentityAdminService;
@@ -681,8 +686,11 @@ export function createAdminControlApiApp(
       const userId = await actor(request);
       const allowed = (await dependencies.controlAccess?.resolveRole(userId)) !== undefined;
       const isSession = singleHeader(request, "authorization")?.startsWith("Bearer hoox_session_");
+      const actorProfile =
+        allowed && isSession ? await dependencies.controlAccess?.resolveActor?.(userId) : undefined;
       return success(request, {
         allowed,
+        ...(actorProfile === undefined ? {} : { actor: actorProfile }),
         ...(allowed && isSession && dependencies.demoReleaseId !== undefined
           ? { demoReleaseId: dependencies.demoReleaseId }
           : {}),

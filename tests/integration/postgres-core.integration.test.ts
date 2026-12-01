@@ -4972,6 +4972,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       [manager.user.id, viewer.user.id],
     );
     const repository = new PgAgentDefinitionRepository(adminControlPool);
+    await withTenantTransaction(migratorPool, manager.scope, (client) =>
+      client.query("UPDATE user_accounts SET display_name='Agent 管理者' WHERE user_id=$1", [
+        manager.user.id,
+      ]),
+    );
     const content = {
       displayName: "测试助手",
       description: "测试用途",
@@ -5011,6 +5016,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expectedGeneration: 0,
     });
     expect(draft.definition.status).toBe("draft");
+    expect(draft.revision.createdByDisplayName).toBe("Agent 管理者");
+    await expect(
+      repository.listRevisions(manager.user.id, draft.definition.id),
+    ).resolves.toMatchObject({ items: [{ createdByDisplayName: "Agent 管理者" }] });
+    await expect(
+      repository.readAdminRevision(manager.user.id, draft.definition.id, draft.revision.id),
+    ).resolves.toMatchObject({ createdByDisplayName: "Agent 管理者" });
     const orderedScopeDraft = await repository.createDraft({
       actorUserId: manager.user.id,
       id: "agent_scope_order_test",

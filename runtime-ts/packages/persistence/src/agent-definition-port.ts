@@ -29,6 +29,7 @@ export interface StoredAgentRevision {
   readonly digest: string;
   readonly createdAt: string;
   readonly createdBy: string;
+  readonly createdByDisplayName?: string;
 }
 export interface CreateAgentDefinitionDraftInput {
   readonly versionNotes?: string;

@@ -62,6 +62,7 @@ interface RevisionRow extends QueryResultRow {
   version_notes: string | null;
   content_digest: string;
   created_by: string;
+  created_by_display_name?: string;
   created_at: Date | string;
 }
 function timestamp(value: Date | string): string {
@@ -123,6 +124,7 @@ function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
     digest: row.content_digest,
     createdAt: timestamp(row.created_at),
     createdBy: row.created_by,
+    createdByDisplayName: row.created_by_display_name ?? "",
   });
 }
 export class AgentDefinitionAccessError extends PersistenceError {
@@ -464,7 +466,7 @@ async function scopeIds(
 }
 async function readRevision(client: PoolClient, id: string): Promise<RevisionRow | undefined> {
   const result = await client.query<RevisionRow>(
-    "SELECT id,definition_id,revision::text,status,content,version_notes,content_digest,created_by,created_at FROM agent_revisions WHERE id=$1",
+    "SELECT id,definition_id,revision::text,status,content,version_notes,content_digest,created_by,created_at,to_jsonb(agent_revisions)->>'created_by_display_name' AS created_by_display_name FROM agent_revisions WHERE id=$1",
     [id],
   );
   return result.rows[0];
@@ -480,8 +482,23 @@ interface RevisionSummaryRow extends Omit<RevisionRow, "content"> {
   display_name: string;
   revoked: boolean;
 }
+async function hasRevisionCreatorDisplayNameColumn(client: PoolClient): Promise<boolean> {
+  const result = await client.query<{ readonly present: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='agent_revisions' AND column_name='created_by_display_name') AS present",
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function actorDisplayName(client: PoolClient, actorUserId: string): Promise<string> {
+  const result = await client.query<{ readonly display_name: string | null }>(
+    "SELECT display_name FROM user_accounts WHERE user_id=$1",
+    [actorUserId],
+  );
+  return result.rows[0]?.display_name ?? "";
+}
+
 const revisionSummaryColumns = `r.id,r.definition_id,r.revision::text,r.status,r.content_digest,r.version_notes,
-  r.created_by,r.created_at,r.content->>'displayName' AS display_name,
+  r.created_by,to_jsonb(r)->>'created_by_display_name' AS created_by_display_name,r.created_at,r.content->>'displayName' AS display_name,
   EXISTS(SELECT 1 FROM agent_revision_revocations v WHERE v.revision_id=r.id) AS revoked`;
 
 function mapRevisionSummary(row: RevisionSummaryRow): StoredAgentRevisionSummary {
@@ -494,6 +511,7 @@ function mapRevisionSummary(row: RevisionSummaryRow): StoredAgentRevisionSummary
     ...(row.version_notes == null ? {} : { versionNotes: row.version_notes }),
     digest: row.content_digest,
     createdBy: row.created_by,
+    createdByDisplayName: row.created_by_display_name ?? "",
     createdAt: timestamp(row.created_at),
   };
 }
@@ -580,7 +598,8 @@ export class PgAgentDefinitionRepository
            row_to_json(summary) AS summary
          FROM agent_definitions d
          LEFT JOIN LATERAL (
-           SELECT ${revisionSummaryColumns} FROM agent_revisions r WHERE r.definition_id=d.id
+           SELECT ${revisionSummaryColumns} FROM agent_revisions r
+          WHERE r.definition_id=d.id
              AND ($1 OR r.status IN ('published','revoked'))
              AND (r.id=d.current_revision_id OR d.current_revision_id IS NULL)
            ORDER BY r.revision DESC LIMIT 1
@@ -600,10 +619,18 @@ export class PgAgentDefinitionRepository
                 display_name: string;
                 description: string;
                 versions: string[];
-              }>(`SELECT s.id AS skill_id,s.display_name,
+                version_labels: { version: string; versionLabel: string }[];
+              }>(`WITH labeled_versions AS (
+                  SELECT skill_id,version,description,status,created_at,
+                    'v'||row_number() OVER (PARTITION BY skill_id ORDER BY created_at ASC,version ASC)::text AS version_label
+                  FROM skill_versions
+                )
+                SELECT s.id AS skill_id,s.display_name,
                   (array_agg(v.description ORDER BY v.created_at DESC,v.version DESC))[1] AS description,
-                  array_agg(v.version ORDER BY (v.version=s.recommended_version) DESC,v.created_at DESC,v.version DESC) AS versions
-                FROM skills s JOIN skill_versions v ON v.skill_id=s.id
+                  array_agg(v.version ORDER BY (v.version=s.recommended_version) DESC,v.created_at DESC,v.version DESC) AS versions,
+                  array_agg(json_build_object('version',v.version,'versionLabel',v.version_label)
+                    ORDER BY (v.version=s.recommended_version) DESC,v.created_at DESC,v.version DESC) AS version_labels
+                FROM skills s JOIN labeled_versions v ON v.skill_id=s.id
                 WHERE s.status='active' AND v.status='available'
                 GROUP BY s.id,s.display_name ORDER BY s.display_name,s.id`)
             ).rows.map((row) => ({
@@ -611,6 +638,7 @@ export class PgAgentDefinitionRepository
               displayName: row.display_name,
               description: row.description,
               versions: row.versions,
+              versionLabels: row.version_labels,
             }))
           : [],
         externalToolOptions: canManage
@@ -645,8 +673,8 @@ export class PgAgentDefinitionRepository
       const row = await readDefinition(client, definitionId);
       if (!row || (!canManage && row.status === "draft")) return undefined;
       const revisions = await client.query<RevisionSummaryRow & { content: AgentRevisionContent }>(
-        `SELECT ${revisionSummaryColumns},r.content FROM agent_revisions r WHERE r.definition_id=$1
-           AND ($2 OR r.status IN ('published','revoked')) ORDER BY r.revision DESC`,
+        `SELECT ${revisionSummaryColumns},r.content FROM agent_revisions r
+          WHERE r.definition_id=$1 AND ($2 OR r.status IN ('published','revoked')) ORDER BY r.revision DESC`,
         [definitionId, canManage],
       );
       return {
@@ -668,7 +696,11 @@ export class PgAgentDefinitionRepository
 
   async readAdminRevision(actorUserId: string, definitionId: string, revisionId: string) {
     return adminRead(this.pool, actorUserId, async (client, canManage) => {
-      const row = await readRevision(client, revisionId);
+      const result = await client.query<RevisionRow>(
+        "SELECT id,definition_id,revision::text,status,content,version_notes,content_digest,created_by,created_at,to_jsonb(agent_revisions)->>'created_by_display_name' AS created_by_display_name FROM agent_revisions WHERE id=$1",
+        [revisionId],
+      );
+      const row = result.rows[0];
       if (!row || row.definition_id !== definitionId || (!canManage && row.status === "draft")) {
         return undefined;
       }
@@ -697,6 +729,8 @@ export class PgAgentDefinitionRepository
           throw new PersistenceError("CONFLICT", "Agent generation 已变化");
         const normalizedContent = await validateDraft(client, input.content);
         const digestValue = digest(normalizedContent);
+        const hasCreatorName = await hasRevisionCreatorDisplayNameColumn(client);
+        const displayName = hasCreatorName ? await actorDisplayName(client, input.actorUserId) : "";
         const ids = availabilityIds(input.availability);
         await client.query(
           "INSERT INTO agent_definitions(id,status,generation,availability_mode) VALUES($1,'draft',0,$2)",
@@ -704,7 +738,9 @@ export class PgAgentDefinitionRepository
         );
         await insertScopes(client, input.id, ids, false);
         await client.query(
-          "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes) VALUES($1,$2,1,'draft',$3,$4,$5,$6)",
+          hasCreatorName
+            ? "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes,created_by_display_name) VALUES($1,$2,1,'draft',$3,$4,$5,$6,$7)"
+            : "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes) VALUES($1,$2,1,'draft',$3,$4,$5,$6)",
           [
             input.revisionId,
             input.id,
@@ -712,6 +748,7 @@ export class PgAgentDefinitionRepository
             digestValue,
             input.actorUserId,
             versionNotes(input.versionNotes),
+            ...(hasCreatorName ? [displayName] : []),
           ],
         );
         const row = await readDefinition(client, input.id);
@@ -779,13 +816,17 @@ export class PgAgentDefinitionRepository
           }
         }
         const content = await validateDraft(client, input.content);
+        const hasCreatorName = await hasRevisionCreatorDisplayNameColumn(client);
+        const displayName = hasCreatorName ? await actorDisplayName(client, input.actorUserId) : "";
         const latest = await client.query<{ next_revision: string }>(
           "SELECT (COALESCE(max(revision),0)+1)::text AS next_revision FROM agent_revisions WHERE definition_id=$1",
           [input.definitionId],
         );
         const revisionNumber = Number(latest.rows[0]?.next_revision);
         await client.query(
-          "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes) VALUES($1,$2,$3,'draft',$4,$5,$6,$7)",
+          hasCreatorName
+            ? "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes,created_by_display_name) VALUES($1,$2,$3,'draft',$4,$5,$6,$7,$8)"
+            : "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes) VALUES($1,$2,$3,'draft',$4,$5,$6,$7)",
           [
             input.revisionId,
             input.definitionId,
@@ -794,6 +835,7 @@ export class PgAgentDefinitionRepository
             digest(content),
             input.actorUserId,
             versionNotes(input.versionNotes),
+            ...(hasCreatorName ? [displayName] : []),
           ],
         );
         await client.query(

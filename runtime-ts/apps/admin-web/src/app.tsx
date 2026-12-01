@@ -263,7 +263,7 @@ function CreateSubmissionForm({
           compatibility: replacing.compatibility,
           sourceUrl: replacing.sourceUrl,
           sourceRevision: replacing.sourceRevision,
-          licenseSpdx: replacing.licenseSpdx,
+          licenseSpdx: replacing.licenseSpdx ?? "",
         },
   );
   const [files, setFiles] = useState<readonly File[]>([]);

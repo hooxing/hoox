@@ -188,6 +188,8 @@ export function EvaluationResultDrawer({
   const detail = detailConfirmed ? detailQuery.data : undefined;
   const trajectory = trajectoryConfirmed ? trajectoryQuery.data : undefined;
   const allEvents = trajectory ? [...trajectory.events, ...extraEvents] : [];
+  const deltaEvents = allEvents.filter((event) => event.kind === "message.delta");
+  const visibleEvents = allEvents.filter((event) => event.kind !== "message.delta");
   const nextTrajectoryCursor = extraEvents.length > 0 ? extraNextCursor : trajectory?.nextCursor;
 
   const detailEvidence = detail ? evidenceStatusInfo[detail.evidenceStatus] : undefined;
@@ -382,6 +384,30 @@ export function EvaluationResultDrawer({
                               {explanation.reason}
                             </div>
                           )}
+                          {item.outcome === "failed" &&
+                            snapshotAssertion &&
+                            (snapshotAssertion.kind === "text_contains" ||
+                              snapshotAssertion.kind === "text_regex") && (
+                              <section
+                                className="eval-assertion-comparison"
+                                aria-label="断言比对明细"
+                              >
+                                <div>
+                                  <strong>期望：</strong>
+                                  <code className="eval-mono">
+                                    {snapshotAssertion.kind === "text_contains"
+                                      ? `${snapshotAssertion.negate ? "不包含" : "包含"}「${snapshotAssertion.value}」`
+                                      : `${snapshotAssertion.negate ? "不匹配" : "匹配"}正则「${snapshotAssertion.pattern}」`}
+                                  </code>
+                                </div>
+                                <div>
+                                  <strong>实际比对文本（评分所用 Attempt 的最终回复）：</strong>
+                                  <pre className="eval-json-pre">
+                                    {detail.content.finalReply ?? "（没有可用的最终回复）"}
+                                  </pre>
+                                </div>
+                              </section>
+                            )}
                         </>
                       ) : (
                         <div className="eval-redacted-box">
@@ -531,14 +557,14 @@ export function EvaluationResultDrawer({
                   <>
                     <section className="eval-traj-lanes" aria-label="三泳道轨迹概览">
                       {(["run", "model", "tool"] as const).map((lane) => {
-                        const laneEvents = allEvents.filter((ev) => ev.lane === lane);
-                        const total = Math.max(allEvents.length, 1);
+                        const laneEvents = visibleEvents.filter((ev) => ev.lane === lane);
+                        const total = Math.max(visibleEvents.length, 1);
                         return (
                           <div key={lane} className="eval-traj-lane">
                             <span>{laneLabels[lane]}</span>
                             <div className="eval-traj-track">
                               {laneEvents.map((ev) => {
-                                const idx = allEvents.indexOf(ev);
+                                const idx = visibleEvents.indexOf(ev);
                                 const leftPct = (idx / total) * 100;
                                 const widthPct = Math.max(100 / total, 4);
                                 return (
@@ -563,7 +589,7 @@ export function EvaluationResultDrawer({
                     </section>
 
                     <div className="eval-traj-ledger">
-                      {allEvents.map((ev) => {
+                      {visibleEvents.map((ev) => {
                         const isExpanded = expandedEventSeq === ev.sequence;
                         const content: TrajectoryEventContent | undefined =
                           trajectory.contentAccess && "content" in ev
@@ -619,6 +645,27 @@ export function EvaluationResultDrawer({
                           </div>
                         );
                       })}
+                      {deltaEvents.length > 0 && (
+                        <details className="eval-traj-delta-group">
+                          <summary>消息增量（{deltaEvents.length} 条，默认折叠）</summary>
+                          <div className="eval-traj-delta-list">
+                            {deltaEvents.map((ev) => {
+                              const content: TrajectoryEventContent | undefined =
+                                trajectory.contentAccess && "content" in ev
+                                  ? (ev.content as TrajectoryEventContent | undefined)
+                                  : undefined;
+                              return (
+                                <div key={`${ev.sequence}-${ev.kind}`}>
+                                  <span className="eval-mono">#{ev.sequence}</span>
+                                  {trajectory.contentAccess
+                                    ? (content?.text ?? "（无文本载荷）")
+                                    : "（正文已脱敏）"}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </details>
+                      )}
                     </div>
 
                     {nextTrajectoryCursor && (

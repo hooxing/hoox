@@ -571,17 +571,6 @@ function SessionLaunchPage({
                   实际调度同时受平台全局并发分配器约束。
                 </Typography.Text>
               </div>
-
-              <section className="eval-phase2-placeholder" aria-label="重复运行次数预留位">
-                <Space style={{ justifyContent: "space-between", width: "100%" }}>
-                  <strong>单用例重复运行次数（k）</strong>
-                  <Tag>后续版本预留</Tag>
-                </Space>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  当前固定为 <code className="eval-mono">k = 1</code>（每条用例在每个目标上运行 1
-                  次）。
-                </Typography.Text>
-              </section>
             </div>
           </section>
         </div>

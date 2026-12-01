@@ -9,6 +9,7 @@ import type { SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
+import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import {
   EvaluationRedesignApiError,
   type EvaluationRedesignApiContract,
@@ -365,6 +366,63 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
   });
 
+  it("失败文本断言显示评分回复明细，消息增量默认折叠", async () => {
+    const detail = evaluationRedesignFixtures.detailVisible.data;
+    const reply = "财务审批需要走报销流程。";
+    const deltaEvents = Array.from({ length: 55 }, (_, sequence) => ({
+      sequence,
+      occurredAt: timestamp,
+      lane: "model" as const,
+      kind: "message.delta",
+      content: { text: `增量${sequence}` },
+    }));
+    const api = createRedesignApiFixture({
+      getBatchCase: vi.fn(async () => ({
+        ...detail,
+        assertions: [{ assertionIndex: 0, outcome: "failed" as const }],
+        content: {
+          ...detail.content,
+          assertions: [{ kind: "text_contains" as const, value: "财务" }],
+          finalReply: reply,
+        },
+      })),
+      getCaseTrajectory: vi.fn(async () => ({
+        contentAccess: true as const,
+        attemptId: "attempt_fixture",
+        evidenceStatus: "available" as const,
+        events: deltaEvents,
+      })),
+    });
+    render(
+      <EvaluationResultDrawer
+        open
+        api={api}
+        session="session_fixture"
+        sessionToken="session-token"
+        suiteId="suite_refund"
+        batchId="batch_current"
+        caseId="case_refund"
+        hadContentAccess
+        canPrev={false}
+        canNext={false}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onClose={vi.fn()}
+        onAccessRevoked={vi.fn()}
+      />,
+    );
+    await settle();
+
+    expect(document.body.textContent).toContain("期望：");
+    expect(document.body.textContent).toContain("包含「财务」");
+    expect(document.body.textContent).toContain(reply);
+    const deltaGroup = document.body.querySelector<HTMLDetailsElement>(".eval-traj-delta-group");
+    expect(deltaGroup?.open).toBe(false);
+    expect(deltaGroup?.querySelector("summary")?.textContent).toContain("55 条");
+    expect(document.body.querySelectorAll(".eval-traj-entry")).toHaveLength(0);
+    expect(deltaGroup?.querySelectorAll(".eval-mono")).toHaveLength(55);
+  });
+
   it("点击结果矩阵格子打开抽屉，支持历史批次无取证证据的明确提示且不伪造轨迹", async () => {
     const api = createRedesignApiFixture({
       getBatchCase: vi.fn(
@@ -572,7 +630,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     }
   });
 
-  it("发起运行页展示工具缺失预警、真实副作用提醒、Phase 2 预留位且不提供临时评审模型覆盖", async () => {
+  it("发起运行页展示工具缺失预警与真实副作用提醒，不提供占位功能或临时评审模型覆盖", async () => {
     const api = createRedesignApiFixture();
     const agents = createAgentFixture();
     const onLaunched = vi.fn();
@@ -600,7 +658,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("refund");
     expect(root.textContent).toContain("暂无历史可比样本");
     expect(root.textContent).toContain("测试账号与测试服务");
-    expect(root.textContent).toContain("k = 1");
+    expect(root.textContent).not.toContain("重复运行次数");
+    expect(root.textContent).not.toContain("k = 1");
     expect(root.textContent).not.toContain("覆盖为：");
 
     act(() => button(root, "发起评测运行（1 个目标）").click());

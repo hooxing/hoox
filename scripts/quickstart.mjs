@@ -223,7 +223,9 @@ try {
   ]);
   run("corepack", ["pnpm", "db:migrate:up"]);
   console.log("构建并启动 API、Web、后台、Worker 与 Scheduler。");
-  run("corepack", ["pnpm", "dev:up", "--no-browser"]);
+  run("corepack", ["pnpm", "dev:up", "--no-browser"], {
+    env: { ...process.env, HOOX_QUICKSTART_DIAGNOSTICS: "true" },
+  });
   console.log(`快速开始环境已就绪： http://127.0.0.1:4174/admin/
 先创建本机管理员；随后配置模型。示例 Agent：后台「Agent 配置」→「导入 YAML」，选择 examples/agents/general-work-assistant.yaml。
 Compose project：hoox-quickstart；安全清理命令见 README 常见问题。`);

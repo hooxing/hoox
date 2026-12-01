@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { validateComposePostgresBootstrap } from "../scripts/validate-env-example.mjs";
 import {
   expectedEnvironmentKeys,
   optionalEnvironmentKeys,
   validateEnvironmentExample,
 } from "../scripts/env-contract.mjs";
+import { validateComposePostgresBootstrap } from "../scripts/validate-env-example.mjs";
 
 function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
@@ -24,6 +24,9 @@ function validExample(): string {
           return `${key}=`;
         case "OTEL_EXPORT_SAMPLE_RATE":
           return `${key}=1`;
+      }
+      if (key === "QUICKSTART_OWNER_ID") {
+        return `${key}=replace-with-value`;
       }
       if (
         key === "DATABASE_URL" ||

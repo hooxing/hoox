@@ -224,6 +224,7 @@ const nullablePlaceholderKeys = new Set([
 ]);
 
 function looksLikePlaceholder(key, value) {
+  if (key === "QUICKSTART_OWNER_ID") return value.startsWith("replace-");
   if (
     key === "DATABASE_URL" ||
     key === "DATABASE_WORKER_COORDINATOR_URL" ||

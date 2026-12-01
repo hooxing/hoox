@@ -37,7 +37,7 @@ Thread 创建时固定绑定平台拥有的 AgentDefinition；迁移为既有 Th
 | 轨迹目录读取角色 | Scheduler 的轨迹保留清理 | 只能 SELECT 目录视图中的 Tenant ID；不能访问底表或读写 assignment；清理操作另走 Runtime 的 Tenant RLS |
 | Webhook Dispatcher | Scheduler 的 Webhook Outbox 消费 | 只持有 Outbox 与订阅投递列的列级 SELECT、Outbox 投递/租约列的 UPDATE 与订阅停用列的 UPDATE；不读取 Run、Thread、Membership、Tenant 或订阅名称等列；RLS 只允许把启用的订阅改为停用。Outbox 不保存地址或密钥，领取时读取订阅地址，发送前复核当前密钥与停用状态。Bootstrap 会撤销不再配置的旧 Dispatcher 角色（Schema、表、列 ACL 与策略绑定），并断言 Dispatcher 与旧角色不持有白名单外权限 |
 | Team Coordinator | API 团队协作 Repository | 在 Runtime 白名单基础上额外获得团队目录与 Membership 授权列的最小权限；Webhook 订阅只有筛选所需列的 SELECT、Outbox 只能入队，用于解散时的批量取消事件，除去重唯一键外不能读取 Outbox，不能读取或改写订阅密文，也不能改写已入队记录；Worker 不持有 |
-| Admin Control | 统一 Admin API 控制面 | 控制面配置、AgentDefinition 发布与撤销、Run 浏览器受限视图及正文访问审计、外部工具版本发布与撤销、审计及统计投影；AgentDefinition 写入仅允许当前有效的 `operator` 或 `admin` 身份；工具凭据仅 INSERT，管理投影不读取密文。接入配置另由有效平台 `admin` 按 Tenant RLS 管理：只开放 Key、Webhook 订阅元数据与专用审计的必要权限，以及 User/Tenant/Membership 的关联列；不能读取 Webhook 密文、Run/Thread 底表或 Webhook Outbox，不能撤销人类 Membership、恢复已吊销 Key 或改写作用域与目的地址 |
+| Admin Control | 统一 Admin API 控制面 | 控制面配置、AgentDefinition 发布与撤销、Run 浏览器受限视图及正文访问审计、外部工具版本发布与撤销、审计及统计投影；AgentDefinition 写入仅允许当前有效的 `operator` 或 `admin` 身份；工具凭据仅 INSERT，管理投影不读取密文。Agent Revision 创建时只额外读取 `user_accounts.display_name` 并将其固化为创建者名称快照；不读取账号邮箱等其他列。接入配置另由有效平台 `admin` 按 Tenant RLS 管理：只开放 Key、Webhook 订阅元数据与专用审计的必要权限，以及 User/Tenant/Membership 的关联列；不能读取 Webhook 密文、Run/Thread 底表或 Webhook Outbox，不能撤销人类 Membership、恢复已吊销 Key 或改写作用域与目的地址 |
 | Skill Publisher | 统一 Admin API Skill 路由 | Skill 发布状态机与对应对象存储权限 |
 | Evaluation（NOLOGIN） | API 的评测命令事务通过 `SET LOCAL ROLE` 使用 | 仅评测受理、附件解析、配置与 Skill 快照、V2 队列入队、对账和取消所需的表权限与列级 UPDATE；独占评测授权策略及 `evaluation_run_command` 读取，不持有控制面、凭据、DELETE、序列或 Routine 权限 |
 

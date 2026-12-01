@@ -996,6 +996,36 @@ async function seedWebhookRun(
 }
 
 describe("PostgreSQL 迁移与强权限边界", () => {
+  it("对已应用 0047 但缺少创建者名称列授权的数据库执行前向迁移并验证 ACL 白名单", async () => {
+    const target = await createIsolatedMigrationTarget("creator_name_acl");
+    const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
+    try {
+      const migrations = await loadMigrations();
+      for (const migration of migrations.filter((item) => item.version <= 47)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          const fileName = `${prefix}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, fileName), join(legacyDirectory, fileName));
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: legacyDirectory });
+      await target.pool.query(
+        `REVOKE SELECT(display_name) ON TABLE "${target.context.schema}".user_accounts FROM "${target.context.adminControlRole}"`,
+      );
+
+      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(48);
+      const privileges = await target.pool.query<{ display_name: boolean; email: boolean }>(
+        `SELECT has_column_privilege($1,format('%I.user_accounts',$2::text),'display_name','SELECT') AS display_name,
+                has_column_privilege($1,format('%I.user_accounts',$2::text),'email','SELECT') AS email`,
+        [target.context.adminControlRole, target.context.schema],
+      );
+      expect(privileges.rows).toEqual([{ display_name: true, email: false }]);
+    } finally {
+      await rm(legacyDirectory, { recursive: true, force: true });
+      await target.close();
+    }
+  });
+
   it("评测角色只允许 Runtime 显式切换，并拒绝危险属性、越权成员与权限继承", async () => {
     const runtime = `it_eval_${process.pid}_`.padEnd(63, "x");
     const evaluation = evaluationRoleName(runtime);

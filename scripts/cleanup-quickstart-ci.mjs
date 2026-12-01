@@ -45,7 +45,7 @@ const afterContainers = docker(["ps", "-aq"]);
 const afterVolumes = docker(["volume", "ls", "-q"]);
 if (!afterVolumes.includes(guardVolume))
   throw new Error("Cleanup removed an unowned project volume");
-if (!afterContainers.includes(guardContainer))
+if (!afterContainers.includes(guardContainer.slice(0, 12)))
   throw new Error("Cleanup removed an unowned project container");
 docker(["volume", "rm", guardVolume]);
 docker(["rm", guardContainer]);

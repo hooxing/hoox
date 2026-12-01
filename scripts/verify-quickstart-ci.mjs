@@ -51,7 +51,7 @@ if (!list.items.some((item) => item.definition.id === "agent_work_assistant"))
   throw new Error("Imported Agent was not persisted in the admin catalog");
 const elapsedSeconds = Math.round(Date.now() / 1000 - startedAt);
 const elapsed = `${Math.floor(elapsedSeconds / 60)}m ${elapsedSeconds % 60}s`;
-const summary = `Quickstart E2E: 4 README steps; completed first administrator setup and imported the example Agent, stopping before model configuration; elapsed ${elapsed} minutes.
+const summary = `Quickstart E2E: 4 README steps; completed first administrator setup and imported the example Agent, stopping before model configuration; elapsed ${elapsed}.
 `;
 console.log(summary.trim());
 if (process.env.GITHUB_STEP_SUMMARY)

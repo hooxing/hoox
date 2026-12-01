@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   Building2,
   ChevronUp,
   LogOut,
@@ -18,6 +19,7 @@ export type AccountProfile = {
   readonly id: string;
   readonly displayName: string;
   readonly email: string;
+  readonly canAccessAdmin?: boolean;
 };
 
 export type AccountSession = {
@@ -636,10 +638,6 @@ export function AccountAccess({
             使用本地开发身份继续
           </button>
         )}
-        <small>
-          认证由 {branding.productName} 内嵌身份模块处理；浏览器只保存 {branding.productName}{" "}
-          会话令牌。
-        </small>
         <BrandingFooter />
       </section>
     </main>
@@ -648,6 +646,7 @@ export function AccountAccess({
 
 export function AccountMenu({
   profile,
+  canAccessAdmin = false,
   activeTeamName,
   canManageActiveTeam,
   onOpenTeamCenter,
@@ -656,6 +655,7 @@ export function AccountMenu({
   navigationReturnFocusRef,
 }: {
   readonly profile: AccountProfile;
+  readonly canAccessAdmin?: boolean;
   readonly activeTeamName?: string;
   readonly canManageActiveTeam: boolean;
   readonly onOpenTeamCenter?: () => void;
@@ -712,6 +712,23 @@ export function AccountMenu({
               <X size={15} />
             </button>
           </header>
+          {canAccessAdmin && (
+            <div className="account-menu-section">
+              <span>管理</span>
+              <a
+                className="account-menu-admin-link"
+                href="/admin/start"
+                onClick={() => setOpen(false)}
+              >
+                <ShieldCheck size={17} />
+                <span>
+                  <strong>进入管理后台</strong>
+                  <small>配置模型、发布 Agent 与排查运行记录</small>
+                </span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+            </div>
+          )}
           {onOpenTeamCenter !== undefined && (
             <div className="account-menu-section">
               <span>团队</span>

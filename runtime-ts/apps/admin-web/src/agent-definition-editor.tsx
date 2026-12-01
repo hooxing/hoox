@@ -22,6 +22,9 @@ import {
   validateOperatorInstructionsInput,
 } from "./agent-harness.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
+import type { SkillAdminApiContract } from "./api.js";
+import { type InlinePublishedSkill, InlineSkillUploadModal } from "./inline-skill-upload-modal.js";
+import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
 
 export const allTenants = { mode: "all_tenants" } as const;
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
@@ -34,7 +37,7 @@ const lines = (text: string) =>
 const TOOL_GROUP_ORDER = ["文件与命令", "任务与交付", "智能体协作"] as const;
 
 export function availabilityText(value: AdminSetAgentAvailability["availability"]) {
-  return value.mode === "all_tenants" ? "全部 Tenant" : `指定 Tenant（${value.tenantIds.length}）`;
+  return value.mode === "all_tenants" ? "全部租户" : `指定租户（${value.tenantIds.length}）`;
 }
 
 export function parseAvailability(
@@ -49,7 +52,7 @@ export function parseAvailability(
     tenantIds.some((id) => !idPattern.test(id)) ||
     new Set(tenantIds).size !== tenantIds.length
   ) {
-    throw new Error("请逐行填写 1 至 1000 个格式有效且不重复的 Tenant ID。");
+    throw new Error("请逐行填写 1 至 1000 个格式有效且不重复的租户 ID。");
   }
   return { mode: "selected_tenants", tenantIds };
 }
@@ -73,13 +76,13 @@ export function AvailabilityFields({
       <label className="agent-field">
         <span>可用范围</span>
         <select value={mode} onChange={(event) => onMode(event.target.value)}>
-          <option value="all_tenants">全部 Tenant</option>
-          <option value="selected_tenants">指定 Tenant</option>
+          <option value="all_tenants">全部租户</option>
+          <option value="selected_tenants">指定租户</option>
         </select>
       </label>
       {mode === "selected_tenants" && (
         <label className="agent-field" htmlFor={inputId}>
-          <span>Tenant ID（每行一个，必填）</span>
+          <span>租户 ID（每行一个，必填）</span>
           <Input.TextArea
             id={inputId}
             rows={3}
@@ -89,7 +92,7 @@ export function AvailabilityFields({
             status={error ? "error" : ""}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? `${inputId}-error` : undefined}
-            placeholder={"tenant_example_a\ntenant_example_b"}
+            placeholder={"tenant_ops\ntenant_sre"}
           />
           {error && (
             <Typography.Text type="danger" id={`${inputId}-error`}>
@@ -125,7 +128,7 @@ export function AgentWorkbenchPreview({
     return { key: `${question}\u0000${count}`, question };
   });
   return (
-    <section className="agent-wb-preview" aria-label="终端工作台预览">
+    <section className="agent-wb-preview" aria-label="工作台展示预览">
       <div className="agent-wb-header">
         <div className="agent-avatar-box">{avatarText}</div>
         <div className="agent-wb-meta">
@@ -184,7 +187,7 @@ export function AgentHarnessPromptEditor({
           onClick={() => setOpen((current) => !current)}
         >
           <span className="agent-harness-title-wrap">
-            <strong>Harness 基础系统 Prompt</strong>
+            <strong>基础运行规则（Harness Prompt）</strong>
             <span className="agent-harness-hint">{HARNESS_SHORT_HINT}</span>
             <Tag color={isCustom ? "processing" : "default"}>{isCustom ? "自定义" : "默认"}</Tag>
           </span>
@@ -206,10 +209,10 @@ export function AgentHarnessPromptEditor({
       {open && (
         <div className="agent-harness-body">
           <label className="agent-field" htmlFor={fieldId}>
-            <span className="sr-only">Harness 基础系统 Prompt</span>
+            <span className="sr-only">基础运行规则（Harness Prompt）</span>
             <Input.TextArea
               id={fieldId}
-              aria-label="Harness 基础系统 Prompt"
+              aria-label="基础运行规则（Harness Prompt）"
               rows={8}
               value={harness.text}
               disabled={readOnly}
@@ -299,10 +302,13 @@ export type AgentEditorMode = "full" | "config" | "tools" | "create";
 export function AgentDefinitionEditor({
   initial,
   defaultHarnessPrompt = "",
+  defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
   externalToolOptions = [],
   skillOptions = [],
+  skillApi,
+  onSkillPublished,
   saving,
   writeDisabled = false,
   mode = "full",
@@ -316,10 +322,13 @@ export function AgentDefinitionEditor({
 }: {
   readonly initial?: AgentRevisionContentDto;
   readonly defaultHarnessPrompt?: string | undefined;
+  readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions?: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions?: Readonly<AdminAgentDefinitionList["skillOptions"]>;
+  readonly skillApi?: SkillAdminApiContract | undefined;
+  readonly onSkillPublished?: ((skill: InlinePublishedSkill) => void) | undefined;
   readonly saving: boolean;
   readonly writeDisabled?: boolean | undefined;
   readonly mode?: AgentEditorMode | undefined;
@@ -339,6 +348,10 @@ export function AgentDefinitionEditor({
   const [localWorkspace, setLocalWorkspace] = useState<AgentDraftWorkspace>(() =>
     createAgentDraftWorkspace(initial ?? initialContent, defaultHarnessPrompt),
   );
+  const [skillUploadOpen, setSkillUploadOpen] = useState(false);
+  const [inlineUploadedSkills, setInlineUploadedSkills] = useState<
+    readonly SkillOptionWithOptionalLabels[]
+  >([]);
   const workspace = controlledWorkspace ?? localWorkspace;
   const updateWorkspace = (updater: (previous: AgentDraftWorkspace) => AgentDraftWorkspace) => {
     const next = updater(workspace);
@@ -367,6 +380,35 @@ export function AgentDefinitionEditor({
   const [error, setError] = useState<string>();
   const [submitted, setSubmitted] = useState(false);
 
+  const effectiveSkillOptions = useMemo(() => {
+    if (inlineUploadedSkills.length === 0) return skillOptions;
+    const merged = new Map<string, SkillOptionWithOptionalLabels>();
+    for (const option of skillOptions as readonly SkillOptionWithOptionalLabels[]) {
+      merged.set(option.skillId, option);
+    }
+    for (const uploaded of inlineUploadedSkills) {
+      const existing = merged.get(uploaded.skillId);
+      if (!existing) {
+        merged.set(uploaded.skillId, uploaded);
+      } else {
+        const versions = existing.versions.includes(uploaded.versions[0] ?? "")
+          ? existing.versions
+          : [...uploaded.versions, ...existing.versions];
+        merged.set(uploaded.skillId, {
+          ...existing,
+          displayName: uploaded.displayName,
+          description: uploaded.description,
+          versions,
+          versionLabels: {
+            ...existing.versionLabels,
+            ...uploaded.versionLabels,
+          },
+        });
+      }
+    }
+    return [...merged.values()] as unknown as AdminAgentDefinitionList["skillOptions"];
+  }, [inlineUploadedSkills, skillOptions]);
+
   const missingName = !content.displayName.trim();
   const missingDescription = !content.description.trim();
   const missingInstructions = !content.operatorInstructions.trim();
@@ -380,7 +422,7 @@ export function AgentDefinitionEditor({
   const instructionBytes = utf8ByteLength(content.operatorInstructions);
   const instructionError = validateOperatorInstructionsInput(content.operatorInstructions);
   const instructionsMessage =
-    instructionError ?? (submitted && missingInstructions ? "请填写 Operator 指令。" : undefined);
+    instructionError ?? (submitted && missingInstructions ? "请填写 Agent 指令。" : undefined);
   const harnessError = validateHarnessPromptInput(harness);
 
   const pinnedModels = useMemo(
@@ -433,7 +475,8 @@ export function AgentDefinitionEditor({
           ? initial.tools
           : {
               mode: "configured",
-              builtinTools: [],
+              // 切到显式选择工具时，默认以平台当前启用的内置工具作为勾选起点，无需从 0 逐个全选。
+              builtinTools: [...builtinToolLimit],
               externalTools: [],
               clientTools: [],
               toolCallingMode: "native",
@@ -445,6 +488,47 @@ export function AgentDefinitionEditor({
       clientToolSchemaDrafts: definitions.map((t) => JSON.stringify(t.inputSchema, null, 2)),
       clientToolRowIds: definitions.map(() => crypto.randomUUID()),
     }));
+  }
+
+  function handleInlineSkillPublished(published: InlinePublishedSkill) {
+    setSkillUploadOpen(false);
+    setInlineUploadedSkills((current) => [
+      {
+        skillId: published.skillId,
+        displayName: published.displayName,
+        description: published.description,
+        versions: [published.version],
+        ...(published.versionLabel
+          ? { versionLabels: { [published.version]: published.versionLabel } }
+          : {}),
+      },
+      ...current.filter((item) => item.skillId !== published.skillId),
+    ]);
+    updateWorkspace((previous) => {
+      const existing = previous.content.skillVersions.some(
+        (item) => item.skillId === published.skillId,
+      );
+      const nextSkillVersions = existing
+        ? previous.content.skillVersions.map((item) =>
+            item.skillId === published.skillId
+              ? { skillId: published.skillId, version: published.version }
+              : item,
+          )
+        : previous.content.skillVersions.length < 64
+          ? [
+              ...previous.content.skillVersions,
+              { skillId: published.skillId, version: published.version },
+            ]
+          : previous.content.skillVersions;
+      return {
+        ...previous,
+        content: {
+          ...previous.content,
+          skillVersions: nextSkillVersions,
+        },
+      };
+    });
+    onSkillPublished?.(published);
   }
 
   function addClientTool() {
@@ -553,7 +637,7 @@ export function AgentDefinitionEditor({
       if (harnessError) throw new Error(harnessError);
       if (unavailableModel) throw new Error("当前固定模型不可用，请重新选择。");
       const suggestedQuestions =
-        mode === "config" || mode === "tools"
+        mode === "config" || mode === "tools" || mode === "create"
           ? questionItems.map((item) => item.text.trim()).filter(Boolean)
           : lines(questionsText);
       if (
@@ -567,7 +651,7 @@ export function AgentDefinitionEditor({
       if (
         content.skillVersions.some(
           (item) =>
-            !skillOptions.some(
+            !effectiveSkillOptions.some(
               (option) => option.skillId === item.skillId && option.versions.includes(item.version),
             ),
         )
@@ -611,14 +695,24 @@ export function AgentDefinitionEditor({
     }
   }
 
-  const submitBlocked = Boolean(instructionError || harnessError || writeDisabled);
+  const submitBlocked = Boolean(instructionError || harnessError || ptcConflict || writeDisabled);
+
+  const canInlineUploadSkill = skillApi !== undefined && !readOnly;
+  const skillUploadModal = canInlineUploadSkill ? (
+    <InlineSkillUploadModal
+      open={skillUploadOpen}
+      api={skillApi}
+      onClose={() => setSkillUploadOpen(false)}
+      onPublished={handleInlineSkillPublished}
+    />
+  ) : null;
 
   if (mode === "create") {
     const checks = [
       { label: "显示名称", ok: !missingName, err: false },
       { label: "简介", ok: !missingDescription, err: false },
       {
-        label: "Operator 指令",
+        label: "Agent 指令",
         ok: !missingInstructions && !instructionError,
         err: Boolean(instructionError),
       },
@@ -627,284 +721,746 @@ export function AgentDefinitionEditor({
         ok: scope === "all_tenants" || Boolean(tenantIds.trim()),
         err: false,
       },
-      ...(harnessError ? [{ label: "Harness 基础系统 Prompt", ok: false, err: true }] : []),
+      ...(harnessError ? [{ label: "基础运行规则（Harness Prompt）", ok: false, err: true }] : []),
     ];
     const readyCount = checks.filter((item) => item.ok).length;
     const allReady = readyCount === checks.length;
+    const capabilitySummary = configured
+      ? `当前装配：${configured.builtinTools.length} 项内置工具 · ${configured.externalTools.length} 项外部工具 · ${content.skillVersions.length} 个 Skill`
+      : `当前装配：平台默认工具（${builtinToolLimit.length} 项） · ${content.skillVersions.length} 个 Skill`;
     return (
-      <form className="agent-create-grid" noValidate onSubmit={(event) => void submit(event)}>
-        <div className="agent-col-stack">
-          <Card title="1. 展示信息">
-            <div className="agent-fields">
-              <label className="agent-field" htmlFor={`${formId}-display-name`}>
-                <span>显示名称（必填）</span>
-                <Input
-                  id={`${formId}-display-name`}
-                  value={content.displayName}
-                  maxLength={200}
-                  required
-                  placeholder="例如：售后客服助手"
-                  onChange={(event) => change("displayName", event.target.value)}
-                  status={nameError ? "error" : ""}
-                  aria-invalid={nameError}
-                  aria-describedby={nameError ? `${formId}-display-name-error` : undefined}
-                />
-                {nameError && (
-                  <Typography.Text type="danger" id={`${formId}-display-name-error`}>
-                    请填写显示名称。
-                  </Typography.Text>
-                )}
-              </label>
-              <label className="agent-field" htmlFor={`${formId}-description`}>
-                <span>简介（必填）</span>
-                <Input.TextArea
-                  id={`${formId}-description`}
-                  rows={2}
-                  value={content.description}
-                  maxLength={2048}
-                  required
-                  placeholder="说明这个 Agent 面向哪类业务与职责边界"
-                  onChange={(event) => change("description", event.target.value)}
-                  status={descriptionError ? "error" : ""}
-                  aria-invalid={descriptionError}
-                  aria-describedby={descriptionError ? `${formId}-description-error` : undefined}
-                />
-                {descriptionError && (
-                  <Typography.Text type="danger" id={`${formId}-description-error`}>
-                    请填写简介。
-                  </Typography.Text>
-                )}
-              </label>
-              <label className="agent-field" htmlFor={`${formId}-welcome`}>
-                <span>欢迎语（可选）</span>
-                <Input.TextArea
-                  id={`${formId}-welcome`}
-                  rows={2}
-                  value={content.welcomeMessage ?? ""}
-                  maxLength={2048}
-                  placeholder="终端用户新建对话时看到的首条引导问候"
-                  onChange={(event) => change("welcomeMessage", event.target.value)}
-                />
-              </label>
-            </div>
-          </Card>
-
-          <Card
-            title="2. 指令"
-            extra={
-              <span className="agent-mono agent-muted-text">
-                {instructionBytes.toLocaleString()} /{" "}
-                {AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString()} 字节
-              </span>
-            }
-          >
-            <div className="agent-fields">
-              <label className="agent-field" htmlFor={`${formId}-instructions`}>
-                <span>Operator 指令（必填）</span>
-                <Input.TextArea
-                  id={`${formId}-instructions`}
-                  rows={8}
-                  required
-                  value={content.operatorInstructions}
-                  placeholder="定义角色定位、语言、业务口径与拒答边界。不得包含 {{...}} 或 ${...} 模板变量。"
-                  aria-describedby={instructionsHelpId}
-                  aria-invalid={Boolean(instructionsMessage)}
-                  status={instructionsMessage ? "error" : ""}
-                  onChange={(event) => change("operatorInstructions", event.target.value)}
-                />
-                <span id={instructionsHelpId} role="status" className="agent-field-status">
-                  {instructionBytes.toLocaleString()} /{" "}
-                  {AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString()} 字节
-                  {instructionsMessage
-                    ? ` · ${instructionsMessage}`
-                    : " · 可在此直接约定语言与业务边界"}
-                </span>
-              </label>
-
-              <AgentHarnessPromptEditor
-                harness={harness}
-                defaultHarnessPrompt={defaultHarnessPrompt}
-                readOnly={false}
-                defaultOpen={false}
-                onChangeText={(nextText) =>
-                  updateWorkspace((previous) => ({
-                    ...previous,
-                    harness: updateHarnessDraftText(nextText),
-                  }))
-                }
-                onReset={() =>
-                  updateWorkspace((previous) => ({
-                    ...previous,
-                    harness: resetHarnessDraftState(defaultHarnessPrompt),
-                  }))
-                }
-              />
-            </div>
-          </Card>
-
-          <Card title="3. 模型、执行与可用范围">
-            <div className="agent-fields">
-              <div className="agent-field-grid-2">
-                <label className="agent-field">
-                  <span>模型</span>
-                  <select
-                    value={selectedModelKey}
-                    onChange={(event) =>
-                      change(
-                        "model",
-                        pinnedModels.get(event.target.value) ?? { mode: "platform_default" },
-                      )
-                    }
-                  >
-                    <option value="platform_default">跟随平台默认</option>
-                    {Array.from(pinnedModels, ([key, model]) => (
-                      <option key={key} value={key}>
-                        {model.modelId} · {model.providerKey} · 版本 {model.providerRevision}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="agent-field">
-                  <span>Sandbox 空闲策略</span>
-                  <select
-                    value={content.sandboxIdleAction}
-                    onChange={(event) =>
-                      change("sandboxIdleAction", event.target.value === "kill" ? "kill" : "pause")
-                    }
-                  >
-                    <option value="pause">暂停（pause）</option>
-                    <option value="kill">销毁（kill）</option>
-                  </select>
-                </label>
-              </div>
-              <div className="agent-field-grid-2">
-                <label className="agent-field">
-                  <span>长期记忆</span>
-                  <select
-                    value={
-                      content.memory.mode === "platform_default"
-                        ? "platform_default"
-                        : content.memory.longTermEnabled
-                          ? "enabled"
-                          : "disabled"
-                    }
-                    onChange={(event) =>
-                      change(
-                        "memory",
-                        event.target.value === "platform_default"
-                          ? { mode: "platform_default" }
-                          : {
-                              mode: "configured",
-                              longTermEnabled: event.target.value === "enabled",
-                            },
-                      )
-                    }
-                  >
-                    <option value="platform_default">跟随平台设置</option>
-                    <option value="enabled">启用（受平台设置约束）</option>
-                    <option value="disabled">关闭</option>
-                  </select>
-                </label>
-                <label className="agent-field">
-                  <span>可用范围</span>
-                  <select value={scope} onChange={(event) => setScope(event.target.value)}>
-                    <option value="all_tenants">全部 Tenant</option>
-                    <option value="selected_tenants">指定 Tenant</option>
-                  </select>
-                </label>
-              </div>
-              {scope === "selected_tenants" && (
-                <label className="agent-field" htmlFor={`${formId}-tenants`}>
-                  <span>Tenant ID（每行一个，必填）</span>
-                  <Input.TextArea
-                    id={`${formId}-tenants`}
-                    rows={3}
-                    value={tenantIds}
+      <>
+        <form className="agent-create-grid" noValidate onSubmit={(event) => void submit(event)}>
+          <div className="agent-col-stack">
+            <Card id="create-sec-display" title="01 · 展示信息">
+              <div className="agent-fields">
+                <label className="agent-field" htmlFor={`${formId}-display-name`}>
+                  <span>显示名称（必填）</span>
+                  <Input
+                    id={`${formId}-display-name`}
+                    value={content.displayName}
+                    maxLength={200}
                     required
-                    status={submitted && missingTenants ? "error" : ""}
-                    onChange={(event) => setTenantIds(event.target.value)}
-                    placeholder={"tenant_example_a\ntenant_example_b"}
+                    placeholder="例如：研发值班排障助手"
+                    onChange={(event) => change("displayName", event.target.value)}
+                    status={nameError ? "error" : ""}
+                    aria-invalid={nameError}
+                    aria-describedby={nameError ? `${formId}-display-name-error` : undefined}
                   />
-                  {submitted && missingTenants && (
-                    <Typography.Text type="danger">请填写 Tenant ID。</Typography.Text>
+                  {nameError && (
+                    <Typography.Text type="danger" id={`${formId}-display-name-error`}>
+                      请填写显示名称。
+                    </Typography.Text>
                   )}
                 </label>
-              )}
-              <label className="agent-field" htmlFor={`${formId}-version-notes`}>
-                <span>版本说明（可选，最多 2000 字符）</span>
-                <Input
-                  id={`${formId}-version-notes`}
-                  maxLength={2000}
-                  value={versionNotes}
-                  onChange={(event) =>
+                <label className="agent-field" htmlFor={`${formId}-description`}>
+                  <span>简介（必填）</span>
+                  <Input.TextArea
+                    id={`${formId}-description`}
+                    rows={2}
+                    value={content.description}
+                    maxLength={2048}
+                    required
+                    placeholder="说明这个 Agent 面向哪类业务与职责边界"
+                    onChange={(event) => change("description", event.target.value)}
+                    status={descriptionError ? "error" : ""}
+                    aria-invalid={descriptionError}
+                    aria-describedby={descriptionError ? `${formId}-description-error` : undefined}
+                  />
+                  {descriptionError && (
+                    <Typography.Text type="danger" id={`${formId}-description-error`}>
+                      请填写简介。
+                    </Typography.Text>
+                  )}
+                </label>
+                <label className="agent-field" htmlFor={`${formId}-welcome`}>
+                  <span>欢迎语（可选）</span>
+                  <Input.TextArea
+                    id={`${formId}-welcome`}
+                    rows={2}
+                    value={content.welcomeMessage ?? ""}
+                    maxLength={2048}
+                    placeholder="用户在工作台选中此 Agent 时看到的引导问候"
+                    onChange={(event) => change("welcomeMessage", event.target.value)}
+                  />
+                </label>
+                <div className="agent-field">
+                  <div className="agent-field-header-row">
+                    <span>建议问题（可选，最多 12 条）</span>
+                    <Button
+                      size="small"
+                      htmlType="button"
+                      disabled={questionItems.length >= 12}
+                      onClick={() =>
+                        updateQuestionItems((current) => [
+                          ...current,
+                          { id: crypto.randomUUID(), text: "" },
+                        ])
+                      }
+                    >
+                      + 添加问题
+                    </Button>
+                  </div>
+                  {questionItems.length === 0 ? (
+                    <Typography.Text type="secondary">
+                      可添加常见业务问题，供成员在工作台一键发起会话。
+                    </Typography.Text>
+                  ) : (
+                    <div className="agent-question-list">
+                      {questionItems.map((item, index) => (
+                        <div key={item.id} className="agent-question-row">
+                          <Input
+                            aria-label={`建议问题 ${index + 1}`}
+                            value={item.text}
+                            placeholder="输入用户可一键发起的示例问题"
+                            onChange={(event) =>
+                              updateQuestionItems((current) =>
+                                current.map((entry) =>
+                                  entry.id === item.id
+                                    ? { ...entry, text: event.target.value }
+                                    : entry,
+                                ),
+                              )
+                            }
+                          />
+                          <Button
+                            size="small"
+                            htmlType="button"
+                            onClick={() =>
+                              updateQuestionItems((current) =>
+                                current.filter((entry) => entry.id !== item.id),
+                              )
+                            }
+                          >
+                            移除
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            <Card
+              id="create-sec-instructions"
+              title="02 · 指令"
+              extra={
+                <span className="agent-mono agent-muted-text">
+                  {instructionBytes.toLocaleString()} /{" "}
+                  {AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString()} 字节
+                </span>
+              }
+            >
+              <div className="agent-fields">
+                <label className="agent-field" htmlFor={`${formId}-instructions`}>
+                  <span>Agent 指令（必填）</span>
+                  <Input.TextArea
+                    id={`${formId}-instructions`}
+                    rows={8}
+                    required
+                    value={content.operatorInstructions}
+                    placeholder="定义角色定位、语言、业务口径与拒答边界。不得包含 {{...}} 或 ${...} 模板变量。"
+                    aria-describedby={instructionsHelpId}
+                    aria-invalid={Boolean(instructionsMessage)}
+                    status={instructionsMessage ? "error" : ""}
+                    onChange={(event) => change("operatorInstructions", event.target.value)}
+                  />
+                  <span id={instructionsHelpId} role="status" className="agent-field-status">
+                    {instructionBytes.toLocaleString()} /{" "}
+                    {AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString()} 字节
+                    {instructionsMessage
+                      ? ` · ${instructionsMessage}`
+                      : " · 可在此直接约定语言与业务边界"}
+                  </span>
+                </label>
+
+                <AgentHarnessPromptEditor
+                  harness={harness}
+                  defaultHarnessPrompt={defaultHarnessPrompt}
+                  readOnly={false}
+                  defaultOpen={false}
+                  onChangeText={(nextText) =>
                     updateWorkspace((previous) => ({
                       ...previous,
-                      versionNotes: event.target.value,
+                      harness: updateHarnessDraftText(nextText),
                     }))
                   }
-                  placeholder="这次改了什么？仅供后台管理，不发送给模型"
+                  onReset={() =>
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      harness: resetHarnessDraftState(defaultHarnessPrompt),
+                    }))
+                  }
                 />
-              </label>
-            </div>
-          </Card>
+              </div>
+            </Card>
 
-          {error && <Alert type="error" showIcon title={error} />}
-        </div>
+            <Card id="create-sec-model" title="03 · 模型与执行">
+              <div className="agent-fields">
+                <div className="agent-field-grid-2">
+                  <label className="agent-field">
+                    <span>模型</span>
+                    <select
+                      value={selectedModelKey}
+                      onChange={(event) =>
+                        change(
+                          "model",
+                          pinnedModels.get(event.target.value) ?? { mode: "platform_default" },
+                        )
+                      }
+                    >
+                      <option value="platform_default">
+                        {defaultModelSummary
+                          ? `跟随平台默认（当前：${defaultModelSummary}）`
+                          : "跟随平台默认"}
+                      </option>
+                      {Array.from(pinnedModels, ([key, model]) => (
+                        <option key={key} value={key}>
+                          {model.modelId} · {model.providerKey} · 版本 {model.providerRevision}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="agent-field">
+                    <span>沙箱空闲策略</span>
+                    <select
+                      value={content.sandboxIdleAction}
+                      onChange={(event) =>
+                        change(
+                          "sandboxIdleAction",
+                          event.target.value === "kill" ? "kill" : "pause",
+                        )
+                      }
+                    >
+                      <option value="pause">暂停（保留文件，恢复更快）</option>
+                      <option value="kill">销毁（释放资源，下次重新创建）</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="agent-field-grid-2">
+                  <label className="agent-field">
+                    <span>长期记忆</span>
+                    <select
+                      value={
+                        content.memory.mode === "platform_default"
+                          ? "platform_default"
+                          : content.memory.longTermEnabled
+                            ? "enabled"
+                            : "disabled"
+                      }
+                      onChange={(event) =>
+                        change(
+                          "memory",
+                          event.target.value === "platform_default"
+                            ? { mode: "platform_default" }
+                            : {
+                                mode: "configured",
+                                longTermEnabled: event.target.value === "enabled",
+                              },
+                        )
+                      }
+                    >
+                      <option value="platform_default">跟随平台设置</option>
+                      <option value="enabled">启用（受平台记忆服务开关约束）</option>
+                      <option value="disabled">关闭</option>
+                    </select>
+                  </label>
+                  {defaultModelSummary && (
+                    <div className="agent-field">
+                      <span>当前平台默认模型</span>
+                      <div className="agent-default-summary-box">{defaultModelSummary}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
 
-        <aside className="agent-sticky-aside">
-          <Card
-            title="创建就绪检查"
-            extra={
-              <span className="agent-muted-text">
-                {readyCount} / {checks.length} 已就绪
-              </span>
-            }
-          >
-            <ul className="agent-check-list">
-              {checks.map((item) => (
-                <li key={item.label} className="agent-check-item">
-                  <span className="agent-check-label">
-                    <span
-                      className={`agent-check-dot ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
-                    />
-                    <span>{item.label}</span>
-                  </span>
-                  <span
-                    className={`agent-check-status ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
+            <Card
+              id="create-sec-tools"
+              title="04 · 工具与 Skill"
+              extra={
+                <Tag color="blue">
+                  {configured
+                    ? `显式选择 · ${configured.builtinTools.length + configured.externalTools.length + configured.clientTools.length} 项工具`
+                    : `跟随平台默认（${builtinToolLimit.length} 项内置工具）`}
+                </Tag>
+              }
+            >
+              <div className="agent-fields">
+                <div className="agent-choice-grid">
+                  <button
+                    type="button"
+                    className={`agent-choice-card${content.tools.mode === "platform_default" ? " is-selected" : ""}`}
+                    onClick={() => switchToolsMode("platform_default")}
                   >
-                    {item.err ? "需修正" : item.ok ? "已就绪" : "待填写"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div className="agent-create-submit-box">
-              <Button
-                type="primary"
-                htmlType="submit"
-                block
-                loading={saving}
-                disabled={submitBlocked}
-              >
-                {allReady ? "保存为第 1 版草稿" : "保存新草稿"}
-              </Button>
-              <Button block onClick={onCancel} disabled={saving}>
-                取消
-              </Button>
-              <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: "center" }}>
-                草稿仅对管理员可见，发布后才对工作台与 API 生效。
-              </Typography.Text>
-            </div>
-          </Card>
+                    <strong>跟随平台运行设置</strong>
+                    <span>
+                      自动沿用「运行设置」当前启用的 {builtinToolLimit.length} 项内置工具。
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`agent-choice-card${content.tools.mode === "configured" ? " is-selected" : ""}`}
+                    onClick={() => switchToolsMode("configured")}
+                  >
+                    <strong>显式选择工具</strong>
+                    <span>
+                      以平台启用项为起点，按需裁剪内置工具、勾选外部 MCP 工具或客户端工具。
+                    </span>
+                  </button>
+                </div>
 
-          <Card title="终端工作台预览">
-            <AgentWorkbenchPreview
-              displayName={content.displayName}
-              description={content.description}
-              welcomeMessage={content.welcomeMessage}
-            />
-          </Card>
-        </aside>
-      </form>
+                {content.tools.mode === "platform_default" && (
+                  <div className="agent-default-summary-box">
+                    当前跟随平台默认启用 <strong>{builtinToolLimit.length} 项内置工具</strong>
+                    ；如需收紧权限或挂载外部 MCP 工具，可切换为「显式选择工具」。
+                  </div>
+                )}
+
+                {configured && (
+                  <>
+                    <fieldset className="agent-tool-section">
+                      <legend>
+                        内置工具（已选 {configured.builtinTools.length} / {builtinToolLimit.length}{" "}
+                        平台可用）
+                      </legend>
+                      {visibleBuiltinGroups.length === 0 ? (
+                        <Typography.Text type="secondary">平台未启用内置工具。</Typography.Text>
+                      ) : (
+                        <div className="agent-tool-groups">
+                          {visibleBuiltinGroups.map(({ group, items }) => {
+                            const selectedInGroup = items.filter((item) =>
+                              configured.builtinTools.includes(item.name),
+                            ).length;
+                            const renderTiles = () => (
+                              <div className="agent-tool-tile-grid">
+                                {items.map((tool) => {
+                                  const checked = configured.builtinTools.includes(tool.name);
+                                  const allowed = builtinToolLimit.includes(tool.name);
+                                  const tileDisabled = !allowed && !checked;
+                                  return (
+                                    <label
+                                      key={tool.name}
+                                      className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        disabled={tileDisabled}
+                                        onChange={(event) =>
+                                          change("tools", {
+                                            ...configured,
+                                            builtinTools: event.target.checked
+                                              ? [...configured.builtinTools, tool.name]
+                                              : configured.builtinTools.filter(
+                                                  (name) => name !== tool.name,
+                                                ),
+                                          })
+                                        }
+                                      />
+                                      <span className="agent-tool-tile-body">
+                                        <strong>
+                                          {tool.label}{" "}
+                                          <code className="agent-tool-code">{tool.name}</code>
+                                        </strong>
+                                        <small>{allowed ? tool.description : "平台已禁用"}</small>
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            );
+                            if (group === "智能体协作") {
+                              return (
+                                <details key={group} className="agent-collapsible-block">
+                                  <summary>
+                                    <span>
+                                      {group}（{items.length} 项，已选 {selectedInGroup} 项）
+                                    </span>
+                                    <span className="agent-muted-text">按需展开勾选 ▾</span>
+                                  </summary>
+                                  <div className="agent-collapsible-body">{renderTiles()}</div>
+                                </details>
+                              );
+                            }
+                            return (
+                              <div key={group} className="agent-tool-group">
+                                <div className="agent-tool-group-title">{group}</div>
+                                {renderTiles()}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </fieldset>
+
+                    <fieldset className="agent-tool-section">
+                      <legend>
+                        已发布外部工具（MCP，已选 {configured.externalTools.length} 项）
+                      </legend>
+                      <div className="agent-ext-list">
+                        {externalToolOptions.map((tool) => {
+                          const selected = configured.externalTools.some(
+                            (item) => item.versionId === tool.toolVersionId,
+                          );
+                          return (
+                            <label
+                              key={tool.toolVersionId}
+                              className={`agent-ext-row${selected ? " is-checked" : ""}`}
+                            >
+                              <span className="agent-ext-left">
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  onChange={(event) =>
+                                    change("tools", {
+                                      ...configured,
+                                      externalTools: event.target.checked
+                                        ? [
+                                            ...configured.externalTools,
+                                            { kind: tool.source, versionId: tool.toolVersionId },
+                                          ]
+                                        : configured.externalTools.filter(
+                                            (item) => item.versionId !== tool.toolVersionId,
+                                          ),
+                                    })
+                                  }
+                                />
+                                <span>
+                                  <strong>
+                                    {tool.modelToolName} · {tool.batchName}
+                                  </strong>
+                                  {tool.description && (
+                                    <span className="agent-ext-desc">{tool.description}</span>
+                                  )}
+                                </span>
+                              </span>
+                              <code className="agent-mono agent-muted-text">
+                                {tool.toolVersionId}
+                              </code>
+                            </label>
+                          );
+                        })}
+                        {externalToolOptions.length === 0 && (
+                          <Typography.Text type="secondary">
+                            暂无可选的已发布外部工具；可稍后在「外部工具」页发布 MCP 批次。
+                          </Typography.Text>
+                        )}
+                      </div>
+                    </fieldset>
+
+                    <details className="agent-collapsible-block">
+                      <summary>
+                        <span>高级工具设置：调用模式与客户端工具（SDK 回调）</span>
+                        <span className="agent-muted-text">
+                          {configured.toolCallingMode === "ptc" ? "程序化调用" : "原生调用"} ·{" "}
+                          {configured.clientTools.length} 个客户端工具 ▾
+                        </span>
+                      </summary>
+                      <div className="agent-collapsible-body agent-fields">
+                        <label className="agent-field">
+                          <span>工具调用模式</span>
+                          <select
+                            value={configured.toolCallingMode}
+                            onChange={(event) =>
+                              change("tools", {
+                                ...configured,
+                                toolCallingMode: event.target.value === "ptc" ? "ptc" : "native",
+                              })
+                            }
+                          >
+                            <option value="native">原生工具调用（推荐）</option>
+                            <option value="ptc">程序化工具调用（PTC，不与客户端工具共用）</option>
+                          </select>
+                        </label>
+                        {ptcConflict && (
+                          <Alert
+                            type="error"
+                            showIcon
+                            title="首版不支持 PTC 模式与客户端工具同时启用，请改用原生工具调用或移除客户端工具。"
+                          />
+                        )}
+                        <div className="agent-field-header-row">
+                          <span>客户端工具（最多 64 个）</span>
+                          <Button
+                            size="small"
+                            htmlType="button"
+                            disabled={configured.clientTools.length >= 64}
+                            onClick={addClientTool}
+                          >
+                            + 添加客户端工具
+                          </Button>
+                        </div>
+                        {configured.clientTools.map((tool, index) => {
+                          const rowId = clientToolRowIds[index] ?? String(index);
+                          const schemaError = validateClientToolSchemaDraft(
+                            clientToolSchemaDrafts[index] ?? "",
+                          );
+                          return (
+                            <div key={rowId} className="agent-client-tool-card">
+                              <div className="agent-client-tool-body">
+                                <div className="agent-field-grid-2">
+                                  <div className="agent-field">
+                                    <span>工具名称</span>
+                                    <Input
+                                      aria-label="客户端工具名称"
+                                      value={tool.name}
+                                      maxLength={100}
+                                      onChange={(event) =>
+                                        change("tools", {
+                                          ...configured,
+                                          clientTools: configured.clientTools.map(
+                                            (item, itemIndex) =>
+                                              itemIndex === index
+                                                ? { ...item, name: event.target.value }
+                                                : item,
+                                          ),
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                  <div className="agent-field">
+                                    <span>等待时限（毫秒，可选）</span>
+                                    <Input
+                                      aria-label="客户端工具等待时限"
+                                      type="number"
+                                      min={1000}
+                                      max={86400000}
+                                      value={tool.waitTimeoutMs ?? ""}
+                                      onChange={(event) =>
+                                        change("tools", {
+                                          ...configured,
+                                          clientTools: configured.clientTools.map(
+                                            (item, itemIndex) =>
+                                              itemIndex === index
+                                                ? event.target.value === ""
+                                                  ? (() => {
+                                                      const {
+                                                        waitTimeoutMs: _waitTimeoutMs,
+                                                        ...rest
+                                                      } = item;
+                                                      return rest;
+                                                    })()
+                                                  : {
+                                                      ...item,
+                                                      waitTimeoutMs: Number(event.target.value),
+                                                    }
+                                                : item,
+                                          ),
+                                        })
+                                      }
+                                    />
+                                  </div>
+                                </div>
+                                <div className="agent-field">
+                                  <span>描述</span>
+                                  <Input
+                                    aria-label="客户端工具描述"
+                                    value={tool.description}
+                                    maxLength={1000}
+                                    onChange={(event) =>
+                                      change("tools", {
+                                        ...configured,
+                                        clientTools: configured.clientTools.map(
+                                          (item, itemIndex) =>
+                                            itemIndex === index
+                                              ? { ...item, description: event.target.value }
+                                              : item,
+                                        ),
+                                      })
+                                    }
+                                  />
+                                </div>
+                                <div className="agent-field">
+                                  <span>参数 Schema（JSON）</span>
+                                  <Input.TextArea
+                                    aria-label="客户端工具参数 Schema"
+                                    rows={3}
+                                    status={schemaError ? "error" : ""}
+                                    value={clientToolSchemaDrafts[index] ?? ""}
+                                    onChange={(event) =>
+                                      updateClientToolSchemaDraft(index, event.target.value)
+                                    }
+                                  />
+                                  {schemaError && (
+                                    <Typography.Text type="danger">{schemaError}</Typography.Text>
+                                  )}
+                                </div>
+                                <div>
+                                  <Button
+                                    size="small"
+                                    danger
+                                    type="text"
+                                    htmlType="button"
+                                    onClick={() => removeClientTool(index)}
+                                  >
+                                    移除客户端工具
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  </>
+                )}
+
+                <div className="agent-skill-create-divider">
+                  <div className="agent-field-header-row">
+                    <strong>自带 Skill（最多 64 个）</strong>
+                    {skillApi !== undefined && (
+                      <Button
+                        size="small"
+                        type="primary"
+                        htmlType="button"
+                        onClick={() => setSkillUploadOpen(true)}
+                      >
+                        + 上传新 Skill
+                      </Button>
+                    )}
+                  </div>
+                  <div className="agent-toggle-line">
+                    <div>
+                      <strong>叠加租户已安装 Skill</strong>
+                      <div className="agent-muted-text">
+                        开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label="叠加租户已安装 Skill"
+                      checked={content.includeTenantSkills}
+                      onChange={(checked) => change("includeTenantSkills", checked)}
+                    />
+                  </div>
+                  <AgentSkillSelector
+                    options={effectiveSkillOptions}
+                    value={content.skillVersions}
+                    hideLegend
+                    allowInlineUpload={canInlineUploadSkill}
+                    onChange={(value) => change("skillVersions", value)}
+                  />
+                </div>
+              </div>
+            </Card>
+
+            <Card id="create-sec-scope" title="05 · 可用范围与版本说明">
+              <div className="agent-fields">
+                <div className="agent-field-grid-2">
+                  <label className="agent-field">
+                    <span>发布后可见范围</span>
+                    <select value={scope} onChange={(event) => setScope(event.target.value)}>
+                      <option value="all_tenants">全部租户</option>
+                      <option value="selected_tenants">指定租户</option>
+                    </select>
+                  </label>
+                  <label className="agent-field" htmlFor={`${formId}-version-notes`}>
+                    <span>版本说明（可选，最多 2000 字符）</span>
+                    <Input
+                      id={`${formId}-version-notes`}
+                      maxLength={2000}
+                      value={versionNotes}
+                      onChange={(event) =>
+                        updateWorkspace((previous) => ({
+                          ...previous,
+                          versionNotes: event.target.value,
+                        }))
+                      }
+                      placeholder="记录本次配置要点，仅供后台管理，不发送给模型"
+                    />
+                  </label>
+                </div>
+                {scope === "selected_tenants" && (
+                  <label className="agent-field" htmlFor={`${formId}-tenants`}>
+                    <span>租户 ID（每行一个，必填）</span>
+                    <Input.TextArea
+                      id={`${formId}-tenants`}
+                      rows={3}
+                      value={tenantIds}
+                      required
+                      status={submitted && missingTenants ? "error" : ""}
+                      onChange={(event) => setTenantIds(event.target.value)}
+                      placeholder={"tenant_ops\ntenant_sre"}
+                    />
+                    {submitted && missingTenants && (
+                      <Typography.Text type="danger">请填写租户 ID。</Typography.Text>
+                    )}
+                  </label>
+                )}
+              </div>
+            </Card>
+
+            {error && <Alert type="error" showIcon title={error} />}
+          </div>
+
+          <aside className="agent-sticky-aside">
+            <Card
+              title="创建就绪检查"
+              extra={
+                <span className="agent-muted-text">
+                  {readyCount} / {checks.length} 已就绪
+                </span>
+              }
+            >
+              <nav className="agent-create-anchor-nav" aria-label="配置分区跳转">
+                <a href="#create-sec-display">01 展示</a>
+                <a href="#create-sec-instructions">02 指令</a>
+                <a href="#create-sec-model">03 模型</a>
+                <a href="#create-sec-tools">04 工具与 Skill</a>
+                <a href="#create-sec-scope">05 范围</a>
+              </nav>
+              <ul className="agent-check-list">
+                {checks.map((item) => (
+                  <li key={item.label} className="agent-check-item">
+                    <span className="agent-check-label">
+                      <span
+                        className={`agent-check-dot ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    <span
+                      className={`agent-check-status ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
+                    >
+                      {item.err ? "需修正" : item.ok ? "已就绪" : "待填写"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="agent-default-summary-box" style={{ marginBottom: 12 }}>
+                {capabilitySummary}
+              </div>
+              <div className="agent-create-submit-box">
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  block
+                  loading={saving}
+                  disabled={submitBlocked}
+                >
+                  {allReady ? "保存为第 1 版草稿" : "保存新草稿"}
+                </Button>
+                <Button block onClick={onCancel} disabled={saving}>
+                  取消
+                </Button>
+                <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: "center" }}>
+                  草稿仅对管理员可见，发布后才对工作台与 API 生效。
+                </Typography.Text>
+              </div>
+            </Card>
+
+            <Card title="工作台展示预览">
+              <AgentWorkbenchPreview
+                displayName={content.displayName}
+                description={content.description}
+                welcomeMessage={content.welcomeMessage}
+                suggestedQuestions={questionItems.map((item) => item.text)}
+              />
+            </Card>
+          </aside>
+        </form>
+        {skillUploadModal}
+      </>
     );
   }
 
@@ -1070,7 +1626,7 @@ export function AgentDefinitionEditor({
               <div className="agent-field">
                 <div className="agent-field-header-row">
                   <label htmlFor={`${formId}-instructions`}>
-                    <strong>Operator 指令（必填）</strong>
+                    <strong>Agent 指令（必填）</strong>
                   </label>
                   <span className="agent-muted-text">可在此直接约定语言、语气与业务边界</span>
                 </div>
@@ -1695,31 +2251,50 @@ export function AgentDefinitionEditor({
           </div>
         </Card>
 
-        <Card title="自带 Skill" extra={<Tag>已选 {content.skillVersions.length} / 64</Tag>}>
+        <Card
+          title="自带 Skill"
+          extra={
+            <Space size={8}>
+              <Tag>已选 {content.skillVersions.length} / 64</Tag>
+              {!readOnly && skillApi !== undefined && (
+                <Button
+                  size="small"
+                  type="primary"
+                  htmlType="button"
+                  onClick={() => setSkillUploadOpen(true)}
+                >
+                  + 上传新 Skill
+                </Button>
+              )}
+            </Space>
+          }
+        >
           <div className="agent-fields">
             <div className="agent-toggle-line">
               <div>
-                <strong>叠加 Tenant 已安装 Skill</strong>
+                <strong>叠加租户已安装 Skill</strong>
                 <div className="agent-muted-text">
-                  开启后合并 Tenant 已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                  开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
                 </div>
               </div>
               <Switch
-                aria-label="叠加 Tenant 已安装 Skill"
+                aria-label="叠加租户已安装 Skill"
                 checked={content.includeTenantSkills}
                 disabled={readOnly}
                 onChange={(checked) => change("includeTenantSkills", checked)}
               />
             </div>
             <AgentSkillSelector
-              options={skillOptions}
+              options={effectiveSkillOptions}
               value={content.skillVersions}
               disabled={readOnly}
               hideLegend
+              allowInlineUpload={canInlineUploadSkill}
               onChange={(value) => change("skillVersions", value)}
             />
           </div>
         </Card>
+        {skillUploadModal}
 
         {error && <Alert type="error" showIcon title={error} />}
 
@@ -1834,7 +2409,7 @@ export function AgentDefinitionEditor({
       <Card title="指令与模型">
         <div className="agent-fields">
           <label className="agent-field" htmlFor={`${formId}-instructions`}>
-            <span>Operator 指令（必填）</span>
+            <span>Agent 指令（必填）</span>
             <Input.TextArea
               id={`${formId}-instructions`}
               rows={8}
@@ -2130,7 +2705,7 @@ export function AgentDefinitionEditor({
             HTTP 工具尚不能发布或加入 Agent。管理员可在「外部工具」页预览端点声明或 OpenAPI 片段。
           </Typography.Text>
           <AgentSkillSelector
-            options={skillOptions}
+            options={effectiveSkillOptions}
             value={content.skillVersions}
             disabled={readOnly}
             onChange={(value) => change("skillVersions", value)}
@@ -2142,7 +2717,7 @@ export function AgentDefinitionEditor({
               disabled={readOnly}
               onChange={(event) => change("includeTenantSkills", event.target.checked)}
             />{" "}
-            叠加 Tenant 已安装 Skill
+            叠加租户已安装 Skill
           </label>
         </div>
       </Card>
@@ -2195,7 +2770,7 @@ export function AgentDefinitionEditor({
             text={tenantIds}
             onMode={setScope}
             onText={setTenantIds}
-            error={submitted && missingTenants ? "请填写 Tenant ID。" : undefined}
+            error={submitted && missingTenants ? "请填写租户 ID。" : undefined}
           />
         </Card>
       )}

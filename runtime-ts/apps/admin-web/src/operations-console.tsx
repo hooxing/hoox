@@ -391,14 +391,14 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           />
         </label>
         <label>
-          Revision ID
+          版本 ID
           <input
             value={filters.agentRevisionId}
             onChange={(event) => setFilters({ ...filters, agentRevisionId: event.target.value })}
           />
         </label>
         <label>
-          Tenant ID
+          租户 ID
           <input
             value={filters.tenantId}
             onChange={(event) => setFilters({ ...filters, tenantId: event.target.value })}
@@ -453,11 +453,10 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3>Revision 对比与明细</h3>
+            <h3>版本对比与明细</h3>
             <p>
-              成功/失败/结果未知率以已结束或结果未知 Run
-              为分母；工具失败率按失败调用数/工具调用数计算。延迟为 Run 创建至最新 Attempt
-              结束（含排队）的 P50/P90/P99；平均轮次按已记录模型生成次数计算。
+              成功/失败/结果未知率以已结束或结果未知运行为分母；工具失败率按失败调用数/工具调用数计算。延迟为运行创建至最新执行结束（含排队）的
+              P50/P90/P99；平均轮次按已记录模型生成次数计算。
             </p>
           </div>
         </div>
@@ -466,8 +465,8 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <thead>
               <tr>
                 <th>时间</th>
-                <th>Agent / Revision</th>
-                <th>Tenant / 来源</th>
+                <th>Agent / 版本</th>
+                <th>租户 / 来源</th>
                 <th>Run</th>
                 <th>成功 / 失败 / 未知</th>
                 <th>工具失败率</th>

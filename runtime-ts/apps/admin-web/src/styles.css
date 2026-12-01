@@ -7798,3 +7798,611 @@ thead .eval-matrix-sticky-col {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================
+ * P1 导航重构、开始使用、概览驾驶舱与 Agent 发布闭环样式
+ * ========================================================= */
+
+.platform-menu .ant-menu-submenu {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-2);
+}
+
+.platform-menu .ant-menu-submenu-title {
+  margin-block: 2px;
+  color: var(--text-secondary);
+}
+
+.platform-menu .ant-menu-submenu-title .anticon {
+  color: var(--text-tertiary);
+  font-size: var(--text-base);
+}
+
+.platform-menu .ant-menu-submenu-title:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.platform-workbench-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 0 12px;
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--motion-fast),
+    background var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.platform-workbench-link:hover {
+  border-color: var(--admin-brand);
+  color: var(--admin-select-text);
+  background: var(--admin-select-bg);
+}
+
+/* 开始使用首页 */
+.start-page-loading {
+  display: grid;
+  min-height: 280px;
+  place-items: center;
+}
+
+.start-page {
+  margin: 0 auto;
+  max-width: 1200px;
+}
+
+.start-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.start-hero h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+}
+
+.start-hero p {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.start-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 6px 14px;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+
+.start-progress-bar {
+  width: 84px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--neutral-200);
+}
+
+.start-progress-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--admin-brand);
+  transition: width 180ms ease;
+}
+
+.start-card {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.start-steps-card {
+  margin-bottom: 20px;
+}
+
+.start-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 14px 18px;
+}
+
+.start-card-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+}
+
+.start-card-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.start-muted {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.start-steps-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-step-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 18px 20px;
+}
+
+.start-step-row:last-child {
+  border-bottom: 0;
+}
+
+.start-step-row.is-current {
+  background: hsl(158.5 34% 97%);
+}
+
+.start-step-indicator {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.start-step-row.is-done .start-step-indicator {
+  color: #166534;
+  background: #e3f5ea;
+}
+
+.start-step-row.is-current .start-step-indicator {
+  color: #ffffff;
+  background: var(--admin-brand);
+}
+
+.start-step-row.is-recommended .start-step-indicator {
+  border: 1px dashed #2d5fc4;
+  color: #2d5fc4;
+  background: #eef4ff;
+}
+
+.start-step-row.is-pending .start-step-indicator {
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  background: var(--surface-sunken);
+}
+
+.start-step-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.start-step-title-line strong {
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+}
+
+.start-step-desc {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.start-step-fact {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 5px 10px;
+  color: var(--text-secondary);
+  background: var(--surface-page);
+  font-size: 12px;
+}
+
+.start-step-row.is-current .start-step-fact {
+  background: var(--surface-raised);
+}
+
+.start-step-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.start-lower-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.start-empty-box {
+  padding: 24px 18px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.start-agent-list,
+.start-infra-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-agent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 13px 18px;
+}
+
+.start-agent-row:last-child {
+  border-bottom: 0;
+}
+
+.start-agent-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.start-agent-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--admin-select-text);
+  background: var(--admin-select-bg);
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+}
+
+.start-agent-avatar.is-neutral {
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
+}
+
+.start-agent-info {
+  min-width: 0;
+}
+
+.start-agent-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.start-agent-meta {
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-agent-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.start-infra-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 18px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.start-infra-list li:last-child .start-infra-link {
+  border-bottom: 0;
+}
+
+.start-infra-link:hover {
+  background: var(--surface-page);
+}
+
+.start-infra-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.start-infra-label strong {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.start-infra-label span {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-infra-right {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* 平台管理 → 概览驾驶舱 */
+.overview-ops-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.overview-ops-stack {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.overview-ops-actions,
+.panel-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview-stack-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  background: var(--surface-page);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast),
+    background var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.overview-stack-chip:hover {
+  border-color: var(--admin-brand);
+  color: var(--admin-select-text);
+  background: var(--admin-select-bg);
+}
+
+.overview-stack-chip strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.overview-stack-chip:hover strong {
+  color: var(--admin-select-text);
+}
+
+.overview-chip-arrow {
+  color: var(--text-tertiary);
+}
+
+.statistics-grid-4x2 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* 新建 Agent 分区跳转、内联 Skill 上传与发布闭环 */
+.agent-create-anchor-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.agent-create-anchor-nav a {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 2px 9px;
+  color: var(--text-secondary);
+  background: var(--surface-page);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.agent-create-anchor-nav a:hover {
+  border-color: var(--admin-brand);
+  color: var(--admin-select-text);
+}
+
+.agent-default-summary-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  color: var(--text-secondary);
+  background: var(--surface-page);
+  font-size: 12px;
+}
+
+.agent-collapsible-block {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-page);
+}
+
+.agent-collapsible-block summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  list-style: none;
+  cursor: pointer;
+}
+
+.agent-collapsible-block summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-collapsible-body {
+  border-top: 1px solid var(--border-subtle);
+  padding: 14px;
+  background: var(--surface-raised);
+}
+
+.agent-skill-create-divider {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+}
+
+.inline-skill-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  background: var(--surface-page);
+  text-align: center;
+}
+
+.inline-skill-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.inline-skill-file-summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.agent-publish-success-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+  border: 1px solid hsl(146 36% 78%);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  color: #165e3b;
+  background: #eaf7ef;
+}
+
+.agent-publish-success-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-publish-success-copy strong {
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+}
+
+.agent-publish-success-copy span {
+  font-size: 13px;
+}
+
+.agent-draft-fold-row.is-superseded {
+  border-style: dashed;
+  color: var(--text-tertiary);
+}
+
+.agent-rev-item.is-superseded {
+  border-style: dashed;
+  background: var(--surface-page);
+}
+
+@media (max-width: 1080px) {
+  .start-lower-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .statistics-grid-4x2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
+  .start-step-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+
+  .start-step-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .platform-workbench-link span {
+    display: none;
+  }
+}

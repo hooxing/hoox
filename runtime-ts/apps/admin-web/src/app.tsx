@@ -1,28 +1,34 @@
 import {
-  AppstoreOutlined,
+  AppstoreAddOutlined,
   AuditOutlined,
   BarChartOutlined,
+  BgColorsOutlined,
   BulbOutlined,
-  DatabaseOutlined,
+  ClusterOutlined,
+  CompassOutlined,
+  ContainerOutlined,
+  ControlOutlined,
+  DashboardOutlined,
   ExperimentOutlined,
-  HistoryOutlined,
+  ExportOutlined,
+  IdcardOutlined,
+  KeyOutlined,
+  LineChartOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  PlayCircleOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  ShareAltOutlined,
   TeamOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
-import type {
-  CreateSkillSubmissionRequest,
-  SkillPublicationStatus,
-  SkillSubmissionDto,
-} from "@hoox/protocol";
+import type { SkillPublicationStatus } from "@hoox/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
-import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tag, Tooltip } from "antd";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserRouter,
   MemoryRouter,
@@ -41,11 +47,13 @@ import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import {
   AdminApiError,
+  type CreateSkillSubmissionInput,
   filesToRequests,
   resolvePackagePath,
   SkillAdminApi,
   type SkillAdminApiContract,
   type SkillNamespaceDto,
+  type SkillSubmissionViewDto,
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
@@ -53,6 +61,7 @@ import {
   type AdminControlAccess,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
+  resolveAdminActorDisplayName,
 } from "./control-api.js";
 import { AdminControlConsole } from "./control-console.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
@@ -72,6 +81,8 @@ import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.
 import { PlatformBuildInfo } from "./platform-build-info.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
 import { extractSkillMetadataPrefill, SkillMetadataError } from "./skill-metadata.js";
+import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
+import { AdminStartPage } from "./start-page.js";
 
 const defaultApi = new SkillAdminApi();
 const defaultRunApi = new RunExplorerApi();
@@ -95,7 +106,7 @@ const statusLabels: Readonly<Record<SkillPublicationStatus, string>> = {
   revoked: "已下架",
 };
 
-type CreateFormState = Omit<CreateSkillSubmissionRequest, "files" | "version">;
+type CreateFormState = Omit<CreateSkillSubmissionInput, "files" | "version" | "licenseSpdx">;
 
 const emptyCreateForm: CreateFormState = {
   canonicalKey: "",
@@ -104,7 +115,6 @@ const emptyCreateForm: CreateFormState = {
   description: "",
   sourceUrl: "",
   sourceRevision: "",
-  licenseSpdx: "",
 };
 
 function prepareCreateMetadata(form: CreateFormState): CreateFormState {
@@ -187,7 +197,7 @@ function SubmissionList({
   onSelect,
   onLoadMore,
 }: {
-  readonly items: readonly SkillSubmissionDto[];
+  readonly items: readonly SkillSubmissionViewDto[];
   readonly selectedId: string | undefined;
   readonly loading: boolean;
   readonly hasMore: boolean;
@@ -198,8 +208,8 @@ function SubmissionList({
     <aside className="submission-list" aria-label="发布申请列表">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">技能</span>
-          <h2>技能列表</h2>
+          <span className="eyebrow">Skill</span>
+          <h2>Skill 列表</h2>
         </div>
         <span className="count">{items.length}</span>
       </div>
@@ -219,7 +229,9 @@ function SubmissionList({
               onClick={() => onSelect(submission.submissionId)}
             >
               <span className="submission-title">{submission.displayName}</span>
-              <span className="submission-key">{submission.canonicalKey}</span>
+              <span className="submission-key">
+                {submission.canonicalKey} · {resolveSkillSubmissionVersionLabel(submission)}
+              </span>
               <span className={`status status-${submission.status}`}>
                 {statusLabels[submission.status]}
               </span>
@@ -247,9 +259,9 @@ function CreateSubmissionForm({
 }: {
   readonly api: SkillAdminApiContract;
   readonly namespaces: readonly string[];
-  readonly replacing?: SkillSubmissionDto | undefined;
+  readonly replacing?: SkillSubmissionViewDto | undefined;
   readonly onCancelReplacement: () => void;
-  readonly onCreated: (submission: SkillSubmissionDto) => void;
+  readonly onCreated: (submission: SkillSubmissionViewDto) => void;
   readonly onError: (error: AdminApiError) => void;
 }) {
   const [form, setForm] = useState<CreateFormState>(() =>
@@ -263,9 +275,9 @@ function CreateSubmissionForm({
           compatibility: replacing.compatibility,
           sourceUrl: replacing.sourceUrl,
           sourceRevision: replacing.sourceRevision,
-          licenseSpdx: replacing.licenseSpdx ?? "",
         },
   );
+  const touchedFieldsRef = useRef<Set<keyof CreateFormState>>(new Set());
   const [files, setFiles] = useState<readonly File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [metadataFeedback, setMetadataFeedback] = useState<
@@ -290,18 +302,26 @@ function CreateSubmissionForm({
           });
           return;
         }
-        setForm((current) => ({
-          ...current,
-          ...prefill.values,
-          ...(replacing === undefined
-            ? {}
-            : { canonicalKey: replacing.canonicalKey, publisher: replacing.publisher }),
-        }));
+        setForm((current) => {
+          const next = { ...current };
+          for (const [field, value] of Object.entries(prefill.values) as [
+            keyof CreateFormState,
+            string | undefined,
+          ][]) {
+            if (value === undefined) continue;
+            // 绝不覆盖用户已经手动编辑过的字段（例如显示名称、简介）。
+            if (touchedFieldsRef.current.has(field)) continue;
+            next[field] = value;
+          }
+          if (replacing !== undefined) {
+            next.canonicalKey = replacing.canonicalKey;
+            next.publisher = replacing.publisher;
+          }
+          return next;
+        });
         setMetadataFeedback({
           kind: "success",
-          message: `已从 SKILL.md 自动填写：${prefill.recognizedLabels.join("、")}。请核对后提交。${
-            prefill.licenseNotice === undefined ? "" : ` ${prefill.licenseNotice}`
-          }`,
+          message: `已从 SKILL.md 自动填写：${prefill.recognizedLabels.join("、")}。请核对后提交。`,
         });
       })
       .catch((reason: unknown) => {
@@ -320,6 +340,7 @@ function CreateSubmissionForm({
   }, [files, replacing]);
 
   const update = (field: keyof CreateFormState, value: string) => {
+    touchedFieldsRef.current.add(field);
     setForm((current) => ({ ...current, [field]: value }));
   };
   const appendFiles = (incoming: FileList | null) => {
@@ -343,6 +364,7 @@ function CreateSubmissionForm({
         ...prepareCreateMetadata(form),
         files: [...preparedFiles],
       });
+      touchedFieldsRef.current.clear();
       setForm(emptyCreateForm);
       setFiles([]);
       onCreated(submission);
@@ -407,16 +429,6 @@ function CreateSubmissionForm({
               rows={3}
               value={form.description}
               onChange={(event) => update("description", event.target.value)}
-            />
-          </label>
-          <label>
-            SPDX 许可证
-            <input
-              required
-              maxLength={100}
-              placeholder="MIT"
-              value={form.licenseSpdx}
-              onChange={(event) => update("licenseSpdx", event.target.value)}
             />
           </label>
         </div>
@@ -521,10 +533,10 @@ function StatusActions({
   onRevoke,
   onReplace,
 }: {
-  readonly submission: SkillSubmissionDto;
+  readonly submission: SkillSubmissionViewDto;
   readonly busy: boolean;
   readonly onPublish: () => void;
-  readonly onRevoke: (publication: NonNullable<SkillSubmissionDto["currentPublished"]>) => void;
+  readonly onRevoke: (publication: NonNullable<SkillSubmissionViewDto["currentPublished"]>) => void;
   readonly onReplace: () => void;
 }) {
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
@@ -609,18 +621,21 @@ function SubmissionDetail({
   onRevoke,
   onReplace,
 }: {
-  readonly submission: SkillSubmissionDto;
+  readonly submission: SkillSubmissionViewDto;
   readonly busy: boolean;
   readonly onPublish: () => void;
-  readonly onRevoke: (publication: NonNullable<SkillSubmissionDto["currentPublished"]>) => void;
+  readonly onRevoke: (publication: NonNullable<SkillSubmissionViewDto["currentPublished"]>) => void;
   readonly onReplace: () => void;
 }) {
   const sourceUrl = safeSourceUrl(submission.sourceUrl);
+  const versionDisplay = resolveSkillSubmissionVersionLabel(submission);
   return (
     <article className="detail-panel">
       <header className="detail-header">
         <div>
-          <span className="eyebrow">{submission.canonicalKey}</span>
+          <span className="eyebrow">
+            {submission.canonicalKey} · {versionDisplay}
+          </span>
           <h2>{submission.displayName}</h2>
           <p>{submission.publisher}</p>
         </div>
@@ -665,8 +680,8 @@ function SubmissionDetail({
             <dd>{submission.compatibility}</dd>
           </div>
           <div>
-            <dt>SPDX 许可证</dt>
-            <dd>{submission.licenseSpdx}</dd>
+            <dt>版本</dt>
+            <dd title={submission.version}>{versionDisplay}</dd>
           </div>
           <div>
             <dt>上游提交/版本</dt>
@@ -769,15 +784,15 @@ export function SkillConsole({
   readonly apiClient?: SkillAdminApiContract;
 }) {
   const { configuration: branding } = useBranding();
-  const [submissions, setSubmissions] = useState<readonly SkillSubmissionDto[]>([]);
+  const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
-  const [selected, setSelected] = useState<SkillSubmissionDto>();
+  const [selected, setSelected] = useState<SkillSubmissionViewDto>();
   const [nextCursor, setNextCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<AdminApiError>();
-  const [replacing, setReplacing] = useState<SkillSubmissionDto>();
+  const [replacing, setReplacing] = useState<SkillSubmissionViewDto>();
   const [publicationAccess, setPublicationAccess] =
     useState<Readonly<{ role: string; namespaces: readonly string[] }>>();
   const [managedNamespaces, setManagedNamespaces] = useState<readonly SkillNamespaceDto[]>([]);
@@ -854,7 +869,7 @@ export function SkillConsole({
     };
   }, [apiClient, selectedId]);
 
-  const updateSubmission = useCallback((submission: SkillSubmissionDto) => {
+  const updateSubmission = useCallback((submission: SkillSubmissionViewDto) => {
     setSelected(submission);
     setSubmissions((current) => [
       submission,
@@ -862,7 +877,7 @@ export function SkillConsole({
     ]);
   }, []);
 
-  const runTransition = async (operation: () => Promise<SkillSubmissionDto>) => {
+  const runTransition = async (operation: () => Promise<SkillSubmissionViewDto>) => {
     setActionLoading(true);
     try {
       updateSubmission(await operation());
@@ -885,7 +900,7 @@ export function SkillConsole({
       <header className="topbar">
         <div>
           <span className="eyebrow">{branding.productName}</span>
-          <h1>{publicationAccess?.role === "publisher" ? "Skill 自助发布" : "技能发布管理台"}</h1>
+          <h1>{publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}</h1>
           {publicationAccess?.role === "publisher" && (
             <p>可发布命名空间：{publicationAccess.namespaces.join("、") || "暂无授权"}</p>
           )}
@@ -1064,93 +1079,112 @@ export function SkillConsole({
 
 const { Content, Header, Sider } = Layout;
 
-const navigation: NonNullable<MenuProps["items"]> = [
-  {
-    key: "/overview",
-    icon: <AppstoreOutlined />,
-    label: "工作台",
-  },
-  {
-    type: "group",
-    label: "运营",
-    children: [
-      { key: "/analytics", icon: <BarChartOutlined />, label: "数据运营" },
-      { key: "/runs", icon: <HistoryOutlined />, label: "运行记录" },
-      { key: "/users", icon: <TeamOutlined />, label: "用户管理" },
-    ],
-  },
-  {
-    type: "group",
-    label: "Agent",
-    children: [
-      { key: "/agent-definitions", icon: <RobotOutlined />, label: "Agent 管理" },
-      {
-        key: "/evaluations",
-        icon: <ExperimentOutlined aria-hidden="true" />,
-        label: "评测",
-        ...{ "aria-label": "评测" },
-      },
-      { key: "/playground", icon: <ExperimentOutlined />, label: "Playground" },
-      { key: "/external-tools", icon: <ToolOutlined />, label: "外部工具" },
-    ],
-  },
-  {
-    type: "group",
-    label: "AI 能力",
-    children: [
-      { key: "/models", icon: <RobotOutlined />, label: "模型服务" },
-      { key: "/memory", icon: <BulbOutlined />, label: "记忆服务" },
-      { key: "/sandboxes", icon: <DatabaseOutlined />, label: "沙箱服务" },
-    ],
-  },
-  {
-    type: "group",
-    label: "系统",
-    children: [
-      { key: "/identity", icon: <SafetyCertificateOutlined />, label: "身份与登录" },
-      { key: "/access-tokens", icon: <SafetyCertificateOutlined />, label: "后台访问令牌" },
-      { key: "/settings", icon: <SettingOutlined />, label: "运行设置" },
-      { key: "/branding", icon: <SettingOutlined />, label: "品牌设置" },
-      { key: "/audits", icon: <AuditOutlined />, label: "操作审计" },
-    ],
-  },
-  {
-    type: "group",
-    label: "接入",
-    children: [
-      { key: "/integration-api-keys", icon: <SafetyCertificateOutlined />, label: "API Key" },
-      { key: "/integration-webhooks", icon: <ToolOutlined />, label: "Webhook" },
-    ],
-  },
+const PLATFORM_SUBMENU_KEY = "platform-management";
+
+const platformNavigationItems: NonNullable<MenuProps["items"]> = [
+  { key: "/overview", icon: <DashboardOutlined />, label: "概览驾驶舱" },
+  { key: "/analytics", icon: <BarChartOutlined />, label: "数据运营" },
+  { key: "/users", icon: <TeamOutlined />, label: "用户管理" },
+  { key: "/identity", icon: <SafetyCertificateOutlined />, label: "身份与登录" },
+  { key: "/memory", icon: <BulbOutlined />, label: "记忆服务" },
+  { key: "/sandboxes", icon: <ContainerOutlined />, label: "沙箱服务" },
+  { key: "/access-tokens", icon: <IdcardOutlined />, label: "后台访问令牌" },
+  { key: "/branding", icon: <BgColorsOutlined />, label: "品牌设置" },
+  { key: "/settings", icon: <ControlOutlined />, label: "运行设置" },
+  { key: "/audits", icon: <AuditOutlined />, label: "操作审计" },
 ];
 
-const publisherNavigation: NonNullable<MenuProps["items"]> = [
-  { key: "/skills", icon: <DatabaseOutlined />, label: "Skill 发布" },
-];
+const PLATFORM_MENU_KEYS = new Set(
+  platformNavigationItems
+    .map((item) => (item && "key" in item ? String(item.key) : ""))
+    .filter(Boolean),
+);
+
+function buildAdminNavigation(
+  controlAccess: boolean,
+  publicationAccess: boolean,
+): NonNullable<MenuProps["items"]> {
+  if (!controlAccess) {
+    return publicationAccess
+      ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: "Skill 管理" }]
+      : [];
+  }
+  return [
+    {
+      key: "/start",
+      icon: <CompassOutlined />,
+      label: "开始使用",
+    },
+    {
+      type: "group",
+      label: "构建",
+      children: [
+        { key: "/models", icon: <ClusterOutlined />, label: "模型服务" },
+        { key: "/agent-definitions", icon: <RobotOutlined />, label: "Agent 管理" },
+        ...(publicationAccess
+          ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: "Skill 管理" }]
+          : []),
+        { key: "/external-tools", icon: <ToolOutlined />, label: "外部工具" },
+      ],
+    },
+    {
+      type: "group",
+      label: "验证",
+      children: [
+        {
+          key: "/evaluations",
+          icon: <ExperimentOutlined aria-hidden="true" />,
+          label: "评测",
+          ...{ "aria-label": "评测" },
+        },
+        { key: "/playground", icon: <PlayCircleOutlined />, label: "Playground" },
+      ],
+    },
+    {
+      type: "group",
+      label: "上线与运行",
+      children: [
+        { key: "/runs", icon: <LineChartOutlined />, label: "运行记录" },
+        { key: "/integration-api-keys", icon: <KeyOutlined />, label: "API Key" },
+        { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: "Webhook" },
+      ],
+    },
+    {
+      key: PLATFORM_SUBMENU_KEY,
+      icon: <SettingOutlined />,
+      label: "平台管理",
+      children: platformNavigationItems,
+    },
+  ];
+}
 
 const pageMetadata: Readonly<
   Record<string, { readonly title: string; readonly description: string }>
 > = {
+  "/start": {
+    title: "开始使用",
+    description: "按步骤配置模型、构建 Agent、验证并发布到工作台",
+  },
   "/overview": {
-    title: "工作台",
-    description: "平台健康、关键指标与近期变更",
+    title: "概览驾驶舱",
+    description: "平台整体运行指标与近期控制面变更记录",
   },
   "/analytics": {
     title: "数据运营",
     description: "用户、对话与运行可靠性指标",
   },
   "/external-tools": { title: "外部工具", description: "管理 MCP 草稿、发布批次和 HTTP 工具预览" },
-  "/integration-api-keys": { title: "API Key", description: "按 Tenant 管理部署方的集成凭据" },
-  "/integration-webhooks": { title: "Webhook", description: "按 Tenant 管理部署方的事件订阅" },
-  "/playground": { title: "Playground", description: "测试 Agent 草稿与已发布版本，查看执行轨迹" },
-  "/evaluations": { title: "评测集", description: "管理评测用例与断言，验证 Agent Revision" },
+  "/integration-api-keys": { title: "API Key", description: "按租户管理部署方的集成凭据" },
+  "/integration-webhooks": { title: "Webhook", description: "按租户管理部署方的事件订阅" },
+  "/playground": { title: "Playground", description: "试跑 Agent 草稿与已发布版本，查看执行轨迹" },
+  "/evaluations": { title: "评测", description: "管理评测用例与断言，验证 Agent 版本" },
   "/agent-definitions": {
     title: "Agent 管理",
-    description: "维护草稿、发布版本和 Tenant 可用范围",
+    description: "管理 Agent 的草稿、已发布版本与租户开放范围",
   },
   "/runs": {
     title: "运行记录",
-    description: "按 Tenant、状态与时间浏览 Run 的结构、耗时与用量",
+    description: "按租户、状态与时间浏览运行记录的结构、耗时与用量",
   },
   "/users": {
     title: "用户管理",
@@ -1166,7 +1200,7 @@ const pageMetadata: Readonly<
   },
   "/models": {
     title: "模型服务",
-    description: "Provider、API Key 与默认模型",
+    description: "模型供应商、API Key 与默认模型",
   },
   "/memory": {
     title: "记忆服务",
@@ -1174,20 +1208,20 @@ const pageMetadata: Readonly<
   },
   "/sandboxes": { title: "沙箱服务", description: "供应商切换、负载分配与运行策略" },
   "/skills": {
-    title: "Skills",
-    description: "上传、发布更新与下架技能",
+    title: "Skill 管理",
+    description: "上传、发布更新与下架 Skill",
   },
   "/audits": {
     title: "操作审计",
     description: "查看不可变的控制面变更记录",
   },
-  "/settings": { title: "运行设置", description: "在线调整任务并发与上下文压缩" },
+  "/settings": { title: "运行设置", description: "在线调整默认工具、任务并发与上下文压缩" },
   "/branding": { title: "品牌设置", description: "定制产品名、Logo、主题主色与工作台模块" },
 };
 
 const defaultPageMetadata = {
-  title: "工作台",
-  description: "平台健康、关键指标与近期变更",
+  title: "开始使用",
+  description: "按步骤配置模型、构建 Agent、验证并发布到工作台",
 } as const;
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
@@ -1349,11 +1383,15 @@ function AgentDefinitionsRoute({
   kind,
   evaluationRedesignApi,
   controlApi,
+  skillApi,
+  canPublishSkills,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly kind: "list" | "create" | "detail";
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly controlApi: AdminControlApiContract;
+  readonly skillApi?: SkillAdminApiContract | undefined;
+  readonly canPublishSkills?: boolean | undefined;
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
@@ -1364,12 +1402,22 @@ function AgentDefinitionsRoute({
       ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
           controlApi.agentMetrics(query)
       : undefined;
+  const loadDefaultModelSummary =
+    typeof controlApi.overview === "function"
+      ? async () => {
+          const overview = await controlApi.overview();
+          if (!overview.activeModel) return undefined;
+          return `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
+        }
+      : undefined;
   return (
     <AgentDefinitionsPage
       api={api}
       destination={kind === "detail" ? { kind, id: definitionId ?? "" } : { kind }}
       evaluationRedesignApi={evaluationRedesignApi}
       loadAgentMetrics={loadAgentMetrics}
+      loadDefaultModelSummary={loadDefaultModelSummary}
+      {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
       onOpen={(id) =>
         navigate(id === undefined ? `${base}/draft/new` : `${base}/${encodeURIComponent(id)}`)
@@ -1450,6 +1498,21 @@ function AdminPlatform({
   const activeKey = navigationKey(location.pathname);
   const { configuration: branding } = useBranding();
   const metadata = pageMetadata[activeKey] ?? defaultPageMetadata;
+  const [openKeys, setOpenKeys] = useState<string[]>(() =>
+    PLATFORM_MENU_KEYS.has(activeKey) ? [PLATFORM_SUBMENU_KEY] : [],
+  );
+
+  useEffect(() => {
+    if (PLATFORM_MENU_KEYS.has(activeKey)) {
+      setOpenKeys((current) =>
+        current.includes(PLATFORM_SUBMENU_KEY) ? current : [...current, PLATFORM_SUBMENU_KEY],
+      );
+    }
+  }, [activeKey]);
+
+  useEffect(() => {
+    document.title = `${metadata.title} · ${branding.productName} 管理后台`;
+  }, [branding.productName, metadata.title]);
 
   if (!permissionsReady) {
     return (
@@ -1481,11 +1544,11 @@ function AdminPlatform({
     );
   }
 
-  const allowedNavigation = [
-    ...(controlAccess ? navigation : []),
-    ...(publicationAccess ? publisherNavigation : []),
-  ];
-  const fallbackPath = controlAccess ? "/overview" : publicationAccess ? "/skills" : "/";
+  const allowedNavigation = buildAdminNavigation(controlAccess, publicationAccess);
+  const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
+  const actorDisplayName = resolveAdminActorDisplayName(access?.actor);
+  const actorInitial = Array.from(actorDisplayName)[0] ?? "管";
+  const actorRoleLabel = controlAccess ? "平台管理员" : "Skill 发布者";
 
   return (
     <Layout className="platform-admin-shell">
@@ -1501,8 +1564,8 @@ function AdminPlatform({
         <button
           type="button"
           className="platform-logo"
-          aria-label="返回工作台"
-          onClick={() => navigate("/overview")}
+          aria-label="返回管理后台首页"
+          onClick={() => navigate(fallbackPath)}
         >
           <BrandLogo
             showName={false}
@@ -1514,7 +1577,7 @@ function AdminPlatform({
           {!collapsed && (
             <span className="platform-logo-copy">
               <strong>{branding.productName}</strong>
-              <small>Runtime Console</small>
+              <small>管理后台</small>
             </span>
           )}
         </button>
@@ -1523,9 +1586,12 @@ function AdminPlatform({
           mode="inline"
           items={allowedNavigation}
           selectedKeys={[activeKey]}
-          onClick={({ key }) =>
-            navigate({ pathname: key, search: location.search === "?setup=1" ? "?setup=1" : "" })
-          }
+          {...(collapsed ? {} : { openKeys })}
+          onOpenChange={(keys) => setOpenKeys(keys)}
+          onClick={({ key }) => {
+            if (key === PLATFORM_SUBMENU_KEY) return;
+            navigate({ pathname: key, search: location.search === "?setup=1" ? "?setup=1" : "" });
+          }}
         />
         <div className="platform-sider-footer">
           <PlatformBuildInfo
@@ -1552,18 +1618,21 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <Tag>部署类型见服务端检测</Tag>
-            <span className="platform-operator">
-              <span className="platform-operator-avatar">A</span>
+            <a
+              className="platform-workbench-link"
+              href="/app"
+              title="前往最终用户对话工作台（/app）"
+            >
+              <span>打开工作台</span>
+              <ExportOutlined aria-hidden="true" />
+            </a>
+            <span className="platform-operator" title={access?.actor?.email}>
+              <span className="platform-operator-avatar" aria-hidden="true">
+                {actorInitial}
+              </span>
               <span>
-                <strong>
-                  {controlAccess
-                    ? publicationAccess
-                      ? "平台管理与 Skill 发布"
-                      : "平台控制面"
-                    : "Skill 发布者"}
-                </strong>
-                <small>权限由管理网关确认</small>
+                <strong>{actorDisplayName}</strong>
+                <small>{actorRoleLabel}</small>
               </span>
             </span>
             {onLogout !== undefined && (
@@ -1577,6 +1646,18 @@ function AdminPlatform({
           <Routes>
             {controlAccess && (
               <>
+                <Route
+                  path="/start"
+                  element={
+                    <AdminStartPage
+                      controlApi={activeControlApi}
+                      agentApi={agentApi}
+                      evaluationApi={evaluationRedesignApi}
+                      publicationAccess={publicationAccess}
+                      onNavigate={(path) => navigate(path)}
+                    />
+                  }
+                />
                 <Route path="/branding" element={<BrandingSettings />} />
                 <Route
                   path="/access-tokens"
@@ -1589,6 +1670,7 @@ function AdminPlatform({
                   element={
                     <AdminControlConsole
                       view="overview"
+                      onNavigate={(path) => navigate(path)}
                       {...(controlApi === undefined ? {} : { api: controlApi })}
                     />
                   }
@@ -1654,6 +1736,8 @@ function AdminPlatform({
                       kind="list"
                       evaluationRedesignApi={evaluationRedesignApi}
                       controlApi={activeControlApi}
+                      skillApi={apiClient}
+                      canPublishSkills={publicationAccess}
                     />
                   }
                 />
@@ -1665,6 +1749,8 @@ function AdminPlatform({
                       kind="create"
                       evaluationRedesignApi={evaluationRedesignApi}
                       controlApi={activeControlApi}
+                      skillApi={apiClient}
+                      canPublishSkills={publicationAccess}
                     />
                   }
                 />
@@ -1676,6 +1762,8 @@ function AdminPlatform({
                       kind="detail"
                       evaluationRedesignApi={evaluationRedesignApi}
                       controlApi={activeControlApi}
+                      skillApi={apiClient}
+                      canPublishSkills={publicationAccess}
                     />
                   }
                 />
@@ -1896,8 +1984,7 @@ export function App({
   return apiClient !== undefined || controlApi !== undefined ? (
     <MemoryRouter
       initialEntries={[
-        initialPath ??
-          (apiClient !== undefined && controlApi === undefined ? "/skills" : "/overview"),
+        initialPath ?? (apiClient !== undefined && controlApi === undefined ? "/skills" : "/start"),
       ]}
     >
       {platform}

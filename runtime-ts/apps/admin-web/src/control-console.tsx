@@ -79,15 +79,28 @@ const auditActionLabels = {
   rollback: "恢复配置",
 } as const;
 
-function AuditTrail({ items }: { readonly items: readonly ControlAuditEventDto[] }) {
+function AuditTrail({
+  items,
+  onOpenAll,
+}: {
+  readonly items: readonly ControlAuditEventDto[];
+  readonly onOpenAll?: (() => void) | undefined;
+}) {
   return (
     <section className="control-panel revision-list" aria-label="配置审计">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">Audit</span>
-          <h2>最近变更</h2>
+          <span className="eyebrow">审计</span>
+          <h2>近期配置变更</h2>
         </div>
-        <span className="count">{items.length}</span>
+        <div className="panel-heading-actions">
+          {onOpenAll !== undefined && (
+            <button type="button" className="quiet-button" onClick={onOpenAll}>
+              查看全部操作审计 →
+            </button>
+          )}
+          <span className="count">{items.length}</span>
+        </div>
       </div>
       {items.length === 0 ? (
         <p className="empty-state">尚无配置变更记录。</p>
@@ -117,16 +130,20 @@ function AuditTrail({ items }: { readonly items: readonly ControlAuditEventDto[]
 function Overview({
   value: overview,
   audits,
+  onNavigate,
+  onRefresh,
 }: {
   readonly value: AdminControlOverviewDto;
   readonly audits: readonly ControlAuditEventDto[];
+  readonly onNavigate?: ((path: string) => void) | undefined;
+  readonly onRefresh: () => void;
 }) {
   const stats = overview.statistics;
   const cards = [
     ["累计用户", stats.users.total, `${stats.users.registered24h} 位 24h 新增`],
     ["累计对话", stats.conversations.total, `${stats.conversations.active24h} 条 24h 活跃`],
-    ["累计 Run", stats.runs.total, `${stats.runs.running} 个正在执行`],
-    ["24h 成功", stats.runs.succeeded24h, `${stats.runs.failed24h} 个失败`],
+    ["累计运行", stats.runs.total, `${stats.runs.running} 个正在执行`],
+    ["24h 成功运行", stats.runs.succeeded24h, `${stats.runs.failed24h} 个失败`],
     ["活跃沙箱", stats.sandboxes.active, `${stats.sandboxes.cleanupPending} 个待清理`],
     ["记忆队列", stats.memory.pending, `${stats.memory.failed} 个失败`],
     [
@@ -136,32 +153,69 @@ function Overview({
     ],
     ["已发布 Skill", stats.skills.published, `${stats.skills.installed} 次安装`],
   ] as const;
+  const activeModelText =
+    overview.activeModel === undefined
+      ? "由部署配置管理"
+      : `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
+  const activeMemoryText =
+    overview.activeMemory === undefined && overview.activeModel === undefined
+      ? "由部署配置管理"
+      : overview.activeMemory?.configuration.enabled
+        ? overview.activeMemory.configuration.displayName
+        : "未启用";
+  const activeSandboxText =
+    stats.sandboxes.active > 0 ? `${stats.sandboxes.active} 个活跃实例` : "管理路由策略";
+
   return (
     <>
-      <section className="control-hero">
-        <div>
-          <span className="eyebrow">平台概况</span>
-          <h2>平台运营驾驶舱</h2>
-          <p>查看用户使用情况、运行状态和近期操作。</p>
+      <section className="control-panel overview-ops-bar" aria-label="当前生效配置">
+        <div className="overview-ops-stack">
+          <button
+            type="button"
+            className="overview-stack-chip"
+            onClick={() => onNavigate?.("/models")}
+          >
+            <span>默认模型：</span>
+            <strong>{activeModelText}</strong>
+            <span className="overview-chip-arrow" aria-hidden="true">
+              →
+            </span>
+          </button>
+          <button
+            type="button"
+            className="overview-stack-chip"
+            onClick={() => onNavigate?.("/memory")}
+          >
+            <span>记忆服务：</span>
+            <strong>{activeMemoryText}</strong>
+            <span className="overview-chip-arrow" aria-hidden="true">
+              →
+            </span>
+          </button>
+          <button
+            type="button"
+            className="overview-stack-chip"
+            onClick={() => onNavigate?.("/sandboxes")}
+          >
+            <span>沙箱服务：</span>
+            <strong>{activeSandboxText}</strong>
+            <span className="overview-chip-arrow" aria-hidden="true">
+              →
+            </span>
+          </button>
         </div>
-        <div className="active-stack">
-          <span>
-            模型：
-            {overview.activeModel === undefined
-              ? "由部署配置管理"
-              : `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`}
-          </span>
-          <span>
-            记忆：
-            {overview.activeMemory === undefined && overview.activeModel === undefined
-              ? "由部署配置管理"
-              : overview.activeMemory?.configuration.enabled
-                ? overview.activeMemory.configuration.displayName
-                : "未启用"}
-          </span>
+        <div className="overview-ops-actions">
+          {onNavigate !== undefined && (
+            <button type="button" className="quiet-button" onClick={() => onNavigate("/start")}>
+              返回开始使用
+            </button>
+          )}
+          <button type="button" className="quiet-button" onClick={onRefresh}>
+            刷新
+          </button>
         </div>
       </section>
-      <section className="statistics-grid" aria-label="运行统计">
+      <section className="statistics-grid statistics-grid-4x2" aria-label="运行统计">
         {cards.map(([label, count, note]) => (
           <article key={label}>
             <span>{label}</span>
@@ -170,7 +224,10 @@ function Overview({
           </article>
         ))}
       </section>
-      <AuditTrail items={audits} />
+      <AuditTrail
+        items={audits}
+        {...(onNavigate === undefined ? {} : { onOpenAll: () => onNavigate("/audits") })}
+      />
     </>
   );
 }
@@ -1348,9 +1405,11 @@ function RuntimeSettingsWorkspace({
 export function AdminControlConsole({
   view,
   api = defaultControlApi,
+  onNavigate,
 }: {
   readonly view: ControlView;
   readonly api?: AdminControlApiContract;
+  readonly onNavigate?: ((path: string) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
   const [overview, setOverview] = useState<AdminControlOverviewDto>();
@@ -1453,36 +1512,36 @@ export function AdminControlConsole({
 
   return (
     <main className="admin-shell control-shell">
-      <header className="topbar control-topbar">
-        <div>
-          <span className="eyebrow">Hoox Admin</span>
-          <h1>
-            {view === "overview"
-              ? "运营驾驶舱"
-              : view === "analytics"
+      {view !== "overview" && (
+        <header className="topbar control-topbar">
+          <div>
+            <span className="eyebrow">Hoox 管理后台</span>
+            <h1>
+              {view === "analytics"
                 ? "数据运营"
                 : view === "users"
                   ? "用户管理"
                   : view === "identity"
                     ? "身份与登录"
                     : view === "models"
-                      ? "模型配置"
+                      ? "模型服务"
                       : view === "memory"
-                        ? "记忆供应商"
+                        ? "记忆服务"
                         : view === "audits"
                           ? "操作审计"
-                          : "运行配置"}
-          </h1>
-          {view === "models" && <p>管理供应商、模型能力与运行时切换</p>}
-        </div>
-        <button
-          type="button"
-          className="quiet-button refresh-button"
-          onClick={() => void refresh()}
-        >
-          刷新
-        </button>
-      </header>
+                          : "运行设置"}
+            </h1>
+            {view === "models" && <p>管理供应商、模型能力与运行时切换</p>}
+          </div>
+          <button
+            type="button"
+            className="quiet-button refresh-button"
+            onClick={() => void refresh()}
+          >
+            刷新
+          </button>
+        </header>
+      )}
       {error !== undefined && (
         <div className="error-banner" role="alert">
           <span>
@@ -1505,7 +1564,12 @@ export function AdminControlConsole({
             />
           )
         ) : (
-          <Overview value={overview} audits={audits} />
+          <Overview
+            value={overview}
+            audits={audits}
+            onNavigate={onNavigate}
+            onRefresh={() => void refresh()}
+          />
         )
       ) : view === "analytics" ? (
         overview === undefined ? (

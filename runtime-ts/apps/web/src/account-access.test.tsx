@@ -304,4 +304,43 @@ describe("侧栏用户设置菜单", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(openTeamCenter).not.toHaveBeenCalled();
   });
+
+  it("仅当服务端明确授予 canAccessAdmin 时在用户菜单显示「进入管理后台」入口", () => {
+    const commonProps = {
+      profile: developmentAccount,
+      activeTeamName: "研发空间",
+      canManageActiveTeam: false,
+      onOpenTeamCenter: vi.fn(),
+      onOpenTeamManagement: vi.fn(),
+      onSignOut: vi.fn(),
+    };
+
+    const regular = mount(<AccountMenu {...commonProps} />);
+    act(() => regular.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    expect(regular.querySelector('a[href="/admin/start"]')).toBeNull();
+    expect(regular.textContent).not.toContain("进入管理后台");
+
+    const admin = mount(<AccountMenu {...commonProps} canAccessAdmin />);
+    act(() => admin.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    const adminLink = admin.querySelector<HTMLAnchorElement>('a[href="/admin/start"]');
+    expect(adminLink).not.toBeNull();
+    expect(adminLink?.textContent).toContain("进入管理后台");
+  });
+
+  it("登录界面不再展示内部实现脚注", async () => {
+    const api: AccountAccessApi = {
+      registerAccount: vi.fn(),
+      loginAccount: vi.fn(),
+      getIdentityConfiguration: vi.fn(async () => ({
+        emailPasswordEnabled: true,
+        emailVerificationEnabled: false,
+        registrationEnabled: true,
+        phoneEnabled: false,
+        providers: [],
+      })),
+    };
+    const container = mount(<AccountAccess api={api} onAuthenticated={vi.fn()} />);
+    await vi.waitFor(() => expect(container.textContent).toContain("登录"));
+    expect(container.textContent).not.toContain("内嵌身份模块");
+  });
 });

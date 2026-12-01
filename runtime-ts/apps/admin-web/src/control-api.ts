@@ -76,9 +76,23 @@ function messageFor(status: number): string {
   return "后台控制服务暂时不可用，请稍后重试。";
 }
 
+export interface AdminControlActor {
+  readonly displayName?: string;
+  readonly email?: string;
+}
+
 export interface AdminControlAccess {
   readonly allowed: boolean;
   readonly demoReleaseId?: string;
+  readonly actor?: AdminControlActor;
+}
+
+export function resolveAdminActorDisplayName(actor?: AdminControlActor): string {
+  const displayName = actor?.displayName?.trim();
+  if (displayName) return displayName;
+  const email = actor?.email?.trim();
+  if (email) return email;
+  return "管理员";
 }
 
 export class AdminControlApi {

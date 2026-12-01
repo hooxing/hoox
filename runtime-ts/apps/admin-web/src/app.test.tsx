@@ -4,7 +4,7 @@ import type { SkillPublicationStatus, SkillSubmissionDto } from "@hoox/protocol"
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SkillAdminApiContract } from "./api.js";
+import type { SkillAdminApiContract, SkillSubmissionViewDto } from "./api.js";
 import { AdminApiError } from "./api.js";
 import type { AdminControlAccess, AdminControlApiContract } from "./control-api.js";
 import { App, browserRouterBasename } from "./app.js";
@@ -56,7 +56,7 @@ function submission(status: SkillPublicationStatus = "draft"): SkillSubmissionDt
 }
 
 function apiFixture(
-  item: SkillSubmissionDto,
+  item: SkillSubmissionViewDto,
   overrides: Partial<SkillAdminApiContract> = {},
 ): SkillAdminApiContract {
   return {
@@ -203,7 +203,8 @@ describe("技能发布管理界面", () => {
     );
     await settle();
     expect(container.querySelector("h1")?.textContent).toBe("Skill 自助发布");
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 发布");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 管理");
+    expect(container.querySelector(".platform-menu")?.textContent).not.toContain("平台管理");
     expect(container.querySelector(".platform-menu")?.textContent).not.toContain("身份与登录");
     expect(container.textContent).toContain("team-tools");
   });
@@ -228,8 +229,9 @@ describe("技能发布管理界面", () => {
       }),
     );
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("身份与登录");
-    expect(container.querySelector(".platform-menu")?.textContent).not.toContain("Skill 发布");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
+    expect(container.querySelector(".platform-menu")?.textContent).not.toContain("Skill 管理");
   });
 
   it("同时具有控制面与发布权限时组合两类导航", async () => {
@@ -242,8 +244,9 @@ describe("技能发布管理界面", () => {
       }),
     );
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("身份与登录");
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 发布");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 管理");
   });
 
   it("权限查询失败显示错误并允许重试，不推断用户角色", async () => {
@@ -269,8 +272,9 @@ describe("技能发布管理界面", () => {
     if (retry === undefined) throw new Error("未找到权限查询重试按钮");
     await act(async () => retry.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("身份与登录");
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 发布");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 管理");
   });
 
   it("平台 Skill 管理员可以创建命名空间、授予并撤销发布者", async () => {
@@ -545,12 +549,9 @@ license: Proprietary. LICENSE.txt has complete terms
     expect(controlValue("规范键")).toBe("docx");
     expect(controlValue("显示名称")).toBe("docx");
     expect(controlValue("描述")).toBe("Create, edit, and inspect Word documents.");
-    expect(controlValue("SPDX 许可证")).toBe("LicenseRef-Proprietary");
+    expect(container.textContent).not.toContain("许可证");
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       "已从 SKILL.md 自动填写",
-    );
-    expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "完整条款仍以包内 LICENSE 文件",
     );
 
     const publisherControl = [...container.querySelectorAll("label")]
@@ -592,7 +593,6 @@ license: Proprietary. LICENSE.txt has complete terms
       描述: "新的技能说明",
       上游仓库地址: "https://example.com/new-skill",
       "上游提交/版本": "v2.0.0",
-      "SPDX 许可证": "Apache-2.0",
     };
     for (const [labelText, value] of Object.entries(values)) {
       const label = [...container.querySelectorAll("label")].find((candidate) =>
@@ -639,7 +639,6 @@ license: Proprietary. LICENSE.txt has complete terms
       description: "新的技能说明",
       sourceUrl: "https://example.com/new-skill",
       sourceRevision: "v2.0.0",
-      licenseSpdx: "Apache-2.0",
       files: [
         { path: "SKILL.md", mediaType: "text/markdown", contentBase64: "IyBTa2lsbA==" },
         {
@@ -649,5 +648,79 @@ license: Proprietary. LICENSE.txt has complete terms
         },
       ],
     });
+  });
+
+  it("Skill 上传隐藏许可证且 SKILL.md 自动识别不覆盖用户已手动编辑的字段", async () => {
+    const listed: SkillSubmissionViewDto = {
+      ...submission("published"),
+      version: "upload-20261201091234-abcdef12",
+      versionLabel: "v2",
+      licenseSpdx: undefined,
+    };
+    const created: SkillSubmissionViewDto = { ...listed, submissionId: "submission_no_license" };
+    const createSubmission = vi.fn<SkillAdminApiContract["createSubmission"]>(async () => created);
+    const api = apiFixture(listed, { createSubmission });
+    const container = mount(api);
+    await settle();
+
+    // 后端许可证字段即使存在也不在管理界面展示。
+    expect(container.textContent).toContain("v2");
+    expect(container.textContent).not.toContain("许可证");
+    expect(container.textContent).not.toContain("未声明");
+
+    // 用户先手动填写规范键、显示名称与描述，再选择包含不同 frontmatter 的 SKILL.md
+    const manualValues: Readonly<Record<string, string>> = {
+      规范键: "contract-helper",
+      显示名称: "手动输入的合同助手",
+      发布者: "法务部",
+      描述: "手动输入的简介不被覆盖",
+    };
+    for (const [labelText, value] of Object.entries(manualValues)) {
+      const label = [...container.querySelectorAll("label")].find((candidate) =>
+        candidate.textContent?.includes(labelText),
+      );
+      const control = label?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        "input:not([type='file']), textarea",
+      );
+      if (control === null || control === undefined) throw new Error(`未找到字段：${labelText}`);
+      act(() => changeControl(control, value));
+    }
+
+    const skillText = [
+      "---",
+      "name: frontmatter-name",
+      "description: 来自 frontmatter 的描述",
+      "license: Proprietary. LICENSE.txt has complete terms",
+      "---",
+      "# 合同助手",
+    ].join("\n");
+    const skillFile = new File([skillText], "SKILL.md", { type: "text/markdown" });
+    Object.defineProperty(skillFile, "arrayBuffer", {
+      configurable: true,
+      value: async () => new TextEncoder().encode(skillText).buffer,
+    });
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    if (fileInput === null) throw new Error("未找到文件选择器");
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [skillFile] });
+    act(() => fileInput.dispatchEvent(new Event("change", { bubbles: true })));
+    await settle();
+
+    const form = container.querySelector<HTMLFormElement>(".create-form");
+    if (form === null) throw new Error("未找到创建表单");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(createSubmission).toHaveBeenCalledTimes(1);
+    const payload = createSubmission.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({
+      canonicalKey: "contract-helper",
+      displayName: "手动输入的合同助手",
+      publisher: "法务部",
+      description: "手动输入的简介不被覆盖",
+    });
+    expect("licenseSpdx" in (payload ?? {})).toBe(false);
   });
 });

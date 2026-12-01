@@ -10,6 +10,19 @@ import type {
   SubmitSkillSubmissionRequest,
 } from "@hoox/protocol";
 
+export type CreateSkillSubmissionInput = Omit<CreateSkillSubmissionRequest, "licenseSpdx"> & {
+  readonly licenseSpdx?: string | undefined;
+};
+
+export type SkillSubmissionViewDto = Omit<SkillSubmissionDto, "licenseSpdx"> & {
+  readonly licenseSpdx?: string | undefined;
+  readonly versionLabel?: string | undefined;
+};
+
+export type SkillSubmissionViewPageDto = Omit<SkillSubmissionPageDto, "items"> & {
+  readonly items: readonly SkillSubmissionViewDto[];
+};
+
 type SuccessEnvelope<T> = {
   readonly version: "v1";
   readonly requestId: string;
@@ -119,24 +132,24 @@ export class SkillAdminApi {
     return result;
   }
 
-  listSubmissions(cursor?: string): Promise<SkillSubmissionPageDto> {
+  listSubmissions(cursor?: string): Promise<SkillSubmissionViewPageDto> {
     const query = new URLSearchParams({ limit: "100", latestOnly: "true" });
     if (cursor !== undefined) query.set("cursor", cursor);
     return this.request(`?${query.toString()}`);
   }
 
-  getSubmission(submissionId: string): Promise<SkillSubmissionDto> {
+  getSubmission(submissionId: string): Promise<SkillSubmissionViewDto> {
     return this.request(`/${encodeURIComponent(submissionId)}`);
   }
 
-  createSubmission(input: CreateSkillSubmissionRequest): Promise<SkillSubmissionDto> {
+  createSubmission(input: CreateSkillSubmissionInput): Promise<SkillSubmissionViewDto> {
     return this.request("", { method: "POST", body: JSON.stringify(input) });
   }
 
   submitSubmission(
     submissionId: string,
     input: SubmitSkillSubmissionRequest,
-  ): Promise<SkillSubmissionDto> {
+  ): Promise<SkillSubmissionViewDto> {
     return this.request(`/${encodeURIComponent(submissionId)}/submit`, {
       method: "POST",
       body: JSON.stringify(input),
@@ -146,7 +159,7 @@ export class SkillAdminApi {
   reviewSubmission(
     submissionId: string,
     input: ReviewSkillSubmissionRequest,
-  ): Promise<SkillSubmissionDto> {
+  ): Promise<SkillSubmissionViewDto> {
     return this.request(`/${encodeURIComponent(submissionId)}/review`, {
       method: "POST",
       body: JSON.stringify(input),
@@ -156,7 +169,7 @@ export class SkillAdminApi {
   publishSubmission(
     submissionId: string,
     input: PublishSkillSubmissionRequest,
-  ): Promise<SkillSubmissionDto> {
+  ): Promise<SkillSubmissionViewDto> {
     return this.request(`/${encodeURIComponent(submissionId)}/publish`, {
       method: "POST",
       body: JSON.stringify(input),
@@ -166,7 +179,7 @@ export class SkillAdminApi {
   revokeSubmission(
     submissionId: string,
     input: RevokeSkillSubmissionRequest,
-  ): Promise<SkillSubmissionDto> {
+  ): Promise<SkillSubmissionViewDto> {
     return this.request(`/${encodeURIComponent(submissionId)}/revoke`, {
       method: "POST",
       body: JSON.stringify(input),

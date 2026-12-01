@@ -124,7 +124,7 @@ describe("后台 Playground", () => {
         .querySelector(".ant-menu-item-selected")
         ?.closest(".ant-menu-item-group")
         ?.querySelector(".ant-menu-item-group-title")?.textContent,
-    ).toBe("Agent");
+    ).toBe("验证");
     expect(page.textContent).toContain("只有 Agent 管理员");
     expect(page.querySelector("form")).toBeNull();
     expect(

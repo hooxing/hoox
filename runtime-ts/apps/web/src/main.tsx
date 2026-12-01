@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   CalendarClock,
   ChevronDown,
   Cloud,
@@ -152,6 +153,11 @@ export function compactThreadTitle(title: string, limit = 16): string {
   const characters = Array.from(normalized);
   return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : normalized;
 }
+
+export function readRequestedAgentId(search: string): string | undefined {
+  const value = new URLSearchParams(search).get("agent")?.trim();
+  return value && value.length > 0 ? value : undefined;
+}
 type WorkspaceApi = Pick<
   RuntimeApi,
   | "archiveThread"
@@ -204,6 +210,7 @@ type TeamAwareWorkspaceApi = WorkspaceApi &
       RuntimeApi,
       | "beginSocialSignIn"
       | "exchangeIdentitySession"
+      | "getCurrentAccount"
       | "getIdentityConfiguration"
       | "loginAccount"
       | "logoutAccount"
@@ -461,11 +468,16 @@ function AuthenticatedWorkspace({
   }>();
   const [availableAgents, setAvailableAgents] = useState<readonly AvailableAgent[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState("agent_default");
+  const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [personalThreadsLoading, setPersonalThreadsLoading] = useState(false);
   const [teamThreadsLoading, setTeamThreadsLoading] = useState(false);
   const [cloudTeamId, setCloudTeamId] = useState<string>();
   const [teamCenterOpen, setTeamCenterOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
+  const pendingRequestedAgentRef = useRef<string | undefined>(
+    typeof window !== "undefined" ? readRequestedAgentId(window.location.search) : undefined,
+  );
+  const hasRequestedAgentOnMountRef = useRef(pendingRequestedAgentRef.current !== undefined);
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
@@ -693,6 +705,25 @@ function AuthenticatedWorkspace({
   }, [activeTeamId, apiClient, browsedTeamId]);
 
   useEffect(() => {
+    let stopped = false;
+    setCanAccessAdmin(false);
+    if (!accountProfile.id || apiClient.getCurrentAccount === undefined) return;
+    void apiClient
+      .getCurrentAccount()
+      .then((profile) => {
+        if (!stopped && profile.id === accountProfile.id) {
+          setCanAccessAdmin(profile.canAccessAdmin === true);
+        }
+      })
+      .catch(() => {
+        if (!stopped) setCanAccessAdmin(false);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [accountProfile.id, apiClient]);
+
+  useEffect(() => {
     if (apiClient.listAvailableAgents === undefined) return;
     let stopped = false;
     void apiClient
@@ -700,13 +731,23 @@ function AuthenticatedWorkspace({
       .then((agents) => {
         if (stopped || workspaceTenantRef.current !== activeTeamId) return;
         setAvailableAgents(agents);
-        setSelectedAgentId((current) =>
-          agents.some((agent) => agent.id === current)
+        const requestedAgentId = pendingRequestedAgentRef.current;
+        if (requestedAgentId !== undefined) {
+          pendingRequestedAgentRef.current = undefined;
+        }
+        setSelectedAgentId((current) => {
+          if (
+            requestedAgentId !== undefined &&
+            agents.some((agent) => agent.id === requestedAgentId)
+          ) {
+            return requestedAgentId;
+          }
+          return agents.some((agent) => agent.id === current)
             ? current
             : (agents.find((agent) => agent.id === "agent_default")?.id ??
-              agents[0]?.id ??
-              "agent_default"),
-        );
+                agents[0]?.id ??
+                "agent_default");
+        });
       })
       .catch((reason: unknown) => {
         if (stopped || workspaceTenantRef.current !== activeTeamId) return;
@@ -739,13 +780,15 @@ function AuthenticatedWorkspace({
       dispatch({ type: "threads", threads });
       if (!initialSelectionAppliedRef.current) {
         initialSelectionAppliedRef.current = true;
-        const initialThreadId = chooseInitialThread(threads);
-        if (
-          initialThreadId !== undefined &&
-          expectedNavigation.selectedThreadId === undefined &&
-          navigationRef.current.isCurrent(expectedNavigation)
-        ) {
-          selectThread(initialThreadId);
+        if (!hasRequestedAgentOnMountRef.current) {
+          const initialThreadId = chooseInitialThread(threads);
+          if (
+            initialThreadId !== undefined &&
+            expectedNavigation.selectedThreadId === undefined &&
+            navigationRef.current.isCurrent(expectedNavigation)
+          ) {
+            selectThread(initialThreadId);
+          }
         }
       }
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
@@ -1700,30 +1743,35 @@ function AuthenticatedWorkspace({
                   ) : teamThreads.length === 0 ? (
                     <div className="empty compact">还没有团队任务。</div>
                   ) : (
-                    teamThreads.map((thread) => (
-                      <button
-                        type="button"
-                        className={
-                          activeTeamId === selectedTeam?.id && thread.id === state.selectedThreadId
-                            ? "thread selected"
-                            : "thread"
-                        }
-                        key={thread.id}
-                        onClick={() => selectWorkspaceThread(selectedTeam?.id, thread.id)}
-                        aria-label={`${thread.title}${thread.status === "archived" ? "，已归档" : ""}`}
-                      >
-                        <span title={thread.title}>{compactThreadTitle(thread.title)}</span>
-                        {availableAgents.find((agent) => agent.id === thread.agentDefinitionId) && (
-                          <small>
-                            {
-                              availableAgents.find((agent) => agent.id === thread.agentDefinitionId)
-                                ?.displayName
-                            }
-                          </small>
-                        )}
-                        {thread.status === "archived" && <small>已归档</small>}
-                      </button>
-                    ))
+                    teamThreads.map((thread) => {
+                      const agentName = availableAgents.find(
+                        (agent) => agent.id === thread.agentDefinitionId,
+                      )?.displayName;
+                      return (
+                        <button
+                          type="button"
+                          className={
+                            activeTeamId === selectedTeam?.id &&
+                            thread.id === state.selectedThreadId
+                              ? "thread selected"
+                              : "thread"
+                          }
+                          key={thread.id}
+                          onClick={() => selectWorkspaceThread(selectedTeam?.id, thread.id)}
+                          aria-label={`${thread.title}${thread.status === "archived" ? "，已归档" : ""}`}
+                        >
+                          <span className="thread-title" title={thread.title}>
+                            {thread.title}
+                          </span>
+                          {(agentName !== undefined || thread.status === "archived") && (
+                            <span className="thread-meta">
+                              {agentName !== undefined && <small>{agentName}</small>}
+                              {thread.status === "archived" && <small>已归档</small>}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
                   )}
                 </ThreadNavigation>
               </TeamSwitcher>
@@ -1741,58 +1789,72 @@ function AuthenticatedWorkspace({
             ) : visiblePersonalThreads.length === 0 ? (
               <div className="empty compact">创建第一个会话以开始工作。</div>
             ) : (
-              visiblePersonalThreads.map((thread) => (
-                <div className="personal-thread-row" key={thread.id}>
-                  <button
-                    type="button"
-                    className={
-                      activeTeamId === undefined && thread.id === state.selectedThreadId
-                        ? "thread selected"
-                        : "thread"
-                    }
-                    onClick={() => selectWorkspaceThread(undefined, thread.id)}
-                    aria-label={thread.title}
-                  >
-                    <span title={thread.title}>{compactThreadTitle(thread.title)}</span>
-                    {availableAgents.find((agent) => agent.id === thread.agentDefinitionId) && (
-                      <small>
-                        {
-                          availableAgents.find((agent) => agent.id === thread.agentDefinitionId)
-                            ?.displayName
-                        }
-                      </small>
-                    )}
-                  </button>
-                  {apiClient.renamePersonalThreadForTenant !== undefined &&
-                    apiClient.archiveThreadForTenant !== undefined && (
-                      <div className="personal-thread-actions">
-                        <button
-                          type="button"
-                          title="重命名任务"
-                          aria-label={`重命名个人任务“${thread.title}”`}
-                          disabled={actionLoading}
-                          onClick={() => void renamePersonalTask(thread)}
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          title="删除任务"
-                          aria-label={`删除个人任务“${thread.title}”`}
-                          disabled={actionLoading}
-                          onClick={() => void deletePersonalTask(thread)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    )}
-                </div>
-              ))
+              visiblePersonalThreads.map((thread) => {
+                const agentName = availableAgents.find(
+                  (agent) => agent.id === thread.agentDefinitionId,
+                )?.displayName;
+                return (
+                  <div className="personal-thread-row" key={thread.id}>
+                    <button
+                      type="button"
+                      className={
+                        activeTeamId === undefined && thread.id === state.selectedThreadId
+                          ? "thread selected"
+                          : "thread"
+                      }
+                      onClick={() => selectWorkspaceThread(undefined, thread.id)}
+                      aria-label={thread.title}
+                    >
+                      <span className="thread-title" title={thread.title}>
+                        {thread.title}
+                      </span>
+                      {agentName !== undefined && (
+                        <span className="thread-meta">
+                          <small>{agentName}</small>
+                        </span>
+                      )}
+                    </button>
+                    {apiClient.renamePersonalThreadForTenant !== undefined &&
+                      apiClient.archiveThreadForTenant !== undefined && (
+                        <div className="personal-thread-actions">
+                          <button
+                            type="button"
+                            title="重命名任务"
+                            aria-label={`重命名个人任务“${thread.title}”`}
+                            disabled={actionLoading}
+                            onClick={() => void renamePersonalTask(thread)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            title="删除任务"
+                            aria-label={`删除个人任务“${thread.title}”`}
+                            disabled={actionLoading}
+                            onClick={() => void deletePersonalTask(thread)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                  </div>
+                );
+              })
             )}
           </ThreadNavigation>
+          {canAccessAdmin && (
+            <a className="workbench-admin-bridge" href="/admin/start" title="前往 Hoox 管理后台">
+              <span>
+                <strong>进入管理后台</strong>
+                <small>模型、Agent、评测与运行记录</small>
+              </span>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </a>
+          )}
           <AccountMenu
             profile={accountProfile}
+            canAccessAdmin={canAccessAdmin}
             {...(selectedTeam === undefined || !moduleVisible(branding, "team_spaces")
               ? {}
               : { activeTeamName: selectedTeam.displayName })}

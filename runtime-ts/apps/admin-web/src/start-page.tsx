@@ -243,9 +243,8 @@ export function AdminStartPage({
                 </Tag>
               </div>
               <p className="start-step-desc">
-                推荐先在 Playground
-                试聊确认效果，或创建评测集验证关键场景与边界；跳过本步不影响直接发布，Agent
-                上已配置的阻断级评测门槛照旧生效。
+                推荐先在 Playground 试聊确认效果，或在 Agent
+                详情页内直接选评测集验证关键场景与边界；评测是推荐步骤而非强制门槛，跳过本步不影响直接发布。
               </p>
               <div className="start-step-fact">
                 {step3Done ? (

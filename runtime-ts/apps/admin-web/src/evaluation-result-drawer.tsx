@@ -1,8 +1,19 @@
-import type { EvaluationMatrix, EvaluationRedesignResponse } from "@hoox/protocol";
+import type {
+  EvaluationMatrix,
+  EvaluationRedesignAssertion,
+  EvaluationRedesignResponse,
+} from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Drawer, Select, Space, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Drawer, Segmented, Select, Space, Spin, Tag, Typography } from "antd";
 import { useLayoutEffect, useState } from "react";
-import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import type {
+  EvaluationActualArtifact,
+  EvaluationActualToolCall,
+  EvaluationBatchCaseP2Content,
+  EvaluationBatchCaseP2Run,
+  EvaluationRedesignApiContract,
+  EvaluationTrajectoryP2Page,
+} from "./evaluation-redesign-api.js";
 import {
   assertionKindLabels,
   assertionReasonCodeLabels,
@@ -36,6 +47,224 @@ const laneLabels: Readonly<Record<TrajectoryEvent["lane"], string>> = {
   tool: "工具",
 };
 
+function isStreamingDeltaEvent(event: TrajectoryEvent): boolean {
+  return event.kind === "message.delta" || event.kind === "thinking.delta";
+}
+
+function copyToClipboard(text: string) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).catch(() => undefined);
+  }
+}
+
+function describeToolArgsMismatch(
+  expectedArgs: Readonly<Record<string, unknown>>,
+  actualArgs: Readonly<Record<string, unknown>> | undefined,
+): string | undefined {
+  if (!actualArgs) return "实际调用未携带参数对象。";
+  const diffs: string[] = [];
+  for (const [key, expectedVal] of Object.entries(expectedArgs)) {
+    const actualVal = actualArgs[key];
+    if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
+      diffs.push(
+        `字段 ${key} 不一致：期望 ${JSON.stringify(expectedVal)}，实际传入 ${actualVal === undefined ? "未提供" : JSON.stringify(actualVal)}`,
+      );
+    }
+  }
+  return diffs.length > 0 ? diffs.join("；") : undefined;
+}
+
+function FailedAssertionComparison({
+  assertion,
+  score,
+  finalReply,
+  actualToolCalls,
+  actualArtifacts,
+}: {
+  readonly assertion: EvaluationRedesignAssertion;
+  readonly score?: number | undefined;
+  readonly finalReply?: string | undefined;
+  readonly actualToolCalls?: readonly EvaluationActualToolCall[] | undefined;
+  readonly actualArtifacts?: readonly EvaluationActualArtifact[] | undefined;
+}) {
+  if (assertion.kind === "text_contains" || assertion.kind === "text_regex") {
+    const expectedText =
+      assertion.kind === "text_contains"
+        ? `${assertion.negate ? "不包含" : "包含"}「${assertion.value}」`
+        : `${assertion.negate ? "不匹配" : "匹配"}正则「${assertion.pattern}」`;
+    const actualText = finalReply ?? "（没有可用的最终回复）";
+    const missNote =
+      assertion.kind === "text_contains"
+        ? assertion.negate
+          ? `未通过说明：最终回复中出现了被禁止包含的文本「${assertion.value}」。`
+          : `未通过说明：最终回复中未找到期望文本「${assertion.value}」。`
+        : assertion.negate
+          ? `未通过说明：最终回复命中了被禁止匹配的正则「${assertion.pattern}」。`
+          : `未通过说明：最终回复未匹配正则「${assertion.pattern}」。`;
+    return (
+      <section className="eval-assertion-comparison" aria-label="断言比对明细">
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>期望：</strong>
+          </div>
+          <pre className="eval-diff-box is-expected">{expectedText}</pre>
+        </div>
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>实际比对文本（评分所用 Attempt 的最终回复）：</strong>
+            {finalReply && (
+              <Button size="small" type="link" onClick={() => copyToClipboard(finalReply)}>
+                复制实际内容
+              </Button>
+            )}
+          </div>
+          <pre className="eval-diff-box is-actual">{actualText}</pre>
+        </div>
+        <div className="eval-diff-miss-note">{missNote}</div>
+      </section>
+    );
+  }
+
+  if (assertion.kind === "tool_called") {
+    const expectedText = assertion.negate
+      ? `期望未调用工具：${assertion.toolName}`
+      : `期望调用工具：${assertion.toolName}`;
+    return (
+      <section className="eval-assertion-comparison" aria-label="断言比对明细">
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>期望：</strong>
+          </div>
+          <pre className="eval-diff-box is-expected">{expectedText}</pre>
+        </div>
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>实际调用的工具：</strong>
+          </div>
+          {actualToolCalls !== undefined ? (
+            <pre className="eval-diff-box is-actual">
+              {actualToolCalls.length > 0
+                ? actualToolCalls.map((call) => call.toolName).join("、")
+                : "（本次运行未调用任何工具）"}
+            </pre>
+          ) : (
+            <div className="eval-diff-fallback">
+              当前接口暂未返回实际工具调用明细，请展开下方「执行轨迹」的关键步骤核对实际工具调用。
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  if (assertion.kind === "tool_called_args") {
+    const expectedJson = JSON.stringify(assertion.expectedArgs, null, 2);
+    const matchingCalls = actualToolCalls?.filter((call) => call.toolName === assertion.toolName);
+    const firstMatched = matchingCalls?.[0];
+    const actualJson =
+      matchingCalls && matchingCalls.length > 0
+        ? JSON.stringify(
+            matchingCalls.length === 1
+              ? (firstMatched?.arguments ?? {})
+              : matchingCalls.map((call) => call.arguments ?? {}),
+            null,
+            2,
+          )
+        : undefined;
+    const diffNote =
+      matchingCalls !== undefined
+        ? matchingCalls.length === 0
+          ? `未检测到工具 ${assertion.toolName} 的调用；实际调用的工具：${
+              actualToolCalls && actualToolCalls.length > 0
+                ? actualToolCalls.map((call) => call.toolName).join("、")
+                : "无"
+            }。`
+          : describeToolArgsMismatch(assertion.expectedArgs, firstMatched?.arguments)
+        : undefined;
+    return (
+      <section className="eval-assertion-comparison" aria-label="断言比对明细">
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>期望参数（工具 {assertion.toolName}）：</strong>
+          </div>
+          <pre className="eval-diff-box is-expected">{expectedJson}</pre>
+        </div>
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>实际调用参数：</strong>
+            {actualJson && (
+              <Button size="small" type="link" onClick={() => copyToClipboard(actualJson)}>
+                复制实际参数
+              </Button>
+            )}
+          </div>
+          {actualToolCalls !== undefined ? (
+            <pre className="eval-diff-box is-actual">
+              {actualJson ?? `（未调用工具 ${assertion.toolName}）`}
+            </pre>
+          ) : (
+            <div className="eval-diff-fallback">
+              当前接口暂未返回实际工具参数明细，请展开下方「执行轨迹」中工具{" "}
+              <code className="eval-mono">{assertion.toolName}</code> 步骤核对实际入参。
+            </div>
+          )}
+        </div>
+        {diffNote && <div className="eval-diff-miss-note">{diffNote}</div>}
+      </section>
+    );
+  }
+
+  if (assertion.kind === "artifact_exists") {
+    const expectedText = `${assertion.name ? `产物名称包含「${assertion.name}」` : "至少产出 1 个交付产物"}${assertion.type ? ` · 类型「${assertion.type}」` : ""}`;
+    return (
+      <section className="eval-assertion-comparison" aria-label="断言比对明细">
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>期望产物：</strong>
+          </div>
+          <pre className="eval-diff-box is-expected">{expectedText}</pre>
+        </div>
+        <div className="eval-diff-row">
+          <div className="eval-diff-label">
+            <strong>实际交付产物：</strong>
+          </div>
+          {actualArtifacts !== undefined ? (
+            <pre className="eval-diff-box is-actual">
+              {actualArtifacts.length > 0
+                ? actualArtifacts
+                    .map((item) =>
+                      item.mediaType ? `${item.name} (${item.mediaType})` : item.name,
+                    )
+                    .join("\n")
+                : "（本次运行未产出任何交付产物）"}
+            </pre>
+          ) : (
+            <div className="eval-diff-fallback">
+              当前接口暂未返回实际产物明细，请展开下方「执行轨迹」核对文件交付步骤。
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  // model_score
+  return (
+    <section className="eval-assertion-comparison" aria-label="断言比对明细">
+      <div className="eval-diff-row">
+        <div className="eval-diff-label">
+          <strong>评分比对：</strong>
+        </div>
+        <div className="eval-diff-score-line eval-mono">
+          <span>期望最低分 ≥ {assertion.minimumScore.toFixed(2)}</span>
+          <span>·</span>
+          <span>实际得分：{score !== undefined ? score.toFixed(2) : "—"}</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export interface EvaluationResultDrawerProps {
   readonly open: boolean;
   readonly api: EvaluationRedesignApiContract;
@@ -54,6 +283,7 @@ export interface EvaluationResultDrawerProps {
   readonly onNext: () => void;
   readonly onClose: () => void;
   readonly onAccessRevoked: () => void;
+  readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }
 
 export function EvaluationResultDrawer({
@@ -74,12 +304,14 @@ export function EvaluationResultDrawer({
   onNext,
   onClose,
   onAccessRevoked,
+  onOpenRun,
 }: EvaluationResultDrawerProps) {
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [extraEvents, setExtraEvents] = useState<readonly TrajectoryEvent[]>([]);
   const [extraNextCursor, setExtraNextCursor] = useState<string | undefined>(undefined);
   const [loadingMore, setLoadingMore] = useState(false);
   const [expandedEventSeq, setExpandedEventSeq] = useState<number>();
+  const [trajMode, setTrajMode] = useState<"key" | "all">("key");
   const [downloadError, setDownloadError] = useState<string>();
 
   const detailQuery = useQuery({
@@ -188,18 +420,30 @@ export function EvaluationResultDrawer({
   const detail = detailConfirmed ? detailQuery.data : undefined;
   const trajectory = trajectoryConfirmed ? trajectoryQuery.data : undefined;
   const allEvents = trajectory ? [...trajectory.events, ...extraEvents] : [];
-  const deltaEvents = allEvents.filter((event) => event.kind === "message.delta");
-  const visibleEvents = allEvents.filter((event) => event.kind !== "message.delta");
+  const deltaEvents = allEvents.filter(isStreamingDeltaEvent);
+  const visibleEvents = allEvents.filter((event) => !isStreamingDeltaEvent(event));
+  const omittedDeltaCount =
+    (trajectory as (TrajectoryData & EvaluationTrajectoryP2Page) | undefined)?.omittedDeltaCount ??
+    0;
+  const totalDeltaCount = deltaEvents.length + omittedDeltaCount;
   const nextTrajectoryCursor = extraEvents.length > 0 ? extraNextCursor : trajectory?.nextCursor;
 
   const detailEvidence = detail ? evidenceStatusInfo[detail.evidenceStatus] : undefined;
   const trajectoryEvidence = trajectory ? evidenceStatusInfo[trajectory.evidenceStatus] : undefined;
+  const runTenantId =
+    detail?.run !== undefined
+      ? (detail.run as typeof detail.run & EvaluationBatchCaseP2Run).tenantId
+      : undefined;
+
+  const p2Content = detail?.contentAccess
+    ? (detail.content as typeof detail.content & EvaluationBatchCaseP2Content)
+    : undefined;
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      width="min(740px, 100vw)"
+      width="min(760px, 100vw)"
       title={
         detail ? (
           <Space wrap size={8}>
@@ -235,7 +479,20 @@ export function EvaluationResultDrawer({
               下一条用例
             </Button>
           </Space>
-          <Button onClick={onClose}>关闭</Button>
+          <Space>
+            {detail?.run && runTenantId && onOpenRun && (
+              <Button
+                size="small"
+                onClick={() => {
+                  onClose();
+                  onOpenRun(runTenantId, detail.run?.runId ?? "");
+                }}
+              >
+                在运行记录中调试 ↗
+              </Button>
+            )}
+            <Button onClick={onClose}>关闭</Button>
+          </Space>
         </div>
       }
     >
@@ -317,13 +574,18 @@ export function EvaluationResultDrawer({
           )}
 
           <section aria-label="断言判定">
-            <Typography.Title level={5} style={{ marginTop: 0 }}>
-              断言判定（{detail.assertions.length}）
-            </Typography.Title>
+            <div className="eval-drawer-section-head">
+              <Typography.Title level={5} style={{ margin: 0 }}>
+                断言判定（{detail.assertions.length}）
+              </Typography.Title>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                失败断言自动展开期望与实际比对明细
+              </Typography.Text>
+            </div>
             {detail.assertions.length === 0 ? (
               <Typography.Text type="secondary">该用例未配置断言。</Typography.Text>
             ) : (
-              <Space orientation="vertical" style={{ width: "100%" }} size={10}>
+              <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
                 {detail.assertions.map((item) => {
                   const snapshotAssertion = detail.contentAccess
                     ? detail.content.assertions[item.assertionIndex]
@@ -371,11 +633,12 @@ export function EvaluationResultDrawer({
                           {snapshotAssertion && (
                             <div className="eval-assertion-summary">
                               {summarizeAssertion(snapshotAssertion)}
-                              {snapshotAssertion.kind === "tool_called_args" && (
-                                <pre className="eval-json-pre">
-                                  {JSON.stringify(snapshotAssertion.expectedArgs, null, 2)}
-                                </pre>
-                              )}
+                              {item.outcome !== "failed" &&
+                                snapshotAssertion.kind === "tool_called_args" && (
+                                  <pre className="eval-json-pre">
+                                    {JSON.stringify(snapshotAssertion.expectedArgs, null, 2)}
+                                  </pre>
+                                )}
                             </div>
                           )}
                           {explanation && (
@@ -384,30 +647,23 @@ export function EvaluationResultDrawer({
                               {explanation.reason}
                             </div>
                           )}
-                          {item.outcome === "failed" &&
-                            snapshotAssertion &&
-                            (snapshotAssertion.kind === "text_contains" ||
-                              snapshotAssertion.kind === "text_regex") && (
-                              <section
-                                className="eval-assertion-comparison"
-                                aria-label="断言比对明细"
-                              >
-                                <div>
-                                  <strong>期望：</strong>
-                                  <code className="eval-mono">
-                                    {snapshotAssertion.kind === "text_contains"
-                                      ? `${snapshotAssertion.negate ? "不包含" : "包含"}「${snapshotAssertion.value}」`
-                                      : `${snapshotAssertion.negate ? "不匹配" : "匹配"}正则「${snapshotAssertion.pattern}」`}
-                                  </code>
-                                </div>
-                                <div>
-                                  <strong>实际比对文本（评分所用 Attempt 的最终回复）：</strong>
-                                  <pre className="eval-json-pre">
-                                    {detail.content.finalReply ?? "（没有可用的最终回复）"}
-                                  </pre>
-                                </div>
-                              </section>
-                            )}
+                          {item.outcome === "failed" && snapshotAssertion && (
+                            <FailedAssertionComparison
+                              assertion={snapshotAssertion}
+                              score={item.score}
+                              finalReply={detail.content.finalReply}
+                              actualToolCalls={
+                                Array.isArray(p2Content?.actualToolCalls)
+                                  ? p2Content.actualToolCalls
+                                  : undefined
+                              }
+                              actualArtifacts={
+                                Array.isArray(p2Content?.actualArtifacts)
+                                  ? p2Content.actualArtifacts
+                                  : undefined
+                              }
+                            />
+                          )}
                         </>
                       ) : (
                         <div className="eval-redacted-box">
@@ -429,9 +685,8 @@ export function EvaluationResultDrawer({
               <Space orientation="vertical" style={{ width: "100%" }} size={10}>
                 {detail.content.source && (
                   <Tag color="cyan">
-                    导入来源：{detail.content.source.origin} · Tenant{" "}
-                    {detail.content.source.tenantId} · Thread {detail.content.source.threadId} · Run{" "}
-                    {detail.content.source.runId}
+                    导入来源：{detail.content.source.origin} · 租户 {detail.content.source.tenantId}{" "}
+                    · 会话 {detail.content.source.threadId} · Run {detail.content.source.runId}
                   </Tag>
                 )}
                 <div className="eval-io-block">
@@ -479,7 +734,18 @@ export function EvaluationResultDrawer({
                   </div>
                 )}
                 <div className="eval-io-block">
-                  <div className="eval-io-head">Agent 最终回复</div>
+                  <div className="eval-io-head eval-io-head-flex">
+                    <span>Agent 最终回复</span>
+                    {detail.content.finalReply && (
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() => copyToClipboard(detail.content.finalReply ?? "")}
+                      >
+                        复制全文
+                      </Button>
+                    )}
+                  </div>
                   <div className="eval-io-body">
                     {detail.content.finalReply ??
                       (detail.content.replyBasis === "unjudged"
@@ -503,28 +769,55 @@ export function EvaluationResultDrawer({
 
           <section aria-label="执行轨迹">
             <div className="eval-drawer-section-head">
-              <Typography.Title level={5} style={{ margin: 0 }}>
-                执行轨迹
-              </Typography.Title>
-              {detail.run && detail.run.attempts.length > 1 && (
-                <Select
-                  aria-label="选择执行 Attempt"
-                  size="small"
-                  style={{ minWidth: 220 }}
-                  value={
-                    selectedAttemptId ?? trajectory?.attemptId ?? detail.run.attempts[0]?.attemptId
-                  }
-                  options={detail.run.attempts.map((attempt, index) => ({
-                    value: attempt.attemptId,
-                    label: `Attempt #${index + 1} · ${evidenceStatusInfo[attempt.evidenceStatus].label}`,
-                  }))}
-                  onChange={(value) => {
-                    setSelectedAttemptId(value);
-                    setExtraEvents([]);
-                    setExtraNextCursor(undefined);
-                  }}
-                />
-              )}
+              <div>
+                <Typography.Title level={5} style={{ margin: 0 }}>
+                  执行轨迹
+                </Typography.Title>
+                {trajectory && totalDeltaCount > 0 && (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    默认仅显示 {visibleEvents.length} 个关键步骤（已折叠 {totalDeltaCount}{" "}
+                    条流式增量）
+                  </Typography.Text>
+                )}
+              </div>
+              <Space wrap size={8}>
+                {trajectory && totalDeltaCount > 0 && (
+                  <Segmented
+                    aria-label="轨迹显示粒度"
+                    size="small"
+                    value={trajMode}
+                    onChange={(value) => setTrajMode(value as "key" | "all")}
+                    options={[
+                      { label: `关键步骤 (${visibleEvents.length})`, value: "key" },
+                      {
+                        label: `含流式增量 (${visibleEvents.length + totalDeltaCount})`,
+                        value: "all",
+                      },
+                    ]}
+                  />
+                )}
+                {detail.run && detail.run.attempts.length > 1 && (
+                  <Select
+                    aria-label="选择执行 Attempt"
+                    size="small"
+                    style={{ minWidth: 220 }}
+                    value={
+                      selectedAttemptId ??
+                      trajectory?.attemptId ??
+                      detail.run.attempts[0]?.attemptId
+                    }
+                    options={detail.run.attempts.map((attempt, index) => ({
+                      value: attempt.attemptId,
+                      label: `Attempt #${index + 1} · ${evidenceStatusInfo[attempt.evidenceStatus].label}`,
+                    }))}
+                    onChange={(value) => {
+                      setSelectedAttemptId(value);
+                      setExtraEvents([]);
+                      setExtraNextCursor(undefined);
+                    }}
+                  />
+                )}
+              </Space>
             </div>
 
             {trajectoryQuery.isLoading ? (
@@ -539,7 +832,7 @@ export function EvaluationResultDrawer({
                 action={<Button onClick={() => void trajectoryQuery.refetch()}>重试</Button>}
               />
             ) : trajectory ? (
-              <Space orientation="vertical" style={{ width: "100%" }} size={10}>
+              <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
                 {trajectoryEvidence && trajectory.evidenceStatus !== "available" && (
                   <Alert
                     type={trajectoryEvidence.tone === "warning" ? "warning" : "info"}
@@ -603,12 +896,16 @@ export function EvaluationResultDrawer({
                             <button
                               type="button"
                               className="eval-traj-entry-btn"
+                              aria-expanded={isExpanded}
                               onClick={() =>
                                 setExpandedEventSeq((prev) =>
                                   prev === ev.sequence ? undefined : ev.sequence,
                                 )
                               }
                             >
+                              <span className="eval-traj-caret" aria-hidden="true">
+                                {isExpanded ? "▾" : "▸"}
+                              </span>
                               <span className="eval-mono">#{ev.sequence}</span>
                               <Tag>{laneLabels[ev.lane]}</Tag>
                               <strong className="eval-mono">{ev.kind}</strong>
@@ -646,7 +943,14 @@ export function EvaluationResultDrawer({
                         );
                       })}
                       {deltaEvents.length > 0 && (
-                        <details className="eval-traj-delta-group">
+                        <details
+                          className="eval-traj-delta-group"
+                          open={trajMode === "all"}
+                          onToggle={(event) => {
+                            const opened = event.currentTarget.open;
+                            setTrajMode(opened ? "all" : "key");
+                          }}
+                        >
                           <summary>消息增量（{deltaEvents.length} 条，默认折叠）</summary>
                           <div className="eval-traj-delta-list">
                             {deltaEvents.map((ev) => {

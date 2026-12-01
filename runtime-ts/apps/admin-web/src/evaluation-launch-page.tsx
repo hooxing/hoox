@@ -130,14 +130,19 @@ function SessionLaunchPage({
     [revisionsQuery.data],
   );
 
-  // 如果带有 initialTarget，加载完成后自动预填进目标列表。
+  // 如果带有 initialTarget，加载完成后自动预填进目标列表（缺省 revisionId 时自动选最新草稿或首个版本）。
   useEffect(() => {
-    if (!initialTarget?.definitionId || !initialTarget.revisionId) return;
+    if (!initialTarget?.definitionId) return;
     if (targets.length > 0 || !definitionsQuery.data || !revisionsQuery.data) return;
     const matchedAgent = definitionsQuery.data.items.find(
       (item) => item.definition.id === initialTarget.definitionId,
     );
-    const matchedRevision = testableRevisions.find((item) => item.id === initialTarget.revisionId);
+    const matchedRevision =
+      (initialTarget.revisionId
+        ? testableRevisions.find((item) => item.id === initialTarget.revisionId)
+        : undefined) ??
+      testableRevisions.find((item) => item.status === "draft") ??
+      testableRevisions[0];
     if (!matchedRevision) return;
     setTargets([
       {
@@ -216,6 +221,10 @@ function SessionLaunchPage({
     onSuccess: (result) => {
       setConflictVersion(undefined);
       setLaunchedResult(result);
+      onLaunched(
+        suiteId,
+        result.batches.map((b) => b.batchId),
+      );
     },
     onError: (caught) => {
       if (isAuthDenied(caught)) {
@@ -315,8 +324,7 @@ function SessionLaunchPage({
             发起评测运行
           </Typography.Title>
           <Typography.Text type="secondary">
-            选择独立评测集并添加 1–6 个被测 Agent / Revision
-            目标，发起后自动生成独立批次并汇入结果矩阵。
+            选择独立评测集并添加 1–6 个被测 Agent 与版本目标，发起后自动生成独立批次并跳转结果矩阵。
           </Typography.Text>
         </div>
       </div>
@@ -424,7 +432,7 @@ function SessionLaunchPage({
                     <Alert
                       type="warning"
                       showIcon
-                      title="当前账号没有发起该评测集运行的权限（需具备 run_content.read 的有效 admin 账号与个人 Tenant）。"
+                      title="当前账号没有发起该评测集运行的权限（需具备正文访问权限的管理员账号与个人租户）。"
                     />
                   )}
                 </div>
@@ -437,7 +445,7 @@ function SessionLaunchPage({
             aria-label="步骤 2：选择被测目标"
           >
             <div className="eval-launch-card-head">
-              <strong>2. 选择被测 Agent 与 Revision（1–{MAX_LAUNCH_TARGETS} 个）</strong>
+              <strong>2. 选择被测 Agent 与版本（1–{MAX_LAUNCH_TARGETS} 个）</strong>
               <Typography.Text type="secondary">
                 已选 {targets.length} / {MAX_LAUNCH_TARGETS}
               </Typography.Text>
@@ -493,7 +501,7 @@ function SessionLaunchPage({
 
               {targets.length === 0 ? (
                 <Typography.Text type="secondary">
-                  尚未选择被测目标，请至少添加一个草稿或已发布 Revision。
+                  尚未选择被测目标，请至少添加一个草稿或已发布版本。
                 </Typography.Text>
               ) : (
                 <Space orientation="vertical" style={{ width: "100%" }} size={8}>
@@ -554,7 +562,7 @@ function SessionLaunchPage({
             <div className="eval-launch-card-head">
               <strong>3. 执行参数</strong>
               <Typography.Text type="secondary">
-                第一批固定沿用评测集评审配置，不支持发起时临时覆盖评审模型
+                沿用该评测集已配置的评审模型与断言规则
               </Typography.Text>
             </div>
             <div className="eval-launch-card-body eval-launch-params">
@@ -648,7 +656,7 @@ function SessionLaunchPage({
             type="warning"
             showIcon
             title="真实执行与副作用提示"
-            description="评测将在发起人的个人 Tenant 中真实执行（origin=evaluation），不读取 Playground Mock。工具调用可能产生真实外部副作用，请务必使用测试账号与测试服务，切勿将个人 Tenant 视为外部副作用隔离保证。"
+            description="评测将在发起人的个人租户中真实调用模型与工具（不读取 Playground Mock）。工具调用可能产生真实外部副作用，请确认已对接隔离环境，切勿将个人租户视为外部副作用隔离保证。"
           />
 
           {launchMutation.isError && conflictVersion === undefined && (
@@ -663,11 +671,15 @@ function SessionLaunchPage({
               disabled={
                 !suiteDetail?.permissions.canLaunch ||
                 suiteDetail.status !== "active" ||
-                targets.length === 0
+                suiteDetail.caseCount === 0 ||
+                targets.length === 0 ||
+                Boolean(launchedResult)
               }
               onClick={() => launchMutation.mutate()}
             >
-              发起评测运行（{targets.length} 个目标）
+              {launchedResult
+                ? "已发起，正在进入结果矩阵…"
+                : `发起评测运行（${targets.length} 个目标）`}
             </Button>
             <Button block onClick={onBack}>
               取消并返回

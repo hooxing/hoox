@@ -1,17 +1,25 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { projectInternalTrajectory } from "@hoox/trajectory";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminApiError } from "./api.js";
+import type { AgentDefinitionApiContract } from "./control-api.js";
+import {
+  type AgentRevisionSummaryItem,
+  buildRevisionLabelMap,
+  formatRevisionLabel,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
 import {
   type RunDetailDto,
   type RunExplorerApiContract,
   type RunListFilters,
+  type RunOrigin,
   type RunPageDto,
   type RunStatus,
   type RunSummaryDto,
+  type RunTimelineRecordDto,
   type RunTrajectoryDto,
   type RunTrajectoryPageDto,
   type RunTrajectoryRecordDto,
-  type RunTimelineRecordDto,
   runOrigins,
   runStatuses,
 } from "./run-explorer-api.js";
@@ -171,14 +179,21 @@ export async function loadTrajectoryPages(
   };
 }
 
-export const runStatusLabels: Readonly<Record<RunStatus | "recovery_required", string>> = {
+export const runStatusLabels: Readonly<Record<RunStatus, string>> = {
   queued: "排队中",
   running: "运行中",
   waiting: "等待回答",
   succeeded: "成功",
   failed: "失败",
-  cancelled: "已取消",
   recovery_required: "需要恢复",
+  cancelled: "已取消",
+};
+
+const runOriginLabels: Readonly<Record<RunOrigin, string>> = {
+  normal: "工作台",
+  evaluation: "评测",
+  playground: "Playground",
+  api: "API",
 };
 
 const recordKindLabels: Readonly<Record<string, string>> = {
@@ -189,7 +204,10 @@ const recordKindLabels: Readonly<Record<string, string>> = {
   waiting: "等待",
   recovery: "恢复",
   runtime: "运行时",
+  error: "错误",
 };
+
+type TimePreset = "all" | "24h" | "7d" | "30d" | "custom";
 
 function errorMessage(reason: unknown): string {
   return reason instanceof AdminApiError ? reason.message : "操作未完成，请刷新后重试。";
@@ -201,6 +219,14 @@ function formatDate(value: string | undefined): string {
   return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
 }
 
+function formatCompactDate(value: string | undefined): string {
+  if (value === undefined) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 export function formatDuration(value: number | undefined): string {
   if (value === undefined) return "—";
   if (value < 1_000) return `${Math.round(value)} ms`;
@@ -210,8 +236,8 @@ export function formatDuration(value: number | undefined): string {
   return `${minutes} 分 ${seconds} 秒`;
 }
 
-function formatCount(value: number): string {
-  return value.toLocaleString("zh-CN");
+function formatCount(value: number | undefined): string {
+  return (value ?? 0).toLocaleString("zh-CN");
 }
 
 function displayedRunStatus(run: RunSummaryDto): string {
@@ -220,6 +246,42 @@ function displayedRunStatus(run: RunSummaryDto): string {
 
 function statusLabel(value: string): string {
   return runStatusLabels[value as RunStatus] ?? value;
+}
+
+function originLabel(origin: string | null): string {
+  if (origin === null) return "未记录";
+  return runOriginLabels[origin as RunOrigin] ?? origin;
+}
+
+/**
+ * 统一以运行账本 run.usage 计算全部 Token 与缓存统计，确保列表、详情顶部 KPI 与详情底部汇总 100% 一致。
+ */
+export function computeRunUsageMetrics(usage: RunSummaryDto["usage"]) {
+  const totalInputTokens = usage.inputTokens + usage.cacheReadTokens;
+  const totalTokens = totalInputTokens + usage.outputTokens;
+  const cacheHitRate = totalInputTokens > 0 ? usage.cacheReadTokens / totalInputTokens : null;
+  const outputTokensPerSecond =
+    usage.generationDurationMs > 0
+      ? usage.outputTokens / (usage.generationDurationMs / 1_000)
+      : null;
+  return {
+    totalInputTokens,
+    totalTokens,
+    cacheHitRate,
+    outputTokensPerSecond,
+  };
+}
+
+function formatCacheHitRate(rate: number | null): string {
+  if (rate === null) return "—";
+  const pct = Number((rate * 100).toFixed(1));
+  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
+}
+
+function copyText(text: string) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).catch(() => undefined);
+  }
 }
 
 /** datetime-local 输入按浏览器本地时区解释，提交前转为 UTC ISO 时间。 */
@@ -241,73 +303,267 @@ export function isoToLocalInput(value: string | null): string {
     : "";
 }
 
+function resolveTimeRange(
+  preset: TimePreset,
+  customFrom: string,
+  customTo: string,
+): { readonly createdFrom?: string; readonly createdTo?: string } {
+  if (preset === "all") return {};
+  if (preset === "custom") {
+    const from = localInputToIso(customFrom);
+    const to = localInputToIso(customTo);
+    return {
+      ...(from === undefined ? {} : { createdFrom: from }),
+      ...(to === undefined ? {} : { createdTo: to }),
+    };
+  }
+  const now = Date.now();
+  const hours = preset === "24h" ? 24 : preset === "7d" ? 24 * 7 : 24 * 30;
+  return {
+    createdFrom: new Date(now - hours * 3_600_000).toISOString(),
+  };
+}
+
+interface ExtractedRunError {
+  readonly code?: string | undefined;
+  readonly message: string;
+  readonly location?: string | undefined;
+  readonly trajectoryRecordId?: string | undefined;
+}
+
+function extractTextFromToolResult(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const content = (value as Record<string, unknown>).content;
+  if (!Array.isArray(content)) return undefined;
+  const parts = content
+    .map((item) =>
+      item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string"
+        ? ((item as Record<string, unknown>).text as string).trim()
+        : "",
+    )
+    .filter((text) => text.length > 0);
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+function extractRecordCodeAndMessage(
+  detail: unknown,
+  fallbackSummary: string,
+): {
+  readonly code?: string | undefined;
+  readonly message: string;
+  readonly hasDetailedMessage: boolean;
+} {
+  if (detail && typeof detail === "object") {
+    const record = detail as Record<string, unknown>;
+    const rawCode = record.code ?? record.errorCode;
+    const rawMessage = record.message ?? record.errorMessage;
+    const nestedError =
+      record.error && typeof record.error === "object"
+        ? (record.error as Record<string, unknown>)
+        : undefined;
+    const nestedEvent =
+      record.event && typeof record.event === "object"
+        ? (record.event as Record<string, unknown>)
+        : undefined;
+    const code =
+      typeof rawCode === "string" && rawCode.trim()
+        ? rawCode.trim()
+        : typeof nestedError?.code === "string" && nestedError.code.trim()
+          ? nestedError.code.trim()
+          : typeof nestedEvent?.code === "string" && nestedEvent.code.trim()
+            ? nestedEvent.code.trim()
+            : undefined;
+    const toolResultText =
+      extractTextFromToolResult(record.result) ?? extractTextFromToolResult(nestedEvent?.result);
+    const detailedMessage =
+      typeof rawMessage === "string" && rawMessage.trim()
+        ? rawMessage.trim()
+        : typeof nestedError?.message === "string" && nestedError.message.trim()
+          ? nestedError.message.trim()
+          : typeof nestedEvent?.message === "string" && nestedEvent.message.trim()
+            ? nestedEvent.message.trim()
+            : toolResultText;
+    if (detailedMessage) {
+      return { code, message: detailedMessage, hasDetailedMessage: true };
+    }
+    return { code, message: fallbackSummary, hasDetailedMessage: false };
+  }
+  return { message: fallbackSummary, hasDetailedMessage: false };
+}
+
+function extractRunError(
+  detail: RunDetailDto | undefined,
+  trajectory: RunTrajectoryDto | undefined,
+): ExtractedRunError | undefined {
+  if (!detail) return undefined;
+  const run = detail.run;
+  const isErroredRun =
+    run.status === "failed" ||
+    run.latestAttemptStatus === "recovery_required" ||
+    run.errorCount > 0;
+
+  const trajError = trajectory?.records.findLast((record) => record.isError);
+  const timelineError = detail.timeline.records.findLast(
+    (record) =>
+      record.status === "failed" ||
+      record.kind === "error" ||
+      record.kind === "recovery" ||
+      record.event === "error",
+  );
+  const parsedTraj = trajError
+    ? extractRecordCodeAndMessage(trajError.detail, trajError.summary)
+    : undefined;
+  const parsedTimeline = timelineError
+    ? extractRecordCodeAndMessage(timelineError.detail, timelineError.summary)
+    : undefined;
+
+  if (trajError && parsedTraj) {
+    return {
+      code: parsedTraj.code ?? parsedTimeline?.code,
+      message: parsedTraj.hasDetailedMessage
+        ? parsedTraj.message
+        : parsedTimeline?.hasDetailedMessage
+          ? parsedTimeline.message
+          : parsedTraj.message,
+      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+      trajectoryRecordId: trajError.id,
+    };
+  }
+
+  if (timelineError && parsedTimeline) {
+    return {
+      code: parsedTimeline.code,
+      message: parsedTimeline.message,
+      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+    };
+  }
+
+  if (isErroredRun) {
+    return {
+      message:
+        run.latestAttemptStatus === "recovery_required"
+          ? "当前 Attempt 已暂停，等待恢复处理。"
+          : "本次运行未能成功完成，请展开下方轨迹排查异常步骤。",
+    };
+  }
+
+  return undefined;
+}
+
 function RunRow({
   run,
+  agentNameById,
   onOpen,
 }: {
   readonly run: RunSummaryDto;
+  readonly agentNameById: ReadonlyMap<string, string>;
   readonly onOpen: (run: RunSummaryDto) => void;
 }) {
+  const status = displayedRunStatus(run);
+  const metrics = computeRunUsageMetrics(run.usage);
+  const agentName =
+    run.agentDisplayName ??
+    (run.agentDefinitionId ? agentNameById.get(run.agentDefinitionId) : undefined) ??
+    run.agentDefinitionId ??
+    "未记录 Agent";
+  const revisionText =
+    run.agentRevisionNumber !== undefined ? `第 ${run.agentRevisionNumber} 版` : undefined;
+  const userLabel = run.userEmail ?? run.userDisplayName ?? "未知用户";
   return (
-    <tr>
-      <td title={run.userInput ?? "暂无用户输入记录"}>
-        <strong>{run.agentDisplayName ?? "未记录 Agent 名称"}</strong>
+    <tr className="run-row-clickable" onClick={() => onOpen(run)}>
+      <td className="run-primary-cell" title={run.userInput ?? "暂无用户输入记录"}>
+        <div className="run-agent-row">
+          <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
+          {revisionText && <span className="run-inline-pill">{revisionText}</span>}
+          {run.origin && (
+            <span className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}>
+              {originLabel(run.origin)}
+            </span>
+          )}
+        </div>
         <div className="run-question">{run.userInput ?? "暂无用户输入记录"}</div>
-        <small>{run.threadTitle}</small>
-        <small>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</small>
+        <div className="run-meta-line">
+          <span>{userLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span title={run.threadTitle}>{run.threadTitle || "未命名会话"}</span>
+        </div>
       </td>
       <td>
-        <time>{formatDate(run.createdAt)}</time>
-      </td>
-      <td>
-        <span className={`run-status ${displayedRunStatus(run)}`}>
-          {statusLabel(displayedRunStatus(run))}
-        </span>
+        <span className={`run-status ${status}`}>{statusLabel(status)}</span>
         {run.latestAttemptStatus === "recovery_required" && (
-          <small>当前 Attempt 已暂停，等待恢复处理。</small>
-        )}
-      </td>
-      <td>{formatDuration(run.durationMs)}</td>
-      <td>{formatCount(run.modelCalls)}</td>
-      <td>
-        {formatCount(run.toolCalls)}
-        {run.failedToolCalls > 0 && (
-          <small className="run-failure-note"> · 失败 {run.failedToolCalls}</small>
+          <small className="run-recovery-hint">当前 Attempt 已暂停，等待恢复处理。</small>
         )}
       </td>
       <td>
-        {formatCount(run.usage.inputTokens + run.usage.cacheReadTokens)} /{" "}
-        {formatCount(run.usage.outputTokens)}
+        <time title={formatDate(run.createdAt)} className="eval-mono">
+          {formatCompactDate(run.createdAt)}
+        </time>
       </td>
-      <td>{formatCount(run.attemptCount)}</td>
-      <td>{run.agentDefinitionId ?? "未记录"}</td>
-      <td>{run.origin ?? "未记录"}</td>
+      <td className="eval-mono">{formatDuration(run.durationMs)}</td>
+      <td>
+        <div className="run-calls-main">
+          模型 <strong className="eval-mono">{formatCount(run.modelCalls)}</strong> · 工具{" "}
+          <strong className="eval-mono">{formatCount(run.toolCalls)}</strong>
+        </div>
+        <div className="run-calls-sub">
+          {run.failedToolCalls > 0 ? (
+            <span className="run-failure-note">失败工具 {formatCount(run.failedToolCalls)}</span>
+          ) : (
+            <span>无失败工具</span>
+          )}
+          {run.attemptCount > 1 && <span> · {formatCount(run.attemptCount)} 次尝试</span>}
+        </div>
+      </td>
+      <td className="run-token-cell">
+        <div className="eval-mono">
+          <strong>{formatCount(metrics.totalInputTokens)}</strong> /{" "}
+          {formatCount(run.usage.outputTokens)}
+        </div>
+        <div className="run-token-sub eval-mono">
+          {run.usage.cacheReadTokens > 0
+            ? `含缓存 ${formatCount(run.usage.cacheReadTokens)} (${formatCacheHitRate(metrics.cacheHitRate)})`
+            : "缓存命中 0"}
+        </div>
+      </td>
       <td className="run-table-actions">
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => void navigator.clipboard.writeText(run.runId).catch(() => {})}
-          title={run.runId}
-        >
-          复制 ID
-        </button>
-        <button type="button" className="text-button" onClick={() => onOpen(run)}>
-          查看
-        </button>
+        <div className="run-table-actions-inner">
+          <button
+            type="button"
+            className="text-button"
+            onClick={(event) => {
+              event.stopPropagation();
+              copyText(run.runId);
+            }}
+            title={run.runId}
+          >
+            复制 ID
+          </button>
+          <button
+            type="button"
+            className="run-view-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(run);
+            }}
+          >
+            查看
+          </button>
+        </div>
       </td>
     </tr>
   );
 }
 
 /**
- * 运行记录列表。所有字段来自 Run 表、持久事件计数与模型用量账本，不含任何正文。
- * Agent 与来源列在对应事实落库前显示“未记录”。
+ * 运行记录列表。7 列精简排布 + 固定右侧「查看」列；按 Agent 名称、状态（含需要恢复）与时间快捷预设筛选。
  */
 export function RunExplorerList({
   api,
+  agentApi,
   onOpen,
 }: {
   readonly api: RunExplorerApiContract;
+  readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
   readonly onOpen: (run: RunSummaryDto) => void;
 }) {
   const [initialFilters] = useState<RunListFilters>(() => {
@@ -317,6 +573,8 @@ export function RunExplorerList({
     const initialAgentRevisionId = initialParams.get("agentRevisionId") ?? "";
     const rawOrigin = initialParams.get("origin");
     const initialOrigin = runOrigins.find((value) => value === rawOrigin);
+    const rawStatus = initialParams.get("status");
+    const initialStatus = runStatuses.find((value) => value === rawStatus);
     const initialFrom = initialParams.get("createdFrom");
     const initialTo = initialParams.get("createdTo");
     return {
@@ -324,6 +582,7 @@ export function RunExplorerList({
       ...(initialAgentDefinitionId ? { agentDefinitionId: initialAgentDefinitionId } : {}),
       ...(initialAgentRevisionId ? { agentRevisionId: initialAgentRevisionId } : {}),
       ...(initialOrigin ? { origin: initialOrigin } : {}),
+      ...(initialStatus ? { status: initialStatus } : {}),
       ...(initialFrom ? { createdFrom: initialFrom } : {}),
       ...(initialTo ? { createdTo: initialTo } : {}),
     };
@@ -334,20 +593,80 @@ export function RunExplorerList({
   const initialAgentRevisionId = initialParams.get("agentRevisionId") ?? "";
   const rawOrigin = initialParams.get("origin");
   const initialOrigin = runOrigins.find((value) => value === rawOrigin);
+  const rawStatus = initialParams.get("status");
+  const initialStatus = runStatuses.find((value) => value === rawStatus);
   const initialFrom = initialParams.get("createdFrom");
   const initialTo = initialParams.get("createdTo");
+
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [agentDefinitionId, setAgentDefinitionId] = useState(initialAgentDefinitionId);
   const [agentRevisionId, setAgentRevisionId] = useState(initialAgentRevisionId);
   const [origin, setOrigin] = useState<RunListFilters["origin"] | "">(initialOrigin ?? "");
-  const [status, setStatus] = useState<RunStatus | "">("");
+  const [status, setStatus] = useState<RunStatus | "">(initialStatus ?? "");
+  const [timePreset, setTimePreset] = useState<TimePreset>(
+    initialFrom || initialTo ? "custom" : "all",
+  );
   const [createdFrom, setCreatedFrom] = useState(isoToLocalInput(initialFrom));
   const [createdTo, setCreatedTo] = useState(isoToLocalInput(initialTo));
   const [search, setSearch] = useState("");
+  const [moreOpen, setMoreOpen] = useState(
+    Boolean(initialTenantId || initialOrigin || initialAgentRevisionId || initialFrom || initialTo),
+  );
   const [filters, setFilters] = useState<RunListFilters>(initialFilters);
   const [page, setPage] = useState<RunPageDto>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  const [agentOptions, setAgentOptions] = useState<
+    readonly { readonly id: string; readonly name: string }[]
+  >([]);
+  const [revisionOptions, setRevisionOptions] = useState<readonly AgentRevisionSummaryItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof agentApi?.listAgentDefinitions !== "function") return;
+    void agentApi
+      .listAgentDefinitions()
+      .then((list) => {
+        if (!active) return;
+        setAgentOptions(
+          list.items.map(({ definition, revision }) => ({
+            id: definition.id,
+            name: revision?.displayName ?? definition.id,
+          })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [agentApi]);
+
+  useEffect(() => {
+    let active = true;
+    if (!agentDefinitionId || typeof agentApi?.listAgentRevisions !== "function") {
+      setRevisionOptions([]);
+      return;
+    }
+    void agentApi
+      .listAgentRevisions(agentDefinitionId)
+      .then((history) => {
+        if (!active) return;
+        setRevisionOptions(history.items);
+      })
+      .catch(() => {
+        if (active) setRevisionOptions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [agentApi, agentDefinitionId]);
+
+  const agentNameById = useMemo(
+    () => new Map(agentOptions.map((item) => [item.id, item.name])),
+    [agentOptions],
+  );
+  const revisionMap = useMemo(() => buildRevisionLabelMap(revisionOptions), [revisionOptions]);
 
   const load = useCallback(
     async (next: RunListFilters, append: boolean) => {
@@ -375,84 +694,92 @@ export function RunExplorerList({
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const from = localInputToIso(createdFrom);
-    const to = localInputToIso(createdTo);
+    const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
     const next: RunListFilters = {
       ...(tenantId.trim().length === 0 ? {} : { tenantId: tenantId.trim() }),
       ...(agentDefinitionId.trim() ? { agentDefinitionId: agentDefinitionId.trim() } : {}),
       ...(agentRevisionId.trim() ? { agentRevisionId: agentRevisionId.trim() } : {}),
       ...(origin ? { origin } : {}),
       ...(status === "" ? {} : { status }),
-      ...(from === undefined ? {} : { createdFrom: from }),
-      ...(to === undefined ? {} : { createdTo: to }),
+      ...timeRange,
       ...(search.trim() ? { search: search.trim() } : {}),
     };
     setFilters(next);
     void load(next, false);
   };
 
+  const resetFilters = () => {
+    setSearch("");
+    setAgentDefinitionId("");
+    setAgentRevisionId("");
+    setStatus("");
+    setTimePreset("all");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setOrigin("");
+    setTenantId("");
+    setFilters({});
+    void load({}, false);
+  };
+
   return (
     <section className="control-panel run-explorer" aria-label="运行记录">
       <div className="user-management-heading">
         <div>
-          <span className="eyebrow">Run explorer</span>
           <h2>运行记录</h2>
-          <p>按 Tenant、状态与创建时间筛选 Run，查看耗时、模型调用与 Token 用量。</p>
+          <p>
+            按 Agent、状态与时间排查执行异常、耗时与 Token 用量；点击整行或右侧「查看」进入详情。
+          </p>
         </div>
-        <span className="count">{page?.items.length ?? 0}</span>
+        <div className="run-header-meta">
+          <span className="count">共 {page?.items.length ?? 0} 条记录</span>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => void load(filters, false)}
+          >
+            刷新
+          </button>
+        </div>
       </div>
-      <form className="run-filters" onSubmit={submit}>
-        <label>
-          搜索用户问题或 Thread 标题
+
+      <form className="run-filters-card" onSubmit={submit}>
+        <div className="run-filters-main">
           <input
             aria-label="搜索用户问题"
+            className="run-filter-search"
+            placeholder="搜索用户问题、会话标题或错误码"
             value={search}
             maxLength={200}
             onChange={(event) => setSearch(event.target.value)}
           />
-        </label>
-        <label>
-          Tenant
-          <input
-            aria-label="Tenant"
-            value={tenantId}
-            maxLength={256}
-            placeholder="全部 Tenant"
-            onChange={(event) => setTenantId(event.target.value)}
-          />
-        </label>
-        <label>
-          Agent ID
-          <input
-            aria-label="Agent ID"
-            value={agentDefinitionId}
-            onChange={(event) => setAgentDefinitionId(event.target.value)}
-          />
-        </label>
-        <label>
-          Revision ID
-          <input
-            aria-label="Revision ID"
-            value={agentRevisionId}
-            onChange={(event) => setAgentRevisionId(event.target.value)}
-          />
-        </label>
-        <label>
-          来源
-          <select
-            aria-label="Run 来源"
-            value={origin}
-            onChange={(event) => setOrigin(event.target.value as RunListFilters["origin"] | "")}
-          >
-            <option value="">全部来源</option>
-            <option value="normal">正常</option>
-            <option value="api">API</option>
-            <option value="playground">Playground</option>
-            <option value="evaluation">评测</option>
-          </select>
-        </label>
-        <label>
-          状态
+
+          {agentOptions.length > 0 ? (
+            <select
+              aria-label="按 Agent 名称筛选"
+              value={agentDefinitionId}
+              onChange={(event) => {
+                setAgentDefinitionId(event.target.value);
+                setAgentRevisionId("");
+              }}
+            >
+              <option value="">全部 Agent</option>
+              {agentOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              aria-label="Agent ID"
+              placeholder="按 Agent 筛选"
+              value={agentDefinitionId}
+              onChange={(event) => setAgentDefinitionId(event.target.value)}
+            />
+          )}
+
           <select
             aria-label="状态"
             value={status}
@@ -465,64 +792,170 @@ export function RunExplorerList({
               </option>
             ))}
           </select>
-        </label>
-        <label>
-          创建不早于
-          <input
-            aria-label="创建不早于"
-            type="datetime-local"
-            value={createdFrom}
-            onChange={(event) => setCreatedFrom(event.target.value)}
-          />
-        </label>
-        <label>
-          创建不晚于
-          <input
-            aria-label="创建不晚于"
-            type="datetime-local"
-            value={createdTo}
-            onChange={(event) => setCreatedTo(event.target.value)}
-          />
-        </label>
-        <button type="submit" className="quiet-button" disabled={busy}>
-          查询
-        </button>
+
+          <select
+            aria-label="时间范围"
+            value={timePreset}
+            onChange={(event) => {
+              const next = event.target.value as TimePreset;
+              setTimePreset(next);
+              if (next === "custom") setMoreOpen(true);
+            }}
+          >
+            <option value="all">全部时间</option>
+            <option value="24h">最近 24 小时</option>
+            <option value="7d">最近 7 天</option>
+            <option value="30d">最近 30 天</option>
+            <option value="custom">自定义时间段…</option>
+          </select>
+
+          <button
+            type="button"
+            className="text-button run-more-toggle"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((prev) => !prev)}
+          >
+            {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
+          </button>
+
+          <button type="submit" className="quiet-button" disabled={busy}>
+            查询
+          </button>
+          <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
+            重置
+          </button>
+        </div>
+
+        {moreOpen && (
+          <div className="run-filters-extra">
+            <label>
+              运行来源
+              <select
+                aria-label="Run 来源"
+                value={origin}
+                onChange={(event) => setOrigin(event.target.value as RunListFilters["origin"] | "")}
+              >
+                <option value="">全部来源</option>
+                <option value="normal">工作台</option>
+                <option value="evaluation">评测</option>
+                <option value="playground">Playground</option>
+                <option value="api">API</option>
+              </select>
+            </label>
+
+            <label>
+              租户
+              <input
+                aria-label="Tenant"
+                value={tenantId}
+                maxLength={256}
+                placeholder="全部租户"
+                onChange={(event) => setTenantId(event.target.value)}
+              />
+            </label>
+
+            {revisionOptions.length > 0 ? (
+              <label>
+                Agent 版本
+                <select
+                  aria-label="Agent 版本"
+                  value={agentRevisionId}
+                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                >
+                  <option value="">全部版本</option>
+                  {revisionOptions.map((item) => {
+                    const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {formatRevisionLabel({ info, fallbackStatus: item.status })}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            ) : (
+              <label>
+                Agent 版本
+                <input
+                  aria-label="Revision ID"
+                  placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
+                  disabled={agentOptions.length > 0 && !agentDefinitionId}
+                  value={agentRevisionId}
+                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                />
+              </label>
+            )}
+
+            {timePreset === "custom" && (
+              <>
+                <label>
+                  创建不早于
+                  <input
+                    aria-label="创建不早于"
+                    type="datetime-local"
+                    value={createdFrom}
+                    onChange={(event) => setCreatedFrom(event.target.value)}
+                  />
+                </label>
+                <label>
+                  创建不晚于
+                  <input
+                    aria-label="创建不晚于"
+                    type="datetime-local"
+                    value={createdTo}
+                    onChange={(event) => setCreatedTo(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+        )}
       </form>
+
       {error !== undefined && (
         <div className="error-banner" role="alert">
           {error}
         </div>
       )}
+
       {page === undefined ? (
         <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
       ) : page.items.length === 0 ? (
-        <p className="empty-state">没有符合条件的 Run。</p>
+        <p className="empty-state">没有符合条件的运行记录。</p>
       ) : (
         <div className="run-table-wrap">
           <table className="run-table">
             <thead>
               <tr>
-                <th>用户问题 / Agent / 用户</th>
-                <th>创建时间</th>
+                <th>Agent / 用户问题 / 发起人</th>
                 <th>状态</th>
-                <th>耗时（含排队）</th>
-                <th>模型调用</th>
-                <th>工具调用</th>
-                <th>Token 输入 / 输出</th>
-                <th>Attempt</th>
-                <th>Agent ID</th>
-                <th>来源</th>
-                <th>
-                  <span className="visually-hidden">操作</span>
+                <th>创建时间</th>
+                <th>耗时</th>
+                <th>调用统计</th>
+                <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
+                  Token（总输入 / 输出）
                 </th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {page.items.map((run) => (
-                <RunRow key={`${run.tenantId}/${run.runId}`} run={run} onOpen={onOpen} />
+                <RunRow
+                  key={`${run.tenantId}/${run.runId}`}
+                  run={run}
+                  agentNameById={agentNameById}
+                  onOpen={onOpen}
+                />
               ))}
             </tbody>
           </table>
+          <div className="run-table-foot">
+            <span>
+              口径说明：列表与详情页统一按运行账本统计，<strong>总输入 = 新输入 + 缓存命中</strong>
+              。
+            </span>
+            <span>点击任意行或右侧「查看」打开完整运行详情</span>
+          </div>
         </div>
       )}
       {page?.nextCursor !== undefined && (
@@ -580,32 +1013,45 @@ function TimelineRecord({
 }
 
 /**
- * Run 详情。默认只展示结构时间线；持有正文权限的管理员需主动打开正文，服务端每次都写审计。
- * 正文只保存在本组件状态中，切换 Attempt 或离开页面即丢弃。
+ * Run 详情。展示 Agent 名称与版本回链、置顶完整错误摘要、统一账本 6 卡 KPI 及结构化轨迹调试视图。
+ * 持有正文权限的管理员自动读取正文并静默写审计；正文仅保存在组件状态中，切换 Attempt 或离开即丢弃。
  */
 export function RunExplorerDetail({
   api,
+  agentApi,
   tenantId,
   runId,
   onBack,
+  onOpenAgent,
   live = false,
 }: {
   readonly api: RunExplorerApiContract;
+  readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
   readonly tenantId: string;
   readonly runId: string;
   readonly onBack?: () => void;
+  readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly live?: boolean;
 }) {
   const [attemptId, setAttemptId] = useState<string>();
   const [detail, setDetail] = useState<RunDetailDto>();
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
+  const [trajectorySnapshot, setTrajectorySnapshot] = useState<RunTrajectoryDto>();
+  const [focusRecordRequest, setFocusRecordRequest] = useState<{
+    readonly recordId: string;
+    readonly seq: number;
+  }>();
+  const [resolvedRevision, setResolvedRevision] = useState<AgentRevisionSummaryItem>();
+  const [resolvedAgentName, setResolvedAgentName] = useState<string>();
+  const focusSeqRef = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload 只用于读取失败后手动刷新，不重新受理 Run。
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     setDetail(undefined);
+    setTrajectorySnapshot(undefined);
     setError(undefined);
     async function readOutline() {
       try {
@@ -631,27 +1077,189 @@ export function RunExplorerDetail({
 
   const run = detail?.run;
 
+  // 若后端暂未直出 agentRevisionNumber，前端优雅降级通过 listAgentRevisions 回查版本可读名称。
+  useEffect(() => {
+    let active = true;
+    const defId = run?.agentDefinitionId;
+    const revId = run?.agentRevisionId;
+    if (!defId || typeof agentApi?.listAgentRevisions !== "function") {
+      setResolvedRevision(undefined);
+      setResolvedAgentName(undefined);
+      return;
+    }
+    if (run.agentRevisionNumber !== undefined && run.agentDisplayName) {
+      setResolvedRevision(undefined);
+      setResolvedAgentName(undefined);
+      return;
+    }
+    void agentApi
+      .listAgentRevisions(defId)
+      .then((history) => {
+        if (!active) return;
+        const matched = revId ? history.items.find((item) => item.id === revId) : undefined;
+        setResolvedRevision(matched);
+        setResolvedAgentName(matched?.displayName ?? history.items[0]?.displayName);
+      })
+      .catch(() => {
+        if (active) {
+          setResolvedRevision(undefined);
+          setResolvedAgentName(undefined);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    agentApi,
+    run?.agentDefinitionId,
+    run?.agentRevisionId,
+    run?.agentRevisionNumber,
+    run?.agentDisplayName,
+  ]);
+
+  const usageMetrics = run ? computeRunUsageMetrics(run.usage) : undefined;
+  const extractedError = useMemo(
+    () => extractRunError(detail, trajectorySnapshot),
+    [detail, trajectorySnapshot],
+  );
+  const agentName =
+    run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? "未记录";
+  const revisionNumber = run?.agentRevisionNumber ?? resolvedRevision?.revision;
+  const revisionStatus = run?.agentRevisionStatus ?? resolvedRevision?.status;
+  const revisionNotes = run?.agentRevisionNotes ?? resolvedRevision?.versionNotes;
+  const revisionLabel =
+    revisionNumber !== undefined
+      ? `第 ${revisionNumber} 版${revisionNotes?.trim() ? ` · ${revisionNotes.trim()}` : ""}`
+      : (run?.agentRevisionId ?? "未记录");
+
   return (
     <section className="control-panel run-detail" aria-label="Run 详情">
-      <div className="user-management-heading">
-        <div>
-          <span className="eyebrow">{live ? "执行轨迹" : "Run detail"}</span>
-          <h2>
-            <code>{runId}</code>
-          </h2>
-          <p>
-            Tenant <code>{tenantId}</code>
-            {run === undefined
-              ? ""
-              : ` · ${run.threadTitle || "Thread"} ${run.threadId} · ${run.userEmail ?? run.userDisplayName ?? "未知用户"}`}
+      <div className="user-management-heading run-detail-heading">
+        <div className="run-detail-heading-copy">
+          <div className="run-detail-title-row">
+            <h2>{run?.userInput || run?.threadTitle || runId}</h2>
+            {run !== undefined && (
+              <span className={`run-status ${displayedRunStatus(run)}`}>
+                {statusLabel(displayedRunStatus(run))}
+              </span>
+            )}
+          </div>
+          <p className="run-detail-subline">
+            <span>
+              运行 ID：<code className="eval-mono">{runId}</code>
+            </span>
+            <button type="button" className="text-button" onClick={() => copyText(runId)}>
+              复制
+            </button>
+            <span>·</span>
+            <span>
+              租户 <code className="eval-mono">{tenantId}</code>
+            </span>
+            {run !== undefined && (
+              <>
+                <span>·</span>
+                <span>创建于 {formatDate(run.createdAt)}</span>
+                <span>·</span>
+                <span>
+                  会话：{run.threadTitle || run.threadId} ·{" "}
+                  {run.userEmail ?? run.userDisplayName ?? "未知用户"}
+                </span>
+              </>
+            )}
           </p>
         </div>
-        {onBack && (
-          <button type="button" className="text-button" onClick={onBack}>
-            返回列表
-          </button>
-        )}
+        <div className="run-detail-heading-actions">
+          {run !== undefined && run.attempts.length > 0 && (
+            <label className="run-attempt-inline">
+              <span>Attempt</span>
+              <select
+                aria-label="Attempt"
+                value={detail?.attemptId ?? ""}
+                onChange={(event) => setAttemptId(event.target.value)}
+              >
+                {run.attempts.map((attempt, index) => (
+                  <option key={attempt.attemptId} value={attempt.attemptId}>
+                    #{index + 1} · {statusLabel(attempt.status)} · {formatDate(attempt.createdAt)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {onBack && (
+            <button type="button" className="text-button run-back-btn" onClick={onBack}>
+              返回列表
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* 1. Agent 归属与版本回链条 */}
+      {run !== undefined && (
+        <section className="run-identity-strip" aria-label="执行归属与上下文">
+          <div className="run-id-cell">
+            <span className="run-id-label">所属 Agent</span>
+            <div className="run-id-val">
+              {run.agentDefinitionId && onOpenAgent ? (
+                <button
+                  type="button"
+                  className="text-button run-agent-link"
+                  title={run.agentDefinitionId}
+                  onClick={() => onOpenAgent(run.agentDefinitionId ?? "")}
+                >
+                  {agentName} ↗
+                </button>
+              ) : (
+                <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
+              )}
+            </div>
+          </div>
+          <div className="run-id-cell">
+            <span className="run-id-label">执行版本</span>
+            <div className="run-id-val">
+              {run.agentDefinitionId && run.agentRevisionId && onOpenAgent ? (
+                <button
+                  type="button"
+                  className="text-button run-agent-link"
+                  title={run.agentRevisionId}
+                  onClick={() =>
+                    onOpenAgent(run.agentDefinitionId ?? "", run.agentRevisionId ?? undefined)
+                  }
+                >
+                  {revisionLabel}
+                </button>
+              ) : (
+                <span title={run.agentRevisionId ?? undefined}>{revisionLabel}</span>
+              )}
+              {revisionStatus && (
+                <span className="run-inline-pill">
+                  {revisionStatus === "published"
+                    ? "已发布"
+                    : revisionStatus === "draft"
+                      ? "草稿"
+                      : revisionStatus === "revoked"
+                        ? "已撤销"
+                        : revisionStatus}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="run-id-cell">
+            <span className="run-id-label">发起用户与租户</span>
+            <div className="run-id-val" title={`租户 ID：${tenantId}`}>
+              <span>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</span>
+            </div>
+          </div>
+          <div className="run-id-cell">
+            <span className="run-id-label">运行来源</span>
+            <div className="run-id-val">
+              <span className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}>
+                {originLabel(run.origin)}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
       {error !== undefined && (
         <div className="error-banner" role="alert">
           {error}
@@ -664,52 +1272,126 @@ export function RunExplorerDetail({
           </button>
         </div>
       )}
-      {run !== undefined && (
-        <div className="run-detail-metrics">
-          <span>
-            <small>状态</small>
+
+      {/* 2. 置顶完整错误摘要卡（仅展示现有错误码与信息） */}
+      {extractedError && (
+        <section className="run-error-summary-card" role="alert" aria-label="错误摘要">
+          <div className="run-error-summary-copy">
+            <div className="run-error-summary-head">
+              <strong>
+                {run?.latestAttemptStatus === "recovery_required" ? "运行异常中断" : "运行执行失败"}
+              </strong>
+              {extractedError.code && (
+                <>
+                  <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => copyText(extractedError.code ?? "")}
+                  >
+                    复制错误码
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="run-error-summary-message">{extractedError.message}</div>
+            {extractedError.location && (
+              <div className="run-error-summary-loc">{extractedError.location}</div>
+            )}
+          </div>
+          {extractedError.trajectoryRecordId && (
+            <button
+              type="button"
+              className="quiet-button run-jump-error-btn"
+              onClick={() => {
+                focusSeqRef.current += 1;
+                setFocusRecordRequest({
+                  recordId: extractedError.trajectoryRecordId ?? "",
+                  seq: focusSeqRef.current,
+                });
+              }}
+            >
+              定位到轨迹错误行 ↓
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* 3. 规整 6 卡 KPI（3 × 2，Token 与缓存口径与列表/底部 100% 一致） */}
+      {run !== undefined && usageMetrics !== undefined && (
+        <section className="run-detail-metrics" aria-label="运行关键指标">
+          <span className="run-kpi-card">
+            <small>端到端耗时（含排队）</small>
+            <strong className="eval-mono">{formatDuration(run.durationMs)}</strong>
+            <small>
+              模型生成时长 {formatDuration(run.usage.generationDurationMs)} ·{" "}
+              {usageMetrics.outputTokensPerSecond === null
+                ? "—"
+                : `${usageMetrics.outputTokensPerSecond.toFixed(1)} tok/s`}
+            </small>
+          </span>
+          <span className="run-kpi-card">
+            <small>模型与工具调用</small>
+            <strong className="eval-mono">
+              模型 {formatCount(run.modelCalls)} · 工具 {formatCount(run.toolCalls)}
+            </strong>
+            <small>
+              {run.failedToolCalls > 0 ? (
+                <em className="run-failure-note">失败工具 {formatCount(run.failedToolCalls)} 次</em>
+              ) : (
+                "工具调用失败 0 次"
+              )}{" "}
+              · 共 {formatCount(run.attemptCount)} 次尝试
+            </small>
+          </span>
+          <span className="run-kpi-card">
+            <small>总 Token（运行账本）</small>
+            <strong className="eval-mono">{formatCount(usageMetrics.totalTokens)}</strong>
+            <small className="eval-mono">
+              总输入 {formatCount(usageMetrics.totalInputTokens)} + 输出{" "}
+              {formatCount(run.usage.outputTokens)}
+            </small>
+          </span>
+          <span className="run-kpi-card">
+            <small>总输入拆解（新输入 + 缓存命中）</small>
+            <strong className="eval-mono">{formatCount(usageMetrics.totalInputTokens)}</strong>
+            <small className="eval-mono">
+              新输入 {formatCount(run.usage.inputTokens)} + 缓存命中{" "}
+              {formatCount(run.usage.cacheReadTokens)}
+            </small>
+          </span>
+          <span className="run-kpi-card">
+            <small>缓存命中率</small>
+            <strong className="eval-mono">{formatCacheHitRate(usageMetrics.cacheHitRate)}</strong>
+            <small className="eval-mono">
+              {formatCount(run.usage.cacheReadTokens)} ÷{" "}
+              {formatCount(usageMetrics.totalInputTokens)}
+              （缓存命中 ÷ 总输入）
+            </small>
+          </span>
+          <span className="run-kpi-card">
+            <small>运行状态与输出 Token</small>
             <strong className={`run-status ${displayedRunStatus(run)}`}>
               {statusLabel(displayedRunStatus(run))}
             </strong>
-            {run.latestAttemptStatus === "recovery_required" && (
-              <small>当前 Attempt 已暂停，等待恢复处理。</small>
-            )}
+            <small className="eval-mono">
+              输出 {formatCount(run.usage.outputTokens)} Token
+              {run.latestAttemptStatus === "recovery_required"
+                ? " · 当前 Attempt 已暂停，等待恢复处理。"
+                : ""}
+            </small>
           </span>
-          <span>
-            <small>耗时（含排队）</small>
-            <strong>{formatDuration(run.durationMs)}</strong>
-          </span>
-          <span>
-            <small>模型调用</small>
-            <strong>{formatCount(run.modelCalls)}</strong>
-          </span>
-          <span>
-            <small>工具调用 / 失败</small>
-            <strong>
-              {formatCount(run.toolCalls)} / {formatCount(run.failedToolCalls)}
-            </strong>
-          </span>
-          <span>
-            <small>Token 输入 / 缓存 / 输出</small>
-            <strong>
-              {formatCount(run.usage.inputTokens)} / {formatCount(run.usage.cacheReadTokens)} /{" "}
-              {formatCount(run.usage.outputTokens)}
-            </strong>
-          </span>
-          <span>
-            <small>模型生成时长</small>
-            <strong>{formatDuration(run.usage.generationDurationMs)}</strong>
-          </span>
-        </div>
+        </section>
       )}
+
       {detail?.contentAccess && run?.feedback !== undefined && (
-        <section aria-label="终端用户反馈">
-          <h2>终端用户反馈</h2>
+        <section className="run-feedback-card" aria-label="终端用户反馈">
+          <h3>终端用户反馈</h3>
           {run.feedback.length === 0 ? (
-            <p>暂无反馈</p>
+            <p className="run-feedback-empty">暂无反馈</p>
           ) : (
             run.feedback.map((feedback) => (
-              <article key={feedback.userId}>
+              <article key={feedback.userId} className="run-feedback-item">
                 <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
                 <small>
                   {" "}
@@ -721,22 +1403,7 @@ export function RunExplorerDetail({
           )}
         </section>
       )}
-      {run !== undefined && run.attempts.length > 0 && (
-        <label className="run-attempt-select">
-          Attempt
-          <select
-            aria-label="Attempt"
-            value={detail?.attemptId ?? ""}
-            onChange={(event) => setAttemptId(event.target.value)}
-          >
-            {run.attempts.map((attempt, index) => (
-              <option key={attempt.attemptId} value={attempt.attemptId}>
-                #{index + 1} · {attempt.status} · {formatDate(attempt.createdAt)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+
       {detail !== undefined ? (
         <RunAttemptTimeline
           key={`${detail.attemptId}/${detail.contentAccess}`}
@@ -744,6 +1411,8 @@ export function RunExplorerDetail({
           tenantId={tenantId}
           runId={runId}
           detail={detail}
+          focusRecordRequest={focusRecordRequest}
+          onTrajectoryLoaded={setTrajectorySnapshot}
         />
       ) : (
         !error && (
@@ -761,11 +1430,15 @@ function RunAttemptTimeline({
   tenantId,
   runId,
   detail,
+  focusRecordRequest,
+  onTrajectoryLoaded,
 }: {
   readonly api: RunExplorerApiContract;
   readonly tenantId: string;
   readonly runId: string;
   readonly detail: RunDetailDto;
+  readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
+  readonly onTrajectoryLoaded: (trajectory: RunTrajectoryDto | undefined) => void;
 }) {
   const [trajectory, setTrajectory] = useState<RunTrajectoryDto>();
   const [trajectoryError, setTrajectoryError] = useState(false);
@@ -777,6 +1450,7 @@ function RunAttemptTimeline({
   useEffect(() => {
     let cancelled = false;
     setTrajectory(undefined);
+    onTrajectoryLoaded(undefined);
     setTrajectoryError(false);
     setTrajectoryProgress({ events: 0, bytes: 0, loading: false });
     if (detail.attemptId === undefined || api.readTrajectory === undefined) return;
@@ -797,23 +1471,41 @@ function RunAttemptTimeline({
         );
         if (cancelled) return;
         setTrajectory(result);
+        onTrajectoryLoaded(result);
         setTrajectoryProgress({
           events: result.loadedEvents,
           bytes: result.loadedBytes,
           loading: false,
         });
       } catch {
-        if (!cancelled) setTrajectoryError(true);
+        if (!cancelled) {
+          setTrajectoryError(true);
+          setTrajectoryProgress((prev) => ({ ...prev, loading: false }));
+        }
       }
     };
     void readAllPages();
     return () => {
       cancelled = true;
     };
-  }, [api, tenantId, runId, detail.attemptId]);
+  }, [api, tenantId, runId, detail.attemptId, onTrajectoryLoaded]);
 
   if (trajectory !== undefined && (trajectory.records.length > 0 || trajectory.partial)) {
-    return <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={detail.run.usage} />;
+    return (
+      <DeepSeekTrajectoryDebugger
+        trajectory={trajectory}
+        usage={detail.run.usage}
+        focusRecordRequest={focusRecordRequest}
+      />
+    );
+  }
+  if (trajectoryProgress.loading) {
+    return (
+      <p className="boundary-note" role="status">
+        正在读取完整轨迹：{trajectoryProgress.events.toLocaleString()} 条事件，
+        {(trajectoryProgress.bytes / (1024 * 1024)).toFixed(1)} MB
+      </p>
+    );
   }
   const timeline = detail.timeline;
   const firstRecord = timeline.records[0];
@@ -823,12 +1515,6 @@ function RunAttemptTimeline({
       {trajectoryError && (
         <p className="boundary-note" role="alert">
           完整轨迹读取失败；以下显示现有持久事件时间线，请稍后重试。
-        </p>
-      )}
-      {trajectoryProgress.loading && (
-        <p className="boundary-note" role="status">
-          正在读取完整轨迹：{trajectoryProgress.events.toLocaleString()} 条事件，
-          {(trajectoryProgress.bytes / (1024 * 1024)).toFixed(1)} MB
         </p>
       )}
       {trajectory !== undefined && trajectory.records.length === 0 && (
@@ -877,11 +1563,7 @@ function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
   const json = useMemo(() => JSON.stringify(detail, null, 2), [detail]);
   return (
     <div className="trajectory-entry-detail">
-      <button
-        type="button"
-        className="text-button"
-        onClick={() => void navigator.clipboard.writeText(json).catch(() => {})}
-      >
+      <button type="button" className="text-button" onClick={() => copyText(json)}>
         复制 JSON
       </button>
       <pre className="run-timeline-content">{json}</pre>
@@ -892,13 +1574,17 @@ function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
 export function DeepSeekTrajectoryDebugger({
   trajectory,
   usage: runUsage,
+  focusRecordRequest,
 }: {
   readonly trajectory: RunTrajectoryDto;
   readonly usage: RunSummaryDto["usage"];
+  readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
 }) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(trajectory.records.filter((record) => record.isError).map((record) => record.id)),
+  );
   const [showDuration, setShowDuration] = useState(true);
   const [showTurns, setShowTurns] = useState(true);
   const [showCalls, setShowCalls] = useState(true);
@@ -923,6 +1609,27 @@ export function DeepSeekTrajectoryDebugger({
       }),
     [trajectory.records, needle, searchIndex, showCalls, showSubcalls],
   );
+
+  useEffect(() => {
+    if (!focusRecordRequest) return;
+    const idx = records.findIndex((record) => record.id === focusRecordRequest.recordId);
+    if (idx < 0) return;
+    const targetPage = Math.floor(idx / trajectoryWindowSize);
+    setPage(targetPage);
+    setSelectedId(focusRecordRequest.recordId);
+    setExpanded((current) => {
+      const next = new Set(current);
+      next.add(focusRecordRequest.recordId);
+      return next;
+    });
+    const el = document.querySelector<HTMLElement>(
+      `[data-trajectory-id="${CSS.escape(focusRecordRequest.recordId)}"]`,
+    );
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focusRecordRequest, records]);
+
   const lastPage = Math.max(0, Math.ceil(records.length / trajectoryWindowSize) - 1);
   const start = Math.min(page, lastPage) * trajectoryWindowSize;
   const visibleRecords = records.slice(start, start + trajectoryWindowSize);
@@ -939,18 +1646,14 @@ export function DeepSeekTrajectoryDebugger({
     ...records.map((record) => record.monotonicOffsetMs - origin + (record.durationMs ?? 0)),
   );
   const usage = trajectory.stats;
-  const tokenTotal = runUsage.inputTokens + runUsage.outputTokens + runUsage.cacheReadTokens;
-  const cacheDenominator = runUsage.inputTokens + runUsage.cacheReadTokens;
-  const cacheHitRate = cacheDenominator > 0 ? runUsage.cacheReadTokens / cacheDenominator : null;
-  const outputTokensPerSecond =
-    runUsage.generationDurationMs > 0
-      ? runUsage.outputTokens / (runUsage.generationDurationMs / 1_000)
-      : null;
+  const ledger = computeRunUsageMetrics(runUsage);
   const contextPercent =
     usage.contextWindowTokens === undefined || usage.contextWindowTokens === 0
       ? undefined
       : Math.min(100, Math.round((usage.inputTokens / usage.contextWindowTokens) * 100));
   const select = (record: RunTrajectoryRecordDto) => setSelectedId(record.id);
+  const allVisibleExpanded =
+    visibleRecords.length > 0 && visibleRecords.every((record) => expanded.has(record.id));
 
   return (
     <section className="trajectory-debugger" aria-label="完整运行轨迹">
@@ -964,53 +1667,76 @@ export function DeepSeekTrajectoryDebugger({
         </p>
       )}
       <div className="trajectory-toolbar" role="toolbar" aria-label="轨迹视图控制">
-        <label>
+        <div className="trajectory-toolbar-checks">
+          <label>
+            <input
+              type="checkbox"
+              checked={showDuration}
+              onChange={(event) => setShowDuration(event.target.checked)}
+            />
+            <span>时长</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showTurns}
+              onChange={(event) => setShowTurns(event.target.checked)}
+            />
+            <span>轮次</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showCalls}
+              onChange={(event) => {
+                setShowCalls(event.target.checked);
+                setPage(0);
+              }}
+            />
+            <span>调用</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showSubcalls}
+              onChange={(event) => {
+                setShowSubcalls(event.target.checked);
+                setPage(0);
+              }}
+            />
+            <span>子调用</span>
+          </label>
+        </div>
+        <div className="trajectory-toolbar-right">
           <input
-            type="checkbox"
-            checked={showDuration}
-            onChange={(event) => setShowDuration(event.target.checked)}
-          />
-          时长
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={showTurns}
-            onChange={(event) => setShowTurns(event.target.checked)}
-          />
-          轮次
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={showCalls}
+            aria-label="搜索轨迹"
+            placeholder="搜索轨迹步骤、工具名或错误码"
+            value={query}
             onChange={(event) => {
-              setShowCalls(event.target.checked);
+              setQuery(event.target.value);
               setPage(0);
             }}
           />
-          调用
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={showSubcalls}
-            onChange={(event) => {
-              setShowSubcalls(event.target.checked);
-              setPage(0);
-            }}
-          />
-          子调用
-        </label>
-        <input
-          aria-label="搜索轨迹"
-          placeholder="搜索轨迹内容"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setPage(0);
-          }}
-        />
+          {visibleRecords.length > 0 && (
+            <button
+              type="button"
+              className="quiet-button"
+              onClick={() => {
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (allVisibleExpanded) {
+                    for (const record of visibleRecords) next.delete(record.id);
+                  } else {
+                    for (const record of visibleRecords) next.add(record.id);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {allVisibleExpanded ? "全部收起" : "全部展开"}
+            </button>
+          )}
+        </div>
       </div>
       {lastPage > 0 && (
         <nav className="trajectory-toolbar" aria-label="轨迹显示窗口">
@@ -1047,7 +1773,7 @@ export function DeepSeekTrajectoryDebugger({
                     aria-label={`${record.sessionLabel} ${record.label} ${record.summary}`}
                     title={`${record.sessionLabel} · ${record.label}: ${record.summary}`}
                     aria-pressed={selectedId === record.id}
-                    className={`trajectory-bar ${record.kind} ${selectedId === record.id ? "selected" : ""}`}
+                    className={`trajectory-bar ${record.kind}${record.isError ? " is-error" : ""} ${selectedId === record.id ? "selected" : ""}`}
                     style={{
                       left: `${Math.max(0, ((record.monotonicOffsetMs - origin) / maxOffset) * 100)}%`,
                       width: `${Math.max(1.5, ((showDuration ? (record.durationMs ?? 0) : 1) / maxOffset) * 100)}%`,
@@ -1071,7 +1797,8 @@ export function DeepSeekTrajectoryDebugger({
               const isExpanded = expanded.has(record.id);
               return (
                 <article
-                  className={`trajectory-entry ${selectedId === record.id ? "selected" : ""}`}
+                  className={`trajectory-entry${record.isError ? " is-error" : ""}${selectedId === record.id ? " selected" : ""}`}
+                  data-trajectory-id={record.id}
                   key={record.id}
                 >
                   <button
@@ -1088,11 +1815,16 @@ export function DeepSeekTrajectoryDebugger({
                       });
                     }}
                   >
-                    <span className={`trajectory-kind ${record.kind}`}>
+                    <span className="trajectory-caret" aria-hidden="true">
+                      {isExpanded ? "▾" : "▸"}
+                    </span>
+                    <span
+                      className={`trajectory-kind ${record.kind}${record.isError ? " is-error" : ""}`}
+                    >
                       {record.sessionLabel} · {record.label}
                     </span>
                     <span className="trajectory-summary">{record.summary}</span>
-                    <span className="trajectory-duration">
+                    <span className="trajectory-duration eval-mono">
                       {record.durationMs === null ? "—" : formatDuration(record.durationMs)}
                     </span>
                   </button>
@@ -1104,17 +1836,26 @@ export function DeepSeekTrajectoryDebugger({
         ))}
       </div>
       <section className="trajectory-summary-stats" aria-label="轨迹汇总">
-        <span>轮次 {usage.turns}</span>
-        <span>
-          调用 {usage.calls}（失败 {usage.failedCalls}）
-        </span>
-        <span>
-          生成速度{" "}
-          {outputTokensPerSecond === null ? "—" : `${outputTokensPerSecond.toFixed(1)} tok/s`}
-        </span>
-        <span>总 Token {formatCount(tokenTotal)}</span>
-        <span>缓存命中率 {cacheHitRate === null ? "—" : `${Math.round(cacheHitRate * 100)}%`}</span>
-        <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
+        <div className="trajectory-summary-items">
+          <span>轮次 {usage.turns}</span>
+          <span>
+            调用 {usage.calls}（失败 {usage.failedCalls}）
+          </span>
+          <span>
+            生成速度{" "}
+            {ledger.outputTokensPerSecond === null
+              ? "—"
+              : `${ledger.outputTokensPerSecond.toFixed(1)} tok/s`}
+          </span>
+          <span>总 Token {formatCount(ledger.totalTokens)}</span>
+          <span>
+            总输入 {formatCount(ledger.totalInputTokens)}（含缓存{" "}
+            {formatCount(runUsage.cacheReadTokens)}）
+          </span>
+          <span>缓存命中率 {formatCacheHitRate(ledger.cacheHitRate)}</span>
+          <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
+        </div>
+        <span className="trajectory-summary-source">口径来源：运行账本（与顶部 KPI 完全一致）</span>
       </section>
       {trajectory.records.length === 0 && (
         <p className="empty-state">

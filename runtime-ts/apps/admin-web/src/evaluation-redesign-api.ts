@@ -26,6 +26,33 @@ export class EvaluationRedesignApiError extends AdminApiError {
   }
 }
 
+export interface EvaluationActualToolCall {
+  readonly toolName: string;
+  readonly arguments?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface EvaluationActualArtifact {
+  readonly name: string;
+  readonly mediaType?: string | undefined;
+}
+
+export interface EvaluationBatchCaseP2Content {
+  readonly actualToolCalls?: readonly EvaluationActualToolCall[] | undefined;
+  readonly actualArtifacts?: readonly EvaluationActualArtifact[] | undefined;
+}
+
+export interface EvaluationBatchCaseP2Run {
+  readonly tenantId?: string | undefined;
+}
+
+export interface EvaluationTrajectoryP2Page {
+  readonly omittedDeltaCount?: number | undefined;
+}
+
+export interface EvaluationSuiteP2Summary {
+  readonly usedDefinitionIds?: readonly string[] | undefined;
+}
+
 export interface EvaluationCaseExportResult {
   readonly content: string;
   readonly contentType: string;

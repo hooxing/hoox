@@ -7,6 +7,7 @@ import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
+  EvaluationSuiteP2Summary,
 } from "./evaluation-redesign-api.js";
 import {
   evaluationRedesignKey,
@@ -17,6 +18,12 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
+import {
+  RevisionLabel,
+  lookupRevisionLabel,
+  useAgentRevisionLabelMap,
+} from "./evaluation-revision-labels.js";
+import type { EvaluationAgentContext } from "./evaluation-suites-page.js";
 
 export interface EvaluationSuiteDetailPageProps {
   readonly api: EvaluationRedesignApiContract;
@@ -25,10 +32,12 @@ export interface EvaluationSuiteDetailPageProps {
   /** 打开评测集默认落在结果矩阵（"runs"）。 */
   readonly defaultTab?: "runs" | "cases";
   readonly initialBatchIds?: readonly string[];
+  readonly contextAgent?: EvaluationAgentContext | undefined;
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
   readonly onOpenLaunch: (suiteId: string) => void;
   readonly onOpenAgent?: (definitionId: string) => void;
+  readonly onOpenRun?: (tenantId: string, runId: string) => void;
   readonly onTabChange?: (tab: "runs" | "cases") => void;
 }
 
@@ -50,12 +59,14 @@ function SessionSuiteDetail({
   suiteId,
   defaultTab = "runs",
   initialBatchIds,
+  contextAgent,
   contentAccess: forcedContentAccess,
   session,
   sessionToken,
   onBack,
   onOpenLaunch,
   onOpenAgent,
+  onOpenRun,
   onTabChange,
 }: EvaluationSuiteDetailPageProps & {
   readonly session: string;
@@ -136,6 +147,12 @@ function SessionSuiteDetail({
     return map;
   }, [definitionsQuery.data]);
 
+  const contextRevisionMap = useAgentRevisionLabelMap({
+    agents,
+    session,
+    definitionIds: contextAgent?.revisionId ? [contextAgent.definitionId] : [],
+  });
+
   if (accessRevoked || rejected) {
     return (
       <div className="eval-redesign-page">
@@ -182,6 +199,16 @@ function SessionSuiteDetail({
   const reviewerModels = reviewerModelsQuery.data.contentAccess
     ? reviewerModelsQuery.data.models
     : [];
+  const extendedSuite = suite as EvaluationSuiteDetail & EvaluationSuiteP2Summary;
+  const sharedAgentIds = Array.isArray(extendedSuite.usedDefinitionIds)
+    ? extendedSuite.usedDefinitionIds
+    : suite.gateDefinitionIds;
+  const contextAgentName = contextAgent
+    ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
+    : undefined;
+  const contextRevisionInfo = contextAgent?.revisionId
+    ? lookupRevisionLabel(contextRevisionMap, contextAgent.definitionId, contextAgent.revisionId)
+    : undefined;
 
   return (
     <div className="eval-redesign-page">
@@ -194,6 +221,34 @@ function SessionSuiteDetail({
         </Typography.Text>
       </div>
 
+      {contextAgent && (
+        <section className="eval-context-strip" aria-label="来源 Agent 上下文">
+          <div className="eval-context-strip-copy">
+            <span>来源 Agent：</span>
+            <strong>{contextAgentName}</strong>
+            {contextAgent.revisionId && (
+              <RevisionLabel
+                revisionId={contextAgent.revisionId}
+                info={contextRevisionInfo}
+                showCopy={false}
+              />
+            )}
+            <span className="eval-context-strip-hint">
+              · 点击「发起运行」将自动预填此目标，查看结果后可一键回详情发布
+            </span>
+          </div>
+          {onOpenAgent && (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => onOpenAgent(contextAgent.definitionId)}
+            >
+              返回「{contextAgentName}」去发布 →
+            </Button>
+          )}
+        </section>
+      )}
+
       <div className="eval-redesign-head">
         <div>
           <div className="eval-redesign-suite-title">
@@ -205,16 +260,19 @@ function SessionSuiteDetail({
               {suite.status === "active" ? "活跃" : "已归档"}
             </Tag>
             <Tag>{suite.caseCount} 条用例</Tag>
+            {sharedAgentIds.length > 0 && (
+              <Tag color="blue">{sharedAgentIds.length} 个 Agent 共用</Tag>
+            )}
           </div>
           {suite.description && (
             <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
               {suite.description}
             </Typography.Paragraph>
           )}
-          {suite.gateDefinitionIds.length > 0 && (
+          {sharedAgentIds.length > 0 && (
             <Space wrap size={6} style={{ marginTop: 8 }}>
-              <Typography.Text type="secondary">绑定发布门槛的 Agent：</Typography.Text>
-              {suite.gateDefinitionIds.map((id) =>
+              <Typography.Text type="secondary">共用过的 Agent：</Typography.Text>
+              {sharedAgentIds.map((id) =>
                 onOpenAgent ? (
                   <Button
                     key={id}
@@ -237,7 +295,12 @@ function SessionSuiteDetail({
             <Button onClick={() => setEditMetaOpen(true)}>编辑评测集与评审配置</Button>
           )}
           {suite.permissions.canLaunch && suite.status === "active" && (
-            <Button type="primary" onClick={() => onOpenLaunch(suite.suiteId)}>
+            <Button
+              type="primary"
+              disabled={suite.caseCount === 0}
+              title={suite.caseCount === 0 ? "请先添加至少 1 条用例后再发起运行" : undefined}
+              onClick={() => onOpenLaunch(suite.suiteId)}
+            >
               发起运行
             </Button>
           )}
@@ -307,6 +370,8 @@ function SessionSuiteDetail({
                 {...(initialBatchIds === undefined ? {} : { initialBatchIds })}
                 onAccessRevoked={revokeSession}
                 onOpenLaunch={() => onOpenLaunch(suite.suiteId)}
+                {...(onOpenAgent ? { onOpenAgent } : {})}
+                {...(onOpenRun ? { onOpenRun } : {})}
               />
             ),
           },

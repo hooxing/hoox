@@ -85,6 +85,11 @@ function clickTab(root: ParentNode, label: string) {
 
 function fixture(canManage: boolean) {
   return {
+    getAgentAccess: vi.fn<AgentDefinitionApiContract["getAgentAccess"]>(async () => ({
+      canRead: true,
+      canWrite: canManage,
+      canPublish: canManage,
+    })),
     listAgentDefinitions: vi.fn<AgentDefinitionApiContract["listAgentDefinitions"]>(async () => ({
       canManage,
       defaultHarnessPrompt,
@@ -172,7 +177,7 @@ async function advanceAgentTimers(ms: number) {
 }
 
 async function failAccessReview(api: ReturnType<typeof fixture>) {
-  api.listAgentDefinitions.mockRejectedValueOnce(new AdminApiError("临时不可用", 503, true));
+  api.getAgentAccess.mockRejectedValueOnce(new AdminApiError("临时不可用", 503, true));
   act(() => window.dispatchEvent(new Event("focus")));
   await settle();
 }
@@ -1129,6 +1134,11 @@ describe("后台 Agent 管理", () => {
     let resolveExport: ((yaml: string) => void) | undefined;
     let role: "manager" | "viewer" = "manager";
     const api = fixture(true);
+    api.getAgentAccess.mockImplementation(async () => ({
+      canRead: true,
+      canWrite: role === "manager",
+      canPublish: role === "manager",
+    }));
     api.listAgentDefinitions.mockImplementation(async () => ({
       canManage: role === "manager",
       defaultHarnessPrompt,
@@ -1258,6 +1268,11 @@ describe("后台 Agent 管理", () => {
     let canManage = true;
     let resolveLateDraft: ((rev: AgentRevisionDto) => void) | undefined;
     const api = fixture(true);
+    api.getAgentAccess.mockImplementation(async () => ({
+      canRead: true,
+      canWrite: canManage,
+      canPublish: canManage,
+    }));
     api.listAgentDefinitions.mockImplementation(async () => ({
       canManage,
       defaultHarnessPrompt,
@@ -1353,6 +1368,10 @@ describe("后台 Agent 管理", () => {
   it("后台刷新保持授权编辑态不闪烁且不丢输入，接口返回 403 时立即失权清场", async () => {
     let deny = false;
     const api = fixture(true);
+    api.getAgentAccess.mockImplementation(async () => {
+      if (deny) throw new AdminApiError("当前会话无权访问", 403, false);
+      return { canRead: true, canWrite: true, canPublish: true };
+    });
     api.listAgentDefinitions.mockImplementation(async () => {
       if (deny) throw new AdminApiError("当前会话无权访问", 403, false);
       return {
@@ -1733,14 +1752,24 @@ describe("后台 Agent 管理", () => {
       },
     };
     const api = fixture(true);
-    const pendingPeriodic =
-      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
-    let listCallCount = 0;
+    const pendingPeriodic = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
+    let permissionCalls = 0;
     let role: "manager" | "viewer" = "manager";
-    api.listAgentDefinitions.mockImplementation(() => {
-      listCallCount += 1;
-      if (listCallCount === 2) return pendingPeriodic.promise;
+    api.getAgentAccess.mockImplementation(() => {
+      permissionCalls += 1;
+      if (permissionCalls === 2) return pendingPeriodic.promise;
       return Promise.resolve({
+        canRead: true,
+        canWrite: role === "manager",
+        canPublish: role === "manager",
+      });
+    });
+    api.listAgentDefinitions.mockImplementation(() =>
+      Promise.resolve({
         canManage: role === "manager",
         defaultHarnessPrompt,
         builtinToolLimit: ["read"],
@@ -1748,8 +1777,8 @@ describe("后台 Agent 管理", () => {
         externalToolOptions: [],
         skillOptions: [],
         items: [{ definition, revision: summary(current) }],
-      });
-    });
+      }),
+    );
     api.listAgentRevisions.mockImplementation(async () => ({
       definition,
       items: role === "manager" ? [summary(draftRevision), summary(current)] : [summary(current)],
@@ -1800,21 +1829,14 @@ describe("后台 Agent 管理", () => {
 
       // 不依赖测试主动 invalidateQueries：推进 15000ms 由生产定期重验自动触发后台重拉并挂起。
       await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(2);
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(1);
       // 挂起期间表单节点保持同一实例且不丢失未保存输入。
       expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
       expect(nameInput.value).toBe("生产重验防闪烁输入");
 
       // 定期重验返回仍为管理员：编辑态稳定不闪烁。
-      pendingPeriodic.resolve({
-        canManage: true,
-        defaultHarnessPrompt,
-        builtinToolLimit: ["read"],
-        pinnedModelOptions: [],
-        externalToolOptions: [],
-        skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
-      });
+      pendingPeriodic.resolve({ canRead: true, canWrite: true, canPublish: true });
       await flush(10);
       expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
       expect(nameInput.value).toBe("生产重验防闪烁输入");
@@ -1825,7 +1847,9 @@ describe("后台 Agent 管理", () => {
         window.dispatchEvent(new Event("focus"));
       });
       await flush(10);
-      expect(api.listAgentDefinitions.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(3);
+      await flush(10);
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
       expect(container.textContent).not.toContain("SECRET_PROD_REAUTH_HARNESS");
       expect(container.textContent).not.toContain("生产重验防闪烁输入");
       expect(container.textContent).not.toContain("编辑为新草稿");
@@ -1838,15 +1862,7 @@ describe("后台 Agent 管理", () => {
         false,
       );
     } finally {
-      pendingPeriodic.resolve({
-        canManage: false,
-        defaultHarnessPrompt,
-        builtinToolLimit: ["read"],
-        pinnedModelOptions: [],
-        externalToolOptions: [],
-        skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
-      });
+      pendingPeriodic.resolve({ canRead: true, canWrite: false, canPublish: false });
       act(() => root.unmount());
       container.remove();
       vi.useRealTimers();
@@ -1874,13 +1890,16 @@ describe("后台 Agent 管理", () => {
     };
 
     const api = fixture(true);
-    const recheckList =
-      Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
+    const recheckAccess = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
     let role: "manager" | "viewer" = "manager";
-    let listCalls = 0;
+    api.getAgentAccess
+      .mockImplementationOnce(async () => ({ canRead: true, canWrite: true, canPublish: true }))
+      .mockImplementationOnce(() => recheckAccess.promise);
     api.listAgentDefinitions.mockImplementation(() => {
-      listCalls += 1;
-      if (listCalls === 2) return recheckList.promise;
       return Promise.resolve({
         canManage: role === "manager",
         defaultHarnessPrompt,
@@ -1934,32 +1953,16 @@ describe("后台 Agent 管理", () => {
       select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
       await settle();
       expect(container.textContent).not.toContain("SECRET_CACHED_DRAFT_A");
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(2);
 
       // 角色复核返回降权：稳定切入只读视图且清除草稿缓存。
       role = "viewer";
-      recheckList.resolve({
-        canManage: false,
-        defaultHarnessPrompt,
-        builtinToolLimit: ["read"],
-        pinnedModelOptions: [],
-        externalToolOptions: [],
-        skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
-      });
+      recheckAccess.resolve({ canRead: true, canWrite: false, canPublish: false });
       await settle();
       expect(container.textContent).not.toContain("SECRET_CACHED_DRAFT_A");
       expect(container.textContent).not.toContain("编辑为新草稿");
     } finally {
-      recheckList.resolve({
-        canManage: false,
-        defaultHarnessPrompt,
-        builtinToolLimit: ["read"],
-        pinnedModelOptions: [],
-        externalToolOptions: [],
-        skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
-      });
+      recheckAccess.resolve({ canRead: true, canWrite: false, canPublish: false });
       act(() => root.unmount());
       container.remove();
     }
@@ -2073,6 +2076,11 @@ describe("后台 Agent 管理", () => {
     let role: "manager" | "viewer" = "manager";
     const onOpen = vi.fn();
     const api = fixture(true);
+    api.getAgentAccess.mockImplementation(async () => ({
+      canRead: true,
+      canWrite: role === "manager",
+      canPublish: role === "manager",
+    }));
     api.listAgentDefinitions.mockImplementation(async () => ({
       canManage: role === "manager",
       defaultHarnessPrompt,
@@ -2150,6 +2158,11 @@ describe("后台 Agent 管理", () => {
     vi.useFakeTimers();
     let mode: "ok" | "503" | "403" = "ok";
     const api = fixture(true);
+    api.getAgentAccess.mockImplementation(async () => {
+      if (mode === "503") throw new AdminApiError("服务暂时不可用", 503, true);
+      if (mode === "403") throw new AdminApiError("无权访问", 403, false);
+      return { canRead: true, canWrite: true, canPublish: true };
+    });
     api.listAgentDefinitions.mockImplementation(async () => {
       if (mode === "503") throw new AdminApiError("服务暂时不可用", 503, true);
       if (mode === "403") throw new AdminApiError("无权访问", 403, false);
@@ -2213,11 +2226,14 @@ describe("后台 Agent 管理", () => {
       expect(nameInput.value).toBe("断网不丢的草稿名称");
       expect(harnessInput.value).toBe("断网不丢的自定义 Harness");
       expect(button(container, "保存新草稿").disabled).toBe(true);
-      const failedReviewCount = api.listAgentDefinitions.mock.calls.length;
+      const failedReviewCount = api.getAgentAccess.mock.calls.length;
+      const agentListCalls = api.listAgentDefinitions.mock.calls.length;
       await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(failedReviewCount);
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(failedReviewCount);
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(agentListCalls);
       await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
-      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(failedReviewCount + 1);
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(failedReviewCount + 1);
+      expect(api.listAgentDefinitions).toHaveBeenCalledTimes(agentListCalls);
 
       // 重连恢复后：提示消失、保存按钮恢复可用且可提交保留的草稿。
       mode = "ok";
@@ -2264,8 +2280,12 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     const confirm = button(document.body, "确认导入为草稿");
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>();
-    api.listAgentDefinitions.mockImplementationOnce(() => pending.promise);
+    const pending = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
+    api.getAgentAccess.mockImplementationOnce(() => pending.promise);
     act(() => {
       window.dispatchEvent(new Event("focus"));
       expect(confirm.disabled).toBe(false);
@@ -2344,20 +2364,20 @@ describe("后台 Agent 管理", () => {
     vi.useFakeTimers();
     try {
       const api = fixture(true);
-      const list = await api.listAgentDefinitions();
-      const lateBody = Promise.withResolvers<{ data: typeof list }>();
-      const hangingResponse = Response.json({ data: list });
+      const permissions = { canRead: true, canWrite: true, canPublish: true };
+      const lateBody = Promise.withResolvers<{ data: typeof permissions }>();
+      const hangingResponse = Response.json({ data: permissions });
       const readBody = vi.spyOn(hangingResponse, "json").mockReturnValue(lateBody.promise);
       const fetcher = vi
         .fn<typeof fetch>()
-        .mockImplementation(async () => Response.json({ data: list }))
-        .mockResolvedValueOnce(Response.json({ data: list }))
+        .mockImplementation(async () => Response.json({ data: permissions }))
+        .mockResolvedValueOnce(Response.json({ data: permissions }))
         .mockResolvedValueOnce(hangingResponse)
         .mockResolvedValueOnce(new Response(null, { status: 503 }))
-        .mockResolvedValueOnce(Response.json({ data: list }))
+        .mockResolvedValueOnce(Response.json({ data: permissions }))
         .mockResolvedValueOnce(new Response(null, { status: 503 }));
       const control = new AdminControlApi(fetcher, undefined, undefined, () => undefined);
-      api.listAgentDefinitions.mockImplementation((signal) => control.listAgentDefinitions(signal));
+      api.getAgentAccess.mockImplementation((signal) => control.getAgentAccess(signal));
       const view = render(
         <AgentDefinitionsPage
           api={api}
@@ -2382,7 +2402,7 @@ describe("后台 Agent 管理", () => {
       expect(fetcher).toHaveBeenCalledTimes(2);
       expect(readBody).toHaveBeenCalledOnce();
       const signal = fetcher.mock.calls[1]?.[1]?.signal;
-      if (!signal) throw new Error("名单读取未传入取消信号");
+      if (!signal) throw new Error("权限探针未传入取消信号");
       expect(signal.aborted).toBe(false);
       expect(submit.disabled).toBe(true);
       expect(view.textContent).not.toContain("权限复核暂时失败");
@@ -2391,7 +2411,7 @@ describe("后台 Agent 管理", () => {
       expect(signal.aborted).toBe(true);
       expect(view.textContent).toContain("权限复核暂时失败");
       expect(reason.value).toBe("等待后台恢复的撤销原因");
-      await act(async () => lateBody.resolve({ data: list }));
+      await act(async () => lateBody.resolve({ data: permissions }));
       await advanceAgentTimers(29_000);
       expect(fetcher).toHaveBeenCalledTimes(2);
       expect(submit.disabled).toBe(true);
@@ -2644,15 +2664,17 @@ describe("后台 Agent 管理", () => {
     const api = fixture(true);
     const round = (canManage: boolean) => ({
       canManage,
-      recheck: Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentDefinitions>>>(),
+      recheck: Promise.withResolvers<{
+        canRead: boolean;
+        canWrite: boolean;
+        canPublish: boolean;
+      }>(),
       read: Promise.withResolvers<AgentRevisionDto>(),
       yaml: Promise.withResolvers<string>(),
     });
     const rounds = [round(true), round(false)] as const;
-    const managerList = await api.listAgentDefinitions();
-    api.listAgentDefinitions
-      .mockClear()
-      .mockReturnValueOnce(Promise.resolve(managerList))
+    api.getAgentAccess
+      .mockResolvedValueOnce({ canRead: true, canWrite: true, canPublish: true })
       .mockReturnValueOnce(rounds[0].recheck.promise)
       .mockReturnValueOnce(rounds[1].recheck.promise);
     let draftBReads = 0;
@@ -2713,7 +2735,7 @@ describe("后台 Agent 管理", () => {
         if (!signal) throw new Error("导出没有传入 AbortSignal");
         expect(signal.aborted).toBe(false);
         expect(draftBReads).toBe(index + 1);
-        expect(api.listAgentDefinitions).toHaveBeenCalledTimes(index + 1);
+        expect(api.getAgentAccess).toHaveBeenCalledTimes(index + 1);
         const beforeCommit = vi.fn(() => {
           const oldButton = button(container, "导出此版本 YAML");
           const oldView = {
@@ -2735,13 +2757,15 @@ describe("后台 Agent 管理", () => {
           disabled: false,
         });
         expect(signal.aborted).toBe(true);
-        expect(api.listAgentDefinitions).toHaveBeenCalledTimes(index + 2);
+        expect(api.getAgentAccess).toHaveBeenCalledTimes(index + 2);
         expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(index + 1);
         expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
         expect(createObjectUrlSpy).not.toHaveBeenCalled();
         expect(anchorClickSpy).not.toHaveBeenCalled();
 
-        await act(async () => recheck.resolve({ ...managerList, canManage }));
+        await act(async () =>
+          recheck.resolve({ canRead: true, canWrite: canManage, canPublish: canManage }),
+        );
         await settle();
         if (canManage) {
           expect(container.textContent).toContain("SECRET_EXPORT_DRAFT_A");
@@ -2754,7 +2778,7 @@ describe("后台 Agent 管理", () => {
       expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
     } finally {
       for (const { recheck, read, yaml } of rounds) {
-        recheck.resolve({ ...managerList, canManage: false });
+        recheck.resolve({ canRead: true, canWrite: false, canPublish: false });
         read.resolve(draftB);
         yaml.resolve("");
       }
@@ -2763,12 +2787,18 @@ describe("后台 Agent 管理", () => {
 
   it("名单已取样但查询仍在结算时，草稿 404 合并到旧复核也会立即补发新复核", async () => {
     const api = fixture(true);
-    const managerList = await api.listAgentDefinitions();
-    const sampled = Promise.withResolvers<typeof managerList>();
-    const newReview = Promise.withResolvers<typeof managerList>();
-    api.listAgentDefinitions
-      .mockClear()
-      .mockResolvedValueOnce(managerList)
+    const sampled = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
+    const newReview = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
+    api.getAgentAccess
+      .mockResolvedValueOnce({ canRead: true, canWrite: true, canPublish: true })
       .mockReturnValueOnce(sampled.promise)
       .mockReturnValueOnce(newReview.promise);
     const draft = {
@@ -2800,17 +2830,17 @@ describe("后台 Agent 管理", () => {
     await settle();
     act(() => window.dispatchEvent(new Event("focus")));
     await settle();
-    expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
+    expect(api.getAgentAccess).toHaveBeenCalledTimes(2);
 
     await act(async () => {
-      sampled.resolve(managerList);
+      sampled.resolve({ canRead: true, canWrite: true, canPublish: true });
       await Promise.resolve();
       revision.reject(new AdminApiError("草稿不存在", 404, false));
     });
     await settle();
-    expect(api.listAgentDefinitions).toHaveBeenCalledTimes(3);
+    expect(api.getAgentAccess).toHaveBeenCalledTimes(3);
     expect(button(view, "编辑为新草稿").disabled).toBe(true);
-    await act(async () => newReview.resolve(managerList));
+    await act(async () => newReview.resolve({ canRead: true, canWrite: true, canPublish: true }));
     await settle();
     expect(button(view, "编辑为新草稿").disabled).toBe(false);
   });
@@ -2896,16 +2926,25 @@ describe("后台 Agent 管理", () => {
     // 场景一：同一令牌，创建后复核首次返回 canManage: false。
     const onOpenDowngraded = vi.fn();
     const downgradeApi = fixture(true);
-    const beforeCreation =
-      Promise.withResolvers<Awaited<ReturnType<typeof downgradeApi.listAgentDefinitions>>>();
+    const beforeCreation = Promise.withResolvers<{
+      canRead: boolean;
+      canWrite: boolean;
+      canPublish: boolean;
+    }>();
     const creation =
       Promise.withResolvers<Awaited<ReturnType<typeof downgradeApi.createAgentDefinition>>>();
     const manageList = await downgradeApi.listAgentDefinitions();
+    let permissionCalls = 0;
+    downgradeApi.getAgentAccess.mockImplementation(async () => {
+      permissionCalls += 1;
+      if (permissionCalls === 2) return beforeCreation.promise;
+      const canWrite = permissionCalls < 3;
+      return { canRead: true, canWrite, canPublish: canWrite };
+    });
     downgradeApi.listAgentDefinitions.mockClear();
     let downgradeCalls = 0;
     downgradeApi.listAgentDefinitions.mockImplementation(() => {
       downgradeCalls += 1;
-      if (downgradeCalls === 2) return beforeCreation.promise;
       return Promise.resolve({ ...manageList, canManage: downgradeCalls === 1 });
     });
     downgradeApi.createAgentDefinition.mockReturnValueOnce(creation.promise);
@@ -2936,7 +2975,7 @@ describe("后台 Agent 管理", () => {
       expect(downgradeApi.createAgentDefinition).toHaveBeenCalledTimes(1);
       act(() => window.dispatchEvent(new Event("focus")));
       await settle();
-      expect(downgradeApi.listAgentDefinitions).toHaveBeenCalledTimes(2);
+      expect(downgradeApi.getAgentAccess).toHaveBeenCalledTimes(2);
       await act(async () =>
         creation.resolve({
           definition: { ...definition, id: "agent_same_token_downgraded" },
@@ -2944,8 +2983,10 @@ describe("后台 Agent 管理", () => {
         }),
       );
       await settle();
-      expect(downgradeApi.listAgentDefinitions).toHaveBeenCalledTimes(3);
-      await act(async () => beforeCreation.resolve(manageList));
+      expect(downgradeApi.getAgentAccess).toHaveBeenCalledTimes(3);
+      await act(async () =>
+        beforeCreation.resolve({ canRead: true, canWrite: true, canPublish: true }),
+      );
       await settle();
       expect(onOpenDowngraded).not.toHaveBeenCalled();
       expect(container.textContent).toContain("当前账号只有已发布版本的读取权限");
@@ -2953,19 +2994,11 @@ describe("后台 Agent 管理", () => {
       // 场景二：同一令牌，创建后复核返回 403 失权（不得被 invalidateQueries 吞掉而错误跳转）。
       const onOpenForbidden = vi.fn();
       const forbiddenApi = fixture(true);
-      let forbiddenCalls = 0;
-      forbiddenApi.listAgentDefinitions.mockImplementation(async () => {
-        forbiddenCalls += 1;
-        if (forbiddenCalls > 1) throw new AdminApiError("禁止访问", 403, false);
-        return {
-          canManage: true,
-          defaultHarnessPrompt,
-          builtinToolLimit: ["read"],
-          pinnedModelOptions: [],
-          externalToolOptions: [],
-          skillOptions: [],
-          items: [{ definition, revision: summary(current) }],
-        };
+      let forbiddenPermissionChecks = 0;
+      forbiddenApi.getAgentAccess.mockImplementation(async () => {
+        forbiddenPermissionChecks += 1;
+        if (forbiddenPermissionChecks > 1) throw new AdminApiError("禁止访问", 403, false);
+        return { canRead: true, canWrite: true, canPublish: true };
       });
       forbiddenApi.createAgentDefinition.mockResolvedValue({
         definition: { ...definition, id: "agent_same_token_forbidden" },

@@ -108,7 +108,7 @@ Agent 版本在受理 Run 时固定，见 [Agent 定义、版本与 Run 快照](
 
 ## Agent 定义与版本管理
 
-后台「Agent → Agent 管理」维护平台所有的 `AgentDefinition`；个人和团队成员只有使用权。读写接口位于 `/v1/admin/control/agent-definitions`，使用控制面会话。`operator` 与 `admin` 可管理 Agent；`viewer` 只能读取已发布过的版本，包括停用或撤销后的历史，草稿 Definition、草稿 Revision 和正文对其不可见。服务端在数据库事务中确认有效角色；管理策略只绑定控制面数据库角色，Runtime 不因调用者也是平台管理员而获得草稿视野。菜单不参与授权。默认 Agent 同样可编辑，无删除接口，控制面连接也没有删除 Definition 的权限。
+后台「Agent → Agent 管理」维护平台所有的 `AgentDefinition`；个人和团队成员只有使用权。读写接口位于 `/v1/admin/control/agent-definitions`，使用控制面会话。`GET /v1/admin/control/agent-access` 只返回当前凭据可读取、可写入和可发布的能力，不返回 Agent 数据；服务端按有效控制面角色和访问令牌 scope 计算，并以 `private, no-store` 响应，客户端不能提交身份或权限参数。后台页面使用该轻量探针做周期、回焦和可见性复核；Agent 列表只在页面加载或权限变化后读取。`operator` 与 `admin` 可管理 Agent；`viewer` 只能读取已发布过的版本，包括停用或撤销后的历史，草稿 Definition、草稿 Revision 和正文对其不可见。服务端在数据库事务中确认有效角色；管理策略只绑定控制面数据库角色，Runtime 不因调用者也是平台管理员而获得草稿视野。菜单不参与授权。默认 Agent 同样可编辑，无删除接口，控制面连接也没有删除 Definition 的权限。
 
 - 保存编辑会追加一个草稿 Revision，不修改已有版本，也不切换当前发布版本。发布时显式选择草稿；版本差异由两个获授权的不可变 Revision 正文在浏览器比较，列表和历史不返回正文。Operator 指令使用 UTF-8 字节上限且不接受动态模板变量。显式内置工具名单在保存和发布时均受平台当前运行设置约束。
 - 长期记忆可跟随平台、启用或关闭；显式启用不绕过平台设置。初始种子 Revision 的历史布尔设置在后台读取时映射为当前显式开关，不改写原始正文与摘要。

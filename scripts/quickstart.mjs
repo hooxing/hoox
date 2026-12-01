@@ -178,7 +178,9 @@ try {
     "--rm",
     "minio-init",
   ]);
-  console.log("收紧隔离数据库的 PUBLIC 权限，构建迁移依赖、准备数据库角色与专用 Schema，再运行迁移。");
+  console.log(
+    "收紧隔离数据库的 PUBLIC 权限，构建迁移依赖、准备数据库角色与专用 Schema，再运行迁移。",
+  );
   run("docker", [
     "compose",
     "--project-name",

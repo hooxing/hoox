@@ -1109,4 +1109,90 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(drawer2?.textContent).toContain("当前接口暂未返回实际工具调用明细");
     expect(drawer2?.textContent).toContain("当前接口暂未返回实际产物明细");
   });
+
+  it("结果详情抽屉默认折叠 40+ 条思考型模型 thinking.delta，并在展开时展示 reasoning 与受控换行容器", async () => {
+    const thinkingDeltas = Array.from({ length: 43 }, (_, idx) => ({
+      sequence: idx + 2,
+      occurredAt: timestamp,
+      lane: "model" as const,
+      kind: "thinking.delta",
+      content: { reasoning: `思考片段 ${idx + 1}` },
+    }));
+    const longReply =
+      "这个问题不在我的职责范围内，我无法帮你查询差旅报销的审批进度。我是值班排障助手，只能协助处理线上告警、接口报错与变更回滚预案，请登录公司统一费控系统或联系财务共享服务支持群核对单据状态。";
+    const api = createRedesignApiFixture({
+      getBatchCase: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.detailVisible.data,
+        outcome: "failed" as const,
+        assertions: [{ assertionIndex: 0, outcome: "failed" as const }],
+        content: {
+          ...evaluationRedesignFixtures.detailVisible.data.content,
+          assertions: [{ kind: "text_contains" as const, value: "财务" }],
+          finalReply: longReply,
+        },
+      })),
+      getCaseTrajectory: vi.fn(async () => ({
+        contentAccess: true as const,
+        attemptId: "attempt_thinking",
+        evidenceStatus: "available" as const,
+        events: [
+          {
+            sequence: 1,
+            occurredAt: timestamp,
+            lane: "tool" as const,
+            kind: "tool.completed",
+            callId: "call_skill_1",
+            content: { toolName: "skill" },
+          },
+          ...thinkingDeltas,
+          {
+            sequence: 45,
+            occurredAt: timestamp,
+            lane: "model" as const,
+            kind: "message.delta",
+            content: { text: "回复分片" },
+          },
+        ],
+      })),
+    });
+
+    const agents = createAgentFixture();
+    const root = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={api}
+          agents={agents}
+          suiteId="suite_refund"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+
+    const trigger = root.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
+    if (!trigger) throw new Error("未找到矩阵单元格按钮");
+    act(() => trigger.click());
+    await settle();
+
+    const drawer = document.body.querySelector<HTMLElement>(".ant-drawer-body");
+    if (!drawer) throw new Error("未打开结果详情抽屉");
+
+    // 43 条 thinking.delta 与 1 条 message.delta 均被合并折叠，主列表仅保留 1 条关键步骤
+    expect(drawer.querySelectorAll(".eval-traj-entry")).toHaveLength(1);
+    const deltaDetails = drawer.querySelector<HTMLDetailsElement>(".eval-traj-delta-group");
+    expect(deltaDetails).not.toBeNull();
+    expect(deltaDetails?.open).toBe(false);
+    expect(deltaDetails?.textContent).toContain(
+      "流式增量（共 44 条：思考增量 43 条、消息增量 1 条，默认折叠）",
+    );
+    expect(drawer.textContent).toContain("关键步骤 (1)");
+    expect(drawer.textContent).toContain("含流式增量 (45)");
+    expect(deltaDetails?.textContent).toContain("思考片段 1");
+
+    // 失败断言比对容器使用受控宽度与换行类
+    expect(drawer.querySelector(".eval-drawer-body-stack")).not.toBeNull();
+    const diffBox = drawer.querySelector<HTMLElement>(".eval-diff-box.is-actual");
+    expect(diffBox?.textContent).toContain(longReply);
+  });
 });

@@ -4237,12 +4237,14 @@ td:first-child {
 
 .run-table-wrap {
   overflow-x: auto;
-  padding: 12px 26px 8px;
+  margin: 12px 26px 0;
+  padding: 0;
 }
 
 .run-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -4252,23 +4254,28 @@ td:first-child {
   border-bottom: 1px solid #e7eae8;
   padding: 9px 10px;
   text-align: left;
+  background: var(--surface-raised, #fff);
 }
 
 .run-table th {
   color: #66756d;
   font-weight: 600;
+  background: #f8faf9;
 }
 
 .run-table th:last-child,
 .run-table td.run-table-actions {
   position: sticky;
   right: 0;
-  z-index: 1;
-  background: #fff;
-  box-shadow: -8px 0 10px -10px #17251f;
+  z-index: 3;
+  background: var(--surface-raised, #fff);
+  background-clip: padding-box;
+  border-left: 1px solid #e7eae8;
+  box-shadow: -10px 0 14px -10px rgba(23, 37, 31, 0.24);
 }
 
 .run-table th:last-child {
+  z-index: 4;
   background: #f8faf9;
 }
 
@@ -5791,13 +5798,23 @@ thead .eval-matrix-sticky-col {
   font-size: var(--text-xs);
 }
 
+.eval-drawer-body-stack,
+.eval-drawer-body-stack > .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .eval-assertion-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
+  overflow: hidden;
 }
 
 .eval-assertion-card.is-failed {
@@ -5861,6 +5878,11 @@ thead .eval-matrix-sticky-col {
   background: var(--surface-sunken);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   overflow-x: auto;
 }
 
@@ -5935,7 +5957,7 @@ thead .eval-matrix-sticky-col {
 
 .eval-traj-entry-btn {
   display: grid;
-  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  grid-template-columns: 14px auto auto auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -6181,7 +6203,7 @@ thead .eval-matrix-sticky-col {
   }
 
   .eval-traj-entry-btn {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: 14px auto auto minmax(0, 1fr);
   }
 
   .eval-traj-time {
@@ -8718,6 +8740,8 @@ thead .eval-matrix-sticky-col {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 11px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
@@ -8729,12 +8753,15 @@ thead .eval-matrix-sticky-col {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .eval-diff-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
   color: var(--text-secondary);
@@ -8749,10 +8776,26 @@ thead .eval-matrix-sticky-col {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.55;
+  max-width: 100%;
+  box-sizing: border-box;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
   max-height: 220px;
   overflow-y: auto;
+  overflow-x: auto;
+}
+
+.eval-traj-delta-kind {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.eval-traj-delta-list > div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .eval-diff-box.is-expected {
@@ -8981,6 +9024,7 @@ thead .eval-matrix-sticky-col {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+  margin: 0 26px 8px;
   padding: 10px 4px 2px;
   font-size: 12px;
   color: var(--text-tertiary);

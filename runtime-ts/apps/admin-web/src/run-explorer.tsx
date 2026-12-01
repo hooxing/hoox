@@ -923,32 +923,34 @@ export function RunExplorerList({
       ) : page.items.length === 0 ? (
         <p className="empty-state">没有符合条件的运行记录。</p>
       ) : (
-        <div className="run-table-wrap">
-          <table className="run-table">
-            <thead>
-              <tr>
-                <th>Agent / 用户问题 / 发起人</th>
-                <th>状态</th>
-                <th>创建时间</th>
-                <th>耗时</th>
-                <th>调用统计</th>
-                <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
-                  Token（总输入 / 输出）
-                </th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {page.items.map((run) => (
-                <RunRow
-                  key={`${run.tenantId}/${run.runId}`}
-                  run={run}
-                  agentNameById={agentNameById}
-                  onOpen={onOpen}
-                />
-              ))}
-            </tbody>
-          </table>
+        <>
+          <div className="run-table-wrap">
+            <table className="run-table">
+              <thead>
+                <tr>
+                  <th>Agent / 用户问题 / 发起人</th>
+                  <th>状态</th>
+                  <th>创建时间</th>
+                  <th>耗时</th>
+                  <th>调用统计</th>
+                  <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
+                    Token（总输入 / 输出）
+                  </th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((run) => (
+                  <RunRow
+                    key={`${run.tenantId}/${run.runId}`}
+                    run={run}
+                    agentNameById={agentNameById}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div className="run-table-foot">
             <span>
               口径说明：列表与详情页统一按运行账本统计，<strong>总输入 = 新输入 + 缓存命中</strong>
@@ -956,7 +958,7 @@ export function RunExplorerList({
             </span>
             <span>点击任意行或右侧「查看」打开完整运行详情</span>
           </div>
-        </div>
+        </>
       )}
       {page?.nextCursor !== undefined && (
         <button

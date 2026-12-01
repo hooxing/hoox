@@ -48,7 +48,33 @@ const laneLabels: Readonly<Record<TrajectoryEvent["lane"], string>> = {
 };
 
 function isStreamingDeltaEvent(event: TrajectoryEvent): boolean {
-  return event.kind === "message.delta" || event.kind === "thinking.delta";
+  return (
+    event.kind === "message.delta" ||
+    event.kind === "thinking.delta" ||
+    event.kind.endsWith(".delta")
+  );
+}
+
+function formatDeltaGroupSummary(deltaEvents: readonly TrajectoryEvent[]): string {
+  let messageCount = 0;
+  let thinkingCount = 0;
+  let otherCount = 0;
+  for (const ev of deltaEvents) {
+    if (ev.kind === "message.delta") messageCount += 1;
+    else if (ev.kind === "thinking.delta") thinkingCount += 1;
+    else otherCount += 1;
+  }
+  if (thinkingCount === 0 && otherCount === 0) {
+    return `消息增量（${messageCount} 条，默认折叠）`;
+  }
+  if (messageCount === 0 && otherCount === 0) {
+    return `思考增量（${thinkingCount} 条，默认折叠）`;
+  }
+  const parts: string[] = [];
+  if (thinkingCount > 0) parts.push(`思考增量 ${thinkingCount} 条`);
+  if (messageCount > 0) parts.push(`消息增量 ${messageCount} 条`);
+  if (otherCount > 0) parts.push(`其他增量 ${otherCount} 条`);
+  return `流式增量（共 ${deltaEvents.length} 条：${parts.join("、")}，默认折叠）`;
 }
 
 function copyToClipboard(text: string) {
@@ -508,7 +534,12 @@ export function EvaluationResultDrawer({
           <Spin aria-label="正在加载用例结果详情" />
         </div>
       ) : (
-        <Space orientation="vertical" style={{ width: "100%" }} size={16}>
+        <Space
+          className="eval-drawer-body-stack"
+          orientation="vertical"
+          style={{ width: "100%" }}
+          size={16}
+        >
           <div className="eval-drawer-meta">
             <span className="eval-target-inline">
               目标：
@@ -916,9 +947,11 @@ export function EvaluationResultDrawer({
                                     ? `模型 ${content.modelId}`
                                     : content?.text
                                       ? content.text.slice(0, 60)
-                                      : trajectory.contentAccess
-                                        ? (ev.callId ?? "—")
-                                        : "（正文已脱敏）"}
+                                      : content?.reasoning
+                                        ? content.reasoning.slice(0, 60)
+                                        : trajectory.contentAccess
+                                          ? (ev.callId ?? "—")
+                                          : "（正文已脱敏）"}
                               </span>
                               <span className="eval-mono eval-traj-time">
                                 {formatTimestamp(ev.occurredAt)}
@@ -951,19 +984,22 @@ export function EvaluationResultDrawer({
                             setTrajMode(opened ? "all" : "key");
                           }}
                         >
-                          <summary>消息增量（{deltaEvents.length} 条，默认折叠）</summary>
+                          <summary>{formatDeltaGroupSummary(deltaEvents)}</summary>
                           <div className="eval-traj-delta-list">
                             {deltaEvents.map((ev) => {
                               const content: TrajectoryEventContent | undefined =
                                 trajectory.contentAccess && "content" in ev
                                   ? (ev.content as TrajectoryEventContent | undefined)
                                   : undefined;
+                              const deltaPayload =
+                                content?.text ?? content?.reasoning ?? "（无文本载荷）";
                               return (
                                 <div key={`${ev.sequence}-${ev.kind}`}>
-                                  <span className="eval-mono">#{ev.sequence}</span>
-                                  {trajectory.contentAccess
-                                    ? (content?.text ?? "（无文本载荷）")
-                                    : "（正文已脱敏）"}
+                                  <span className="eval-mono">#{ev.sequence}</span>{" "}
+                                  <span className="eval-traj-delta-kind">{ev.kind}</span>{" "}
+                                  <span>
+                                    {trajectory.contentAccess ? deltaPayload : "（正文已脱敏）"}
+                                  </span>
                                 </div>
                               );
                             })}

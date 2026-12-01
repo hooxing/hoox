@@ -388,6 +388,30 @@ export class PgAdminControlRepository
     private readonly legacyModelApiKey?: string,
   ) {}
 
+  async resolveActor(
+    userId: string,
+  ): Promise<{ readonly displayName: string; readonly email: string } | undefined> {
+    try {
+      return await withControlTransaction(
+        this.pool,
+        userId,
+        async (client) => {
+          const result = await client.query<{
+            readonly display_name: string;
+            readonly email: string;
+          }>(`SELECT display_name,email FROM user_accounts WHERE user_id=$1`, [userId]);
+          const row = result.rows[0];
+          return row === undefined
+            ? undefined
+            : { displayName: row.display_name, email: row.email };
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      throw mapPersistenceError(error, "读取当前后台操作人身份");
+    }
+  }
+
   async resolveRole(userId: string): Promise<ControlOperatorRole | undefined> {
     try {
       return await withControlTransaction(

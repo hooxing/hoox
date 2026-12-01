@@ -1166,7 +1166,7 @@ function mapSubmission(
     compatibility: row.compatibility,
     sourceUrl: row.source_url,
     sourceRevision: row.source_revision,
-    licenseSpdx: row.license_spdx,
+    ...(row.license_spdx == null ? {} : { licenseSpdx: row.license_spdx }),
     status: row.status,
     securityStatus: "restricted",
     packageDigest: row.package_digest,

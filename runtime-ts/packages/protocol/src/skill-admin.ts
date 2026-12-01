@@ -19,7 +19,6 @@ const SkillCompatibilitySchema = Type.String({ minLength: 1, maxLength: 500 });
 // URL 的 http/https 语义与规范化由领域层校验，协议层只限制输入规模。
 const SkillSourceUrlSchema = Type.String({ minLength: 1, maxLength: 2_048 });
 const SkillSourceRevisionSchema = Type.String({ minLength: 1, maxLength: 200 });
-const SkillLicenseSpdxSchema = Type.String({ minLength: 1, maxLength: 100 });
 const VersionTokenSchema = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const SkillPackagePathSchema = Type.String({
   minLength: 1,
@@ -72,7 +71,7 @@ export const CreateSkillSubmissionRequestSchema = Type.Object(
     compatibility: Type.Optional(SkillCompatibilitySchema),
     sourceUrl: Type.Optional(SkillSourceUrlSchema),
     sourceRevision: Type.Optional(SkillSourceRevisionSchema),
-    licenseSpdx: SkillLicenseSpdxSchema,
+    licenseSpdx: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
     files: Type.Array(SkillSubmissionFileRequestSchema, {
       minItems: 1,
       maxItems: MAX_SKILL_SUBMISSION_FILES,
@@ -104,7 +103,7 @@ export const SkillSubmissionDtoSchema = Type.Object(
     compatibility: SkillCompatibilitySchema,
     sourceUrl: Type.String({ maxLength: 2_048 }),
     sourceRevision: Type.String({ maxLength: 200 }),
-    licenseSpdx: SkillLicenseSpdxSchema,
+    licenseSpdx: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
     status: SkillPublicationStatusSchema,
     securityStatus: Type.Literal("restricted"),
     packageDigest: Sha256DigestSchema,

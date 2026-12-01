@@ -103,6 +103,7 @@ describe("管理员 Skill 发布协议", () => {
       version: _version,
       sourceUrl: _sourceUrl,
       sourceRevision: _sourceRevision,
+      licenseSpdx: _licenseSpdx,
       ...minimalRequest
     } = createRequest;
     expect(Value.Check(CreateSkillSubmissionRequestSchema, minimalRequest)).toBe(true);

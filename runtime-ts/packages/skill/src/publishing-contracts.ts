@@ -12,7 +12,7 @@ export type SkillPublicationStatus =
 export interface SkillPublicationSource {
   readonly sourceUrl: string;
   readonly sourceRevision: string;
-  readonly licenseSpdx: string;
+  readonly licenseSpdx?: string;
 }
 
 export interface SkillPublicationMetadata extends SkillPublicationSource {

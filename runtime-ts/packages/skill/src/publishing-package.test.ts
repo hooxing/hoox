@@ -22,6 +22,15 @@ function file(path: string, body: string, mediaType = "text/plain"): SkillPublic
 }
 
 describe("管理员 Skill 发布包校验", () => {
+  it("许可证缺省时仍可验证并生成 Skill 包", () => {
+    const { licenseSpdx: _licenseSpdx, ...metadataWithoutLicense } = metadata;
+    const result = validateSkillPublicationPackage({
+      metadata: metadataWithoutLicense,
+      files: [file("SKILL.md", "# Review\n")],
+    });
+    expect(result.metadata).not.toHaveProperty("licenseSpdx");
+  });
+
   it("按规范路径排序并生成绑定元数据与文件摘要的确定性清单", () => {
     const first = validateSkillPublicationPackage({
       metadata,
@@ -29,7 +38,7 @@ describe("管理员 Skill 发布包校验", () => {
     });
     const second = validateSkillPublicationPackage({
       metadata: {
-        licenseSpdx: metadata.licenseSpdx,
+        ...(metadata.licenseSpdx === undefined ? {} : { licenseSpdx: metadata.licenseSpdx }),
         sourceRevision: metadata.sourceRevision,
         sourceUrl: metadata.sourceUrl,
         compatibility: metadata.compatibility,

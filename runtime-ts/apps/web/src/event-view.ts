@@ -266,7 +266,7 @@ export function createConversationProjector() {
           const message = text(payload?.message);
           if (message !== undefined) {
             blocks.push({
-              id: event.eventId,
+              id: `runtime-notice-${event.eventId}`,
               type: "answer",
               text: message,
               status: "completed",

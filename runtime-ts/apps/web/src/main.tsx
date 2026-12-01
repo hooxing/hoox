@@ -469,6 +469,7 @@ function AuthenticatedWorkspace({
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
+  const runReconcileRef = useRef<(() => void) | undefined>(undefined);
   const runExecutionStatusRef = useRef<Run["executionStatus"]>(undefined);
   const navigationRef = useRef(new WorkspaceNavigation());
   const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
@@ -1041,6 +1042,8 @@ function AuthenticatedWorkspace({
         }
       }
     };
+    const requestReconciliation = () => void poll();
+    runReconcileRef.current = requestReconciliation;
     if (apiClient.streamEvents !== undefined) {
       let observedStatus: string | undefined;
       void followRunOutput({
@@ -1093,6 +1096,7 @@ function AuthenticatedWorkspace({
     void poll();
     return () => {
       stopped = true;
+      if (runReconcileRef.current === requestReconciliation) runReconcileRef.current = undefined;
       outputController.abort();
       currentRunPollRef.current.invalidate(pollGeneration);
       if (timer !== undefined) window.clearTimeout(timer);
@@ -1484,6 +1488,8 @@ function AuthenticatedWorkspace({
       const run = await apiClient.cancelRun(state.selectedThreadId, cancelledRun.id);
       if (navigationRef.current.isCurrent(expectedNavigation) && run.id === cancelledRun.id) {
         dispatch({ type: "run", run });
+        // recovery_required 已停止原轮询；结束动作成功后显式重启终态对账以发现 FIFO 后续 Run。
+        runReconcileRef.current?.();
       }
     } catch (reason) {
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(reason as ApiError);
@@ -1564,12 +1570,17 @@ function AuthenticatedWorkspace({
   const visiblePendingInputs = pendingInputs.filter(
     (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
   );
+  const queuedInputsWaitingForRecovery = visiblePendingInputs.map((message) =>
+    message.disposition === "queued" && state.run?.executionStatus === "recovery_required"
+      ? { ...message, waitingForPreviousRun: true }
+      : message,
+  );
   const renderedContentVersion = [
     state.artifacts.length,
     state.events.length,
     state.run?.updatedAt ?? "",
     state.threadContext?.length ?? 0,
-    visiblePendingInputs.length,
+    queuedInputsWaitingForRecovery.length,
   ].join(":");
   useLayoutEffect(() => {
     const runArea = runAreaRef.current;
@@ -1907,7 +1918,8 @@ function AuthenticatedWorkspace({
                     messages={state.threadContext ?? []}
                     {...(runFeedbackApi === undefined ? {} : { feedbackApi: runFeedbackApi })}
                     threadId={selected.id}
-                    pendingInputs={visiblePendingInputs}
+                    pendingInputs={queuedInputsWaitingForRecovery}
+                    onEndRun={() => void cancel()}
                     loadRunEvents={(runId) =>
                       loadAllRunEvents((after, limit) =>
                         apiClient.listEvents(selected.id, runId, after, limit),

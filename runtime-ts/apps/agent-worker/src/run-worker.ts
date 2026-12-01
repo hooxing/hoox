@@ -1591,17 +1591,41 @@ export class RunWorker {
         commandDigest: runtimeMutationDigest(unsigned),
       };
       let result: RuntimeMutationResult;
+      let failureType = "unavailable";
+      let sqlState: string | undefined;
       for (let attempt = 0; ; attempt += 1) {
         try {
           result = await measureExecutionPhase(context.phaseTiming, "runtime_persist", () =>
             this.dependencies.persistence.mutate(command),
           );
-        } catch {
+        } catch (error) {
           result = { outcome: "unavailable" };
+          const rawName = error instanceof Error ? error.name : typeof error;
+          failureType = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(rawName) ? rawName : "Error";
+          const rawCode =
+            typeof error === "object" && error !== null && "code" in error
+              ? (error as { readonly code?: unknown }).code
+              : undefined;
+          sqlState = typeof rawCode === "string" && /^\d{5}$/u.test(rawCode) ? rawCode : undefined;
         }
         if (result.outcome !== "unavailable") break;
         const retryDelay = MUTATION_UNAVAILABLE_RETRY_DELAYS_MS[attempt];
-        if (retryDelay === undefined) return result;
+        if (retryDelay === undefined) {
+          console.warn(
+            JSON.stringify({
+              event: "run.persistence_mutation_unavailable",
+              tenantId: context.scope.tenantId,
+              threadId: context.scope.threadId,
+              runId: context.scope.runId,
+              attemptId: context.attemptId,
+              stage: context.actualCommittedStage,
+              retries: attempt,
+              failureType,
+              ...(sqlState === undefined ? {} : { sqlState }),
+            }),
+          );
+          return result;
+        }
         // unavailable 明确表示事务没有提交；同一 durable lane 内只能重放字节相同的
         // 幂等命令。四次尝试的最坏连接等待仍小于 30 秒默认租约，避免阻塞 heartbeat 过期。
         await delay(retryDelay);
@@ -2116,9 +2140,22 @@ export class RunWorker {
       outbox: [...outbox, alertOutbox(context, code)],
       releaseFences: true,
     });
-    return isApplied(mutation)
-      ? { outcome: "recovery_required", code }
-      : await this.handleMutationFailure(mutation);
+    if (!isApplied(mutation)) return await this.handleMutationFailure(mutation);
+    if (code === "PERSISTENCE_UNAVAILABLE") {
+      // 错误正文可能包含 SQL、请求或凭据片段；只记录可关联的稳定运行标识与执行阶段。
+      console.warn(
+        JSON.stringify({
+          event: "run.recovery_required",
+          code,
+          tenantId: context.scope.tenantId,
+          threadId: context.scope.threadId,
+          runId: context.scope.runId,
+          attemptId: context.attemptId,
+          stage: context.actualCommittedStage,
+        }),
+      );
+    }
+    return { outcome: "recovery_required", code };
   }
 
   private async handleMutationFailure(result: RuntimeMutationResult): Promise<RunWorkerResult> {

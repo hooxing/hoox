@@ -178,7 +178,7 @@ try {
     "--rm",
     "minio-init",
   ]);
-  console.log("收紧隔离数据库的 PUBLIC 权限，再准备迁移依赖、数据库角色并运行迁移。");
+  console.log("收紧隔离数据库的 PUBLIC 权限，构建迁移依赖、准备数据库角色与专用 Schema，再运行迁移。");
   run("docker", [
     "compose",
     "--project-name",
@@ -199,7 +199,27 @@ try {
     "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE agent_runtime_dev FROM PUBLIC; REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC;",
   ]);
   run("corepack", ["pnpm", "--filter", "@hoox/persistence^...", "build"]);
-  run("corepack", ["pnpm", "db:setup"]);
+  run("corepack", ["pnpm", "db:roles:bootstrap"]);
+  run("docker", [
+    "compose",
+    "--project-name",
+    project,
+    "--env-file",
+    envPath,
+    "-f",
+    compose,
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "--username",
+    "database_admin",
+    "--dbname",
+    "agent_runtime_dev",
+    "--command",
+    "CREATE SCHEMA agent_runtime AUTHORIZATION agent_runtime_migrator_local;",
+  ]);
+  run("corepack", ["pnpm", "db:migrate:up"]);
   console.log("构建并启动 API、Web、后台、Worker 与 Scheduler。");
   run("corepack", ["pnpm", "dev:up", "--no-browser"]);
   console.log(`快速开始环境已就绪： http://127.0.0.1:4174/admin/

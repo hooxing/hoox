@@ -65,7 +65,7 @@ Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently
    ```sh
    corepack pnpm quickstart
    ```
-   The first run generates random local credentials stored only in a permission-restricted `.env`. Port conflicts, or existing containers/volumes in the `hoox-quickstart` project, stop startup; the script never takes over or removes existing resources. Containers and volumes created by each run carry a unique ownership marker. Services bind to loopback.
+   The first run writes random local credentials and the Compose project name to a permission-restricted `.env`. The project name is derived from the absolute repository path and remains fixed there, so each clone/worktree gets separate project resources and volumes. Existing containers/volumes in this clone’s project or a host-port conflict stop startup; the script never takes over or removes existing resources or kills processes. Containers and volumes created by each run carry a unique ownership marker. Services bind to loopback.
 3. Open `http://127.0.0.1:4174/admin/`, create the local administrator using the existing first-run setup, then configure a model provider, model, and API key. Loopback setup does not require an installation token.
 4. In **Agent Configuration**, choose **Import YAML** and import `examples/agents/general-work-assistant.yaml`; publish it as needed and start a conversation. Import is explicit and does not modify existing Agents. Configure a Sandbox before requesting generated/downloadable files.
 

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { quickstartProjectName } from "./quickstart-project.mjs";
 
 function docker(args) {
   const result = spawnSync("docker", args, { encoding: "utf8" });
@@ -10,20 +11,35 @@ if (!existsSync(".env")) {
   console.log("Quickstart did not create an environment; no cleanup needed.");
   process.exit(0);
 }
-const ownerId = readFileSync(".env", "utf8").match(/^QUICKSTART_OWNER_ID=(.+)$/mu)?.[1];
-if (!ownerId) throw new Error("Quickstart owner ID is missing");
-const guardVolume = "hoox-quickstart-unowned-cleanup-guard";
+const env = readFileSync(".env", "utf8");
+const ownerId = env.match(/^QUICKSTART_OWNER_ID=(.+)$/mu)?.[1];
+const project = env.match(/^QUICKSTART_COMPOSE_PROJECT_NAME=(.+)$/mu)?.[1];
+if (!ownerId || !project) throw new Error("Quickstart ownership metadata is missing");
+const secondProject = quickstartProjectName(`${process.cwd()}-independent-copy`);
+if (secondProject === project)
+  throw new Error("Different repository roots produced the same Compose project name");
+const guardVolume = "quickstart-unowned-cleanup-guard";
+const secondProjectVolume = `${secondProject}_isolation_guard`;
 const guardContainer = docker([
   "create",
   "--name",
-  "hoox-quickstart-unowned-cleanup-guard",
+  "quickstart-unowned-cleanup-guard",
   "--label",
-  "com.docker.compose.project=hoox-quickstart",
+  `com.docker.compose.project=${project}`,
   "postgres:17.12-alpine",
 ])[0];
-docker(["volume", "create", "--label", "com.docker.compose.project=hoox-quickstart", guardVolume]);
-const beforeContainers = docker(["ps", "-aq"]);
-const beforeVolumes = docker(["volume", "ls", "-q"]);
+docker(["volume", "create", "--label", `com.docker.compose.project=${project}`, guardVolume]);
+docker([
+  "volume",
+  "create",
+  "--label",
+  `com.docker.compose.project=${secondProject}`,
+  "--label",
+  "com.hoox.quickstart.owner=independent-run-marker",
+  secondProjectVolume,
+]);
+const baselineContainers = docker(["ps", "-aq"]);
+const baselineVolumes = docker(["volume", "ls", "-q"]);
 const ownedContainers = docker([
   "ps",
   "-aq",
@@ -41,24 +57,28 @@ const clean = spawnSync("corepack", ["pnpm", "quickstart:clean", "--", "--yes"],
   stdio: "inherit",
 });
 if (clean.status !== 0) throw new Error("Marked-resource cleanup failed");
-const afterContainers = docker(["ps", "-aq"]);
-const afterVolumes = docker(["volume", "ls", "-q"]);
-if (!afterVolumes.includes(guardVolume))
-  throw new Error("Cleanup removed an unowned project volume");
-if (!afterContainers.includes(guardContainer.slice(0, 12)))
-  throw new Error("Cleanup removed an unowned project container");
-docker(["volume", "rm", guardVolume]);
+const afterCleanupContainers = docker(["ps", "-aq"]);
+const afterCleanupVolumes = docker(["volume", "ls", "-q"]);
+if (!afterCleanupVolumes.includes(guardVolume))
+  throw new Error("Cleanup removed an unowned volume in this project");
+if (!afterCleanupVolumes.includes(secondProjectVolume))
+  throw new Error("Cleanup affected a volume from another Compose project");
+if (!afterCleanupContainers.includes(guardContainer.slice(0, 12)))
+  throw new Error("Cleanup removed an unowned container in this project");
+docker(["volume", "rm", guardVolume, secondProjectVolume]);
 docker(["rm", guardContainer]);
+const finalContainers = docker(["ps", "-aq"]);
+const finalVolumes = docker(["volume", "ls", "-q"]);
 if (
-  JSON.stringify(afterContainers) !==
-  JSON.stringify(beforeContainers.filter((id) => !ownedContainers.includes(id)))
+  JSON.stringify(finalContainers) !==
+  JSON.stringify(baselineContainers.filter((id) => !ownedContainers.includes(id)))
 )
   throw new Error("Cleanup changed containers beyond this Quickstart owner marker");
 if (
-  JSON.stringify(afterVolumes) !==
-  JSON.stringify(beforeVolumes.filter((name) => !ownedVolumes.includes(name)))
+  JSON.stringify(finalVolumes) !==
+  JSON.stringify(baselineVolumes.filter((name) => !ownedVolumes.includes(name)))
 )
   throw new Error("Cleanup changed volumes beyond this Quickstart owner marker");
 console.log(
-  `Cleanup verified: removed only ${ownedContainers.length} marked containers and ${ownedVolumes.length} marked volumes.`,
+  `Cleanup verified: removed only ${ownedContainers.length} marked containers and ${ownedVolumes.length} marked volumes; project ${secondProject} remained isolated.`,
 );

@@ -93,7 +93,7 @@ flowchart LR
    ```sh
    corepack pnpm quickstart
    ```
-   首次运行会生成随机本地凭据并仅写入 `.env`（文件权限受限），端口冲突或 `hoox-quickstart` project 已有容器/卷时会停止并提示，不会接管或清理既有资源。每次创建的容器和卷带有本次随机所有权标记；数据库和对象存储只绑定回环地址。
+   首次运行会生成随机本地凭据并仅写入 `.env`（文件权限受限）。Compose project 名由仓库绝对路径生成并写入 `.env` 固定，不同 clone/worktree 使用不同 project 名和卷；若本 clone 的 project 已有容器/卷，启动会停止并提示，不会接管或清理既有资源。端口仍是固定本地端口，冲突时停止退出，不会杀进程。每次创建的容器和卷带有本次随机所有权标记；数据库和对象存储只绑定回环地址。
 3. 打开 `http://127.0.0.1:4174/admin/`，按本机首次设置流程创建管理员；回环访问不需要安装令牌。后台配置模型 Provider、模型和 API Key。
 4. 在后台「Agent 配置」选择「导入 YAML」，导入 `examples/agents/general-work-assistant.yaml`，再按需发布并开始对话。导入是显式操作，不会修改已有 Agent；要生成/下载文件，请先配置 Sandbox。
 

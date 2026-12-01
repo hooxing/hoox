@@ -49,22 +49,25 @@ try {
     );
   const env = await readFile(".env", "utf8");
   const ownerId = env.match(/^QUICKSTART_OWNER_ID=(.+)$/mu)?.[1];
+  const project = env.match(/^QUICKSTART_COMPOSE_PROJECT_NAME=(.+)$/mu)?.[1];
   if (!ownerId || !/^[0-9a-f-]{36}$/iu.test(ownerId))
     throw new Error(".env 缺少有效 QUICKSTART_OWNER_ID；为保护数据，拒绝清理。");
+  if (!project || !/^hoox-quickstart-[0-9a-f]{16}$/u.test(project))
+    throw new Error(".env 缺少有效 QUICKSTART_COMPOSE_PROJECT_NAME；为保护数据，拒绝清理。");
   const containers = docker(["ps", "-aq", "--filter", `label=${ownerLabel}=${ownerId}`]);
   const volumes = docker(["volume", "ls", "-q", "--filter", `label=${ownerLabel}=${ownerId}`]);
   const unownedContainers = docker([
     "ps",
     "-aq",
     "--filter",
-    "label=com.docker.compose.project=hoox-quickstart",
+    `label=com.docker.compose.project=${project}`,
   ]).filter((id) => !containers.includes(id));
   const unownedVolumes = docker([
     "volume",
     "ls",
     "-q",
     "--filter",
-    "label=com.docker.compose.project=hoox-quickstart",
+    `label=com.docker.compose.project=${project}`,
   ]).filter((name) => !volumes.includes(name));
   console.log("将删除以下仅属于本次 Quickstart 标记的资源：");
   console.log(`容器：${containers.length ? containers.join(", ") : "（无）"}`);

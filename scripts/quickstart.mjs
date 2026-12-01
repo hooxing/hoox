@@ -4,11 +4,12 @@ import { constants } from "node:fs";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
+import { quickstartProjectName } from "./quickstart-project.mjs";
 
 const root = process.cwd();
 const compose = resolve(root, "docker-compose.quickstart.yml");
 const envPath = resolve(root, ".env");
-const project = "hoox-quickstart";
+const project = quickstartProjectName(root);
 const appPorts = [3001, 3003, 4173, 4174];
 const args = process.argv.slice(2);
 if (args.some((arg) => arg !== "--" && arg !== "--no-browser")) {
@@ -97,6 +98,7 @@ try {
   };
   const env = {
     QUICKSTART_OWNER_ID: ownerId,
+    QUICKSTART_COMPOSE_PROJECT_NAME: project,
     POSTGRES_HOST_PORT: String(ports.POSTGRES_HOST_PORT),
     POSTGRES_BOOTSTRAP_USER: "database_admin",
     POSTGRES_BOOTSTRAP_PASSWORD: bootstrapPassword,
@@ -260,7 +262,7 @@ try {
   });
   console.log(`快速开始环境已就绪： http://127.0.0.1:4174/admin/
 先创建本机管理员；随后配置模型。示例 Agent：后台「Agent 配置」→「导入 YAML」，选择 examples/agents/general-work-assistant.yaml。
-Compose project：hoox-quickstart；安全清理命令见 README 常见问题。`);
+Compose project：${project}；安全清理命令见 README 常见问题。`);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

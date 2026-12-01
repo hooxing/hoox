@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { quickstartProjectName } from "./quickstart-project.mjs";
 
-const project = "hoox-quickstart";
+const project = quickstartProjectName(process.cwd());
 const guardVolume = "hoox-quickstart-preexisting-guard";
 function run(args, allowFailure = false) {
   const result = spawnSync(args[0], args.slice(1), { encoding: "utf8" });

@@ -60,6 +60,7 @@ function createAgentFixture(): AgentDefinitionApiContract {
     memory: { mode: "platform_default" as const },
   };
   return {
+    getAgentAccess: vi.fn(async () => ({ canRead: true, canWrite: true, canPublish: true })),
     listAgentDefinitions: vi.fn(async () => ({
       canManage: true,
       defaultHarnessPrompt: "1. 仅使用本次 Session 声明的工具。",

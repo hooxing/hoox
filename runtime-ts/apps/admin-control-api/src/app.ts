@@ -697,6 +697,19 @@ export function createAdminControlApiApp(
       });
     });
   }
+  app.get("/v1/admin/control/agent-access", async (request) => {
+    const principal = await resolvePrincipal(request);
+    if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+    const role = await dependencies.controlAccess?.resolveRole(principal.userId);
+    const roleCanRead = role !== undefined;
+    const roleCanWrite = role === "operator" || role === "admin";
+    const tokenScopes = principal.adminAccessToken?.scopes;
+    const canRead =
+      roleCanRead && (tokenScopes === undefined || tokenScopes.includes("agent-config:read"));
+    const canWrite =
+      roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
+    return success(request, { canRead, canWrite, canPublish: canWrite });
+  });
   if (dependencies.accessTokens !== undefined) {
     app.get<{
       Querystring: {
@@ -1091,10 +1104,12 @@ async function resolveAdminPrincipal(
   const token = principal.adminAccessToken;
   const role = await dependencies.controlAccess?.resolveRole(principal.userId);
   const scope = requiredAgentConfigurationScope(request.method, path, body);
+  const isAgentAccessProbe = request.method === "GET" && path === "/v1/admin/control/agent-access";
   const scopeAllowed =
     role !== undefined &&
     scope !== undefined &&
-    token.scopes.includes(scope) &&
+    (token.scopes.includes(scope) ||
+      (isAgentAccessProbe && token.scopes.includes("agent-config:write"))) &&
     (scope !== "agent-config:write" || role === "admin" || role === "operator");
   await dependencies.accessTokens?.finishUse(
     {
@@ -1118,6 +1133,7 @@ function requiredAgentConfigurationScope(
   const routeKey = `${method} ${route}`;
   const readRoutes = new Set([
     `GET ${agentDefinitionBase}`,
+    "GET /v1/admin/control/agent-access",
     `GET ${agentDefinitionBase}/:definitionId/revisions`,
     `GET ${agentDefinitionBase}/:definitionId/revisions/:revisionId`,
     `GET ${agentDefinitionBase}/:definitionId/revisions/:revisionId/export`,

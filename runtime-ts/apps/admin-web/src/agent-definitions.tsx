@@ -69,7 +69,7 @@ import {
   usePurgeAgentSession,
   utf8ByteLength,
 } from "./agent-harness.js";
-import type { SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   defaultEvaluationRedesignApi,
@@ -235,22 +235,45 @@ function SessionAgentDefinitionsPage({
   }, [access]);
 
   const query = useQuery({
-    // 权限复核不能复用 Playground 不带期限的名单请求。
-    queryKey: [...listKey(session), "permissions"],
-    networkMode: "always",
-    queryFn: ({ signal }) =>
-      access.verify(signal, (readSignal) => api.listAgentDefinitions(readSignal)),
+    queryKey: listKey(session),
+    queryFn: ({ signal }) => api.listAgentDefinitions(signal),
     enabled: !denied,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
-    // 名单用于区分可管理与只读；没有同等权限语义的轻量接口。
+    retry: false,
+  });
+  const permissionQuery = useQuery({
+    queryKey: [...listKey(session), "permissions"],
+    networkMode: "always",
+    queryFn: ({ signal }) =>
+      access.verify(signal, async (readSignal) => {
+        const permissions = await api.getAgentAccess(readSignal);
+        if (!permissions.canRead) throw new AdminApiError("当前账号无权读取 Agent。", 403, false);
+        return { ...permissions, canManage: permissions.canWrite };
+      }),
+    enabled: !denied,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
     refetchInterval: access.permissionInterval,
     retry: false,
   });
 
-  const refetchList = query.refetch;
+  useEffect(() => {
+    if (
+      query.data !== undefined &&
+      accessState.canManage !== undefined &&
+      query.data.canManage !== accessState.canManage
+    ) {
+      // 权限变化后只刷新一次列表以切换到服务端允许的投影；常态复核不拉取 Agent 列表。
+      void query.refetch();
+    }
+  }, [accessState.canManage, query.data, query.refetch]);
+
+  const refetchList = permissionQuery.refetch;
   const revalidatePermissions = useCallback(async () => {
     const result = await refetchList({ cancelRefetch: false });
     // 404 可能合并进已取样、但尚未提交查询结果的复核；旧成功不能吞掉新证据。
@@ -334,19 +357,22 @@ function SessionAgentDefinitionsPage({
 
   // 区分首次加载失败与周期复核的临时失败（超时/网络/5xx）：
   // 首次无数据时展示整页错误；已有数据时保留页面与草稿，只提示正在重新连接并暂禁写入与导出。
-  if (query.isError && !query.data)
+  if (
+    (query.isError && !query.data) ||
+    (permissionQuery.isError && !accessState.canManage && !query.data)
+  )
     return (
       <Alert
         type="error"
         showIcon
-        title={query.error.message}
+        title={(permissionQuery.error ?? query.error)?.message ?? "后台服务暂时不可用。"}
         action={<Button onClick={() => void refetchList()}>重试</Button>}
       />
     );
   if (!query.data || query.data.canManage !== accessState.canManage) {
     return <Spin aria-label="正在读取 Agent 列表" />;
   }
-  const reconnecting = query.isError;
+  const reconnecting = permissionQuery.isError;
   const writeLocked = Boolean(agentWriteLock(accessState, "draft"));
   const reconnectingBanner = reconnecting ? (
     <Alert
@@ -354,7 +380,7 @@ function SessionAgentDefinitionsPage({
       showIcon
       title="正在重新连接，权限复核暂时失败，已保留当前草稿并暂时禁止写入与导出。"
       action={
-        <Button size="small" onClick={() => void refetchList({ cancelRefetch: false })}>
+        <Button size="small" onClick={() => void revalidatePermissions()}>
           立即重连
         </Button>
       }

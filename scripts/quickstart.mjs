@@ -178,7 +178,8 @@ try {
     "--rm",
     "minio-init",
   ]);
-  console.log("准备数据库角色并运行迁移。");
+  console.log("构建数据库迁移所需的工作区依赖，再准备角色并运行迁移。");
+  run("corepack", ["pnpm", "--filter", "@hoox/persistence^...", "build"]);
   run("corepack", ["pnpm", "db:setup"]);
   console.log("构建并启动 API、Web、后台、Worker 与 Scheduler。");
   run("corepack", ["pnpm", "dev:up", "--no-browser"]);

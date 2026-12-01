@@ -67,8 +67,8 @@ if (!afterCleanupVolumes.includes(secondProjectVolume))
   throw new Error("Cleanup affected a volume from another Compose project");
 if (!afterCleanupContainers.includes(guardContainer.slice(0, 12)))
   throw new Error("Cleanup removed an unowned container in this project");
-docker(["volume", "rm", guardVolume, secondProjectVolume]);
 docker(["rm", guardContainer]);
+docker(["volume", "rm", guardVolume, secondProjectVolume]);
 const finalContainers = docker(["ps", "-aq"]);
 const finalVolumes = docker(["volume", "ls", "-q"]);
 if (

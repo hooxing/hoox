@@ -211,11 +211,21 @@ function requiredControl<T extends HTMLInputElement | HTMLTextAreaElement | HTML
 }
 
 function navigationItem(container: HTMLElement, label: string): HTMLElement {
-  const item = [...container.querySelectorAll<HTMLElement>(".ant-menu-item")].find(
-    (candidate) => candidate.textContent?.trim() === label,
-  );
-  if (item === undefined) throw new Error(`${label}导航缺失`);
-  return item;
+  const findItem = () =>
+    [...container.querySelectorAll<HTMLElement>(".ant-menu-item")].find(
+      (candidate) => candidate.textContent?.trim() === label,
+    );
+  const direct = findItem();
+  if (direct !== undefined) return direct;
+  const platformTrigger = [
+    ...container.querySelectorAll<HTMLElement>(".ant-menu-submenu-title"),
+  ].find((candidate) => candidate.textContent?.trim() === "平台管理");
+  if (platformTrigger !== undefined) {
+    act(() => platformTrigger.click());
+    const nested = findItem();
+    if (nested !== undefined) return nested;
+  }
+  throw new Error(`${label}导航缺失`);
 }
 
 function runtimeSettingsRevision(enabledTools?: RuntimeToolName[]): RuntimeSettingsRevisionDto {
@@ -728,14 +738,14 @@ describe("统一平台管理导航", () => {
     unmount();
   });
 
-  it("工作台展示真实指标，隐藏内部配置和版本信息", async () => {
+  it("概览驾驶舱展示真实指标，隐藏内部配置和版本信息", async () => {
     const api = fixture();
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
-    act(() => root.render(<App controlApi={api} />));
+    act(() => root.render(<App controlApi={api} initialPath="/overview" />));
     await settle();
-    expect(container.textContent).toContain("累计 Run12");
+    expect(container.textContent).toContain("累计运行12");
     expect(container.textContent).not.toContain("Generation");
     expect(container.textContent).not.toContain("部署配置地图");
     expect(container.textContent).not.toContain("MODEL_API_KEY");
@@ -960,10 +970,10 @@ describe("统一平台管理导航", () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
-    act(() => root.render(<App controlApi={api} />));
+    act(() => root.render(<App controlApi={api} initialPath="/overview" />));
     await settle();
-    expect(container.querySelector(".active-stack")?.textContent).toContain(
-      hasMemory ? "记忆：Mem0" : "记忆：由部署配置管理",
+    expect(container.querySelector(".overview-ops-stack")?.textContent).toContain(
+      hasMemory ? "记忆服务：Mem0" : "记忆服务：由部署配置管理",
     );
     act(() => navigationItem(container, "记忆服务").click());
     await settle();
@@ -1904,6 +1914,87 @@ describe("统一平台管理导航", () => {
       true,
     );
     expect(container.textContent).toContain("操作未完成");
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("侧栏图标全局唯一、平台管理默认折叠并在访问概览时自动展开，顶栏展示真实操作人与工作台入口", async () => {
+    const api: AdminControlApiContract = {
+      ...fixture(),
+      getControlAccess: vi.fn(async () => ({
+        allowed: true,
+        actor: { displayName: "林晓", email: "linxiao@example.com" },
+      })),
+    };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    // 默认进入开始使用页，动态更新文档标题
+    expect(container.textContent).toContain("将你的第一个业务 Agent 上线");
+    expect(document.title).toContain("开始使用");
+    expect(document.title).toContain("管理后台");
+
+    // 顶栏移除部署类型噪音标签，展示工作台直达入口与真实操作人
+    expect(container.textContent).not.toContain("部署类型见服务端检测");
+    const workbenchLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
+    expect(workbenchLink).not.toBeNull();
+    expect(workbenchLink?.textContent).toContain("打开工作台");
+    expect(container.textContent).toContain("林晓");
+
+    // 平台管理默认折叠，点击展开后核验所有导航项图标唯一
+    const platformSubmenu = container.querySelector<HTMLElement>(".ant-menu-submenu-title");
+    expect(platformSubmenu?.textContent).toContain("平台管理");
+    expect(container.querySelector(".ant-menu-submenu-open")).toBeNull();
+    act(() => platformSubmenu?.click());
+    await settle();
+    expect(container.querySelector(".ant-menu-submenu-open")).not.toBeNull();
+
+    const menuIcons = [
+      ...container.querySelectorAll<HTMLElement>(
+        ".platform-sider .ant-menu-item .anticon, .platform-sider .ant-menu-submenu-title .anticon",
+      ),
+    ]
+      .map((icon) => icon.getAttribute("aria-label") ?? icon.className)
+      .filter((value) => value.length > 0);
+    expect(menuIcons.length).toBeGreaterThanOrEqual(18);
+    expect(new Set(menuIcons).size).toBe(menuIcons.length);
+
+    // 进入概览驾驶舱：展示 4×2 指标、可点击状态芯片并支持跳转
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    expect(document.title).toContain("概览驾驶舱");
+    expect(container.textContent).toContain("累计运行");
+    expect(container.textContent).toContain("24h 成功运行");
+
+    const modelChip = [...container.querySelectorAll<HTMLButtonElement>("button")].find((node) =>
+      node.textContent?.includes("默认模型"),
+    );
+    expect(modelChip).toBeDefined();
+    act(() => modelChip?.click());
+    await settle();
+    expect(document.title).toContain("模型服务");
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("access 接口省略 actor 时顶栏优雅降级显示「管理员」", async () => {
+    const api: AdminControlApiContract = {
+      ...fixture(),
+      getControlAccess: vi.fn(async () => ({ allowed: true })),
+    };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    const actorPill = container.querySelector(".platform-operator");
+    expect(actorPill?.textContent).toContain("管理员");
 
     act(() => root.unmount());
     container.remove();

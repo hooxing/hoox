@@ -1,3 +1,4 @@
+import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
@@ -63,11 +64,13 @@ import {
   HARNESS_DEFAULT_DISPLAY_LABEL,
   isAgentDraftWorkspaceDirty,
   isNotFoundError,
+  isSupersededDraft,
   MAX_DIFF_EXPANDED_LINES,
   useAgentSessionIdentity,
   usePurgeAgentSession,
   utf8ByteLength,
 } from "./agent-harness.js";
+import type { SkillAdminApiContract } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   defaultEvaluationRedesignApi,
@@ -86,6 +89,7 @@ import {
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
+import { formatAgentCreator } from "./skill-version-format.js";
 
 export const agentStatusLabels = {
   draft: "草稿",
@@ -150,9 +154,11 @@ type AgentDefinitionsPageProps = {
     | { readonly kind: "list" | "create" }
     | { readonly kind: "detail"; readonly id: string };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
+  readonly skillApi?: SkillAdminApiContract | undefined;
   readonly loadAgentMetrics?:
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
+  readonly loadDefaultModelSummary?: (() => Promise<string | undefined>) | undefined;
   readonly onOpen: (id?: string) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -181,7 +187,9 @@ function SessionAgentDefinitionsPage({
   api,
   destination,
   evaluationRedesignApi,
+  skillApi,
   loadAgentMetrics,
+  loadDefaultModelSummary,
   onOpen,
   onBack,
   onOpenPlayground,
@@ -298,6 +306,18 @@ function SessionAgentDefinitionsPage({
     }
   }, [client, permissionScope, session]);
 
+  const defaultModelQuery = useQuery({
+    queryKey: agentSessionKey(session, "default-model-summary"),
+    queryFn: () => loadDefaultModelSummary?.() ?? Promise.resolve(undefined),
+    enabled:
+      !denied &&
+      typeof loadDefaultModelSummary === "function" &&
+      (destination.kind === "create" || destination.kind === "detail"),
+    staleTime: 30_000,
+    gcTime: 0,
+    retry: false,
+  });
+
   if (denied) {
     return <Alert type="error" showIcon title="会话已失效或权限已变更，请重新登录后刷新。" />;
   }
@@ -356,10 +376,15 @@ function SessionAgentDefinitionsPage({
             return result.isSuccess && result.data.canManage;
           }}
           defaultHarnessPrompt={defaultHarnessPrompt}
+          defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
+          skillApi={skillApi}
+          onSkillPublished={() => {
+            void refetchList({ cancelRefetch: false });
+          }}
           onOpen={onOpen}
           onBack={onBack}
         />
@@ -381,10 +406,15 @@ function SessionAgentDefinitionsPage({
           id={destination.id}
           canManage={canManage}
           defaultHarnessPrompt={defaultHarnessPrompt}
+          defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
+          skillApi={skillApi}
+          onSkillPublished={() => {
+            void refetchList({ cancelRefetch: false });
+          }}
           evaluationRedesignApi={evaluationRedesignApi}
           loadAgentMetrics={loadAgentMetrics}
           onRevalidatePermissions={revalidatePermissions}
@@ -410,8 +440,9 @@ function SessionAgentDefinitionsPage({
     if (statusFilter !== "all" && definition.status !== statusFilter) return false;
     if (scopeFilter !== "all" && definition.availability.mode !== scopeFilter) return false;
     if (keyword) {
+      const creatorName = formatAgentCreator(revision);
       const haystack =
-        `${revision?.displayName ?? ""} ${revision?.versionNotes ?? ""} ${revision?.createdBy ?? ""} ${definition.id}`.toLocaleLowerCase();
+        `${revision?.displayName ?? ""} ${revision?.versionNotes ?? ""} ${creatorName} ${definition.id}`.toLocaleLowerCase();
       if (!haystack.includes(keyword)) return false;
     }
     return true;
@@ -424,7 +455,7 @@ function SessionAgentDefinitionsPage({
         <div>
           <Typography.Title level={2}>Agent 列表</Typography.Title>
           <Typography.Text type="secondary">
-            管理平台内所有 Agent 定义的发布状态、当前版本与 Tenant 开放范围。
+            管理平台内所有 Agent 的发布状态、当前版本与租户开放范围。
           </Typography.Text>
         </div>
         {canManage && (
@@ -456,7 +487,7 @@ function SessionAgentDefinitionsPage({
         />
       )}
       {items.length === 0 ? (
-        <Empty description="没有可查看的 Agent 定义" />
+        <Empty description="没有可查看的 Agent" />
       ) : (
         <section className="agent-list-panel">
           <div className="agent-list-toolbar">
@@ -503,8 +534,8 @@ function SessionAgentDefinitionsPage({
                 }
               >
                 <option value="all">全部可用范围</option>
-                <option value="all_tenants">全部 Tenant</option>
-                <option value="selected_tenants">指定 Tenant</option>
+                <option value="all_tenants">全部租户</option>
+                <option value="selected_tenants">指定租户</option>
               </select>
             </label>
           </div>
@@ -514,17 +545,17 @@ function SessionAgentDefinitionsPage({
                 <tr>
                   <th style={{ width: "28%" }}>Agent</th>
                   <th style={{ width: "11%" }}>状态</th>
-                  <th style={{ width: "29%" }}>当前版本</th>
-                  <th style={{ width: "13%" }}>可用范围</th>
+                  <th style={{ width: "28%" }}>当前版本</th>
+                  <th style={{ width: "12%" }}>可用范围</th>
                   <th style={{ width: "11%" }}>最近更新</th>
-                  <th style={{ width: "8%", textAlign: "right" }}>操作</th>
+                  <th style={{ width: "10%", textAlign: "right" }}>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredItems.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="agent-table-empty">
-                      没有符合条件的 Agent 定义。
+                      没有符合条件的 Agent。
                     </td>
                   </tr>
                 ) : (
@@ -591,14 +622,24 @@ function SessionAgentDefinitionsPage({
                           <div>{formatAgentTimestamp(definition.updatedAt)}</div>
                           {revision && (
                             <div className="agent-muted-text agent-sub-meta">
-                              {revision.createdBy}
+                              {formatAgentCreator(revision)}
                             </div>
                           )}
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <Button size="small" onClick={() => onOpen(definition.id)}>
-                            查看详情
-                          </Button>
+                          <Space size={4}>
+                            {definition.status === "published" && (
+                              <Button
+                                size="small"
+                                href={`/app?agent=${encodeURIComponent(definition.id)}`}
+                              >
+                                工作台 <ExportOutlined />
+                              </Button>
+                            )}
+                            <Button size="small" onClick={() => onOpen(definition.id)}>
+                              查看详情
+                            </Button>
+                          </Space>
                         </td>
                       </tr>
                     );
@@ -691,7 +732,7 @@ function AgentConfigurationImport({
           if (!mountedRef.current) return;
           changeYaml("");
           await onImported(
-            definitionId ? "已追加新的草稿 Revision，未发布。" : "已导入新的 Agent 草稿，未发布。",
+            definitionId ? "已追加新的草稿版本，未发布。" : "已导入新的 Agent 草稿，未发布。",
           );
         },
       );
@@ -745,7 +786,7 @@ function AgentConfigurationImport({
               setValidation(undefined);
             }}
           >
-            <option value="">新建 Agent Definition</option>
+            <option value="">新建 Agent</option>
             {items.map(({ definition, revision }) => (
               <option key={definition.id} value={definition.id}>
                 追加到 {revision?.displayName ?? definition.id}（{definition.id}）
@@ -805,10 +846,13 @@ function CreateAgent({
   writeLocked,
   verifyCanManageAfterCreate,
   defaultHarnessPrompt,
+  defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
   externalToolOptions,
   skillOptions,
+  skillApi,
+  onSkillPublished,
   onOpen,
   onBack,
 }: {
@@ -819,10 +863,13 @@ function CreateAgent({
   readonly writeLocked: boolean;
   readonly verifyCanManageAfterCreate: () => Promise<boolean>;
   readonly defaultHarnessPrompt: string;
+  readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
+  readonly skillApi?: SkillAdminApiContract | undefined;
+  readonly onSkillPublished?: (() => void) | undefined;
   readonly onOpen: (id: string) => void;
   readonly onBack: () => void;
 }) {
@@ -864,9 +911,10 @@ function CreateAgent({
     <div className="agent-page agent-page-wide">
       <div className="agent-page-heading">
         <div>
-          <Typography.Title level={2}>新建 Agent 草稿</Typography.Title>
+          <Typography.Title level={2}>新建 Agent</Typography.Title>
           <Typography.Text type="secondary">
-            填写核心信息保存为第 1 版草稿；工具白名单与自带 Skill 可在创建后进入详情页配置。
+            支持在创建页一次配完展示信息、Agent 指令、模型、内置/外部工具与自带 Skill（含现场上传新
+            Skill），保存后即生成第 1 版草稿。
           </Typography.Text>
         </div>
         <Button onClick={onBack}>返回列表</Button>
@@ -874,10 +922,13 @@ function CreateAgent({
       <AgentDefinitionEditor
         mode="create"
         defaultHarnessPrompt={defaultHarnessPrompt}
+        defaultModelSummary={defaultModelSummary}
         builtinToolLimit={builtinToolLimit}
         pinnedModelOptions={pinnedModelOptions}
         externalToolOptions={externalToolOptions}
         skillOptions={skillOptions}
+        skillApi={skillApi}
+        onSkillPublished={onSkillPublished}
         saving={create.isPending}
         writeDisabled={writeLocked}
         onCancel={onBack}
@@ -977,10 +1028,13 @@ function AgentHistory({
   id,
   canManage,
   defaultHarnessPrompt,
+  defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
   externalToolOptions,
   skillOptions,
+  skillApi,
+  onSkillPublished,
   evaluationRedesignApi,
   loadAgentMetrics,
   onRevalidatePermissions,
@@ -997,10 +1051,13 @@ function AgentHistory({
   readonly id: string;
   readonly canManage: boolean;
   readonly defaultHarnessPrompt: string;
+  readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
+  readonly skillApi?: SkillAdminApiContract | undefined;
+  readonly onSkillPublished?: (() => void) | undefined;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly loadAgentMetrics?:
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
@@ -1090,6 +1147,13 @@ function AgentHistory({
   const [publishWarnings, setPublishWarnings] = useState<
     AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"]
   >([]);
+  const [publishedSuccess, setPublishedSuccess] = useState<{
+    readonly revision?: number | undefined;
+    readonly hasWarnings: boolean;
+  }>();
+  const [copiedWorkbenchLink, setCopiedWorkbenchLink] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
   const reasonId = useId();
   const [notice, setNotice] = useState<string>();
   const [transferError, setTransferError] = useState<string>();
@@ -1108,7 +1172,21 @@ function AgentHistory({
   );
   const definition = history.data?.definition;
   const currentSummary = items.find((item) => item.id === definition?.currentRevisionId);
-  const latestDraft = canManage ? items.find((item) => item.status === "draft") : undefined;
+  const currentPublishedRevision =
+    currentSummary?.status === "published" ? currentSummary.revision : undefined;
+  // 只有版本号严格晚于当前线上已发布版本的草稿才视为「待发布草稿」，避免发布新版后残留旧草稿触发催发横幅。
+  const latestDraft = canManage
+    ? items.find(
+        (item) =>
+          item.status === "draft" &&
+          (currentPublishedRevision === undefined || item.revision > currentPublishedRevision),
+      )
+    : undefined;
+  const supersededDrafts = useMemo(
+    () =>
+      canManage ? items.filter((item) => isSupersededDraft(item, currentPublishedRevision)) : [],
+    [canManage, currentPublishedRevision, items],
+  );
   const revisionMap = useMemo(() => buildRevisionLabelMap(items), [items]);
 
   const safeSelected =
@@ -1454,7 +1532,20 @@ function AgentHistory({
   const avatarText = Array.from(displayedName)[0] ?? "A";
   const busy = mutation.isPending;
   const nextRevisionNumber = (items[0]?.revision ?? 0) + 1;
-  const groupedHistory = groupConsecutiveDrafts(items);
+  const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
+  const workbenchUrl = `/app?agent=${encodeURIComponent(id)}`;
+  const isPublishedOverview =
+    definition.currentRevisionId !== undefined && resolvedOverviewRevision?.status === "published";
+  const copyWorkbenchLink = () => {
+    const shareUrl =
+      typeof window !== "undefined" ? `${window.location.origin}${workbenchUrl}` : workbenchUrl;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+    }
+    setCopiedWorkbenchLink(true);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedWorkbenchLink(false), 2200);
+  };
 
   const precheckRules = draftPrecheckQuery.data?.rules ?? [];
   const blockingCount = precheckRules.filter(
@@ -1501,7 +1592,11 @@ function AgentHistory({
     {
       key: "versions",
       label: "版本与发布",
-      ...(latestDraft ? { pill: { text: `草稿 v${latestDraft.revision}`, tone: "warn" } } : {}),
+      ...(latestDraft
+        ? { pill: { text: `草稿 v${latestDraft.revision}`, tone: "warn" } }
+        : currentPublishedRevision !== undefined
+          ? { pill: { text: `第 ${currentPublishedRevision} 版线上` } }
+          : {}),
     },
     ...(canManage
       ? [
@@ -1608,59 +1703,66 @@ function AgentHistory({
               <Tooltip
                 title={
                   <span style={{ whiteSpace: "pre-line" }}>
-                    {`Agent ID：${id}\n当前版本：${definition.currentRevisionId ?? "暂无"}\n配置变更次数：第 ${definition.generation} 次`}
+                    {`Agent ID：${id}\n当前线上版本：${currentPublishedRevision ? `第 ${currentPublishedRevision} 版` : "暂无"}`}
                   </span>
                 }
               >
-                <span className="agent-id-hint">
-                  标识与变更记录（第 {definition.generation} 次配置变更）
-                </span>
+                <span className="agent-id-hint">{availabilityText(definition.availability)}</span>
               </Tooltip>
+              <span>·</span>
+              <span>更新于 {formatAgentTimestamp(definition.updatedAt)}</span>
             </div>
           </div>
         </div>
 
-        {canManage && (
-          <Space wrap className="agent-head-actions">
-            {onOpenPlayground && (
-              <Button onClick={() => guardNavigation(onOpenPlayground)}>Playground 试跑</Button>
-            )}
-            {onOpenEvaluations && (
-              <Button onClick={() => guardNavigation(() => onOpenEvaluations(id))}>
-                查看评测记录
-              </Button>
-            )}
-            {definition.status !== "revoked" && !isEditing && (
-              <Button
-                disabled={writeLocked || !activeRevisionId}
-                onClick={() => {
-                  if (activeRevisionId) requestStartEditDraft(activeRevisionId);
-                }}
-              >
-                编辑为新草稿
-              </Button>
-            )}
-            {latestDraft && definition.status !== "revoked" && !isEditing && (
-              <Button
-                type="primary"
-                disabled={baselineLocked}
-                onClick={() =>
-                  setPublishTarget({
-                    revisionId: latestDraft.id,
-                    generation: definition.generation,
-                  })
-                }
-              >
-                发布
-              </Button>
-            )}
-            {definition.status === "published" && !isEditing && (
-              <Button disabled={baselineLocked} onClick={() => setDeactivateOpen(true)}>
-                停用 Agent
-              </Button>
-            )}
-          </Space>
-        )}
+        <Space wrap className="agent-head-actions">
+          {definition.status === "published" && !isEditing && (
+            <Button type="primary" href={workbenchUrl}>
+              在工作台打开 <ExportOutlined />
+            </Button>
+          )}
+          {canManage && (
+            <>
+              {onOpenPlayground && (
+                <Button onClick={() => guardNavigation(onOpenPlayground)}>Playground 试跑</Button>
+              )}
+              {onOpenEvaluations && (
+                <Button onClick={() => guardNavigation(() => onOpenEvaluations(id))}>
+                  查看评测记录
+                </Button>
+              )}
+              {definition.status !== "revoked" && !isEditing && (
+                <Button
+                  disabled={writeLocked || !activeRevisionId}
+                  onClick={() => {
+                    if (activeRevisionId) requestStartEditDraft(activeRevisionId);
+                  }}
+                >
+                  编辑为新草稿
+                </Button>
+              )}
+              {latestDraft && definition.status !== "revoked" && !isEditing && (
+                <Button
+                  type="primary"
+                  disabled={baselineLocked}
+                  onClick={() =>
+                    setPublishTarget({
+                      revisionId: latestDraft.id,
+                      generation: definition.generation,
+                    })
+                  }
+                >
+                  发布
+                </Button>
+              )}
+              {definition.status === "published" && !isEditing && (
+                <Button disabled={baselineLocked} onClick={() => setDeactivateOpen(true)}>
+                  停用 Agent
+                </Button>
+              )}
+            </>
+          )}
+        </Space>
       </div>
 
       {/* 统一 5 标签栏 */}
@@ -1695,6 +1797,36 @@ function AgentHistory({
             </Button>
           }
         />
+      )}
+      {publishedSuccess && (
+        <section className="agent-publish-success-bar" role="status" aria-label="发布成功提示">
+          <div className="agent-publish-success-copy">
+            <strong>
+              {publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "版本"}已发布上线
+            </strong>
+            <span>
+              当前对<strong>{availabilityText(definition.availability)}</strong>生效。
+              {supersededDrafts.length > 0
+                ? `早期未发布的 ${supersededDrafts.length} 个草稿已自动收起并标为「已被取代」。`
+                : ""}
+              {publishedSuccess.hasWarnings
+                ? "本次发布存在仅告警评测门槛未满足，详情见下方告警。"
+                : ""}
+            </span>
+          </div>
+          <Space wrap size={8}>
+            <Button size="small" type="primary" href={workbenchUrl}>
+              在工作台打开 <ExportOutlined />
+            </Button>
+            <Button
+              size="small"
+              icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
+              onClick={copyWorkbenchLink}
+            >
+              {copiedWorkbenchLink ? "已复制链接" : "复制工作台链接"}
+            </Button>
+          </Space>
+        </section>
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
       {publishWarnings.length > 0 && (
@@ -1755,7 +1887,8 @@ function AgentHistory({
                   />
                 </div>
                 <div className="agent-draft-banner-sub">
-                  {latestDraft.createdBy} 创建于 {formatAgentTimestamp(latestDraft.createdAt)}
+                  {formatAgentCreator(latestDraft)} 创建于{" "}
+                  {formatAgentTimestamp(latestDraft.createdAt)}
                   {latestDraft.changedSections && latestDraft.changedSections.length > 0
                     ? ` · 改动分区：${latestDraft.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
                     : ""}
@@ -1847,16 +1980,16 @@ function AgentHistory({
                 </>
               ) : (
                 <>
-                  <div className="agent-kpi-label">定义状态</div>
+                  <div className="agent-kpi-label">状态</div>
                   <div className="agent-kpi-val">{agentStatusLabels[definition.status]}</div>
-                  <div className="agent-kpi-meta">第 {definition.generation} 次配置变更</div>
+                  <div className="agent-kpi-meta">{availabilityText(definition.availability)}</div>
                 </>
               )}
             </div>
 
             <div className="agent-kpi-card">
               <div className="agent-kpi-label">
-                线上已装配能力
+                {isPublishedOverview ? "线上已装配能力" : "当前草稿能力"}
                 {resolvedOverviewRevision ? `（第 ${resolvedOverviewRevision.revision} 版）` : ""}
               </div>
               <div className="agent-kpi-val">
@@ -1868,7 +2001,7 @@ function AgentHistory({
               </div>
               <div className="agent-kpi-meta">
                 {resolvedOverviewRevision
-                  ? `${overviewToolsSummary?.detail ?? ""} · ${resolvedOverviewRevision.content.includeTenantSkills ? "叠加 Tenant Skill" : "不叠加 Tenant Skill"}`
+                  ? `${overviewToolsSummary?.detail ?? ""} · ${resolvedOverviewRevision.content.includeTenantSkills ? "叠加租户 Skill" : "不叠加租户 Skill"}`
                   : "正在加载当前版本快照"}
               </div>
             </div>
@@ -1879,8 +2012,10 @@ function AgentHistory({
               <Card
                 title={
                   resolvedOverviewRevision
-                    ? `线上配置摘要（第 ${resolvedOverviewRevision.revision} 版）`
-                    : "线上配置摘要"
+                    ? `${isPublishedOverview ? "线上配置摘要" : "草稿配置摘要"}（第 ${resolvedOverviewRevision.revision} 版）`
+                    : isPublishedOverview
+                      ? "线上配置摘要"
+                      : "草稿配置摘要"
                 }
                 extra={
                   <Button size="small" onClick={() => setActiveTab("config")}>
@@ -1896,7 +2031,10 @@ function AgentHistory({
                         <dd>
                           {summarizeModel(resolvedOverviewRevision.content.model).primary}
                           <span className="agent-kv-sub">
-                            {summarizeModel(resolvedOverviewRevision.content.model).secondary}
+                            {resolvedOverviewRevision.content.model.mode === "platform_default" &&
+                            defaultModelSummary
+                              ? `当前生效：${defaultModelSummary}`
+                              : summarizeModel(resolvedOverviewRevision.content.model).secondary}
                           </span>
                         </dd>
                       </div>
@@ -1921,8 +2059,8 @@ function AgentHistory({
                               : "长期记忆关闭"}
                           <span className="agent-kv-sub">
                             {resolvedOverviewRevision.content.harnessPrompt !== undefined
-                              ? "已自定义 Harness Prompt"
-                              : "Harness 使用平台默认"}
+                              ? "已自定义基础运行规则（Harness Prompt）"
+                              : "基础运行规则使用平台默认"}
                           </span>
                         </dd>
                       </div>
@@ -1931,7 +2069,7 @@ function AgentHistory({
                     <div className="agent-prompt-snippet">
                       <div className="agent-prompt-snippet-head">
                         <span>
-                          Operator 指令节选（第 {resolvedOverviewRevision.revision} 版 ·{" "}
+                          Agent 指令节选（第 {resolvedOverviewRevision.revision} 版 ·{" "}
                           {utf8ByteLength(
                             resolvedOverviewRevision.content.operatorInstructions,
                           ).toLocaleString()}{" "}
@@ -1964,42 +2102,55 @@ function AgentHistory({
                 }
               >
                 <ul className="agent-mini-rev-list">
-                  {items.slice(0, 5).map((item) => {
-                    const info = lookupRevisionLabel(revisionMap, id, item.id);
-                    return (
-                      <li key={item.id} className="agent-mini-rev-row">
-                        <div className="agent-mini-rev-copy">
-                          <div className="agent-mini-rev-title">
-                            <RevisionLabel
-                              revisionId={item.id}
-                              info={info}
-                              fallbackStatus={item.status}
-                            />
-                            {item.id === definition.currentRevisionId && (
-                              <Tag color="success">当前线上</Tag>
-                            )}
+                  {items
+                    .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
+                    .slice(0, 5)
+                    .map((item) => {
+                      const info = lookupRevisionLabel(revisionMap, id, item.id);
+                      return (
+                        <li key={item.id} className="agent-mini-rev-row">
+                          <div className="agent-mini-rev-copy">
+                            <div className="agent-mini-rev-title">
+                              <RevisionLabel
+                                revisionId={item.id}
+                                info={info}
+                                fallbackStatus={item.status}
+                              />
+                              {item.id === definition.currentRevisionId && (
+                                <Tag color="success">当前线上</Tag>
+                              )}
+                            </div>
+                            <div className="agent-mini-rev-meta">
+                              {formatAgentTimestamp(item.createdAt)} · {formatAgentCreator(item)}
+                              {item.changedSections && item.changedSections.length > 0
+                                ? ` · 改动：${item.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
+                                : item.revision === 1
+                                  ? " · 初始版本"
+                                  : ""}
+                            </div>
                           </div>
-                          <div className="agent-mini-rev-meta">
-                            {formatAgentTimestamp(item.createdAt)} · {item.createdBy}
-                            {item.changedSections && item.changedSections.length > 0
-                              ? ` · 改动：${item.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
-                              : item.revision === 1
-                                ? " · 初始版本"
-                                : ""}
-                          </div>
-                        </div>
-                        <Button
-                          size="small"
-                          onClick={() => {
-                            setSelected(item.id);
-                            setActiveTab("versions");
-                          }}
-                        >
-                          详情
-                        </Button>
-                      </li>
-                    );
-                  })}
+                          <Button
+                            size="small"
+                            onClick={() => {
+                              setSelected(item.id);
+                              setActiveTab("versions");
+                            }}
+                          >
+                            详情
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  {supersededDrafts.length > 0 && (
+                    <li className="agent-mini-rev-row">
+                      <div className="agent-mini-rev-meta">
+                        已自动收起 {supersededDrafts.length} 个已被取代的早期草稿
+                      </div>
+                      <Button size="small" type="link" onClick={() => setActiveTab("versions")}>
+                        展开查看
+                      </Button>
+                    </li>
+                  )}
                 </ul>
               </Card>
             </div>
@@ -2049,8 +2200,8 @@ function AgentHistory({
                     <strong>{availabilityText(definition.availability)}</strong>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       {definition.availability.mode === "all_tenants"
-                        ? "当前对平台内全部个人与团队 Tenant 开放。修改后立即影响新建对话可见性。"
-                        : "仅下列 Tenant 可在工作台或公开 API 中选择此 Agent："}
+                        ? "当前对平台内全部租户开放。修改后立即影响新建对话可见性。"
+                        : "仅下列租户可在工作台或公开 API 中选择此 Agent："}
                     </Typography.Text>
                     {definition.availability.mode === "selected_tenants" && (
                       <ul className="agent-tenant-chips">
@@ -2065,7 +2216,16 @@ function AgentHistory({
                 )}
               </Card>
 
-              <Card title="终端工作台预览">
+              <Card
+                title="工作台展示预览"
+                extra={
+                  definition.status === "published" ? (
+                    <Button size="small" type="link" href={workbenchUrl}>
+                      在工作台打开 <ExportOutlined />
+                    </Button>
+                  ) : undefined
+                }
+              >
                 {resolvedOverviewRevision ? (
                   <AgentWorkbenchPreview
                     displayName={resolvedOverviewRevision.content.displayName}
@@ -2139,6 +2299,8 @@ function AgentHistory({
               pinnedModelOptions={pinnedModelOptions}
               externalToolOptions={externalToolOptions}
               skillOptions={skillOptions}
+              skillApi={skillApi}
+              onSkillPublished={onSkillPublished}
               nextRevisionNumber={nextRevisionNumber}
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
               onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
@@ -2170,6 +2332,78 @@ function AgentHistory({
             )}
             <ul className="agent-rev-timeline">
               {groupedHistory.map((entry) => {
+                if (entry.kind === "superseded-group") {
+                  const isExpanded =
+                    expandedDraftGroups.has(entry.key) ||
+                    entry.items.some((item) => item.id === activeRevisionId);
+                  const first = entry.items[0];
+                  const last = entry.items[entry.items.length - 1];
+                  return (
+                    <li
+                      key={`fold-${entry.key}`}
+                      className="agent-rev-fold-wrapper agent-rev-superseded-wrapper"
+                    >
+                      <button
+                        type="button"
+                        className="agent-draft-fold-row is-superseded"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedDraftGroups((previous) => {
+                            const next = new Set(previous);
+                            if (next.has(entry.key)) next.delete(entry.key);
+                            else next.add(entry.key);
+                            return next;
+                          })
+                        }
+                      >
+                        <span>
+                          已收起 {entry.items.length} 个已被取代的早期草稿（第 {first?.revision} 版
+                          {entry.items.length > 1 ? ` – 第 ${last?.revision} 版` : ""}）
+                        </span>
+                        <span>{isExpanded ? "收起 ▴" : "展开 ▾"}</span>
+                      </button>
+                      {isExpanded && (
+                        <ul className="agent-rev-timeline agent-rev-nested">
+                          {entry.items.map((item) => (
+                            <RevisionHistoryRow
+                              key={item.id}
+                              item={item}
+                              info={lookupRevisionLabel(revisionMap, id, item.id)}
+                              isCurrent={item.id === definition.currentRevisionId}
+                              isSuperseded
+                              isSelected={activeRevisionId === item.id}
+                              canManage={canManage}
+                              definitionRevoked={definition.status === "revoked"}
+                              busy={busy}
+                              editLocked={writeLocked}
+                              baselineLocked={baselineLocked}
+                              baselineLockReason={baselineLockReason}
+                              nested
+                              onSelect={() => setSelected(item.id)}
+                              onEdit={() => requestStartEditDraft(item.id, "config")}
+                              onPublish={() =>
+                                setPublishTarget({
+                                  revisionId: item.id,
+                                  generation: definition.generation,
+                                })
+                              }
+                              onRevoke={() => {
+                                mutation.reset();
+                                setReason("");
+                                setRevokeWork({
+                                  revisionId: item.id,
+                                  revision: item.revision,
+                                  generation: definition.generation,
+                                  current: item.id === definition.currentRevisionId,
+                                });
+                              }}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                }
                 if (entry.kind === "draft-group") {
                   const isExpanded =
                     expandedDraftGroups.has(entry.key) ||
@@ -2531,13 +2765,14 @@ function AgentHistory({
           onOpenLaunch={guardedOpenLaunch}
           onPublished={(result) => {
             if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
+            const publishedItem = items.find((item) => item.id === publishTarget.revisionId);
             setPublishTarget(undefined);
             setPublishWarnings(result.evaluationGateWarnings);
-            setNotice(
-              result.evaluationGateWarnings.length > 0
-                ? "版本已发布（存在仅告警评测门槛未满足，详情见下方告警）。"
-                : "版本已发布。",
-            );
+            setNotice(undefined);
+            setPublishedSuccess({
+              revision: publishedItem?.revision,
+              hasWarnings: result.evaluationGateWarnings.length > 0,
+            });
           }}
         />
       )}
@@ -2549,6 +2784,7 @@ function RevisionHistoryRow({
   item,
   info,
   isCurrent,
+  isSuperseded = false,
   isSelected,
   canManage,
   definitionRevoked,
@@ -2565,6 +2801,7 @@ function RevisionHistoryRow({
   readonly item: AdminAgentRevisionHistory["items"][number];
   readonly info: ReturnType<typeof lookupRevisionLabel>;
   readonly isCurrent: boolean;
+  readonly isSuperseded?: boolean | undefined;
   readonly isSelected: boolean;
   readonly canManage: boolean;
   readonly definitionRevoked: boolean;
@@ -2580,19 +2817,19 @@ function RevisionHistoryRow({
 }) {
   return (
     <li
-      className={`agent-rev-item${isSelected ? " is-selected" : ""}${nested ? " is-nested" : ""}`}
+      className={`agent-rev-item${isSelected ? " is-selected" : ""}${nested ? " is-nested" : ""}${isSuperseded ? " is-superseded" : ""}`}
     >
       <div className="agent-rev-item-top">
         <RevisionLabel revisionId={item.id} info={info} fallbackStatus={item.status} />
         <Space size={4} wrap>
-          <RevisionStatus status={item.status} />
+          {isSuperseded ? <Tag>已被取代</Tag> : <RevisionStatus status={item.status} />}
           {isCurrent && <Tag color="success">当前线上</Tag>}
         </Space>
       </div>
       <div className="agent-rev-item-meta">
         <span>{formatAgentTimestamp(item.createdAt)}</span>
         <span>·</span>
-        <span>{item.createdBy}</span>
+        <span>{formatAgentCreator(item)}</span>
       </div>
       <div className="agent-rev-item-notes">{notesSummary(item.versionNotes)}</div>
       <div className="agent-rev-item-sections">
@@ -2616,7 +2853,7 @@ function RevisionHistoryRow({
         {canManage && item.status === "draft" && !definitionRevoked && (
           <Button
             size="small"
-            type="primary"
+            type={isSuperseded ? "default" : "primary"}
             disabled={busy || baselineLocked}
             title={baselineLocked ? baselineLockReason : undefined}
             onClick={onPublish}
@@ -2748,14 +2985,14 @@ const contentLabels: Record<keyof AgentRevisionContentDto, string> = {
   avatarRef: "头像引用",
   welcomeMessage: "欢迎语",
   suggestedQuestions: "建议问题",
-  operatorInstructions: "Operator 指令",
-  harnessPrompt: "Harness 基础系统 Prompt",
+  operatorInstructions: "Agent 指令",
+  harnessPrompt: "基础运行规则（Harness Prompt）",
   model: "模型",
   tools: "工具",
   skillVersions: "自带 Skill",
-  includeTenantSkills: "叠加 Tenant Skill",
-  sandboxTemplateId: "Sandbox 模板",
-  sandboxIdleAction: "Sandbox 空闲策略",
+  includeTenantSkills: "叠加租户 Skill",
+  sandboxTemplateId: "沙箱模板",
+  sandboxIdleAction: "沙箱空闲策略",
   memory: "长期记忆",
 };
 

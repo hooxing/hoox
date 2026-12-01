@@ -87,4 +87,37 @@ describe("技能中心界面", () => {
     close?.click();
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("Skill 版本优先展示短号 versionLabel，缺失时对长上传版本做短截断", async () => {
+    const api: SkillCenterApi = {
+      listSkills: vi.fn(async () => ({
+        items: [
+          {
+            ...catalog,
+            canonicalKey: "briefing",
+            displayName: "研报简报",
+            recommendedVersion: "upload-20261201102030-abcdef12",
+            versionLabel: "v2",
+          },
+          {
+            ...catalog,
+            canonicalKey: "checklist",
+            displayName: "发版核对",
+            recommendedVersion: "upload-20261201102030-99998888",
+          },
+        ],
+      })),
+      listInstalledSkills: vi.fn(async () => []),
+      installSkill: vi.fn(async () => installed),
+      setSkillEnabled: vi.fn(async (value) => value),
+      uninstallSkill: vi.fn(async () => undefined),
+    };
+    await act(async () => {
+      root.render(<SkillCenterDialog api={api} onClose={() => undefined} />);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Cube · v2");
+    expect(container.textContent).toContain("upload-20261201…");
+    expect(container.textContent).not.toContain("upload-20261201102030-99998888");
+  });
 });

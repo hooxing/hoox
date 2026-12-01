@@ -4,6 +4,7 @@ export type AccountProfile = {
   readonly id: string;
   readonly displayName: string;
   readonly email: string;
+  readonly canAccessAdmin?: boolean;
 };
 
 export type AccountSession = {
@@ -205,6 +206,7 @@ export type SkillCatalogItem = {
   readonly publisher: string;
   readonly description: string;
   readonly recommendedVersion: string;
+  readonly versionLabel?: string;
   readonly compatibility: string;
   readonly securityStatus: "verified" | "restricted";
 };
@@ -220,6 +222,7 @@ export type SkillInstallation = {
   readonly publisher: string;
   readonly description: string;
   readonly skillVersion: string;
+  readonly versionLabel?: string;
   readonly invocationName: string;
   readonly status: "enabled" | "disabled";
   readonly versionToken: number;

@@ -14,6 +14,20 @@ export type SkillCenterApi = Pick<
   "listSkills" | "listInstalledSkills" | "installSkill" | "setSkillEnabled" | "uninstallSkill"
 >;
 
+const SHORT_VERSION_PATTERN = /^v?\d+(?:\.\d+){0,2}$/iu;
+
+function displaySkillVersion(version: string, versionLabel?: string): string {
+  const explicit = versionLabel?.trim();
+  if (explicit) return explicit;
+  const raw = version.trim();
+  if (SHORT_VERSION_PATTERN.test(raw)) return raw;
+  if (raw.startsWith("upload-")) {
+    const suffix = raw.slice("upload-".length);
+    return suffix.length > 8 ? `upload-${suffix.slice(0, 8)}…` : raw;
+  }
+  return raw.length > 12 ? `${raw.slice(0, 10)}…` : raw;
+}
+
 export function SkillCenterDialog({
   api,
   onClose,
@@ -176,8 +190,10 @@ export function SkillCenterDialog({
                       )}
                     </div>
                     <p>{skill.description}</p>
-                    <small>
-                      {skill.publisher} · {skill.recommendedVersion} · {skill.compatibility}
+                    <small title={skill.recommendedVersion}>
+                      {skill.publisher} ·{" "}
+                      {displaySkillVersion(skill.recommendedVersion, skill.versionLabel)} ·{" "}
+                      {skill.compatibility}
                     </small>
                     {installed !== undefined && (
                       <div className="skill-installation-meta">

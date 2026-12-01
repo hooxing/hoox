@@ -95,7 +95,7 @@ export function IntegrationTenant({
         )}
       </Card>
       {tenant && (
-        <section key={tenant} aria-label={`Tenant ${tenant}`}>
+        <section key={tenant} aria-label={`租户 ${tenant}`}>
           <Typography.Paragraph>
             当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
           </Typography.Paragraph>
@@ -120,7 +120,7 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       const next = await load();
       if (scope.current) setItems(next);
     } catch {
-      if (scope.current) setError("无法刷新列表，请核对 Tenant 和平台管理员身份。");
+      if (scope.current) setError("无法刷新列表，请核对租户和平台管理员身份。");
     } finally {
       if (scope.current) setBusy(false);
     }

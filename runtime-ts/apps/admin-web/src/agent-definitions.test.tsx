@@ -402,7 +402,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(evalApi.getGates).not.toHaveBeenCalled();
     expect(evalApi.precheckGates).not.toHaveBeenCalled();
-    expect(list.textContent).toContain("指定 Tenant（1）");
+    expect(list.textContent).toContain("指定租户（1）");
     expect(list.textContent).not.toContain("新建 Agent");
     act(() => button(list, "查看详情").click());
     expect(onOpen).toHaveBeenCalledWith(definition.id);
@@ -461,11 +461,11 @@ describe("后台 Agent 管理", () => {
     );
     expect(page.textContent).not.toContain("回复语言");
     const name = field<HTMLInputElement>(page, "显示名称（必填）");
-    const instructions = field<HTMLTextAreaElement>(page, "Operator 指令（必填）");
+    const instructions = field<HTMLTextAreaElement>(page, "Agent 指令（必填）");
     enter(name, "订单助手");
     act(() => button(page, "保存新草稿").click());
     expect(instructions.getAttribute("aria-invalid")).toBe("true");
-    expect(instructions.parentElement?.textContent).toContain("请填写 Operator 指令");
+    expect(instructions.parentElement?.textContent).toContain("请填写 Agent 指令");
     expect(onSave).not.toHaveBeenCalled();
     const description = field<HTMLTextAreaElement>(page, "简介（必填）");
     expect(description.getAttribute("aria-invalid")).toBe("true");
@@ -511,9 +511,9 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     const harnessInput = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Harness 基础系统 Prompt"]',
+      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
-    if (!harnessInput) throw new Error("未呈现 Harness 基础系统 Prompt 输入框");
+    if (!harnessInput) throw new Error("未呈现基础运行规则（Harness Prompt）输入框");
     expect(harnessInput.value).toBe(defaultHarnessPrompt);
     expect(button(view, "恢复默认").disabled).toBe(true);
 
@@ -540,7 +540,7 @@ describe("后台 Agent 管理", () => {
     act(() => button(view, "编辑为新草稿").click());
     await settle();
     const harnessInputAgain = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Harness 基础系统 Prompt"]',
+      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
     if (!harnessInputAgain) throw new Error("未呈现 Harness 输入框");
     enter(harnessInputAgain, "临时自定义文本");
@@ -598,7 +598,7 @@ describe("后台 Agent 管理", () => {
     select(field<HTMLSelectElement>(view, "对比版本"), current.id);
     await settle();
 
-    expect(view.textContent).toContain("Harness 基础系统 Prompt");
+    expect(view.textContent).toContain("基础运行规则（Harness Prompt）");
     expect(view.textContent).toContain("1. 先核验再回答。");
     expect(view.textContent).toContain("使用平台默认");
 
@@ -673,7 +673,7 @@ describe("后台 Agent 管理", () => {
       '.agent-tool-tile input[type="checkbox"]',
     );
     if (!readToolCheckbox) throw new Error("缺少内置工具勾选框");
-    act(() => readToolCheckbox.click());
+    expect(readToolCheckbox.checked).toBe(true);
     act(() => button(view, "保存新草稿").click());
     await settle();
 
@@ -751,22 +751,22 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(view.textContent).toContain("新建 Agent 草稿");
+    expect(view.textContent).toContain("新建 Agent");
     expect(view.textContent).toContain("创建就绪检查");
-    expect(view.textContent).toContain("终端工作台预览");
+    expect(view.textContent).toContain("工作台展示预览");
     expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
     expect(view.textContent).not.toContain("回复语言");
     expect(view.textContent).not.toContain("业务场景模板");
 
     enter(field<HTMLInputElement>(view, "显示名称（必填）"), "仓储助手");
     enter(field<HTMLTextAreaElement>(view, "简介（必填）"), "核查入库异常");
-    enter(field<HTMLTextAreaElement>(view, "Operator 指令（必填）"), "使用中文核对入库单");
+    enter(field<HTMLTextAreaElement>(view, "Agent 指令（必填）"), "使用中文核对入库单");
 
     const harnessToggle = view.querySelector<HTMLButtonElement>(".agent-harness-toggle");
     if (!harnessToggle) throw new Error("缺少 Harness 展开按钮");
     act(() => harnessToggle.click());
     const harnessInput = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Harness 基础系统 Prompt"]',
+      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
     if (!harnessInput) throw new Error("未展开 Harness 输入框");
     expect(harnessInput.value).toBe(defaultHarnessPrompt);
@@ -793,7 +793,7 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    const instructions = field<HTMLTextAreaElement>(container, "Operator 指令");
+    const instructions = field<HTMLTextAreaElement>(container, "Agent 指令");
     enter(instructions, "字".repeat(11_000));
     expect(instructions.getAttribute("aria-invalid")).toBe("true");
     expect(container.textContent).toContain("超出字节上限");
@@ -806,7 +806,7 @@ describe("后台 Agent 管理", () => {
     );
     select(field<HTMLSelectElement>(container, "工具配置"), "configured");
     expect(container.textContent).not.toContain("执行命令");
-    act(() => field<HTMLInputElement>(container, "读取文件").click());
+    expect(field<HTMLInputElement>(container, "读取文件").checked).toBe(true);
     act(() => button(container, "保存新草稿").click());
     await settle();
     expect(onSave).toHaveBeenCalledWith(
@@ -981,7 +981,7 @@ describe("后台 Agent 管理", () => {
 
   it("目录为空时引导管理员发布 Skill", () => {
     const container = render(<AgentSkillSelector options={[]} value={[]} onChange={vi.fn()} />);
-    expect(container.textContent).toContain("请前往「Skills」页面发布");
+    expect(container.textContent).toContain("请前往「Skill 管理」页面发布");
   });
 
   it("发布时保留草稿已固定的版本说明", async () => {
@@ -1046,7 +1046,7 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
     act(() => button(container, "设置可用范围").click());
-    enter(field<HTMLTextAreaElement>(container, "Tenant ID"), "tenant_first\ntenant_second");
+    enter(field<HTMLTextAreaElement>(container, "租户 ID"), "tenant_first\ntenant_second");
     act(() => button(container, "保存可用范围").click());
     await settle();
     expect(api.setAgentAvailability).toHaveBeenCalledWith(definition.id, {
@@ -1520,7 +1520,7 @@ describe("后台 Agent 管理", () => {
     enter(questionInput, "如何查询工单状态？");
 
     const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Harness 基础系统 Prompt"]',
+      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "临时自定义 Harness 规则");
@@ -1538,7 +1538,7 @@ describe("后台 Agent 管理", () => {
       '.agent-tool-tile input[type="checkbox"]',
     );
     if (!readToolCheckbox) throw new Error("缺少内置工具勾选框");
-    act(() => readToolCheckbox.click());
+    expect(readToolCheckbox.checked).toBe(true);
     act(() => button(container, "+ 添加客户端工具").click());
     const byAria = (label: string) => {
       const el = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -1684,7 +1684,7 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     const harnessDiffSection = container.querySelector<HTMLElement>(
-      '[aria-label="Harness 基础系统 Prompt差异"]',
+      '[aria-label="基础运行规则（Harness Prompt）差异"]',
     );
     if (!harnessDiffSection) throw new Error("未找到 Harness 差异区");
     const initialRows = harnessDiffSection.querySelectorAll(
@@ -1708,12 +1708,14 @@ describe("后台 Agent 管理", () => {
     act(() => button(container, "查看单版全文").click());
     await settle();
     const fullTextPre = container.querySelector<HTMLElement>(
-      '[aria-label="Harness 基础系统 Prompt第 2 版全文"]',
+      '[aria-label="基础运行规则（Harness Prompt）第 2 版全文"]',
     );
     expect(fullTextPre?.textContent).toContain("target-line-260");
     act(() => button(container, "返回差异视图").click());
     await settle();
-    expect(container.querySelector('[aria-label="Harness 基础系统 Prompt差异"]')).not.toBeNull();
+    expect(
+      container.querySelector('[aria-label="基础运行规则（Harness Prompt）差异"]'),
+    ).not.toBeNull();
   });
 
   it("生产路径定期与聚焦重验权限：授权有效时后台重刷不闪烁不丢输入，降权后自动卸载草稿并清除缓存", async () => {
@@ -2009,7 +2011,7 @@ describe("后台 Agent 管理", () => {
 
     enter(field<HTMLInputElement>(container, "显示名称"), "保留中的草稿名称");
     const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Harness 基础系统 Prompt"]',
+      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "保留中的自定义 Harness");
@@ -2038,8 +2040,9 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
     expect(
-      container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Harness 基础系统 Prompt"]')
-        ?.value,
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      )?.value,
     ).toBe("保留中的自定义 Harness");
 
     // 点击「Playground 试跑」先弹出脏稿确认，取消则不离开且保留草稿。
@@ -2109,7 +2112,7 @@ describe("后台 Agent 管理", () => {
 
       enter(field<HTMLInputElement>(container, "显示名称（必填）"), "待创建的草稿");
       enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "测试迟到创建响应");
-      enter(field<HTMLTextAreaElement>(container, "Operator 指令（必填）"), "测试指令");
+      enter(field<HTMLTextAreaElement>(container, "Agent 指令（必填）"), "指令正文");
       act(() => button(container, "保存为第 1 版草稿").click());
       await settle();
       expect(api.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -2197,7 +2200,7 @@ describe("后台 Agent 管理", () => {
       const nameInput = field<HTMLInputElement>(container, "显示名称");
       enter(nameInput, "断网不丢的草稿名称");
       const harnessInput = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Harness 基础系统 Prompt"]',
+        'textarea[aria-label="基础运行规则（Harness Prompt）"]',
       );
       if (!harnessInput) throw new Error("未找到 Harness 输入框");
       enter(harnessInput, "断网不丢的自定义 Harness");
@@ -2927,7 +2930,7 @@ describe("后台 Agent 管理", () => {
       await settle();
       enter(field<HTMLInputElement>(container, "显示名称（必填）"), "同令牌降权测试");
       enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "验证复核实际返回值门禁");
-      enter(field<HTMLTextAreaElement>(container, "Operator 指令（必填）"), "测试指令");
+      enter(field<HTMLTextAreaElement>(container, "Agent 指令（必填）"), "指令正文");
       act(() => button(container, "保存为第 1 版草稿").click());
       await settle();
       expect(downgradeApi.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -2980,7 +2983,7 @@ describe("后台 Agent 管理", () => {
       await settle();
       enter(field<HTMLInputElement>(forbiddenContainer, "显示名称（必填）"), "同令牌 403 测试");
       enter(field<HTMLTextAreaElement>(forbiddenContainer, "简介（必填）"), "验证 403 不跳转");
-      enter(field<HTMLTextAreaElement>(forbiddenContainer, "Operator 指令（必填）"), "测试指令");
+      enter(field<HTMLTextAreaElement>(forbiddenContainer, "Agent 指令（必填）"), "指令正文");
       act(() => button(forbiddenContainer, "保存为第 1 版草稿").click());
       await settle();
       expect(forbiddenApi.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -2989,5 +2992,271 @@ describe("后台 Agent 管理", () => {
     } finally {
       await act(async () => storeAdminSession(undefined));
     }
+  });
+
+  it("发布成功后展示工作台直达横幅；早于线上版本的旧草稿收起并标「已被取代」，不出现催发布横幅但仍允许发布", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const publishedV2: AgentRevisionDto = {
+      ...current,
+      id: "arev_pub_2",
+      revision: 2,
+      status: "published",
+      createdBy: "usr_01955555-aaaa-7bbb-8ccc-1234567890ab",
+      createdByDisplayName: "林晓",
+    } as AgentRevisionDto;
+    const supersededV1: AgentRevisionDto = {
+      ...current,
+      id: "arev_old_1",
+      revision: 1,
+      status: "draft",
+      createdBy: "usr_01955555-ffff-7eee-8ddd-000000000001",
+    };
+    const pubDefinition: AgentDefinitionDto = {
+      ...definition,
+      status: "published",
+      currentRevisionId: publishedV2.id,
+    };
+    api.listAgentDefinitions.mockResolvedValue({
+      canManage: true,
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read", "write"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition: pubDefinition, revision: summary(publishedV2) }],
+    });
+    api.listAgentRevisions.mockResolvedValue({
+      definition: pubDefinition,
+      items: [summary(publishedV2), summary(supersededV1)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
+      revisionId === supersededV1.id ? supersededV1 : publishedV2,
+    );
+    evalApi.publishRevision = vi.fn(async () => ({
+      ...pubDefinition,
+      currentRevisionId: supersededV1.id,
+      evaluationGateWarnings: [],
+    }));
+
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: pubDefinition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    // 不应因为存在更早的旧草稿而弹出黄色催发布横幅
+    expect(container.textContent).not.toContain("尚未发布，工作台当前仍使用");
+    // 已发布详情头提供工作台直达链接
+    const workbenchLink = container.querySelector<HTMLAnchorElement>(
+      `a[href="/app?agent=${pubDefinition.id}"]`,
+    );
+    expect(workbenchLink).not.toBeNull();
+    // 维护人展示 createdByDisplayName，绝不泄漏原始 UUID
+    expect(container.textContent).toContain("林晓");
+    expect(container.textContent).not.toContain("usr_01955555-aaaa");
+
+    // 切换到「版本与发布」标签页
+    const versionsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (node) => node.textContent?.includes("版本与发布"),
+    );
+    expect(versionsTab).toBeDefined();
+    act(() => versionsTab?.click());
+    await settle();
+    expect(container.textContent).toContain("已收起 1 个已被取代的早期草稿");
+
+    // 展开已被取代的旧草稿：显示「已被取代」标记与回退维护人「管理员」，且仍保留「发布」按钮
+    const expandSupersededBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (node) => node.textContent?.includes("已收起 1 个已被取代的早期草稿"),
+    );
+    expect(expandSupersededBtn).toBeDefined();
+    act(() => expandSupersededBtn?.click());
+    await settle();
+    expect(container.textContent).toContain("已被取代");
+    expect(container.textContent).toContain("管理员");
+    expect(container.textContent).not.toContain("usr_01955555-ffff");
+
+    const publishOldButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (node) => node.textContent?.replace(/\s+/gu, "") === "发布",
+    );
+    expect(publishOldButton).toBeDefined();
+    act(() => publishOldButton?.click());
+    await settle();
+    act(() => button(document.body, "确认发布").click());
+    await settle();
+
+    expect(evalApi.publishRevision).toHaveBeenCalledWith(
+      pubDefinition.id,
+      supersededV1.id,
+      expect.any(Object),
+    );
+    expect(container.textContent).toContain("已发布上线");
+    expect(container.textContent).toContain("复制工作台链接");
+  });
+
+  it("未发布草稿详情使用「草稿」表述，不误称「线上」", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const { currentRevisionId: _unusedRevisionId, ...baseDef } = definition;
+    const draftDef: AgentDefinitionDto = {
+      ...baseDef,
+      status: "draft",
+    };
+    const draftRev: AgentRevisionDto = { ...current, revision: 1, status: "draft" };
+    api.listAgentDefinitions.mockResolvedValue({
+      canManage: true,
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition: draftDef, revision: summary(draftRev) }],
+    });
+    api.listAgentRevisions.mockResolvedValue({
+      definition: draftDef,
+      items: [summary(draftRev)],
+    });
+    api.readAgentRevision.mockResolvedValue(draftRev);
+
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: draftDef.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    expect(container.textContent).toContain("当前草稿能力");
+    expect(container.textContent).toContain("草稿配置摘要");
+    expect(container.textContent).not.toContain("线上配置摘要");
+  });
+
+  it("新建 Agent 页支持原地上传并发布 Skill，无需离开当前表单即可自动绑定", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const publishedSubmission = {
+      submissionId: "sub_inline_1",
+      skillId: "skill_inline_contract",
+      canonicalKey: "contract-check",
+      displayName: "合同条款校验",
+      publisher: "法务团队",
+      description: "核对标准协议关键条款",
+      version: "upload-20261201101010-abcd1234",
+      versionLabel: "v1",
+      compatibility: "hoox-skill/1",
+      sourceUrl: "",
+      sourceRevision: "",
+      status: "published" as const,
+      securityStatus: "restricted" as const,
+      packageDigest: "b".repeat(64),
+      entrypointDigest: "c".repeat(64),
+      entrypointMarkdown: "# 合同条款校验",
+      createdBy: "usr_admin",
+      files: [
+        {
+          path: "SKILL.md",
+          mediaType: "text/markdown",
+          sizeBytes: 32,
+          contentDigest: "d".repeat(64),
+        },
+      ],
+      fileCount: 1,
+      totalBytes: 32,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      versionToken: 1,
+    };
+    const createSubmission = vi.fn<import("./api.js").SkillAdminApiContract["createSubmission"]>(
+      async () => ({ ...publishedSubmission, status: "draft" as const }),
+    );
+    const publishSubmission = vi.fn<import("./api.js").SkillAdminApiContract["publishSubmission"]>(
+      async () => publishedSubmission,
+    );
+    const skillApi: import("./api.js").SkillAdminApiContract = {
+      listSubmissions: vi.fn(async () => ({ items: [] })),
+      getSubmission: vi.fn(async () => publishedSubmission),
+      createSubmission,
+      submitSubmission: vi.fn(async () => publishedSubmission),
+      reviewSubmission: vi.fn(async () => publishedSubmission),
+      publishSubmission,
+      revokeSubmission: vi.fn(async () => publishedSubmission),
+    };
+
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        skillApi={skillApi}
+        destination={{ kind: "create" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    act(() => button(container, "+ 上传新 Skill").click());
+    await settle();
+
+    const modalEl = document.body.querySelector<HTMLElement>(".ant-modal");
+    if (!modalEl) throw new Error("未找到内联上传 Skill 弹窗");
+    const keyInput = [...modalEl.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("规范键"))
+      ?.querySelector<HTMLInputElement>("input");
+    const nameInput = [...modalEl.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("显示名称"))
+      ?.querySelector<HTMLInputElement>("input");
+    const publisherInput = [...modalEl.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("发布者"))
+      ?.querySelector<HTMLInputElement>("input");
+    const descInput = [...modalEl.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("简介"))
+      ?.querySelector<HTMLTextAreaElement>("textarea");
+    if (!keyInput || !nameInput || !publisherInput || !descInput) {
+      throw new Error("未找到内联上传 Skill 弹窗字段");
+    }
+    enter(keyInput, "contract-check");
+    enter(nameInput, "合同条款校验");
+    enter(publisherInput, "法务团队");
+    enter(descInput, "核对标准协议关键条款");
+
+    const file = new File(["# 合同条款校验"], "SKILL.md", { type: "text/markdown" });
+    Object.defineProperty(file, "arrayBuffer", {
+      configurable: true,
+      value: async () => new TextEncoder().encode("# 合同条款校验").buffer,
+    });
+    const modalFileInput = modalEl.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!modalFileInput) throw new Error("未找到弹窗文件输入");
+    Object.defineProperty(modalFileInput, "files", { configurable: true, value: [file] });
+    act(() => modalFileInput.dispatchEvent(new Event("change", { bubbles: true })));
+    await settle();
+
+    const submitUploadBtn = [...modalEl.querySelectorAll<HTMLButtonElement>("button")].find(
+      (node) => node.textContent?.includes("上传、发布并添加到此 Agent"),
+    );
+    expect(submitUploadBtn).toBeDefined();
+    const modalForm = modalEl.querySelector<HTMLFormElement>("form");
+    await act(async () => {
+      modalForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(createSubmission).toHaveBeenCalledTimes(1);
+    expect("licenseSpdx" in (createSubmission.mock.calls[0]?.[0] ?? {})).toBe(false);
+    expect(publishSubmission).toHaveBeenCalledWith("sub_inline_1", {
+      expectedVersionToken: 1,
+      recommended: true,
+    });
+    // 已自动绑定到当前新建表单的已选 Skill 列表中
+    expect(container.textContent).toContain("合同条款校验");
+    expect(container.textContent).toContain("已选 Skill（1 / 64）");
   });
 });

@@ -85,10 +85,10 @@ export function utf8ByteLength(text: string): number {
 
 export function validateOperatorInstructionsInput(text: string): string | undefined {
   if (utf8ByteLength(text) > AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) {
-    return "Operator 指令超出字节上限。";
+    return "Agent 指令超出字节上限。";
   }
   if (instructionDynamicValue.test(text)) {
-    return "Operator 指令不得包含模板变量。";
+    return "Agent 指令不得包含模板变量。";
   }
   return undefined;
 }
@@ -139,19 +139,19 @@ export function validateHarnessPromptInput(state: HarnessDraftState): string | u
   const effective = resolveHarnessPromptForSave(state);
   if (effective === undefined) return undefined;
   if (utf8ByteLength(effective) > AGENT_HARNESS_PROMPT_MAX_BYTES) {
-    return "Harness 基础系统 Prompt 超出 16 KiB UTF-8 字节上限。";
+    return "基础运行规则（Harness Prompt）超出 16 KiB UTF-8 字节上限。";
   }
   if (effective !== effective.normalize("NFC")) {
-    return "Harness 基础系统 Prompt 必须是 NFC 规范化文本。";
+    return "基础运行规则（Harness Prompt）必须是 NFC 规范化文本。";
   }
   if (instructionDynamicValue.test(effective)) {
-    return "Harness 基础系统 Prompt 不得包含模板变量。";
+    return "基础运行规则（Harness Prompt）不得包含模板变量。";
   }
   if (harnessStructuralMarker.test(effective)) {
-    return "Harness 基础系统 Prompt 不得包含 Runtime Prompt 外层分区标记。";
+    return "基础运行规则（Harness Prompt）不得包含 Runtime Prompt 外层分区标记。";
   }
   if (nonAuditCharacters.test(effective.replaceAll("\n", ""))) {
-    return "Harness 基础系统 Prompt 不得包含控制字符或不可见字符。";
+    return "基础运行规则（Harness Prompt）不得包含控制字符或不可见字符。";
   }
   return undefined;
 }
@@ -226,26 +226,64 @@ export type GroupedHistoryEntry =
       readonly kind: "draft-group";
       readonly key: string;
       readonly items: readonly RevisionSummaryItem[];
+    }
+  | {
+      readonly kind: "superseded-group";
+      readonly key: string;
+      readonly items: readonly RevisionSummaryItem[];
     };
 
+export function isSupersededDraft(
+  item: Pick<RevisionSummaryItem, "status" | "revision">,
+  currentPublishedRevision: number | undefined,
+): boolean {
+  return (
+    item.status === "draft" &&
+    currentPublishedRevision !== undefined &&
+    item.revision < currentPublishedRevision
+  );
+}
+
 /**
- * 将版本历史中连续出现的多个草稿折叠：保留每段连续草稿的最新一版，其余中间草稿收进可展开分组。
+ * 将版本历史中早于当前线上版本的未发布草稿自动收进「已被取代」分组，
+ * 并将其余连续出现的多个草稿折叠为「中间草稿」分组（保留每段最新一版）。
  */
 export function groupConsecutiveDrafts(
   items: readonly RevisionSummaryItem[],
+  currentPublishedRevision?: number | undefined,
 ): readonly GroupedHistoryEntry[] {
   const result: GroupedHistoryEntry[] = [];
   let index = 0;
   while (index < items.length) {
     const current = items[index];
     if (!current) break;
+    if (isSupersededDraft(current, currentPublishedRevision)) {
+      let end = index + 1;
+      while (end < items.length) {
+        const nextItem = items[end];
+        if (!nextItem || !isSupersededDraft(nextItem, currentPublishedRevision)) break;
+        end += 1;
+      }
+      const superseded = items.slice(index, end);
+      result.push({
+        kind: "superseded-group",
+        key: `superseded-${current.id}`,
+        items: superseded,
+      });
+      index = end;
+      continue;
+    }
     if (current.status !== "draft") {
       result.push({ kind: "item", item: current });
       index += 1;
       continue;
     }
     let end = index + 1;
-    while (end < items.length && items[end]?.status === "draft") {
+    while (end < items.length) {
+      const nextItem = items[end];
+      if (nextItem?.status !== "draft" || isSupersededDraft(nextItem, currentPublishedRevision)) {
+        break;
+      }
       end += 1;
     }
     result.push({ kind: "item", item: current });

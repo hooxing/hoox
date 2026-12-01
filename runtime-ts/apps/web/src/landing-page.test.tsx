@@ -200,4 +200,10 @@ describe("公开首页与工作台入口边界", () => {
   it("旧根路径的 OAuth 错误回调继续进入身份界面", () => {
     expect(resolveSiteSurface({ pathname: "/", search: "?error=access_denied" })).toBe("workspace");
   });
+  it("公开首页不包含管理后台入口", async () => {
+    await act(async () => root.render(<LandingPage />));
+    const links = [...container.querySelectorAll<HTMLAnchorElement>("a")];
+    expect(links.some((link) => link.pathname.startsWith("/admin"))).toBe(false);
+    expect(container.textContent).not.toContain("进入管理后台");
+  });
 });

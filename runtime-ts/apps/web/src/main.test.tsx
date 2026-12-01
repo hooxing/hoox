@@ -1782,4 +1782,106 @@ describe("Agent 工作台恢复接入", () => {
     expect(chooseInitialThread([thread("archived", "archived"), thread("active")])).toBe("active");
     expect(chooseInitialThread([thread("archived", "archived")])).toBeUndefined();
   });
+
+  it("仅依据服务端 GET /v1/auth/me 返回的 canAccessAdmin 显示「进入管理后台」入口，拒绝客户端伪造", async () => {
+    // 1. 即使本地会话被伪造 canAccessAdmin: true，只要服务端返回 false/缺失，就绝不展示后台入口
+    localStorage.setItem(
+      "hoox.auth-session.v2",
+      JSON.stringify({
+        ...developmentSession,
+        profile: { ...developmentSession.profile, canAccessAdmin: true },
+      }),
+    );
+    const regularApi = apiFixture({
+      getCurrentAccount: vi.fn(async () => ({
+        ...developmentSession.profile,
+        canAccessAdmin: false,
+      })),
+    });
+    const regular = mount(regularApi);
+    await settleEffects();
+    expect(regular.container.querySelector(".workbench-admin-bridge")).toBeNull();
+    expect(regular.container.querySelector('a[href="/admin/start"]')).toBeNull();
+
+    // 2. 服务端接口失败时亦降级隐藏，不猜测管理员身份
+    const failedApi = apiFixture({
+      getCurrentAccount: vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    });
+    const failed = mount(failedApi);
+    await settleEffects();
+    expect(failed.container.querySelector(".workbench-admin-bridge")).toBeNull();
+
+    // 3. 服务端返回 canAccessAdmin: true 时，侧栏底部与头像菜单均展示 /admin/start 入口
+    const adminApi = apiFixture({
+      getCurrentAccount: vi.fn(async () => ({
+        ...developmentSession.profile,
+        canAccessAdmin: true,
+      })),
+    });
+    const admin = mount(adminApi);
+    await settleEffects();
+    const bridge = admin.container.querySelector<HTMLAnchorElement>(
+      '.workbench-admin-bridge[href="/admin/start"]',
+    );
+    expect(bridge).not.toBeNull();
+    expect(bridge?.textContent).toContain("进入管理后台");
+
+    act(() => admin.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    const menuLink = admin.container.querySelector<HTMLAnchorElement>(
+      '.account-menu-admin-link[href="/admin/start"]',
+    );
+    expect(menuLink).not.toBeNull();
+  });
+
+  it("支持 /app?agent=<id> 预选目标 Agent 并在侧栏以两行形式展示对话标题与元信息", async () => {
+    const previousUrl = window.location.pathname + window.location.search;
+    window.history.replaceState({}, "", "/app?agent=agent_research");
+    try {
+      const existingThread = {
+        ...thread("thread_existing"),
+        title: "上一轮季度经营数据复盘记录",
+        agentDefinitionId: "agent_default",
+      };
+      const apiClient = apiFixture({
+        listThreads: vi.fn(async () => [existingThread]),
+        listAvailableAgents: vi.fn(async () => [
+          {
+            id: "agent_default",
+            displayName: "Hoox 默认助手",
+            description: "通用默认助手",
+            welcomeMessage: "你好",
+            suggestedQuestions: [],
+            modelMode: "platform_default" as const,
+            toolCallingMode: "native" as const,
+          },
+          {
+            id: "agent_research",
+            displayName: "行业研报助手",
+            description: "专注行业分析与结构化纪要",
+            welcomeMessage: "请提供研究主题",
+            suggestedQuestions: [],
+            modelMode: "platform_default" as const,
+            toolCallingMode: "native" as const,
+          },
+        ]),
+      });
+      const { container } = mount(apiClient);
+      await settleEffects();
+
+      // URL 带 ?agent= 时保留新建对话态并预选目标 Agent，不自动切回旧对话
+      expect(container.querySelector(".thread.selected")).toBeNull();
+      expect(container.textContent).toContain("行业研报助手");
+
+      // 侧栏对话项包含两行结构（标题 + 元信息）
+      const threadRow = container.querySelector(".thread");
+      expect(threadRow?.querySelector(".thread-title")?.textContent).toContain(
+        "上一轮季度经营数据复盘记录",
+      );
+      expect(threadRow?.querySelector(".thread-meta")?.textContent).toContain("Hoox 默认助手");
+    } finally {
+      window.history.replaceState({}, "", previousUrl || "/");
+    }
+  });
 });

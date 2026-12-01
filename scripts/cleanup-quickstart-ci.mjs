@@ -18,6 +18,21 @@ if (!ownerId || !project) throw new Error("Quickstart ownership metadata is miss
 const secondProject = quickstartProjectName(`${process.cwd()}-independent-copy`);
 if (secondProject === project)
   throw new Error("Different repository roots produced the same Compose project name");
+const baselineContainers = docker(["ps", "-aq"]);
+const baselineVolumes = docker(["volume", "ls", "-q"]);
+const ownedContainers = docker([
+  "ps",
+  "-aq",
+  "--filter",
+  `label=com.hoox.quickstart.owner=${ownerId}`,
+]);
+const ownedVolumes = docker([
+  "volume",
+  "ls",
+  "-q",
+  "--filter",
+  `label=com.hoox.quickstart.owner=${ownerId}`,
+]);
 const guardVolume = "quickstart-unowned-cleanup-guard";
 const secondProjectVolume = `${secondProject}_isolation_guard`;
 const guardContainer = docker([
@@ -37,21 +52,6 @@ docker([
   "--label",
   "com.hoox.quickstart.owner=independent-run-marker",
   secondProjectVolume,
-]);
-const baselineContainers = docker(["ps", "-aq"]);
-const baselineVolumes = docker(["volume", "ls", "-q"]);
-const ownedContainers = docker([
-  "ps",
-  "-aq",
-  "--filter",
-  `label=com.hoox.quickstart.owner=${ownerId}`,
-]);
-const ownedVolumes = docker([
-  "volume",
-  "ls",
-  "-q",
-  "--filter",
-  `label=com.hoox.quickstart.owner=${ownerId}`,
 ]);
 const clean = spawnSync("corepack", ["pnpm", "quickstart:clean", "--", "--yes"], {
   stdio: "inherit",

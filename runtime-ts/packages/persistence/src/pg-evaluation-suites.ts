@@ -468,15 +468,6 @@ export class PgIndependentEvaluationSuites {
       await requireEvaluationRole(client, actor, true);
       await lockEvaluationSuite(client, suiteId, expected);
       await requireEvaluationRole(client, actor, true);
-      const references = await client.query<{ definition_id: string }>(
-        "SELECT definition_id FROM agent_evaluation_gates WHERE suite_id=$1 ORDER BY definition_id",
-        [suiteId],
-      );
-      if (references.rows.length > 0)
-        throw new EvaluationRedesignError("CONFLICT", {
-          kind: "suite_in_use",
-          definitionIds: references.rows.map((row) => row.definition_id),
-        });
       await client.query(
         "UPDATE agent_evaluation_suites SET archived_at=clock_timestamp() WHERE id=$1",
         [suiteId],

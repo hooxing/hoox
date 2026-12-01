@@ -1001,6 +1001,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
     try {
       const migrations = await loadMigrations();
+      const expectedHead = migrations.map(({ version, name, checksum }) => ({
+        version,
+        name,
+        checksum,
+      }));
       for (const migration of migrations.filter((item) => item.version <= 47)) {
         const prefix = String(migration.version).padStart(4, "0");
         for (const direction of ["up", "down"] as const) {
@@ -1013,7 +1018,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         `REVOKE SELECT(display_name) ON TABLE "${target.context.schema}".user_accounts FROM "${target.context.adminControlRole}"`,
       );
 
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
       const privileges = await target.pool.query<{ display_name: boolean; email: boolean }>(
         `SELECT has_column_privilege($1,format('%I.user_accounts',$2::text),'display_name','SELECT') AS display_name,
                 has_column_privilege($1,format('%I.user_accounts',$2::text),'email','SELECT') AS email`,
@@ -1030,7 +1035,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await expect(verifyArtifactAccess()).resolves.toMatchObject({
         rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
       });
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
       await expect(
         migrateDown(target.pool, {
           ...target.context,
@@ -1044,7 +1049,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           `${target.context.schema}.admin_evaluation_cell_artifacts`,
         ]),
       ).resolves.toMatchObject({ rows: [{ projection: null }] });
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(51);
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
       await expect(verifyArtifactAccess()).resolves.toMatchObject({
         rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
       });

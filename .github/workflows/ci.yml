@@ -95,6 +95,10 @@ jobs:
       - name: 按 README 一键启动完整开发环境
         run: pnpm quickstart
 
+      - name: 输出脱敏后的开发服务诊断
+        if: ${{ failure() }}
+        run: node scripts/quickstart-ci-diagnostics.mjs
+
       - name: 验证首次管理员设置并导入示例 Agent
         env:
           QUICKSTART_STARTED_AT: ${{ steps.quickstart_timer.outputs.started_at }}

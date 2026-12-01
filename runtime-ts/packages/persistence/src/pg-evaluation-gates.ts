@@ -3,6 +3,15 @@ import type { PoolClient } from "./postgres.js";
 
 const policyColumns = `g.suite_id AS "suiteId",g.minimum_pass_rate_bps AS "minimumPassRateBps",g.mode`;
 
+export async function hasEvaluationGateWriteAccess(client: PoolClient) {
+  const {
+    rows: [row],
+  } = await client.query<{ writable: boolean }>(
+    "SELECT has_table_privilege(current_user,'agent_evaluation_gates','INSERT') AS writable",
+  );
+  return row?.writable === true;
+}
+
 export async function readEvaluationGates(client: PoolClient, definitionId: string) {
   const result = await client.query<EvaluationGateRule>(
     `SELECT ${policyColumns} FROM agent_evaluation_gates g WHERE g.definition_id=$1 ORDER BY g.suite_id`,
@@ -11,7 +20,7 @@ export async function readEvaluationGates(client: PoolClient, definitionId: stri
   return result.rows;
 }
 
-// 发布与规则替换都先锁 Agent，再按 ID 锁套件；批次终态不参与该锁序。
+// 旧规则替换先锁 Agent，再按 ID 锁套件；发布不参与该锁序。
 export async function lockEvaluationGateSuites(client: PoolClient, ids: readonly string[]) {
   if (ids.length === 0) return new Map<string, Date | null>();
   const { rows } = await client.query<{ id: string; archived_at: Date | null }>(

@@ -55,6 +55,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [49, "p2_evaluation_result_artifacts"],
   [50, "p2_remove_evaluation_publication_gate"],
   [51, "p2_audited_evaluation_details"],
+  [52, "retire_evaluation_gate_bindings"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

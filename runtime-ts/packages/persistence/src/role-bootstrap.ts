@@ -1288,12 +1288,17 @@ async function hasEvaluationArgumentEvidence(client: PoolClient, schema: string)
   return rows[0]?.present === true;
 }
 
-async function hasEvaluationGateState(client: PoolClient, schema: string): Promise<boolean> {
-  const result = await client.query<{ present: boolean }>(
-    `SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) IS NOT NULL AS present`,
+async function evaluationGateTablePrivileges(client: PoolClient, schema: string) {
+  const {
+    rows: [row],
+  } = await client.query<{ present: boolean; retired: boolean }>(
+    `SELECT gate.oid IS NOT NULL AS present, EXISTS (
+       SELECT 1 FROM pg_constraint WHERE conrelid=gate.oid AND conname='agent_evaluation_gates_retired'
+     ) AS retired FROM (SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) AS oid) gate`,
     [schema],
   );
-  return result.rows[0]?.present === true;
+  if (!row?.present) return undefined;
+  return row.retired ? ["SELECT"] : ["SELECT", "INSERT", "DELETE"];
 }
 
 const evaluationBatchSettlementColumns = [
@@ -1735,7 +1740,8 @@ export async function activeTablePolicy(
   }
   if (await hasEvaluationArgumentEvidence(client, schema))
     policy.set("evaluation_tool_argument_evidence", new Set(["INSERT"]));
-  if (await hasEvaluationGateState(client, schema)) policy.set("agent_evaluation_gates", new Set());
+  if (await evaluationGateTablePrivileges(client, schema))
+    policy.set("agent_evaluation_gates", new Set());
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
   }
@@ -2936,9 +2942,8 @@ async function assertAdminControlBoundary(
     allowed.set("admin_evaluation_run_usage", new Set(["SELECT"]));
     allowed.set("admin_evaluation_review_usage", new Set(["SELECT"]));
   }
-  if (enabled && (await hasEvaluationGateState(client, context.schema))) {
-    allowed.set("agent_evaluation_gates", new Set(["SELECT", "INSERT", "DELETE"]));
-  }
+  const gatePrivileges = enabled && (await evaluationGateTablePrivileges(client, context.schema));
+  if (gatePrivileges) allowed.set("agent_evaluation_gates", new Set(gatePrivileges));
   const evaluationImportEnabled =
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
@@ -4554,9 +4559,10 @@ async function grantAdminControlAccess(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_cell_artifacts TO ${control}`,
       );
     }
-    if (await hasEvaluationGateState(client, context.schema)) {
+    const gatePrivileges = await evaluationGateTablePrivileges(client, context.schema);
+    if (gatePrivileges) {
       await client.query(
-        `GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
+        `GRANT ${gatePrivileges.join(",")} ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
       );
     }
     if (evaluationImportEnabled) {

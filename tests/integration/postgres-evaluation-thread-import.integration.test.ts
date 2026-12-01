@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -27,7 +30,7 @@ import {
 } from "@hoox/domain";
 import { appendAttachmentsToLatestUserPrompt, ResourceUploadService } from "@hoox/resource";
 import { digestAgentRevisionContent } from "@hoox/run-contracts";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   type AdminControlApiDependencies,
   createAdminControlApiApp,
@@ -4799,12 +4802,17 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     100_000,
   );
 
-  it("门槛配置保留但不阻断发布，历史配置不影响发布审计", async () => {
+  it("0050 保留门槛但不阻断发布，历史配置不影响发布审计", async () => {
     const migrations = await loadMigrations();
     const fence = required(
       migrations.find((row) => row.name === "bound_evaluation_gate_evidence"),
       "缺少发布围栏迁移",
     );
+    const removal = required(
+      migrations.find((row) => row.name === "p2_remove_evaluation_publication_gate"),
+      "缺少发布围栏移除迁移",
+    );
+    const directory = await mkdtemp(join(tmpdir(), "hoox-before-gate-retirement-"));
     const down = () =>
       migrateDown(migrator, {
         ...security,
@@ -4812,6 +4820,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         allowDestructive: true,
         environment: "test",
       });
+    onTestFinished(async () => {
+      try {
+        await migrateUp(migrator, security);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
     await down();
     const f = await gateFixture("cutover");
     const suite = await f.suite("退款处理评测集");
@@ -4822,7 +4837,12 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       idempotencyKey: "gate-rules-cutover-01",
       rules: [{ suiteId: suite.suiteId, minimumPassRateBps: 10000, mode: "block" }],
     });
-    await migrateUp(migrator, security);
+    for (const migration of migrations.filter((row) => row.version <= removal.version)) {
+      const name = `${String(migration.version).padStart(4, "0")}_${migration.name}`;
+      await writeFile(join(directory, `${name}.up.sql`), migration.upSql);
+      await writeFile(join(directory, `${name}.down.sql`), migration.downSql);
+    }
+    await migrateUp(migrator, { ...security, directory });
     expect(await f.agents.getEvaluationGates(operatorUserId, f.definitionId)).toMatchObject({
       generation,
       rules: [{ suiteId: suite.suiteId, minimumPassRateBps: 10000, mode: "block" }],
@@ -4992,7 +5012,28 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(snapshot?.content).not.toHaveProperty("replyLanguage");
   });
 
-  it("发布门槛忽略等量错绑、跨租户或缺少结果的批次，且批次版本不可改写", async () => {
+  async function useLegacyGateSchema() {
+    const migrations = await loadMigrations();
+    const retirement = required(
+      migrations.find((row) => row.name === "retire_evaluation_gate_bindings"),
+      "缺少门槛下线迁移",
+    );
+    onTestFinished(async () => {
+      await migrateUp(migrator, security);
+    });
+    await migrateDown(migrator, {
+      ...security,
+      targetVersion: required(
+        migrations.findLast((row) => row.version < retirement.version),
+        "缺少门槛下线前的迁移",
+      ).version,
+      allowDestructive: true,
+      environment: "test",
+    });
+  }
+
+  it("退役前预检忽略等量错绑、跨租户或缺少结果的批次，且批次版本不可改写", async () => {
+    await useLegacyGateSchema();
     const f = await gateFixture("binding");
     const seed = await f.suite("作业快照绑定", 3);
     const listed = await f.evaluations.independent.listCases(admin1UserId, seed.suiteId, {});
@@ -5104,7 +5145,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     });
   });
 
-  it("发布不再被评测门槛阻断，门槛配置仍可维护", async () => {
+  it("退役前仍校验旧门槛配置权限，发布与归档不被门槛阻断", async () => {
+    await useLegacyGateSchema();
     const f = await gateFixture("mixed");
     const main = await f.suite("阻断规则", 3);
     const warn = await f.suite("告警规则");
@@ -5260,17 +5302,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         commands: 1,
       });
       actor = admin1UserId;
-      const archive = `/v1/admin/control/evaluation-suites/${main.suiteId}`;
-      const refused = await app.inject({
-        method: "DELETE",
-        url: archive,
-        headers: { "if-match": `"${main.contentVersion}"` },
-      });
-      expect(refused.statusCode, refused.body).toBe(409);
-      expect(refused.json().details).toEqual({
-        kind: "suite_in_use",
-        definitionIds: [f.definitionId],
-      });
       expect(
         (
           await f.evaluations.independent.listSuites(operatorUserId, {
@@ -5324,6 +5355,12 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         },
       ]);
       actor = admin1UserId;
+      const archive = await app.inject({
+        method: "DELETE",
+        url: `/v1/admin/control/evaluation-suites/${main.suiteId}`,
+        headers: { "if-match": `"${main.contentVersion}"` },
+      });
+      expect(archive.statusCode, archive.body).toBe(200);
       const cleared = await f.agents.replaceEvaluationGates({
         actorUserId: actor,
         definitionId: f.definitionId,
@@ -5332,7 +5369,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         rules: [],
       });
       expect(cleared.rules).toEqual([]);
-      await f.evaluations.independent.archiveSuite(actor, main.suiteId, main.contentVersion);
       expect((await setRules("gate-rules-archived", cleared.generation, 0)).statusCode).toBe(409);
       actor = operatorUserId;
       expect((await publish(key, publishingGeneration)).json().data).toEqual(result);
@@ -5374,6 +5410,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
   });
 
   it("并发配置变更仍校验 Agent generation，评测集变更不阻断发布", async () => {
+    await useLegacyGateSchema();
     const f = await gateFixture("locks");
     const suite = await f.suite("并发门槛集");
     const batch = await f.launch(suite, "history");
@@ -5482,6 +5519,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
   });
 
   it("评测批次终态与发布并发时不参与发布判定", async () => {
+    await useLegacyGateSchema();
     const f = await gateFixture("terminal");
     const suite = await f.suite("批次终态并发");
     const passing = await f.launch(suite, "passing");
@@ -5561,5 +5599,107 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       evaluationGateWarnings: [],
     });
     expect(await f.facts(command.idempotencyKey)).toMatchObject({ publications: 1, commands: 1 });
+  });
+
+  it("下线旧门槛绑定后可归档，保留批次、结果和审计，仍校验权限与内容版本", async () => {
+    await useLegacyGateSchema();
+    const f = await gateFixture("retirement");
+    const suite = await f.suite("迁移前已绑定的套件");
+    const batch = await f.launch(suite, "history");
+    await f.database((client) => f.complete(client, batch, ["failed"], 1));
+    const { caseId } = required(
+      (await f.evaluations.independent.listCases(admin1UserId, suite.suiteId, {})).items[0],
+      "缺少历史用例",
+    );
+    const path = { suiteId: suite.suiteId, batchId: batch.batchId, caseId };
+    const { suiteId, contentVersion } = suite;
+    const rule = { suiteId, minimumPassRateBps: 10000, mode: "block" } as const;
+    const command = {
+      actorUserId: admin1UserId,
+      definitionId: f.definitionId,
+      expectedGeneration: f.generation,
+      idempotencyKey: "gate-rules-retire-01",
+      rules: [rule],
+    };
+    const { generation } = await f.agents.replaceEvaluationGates(command);
+    expect(await f.evaluations.independent.getSuite(admin1UserId, suiteId)).toMatchObject({
+      contentVersion,
+      gateDefinitionIds: [f.definitionId],
+    });
+    const readBatch = () => f.evaluations.getBatch(operatorUserId, suiteId, batch.batchId);
+    const readCase = () => f.evaluations.getBatchCase(operatorUserId, path);
+    const readAudit = async () =>
+      (
+        await f.database((client) =>
+          client.query(
+            "SELECT evaluation_gate_details FROM agent_definition_audits WHERE definition_id=$1 AND action='evaluation_gates_changed'",
+            [f.definitionId],
+          ),
+        )
+      ).rows;
+    const before = { batch: await readBatch(), cell: await readCase(), audit: await readAudit() };
+    expect(before.cell).toMatchObject({ outcome: "failed", contentAccess: false });
+    expect(before.cell).not.toHaveProperty("content");
+    expect(before.audit).toEqual([{ evaluation_gate_details: { before: [], after: [rule] } }]);
+
+    await migrateUp(migrator, security);
+    expect(await f.agents.getEvaluationGates(admin1UserId, f.definitionId)).toMatchObject({
+      generation,
+      rules: [],
+      canManageGates: false,
+    });
+    expect(
+      await f.agents.precheckEvaluationGates(operatorUserId, f.definitionId, f.revisionId),
+    ).toMatchObject({ decision: "allow", rules: [] });
+    await expect(f.agents.replaceEvaluationGates(command)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await expect(
+      f.agents.replaceEvaluationGates({
+        ...command,
+        expectedGeneration: generation,
+        idempotencyKey: "gate-rules-retire-02",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const insert = (client: PoolClient) =>
+      client.query(
+        `INSERT INTO agent_evaluation_gates(definition_id,suite_id,minimum_pass_rate_bps,mode,updated_by)
+       VALUES($1,$2,10000,'block',$3)`,
+        [f.definitionId, suiteId, admin1UserId],
+      );
+    await expect(
+      withTransaction(control, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [admin1UserId]);
+        await insert(client);
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(f.database(insert)).rejects.toMatchObject({
+      code: "23514",
+      constraint: "agent_evaluation_gates_retired",
+    });
+
+    const archive = (actor: string, version = contentVersion) =>
+      f.evaluations.independent.archiveSuite(actor, suiteId, version);
+    for (const actor of [operatorUserId, viewerUserId, disabledAccountAdminId]) {
+      await expect(archive(actor)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(archive(admin1UserId, contentVersion - 1)).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { kind: "content_version", suiteId, currentContentVersion: contentVersion },
+    });
+    expect(await f.evaluations.independent.getSuite(admin1UserId, suiteId)).toMatchObject({
+      contentVersion,
+      status: "active",
+      gateDefinitionIds: [],
+    });
+    expect(await archive(admin1UserId)).toEqual({
+      suiteId,
+      contentVersion: contentVersion + 1,
+      status: "archived",
+    });
+    expect({ batch: await readBatch(), cell: await readCase(), audit: await readAudit() }).toEqual(
+      before,
+    );
+    expect(await f.facts("gate-rules-retire-02")).toMatchObject({ generation, commands: 0 });
   });
 });

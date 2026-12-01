@@ -27,16 +27,16 @@
 
 ## Agent 发布与旧门槛接口
 
-以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布；仅具备 `run_content.read` 的 active admin 可改旧规则。旧规则和预检仅为兼容保留，不决定是否发布。
+以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布。发布门槛已下线，旧路由仅保留兼容响应。套件 `gateDefinitionIds` 始终为空，`gatedOnly=true` 不匹配任何套件。
 
 | 方法与路径 | 请求与结果 |
 | --- | --- |
-| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates` 和 `rules`。 |
-| `PUT /evaluation-gates` | 用 `Idempotency-Key`、`expectedGeneration` 和 `rules` 整体替换。每条规则指定 `suiteId`、`minimumPassRateBps`（0–10000）和 `mode`（`block` 或 `warn`），空数组显式清除。版本变化或引用已归档套件返回 `409`；不存在的套件返回 `404`。 |
-| `GET /revisions/:revisionId/evaluation-gates` | 返回 `decision` 和逐条 `state`（`met`、`below_threshold`、`missing`、`stale`、`incomplete`）；没有可用证据时不返回 `batchId` 和 `passRate`。`decision` 只反映旧规则的诊断结果，不是发布许可。 |
+| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates: false` 和 `rules: []`。 |
+| `PUT /evaluation-gates` | 在通过原有管理权限检查后返回 `409 CONFLICT`，不再接受替换或清空；权限不足仍返回 `403`。 |
+| `GET /revisions/:revisionId/evaluation-gates` | 核对 Revision 归属后返回 `decision: allow` 和 `rules: []`；不代表该版本可发布。 |
 | `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。未撤销的历史 Revision 可重新发布，即使 Agent 已停用或当前版本已撤销。评测不阻断发布；兼容字段 `evaluationGateWarnings` 恒为 `[]`。同键成功重试回放原响应，不再次发布。 |
 
-被门槛引用的套件归档返回 `409`、`details.kind=suite_in_use` 和 `definitionIds`，须先解绑。判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
+归档不要求解除旧门槛绑定。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
 
 ## 旧 Agent 路径：只读与取消
 

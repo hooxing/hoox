@@ -35,6 +35,7 @@ import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js"
 import { mapSavedModelProviderConfiguration } from "./pg-admin-control.js";
 import {
   evaluationGateBlocks,
+  hasEvaluationGateWriteAccess,
   lockEvaluationGateSuites,
   readEvaluationGateDecisions,
   readEvaluationGates,
@@ -911,7 +912,9 @@ export class PgAgentDefinitionRepository
       return {
         definitionId,
         generation: Number(definition.generation),
-        canManageGates: await resolveActiveEvaluationContentAccess(client, actorUserId),
+        canManageGates:
+          (await resolveActiveEvaluationContentAccess(client, actorUserId)) &&
+          (await hasEvaluationGateWriteAccess(client)),
         rules: await readEvaluationGates(client, definitionId),
       };
     });
@@ -925,12 +928,16 @@ export class PgAgentDefinitionRepository
         const { actorUserId, definitionId, idempotencyKey, expectedGeneration } = input;
         if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
           throw new EvaluationRedesignError("FORBIDDEN");
+        if (!(await hasEvaluationGateWriteAccess(client)))
+          throw new EvaluationRedesignError("CONFLICT");
         const ids = input.rules.map((rule) => rule.suiteId);
         if (new Set(ids).size !== ids.length) throw new EvaluationRedesignError("INVALID_REQUEST");
         const request = { action: "evaluation_gates_changed", ...input };
         const replay = await lockIdempotency(client, idempotencyKey, request);
         if (!(await resolveActiveEvaluationContentAccess(client, actorUserId)))
           throw new EvaluationRedesignError("FORBIDDEN");
+        if (!(await hasEvaluationGateWriteAccess(client)))
+          throw new EvaluationRedesignError("CONFLICT");
         if (replay !== undefined) return replay as AgentEvaluationGateConfiguration;
         const definition = await readDefinition(client, definitionId, true);
         if (!definition) throw new EvaluationRedesignError("NOT_FOUND");

@@ -683,6 +683,40 @@ describe("工作台展示组件", () => {
     act(() => root.unmount());
   });
 
+  it("历史回复保留并显示归属该 Run 的交付文件", () => {
+    const html = renderToStaticMarkup(
+      <ThreadTranscript
+        messages={[
+          {
+            sequence: 1,
+            runId: "run_first",
+            role: "assistant",
+            text: "第一轮已交付",
+            phase: "final_answer",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ]}
+        artifactsByRun={{
+          run_first: [
+            {
+              id: "artifact_first",
+              name: "release-plan.md",
+              status: "published",
+              createdAt: "",
+              updatedAt: "",
+              mediaType: "text/markdown",
+            },
+          ],
+        }}
+        onPreviewArtifact={() => undefined}
+        onDownloadArtifact={() => undefined}
+      />,
+    );
+    expect(html).toContain("第一轮已交付");
+    expect(html).toContain("交付文件");
+    expect(html).toContain("release-plan.md");
+  });
+
   it("把 steer 与 follow-up 作为对话中的用户消息展示，而不是替换当前任务", () => {
     const html = renderToStaticMarkup(
       <ThreadTranscript
@@ -705,7 +739,7 @@ describe("工作台展示组件", () => {
             localId: "follow-up-1",
             text: "完成后再改成深色主题",
             disposition: "queued",
-            queueSequence: 1,
+            queueSequence: 2,
           },
         ]}
       />,

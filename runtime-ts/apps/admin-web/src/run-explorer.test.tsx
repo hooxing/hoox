@@ -194,7 +194,8 @@ describe("运行记录列表", () => {
     expect(row?.textContent).toContain("2,000 / 300");
     expect(row?.textContent).toContain("运行后无法导出报告");
     expect(row?.textContent).toContain("报表助手");
-    expect(row?.textContent).toContain("agent_reporter");
+    expect(row?.querySelector('[title="agent_reporter"]')).not.toBeNull();
+    expect(container.querySelectorAll("thead th")).toHaveLength(7);
 
     const search = container.querySelector<HTMLInputElement>('[aria-label="搜索用户问题"]');
     if (!search) throw new Error("缺少用户问题搜索字段");
@@ -819,6 +820,182 @@ describe("运行详情", () => {
     expect(api.getRun).toHaveBeenCalledWith("tenant_a", "run_1", undefined);
     expect(container.querySelector(".platform-page-context")?.textContent).toContain("运行记录");
     expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("运行记录");
+  });
+
+  it("列表支持单独筛选「需要恢复」（recovery_required）且点击整行可进入详情", async () => {
+    const api = apiFixture(false);
+    const onOpen = vi.fn();
+    const container = render(<RunExplorerList api={api} onOpen={onOpen} />);
+    await settle();
+
+    const statusSelect = container.querySelector<HTMLSelectElement>('select[aria-label="状态"]');
+    if (!statusSelect) throw new Error("未找到状态筛选下拉框");
+    expect(
+      [...statusSelect.options].some(
+        (opt) => opt.value === "recovery_required" && opt.textContent?.includes("需要恢复"),
+      ),
+    ).toBe(true);
+    act(() => {
+      statusSelect.value = "recovery_required";
+      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    act(() => button(container, "查询").click());
+    await settle();
+
+    expect(api.listRuns).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "recovery_required" }),
+    );
+
+    const row = container.querySelector<HTMLTableRowElement>("tbody tr.run-row-clickable");
+    if (!row) throw new Error("未找到运行记录列表行");
+    act(() => row.click());
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant_a", runId: "run_1" }),
+    );
+  });
+
+  it("运行详情展示 Agent 与版本回链、顶部红色错误摘要卡片（仅使用现有 code/message）、自动展开轨迹错误行并保持上下 Token 与缓存命中率一致", async () => {
+    const onOpenAgent = vi.fn();
+    const failedDetail: RunDetailDto = {
+      ...detail(true),
+      run: {
+        ...summary,
+        status: "failed",
+        agentDefinitionId: "agent_refund",
+        agentDisplayName: "退款处理助手",
+        agentRevisionId: "rev_refund_4",
+        agentRevisionNumber: 4,
+        agentRevisionStatus: "published",
+        usage: {
+          inputTokens: 1200,
+          cacheReadTokens: 800,
+          outputTokens: 300,
+          generationDurationMs: 1200,
+        },
+        attempts: [
+          {
+            attemptId: "attempt_1",
+            status: "failed",
+            stage: "finished",
+            createdAt: "2026-11-29T18:00:01.000Z",
+            finishedAt: "2026-11-29T18:00:05.000Z",
+          },
+        ],
+      },
+      attemptId: "attempt_1",
+      timeline: {
+        records: [
+          {
+            id: "tool-1",
+            sequence: 1,
+            endSequence: 2,
+            step: 1,
+            kind: "error",
+            event: "tool.failed",
+            summary: "调用超时",
+            status: "failed",
+            startedAt: "2026-11-29T18:00:04.000Z",
+            durationMs: 1000,
+            detail: {
+              errorCode: "TOOL_EXECUTION_TIMEOUT",
+              errorMessage: "外部退款接口在 30 秒内未返回响应",
+            },
+          },
+        ],
+        stats: {
+          eventCount: 2,
+          recordCount: 1,
+          modelSteps: 1,
+          toolCalls: 1,
+          failedToolCalls: 1,
+          errors: 1,
+          durationMs: 4000,
+        },
+      },
+    };
+    const trajectoryEvents: RunTrajectoryPageDto["events"] = [
+      {
+        schemaVersion: 1,
+        sequence: 1,
+        occurredAt: "2026-11-29T18:00:02.000Z",
+        monotonicOffsetMs: 1000,
+        source: "pi",
+        type: "message_end",
+        event: {
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: "准备调用退款接口" }] },
+        } as InternalTrajectoryEventV1["event"],
+        agentThreadId: "thread_1",
+        agentTurnId: "turn_1",
+      },
+      {
+        schemaVersion: 1,
+        sequence: 2,
+        occurredAt: "2026-11-29T18:00:05.000Z",
+        monotonicOffsetMs: 4000,
+        source: "pi",
+        type: "tool_execution_end",
+        event: {
+          type: "tool_execution_end",
+          toolCallId: "call_refund_1",
+          toolName: "issue_refund",
+          isError: true,
+          result: {
+            content: [{ type: "text", text: "外部退款接口在 30 秒内未返回响应" }],
+          },
+        } as InternalTrajectoryEventV1["event"],
+        agentThreadId: "thread_1",
+        agentTurnId: "turn_1",
+      },
+    ];
+    const baseApi = apiFixture(true);
+    baseApi.getRun.mockResolvedValue(failedDetail);
+    const api: RunExplorerApiContract = {
+      ...baseApi,
+      readTrajectory: vi.fn(
+        async (): Promise<RunTrajectoryPageDto> => ({
+          events: trajectoryEvents,
+          bytes: 420,
+          hasMore: false,
+        }),
+      ),
+    };
+
+    const container = render(
+      <RunExplorerDetail
+        api={api}
+        tenantId="tenant_a"
+        runId="run_1"
+        onBack={vi.fn()}
+        onOpenAgent={onOpenAgent}
+      />,
+    );
+    await settle();
+
+    // 顶部红色错误摘要仅展示现有 errorCode / errorMessage，且支持定位
+    const errorCard = container.querySelector<HTMLElement>(".run-error-summary-card");
+    expect(errorCard?.textContent).toContain("TOOL_EXECUTION_TIMEOUT");
+    expect(errorCard?.textContent).toContain("外部退款接口在 30 秒内未返回响应");
+    expect(errorCard?.textContent).toContain("定位到轨迹错误行");
+
+    // 轨迹错误行默认高亮并自动展开
+    const errorRow = container.querySelector<HTMLElement>(".trajectory-entry.is-error");
+    expect(errorRow).not.toBeNull();
+    expect(errorRow?.textContent).toContain("外部退款接口在 30 秒内未返回响应");
+
+    // 上方 KPI 与下方轨迹汇总 Token / 缓存命中率口径一致（800 / 2000 = 40%）
+    const kpiSection = container.querySelector<HTMLElement>(".run-detail-metrics");
+    const trajSummary = container.querySelector<HTMLElement>(".trajectory-summary-stats");
+    expect(kpiSection?.textContent).toContain("40%");
+    expect(kpiSection?.textContent).toContain("2,300");
+    expect(trajSummary?.textContent).toContain("缓存命中率 40%");
+    expect(trajSummary?.textContent).toContain("2,300");
+
+    // 点击 Agent 名称与执行版本均能回链到 Agent 详情页（版本按钮携带 revisionId）
+    act(() => button(container, "退款处理助手 ↗").click());
+    expect(onOpenAgent).toHaveBeenCalledWith("agent_refund");
+    act(() => button(container, "第 4 版").click());
+    expect(onOpenAgent).toHaveBeenCalledWith("agent_refund", "rev_refund_4");
   });
 });
 

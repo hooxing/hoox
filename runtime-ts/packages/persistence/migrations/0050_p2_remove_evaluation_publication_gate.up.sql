@@ -1,0 +1,1 @@
+DROP POLICY agent_bound_gate_publication ON agent_definition_audits;

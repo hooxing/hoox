@@ -9,6 +9,7 @@ export const runStatuses = [
   "waiting",
   "succeeded",
   "failed",
+  "recovery_required",
   "cancelled",
 ] as const;
 export type RunStatus = (typeof runStatuses)[number];
@@ -36,6 +37,9 @@ export interface RunSummaryDto {
   readonly updatedAt: string;
   readonly agentDefinitionId: string | null;
   readonly agentRevisionId: string | null;
+  readonly agentRevisionNumber?: number;
+  readonly agentRevisionStatus?: string;
+  readonly agentRevisionNotes?: string;
   readonly origin: string | null;
   readonly attemptCount: number;
   readonly latestAttemptId?: string;

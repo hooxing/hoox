@@ -196,10 +196,13 @@ export function InlineSkillUploadModal({
         expectedVersionToken: created.versionToken,
         recommended: true,
       });
+      if (published.status !== "published" || published.skillId === undefined) {
+        throw new Error("服务端未返回已发布 Skill 的精确 ID。");
+      }
       const versionLabel = resolveSkillSubmissionVersionLabel(published);
       resetModalState();
       onPublished({
-        skillId: published.canonicalKey,
+        skillId: published.skillId ?? published.canonicalKey,
         version: published.version,
         versionLabel,
         displayName: published.displayName,

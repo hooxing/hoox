@@ -10,6 +10,7 @@ export type WorkspaceState = {
   readonly events: readonly RunEvent[];
   readonly threadContext: readonly ThreadContextMessage[] | undefined;
   readonly artifacts: readonly Artifact[];
+  readonly artifactsByRun: Readonly<Record<string, readonly Artifact[]>>;
 };
 
 export const initialWorkspaceState: WorkspaceState = {
@@ -21,6 +22,7 @@ export const initialWorkspaceState: WorkspaceState = {
   events: [],
   threadContext: undefined,
   artifacts: [],
+  artifactsByRun: {},
 };
 
 export function mergeEvents(
@@ -58,7 +60,11 @@ export function workspaceReducer(
         readonly type: "threadContext";
         readonly items: readonly ThreadContextMessage[] | undefined;
       }
-    | { readonly type: "artifacts"; readonly artifacts: readonly Artifact[] },
+    | {
+        readonly type: "artifacts";
+        readonly runId: string;
+        readonly artifacts: readonly Artifact[];
+      },
 ): WorkspaceState {
   switch (action.type) {
     case "threads":
@@ -93,6 +99,7 @@ export function workspaceReducer(
         events: [],
         threadContext: undefined,
         artifacts: [],
+        artifactsByRun: {},
       };
     case "recoverLatestRun":
       // 仅接受本次选择代次发起的恢复；切走再切回同一 Thread 时旧响应也必须失效。
@@ -108,6 +115,7 @@ export function workspaceReducer(
         eventAttemptId: undefined,
         events: [],
         artifacts: [],
+        artifactsByRun: {},
       };
     case "run":
       if (
@@ -134,6 +142,10 @@ export function workspaceReducer(
     case "threadContext":
       return { ...state, threadContext: action.items };
     case "artifacts":
-      return { ...state, artifacts: action.artifacts };
+      return {
+        ...state,
+        artifacts: state.run?.id === action.runId ? action.artifacts : state.artifacts,
+        artifactsByRun: { ...state.artifactsByRun, [action.runId]: action.artifacts },
+      };
   }
 }

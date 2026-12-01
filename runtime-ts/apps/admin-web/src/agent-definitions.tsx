@@ -2,7 +2,6 @@ import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
-  AdminPublishAgentRevisionWithGatesResult,
   AdminSetAgentAvailability,
   AgentDefinitionDto,
   AgentMetricsQueryDto,
@@ -49,9 +48,11 @@ import {
   parseAvailability,
 } from "./agent-definition-editor.js";
 import {
-  AgentEvaluationGatesPanel,
-  AgentPublishGateModal,
-  AgentRecentBatchesCard,
+  AgentInlineEvaluationPanel,
+  AgentPublishModal,
+  canPublishAgentRevision,
+  findOnlineRevision,
+  useAgentRecentEvaluationBatches,
 } from "./agent-evaluation-gates.js";
 import {
   type AgentDraftWorkspace,
@@ -77,10 +78,8 @@ import {
   type EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
 import {
-  formatBpsAsPercent,
   formatLatencyMs,
   formatPassRate,
-  gateStateInfo,
   triggerBlobDownload,
 } from "./evaluation-redesign-session.js";
 import {
@@ -105,7 +104,7 @@ const revisionKey = (session: string, scope: string, id: string, revisionId?: st
     ? agentSessionKey(session, "revision", scope, id, revisionId)
     : agentSessionKey(session, "revision", scope, id);
 
-export type AgentDetailTab = "overview" | "config" | "tools" | "versions" | "gates";
+export type AgentDetailTab = "overview" | "config" | "tools" | "versions" | "evaluations";
 
 export function useAgentDefinitions(api: AgentDefinitionApiContract, session?: string) {
   const { session: fallbackSession } = useAgentSessionIdentity(api);
@@ -148,11 +147,23 @@ function RevisionStatus({ status }: { readonly status: keyof typeof agentStatusL
   );
 }
 
+type AgentOpenSuiteOptions = {
+  readonly tab?: "runs" | "cases";
+  readonly definitionId?: string;
+  readonly revisionId?: string;
+  readonly batchIds?: readonly string[];
+};
+
 type AgentDefinitionsPageProps = {
   readonly api: AgentDefinitionApiContract;
   readonly destination:
     | { readonly kind: "list" | "create" }
-    | { readonly kind: "detail"; readonly id: string };
+    | {
+        readonly kind: "detail";
+        readonly id: string;
+        readonly initialTab?: AgentDetailTab | undefined;
+        readonly initialRevisionId?: string | undefined;
+      };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly loadAgentMetrics?:
@@ -162,11 +173,12 @@ type AgentDefinitionsPageProps = {
   readonly onOpen: (id?: string) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
-  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
-  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
+  readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 };
 
 export function AgentDefinitionsPage(props: AgentDefinitionsPageProps) {
@@ -195,7 +207,7 @@ function SessionAgentDefinitionsPage({
   onOpenPlayground,
   onOpenSuite,
   onOpenEvaluations,
-  onOpenLaunch,
+  onOpenRun,
   session,
   sessionToken,
 }: AgentDefinitionsPageProps & {
@@ -310,12 +322,12 @@ function SessionAgentDefinitionsPage({
         agentSessionKey(session, "history", previousScope),
         agentSessionKey(session, "revision", previousScope),
         agentSessionKey(session, "gate-precheck"),
-        agentSessionKey(session, "gates"),
-        agentSessionKey(session, "gate-suites"),
-        agentSessionKey(session, "publish-gate-precheck"),
-        agentSessionKey(session, "publish-gate-suites"),
         agentSessionKey(session, "recent-eval-suites"),
+        agentSessionKey(session, "active-eval-suites"),
         agentSessionKey(session, "recent-eval-batches"),
+        agentSessionKey(session, "inline-eval-suite"),
+        agentSessionKey(session, "inline-eval-preview"),
+        agentSessionKey(session, "inline-eval-matrix"),
         agentSessionKey(session, "overview-metrics"),
       ];
       for (const key of scopedKeys) {
@@ -430,6 +442,8 @@ function SessionAgentDefinitionsPage({
           access={access}
           permissionScope={permissionScope}
           id={destination.id}
+          initialTab={destination.initialTab}
+          initialRevisionId={destination.initialRevisionId}
           canManage={canManage}
           defaultHarnessPrompt={defaultHarnessPrompt}
           defaultModelSummary={defaultModelQuery.data}
@@ -448,7 +462,7 @@ function SessionAgentDefinitionsPage({
           onOpenPlayground={onOpenPlayground}
           onOpenSuite={onOpenSuite}
           onOpenEvaluations={onOpenEvaluations}
-          onOpenLaunch={onOpenLaunch}
+          onOpenRun={onOpenRun}
         />
       </>
     );
@@ -567,14 +581,22 @@ function SessionAgentDefinitionsPage({
           </div>
           <div className="agent-table-wrap">
             <table className="agent-table">
+              <colgroup>
+                <col style={{ width: "21%" }} />
+                <col style={{ width: "10%" }} />
+                <col style={{ width: "24%" }} />
+                <col style={{ width: "14%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: 210 }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ width: "28%" }}>Agent</th>
-                  <th style={{ width: "11%" }}>状态</th>
-                  <th style={{ width: "28%" }}>当前版本</th>
-                  <th style={{ width: "12%" }}>可用范围</th>
-                  <th style={{ width: "11%" }}>最近更新</th>
-                  <th style={{ width: "10%", textAlign: "right" }}>操作</th>
+                  <th>Agent</th>
+                  <th>状态</th>
+                  <th>当前版本</th>
+                  <th>可用范围</th>
+                  <th>最近更新</th>
+                  <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1052,6 +1074,8 @@ function AgentHistory({
   access,
   permissionScope,
   id,
+  initialTab,
+  initialRevisionId,
   canManage,
   defaultHarnessPrompt,
   defaultModelSummary,
@@ -1068,13 +1092,15 @@ function AgentHistory({
   onOpenPlayground,
   onOpenSuite,
   onOpenEvaluations,
-  onOpenLaunch,
+  onOpenRun,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly id: string;
+  readonly initialTab?: AgentDetailTab | undefined;
+  readonly initialRevisionId?: string | undefined;
   readonly canManage: boolean;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
@@ -1091,11 +1117,9 @@ function AgentHistory({
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
-  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
-  readonly onOpenEvaluations?: ((definitionId: string) => void) | undefined;
-  readonly onOpenLaunch?:
-    | ((suiteId: string, definitionId: string, revisionId?: string) => void)
-    | undefined;
+  readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
+  readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
+  readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const client = useQueryClient();
   const accessState = useSyncExternalStore(access.subscribe, access.getSnapshot);
@@ -1117,6 +1141,8 @@ function AgentHistory({
   }, [access, historyOwner]);
 
   const read = <T,>(request: () => Promise<T>) => access.read(permissionScope, request);
+  const readEvaluation = <T,>(request: () => Promise<T>) =>
+    access.read(permissionScope, request, undefined, { revokeOnAuthDenied: false });
   const historyQueryKey = historyKey(session, id, permissionScope);
   const history = useQuery({
     queryKey: historyQueryKey,
@@ -1154,8 +1180,11 @@ function AgentHistory({
     }
   });
 
-  const [activeTab, setActiveTab] = useState<AgentDetailTab>("overview");
-  const [selected, setSelected] = useState<string>();
+  const [activeTab, setActiveTab] = useState<AgentDetailTab>(() => {
+    if (initialTab === "evaluations" && !canManage) return "overview";
+    return initialTab ?? "overview";
+  });
+  const [selected, setSelected] = useState<string | undefined>(initialRevisionId);
   const [comparison, setComparison] = useState("");
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
@@ -1170,12 +1199,8 @@ function AgentHistory({
   const [deactivateOpen, setDeactivateOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [publishTarget, setPublishTarget] = useState<{ revisionId: string; generation: number }>();
-  const [publishWarnings, setPublishWarnings] = useState<
-    AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"]
-  >([]);
   const [publishedSuccess, setPublishedSuccess] = useState<{
     readonly revision?: number | undefined;
-    readonly hasWarnings: boolean;
   }>();
   const [copiedWorkbenchLink, setCopiedWorkbenchLink] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -1197,9 +1222,9 @@ function AgentHistory({
     [canManage, rawItems],
   );
   const definition = history.data?.definition;
-  const currentSummary = items.find((item) => item.id === definition?.currentRevisionId);
-  const currentPublishedRevision =
-    currentSummary?.status === "published" ? currentSummary.revision : undefined;
+  const currentSummary = findOnlineRevision(definition, items);
+  const onlineRevisionId = currentSummary?.id;
+  const currentPublishedRevision = currentSummary?.revision;
   // 只有版本号严格晚于当前线上已发布版本的草稿才视为「待发布草稿」，避免发布新版后残留旧草稿触发催发横幅。
   const latestDraft = canManage
     ? items.find(
@@ -1286,14 +1311,13 @@ function AgentHistory({
       ? compare.data
       : undefined;
 
-  // 仅管理员读取发布门槛预检，保持只读角色（viewer）绝不请求门槛接口的安全边界。
-  const draftPrecheckQuery = useQuery({
-    queryKey: agentSessionKey(session, "gate-precheck", id, latestDraft?.id),
-    queryFn: () => read(() => evaluationRedesignApi.precheckGates(id, latestDraft?.id ?? "")),
-    enabled: canManage && Boolean(latestDraft?.id),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
+  // 仅管理员读取当前 Agent 的近期评测参考；只读角色（viewer）绝不请求评测接口。
+  const recentEvalBatches = useAgentRecentEvaluationBatches({
+    api: evaluationRedesignApi,
+    session,
+    definitionId: id,
+    read: readEvaluation,
+    enabled: canManage,
   });
 
   const metricsWindow = useMemo(() => {
@@ -1421,14 +1445,15 @@ function AgentHistory({
   }
 
   const guardedOpenSuite = onOpenSuite
-    ? (suiteId: string) => guardNavigation(() => onOpenSuite(suiteId))
+    ? (suiteId: string, options?: AgentOpenSuiteOptions) =>
+        guardNavigation(() => onOpenSuite(suiteId, options))
     : undefined;
   const guardedOpenEvaluations = onOpenEvaluations
-    ? (definitionId: string) => guardNavigation(() => onOpenEvaluations(definitionId))
+    ? (definitionId: string, revisionId?: string) =>
+        guardNavigation(() => onOpenEvaluations(definitionId, revisionId))
     : undefined;
-  const guardedOpenLaunch = onOpenLaunch
-    ? (suiteId: string, definitionId: string, revisionId?: string) =>
-        guardNavigation(() => onOpenLaunch(suiteId, definitionId, revisionId))
+  const guardedOpenRun = onOpenRun
+    ? (tenantId: string, runId: string) => guardNavigation(() => onOpenRun(tenantId, runId))
     : undefined;
 
   function confirmDiscardAction() {
@@ -1456,6 +1481,21 @@ function AgentHistory({
 
   const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
 
+  function publishableHistory(revisionId: string) {
+    const state = client.getQueryState<NonNullable<typeof history.data>>(historyQueryKey);
+    if (state?.status !== "success" || !state.data) return undefined;
+    const { definition: liveDefinition, items: liveItems } = state.data;
+    const revision = liveItems.find((item) => item.id === revisionId);
+    const onlineId = findOnlineRevision(liveDefinition, liveItems)?.id;
+    return canPublishAgentRevision(revision, onlineId) ? liveDefinition : undefined;
+  }
+
+  function requestPublish(revisionId: string) {
+    const liveDefinition = publishableHistory(revisionId);
+    if (!liveDefinition || !canStartBaselineWrite()) return;
+    setPublishTarget({ revisionId, generation: liveDefinition.generation });
+  }
+
   function writeBaseline<T>(write: () => Promise<T>) {
     return writeDetail("baseline", write);
   }
@@ -1475,7 +1515,9 @@ function AgentHistory({
     );
     if (mountedRef.current && access.isCurrent(permissionScope)) {
       void client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) });
-      void client.invalidateQueries({ queryKey: agentSessionKey(session, "gate-precheck", id) });
+      void client.invalidateQueries({
+        queryKey: agentSessionKey(session, "recent-eval-batches", id),
+      });
     }
     return result;
   }
@@ -1561,7 +1603,9 @@ function AgentHistory({
   const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
   const workbenchUrl = `/app?agent=${encodeURIComponent(id)}`;
   const isPublishedOverview =
-    definition.currentRevisionId !== undefined && resolvedOverviewRevision?.status === "published";
+    onlineRevisionId !== undefined &&
+    resolvedOverviewRevision?.id === onlineRevisionId &&
+    resolvedOverviewRevision.status === "published";
   const copyWorkbenchLink = () => {
     const shareUrl =
       typeof window !== "undefined" ? `${window.location.origin}${workbenchUrl}` : workbenchUrl;
@@ -1573,13 +1617,10 @@ function AgentHistory({
     copyTimerRef.current = window.setTimeout(() => setCopiedWorkbenchLink(false), 2200);
   };
 
-  const precheckRules = draftPrecheckQuery.data?.rules ?? [];
-  const blockingCount = precheckRules.filter(
-    (rule) => rule.mode === "block" && rule.state !== "met",
-  ).length;
-  const warningCount = precheckRules.filter(
-    (rule) => rule.mode === "warn" && rule.state !== "met",
-  ).length;
+  const latestEvalBatch = recentEvalBatches.batches[0];
+  const latestDraftBatch = latestDraft
+    ? recentEvalBatches.batches.find((batch) => batch.target.revisionId === latestDraft.id)
+    : undefined;
 
   const overviewToolsSummary = resolvedOverviewRevision
     ? summarizeTools(resolvedOverviewRevision.content.tools)
@@ -1627,13 +1668,11 @@ function AgentHistory({
     ...(canManage
       ? [
           {
-            key: "gates" as const,
-            label: "评测与门槛",
-            ...(blockingCount > 0
-              ? { pill: { text: `${blockingCount} 阻断`, tone: "fail" as const } }
-              : warningCount > 0
-                ? { pill: { text: `${warningCount} 告警`, tone: "warn" as const } }
-                : {}),
+            key: "evaluations" as const,
+            label: "评测",
+            ...(recentEvalBatches.batches.length > 0
+              ? { pill: { text: `${recentEvalBatches.batches.length} 批次` } }
+              : {}),
           },
         ]
       : []),
@@ -1753,8 +1792,14 @@ function AgentHistory({
                 <Button onClick={() => guardNavigation(onOpenPlayground)}>Playground 试跑</Button>
               )}
               {onOpenEvaluations && (
-                <Button onClick={() => guardNavigation(() => onOpenEvaluations(id))}>
-                  查看评测记录
+                <Button
+                  onClick={() =>
+                    guardNavigation(() =>
+                      onOpenEvaluations(id, latestDraft?.id ?? activeRevisionId),
+                    )
+                  }
+                >
+                  前往评测中心 ↗
                 </Button>
               )}
               {definition.status !== "revoked" && !isEditing && (
@@ -1767,18 +1812,13 @@ function AgentHistory({
                   编辑为新草稿
                 </Button>
               )}
-              {latestDraft && definition.status !== "revoked" && !isEditing && (
+              {latestDraft && !isEditing && (
                 <Button
                   type="primary"
                   disabled={baselineLocked}
-                  onClick={() =>
-                    setPublishTarget({
-                      revisionId: latestDraft.id,
-                      generation: definition.generation,
-                    })
-                  }
+                  onClick={() => requestPublish(latestDraft.id)}
                 >
-                  发布
+                  发布第 {latestDraft.revision} 版
                 </Button>
               )}
               {definition.status === "published" && !isEditing && (
@@ -1835,9 +1875,6 @@ function AgentHistory({
               {supersededDrafts.length > 0
                 ? `早期未发布的 ${supersededDrafts.length} 个草稿已自动收起并标为「已被取代」。`
                 : ""}
-              {publishedSuccess.hasWarnings
-                ? "本次发布存在仅告警评测门槛未满足，详情见下方告警。"
-                : ""}
             </span>
           </div>
           <Space wrap size={8}>
@@ -1855,29 +1892,6 @@ function AgentHistory({
         </section>
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
-      {publishWarnings.length > 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          closable
-          onClose={() => setPublishWarnings([])}
-          title={`本次发布存在 ${publishWarnings.length} 条仅告警评测门槛未满足`}
-          description={
-            <ul className="eval-issue-list">
-              {publishWarnings.map((warning) => (
-                <li key={warning.suiteId}>
-                  <code className="eval-mono">{warning.suiteId}</code>（要求 v{warning.suiteVersion}
-                  ，门槛 ≥ {formatBpsAsPercent(warning.minimumPassRateBps)}）·{" "}
-                  {gateStateInfo[warning.state].label}
-                  {warning.passRate !== undefined
-                    ? `（实测 ${formatPassRate(warning.passRate)}）`
-                    : ""}
-                </li>
-              ))}
-            </ul>
-          }
-        />
-      )}
       {transferError && <Alert type="error" showIcon title={transferError} />}
       {mutation.isError && !editingScope && !revokeWork && !isEditing && (
         <Alert
@@ -1918,13 +1932,11 @@ function AgentHistory({
                   {latestDraft.changedSections && latestDraft.changedSections.length > 0
                     ? ` · 改动分区：${latestDraft.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
                     : ""}
-                  {canManage && draftPrecheckQuery.data
-                    ? blockingCount > 0 || warningCount > 0
-                      ? ` · 门槛预检：${blockingCount > 0 ? `${blockingCount} 项阻断` : ""}${blockingCount > 0 && warningCount > 0 ? "，" : ""}${warningCount > 0 ? `${warningCount} 项仅告警` : ""}`
-                      : precheckRules.length > 0
-                        ? " · 门槛预检：全部规则已达标"
-                        : ""
-                    : ""}
+                  {canManage && latestDraftBatch
+                    ? ` · 最近评测：${latestDraftBatch.suiteName} 通过 ${latestDraftBatch.passedCases}/${latestDraftBatch.totalCases}（${formatPassRate(latestDraftBatch.passRate)}）`
+                    : canManage
+                      ? " · 推荐先跑一次评测再发布（可跳过，不阻挡发布）"
+                      : ""}
                 </div>
               </div>
               <Space wrap size={8}>
@@ -1944,8 +1956,8 @@ function AgentHistory({
                   查看差异
                 </Button>
                 {canManage && (
-                  <Button size="small" onClick={() => setActiveTab("gates")}>
-                    查看门槛
+                  <Button size="small" onClick={() => setActiveTab("evaluations")}>
+                    去评测
                   </Button>
                 )}
               </Space>
@@ -1975,32 +1987,34 @@ function AgentHistory({
                 <>
                   <div className="agent-kpi-label">
                     {latestDraft
-                      ? `发布门槛预检（第 ${latestDraft.revision} 版草稿）`
-                      : "发布门槛预检"}
+                      ? `最近评测参考（第 ${latestDraft.revision} 版草稿）`
+                      : "最近评测参考"}
                   </div>
                   <div
-                    className={`agent-kpi-val${blockingCount > 0 ? " is-danger" : warningCount > 0 ? " is-warn" : ""}`}
+                    className={`agent-kpi-val${
+                      latestDraftBatch && latestDraftBatch.passRate < 1 ? " is-warn" : ""
+                    }`}
                   >
-                    {!latestDraft
-                      ? "暂无待发布草稿"
-                      : draftPrecheckQuery.isLoading
-                        ? "预检中…"
-                        : precheckRules.length === 0
-                          ? "未配置门槛"
-                          : blockingCount > 0 || warningCount > 0
-                            ? `${blockingCount} 阻断 · ${warningCount} 仅告警`
-                            : "全部达标"}
+                    {recentEvalBatches.loading
+                      ? "读取中…"
+                      : latestDraftBatch
+                        ? `${formatPassRate(latestDraftBatch.passRate)} (${latestDraftBatch.passedCases}/${latestDraftBatch.totalCases})`
+                        : latestEvalBatch
+                          ? `${formatPassRate(latestEvalBatch.passRate)} (${latestEvalBatch.passedCases}/${latestEvalBatch.totalCases})`
+                          : "尚未评测"}
                   </div>
                   <div className="agent-kpi-meta">
-                    {latestDraft && draftPrecheckQuery.data
-                      ? `共 ${precheckRules.length} 条独立评测集规则 · `
-                      : "按独立评测集配置发布阻断与告警 · "}
+                    {latestDraftBatch
+                      ? `${latestDraftBatch.suiteName} · 评测仅作参考不阻挡 · `
+                      : latestEvalBatch
+                        ? `${latestEvalBatch.suiteName} · 评测仅作参考不阻挡 · `
+                        : "推荐先选评测集验证，不阻挡发布 · "}
                     <button
                       type="button"
                       className="agent-inline-link"
-                      onClick={() => setActiveTab("gates")}
+                      onClick={() => setActiveTab("evaluations")}
                     >
-                      查看门槛 →
+                      前往评测 →
                     </button>
                   </div>
                 </>
@@ -2142,9 +2156,7 @@ function AgentHistory({
                                 info={info}
                                 fallbackStatus={item.status}
                               />
-                              {item.id === definition.currentRevisionId && (
-                                <Tag color="success">当前线上</Tag>
-                              )}
+                              {item.id === onlineRevisionId && <Tag color="success">当前线上</Tag>}
                             </div>
                             <div className="agent-mini-rev-meta">
                               {formatAgentTimestamp(item.createdAt)} · {formatAgentCreator(item)}
@@ -2395,7 +2407,7 @@ function AgentHistory({
                               key={item.id}
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === definition.currentRevisionId}
+                              isCurrent={item.id === onlineRevisionId}
                               isSuperseded
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
@@ -2407,12 +2419,7 @@ function AgentHistory({
                               nested
                               onSelect={() => setSelected(item.id)}
                               onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() =>
-                                setPublishTarget({
-                                  revisionId: item.id,
-                                  generation: definition.generation,
-                                })
-                              }
+                              onPublish={() => requestPublish(item.id)}
                               onRevoke={() => {
                                 mutation.reset();
                                 setReason("");
@@ -2464,7 +2471,7 @@ function AgentHistory({
                               key={item.id}
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === definition.currentRevisionId}
+                              isCurrent={item.id === onlineRevisionId}
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
                               definitionRevoked={definition.status === "revoked"}
@@ -2475,12 +2482,7 @@ function AgentHistory({
                               nested
                               onSelect={() => setSelected(item.id)}
                               onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() =>
-                                setPublishTarget({
-                                  revisionId: item.id,
-                                  generation: definition.generation,
-                                })
-                              }
+                              onPublish={() => requestPublish(item.id)}
                               onRevoke={() => {
                                 mutation.reset();
                                 setReason("");
@@ -2505,7 +2507,7 @@ function AgentHistory({
                     key={item.id}
                     item={item}
                     info={lookupRevisionLabel(revisionMap, id, item.id)}
-                    isCurrent={item.id === definition.currentRevisionId}
+                    isCurrent={item.id === onlineRevisionId}
                     isSelected={activeRevisionId === item.id}
                     canManage={canManage}
                     definitionRevoked={definition.status === "revoked"}
@@ -2515,12 +2517,7 @@ function AgentHistory({
                     baselineLockReason={baselineLockReason}
                     onSelect={() => setSelected(item.id)}
                     onEdit={() => requestStartEditDraft(item.id, "config")}
-                    onPublish={() =>
-                      setPublishTarget({
-                        revisionId: item.id,
-                        generation: definition.generation,
-                      })
-                    }
+                    onPublish={() => requestPublish(item.id)}
                     onRevoke={() => {
                       mutation.reset();
                       setReason("");
@@ -2645,33 +2642,29 @@ function AgentHistory({
         </div>
       )}
 
-      {/* Tab 5: 评测与门槛 */}
-      {activeTab === "gates" && canManage && (
+      {/* Tab 5: 评测（就地选集、发起、看结果并发布） */}
+      {activeTab === "evaluations" && canManage && (
         <div className="agent-tab-panel">
-          <AgentEvaluationGatesPanel
-            write={writeBaseline}
-            canStartWrite={canStartBaselineWrite}
-            writeLocked={baselineLocked}
-            draftDirty={isDraftDirty}
-            writeLockReason={baselineLockReason}
+          <AgentInlineEvaluationPanel
             key={`${session}:${id}`}
             api={evaluationRedesignApi}
             session={session}
             definitionId={id}
-            draftRevisionId={latestDraft?.id}
+            agentName={displayedName}
+            currentRevisionId={onlineRevisionId}
+            latestDraft={latestDraft}
             revisions={items}
-            read={read}
-            onOpenSuite={guardedOpenSuite}
-            onOpenLaunch={guardedOpenLaunch}
-          />
-          <AgentRecentBatchesCard
-            api={evaluationRedesignApi}
-            session={session}
-            definitionId={id}
-            revisions={items}
-            read={read}
+            definitionRevoked={definition.status === "revoked"}
+            read={readEvaluation}
+            write={(request) => access.write(permissionScope, "evaluation", request)}
+            writeLocked={writeLocked}
+            isScopeCurrent={() => access.isCurrent(permissionScope)}
+            baselineLocked={baselineLocked}
+            baselineLockReason={baselineLockReason}
+            onRequestPublish={requestPublish}
             onOpenSuite={guardedOpenSuite}
             onOpenEvaluations={guardedOpenEvaluations}
+            onOpenRun={guardedOpenRun}
           />
         </div>
       )}
@@ -2770,34 +2763,51 @@ function AgentHistory({
         </Modal>
       )}
 
-      {/* 发布门槛核验弹窗 */}
+      {/* 轻量发布确认弹窗（展示最近评测作参考，不阻挡） */}
       {canManage && publishTarget && (
-        <AgentPublishGateModal
+        <AgentPublishModal
           key={`${session}:${publishTarget.revisionId}`}
           open
           api={evaluationRedesignApi}
           session={session}
           definitionId={id}
+          agentName={displayedName}
+          availabilityLabel={availabilityText(definition.availability)}
+          currentPublishedRevision={currentPublishedRevision}
           revisionId={publishTarget.revisionId}
           revisions={items}
           expectedGeneration={publishTarget.generation}
-          read={read}
-          write={writeBaseline}
-          canStartWrite={canStartBaselineWrite}
-          writeLocked={baselineLocked}
+          read={readEvaluation}
+          write={(request) =>
+            writeBaseline(() => {
+              if (!publishableHistory(publishTarget.revisionId))
+                throw new Error("此版本当前不可发布。");
+              return request();
+            })
+          }
+          canStartWrite={() =>
+            canStartBaselineWrite() && Boolean(publishableHistory(publishTarget.revisionId))
+          }
+          writeLocked={baselineLocked || !publishableHistory(publishTarget.revisionId)}
           writeLockReason={baselineLockReason}
           onClose={() => setPublishTarget(undefined)}
-          onOpenSuite={guardedOpenSuite}
-          onOpenLaunch={guardedOpenLaunch}
-          onPublished={(result) => {
+          onOpenSuite={
+            guardedOpenSuite
+              ? (suiteId) =>
+                  guardedOpenSuite(suiteId, {
+                    definitionId: id,
+                    revisionId: publishTarget.revisionId,
+                  })
+              : undefined
+          }
+          onGoToEvaluations={() => setActiveTab("evaluations")}
+          onPublished={() => {
             if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             const publishedItem = items.find((item) => item.id === publishTarget.revisionId);
             setPublishTarget(undefined);
-            setPublishWarnings(result.evaluationGateWarnings);
             setNotice(undefined);
             setPublishedSuccess({
               revision: publishedItem?.revision,
-              hasWarnings: result.evaluationGateWarnings.length > 0,
             });
           }}
         />
@@ -2876,15 +2886,15 @@ function RevisionHistoryRow({
             编辑为新草稿
           </Button>
         )}
-        {canManage && item.status === "draft" && !definitionRevoked && (
+        {canManage && canPublishAgentRevision(item, isCurrent ? item.id : undefined) && (
           <Button
             size="small"
-            type={isSuperseded ? "default" : "primary"}
+            type={item.status === "draft" && !isSuperseded ? "primary" : "default"}
             disabled={busy || baselineLocked}
             title={baselineLocked ? baselineLockReason : undefined}
             onClick={onPublish}
           >
-            发布
+            发布此版本
           </Button>
         )}
         {canManage && item.status === "published" && (

@@ -144,6 +144,7 @@ export const evaluationRedesignFixtures = {
       contentAccess: true,
       evidenceStatus: "available",
       run: {
+        tenantId: "tenant_fixture",
         runId: "run_fixture",
         attempts: [{ attemptId: "attempt_fixture", evidenceStatus: "available" }],
         modelGenerationMs: 360,
@@ -164,6 +165,7 @@ export const evaluationRedesignFixtures = {
       contentAccess: false,
       evidenceStatus: "redacted",
       run: {
+        tenantId: "tenant_fixture",
         runId: "run_fixture",
         attempts: [{ attemptId: "attempt_fixture", evidenceStatus: "redacted" }],
         modelGenerationMs: 360,
@@ -180,6 +182,7 @@ export const evaluationRedesignFixtures = {
       contentAccess: true,
       evidenceStatus: "not_recorded",
       run: {
+        tenantId: "tenant_fixture",
         runId: "run_historic",
         attempts: [{ attemptId: "attempt_historic", evidenceStatus: "not_recorded" }],
         modelGenerationMs: null,

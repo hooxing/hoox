@@ -1001,6 +1001,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
     try {
       const migrations = await loadMigrations();
+      const expectedHead = migrations.map(({ version, name, checksum }) => ({
+        version,
+        name,
+        checksum,
+      }));
       for (const migration of migrations.filter((item) => item.version <= 47)) {
         const prefix = String(migration.version).padStart(4, "0");
         for (const direction of ["up", "down"] as const) {
@@ -1013,13 +1018,41 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         `REVOKE SELECT(display_name) ON TABLE "${target.context.schema}".user_accounts FROM "${target.context.adminControlRole}"`,
       );
 
-      await expect(migrateUp(target.pool, target.context)).resolves.toHaveLength(48);
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
       const privileges = await target.pool.query<{ display_name: boolean; email: boolean }>(
         `SELECT has_column_privilege($1,format('%I.user_accounts',$2::text),'display_name','SELECT') AS display_name,
                 has_column_privilege($1,format('%I.user_accounts',$2::text),'email','SELECT') AS email`,
         [target.context.adminControlRole, target.context.schema],
       );
       expect(privileges.rows).toEqual([{ display_name: true, email: false }]);
+      const verifyArtifactAccess = () =>
+        target.pool.query(
+          `SELECT has_table_privilege($1,format('%I.admin_evaluation_cell_artifacts',$3::text),'SELECT') AS detail_control,
+                has_table_privilege($2,format('%I.admin_evaluation_cell_artifacts',$3::text),'SELECT') AS detail_runtime,
+                has_table_privilege($1,format('%I.artifact_publications',$3::text),'SELECT') AS raw_control`,
+          [target.context.adminControlRole, target.context.runtimeRole, target.context.schema],
+        );
+      await expect(verifyArtifactAccess()).resolves.toMatchObject({
+        rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
+      });
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 50,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).resolves.toHaveLength(50);
+      await expect(
+        target.pool.query("SELECT to_regclass($1) AS projection", [
+          `${target.context.schema}.admin_evaluation_cell_artifacts`,
+        ]),
+      ).resolves.toMatchObject({ rows: [{ projection: null }] });
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
+      await expect(verifyArtifactAccess()).resolves.toMatchObject({
+        rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
+      });
     } finally {
       await rm(legacyDirectory, { recursive: true, force: true });
       await target.close();
@@ -5201,6 +5234,28 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       "agent_scope_test",
     );
     expect(visibleSelection?.revision?.content.displayName).toBe("测试助手第二版");
+    const republishedHistory = await repository.publish({
+      actorUserId: manager.user.id,
+      definitionId: draft.definition.id,
+      revisionId: draft.revision.id,
+      idempotencyKey: "agent-republish-history-v1",
+      expectedGeneration: secondPublish.generation,
+    });
+    expect(republishedHistory).toMatchObject({
+      currentRevisionId: draft.revision.id,
+      generation: secondPublish.generation + 1,
+      evaluationGateWarnings: [],
+    });
+    await expect(
+      administrativePool.query<{ reason: string }>(
+        `SELECT reason FROM "${schema}".agent_definition_audits
+         WHERE definition_id=$1 AND revision_id=$2 AND action='published'
+         ORDER BY audit_id DESC LIMIT 1`,
+        [draft.definition.id, draft.revision.id],
+      ),
+    ).resolves.toMatchObject({
+      rows: [expect.objectContaining({ reason: "重新发布历史版本：第 1 版" })],
+    });
     expect(
       await repository.readVisibleCurrent(other.tenant.id, "agent_scope_test"),
     ).toBeUndefined();
@@ -5239,9 +5294,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         actorUserId: manager.user.id,
         definitionId: published.id,
         idempotencyKey: "agent-disable-scope-1",
-        expectedGeneration: 4,
+        expectedGeneration: 5,
       }),
-    ).resolves.toMatchObject({ status: "disabled", generation: 5 });
+    ).resolves.toMatchObject({ status: "disabled", generation: 6 });
     expect(
       await repository.readVisibleCurrent(manager.tenant.id, "agent_scope_test"),
     ).toBeUndefined();
@@ -5252,9 +5307,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         revisionId: draft.revision.id,
         reason: "测试撤销",
         idempotencyKey: "agent-revoke-old-revision",
-        expectedGeneration: 5,
+        expectedGeneration: 6,
       }),
-    ).resolves.toMatchObject({ status: "disabled", generation: 6 });
+    ).resolves.toMatchObject({ status: "revoked", generation: 7 });
     expect(
       (await repository.listAvailable(manager.tenant.id)).map((item) => item.definition.id),
     ).not.toContain("agent_scope_test");
@@ -5267,6 +5322,143 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expectedGeneration: 0,
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    const target = { actorUserId: manager.user.id, definitionId: published.id };
+    const recover = {
+      ...target,
+      revisionId: secondRevision.id,
+      expectedGeneration: 7,
+      idempotencyKey: "agent-recover-v2",
+    };
+    await expect(repository.publish(recover)).resolves.toMatchObject({
+      status: "published",
+      currentRevisionId: secondRevision.id,
+      generation: 8,
+    });
+    expect(await repository.readCurrentPublished(manager.tenant.id, published.id)).toMatchObject({
+      id: secondRevision.id,
+    });
+    expect(await repository.readCurrentPublished(other.tenant.id, published.id)).toBeUndefined();
+
+    const rejectedKey = "agent-republish-revoked-noncurrent";
+    const facts = () =>
+      administrativePool.query(
+        `SELECT d.current_revision_id,d.generation,d.status,
+        (SELECT count(*)::int FROM "${schema}".agent_definition_audits a WHERE a.definition_id=d.id) AS audits,
+        EXISTS(SELECT 1 FROM "${schema}".agent_definition_commands k WHERE k.idempotency_key=$2) AS command
+       FROM "${schema}".agent_definitions d WHERE d.id=$1`,
+        [published.id, rejectedKey],
+      );
+    const beforeRejected = (await facts()).rows;
+    await expect(
+      repository.publish({
+        ...target,
+        revisionId: draft.revision.id,
+        expectedGeneration: 8,
+        idempotencyKey: rejectedKey,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONSTRAINT_VIOLATION",
+      message: expect.stringContaining("撤销"),
+    });
+    expect((await facts()).rows).toEqual(beforeRejected);
+    expect(beforeRejected[0]).toMatchObject({
+      current_revision_id: secondRevision.id,
+      generation: "8",
+      command: false,
+    });
+
+    const disable = await repository.deactivate({
+      ...target,
+      expectedGeneration: 8,
+      idempotencyKey: "agent-disable-before-recover",
+    });
+    expect(disable.currentRevisionId).toBe(secondRevision.id);
+    await expect(
+      repository.publish({
+        ...recover,
+        expectedGeneration: 9,
+        idempotencyKey: "agent-republish-disabled-current",
+      }),
+    ).resolves.toMatchObject({
+      status: "published",
+      currentRevisionId: secondRevision.id,
+      generation: 10,
+    });
+
+    const next = await repository.createDraftRevision({
+      ...target,
+      revisionId: "agent_scope_revision_3",
+      content,
+      expectedGeneration: 10,
+      idempotencyKey: "agent-revision-create-3",
+    });
+    await repository.publish({
+      ...target,
+      revisionId: next.id,
+      expectedGeneration: 11,
+      idempotencyKey: "agent-publish-scope-3",
+    });
+    const publishRace = {
+      ...recover,
+      expectedGeneration: 12,
+      idempotencyKey: "agent-publish-race",
+    };
+    const revokeRace = {
+      ...target,
+      revisionId: secondRevision.id,
+      reason: "并发撤销",
+      expectedGeneration: 12,
+      idempotencyKey: "agent-revoke-race",
+    };
+    const { concurrent } = await withTransaction(administrativePool, async (client) => {
+      await client.query(`SELECT 1 FROM "${schema}".agent_definitions WHERE id=$1 FOR UPDATE`, [
+        published.id,
+      ]);
+      const concurrent = Promise.allSettled([
+        repository.publish(publishRace),
+        repository.revoke(revokeRace),
+      ]);
+      await expect
+        .poll(
+          async () =>
+            (
+              await administrativePool.query(
+                `SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'
+          AND query LIKE '%FROM agent_definitions WHERE id=$1 FOR UPDATE'`,
+                [adminControlRole],
+              )
+            ).rowCount,
+          { timeout: 3000 },
+        )
+        .toBe(2);
+      return { concurrent };
+    });
+    const [publishResult, revokeResult] = await concurrent;
+    const current = await repository.readCurrentPublished(manager.tenant.id, published.id);
+    if (revokeResult.status === "fulfilled") {
+      expect(publishResult).toMatchObject({ status: "rejected", reason: { code: "CONFLICT" } });
+      expect(current?.id).toBe(next.id);
+      await expect(
+        repository.publish({ ...publishRace, expectedGeneration: 13 }),
+      ).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        message: expect.stringContaining("撤销"),
+      });
+    } else {
+      expect(revokeResult.reason).toMatchObject({ code: "CONFLICT" });
+      expect(publishResult).toMatchObject({ status: "fulfilled", value: { generation: 13 } });
+      expect(current?.id).toBe(secondRevision.id);
+      await expect(
+        repository.revoke({ ...revokeRace, expectedGeneration: 13 }),
+      ).resolves.toMatchObject({ status: "revoked", generation: 14 });
+      expect(
+        await repository.readCurrentPublished(manager.tenant.id, published.id),
+      ).toBeUndefined();
+      await expect(repository.publish(publishRace)).resolves.toMatchObject({ generation: 13 });
+      expect(
+        await repository.readCurrentPublished(manager.tenant.id, published.id),
+      ).toBeUndefined();
+    }
     const revokeDraft = await repository.createDraft({
       actorUserId: manager.user.id,
       id: "agent_revoke_test",
@@ -6266,7 +6458,34 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const baseline = await repository.read(first.user.id);
     const second = await createFixture("stats_b");
+    const publishedSkillId = "skill_stats_published";
     try {
+      await withTenantTransaction(migratorPool, first.scope, async (client) => {
+        await client.query(
+          "INSERT INTO skills(id,canonical_key,publisher,display_name,recommended_version,status) VALUES ($1,$2,$3,$4,$5,$6)",
+          [publishedSkillId, "stats-published", "统计测试", "已发布统计测试", "2.0.0", "active"],
+        );
+        await client.query(
+          "INSERT INTO skill_versions(skill_id,version,description,compatibility,package_digest,entrypoint_path,entrypoint_digest,package_blob_ref,security_status,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10),($1,$11,$12,$4,$13,$6,$14,$15,$9,$10)",
+          [
+            publishedSkillId,
+            "1.0.0",
+            "旧版本",
+            "runtime >= 1",
+            "a".repeat(64),
+            "SKILL.md",
+            "b".repeat(64),
+            "stats/old",
+            "verified",
+            "available",
+            "2.0.0",
+            "当前版本",
+            "c".repeat(64),
+            "d".repeat(64),
+            "stats/current",
+          ],
+        );
+      });
       for (const [index, fixture] of [first, second].entries()) {
         await administrativePool.query(
           `INSERT INTO "${schema}".user_accounts
@@ -6314,6 +6533,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(statistics.conversations.total).toBe(baseline.conversations.total + 1);
       expect(statistics.runs.total).toBe(baseline.runs.total + 1);
       expect(statistics.users.total).toBe(baseline.users.total + 2);
+      expect(statistics.skills.published).toBe(baseline.skills.published + 1);
       expect(statistics.modelUsage24h).toMatchObject({
         inputTokens: 300,
         outputTokens: 40,
@@ -6384,6 +6604,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       );
       expect(role.rows).toEqual([{ rolsuper: false, rolbypassrls: false }]);
     } finally {
+      await withTenantTransaction(migratorPool, first.scope, async (client) => {
+        await client.query("DELETE FROM skill_versions WHERE skill_id=$1", [publishedSkillId]);
+        await client.query("DELETE FROM skills WHERE id=$1", [publishedSkillId]);
+      });
       await administrativePool.query(
         `DELETE FROM "${schema}".thread_continuity_metric_observations WHERE tenant_id=ANY($1::text[])`,
         [[first.tenant.id, second.tenant.id]],

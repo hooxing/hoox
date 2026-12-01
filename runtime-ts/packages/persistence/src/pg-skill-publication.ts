@@ -1158,6 +1158,9 @@ function mapSubmission(
   );
   return Object.freeze({
     submissionId: row.submission_id,
+    ...(row.status === "published" && row.published_skill_id !== null
+      ? { skillId: row.published_skill_id }
+      : {}),
     canonicalKey: row.canonical_key,
     displayName: row.display_name,
     publisher: row.publisher,

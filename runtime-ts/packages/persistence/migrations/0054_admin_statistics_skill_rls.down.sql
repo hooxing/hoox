@@ -1,0 +1,1 @@
+DROP POLICY skills_admin_statistics_read_policy ON skills;

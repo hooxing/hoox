@@ -589,7 +589,12 @@ const CaseDetailSummary = {
   evidenceStatus: EvidenceStatus,
   run: Type.Optional(
     Type.Object(
-      { runId: IdSchema, attempts: Type.Array(AttemptRef), modelGenerationMs: nullable(Count) },
+      {
+        tenantId: IdSchema,
+        runId: IdSchema,
+        attempts: Type.Array(AttemptRef),
+        modelGenerationMs: nullable(Count),
+      },
       strict,
     ),
   ),
@@ -599,6 +604,27 @@ const CaseDetailContent = Type.Object(
   {
     ...CaseContent.properties,
     finalReply: Type.Optional(Type.String()),
+    actualToolCalls: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            toolName: Type.String({ minLength: 1, maxLength: 128 }),
+            arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+          },
+          strict,
+        ),
+        { maxItems: 128 },
+      ),
+    ),
+    actualArtifacts: Type.Optional(
+      Type.Array(
+        Type.Object(
+          { name: Type.String({ maxLength: 256 }), mediaType: Type.String({ maxLength: 128 }) },
+          strict,
+        ),
+        { maxItems: 128 },
+      ),
+    ),
     // judged：回复来自评分取证的 Attempt；historical：0045 之前的结果，证据可能不一致；unjudged：本次未取得证据。
     replyBasis: Type.Optional(literals("judged", "historical", "unjudged")),
     explanations: Type.Array(
@@ -714,6 +740,7 @@ export const AdminPublishAgentRevisionWithGatesSchema = AdminAgentGenerationSche
 export type AdminPublishAgentRevisionWithGates = Static<
   typeof AdminPublishAgentRevisionWithGatesSchema
 >;
+/** @deprecated 保留兼容旧前端；服务端不再评估或阻断发布，warnings 恒为空。 */
 export const AdminPublishAgentRevisionWithGatesResultSchema = Type.Object(
   {
     ...AgentDefinitionDtoSchema.properties,

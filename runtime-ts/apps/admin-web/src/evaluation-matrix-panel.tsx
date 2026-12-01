@@ -43,6 +43,8 @@ export interface EvaluationMatrixPanelProps {
   readonly initialBatchIds?: readonly string[];
   readonly onAccessRevoked: () => void;
   readonly onOpenLaunch: () => void;
+  readonly onOpenAgent?: (definitionId: string) => void;
+  readonly onOpenRun?: (tenantId: string, runId: string) => void;
 }
 
 export function EvaluationMatrixPanel({
@@ -56,6 +58,8 @@ export function EvaluationMatrixPanel({
   initialBatchIds,
   onAccessRevoked,
   onOpenLaunch,
+  onOpenAgent,
+  onOpenRun,
 }: EvaluationMatrixPanelProps) {
   const queryClient = useQueryClient();
   const [selectedBatchIds, setSelectedBatchIds] = useState<readonly string[] | undefined>(() =>
@@ -502,7 +506,17 @@ export function EvaluationMatrixPanel({
                       >
                         <div className="eval-col-top">
                           <div className="eval-col-identity">
-                            <strong>{agentName}</strong>
+                            {onOpenAgent ? (
+                              <button
+                                type="button"
+                                className="eval-redesign-link-btn"
+                                onClick={() => onOpenAgent(col.target.definitionId)}
+                              >
+                                {agentName}
+                              </button>
+                            ) : (
+                              <strong>{agentName}</strong>
+                            )}
                             <RevisionLabel
                               revisionId={col.target.revisionId}
                               info={revisionInfo}
@@ -521,6 +535,16 @@ export function EvaluationMatrixPanel({
                                 onClick={() => handleBaselineChange(col.batchId)}
                               >
                                 设为基线
+                              </Button>
+                            )}
+                            {col.target.revisionStatus === "draft" && onOpenAgent && (
+                              <Button
+                                size="small"
+                                type="primary"
+                                ghost
+                                onClick={() => onOpenAgent(col.target.definitionId)}
+                              >
+                                去发布 →
                               </Button>
                             )}
                           </Space>
@@ -598,7 +622,7 @@ export function EvaluationMatrixPanel({
                             </dd>
                           </div>
                           <div>
-                            <dt>Run 用量</dt>
+                            <dt>Run 用量（输入 / 输出 Token）</dt>
                             <dd className="eval-mono">{formatUsageTokens(col.metrics.runUsage)}</dd>
                           </div>
                           <div>
@@ -615,8 +639,8 @@ export function EvaluationMatrixPanel({
                         </dl>
 
                         <div className="eval-col-phase2-slot">
-                          <span className="eval-mono">单次运行 (k = 1)</span>
-                          <span>{formatTimestamp(col.createdAt)}</span>
+                          <span>执行时间</span>
+                          <span className="eval-mono">{formatTimestamp(col.createdAt)}</span>
                         </div>
                       </th>
                     );
@@ -818,6 +842,7 @@ export function EvaluationMatrixPanel({
             setActiveCell(undefined);
             onAccessRevoked();
           }}
+          {...(onOpenRun ? { onOpenRun } : {})}
         />
       )}
     </div>

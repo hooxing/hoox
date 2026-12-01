@@ -1233,6 +1233,21 @@ function navigationKey(pathname: string): string {
   return pathname;
 }
 
+function buildEvaluationContextQuery(options?: {
+  readonly definitionId?: string | undefined;
+  readonly revisionId?: string | undefined;
+  readonly batchIds?: readonly string[] | undefined;
+}): string {
+  const query = new URLSearchParams();
+  if (options?.definitionId) query.set("definitionId", options.definitionId);
+  if (options?.revisionId) query.set("revisionId", options.revisionId);
+  if (options?.batchIds && options.batchIds.length > 0) {
+    query.set("batchIds", options.batchIds.join(","));
+  }
+  const encoded = query.toString();
+  return encoded.length > 0 ? `?${encoded}` : "";
+}
+
 function EvaluationSuitesListRoute({
   api,
   agents,
@@ -1243,25 +1258,31 @@ function EvaluationSuitesListRoute({
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialDefinitionId = searchParams.get("definitionId") ?? undefined;
+  const initialRevisionId = searchParams.get("revisionId") ?? undefined;
   const initialIncludeArchived = searchParams.get("includeArchived") === "1";
   return (
     <EvaluationSuitesPage
       api={api}
       agents={agents}
       {...(initialDefinitionId === undefined ? {} : { initialDefinitionId })}
+      {...(initialRevisionId === undefined ? {} : { initialRevisionId })}
       {...(initialIncludeArchived ? { initialIncludeArchived: true } : {})}
-      onOpenSuite={(suiteId, tab) =>
+      onOpenSuite={(suiteId, tab, ctx) => {
+        const query = buildEvaluationContextQuery(ctx);
         navigate(
           tab === "cases"
-            ? `/evaluations/${encodeURIComponent(suiteId)}/cases`
-            : `/evaluations/${encodeURIComponent(suiteId)}`,
-        )
-      }
-      onOpenLaunch={(suiteId) =>
+            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${query}`
+            : `/evaluations/${encodeURIComponent(suiteId)}${query}`,
+        );
+      }}
+      onOpenLaunch={(suiteId, ctx) => {
+        const query = buildEvaluationContextQuery(ctx);
         navigate(
-          suiteId ? `/evaluations/${encodeURIComponent(suiteId)}/launch` : "/evaluations/launch",
-        )
-      }
+          suiteId
+            ? `/evaluations/${encodeURIComponent(suiteId)}/launch${query}`
+            : `/evaluations/launch${query}`,
+        );
+      }}
       onOpenAgent={(definitionId) =>
         navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
       }
@@ -1289,6 +1310,15 @@ function EvaluationSuiteDetailRoute({
         .map((item) => item.trim())
         .filter((item) => item.length > 0)
     : undefined;
+  const definitionId = searchParams.get("definitionId") ?? undefined;
+  const revisionId = searchParams.get("revisionId") ?? undefined;
+  const contextAgent = definitionId
+    ? {
+        definitionId,
+        ...(revisionId ? { revisionId } : {}),
+      }
+    : undefined;
+  const ctxQuery = buildEvaluationContextQuery(contextAgent);
   return (
     <EvaluationSuiteDetailPage
       key={`${suiteId}:${defaultTab}`}
@@ -1297,16 +1327,18 @@ function EvaluationSuiteDetailRoute({
       suiteId={suiteId}
       defaultTab={defaultTab}
       {...(initialBatchIds === undefined ? {} : { initialBatchIds })}
-      onBack={() => navigate("/evaluations")}
-      onOpenLaunch={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/launch`)}
-      onOpenAgent={(definitionId) =>
-        navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
+      {...(contextAgent === undefined ? {} : { contextAgent })}
+      onBack={() => navigate(`/evaluations${ctxQuery}`)}
+      onOpenLaunch={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/launch${ctxQuery}`)}
+      onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
+      onOpenRun={(tenantId, runId) =>
+        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`)
       }
       onTabChange={(tab) =>
         navigate(
           tab === "cases"
-            ? `/evaluations/${encodeURIComponent(suiteId)}/cases`
-            : `/evaluations/${encodeURIComponent(suiteId)}`,
+            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${ctxQuery}`
+            : `/evaluations/${encodeURIComponent(suiteId)}${ctxQuery}`,
           { replace: true },
         )
       }
@@ -1326,6 +1358,7 @@ function EvaluationLaunchRoute({
   const [searchParams] = useSearchParams();
   const definitionId = searchParams.get("definitionId") ?? undefined;
   const revisionId = searchParams.get("revisionId") ?? undefined;
+  const ctxQuery = buildEvaluationContextQuery({ definitionId, revisionId });
   return (
     <EvaluationLaunchPage
       api={api}
@@ -1340,22 +1373,32 @@ function EvaluationLaunchRoute({
             },
           })}
       onBack={() =>
-        navigate(suiteId ? `/evaluations/${encodeURIComponent(suiteId)}` : "/evaluations")
+        navigate(
+          suiteId
+            ? `/evaluations/${encodeURIComponent(suiteId)}${ctxQuery}`
+            : `/evaluations${ctxQuery}`,
+        )
       }
       onLaunched={(launchedSuiteId, batchIds) => {
-        const query =
-          batchIds.length > 0 ? `?batchIds=${encodeURIComponent(batchIds.join(","))}` : "";
+        const query = buildEvaluationContextQuery({ definitionId, revisionId, batchIds });
         navigate(`/evaluations/${encodeURIComponent(launchedSuiteId)}${query}`);
       }}
     />
   );
 }
 
-function RunExplorerListRoute({ api }: { readonly api: RunExplorerApiContract }) {
+function RunExplorerListRoute({
+  api,
+  agentApi,
+}: {
+  readonly api: RunExplorerApiContract;
+  readonly agentApi: AgentDefinitionApiContract;
+}) {
   const navigate = useNavigate();
   return (
     <RunExplorerList
       api={api}
+      agentApi={agentApi}
       onOpen={(run) =>
         navigate(`/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}`)
       }
@@ -1363,7 +1406,13 @@ function RunExplorerListRoute({ api }: { readonly api: RunExplorerApiContract })
   );
 }
 
-function RunExplorerDetailRoute({ api }: { readonly api: RunExplorerApiContract }) {
+function RunExplorerDetailRoute({
+  api,
+  agentApi,
+}: {
+  readonly api: RunExplorerApiContract;
+  readonly agentApi: AgentDefinitionApiContract;
+}) {
   const navigate = useNavigate();
   const { tenantId, runId } = useParams();
   if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
@@ -1371,9 +1420,21 @@ function RunExplorerDetailRoute({ api }: { readonly api: RunExplorerApiContract 
     <RunExplorerDetail
       key={`${tenantId}/${runId}`}
       api={api}
+      agentApi={agentApi}
       tenantId={tenantId}
       runId={runId}
       onBack={() => navigate("/runs")}
+      onOpenAgent={(definitionId, revisionId) => {
+        const query = new URLSearchParams();
+        if (revisionId) {
+          query.set("tab", "versions");
+          query.set("revisionId", revisionId);
+        }
+        const suffix = query.toString();
+        navigate(
+          `/agent-definitions/${encodeURIComponent(definitionId)}${suffix ? `?${suffix}` : ""}`,
+        );
+      }}
     />
   );
 }
@@ -1395,8 +1456,19 @@ function AgentDefinitionsRoute({
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
+  const [searchParams] = useSearchParams();
   const base = "/agent-definitions";
   if (kind === "detail" && definitionId === undefined) return <Navigate to={base} replace />;
+  const rawTab = searchParams.get("tab");
+  const initialTab =
+    rawTab === "overview" ||
+    rawTab === "config" ||
+    rawTab === "tools" ||
+    rawTab === "versions" ||
+    rawTab === "evaluations"
+      ? rawTab
+      : undefined;
+  const initialRevisionId = searchParams.get("revisionId") ?? undefined;
   const loadAgentMetrics =
     typeof controlApi.agentMetrics === "function"
       ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
@@ -1413,7 +1485,16 @@ function AgentDefinitionsRoute({
   return (
     <AgentDefinitionsPage
       api={api}
-      destination={kind === "detail" ? { kind, id: definitionId ?? "" } : { kind }}
+      destination={
+        kind === "detail"
+          ? {
+              kind,
+              id: definitionId ?? "",
+              ...(initialTab ? { initialTab } : {}),
+              ...(initialRevisionId ? { initialRevisionId } : {}),
+            }
+          : { kind }
+      }
       evaluationRedesignApi={evaluationRedesignApi}
       loadAgentMetrics={loadAgentMetrics}
       loadDefaultModelSummary={loadDefaultModelSummary}
@@ -1423,15 +1504,25 @@ function AgentDefinitionsRoute({
         navigate(id === undefined ? `${base}/draft/new` : `${base}/${encodeURIComponent(id)}`)
       }
       onOpenPlayground={() => navigate("/playground")}
-      onOpenSuite={(suiteId) => navigate(`/evaluations/${encodeURIComponent(suiteId)}`)}
-      onOpenEvaluations={(defId) =>
-        navigate(`/evaluations?definitionId=${encodeURIComponent(defId)}&includeArchived=1`)
-      }
-      onOpenLaunch={(suiteId, defId, revId) => {
-        const query = new URLSearchParams({ definitionId: defId });
-        if (revId) query.set("revisionId", revId);
-        navigate(`/evaluations/${encodeURIComponent(suiteId)}/launch?${query.toString()}`);
+      onOpenSuite={(suiteId, options) => {
+        const query = buildEvaluationContextQuery({
+          definitionId: options?.definitionId,
+          revisionId: options?.revisionId,
+          batchIds: options?.batchIds,
+        });
+        navigate(
+          options?.tab === "cases"
+            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${query}`
+            : `/evaluations/${encodeURIComponent(suiteId)}${query}`,
+        );
       }}
+      onOpenEvaluations={(defId, revId) => {
+        const query = buildEvaluationContextQuery({ definitionId: defId, revisionId: revId });
+        navigate(`/evaluations${query}`);
+      }}
+      onOpenRun={(tenantId, runId) =>
+        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`)
+      }
     />
   );
 }
@@ -1805,10 +1896,13 @@ function AdminPlatform({
                   path="/playground"
                   element={<PlaygroundPage agentApi={agentApi} runApi={runApi} />}
                 />
-                <Route path="/runs" element={<RunExplorerListRoute api={runApi} />} />
+                <Route
+                  path="/runs"
+                  element={<RunExplorerListRoute api={runApi} agentApi={agentApi} />}
+                />
                 <Route
                   path="/runs/:tenantId/:runId"
-                  element={<RunExplorerDetailRoute api={runApi} />}
+                  element={<RunExplorerDetailRoute api={runApi} agentApi={agentApi} />}
                 />
                 <Route path="/sandboxes" element={<SandboxConfigurationPanel />} />
                 <Route

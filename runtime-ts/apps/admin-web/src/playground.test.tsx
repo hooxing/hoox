@@ -156,7 +156,12 @@ describe("后台 Playground", () => {
       endpoint,
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
-    expect(page.querySelector("aside.playground-trace")?.textContent).toContain("15 / 2 / 7");
+    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
+      "新输入 15 + 缓存命中 2",
+    );
+    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
+      "总输入 17 + 输出 7",
+    );
     expect(page.querySelector(".run-detail")?.textContent).toContain(receipt.threadId);
     expect(page.querySelector(".run-detail")?.textContent).not.toContain("查看正文");
   });

@@ -18,6 +18,7 @@ export const RUN_EXPLORER_STATUSES = [
   "succeeded",
   "failed",
   "cancelled",
+  "recovery_required",
 ] as const;
 export type RunExplorerStatus = (typeof RUN_EXPLORER_STATUSES)[number];
 

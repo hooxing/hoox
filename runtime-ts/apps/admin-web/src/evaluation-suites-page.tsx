@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
+  EvaluationSuiteP2Summary,
 } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
@@ -37,15 +38,37 @@ import {
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
 
+export interface EvaluationAgentContext {
+  readonly definitionId: string;
+  readonly revisionId?: string | undefined;
+}
+
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: EvaluationRedesignAgentApiContract;
   readonly initialDefinitionId?: string;
+  readonly initialRevisionId?: string;
   readonly initialIncludeArchived?: boolean;
   readonly contentAccess?: boolean;
-  readonly onOpenSuite: (suiteId: string, tab?: "runs" | "cases") => void;
-  readonly onOpenLaunch: (suiteId?: string) => void;
+  readonly onOpenSuite: (
+    suiteId: string,
+    tab?: "runs" | "cases",
+    context?: EvaluationAgentContext,
+  ) => void;
+  readonly onOpenLaunch: (suiteId?: string, context?: EvaluationAgentContext) => void;
   readonly onOpenAgent?: (definitionId: string) => void;
+}
+
+function resolveSharedAgentIds(suite: EvaluationSuiteSummary): readonly string[] {
+  const extended = suite as EvaluationSuiteSummary & EvaluationSuiteP2Summary;
+  if (Array.isArray(extended.usedDefinitionIds)) {
+    return extended.usedDefinitionIds;
+  }
+  const unique = new Set<string>(suite.gateDefinitionIds);
+  if (suite.recentBatch?.target.definitionId) {
+    unique.add(suite.recentBatch.target.definitionId);
+  }
+  return [...unique];
 }
 
 export function EvaluationSuitesPage(props: EvaluationSuitesPageProps) {
@@ -57,6 +80,7 @@ function SessionSuitesPage({
   api,
   agents,
   initialDefinitionId,
+  initialRevisionId,
   initialIncludeArchived,
   session,
   onOpenSuite,
@@ -67,7 +91,14 @@ function SessionSuitesPage({
   const purge = usePurgeEvaluationSession(session);
   const [search, setSearch] = useState("");
   const [definitionId, setDefinitionId] = useState<string | undefined>(initialDefinitionId);
-  const [gatedOnly, setGatedOnly] = useState(false);
+  const [contextAgent, setContextAgent] = useState<EvaluationAgentContext | undefined>(() =>
+    initialDefinitionId
+      ? {
+          definitionId: initialDefinitionId,
+          ...(initialRevisionId ? { revisionId: initialRevisionId } : {}),
+        }
+      : undefined,
+  );
   const [includeArchived, setIncludeArchived] = useState(initialIncludeArchived === true);
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -94,7 +125,6 @@ function SessionSuitesPage({
       "suites",
       search.trim(),
       definitionId ?? "",
-      gatedOnly,
       includeArchived,
       currentCursor ?? "",
     ),
@@ -102,7 +132,6 @@ function SessionSuitesPage({
       api.listSuites({
         ...(search.trim() ? { search: search.trim() } : {}),
         ...(definitionId ? { definitionId } : {}),
-        ...(gatedOnly ? { gatedOnly: true } : {}),
         ...(includeArchived ? { includeArchived: true } : {}),
         ...(currentCursor ? { cursor: currentCursor } : {}),
         limit: 50,
@@ -172,11 +201,20 @@ function SessionSuitesPage({
   const revisionMap = useAgentRevisionLabelMap({
     agents,
     session,
-    definitionIds: items.map((suite) => suite.recentBatch?.target.definitionId),
+    definitionIds: [
+      ...items.map((suite) => suite.recentBatch?.target.definitionId),
+      contextAgent?.definitionId,
+    ],
   });
   const canCreate = suitesQuery.data?.canCreate === true;
   const activeCount = items.filter((item) => item.status === "active").length;
-  const gatedCount = items.filter((item) => item.gateDefinitionIds.length > 0).length;
+  const totalCaseCount = items.reduce((sum, item) => sum + item.caseCount, 0);
+  const contextAgentName = contextAgent
+    ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
+    : undefined;
+  const contextRevisionInfo = contextAgent?.revisionId
+    ? lookupRevisionLabel(revisionMap, contextAgent.definitionId, contextAgent.revisionId)
+    : undefined;
 
   return (
     <div className="eval-redesign-page">
@@ -186,14 +224,13 @@ function SessionSuitesPage({
             评测集
           </Typography.Title>
           <Typography.Text type="secondary">
-            平台级独立评测资产：同一评测集可跨 Agent 与跨 Revision 运行对比，并绑定为 Agent
-            发布门槛。
+            评测集独立于 Agent 维护，多个 Agent 可共用同一套评测集；运行结果归属各自 Agent 与版本。
           </Typography.Text>
         </div>
         <Space wrap>
           {canCreate && (
             <>
-              <Button onClick={() => onOpenLaunch()}>发起运行</Button>
+              <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
               <Button type="primary" onClick={() => setCreateOpen(true)}>
                 新建评测集
               </Button>
@@ -201,6 +238,46 @@ function SessionSuitesPage({
           )}
         </Space>
       </div>
+
+      {contextAgent && (
+        <section className="eval-context-strip" aria-label="来源 Agent 上下文">
+          <div className="eval-context-strip-copy">
+            <span>当前上下文 Agent：</span>
+            <strong>{contextAgentName}</strong>
+            {contextAgent.revisionId && (
+              <RevisionLabel
+                revisionId={contextAgent.revisionId}
+                info={contextRevisionInfo}
+                showCopy={false}
+              />
+            )}
+            <span className="eval-context-strip-hint">
+              · 进入任意评测集发起运行时将自动预选此目标，评完可一键返回发布
+            </span>
+          </div>
+          <Space wrap size={8}>
+            {onOpenAgent && (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => onOpenAgent(contextAgent.definitionId)}
+              >
+                返回 Agent 去发布 →
+              </Button>
+            )}
+            <Button
+              size="small"
+              onClick={() => {
+                setContextAgent(undefined);
+                setDefinitionId(undefined);
+                resetPagination();
+              }}
+            >
+              清除上下文
+            </Button>
+          </Space>
+        </section>
+      )}
 
       {notice && (
         <Alert
@@ -219,9 +296,9 @@ function SessionSuitesPage({
           <span className="eval-redesign-stat-sub">活跃 {activeCount} 个</span>
         </div>
         <div className="eval-redesign-stat-card">
-          <span className="eval-redesign-stat-label">已绑定发布门槛</span>
-          <strong className="eval-redesign-stat-value">{gatedCount}</strong>
-          <span className="eval-redesign-stat-sub">归档前须先在 Agent 侧解绑</span>
+          <span className="eval-redesign-stat-label">可复用验证用例</span>
+          <strong className="eval-redesign-stat-value">{totalCaseCount}</strong>
+          <span className="eval-redesign-stat-sub">点击评测集进入多版本结果矩阵</span>
         </div>
       </section>
 
@@ -240,8 +317,8 @@ function SessionSuitesPage({
               style={{ width: 240 }}
             />
             <Select
-              aria-label="按引用 Agent 筛选"
-              placeholder="按引用 Agent 筛选"
+              aria-label="按运行过的 Agent 筛选"
+              placeholder="全部 Agent 的评测集"
               allowClear
               showSearch={{ optionFilterProp: "label" }}
               virtual={false}
@@ -256,15 +333,6 @@ function SessionSuitesPage({
                 label: revision?.displayName ?? definition.id,
               }))}
             />
-            <Checkbox
-              checked={gatedOnly}
-              onChange={(event) => {
-                setGatedOnly(event.target.checked);
-                resetPagination();
-              }}
-            >
-              仅看发布门槛
-            </Checkbox>
             <Checkbox
               checked={includeArchived}
               onChange={(event) => {
@@ -308,8 +376,8 @@ function SessionSuitesPage({
                 <tr>
                   <th>评测集</th>
                   <th>用例数</th>
-                  <th>最近运行批次</th>
-                  <th>门槛引用 Agent</th>
+                  <th>共用过的 Agent</th>
+                  <th>最近评测结果</th>
                   <th>更新时间</th>
                   <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
@@ -317,6 +385,7 @@ function SessionSuitesPage({
               <tbody>
                 {items.map((suite) => {
                   const recent = suite.recentBatch;
+                  const sharedAgentIds = resolveSharedAgentIds(suite);
                   return (
                     <tr key={suite.suiteId}>
                       <td>
@@ -324,19 +393,41 @@ function SessionSuitesPage({
                           <button
                             type="button"
                             className="eval-redesign-link-btn"
-                            onClick={() => onOpenSuite(suite.suiteId, "runs")}
+                            onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
                           >
                             {suite.name}
                           </button>
                           <Tag className="eval-mono">v{suite.contentVersion}</Tag>
                           {suite.status === "archived" && <Tag>已归档</Tag>}
-                          {suite.gateDefinitionIds.length > 0 && <Tag color="blue">发布门槛</Tag>}
                         </div>
                         {suite.description && (
                           <div className="eval-redesign-muted-line">{suite.description}</div>
                         )}
                       </td>
                       <td className="eval-mono">{suite.caseCount}</td>
+                      <td>
+                        {sharedAgentIds.length === 0 ? (
+                          <Typography.Text type="secondary">尚无 Agent 运行记录</Typography.Text>
+                        ) : (
+                          <Space wrap size={4}>
+                            {sharedAgentIds.map((id) =>
+                              onOpenAgent ? (
+                                <Button
+                                  key={id}
+                                  size="small"
+                                  type="link"
+                                  style={{ padding: 0, height: "auto" }}
+                                  onClick={() => onOpenAgent(id)}
+                                >
+                                  {agentNameById.get(id) ?? id}
+                                </Button>
+                              ) : (
+                                <Tag key={id}>{agentNameById.get(id) ?? id}</Tag>
+                              ),
+                            )}
+                          </Space>
+                        )}
+                      </td>
                       <td>
                         {recent ? (
                           <div className="eval-redesign-recent-batch">
@@ -380,43 +471,20 @@ function SessionSuitesPage({
                           <Typography.Text type="secondary">尚无运行记录</Typography.Text>
                         )}
                       </td>
-                      <td>
-                        {suite.gateDefinitionIds.length === 0 ? (
-                          <Typography.Text type="secondary">—</Typography.Text>
-                        ) : (
-                          <Space wrap size={4}>
-                            {suite.gateDefinitionIds.map((id) =>
-                              onOpenAgent ? (
-                                <Button
-                                  key={id}
-                                  size="small"
-                                  type="link"
-                                  style={{ padding: 0, height: "auto" }}
-                                  onClick={() => onOpenAgent(id)}
-                                >
-                                  {agentNameById.get(id) ?? id}
-                                </Button>
-                              ) : (
-                                <Tag key={id}>{agentNameById.get(id) ?? id}</Tag>
-                              ),
-                            )}
-                          </Space>
-                        )}
-                      </td>
                       <td className="eval-mono">{formatTimestamp(suite.updatedAt)}</td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           <Button
                             size="small"
                             type="link"
-                            onClick={() => onOpenSuite(suite.suiteId, "runs")}
+                            onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
                           >
                             结果矩阵
                           </Button>
                           <Button
                             size="small"
                             type="link"
-                            onClick={() => onOpenSuite(suite.suiteId, "cases")}
+                            onClick={() => onOpenSuite(suite.suiteId, "cases", contextAgent)}
                           >
                             用例
                           </Button>
@@ -424,7 +492,9 @@ function SessionSuitesPage({
                             <Button
                               size="small"
                               type="link"
-                              onClick={() => onOpenLaunch(suite.suiteId)}
+                              disabled={suite.caseCount === 0}
+                              title={suite.caseCount === 0 ? "请先添加用例后再发起运行" : undefined}
+                              onClick={() => onOpenLaunch(suite.suiteId, contextAgent)}
                             >
                               发起运行
                             </Button>
@@ -486,7 +556,7 @@ function SessionSuitesPage({
             await queryClient.invalidateQueries({
               queryKey: evaluationRedesignKey(session, "suites"),
             });
-            onOpenSuite(suiteId, "cases");
+            onOpenSuite(suiteId, "cases", contextAgent);
           }}
         />
       )}
@@ -509,7 +579,7 @@ function SessionSuitesPage({
         >
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Typography.Paragraph style={{ margin: 0 }}>
-              归档后该评测集变为只读，历史运行与结果矩阵仍可查看，但不可编辑、重放或新绑发布门槛。归档将校验当前内容版本{" "}
+              归档后该评测集变为只读，历史运行与结果矩阵仍可查看，但不可编辑或发起新运行。归档将校验当前内容版本{" "}
               <code className="eval-mono">v{archiveTarget.contentVersion}</code>。
             </Typography.Paragraph>
             {archiveError && (

@@ -132,6 +132,77 @@ function fixture(canManage: boolean) {
 function evaluationFixture(): EvaluationRedesignApiContract {
   return {
     listSuites: vi.fn(async () => ({ canCreate: true, items: [] })),
+    getSuite: vi.fn(async (suiteId: string) => ({
+      suiteId,
+      contentAccess: true as const,
+      name: "客服工单回归",
+      description: "验证工单分流与工具调用",
+      status: "active" as const,
+      contentVersion: 3,
+      caseCount: 4,
+      reviewer: null,
+      createdAt: "2026-11-30T10:00:00.000Z",
+      updatedAt: "2026-11-30T10:00:00.000Z",
+      permissions: {
+        canEdit: true,
+        canLaunch: true,
+        canArchive: true,
+        canExport: true,
+      },
+    })),
+    previewBatch: vi.fn(async () => ({
+      suiteId: "suite_default",
+      contentVersion: 3,
+      caseCount: 4,
+      targetCount: 1,
+      totalRuns: 4,
+      maxConcurrency: 4,
+      hasReviewer: false,
+      missingTools: [],
+      estimate: null,
+    })),
+    launchBatches: vi.fn(async (suiteId: string) => ({
+      batches: [
+        {
+          batchId: "batch_inline_new",
+          suiteId,
+          suiteContentVersion: 3,
+          status: "completed" as const,
+          target: {
+            definitionId: definition.id,
+            revisionId: current.id,
+            agentName: current.content.displayName,
+            revisionStatus: "draft" as const,
+          },
+          summary: {
+            totalCases: 4,
+            completedCases: 4,
+            passedCases: 4,
+            failedCases: 0,
+            erroredCases: 0,
+            cancelledCases: 0,
+            passRateBps: 10000,
+          },
+          usage: {
+            totalInputTokens: 1800,
+            totalOutputTokens: 520,
+            totalTokens: 2320,
+          },
+          createdAt: "2026-12-01T05:00:00.000Z",
+          finishedAt: "2026-12-01T05:01:00.000Z",
+        },
+      ],
+    })),
+    getMatrix: vi.fn(async (suiteId: string) => ({
+      suiteId,
+      suiteName: "客服工单回归",
+      suiteStatus: "active" as const,
+      suiteContentVersion: 3,
+      columns: [],
+      rows: [],
+      availableBatches: [],
+    })),
+    cancelBatch: vi.fn(async () => ({})),
     listBatches: vi.fn(async () => ({ items: [] })),
     getGates: vi.fn(async () => ({
       definitionId: definition.id,
@@ -154,18 +225,26 @@ function evaluationFixture(): EvaluationRedesignApiContract {
     })),
     publishRevision: vi.fn(async () => ({
       ...definition,
-      evaluationGateWarnings: [],
     })),
   } as unknown as EvaluationRedesignApiContract;
 }
 
-function editableGatesFixture() {
+function inlineEvaluationFixture() {
   const api = evaluationFixture();
-  vi.mocked(api.getGates).mockResolvedValue({
-    definitionId: definition.id,
-    generation: definition.generation,
-    canManageGates: true,
-    rules: [{ suiteId: "suite_default", minimumPassRateBps: 9500, mode: "warn" }],
+  vi.mocked(api.listSuites).mockResolvedValue({
+    canCreate: true,
+    items: [
+      {
+        suiteId: "suite_default",
+        name: "客服工单回归",
+        description: "验证工单分流与工具调用",
+        status: "active",
+        contentVersion: 3,
+        caseCount: 4,
+        gateDefinitionIds: [],
+        updatedAt: "2026-11-30T10:00:00.000Z",
+      },
+    ],
   });
   return api;
 }
@@ -1006,7 +1085,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    act(() => button(container, "发布").click());
+    act(() => button(container, "发布第 2 版").click());
     await settle();
     act(() => button(document.body, "确认发布").click());
     await settle();
@@ -1015,7 +1094,7 @@ describe("后台 Agent 管理", () => {
     });
   });
 
-  it("发布确认通过真实门槛接口预检并说明最终以服务端发布事务为准", async () => {
+  it("发布确认仅展示最近评测结果作参考，不调用门槛预检且不阻挡发布", async () => {
     const api = fixture(true);
     const evalApi = evaluationFixture();
     api.listAgentRevisions.mockResolvedValue({
@@ -1032,10 +1111,12 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    act(() => button(container, "发布").click());
+    act(() => button(container, "发布第 2 版").click());
     await settle();
-    expect(document.body.textContent).toContain("服务端发布事务中的实时校验结果为准");
-    expect(evalApi.precheckGates).toHaveBeenCalledWith(definition.id, current.id);
+    expect(document.body.textContent).toContain("评测参考：");
+    expect(document.body.textContent).toContain("评测是推荐步骤而非强制门槛");
+    expect(evalApi.precheckGates).not.toHaveBeenCalled();
+    expect(button(document.body, "确认发布").disabled).toBe(false);
   });
 
   it("设置 Tenant 范围提交读取时的 generation", async () => {
@@ -2059,13 +2140,13 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
 
-    // 点击「查看评测记录」弹出确认，确认后才执行跳转。
-    act(() => button(container, "查看评测记录").click());
+    // 点击「前往评测中心 ↗」弹出确认，确认后才执行跳转。
+    act(() => button(container, "前往评测中心 ↗").click());
     await settle();
     expect(onOpenEvaluations).not.toHaveBeenCalled();
     act(() => button(document.body, "放弃改动并继续").click());
     await settle();
-    expect(onOpenEvaluations).toHaveBeenCalledExactlyOnceWith(definition.id);
+    expect(onOpenEvaluations).toHaveBeenCalledExactlyOnceWith(definition.id, current.id);
   });
 
   it("新建 Agent 请求在途时切换会话或降权，迟到的创建响应不得触发新会话路由跳转", async () => {
@@ -2310,7 +2391,7 @@ describe("后台 Agent 管理", () => {
   it.each([
     { open: "停用 Agent", confirm: "确认停用", action: "deactivateAgentDefinition" },
     { open: "撤销", confirm: "确认撤销", action: "revokeAgentRevision" },
-    { open: "发布", confirm: "确认发布", action: "publishRevision" },
+    { open: "发布第 3 版", confirm: "确认发布", action: "publishRevision" },
     { open: "设置可用范围", confirm: "保存可用范围", action: "setAgentAvailability" },
   ] as const)(
     "已打开的$open入口在 503 时锁住提交，重连后可继续",
@@ -2491,13 +2572,13 @@ describe("后台 Agent 管理", () => {
       select(field<HTMLSelectElement>(view, "对比版本"), previous.id);
       await advanceAgentTimers(20);
       const comparison = Promise.withResolvers<AgentRevisionDto>();
-      const precheck =
-        Promise.withResolvers<Awaited<ReturnType<typeof evaluation.precheckGates>>>();
+      const pendingSuites =
+        Promise.withResolvers<Awaited<ReturnType<typeof evaluation.listSuites>>>();
       api.readAgentRevision.mockImplementation(async (_id, revisionId) =>
         revisionId === previous.id ? comparison.promise : current,
       );
-      vi.mocked(evaluation.precheckGates).mockReturnValue(precheck.promise);
-      vi.mocked(evaluation.precheckGates).mockClear();
+      vi.mocked(evaluation.listSuites).mockReturnValue(pendingSuites.promise);
+      vi.mocked(evaluation.listSuites).mockClear();
       api.readAgentRevision.mockClear();
 
       act(() => button(view, "停用 Agent").click());
@@ -2520,7 +2601,6 @@ describe("后台 Agent 管理", () => {
       expect(view.textContent).toContain("版本历史刷新暂时失败");
       expect(view.textContent).toContain("已停用。正在执行的 Run 不受停用影响。");
       expect(revoke.disabled).toBe(true);
-      expect(evaluation.precheckGates).toHaveBeenCalledOnce();
       expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, previous.id);
       await act(async () => lateHistory.resolve(Response.json({ data: baseline })));
       await advanceAgentTimers(29_000);
@@ -2546,12 +2626,12 @@ describe("后台 Agent 管理", () => {
     }
   });
 
-  it("门槛修改在临时断开时保留；保存及基线刷新完成前不能开启草稿编辑", async () => {
+  it("可用范围修改在临时断开时保留；保存及基线刷新完成前不能开启草稿编辑", async () => {
     const api = fixture(true);
-    const evaluation = editableGatesFixture();
-    const updated = Promise.withResolvers<Awaited<ReturnType<typeof evaluation.replaceGates>>>();
+    const evaluation = evaluationFixture();
+    const updated = Promise.withResolvers<Awaited<ReturnType<typeof api.setAgentAvailability>>>();
     const history = Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentRevisions>>>();
-    vi.mocked(evaluation.replaceGates).mockReturnValueOnce(updated.promise);
+    api.setAgentAvailability.mockReturnValueOnce(updated.promise);
     const view = render(
       <AgentDefinitionsPage
         api={api}
@@ -2562,29 +2642,26 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "评测与门槛");
+    act(() => button(view, "设置可用范围").click());
     await settle();
-    act(() => button(view, "移除").click());
-    const save = button(view, "保存发布门槛");
+    const tenantField = field<HTMLTextAreaElement>(document.body, "租户 ID");
+    enter(tenantField, "tenant_alpha");
+    const save = button(document.body, "保存可用范围");
     await failAccessReview(api);
     await assertReconnectAndSubmit(view, save, () => {
-      expect(evaluation.replaceGates).not.toHaveBeenCalled();
-      expect(button(view, "放弃修改").disabled).toBe(false);
+      expect(api.setAgentAvailability).not.toHaveBeenCalled();
+      expect(tenantField.value).toBe("tenant_alpha");
     });
-    expect(evaluation.replaceGates).toHaveBeenCalledExactlyOnceWith(definition.id, {
+    expect(api.setAgentAvailability).toHaveBeenCalledExactlyOnceWith(definition.id, {
       expectedGeneration: definition.generation,
-      rules: [],
+      availability: { mode: "selected_tenants", tenantIds: ["tenant_alpha"] },
     });
 
-    clickTab(view, "配置");
-    await settle();
     const edit = button(view, "编辑为新草稿");
     expect(edit.disabled).toBe(true);
     api.listAgentRevisions.mockReturnValueOnce(history.promise);
     const generation = definition.generation + 1;
-    await act(async () =>
-      updated.resolve({ definitionId: definition.id, generation, canManageGates: true, rules: [] }),
-    );
+    await act(async () => updated.resolve({ ...definition, generation }));
     await settle();
     expect(edit.disabled).toBe(true);
     await act(async () =>
@@ -2603,9 +2680,9 @@ describe("后台 Agent 管理", () => {
     );
   });
 
-  it("跨标签的脏草稿禁止保存门槛，且可以用原基线保存草稿", async () => {
+  it("跨标签的脏草稿禁止修改基线操作，且可以用原基线保存草稿", async () => {
     const api = fixture(true);
-    const evaluation = editableGatesFixture();
+    const evaluation = evaluationFixture();
     const view = render(
       <AgentDefinitionsPage
         api={api}
@@ -2619,15 +2696,14 @@ describe("后台 Agent 管理", () => {
     act(() => button(view, "编辑为新草稿").click());
     await settle();
     enter(field<HTMLInputElement>(view, "显示名称"), "尚未保存的名称");
-    clickTab(view, "评测与门槛");
+    clickTab(view, "版本与发布");
     await settle();
-    act(() => button(view, "移除").click());
-    const save = button(view, "保存发布门槛");
-    expect(save.disabled).toBe(true);
-    expect(view.textContent).toContain("请先保存或放弃草稿，再保存发布门槛");
-    act(() => save.click());
+    const republishBtn = button(view, "发布此版本");
+    expect(republishBtn.disabled).toBe(true);
+    expect(view.textContent).toContain("请先保存或放弃草稿");
+    act(() => republishBtn.click());
     await settle();
-    expect(evaluation.replaceGates).not.toHaveBeenCalled();
+    expect(evaluation.publishRevision).not.toHaveBeenCalled();
     clickTab(view, "配置");
     await settle();
     act(() => button(view, "保存新草稿").click());
@@ -2845,9 +2921,9 @@ describe("后台 Agent 管理", () => {
     expect(button(view, "编辑为新草稿").disabled).toBe(false);
   });
 
-  it("已确认 Agent 管理权也不能绕过门槛单独的 canManageGates 检查", async () => {
+  it("已确认 Agent 管理权也不能绕过评测集单独的 canLaunch 检查", async () => {
     const api = fixture(true);
-    const evaluation = editableGatesFixture();
+    const evaluation = inlineEvaluationFixture();
     const client = new QueryClient();
     const view = render(
       <QueryClientProvider client={client}>
@@ -2861,28 +2937,38 @@ describe("后台 Agent 管理", () => {
       </QueryClientProvider>,
     );
     await settle();
-    clickTab(view, "评测与门槛");
+    clickTab(view, "评测");
     await settle();
-    act(() => button(view, "移除").click());
-    const save = button(view, "保存发布门槛");
-    const gates = client
+    const launchBtn = button(view, "发起评测");
+    const suiteQuery = client
       .getQueryCache()
       .findAll()
-      .find(({ queryKey }) => queryKey[2] === "gates");
-    if (!gates) throw new Error("未读取门槛权限");
+      .find(({ queryKey }) => queryKey[2] === "inline-eval-suite");
+    if (!suiteQuery) throw new Error("未读取评测集权限");
     act(() => {
-      client.setQueryData(gates.queryKey, {
-        definitionId: definition.id,
-        generation: definition.generation,
-        canManageGates: false,
-        rules: [],
+      client.setQueryData(suiteQuery.queryKey, {
+        suiteId: "suite_default",
+        name: "客服工单回归",
+        description: "验证工单分流与工具调用",
+        status: "active",
+        contentVersion: 3,
+        caseCount: 4,
+        reviewer: null,
+        createdAt: "2026-11-30T10:00:00.000Z",
+        updatedAt: "2026-11-30T10:00:00.000Z",
+        permissions: {
+          canEdit: false,
+          canLaunch: false,
+          canArchive: false,
+          canExport: false,
+        },
       });
-      expect(save.disabled).toBe(false);
-      save.click();
+      expect(launchBtn.disabled).toBe(false);
+      launchBtn.click();
     });
     await settle();
-    expect(evaluation.replaceGates).not.toHaveBeenCalled();
-    expect(view.textContent).toContain("当前账号仅可查看发布门槛");
+    expect(evaluation.launchBatches).not.toHaveBeenCalled();
+    expect(view.textContent).toContain("当前账号没有发起该评测集运行的权限");
   });
 
   it("复核确认后旧下载世代仍无效，只有新发起的 YAML 请求可以交付", async () => {
@@ -3115,7 +3201,7 @@ describe("后台 Agent 管理", () => {
     expect(container.textContent).not.toContain("usr_01955555-ffff");
 
     const publishOldButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent?.replace(/\s+/gu, "") === "发布",
+      (node) => node.textContent?.replace(/\s+/gu, "") === "发布此版本",
     );
     expect(publishOldButton).toBeDefined();
     act(() => publishOldButton?.click());
@@ -3291,5 +3377,206 @@ describe("后台 Agent 管理", () => {
     // 已自动绑定到当前新建表单的已选 Skill 列表中
     expect(container.textContent).toContain("合同条款校验");
     expect(container.textContent).toContain("已选 Skill（1 / 64）");
+  });
+
+  it("版本历史里任意未撤销的旧已发布版本可通过「发布此版本」一次确认重新上线，已撤销版本不显示发布入口", async () => {
+    const api = fixture(true);
+    const evalApi = evaluationFixture();
+    const revokedRev: AgentRevisionDto = {
+      ...previous,
+      id: "revision_revoked",
+      revision: 0,
+      status: "revoked",
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(current), summary(previous), summary(revokedRev)],
+    });
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    clickTab(view, "版本与发布");
+    await settle();
+
+    const republishButtons = [...view.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (btn) => btn.textContent?.replace(/\s+/gu, "") === "发布此版本",
+    );
+    // 只有非当前且未撤销的 previous（第 1 版）显示「发布此版本」，current 与 revokedRev 不显示
+    expect(republishButtons).toHaveLength(1);
+    act(() => republishButtons[0]?.click());
+    await settle();
+
+    expect(document.body.textContent).toContain("确认重新发布第 1 版");
+    expect(evalApi.precheckGates).not.toHaveBeenCalled();
+    act(() => button(document.body, "确认发布").click());
+    await settle();
+
+    expect(evalApi.publishRevision).toHaveBeenCalledWith(definition.id, previous.id, {
+      expectedGeneration: definition.generation,
+    });
+  });
+
+  it.each(["disabled", "revoked"] as const)(
+    "Agent %s 时可一次确认重新发布未撤销版本，不将保留指针标为线上",
+    async (status) => {
+      const api = fixture(true);
+      const evalApi = inlineEvaluationFixture();
+      const revoked = {
+        ...previous,
+        id: "revision_revoked",
+        revision: 3,
+        status: "revoked" as const,
+      };
+      const offline = {
+        ...definition,
+        status,
+        currentRevisionId: status === "disabled" ? current.id : revoked.id,
+      };
+      api.listAgentRevisions.mockResolvedValue({
+        definition: offline,
+        items: [summary(revoked), summary(current), summary(previous)],
+      });
+      const root = render(
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={evalApi}
+          destination={{ kind: "detail", id: definition.id, initialTab: "versions" }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />,
+      );
+      await settle();
+      expect(root.textContent).not.toContain("当前线上");
+      const findRow = (revision: number) =>
+        [...root.querySelectorAll("li")].find((item) =>
+          item.textContent?.includes(`查看版本 ${revision}`),
+        );
+      const eligible = findRow(status === "disabled" ? current.revision : previous.revision);
+      const ineligible = findRow(revoked.revision);
+      if (!eligible || !ineligible) throw new Error("未渲染版本历史");
+      expect(ineligible.textContent).not.toContain("发布此版本");
+      act(() => button(eligible, "发布此版本").click());
+      await settle();
+      expect(document.body.textContent).toContain(
+        `确认重新发布第 ${status === "disabled" ? current.revision : previous.revision} 版`,
+      );
+      act(() => button(document.body, "确认发布").click());
+      await settle();
+      expect(evalApi.publishRevision).toHaveBeenCalledExactlyOnceWith(
+        definition.id,
+        status === "disabled" ? current.id : previous.id,
+        {
+          expectedGeneration: definition.generation,
+        },
+      );
+    },
+  );
+
+  it("Agent 详情页「评测」标签支持就地选评测集、预估、发起评测并从结果区直接发布草稿", async () => {
+    const api = fixture(true);
+    const evalApi = inlineEvaluationFixture();
+    const draftRev: AgentRevisionDto = {
+      ...current,
+      id: "revision_draft_3",
+      revision: 3,
+      status: "draft",
+      versionNotes: "优化工单分流口径",
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(draftRev), summary(current), summary(previous)],
+    });
+    vi.mocked(evalApi.listBatches).mockResolvedValue({
+      items: [
+        {
+          batchId: "batch_draft_3",
+          suiteId: "suite_default",
+          suiteVersion: 3,
+          status: "completed",
+          target: {
+            definitionId: definition.id,
+            revisionId: draftRev.id,
+            revisionStatus: "draft",
+          },
+          maxConcurrency: 4,
+          totalCases: 4,
+          passedCases: 3,
+          failedCases: 1,
+          unknownCases: 0,
+          cancelledCases: 0,
+          passRate: 0.75,
+          canCancel: false,
+          metrics: {
+            runUsage: {
+              tokens: { input: 2100, output: 640, cacheRead: 0 },
+              tokenCoverage: { state: "complete", samples: 4, population: 4 },
+              costs: [],
+              costCoverage: { state: "missing", samples: 0, population: 4 },
+            },
+            reviewUsage: {
+              tokens: null,
+              tokenCoverage: { state: "missing", samples: 0, population: 4 },
+              costs: [],
+              costCoverage: { state: "missing", samples: 0, population: 4 },
+            },
+            averageLatencyMs: 1400,
+            latencyCoverage: { state: "complete", samples: 4, population: 4 },
+          },
+          createdAt: "2026-12-01T04:00:00.000Z",
+          finishedAt: "2026-12-01T04:01:00.000Z",
+        },
+      ],
+    });
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    clickTab(view, "评测");
+    await settle();
+
+    expect(view.textContent).toContain("第 3 版草稿待发布");
+    expect(view.textContent).toContain("客服工单回归");
+    expect(evalApi.previewBatch).toHaveBeenCalledWith(
+      "suite_default",
+      expect.objectContaining({
+        targets: [{ definitionId: definition.id, revisionId: draftRev.id }],
+      }),
+    );
+
+    act(() => button(view, "发起评测").click());
+    await settle();
+    expect(evalApi.launchBatches).toHaveBeenCalledWith(
+      "suite_default",
+      expect.objectContaining({
+        expectedContentVersion: 3,
+        targets: [{ definitionId: definition.id, revisionId: draftRev.id }],
+      }),
+    );
+
+    // 即使通过率为 75%（存在失败用例），仍可直接发布第 3 版，无门槛阻断
+    act(() => button(view, "接着发布第 3 版").click());
+    await settle();
+    expect(document.body.textContent).toContain("确认发布第 3 版草稿");
+    expect(document.body.textContent).toContain("75.0%");
+    act(() => button(document.body, "确认发布").click());
+    await settle();
+    expect(evalApi.publishRevision).toHaveBeenCalledWith(definition.id, draftRev.id, {
+      expectedGeneration: definition.generation,
+    });
   });
 });

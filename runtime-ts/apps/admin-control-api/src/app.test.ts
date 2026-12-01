@@ -239,6 +239,59 @@ describe("后台控制 API", () => {
     ).toBe(401);
   });
 
+  it("Agent 轻量权限探针按当前角色计算能力且不返回 Agent 数据", async () => {
+    const resolveRole = vi.fn(async (id: string) =>
+      id === "user_admin" ? "admin" : id === "user_viewer" ? "viewer" : undefined,
+    );
+    const { app } = fixture(undefined, undefined, undefined, { resolveRole });
+    const response = await app.inject({
+      url: "/v1/admin/control/agent-access",
+      headers: { authorization: "Bearer admin" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({ canRead: true, canWrite: true, canPublish: true });
+    expect(response.json().data).not.toHaveProperty("items");
+    expect(response.headers["cache-control"]).toContain("no-store");
+
+    const tokenResponse = await app.inject({
+      url: "/v1/admin/control/agent-access",
+      headers: { authorization: "Bearer admin_config_token" },
+    });
+    expect(tokenResponse.statusCode).toBe(200);
+    expect(tokenResponse.json().data).toEqual({ canRead: true, canWrite: true, canPublish: true });
+
+    resolveRole.mockImplementation(async (id: string) =>
+      id === "user_admin" ? "viewer" : undefined,
+    );
+    expect(
+      (
+        await app.inject({
+          url: "/v1/admin/control/agent-access",
+          headers: { authorization: "Bearer admin" },
+        })
+      ).json().data,
+    ).toEqual({ canRead: true, canWrite: false, canPublish: false });
+
+    resolveRole.mockResolvedValue(undefined);
+    expect(
+      (
+        await app.inject({
+          url: "/v1/admin/control/agent-access",
+          headers: { authorization: "Bearer admin" },
+        })
+      ).json().data,
+    ).toEqual({ canRead: false, canWrite: false, canPublish: false });
+    expect((await app.inject({ url: "/v1/admin/control/agent-access" })).statusCode).toBe(401);
+    expect(
+      (
+        await app.inject({
+          url: "/v1/admin/control/agent-access",
+          headers: { authorization: "Bearer admin_config_token" },
+        })
+      ).statusCode,
+    ).toBe(403);
+  });
+
   it("控制面访问只为本人产品会话返回本人资料，不返回其他用户资料", async () => {
     const resolveRole = vi.fn(async () => "operator");
     const resolveActor = vi.fn(async (userId: string) =>

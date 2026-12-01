@@ -388,6 +388,14 @@ export class AdminControlApi {
     return this.request("/access");
   }
 
+  getAgentAccess(signal?: AbortSignal): Promise<{
+    readonly canRead: boolean;
+    readonly canWrite: boolean;
+    readonly canPublish: boolean;
+  }> {
+    return this.request("/agent-access", { cache: "no-store", ...(signal ? { signal } : {}) });
+  }
+
   async agentMetrics(query: AgentMetricsQueryDto) {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query))
@@ -622,6 +630,7 @@ function agentRevisionPath(id: string, revisionId: string): string {
 
 export type AgentDefinitionApiContract = Pick<
   AdminControlApi,
+  | "getAgentAccess"
   | "listAgentDefinitions"
   | "listAgentRevisions"
   | "readAgentRevision"

@@ -50,6 +50,18 @@ describe("后台控制 Web API", () => {
     );
   });
 
+  it("Agent 权限探针使用无缓存只读请求并传递取消信号", async () => {
+    const permissions = { canRead: true, canWrite: false, canPublish: false };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ data: permissions }));
+    const api = new AdminControlApi(fetcher);
+    const { signal } = new AbortController();
+    await expect(api.getAgentAccess(signal)).resolves.toEqual(permissions);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      "/v1/admin/control/agent-access",
+      expect.objectContaining({ cache: "no-store", signal }),
+    );
+  });
+
   it("独立读取当前会话的控制面权限", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ data: { allowed: false } }));
     const api = new AdminControlApi(fetcher);

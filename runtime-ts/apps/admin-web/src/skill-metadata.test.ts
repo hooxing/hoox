@@ -18,7 +18,7 @@ function fileWithBody(markdown: string, path = "docx/SKILL.md"): File {
 }
 
 describe("SKILL.md 元数据预填", () => {
-  it("解析标准 name、description 和 Proprietary 许可证声明", async () => {
+  it("解析标准 name、description 并忽略许可证声明", async () => {
     const markdown = `---
 name: docx
 description: "Use this skill whenever the user wants to manipulate Word documents."
@@ -32,11 +32,8 @@ license: Proprietary. LICENSE.txt has complete terms
         canonicalKey: "docx",
         displayName: "docx",
         description: "Use this skill whenever the user wants to manipulate Word documents.",
-        licenseSpdx: "LicenseRef-Proprietary",
       },
-      recognizedLabels: ["规范键", "显示名称", "描述", "许可证"],
-      licenseNotice:
-        "检测到 Proprietary 声明，已映射为 LicenseRef-Proprietary；完整条款仍以包内 LICENSE 文件和 SKILL.md 为准。",
+      recognizedLabels: ["规范键", "显示名称", "描述"],
     });
   });
 
@@ -63,17 +60,8 @@ license: Apache-2.0
         description: "检查代码质量， 并验证安全边界。",
         sourceUrl: "https://example.com/code-review",
         sourceRevision: "abc123",
-        licenseSpdx: "Apache-2.0",
       },
-      recognizedLabels: [
-        "规范键",
-        "显示名称",
-        "发布者",
-        "描述",
-        "上游仓库地址",
-        "上游提交/版本",
-        "许可证",
-      ],
+      recognizedLabels: ["规范键", "显示名称", "发布者", "描述", "上游仓库地址", "上游提交/版本"],
     });
   });
 

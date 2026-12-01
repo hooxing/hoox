@@ -549,12 +549,9 @@ license: Proprietary. LICENSE.txt has complete terms
     expect(controlValue("规范键")).toBe("docx");
     expect(controlValue("显示名称")).toBe("docx");
     expect(controlValue("描述")).toBe("Create, edit, and inspect Word documents.");
-    expect(controlValue("SPDX 许可证")).toBe("LicenseRef-Proprietary");
+    expect(container.textContent).not.toContain("许可证");
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
       "已从 SKILL.md 自动填写",
-    );
-    expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      "完整条款仍以包内 LICENSE 文件",
     );
 
     const publisherControl = [...container.querySelectorAll("label")]
@@ -596,7 +593,6 @@ license: Proprietary. LICENSE.txt has complete terms
       描述: "新的技能说明",
       上游仓库地址: "https://example.com/new-skill",
       "上游提交/版本": "v2.0.0",
-      "SPDX 许可证": "Apache-2.0",
     };
     for (const [labelText, value] of Object.entries(values)) {
       const label = [...container.querySelectorAll("label")].find((candidate) =>
@@ -643,7 +639,6 @@ license: Proprietary. LICENSE.txt has complete terms
       description: "新的技能说明",
       sourceUrl: "https://example.com/new-skill",
       sourceRevision: "v2.0.0",
-      licenseSpdx: "Apache-2.0",
       files: [
         { path: "SKILL.md", mediaType: "text/markdown", contentBase64: "IyBTa2lsbA==" },
         {
@@ -655,7 +650,7 @@ license: Proprietary. LICENSE.txt has complete terms
     });
   });
 
-  it("Skill 上传允许省略 SPDX 许可证，且 SKILL.md 自动识别不覆盖用户已手动编辑的字段", async () => {
+  it("Skill 上传隐藏许可证且 SKILL.md 自动识别不覆盖用户已手动编辑的字段", async () => {
     const listed: SkillSubmissionViewDto = {
       ...submission("published"),
       version: "upload-20261201091234-abcdef12",
@@ -668,9 +663,10 @@ license: Proprietary. LICENSE.txt has complete terms
     const container = mount(api);
     await settle();
 
-    // 短版本号展示为 v2，无许可证时优雅显示“未声明”
+    // 后端许可证字段即使存在也不在管理界面展示。
     expect(container.textContent).toContain("v2");
-    expect(container.textContent).toContain("未声明");
+    expect(container.textContent).not.toContain("许可证");
+    expect(container.textContent).not.toContain("未声明");
 
     // 用户先手动填写规范键、显示名称与描述，再选择包含不同 frontmatter 的 SKILL.md
     const manualValues: Readonly<Record<string, string>> = {
@@ -694,6 +690,7 @@ license: Proprietary. LICENSE.txt has complete terms
       "---",
       "name: frontmatter-name",
       "description: 来自 frontmatter 的描述",
+      "license: Proprietary. LICENSE.txt has complete terms",
       "---",
       "# 合同助手",
     ].join("\n");

@@ -106,7 +106,7 @@ const statusLabels: Readonly<Record<SkillPublicationStatus, string>> = {
   revoked: "已下架",
 };
 
-type CreateFormState = Omit<CreateSkillSubmissionInput, "files" | "version">;
+type CreateFormState = Omit<CreateSkillSubmissionInput, "files" | "version" | "licenseSpdx">;
 
 const emptyCreateForm: CreateFormState = {
   canonicalKey: "",
@@ -115,15 +115,13 @@ const emptyCreateForm: CreateFormState = {
   description: "",
   sourceUrl: "",
   sourceRevision: "",
-  licenseSpdx: "",
 };
 
 function prepareCreateMetadata(form: CreateFormState): CreateFormState {
-  const { compatibility, sourceUrl, sourceRevision, licenseSpdx, ...required } = form;
+  const { compatibility, sourceUrl, sourceRevision, ...required } = form;
   const normalizedCompatibility = compatibility?.trim();
   const normalizedSourceUrl = sourceUrl?.trim();
   const normalizedSourceRevision = sourceRevision?.trim();
-  const normalizedLicense = licenseSpdx?.trim();
   return {
     ...required,
     ...(normalizedCompatibility === undefined || normalizedCompatibility.length === 0
@@ -135,9 +133,6 @@ function prepareCreateMetadata(form: CreateFormState): CreateFormState {
     ...(normalizedSourceRevision === undefined || normalizedSourceRevision.length === 0
       ? {}
       : { sourceRevision: normalizedSourceRevision }),
-    ...(normalizedLicense === undefined || normalizedLicense.length === 0
-      ? {}
-      : { licenseSpdx: normalizedLicense }),
   };
 }
 
@@ -280,7 +275,6 @@ function CreateSubmissionForm({
           compatibility: replacing.compatibility,
           sourceUrl: replacing.sourceUrl,
           sourceRevision: replacing.sourceRevision,
-          licenseSpdx: replacing.licenseSpdx ?? "",
         },
   );
   const touchedFieldsRef = useRef<Set<keyof CreateFormState>>(new Set());
@@ -327,9 +321,7 @@ function CreateSubmissionForm({
         });
         setMetadataFeedback({
           kind: "success",
-          message: `已从 SKILL.md 自动填写：${prefill.recognizedLabels.join("、")}。请核对后提交。${
-            prefill.licenseNotice === undefined ? "" : ` ${prefill.licenseNotice}`
-          }`,
+          message: `已从 SKILL.md 自动填写：${prefill.recognizedLabels.join("、")}。请核对后提交。`,
         });
       })
       .catch((reason: unknown) => {
@@ -437,15 +429,6 @@ function CreateSubmissionForm({
               rows={3}
               value={form.description}
               onChange={(event) => update("description", event.target.value)}
-            />
-          </label>
-          <label>
-            SPDX 许可证（可选）
-            <input
-              maxLength={100}
-              placeholder="可选，例如 MIT 或留空"
-              value={form.licenseSpdx ?? ""}
-              onChange={(event) => update("licenseSpdx", event.target.value)}
             />
           </label>
         </div>
@@ -699,10 +682,6 @@ function SubmissionDetail({
           <div>
             <dt>版本</dt>
             <dd title={submission.version}>{versionDisplay}</dd>
-          </div>
-          <div>
-            <dt>SPDX 许可证</dt>
-            <dd>{submission.licenseSpdx?.trim() || "未声明"}</dd>
           </div>
           <div>
             <dt>上游提交/版本</dt>

@@ -2,7 +2,6 @@ import { resolvePackagePaths } from "./api.js";
 
 const maxEntrypointBytes = 64 * 1024;
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
-const spdxIdentifierPattern = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,99}$/u;
 
 export interface SkillMetadataPrefill {
   readonly values: Readonly<{
@@ -12,10 +11,8 @@ export interface SkillMetadataPrefill {
     description?: string;
     sourceUrl?: string;
     sourceRevision?: string;
-    licenseSpdx?: string;
   }>;
   readonly recognizedLabels: readonly string[];
-  readonly licenseNotice?: string;
 }
 
 export class SkillMetadataError extends Error {
@@ -60,9 +57,6 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
   const publisher = bounded(metadata.publisher, 200);
   const sourceUrl = safeSourceUrl(metadata.source_url ?? metadata.source);
   const sourceRevision = bounded(metadata.source_revision ?? metadata.revision, 200);
-  const license = bounded(metadata.license, 2_048);
-  const licenseSpdx = toLicenseIdentifier(license);
-
   const values = Object.freeze({
     ...(canonicalKey === undefined ? {} : { canonicalKey }),
     ...(displayName === undefined ? {} : { displayName }),
@@ -70,7 +64,6 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
     ...(description === undefined ? {} : { description }),
     ...(sourceUrl === undefined ? {} : { sourceUrl }),
     ...(sourceRevision === undefined ? {} : { sourceRevision }),
-    ...(licenseSpdx === undefined ? {} : { licenseSpdx }),
   });
   const labels = Object.freeze(
     [
@@ -80,7 +73,6 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
       [description, "描述"],
       [sourceUrl, "上游仓库地址"],
       [sourceRevision, "上游提交/版本"],
-      [licenseSpdx, "许可证"],
     ]
       .filter(([value]) => value !== undefined)
       .map(([, label]) => label as string),
@@ -89,12 +81,6 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
   return Object.freeze({
     values,
     recognizedLabels: labels,
-    ...(license !== undefined && licenseSpdx === "LicenseRef-Proprietary"
-      ? {
-          licenseNotice:
-            "检测到 Proprietary 声明，已映射为 LicenseRef-Proprietary；完整条款仍以包内 LICENSE 文件和 SKILL.md 为准。",
-        }
-      : {}),
   });
 }
 
@@ -171,18 +157,6 @@ function toCanonicalKey(name: string): string | undefined {
     .replace(/-{2,}/gu, "-")
     .slice(0, 128);
   return canonicalKeyPattern.test(candidate) ? candidate : undefined;
-}
-
-function toLicenseIdentifier(license: string | undefined): string | undefined {
-  if (license === undefined) return undefined;
-  if (/^proprietary(?:[.\s]|$)/iu.test(license)) return "LicenseRef-Proprietary";
-  if (spdxIdentifierPattern.test(license)) return license;
-  const leadingIdentifier = license.match(
-    /^([A-Za-z0-9][A-Za-z0-9.+-]{0,99})(?:\s+License)?(?:[.\s]|$)/u,
-  )?.[1];
-  return leadingIdentifier !== undefined && spdxIdentifierPattern.test(leadingIdentifier)
-    ? leadingIdentifier
-    : undefined;
 }
 
 function safeSourceUrl(value: string | undefined): string | undefined {

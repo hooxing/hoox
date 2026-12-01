@@ -17,7 +17,6 @@ interface InlineSkillFormState {
   displayName: string;
   publisher: string;
   description: string;
-  licenseSpdx: string;
 }
 
 const emptyInlineSkillForm: InlineSkillFormState = {
@@ -25,7 +24,6 @@ const emptyInlineSkillForm: InlineSkillFormState = {
   displayName: "",
   publisher: "",
   description: "",
-  licenseSpdx: "",
 };
 
 export interface InlinePublishedSkill {
@@ -42,7 +40,7 @@ function presentInlineError(reason: unknown): string {
 
 /**
  * 在新建或编辑 Agent 页面内联上传并直接发布 Skill，完成后自动绑定到当前 Agent，不离开当前表单。
- * 自动解析 SKILL.md frontmatter 时不覆盖用户已经手动编辑的字段；许可证为可选，不做强制校验。
+ * 自动解析 SKILL.md frontmatter 时不覆盖用户已经手动编辑的字段。
  */
 export function InlineSkillUploadModal({
   open,
@@ -106,7 +104,6 @@ export function InlineSkillUploadModal({
             ["displayName", prefill.values.displayName],
             ["publisher", prefill.values.publisher],
             ["description", prefill.values.description],
-            ["licenseSpdx", prefill.values.licenseSpdx],
           ];
           for (const [field, value] of entries) {
             if (value === undefined) continue;
@@ -173,7 +170,6 @@ export function InlineSkillUploadModal({
     const displayName = form.displayName.trim();
     const publisher = form.publisher.trim();
     const description = form.description.trim();
-    const licenseSpdx = form.licenseSpdx.trim();
     if (!canonicalKey || !displayName || !publisher || !description) {
       setError("请填写规范键、显示名称、发布者与简介。");
       return;
@@ -194,7 +190,6 @@ export function InlineSkillUploadModal({
         displayName,
         publisher,
         description,
-        ...(licenseSpdx.length > 0 ? { licenseSpdx } : {}),
         files: [...preparedFiles],
       });
       const published: SkillSubmissionViewDto = await api.publishSubmission(created.submissionId, {
@@ -330,16 +325,6 @@ export function InlineSkillUploadModal({
               value={form.publisher}
               placeholder="例如：平台研发效能团队"
               onChange={(event) => updateField("publisher", event.target.value)}
-            />
-          </label>
-          <label className="agent-field" htmlFor={`${formId}-license`}>
-            <span>许可证（可选）</span>
-            <Input
-              id={`${formId}-license`}
-              maxLength={100}
-              value={form.licenseSpdx}
-              placeholder="可选，不填也可上传发布"
-              onChange={(event) => updateField("licenseSpdx", event.target.value)}
             />
           </label>
         </div>

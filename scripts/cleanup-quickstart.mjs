@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 
 const ownerLabel = "com.hoox.quickstart.owner";
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((arg) => arg !== "--");
 if (args.some((arg) => arg !== "--yes")) {
   console.error("用法：pnpm quickstart:clean [--yes]");
   process.exit(2);

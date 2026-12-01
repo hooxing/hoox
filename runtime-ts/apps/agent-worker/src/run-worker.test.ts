@@ -2749,7 +2749,6 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       outcome: "retryable",
       code: "PERSISTENCE_UNAVAILABLE",
     });
-
     expect(h.sandboxes.settleCount).toBe(0);
     expect(h.persistence.record(h.scope).run.status).toBe("running");
   });
@@ -2868,6 +2867,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
   it("流式事件持久化持续不可用时中止，并推进 cleanup intent 等待 Scheduler", async () => {
     const session = new ScriptedAgentSession(successfulEvents);
     const h = sandboxHarness([session]);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     h.persistence.responseUnknownKeyIncludes = "/sandbox/cleanup-intent";
     const originalRead = h.persistence.readMutation.bind(h.persistence);
     h.persistence.readMutation = async (input) => {
@@ -2882,6 +2882,10 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       outcome: "recovery_required",
       code: "PERSISTENCE_UNAVAILABLE",
     });
+    expect(warning).toHaveBeenCalledWith(
+      expect.stringContaining('"event":"run.persistence_mutation_unavailable"'),
+    );
+    warning.mockRestore();
 
     const record = h.persistence.record(h.scope);
     expect(session.abortCount).toBeGreaterThanOrEqual(1);

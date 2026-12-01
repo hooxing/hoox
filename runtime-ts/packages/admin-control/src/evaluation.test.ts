@@ -85,6 +85,17 @@ describe("评测确定性断言", () => {
 
   it("检查文本、工具与 Artifact 事实", async () => {
     expect(
+      (
+        await evaluateAssertion(
+          {
+            kind: "text_contains",
+            value: "财务",
+          },
+          { ...evidence, finalText: "财务审批；财务预算；财务报销" },
+        )
+      ).passed,
+    ).toBe(true);
+    expect(
       (await evaluateAssertion({ kind: "text_contains", value: "完成" }, evidence)).passed,
     ).toBe(true);
     expect(

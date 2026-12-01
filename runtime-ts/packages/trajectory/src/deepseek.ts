@@ -595,7 +595,7 @@ function simpleRecord(event: InternalTrajectoryEventV1, turn: number): RecordDra
     startedAt: event.occurredAt,
     monotonicOffsetMs: event.monotonicOffsetMs,
     durationMs: null,
-    isError: body?.isError === true,
+    isError: body?.isError === true || event.type === "error",
     detail: event.event,
   };
 }
@@ -604,6 +604,9 @@ function classifySimple(
   event: InternalTrajectoryEventV1,
   _body: JsonObject | undefined,
 ): Pick<DeepSeekTrajectoryRecord, "lane" | "kind" | "label"> {
+  if (event.type === "error") {
+    return { lane: "input", kind: "runtime", label: "ERROR" };
+  }
   if (event.type === "session_created") return { lane: "input", kind: "system", label: "SYSTEM" };
   if (event.type === "prompt" || event.type === "steer") {
     return { lane: "input", kind: "user", label: event.type === "prompt" ? "USER" : "STEER" };
@@ -618,6 +621,11 @@ function summarizeSimple(event: InternalTrajectoryEventV1, body: JsonObject | un
   }
   if (event.type === "prompt" || event.type === "steer") {
     return preview(stringValue(body?.text) ?? "");
+  }
+  if (event.type === "error") {
+    const code = stringValue(body?.code) ?? "未知错误";
+    const message = stringValue(body?.message);
+    return message === undefined || message.length === 0 ? code : `${code} · ${preview(message)}`;
   }
   return event.type;
 }

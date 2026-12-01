@@ -35,7 +35,7 @@ const summary: RunSummaryDto = {
   status: "failed",
   createdAt: "2026-11-19T00:00:00.000Z",
   updatedAt: "2026-11-19T00:00:12.000Z",
-  agentDefinitionId: null,
+  agentDefinitionId: "agent_reporter",
   agentRevisionId: null,
   origin: null,
   attemptCount: 1,
@@ -194,6 +194,7 @@ describe("运行记录列表", () => {
     expect(row?.textContent).toContain("2,000 / 300");
     expect(row?.textContent).toContain("运行后无法导出报告");
     expect(row?.textContent).toContain("报表助手");
+    expect(row?.textContent).toContain("agent_reporter");
 
     const search = container.querySelector<HTMLInputElement>('[aria-label="搜索用户问题"]');
     if (!search) throw new Error("缺少用户问题搜索字段");
@@ -380,8 +381,8 @@ describe("运行详情", () => {
     );
     expect(api.readTrajectory).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("第 1 轮");
-    expect(container.textContent).toContain("30.0 tok/s");
-    expect(container.textContent).toContain("20%");
+    expect(container.textContent).toContain("333.3 tok/s");
+    expect(container.textContent).toContain("40%");
     const bar = container.querySelector<HTMLButtonElement>('[aria-label*="bash"]');
     if (bar === null) throw new Error("缺少轨迹泳道记录");
     act(() => bar.click());
@@ -516,8 +517,12 @@ describe("运行详情", () => {
     expect(capped.partial).toBe(true);
     expect(capped.loadedEvents).toBe(1);
     expect(capped.stats.events).toBe(1);
-    const partialView = render(<DeepSeekTrajectoryDebugger trajectory={capped} />);
+    const partialView = render(
+      <DeepSeekTrajectoryDebugger trajectory={capped} usage={summary.usage} />,
+    );
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
+    expect(partialView.textContent).toContain("总 Token 2,300");
+    expect(partialView.textContent).toContain("缓存命中率 40%");
   });
 
   it("主 Agent 与子 Agent 按独立 Session 投影并以统一时间排序", async () => {
@@ -573,7 +578,9 @@ describe("运行详情", () => {
     expect(trajectory.records.map((record) => record.monotonicOffsetMs)).toEqual(
       [...trajectory.records.map((record) => record.monotonicOffsetMs)].sort((a, b) => a - b),
     );
-    const view = render(<DeepSeekTrajectoryDebugger trajectory={trajectory} />);
+    const view = render(
+      <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={summary.usage} />,
+    );
     const entries = [...view.querySelectorAll<HTMLElement>(".trajectory-entry")];
     expect(entries).toHaveLength(2);
     const toggles = [...view.querySelectorAll<HTMLButtonElement>(".trajectory-entry-toggle")];
@@ -625,7 +632,9 @@ describe("运行详情", () => {
       "attempt_a",
       () => undefined,
     );
-    const view = render(<DeepSeekTrajectoryDebugger trajectory={trajectory} />);
+    const view = render(
+      <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={summary.usage} />,
+    );
     const text = view.textContent ?? "";
     const positions = Array.from({ length: 12 }, (_, index) => text.indexOf(`回复${index + 1}号`));
     expect(positions.every((position) => position >= 0)).toBe(true);
@@ -656,7 +665,9 @@ describe("运行详情", () => {
       isError: false,
       detail: { toJSON },
     }));
-    const container = render(<DeepSeekTrajectoryDebugger trajectory={{ ...base, records }} />);
+    const container = render(
+      <DeepSeekTrajectoryDebugger trajectory={{ ...base, records }} usage={summary.usage} />,
+    );
     const rows = () => container.querySelectorAll<HTMLButtonElement>(".trajectory-entry-toggle");
     const mounted = rows().length;
     expect(mounted).toBeGreaterThan(0);
@@ -691,7 +702,9 @@ describe("运行详情", () => {
     );
     expect(trajectory.partial).toBe(true);
     expect(trajectory.truncatedEvents).toBe(1);
-    const partialView = render(<DeepSeekTrajectoryDebugger trajectory={trajectory} />);
+    const partialView = render(
+      <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={summary.usage} />,
+    );
     expect(partialView.textContent).toContain("超大事件仅显示有界占位");
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
   });

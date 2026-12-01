@@ -280,9 +280,9 @@ function RunRow({
         {formatCount(run.usage.outputTokens)}
       </td>
       <td>{formatCount(run.attemptCount)}</td>
+      <td>{run.agentDefinitionId ?? "未记录"}</td>
       <td>{run.origin ?? "未记录"}</td>
-      <td>{run.origin ?? "未记录"}</td>
-      <td>
+      <td className="run-table-actions">
         <button
           type="button"
           className="text-button"
@@ -813,7 +813,7 @@ function RunAttemptTimeline({
   }, [api, tenantId, runId, detail.attemptId]);
 
   if (trajectory !== undefined && (trajectory.records.length > 0 || trajectory.partial)) {
-    return <DeepSeekTrajectoryDebugger trajectory={trajectory} />;
+    return <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={detail.run.usage} />;
   }
   const timeline = detail.timeline;
   const firstRecord = timeline.records[0];
@@ -891,8 +891,10 @@ function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
 
 export function DeepSeekTrajectoryDebugger({
   trajectory,
+  usage: runUsage,
 }: {
   readonly trajectory: RunTrajectoryDto;
+  readonly usage: RunSummaryDto["usage"];
 }) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
@@ -937,8 +939,13 @@ export function DeepSeekTrajectoryDebugger({
     ...records.map((record) => record.monotonicOffsetMs - origin + (record.durationMs ?? 0)),
   );
   const usage = trajectory.stats;
-  const tokenTotal =
-    usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+  const tokenTotal = runUsage.inputTokens + runUsage.outputTokens + runUsage.cacheReadTokens;
+  const cacheDenominator = runUsage.inputTokens + runUsage.cacheReadTokens;
+  const cacheHitRate = cacheDenominator > 0 ? runUsage.cacheReadTokens / cacheDenominator : null;
+  const outputTokensPerSecond =
+    runUsage.generationDurationMs > 0
+      ? runUsage.outputTokens / (runUsage.generationDurationMs / 1_000)
+      : null;
   const contextPercent =
     usage.contextWindowTokens === undefined || usage.contextWindowTokens === 0
       ? undefined
@@ -1103,15 +1110,10 @@ export function DeepSeekTrajectoryDebugger({
         </span>
         <span>
           生成速度{" "}
-          {usage.outputTokensPerSecond === null
-            ? "—"
-            : `${usage.outputTokensPerSecond.toFixed(1)} tok/s`}
+          {outputTokensPerSecond === null ? "—" : `${outputTokensPerSecond.toFixed(1)} tok/s`}
         </span>
         <span>总 Token {formatCount(tokenTotal)}</span>
-        <span>
-          缓存命中率{" "}
-          {usage.cacheHitRate === null ? "—" : `${Math.round(usage.cacheHitRate * 100)}%`}
-        </span>
+        <span>缓存命中率 {cacheHitRate === null ? "—" : `${Math.round(cacheHitRate * 100)}%`}</span>
         <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
       </section>
       {trajectory.records.length === 0 && (

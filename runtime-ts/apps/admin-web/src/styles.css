@@ -4259,6 +4259,19 @@ td:first-child {
   font-weight: 600;
 }
 
+.run-table th:last-child,
+.run-table td.run-table-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: #fff;
+  box-shadow: -8px 0 10px -10px #17251f;
+}
+
+.run-table th:last-child {
+  background: #f8faf9;
+}
+
 .run-table code,
 .run-detail code {
   font-size: 12px;

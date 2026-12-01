@@ -178,7 +178,26 @@ try {
     "--rm",
     "minio-init",
   ]);
-  console.log("构建数据库迁移所需的工作区依赖，再准备角色并运行迁移。");
+  console.log("收紧隔离数据库的 PUBLIC 权限，再准备迁移依赖、数据库角色并运行迁移。");
+  run("docker", [
+    "compose",
+    "--project-name",
+    project,
+    "--env-file",
+    envPath,
+    "-f",
+    compose,
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "--username",
+    "database_admin",
+    "--dbname",
+    "agent_runtime_dev",
+    "--command",
+    "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE agent_runtime_dev FROM PUBLIC; REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC;",
+  ]);
   run("corepack", ["pnpm", "--filter", "@hoox/persistence^...", "build"]);
   run("corepack", ["pnpm", "db:setup"]);
   console.log("构建并启动 API、Web、后台、Worker 与 Scheduler。");

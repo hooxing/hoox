@@ -40,13 +40,16 @@ export interface MigrationDownOptions extends MigrationSourceOptions, MigrationS
 }
 
 // version -> name：允许走 verify-only 路径的迁移（见 runtimeAccessPath）。
-// 依据：这些迁移的授权与 RLS 变更全部写在各自的 SQL 中（0044 为新增对象授权，并对既有表
-// 的策略与列授权做 REVOKE/GRANT 与 CREATE POLICY；0045 只新增可空列，沿用表级授权），
-// 因而不依赖事后的全量 ACL 收敛。verify-only 只校验、不修复漂移；ACL 漂移须单独运行 ACL bootstrap。
-// 新增条目前必须确认其 SQL 自包含完成授权，且不在事务内依赖全量收敛。
+// 依据：这些迁移的授权与 RLS 变更全部写在各自的 SQL 中，不依赖事后的全量 ACL 收敛：
+// 0044 为新增对象授权，并对既有表的策略与列授权做 REVOKE/GRANT 与 CREATE POLICY；0045、0046
+// 只改新增列或既有列约束；0047 的创建者名称回填使用事务内临时策略，并在提交前删除。
+// verify-only 只校验、不修复漂移；ACL 漂移须单独运行 ACL bootstrap。新增条目前必须确认其 SQL
+// 自包含完成授权，且不在事务内依赖全量收敛。
 const verifyOnlyMigrations = new Map<number, string>([
   [44, "evaluation_result_projections"],
   [45, "evaluation_evidence_attempt"],
+  [46, "skill_license_optional"],
+  [47, "agent_revision_creator_names"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

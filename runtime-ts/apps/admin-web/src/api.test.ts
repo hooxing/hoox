@@ -81,7 +81,7 @@ describe("技能发布管理 API", () => {
       displayName: item.displayName,
       publisher: item.publisher,
       description: item.description,
-      licenseSpdx: item.licenseSpdx,
+      licenseSpdx: item.licenseSpdx ?? "Apache-2.0",
       files: [{ path: "SKILL.md", mediaType: "text/markdown", contentBase64: "Iw==" }],
     };
     const fetcher = vi
@@ -110,7 +110,7 @@ describe("技能发布管理 API", () => {
       displayName: item.displayName,
       publisher: item.publisher,
       description: item.description,
-      licenseSpdx: item.licenseSpdx,
+      licenseSpdx: item.licenseSpdx ?? "Apache-2.0",
       files: [{ path: "SKILL.md", mediaType: "text/markdown", contentBase64: "Iw==" }],
     };
     const fetcher = vi
@@ -171,7 +171,7 @@ describe("技能发布管理 API", () => {
       compatibility: item.compatibility,
       sourceUrl: item.sourceUrl,
       sourceRevision: item.sourceRevision,
-      licenseSpdx: item.licenseSpdx,
+      licenseSpdx: item.licenseSpdx ?? "Apache-2.0",
       files: [{ path: "SKILL.md", mediaType: "text/markdown", contentBase64: "Iw==" }],
     };
 
@@ -230,7 +230,7 @@ describe("技能发布管理 API", () => {
       compatibility: item.compatibility,
       sourceUrl: item.sourceUrl,
       sourceRevision: item.sourceRevision,
-      licenseSpdx: item.licenseSpdx,
+      licenseSpdx: item.licenseSpdx ?? "Apache-2.0",
       files: [{ path: "SKILL.md", mediaType: "text/markdown", contentBase64: "Iw==" }],
     };
 

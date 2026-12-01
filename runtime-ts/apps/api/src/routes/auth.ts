@@ -164,7 +164,14 @@ export function registerAuthRoutes(
         if (principal === undefined) throw new ApiFailure("unauthorized");
         const accountProfile = await localAccounts.getProfile(principal);
         if (accountProfile === undefined) throw new ApiFailure("unauthorized");
-        return success(request, accountProfile);
+        const canAccessAdmin =
+          dependencies.installation === undefined
+            ? undefined
+            : await dependencies.installation.repository.canAccessControl(principal.userId);
+        return success(request, {
+          ...accountProfile,
+          ...(canAccessAdmin === undefined ? {} : { canAccessAdmin }),
+        });
       },
     );
 

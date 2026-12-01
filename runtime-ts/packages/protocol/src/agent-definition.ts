@@ -165,6 +165,7 @@ export const AgentRevisionDtoSchema = Type.Object(
     digest: Sha256DigestSchema,
     createdAt: IsoTimestampSchema,
     createdBy: IdSchema,
+    createdByDisplayName: Type.Optional(Type.String()),
   },
   { ...strict, $id: "v1.AgentRevisionDto" },
 );

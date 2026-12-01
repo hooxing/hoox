@@ -3114,6 +3114,12 @@ async function assertAdminControlBoundary(
     selectPolicy.set("user_sessions", new Set(["user_id"]));
     if (identityEnabled) selectPolicy.set("better_auth_sessions", new Set(["user_id"]));
   }
+  if (await hasAgentDefinitionState(client, context.schema)) {
+    selectPolicy.set(
+      "user_accounts",
+      new Set([...(selectPolicy.get("user_accounts") ?? []), "user_id", "display_name"]),
+    );
+  }
   if (enabled && (await hasAgentEvaluationState(client, context.schema))) {
     selectPolicy.set(
       "agent_evaluation_cases",
@@ -4466,6 +4472,7 @@ async function grantAdminControlAccess(
       `GRANT SELECT,INSERT ON TABLE ${schema}.agent_definitions TO ${control};
        GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_definition_tenants TO ${control};
        GRANT UPDATE(available) ON TABLE ${schema}.agent_definition_tenants TO ${control};
+       GRANT SELECT(user_id,display_name) ON TABLE ${schema}.user_accounts TO ${control};
        GRANT SELECT,INSERT ON TABLE ${schema}.agent_revisions,${schema}.agent_revision_revocations,
          ${schema}.agent_definition_commands,${schema}.agent_definition_audits TO ${control};
        GRANT UPDATE(status,generation,availability_mode,current_revision_id,updated_at)

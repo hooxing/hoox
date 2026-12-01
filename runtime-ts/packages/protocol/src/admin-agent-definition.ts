@@ -85,6 +85,17 @@ export const AdminAgentDefinitionListSchema = Type.Object(
           displayName: Type.String(),
           description: Type.String(),
           versions: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { minItems: 1 }),
+          versionLabels: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  version: Type.String({ minLength: 1, maxLength: 64 }),
+                  versionLabel: Type.String({ pattern: "^v[1-9][0-9]*$" }),
+                },
+                strict,
+              ),
+            ),
+          ),
         },
         strict,
       ),

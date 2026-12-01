@@ -239,6 +239,32 @@ describe("后台控制 API", () => {
     ).toBe(401);
   });
 
+  it("控制面访问只为本人产品会话返回本人资料，不返回其他用户资料", async () => {
+    const resolveRole = vi.fn(async () => "operator");
+    const resolveActor = vi.fn(async (userId: string) =>
+      userId === "user_admin"
+        ? { displayName: "管理员本人", email: "admin@example.invalid" }
+        : undefined,
+    );
+    const { app } = fixture(undefined, undefined, undefined, { resolveRole, resolveActor });
+    const sessionResponse = await app.inject({
+      url: "/v1/admin/control/access",
+      headers: { authorization: "Bearer hoox_session_fixture" },
+    });
+    expect(sessionResponse.json().data).toEqual({
+      allowed: true,
+      actor: { displayName: "管理员本人", email: "admin@example.invalid" },
+    });
+    expect(resolveActor).toHaveBeenCalledWith("user_admin");
+
+    const tokenResponse = await app.inject({
+      url: "/v1/admin/control/access",
+      headers: { authorization: "Bearer admin" },
+    });
+    expect(tokenResponse.json().data).toEqual({ allowed: true });
+    expect(resolveActor).toHaveBeenCalledTimes(1);
+  });
+
   it("Demo 发布 ID 只随有控制面权限的会话返回，不进入健康探针", async () => {
     const resolveRole = vi
       .fn<NonNullable<AdminControlApiDependencies["controlAccess"]>["resolveRole"]>()

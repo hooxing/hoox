@@ -572,7 +572,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     }
   });
 
-  it("发起运行页展示工具缺失预警、真实副作用提醒、Phase 2 预留位且不提供临时评审模型覆盖", async () => {
+  it("发起运行页展示工具缺失预警与真实副作用提醒，不提供占位功能或临时评审模型覆盖", async () => {
     const api = createRedesignApiFixture();
     const agents = createAgentFixture();
     const onLaunched = vi.fn();
@@ -600,7 +600,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("refund");
     expect(root.textContent).toContain("暂无历史可比样本");
     expect(root.textContent).toContain("测试账号与测试服务");
-    expect(root.textContent).toContain("k = 1");
+    expect(root.textContent).not.toContain("重复运行次数");
+    expect(root.textContent).not.toContain("k = 1");
     expect(root.textContent).not.toContain("覆盖为：");
 
     act(() => button(root, "发起评测运行（1 个目标）").click());

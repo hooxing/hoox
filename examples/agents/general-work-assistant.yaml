@@ -5,6 +5,7 @@ definition:
     mode: all_tenants
 revision:
   content:
+    skillVersions: []
     displayName: 资料研究与交付助手
     description: 研究问题、整理来源资料，并将结论编排为清晰可复用的 Markdown 文档或表格。
     welcomeMessage: 告诉我你要解决的问题、已有资料和希望收到的交付格式。

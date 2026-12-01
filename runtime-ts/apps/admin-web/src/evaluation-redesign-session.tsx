@@ -3,9 +3,10 @@ import type {
   EvaluationBatchSummary,
   EvaluationGateDecision,
   EvaluationRedesignAssertion,
+  EvaluationSuiteDetail,
 } from "@hoox/protocol";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -168,6 +169,108 @@ export function usePurgeEvaluationSession(session: string) {
 
   useLayoutEffect(() => purge, [purge]);
   return purge;
+}
+
+export function readConfirmedEvaluationSuite(client: QueryClient, queryKey: QueryKey) {
+  const state = client.getQueryState<EvaluationSuiteDetail>(queryKey);
+  return state?.status === "success" ? state.data : undefined;
+}
+
+export function canLaunchEvaluationSuite(suite: EvaluationSuiteDetail | undefined) {
+  return (
+    suite?.contentAccess === true &&
+    suite.status === "active" &&
+    suite.permissions.canLaunch &&
+    suite.caseCount > 0
+  );
+}
+
+export function requireLaunchableEvaluationSuite(suite: EvaluationSuiteDetail | undefined) {
+  if (!suite) throw new Error("请先选择评测集");
+  if (!suite.contentAccess || !suite.permissions.canLaunch || suite.status !== "active") {
+    throw new Error("当前账号没有发起该评测集运行的权限。");
+  }
+  if (suite.caseCount === 0) throw new Error("该评测集暂无用例，请先添加用例。");
+  return suite;
+}
+
+// 失权先使请求世代作废，再清理缓存；React 更新只负责卸载正文与表单。
+export function useEvaluationOperationGuard(
+  session: string,
+  sessionToken: string | undefined,
+  isScopeCurrent?: () => boolean,
+) {
+  const purge = usePurgeEvaluationSession(session);
+  const [revoked, setRevoked] = useState(false);
+  const active = useRef<symbol | undefined>(undefined);
+  const denied = useRef(false);
+  const contentAccess = useRef<boolean | undefined>(undefined);
+  const redactionGeneration = useRef(0);
+  const isCurrent = () =>
+    active.current !== undefined &&
+    !denied.current &&
+    sessionToken === readAdminAccessToken() &&
+    (isScopeCurrent?.() ?? true);
+
+  const revoke = () => {
+    if (active.current === undefined || denied.current) return;
+    denied.current = true;
+    setRevoked(true);
+    purge();
+  };
+
+  const retire = useCallback(() => {
+    active.current = undefined;
+    purge();
+  }, [purge]);
+
+  useLayoutEffect(() => {
+    active.current = Symbol();
+    const unsubscribe = subscribeAdminSession(() => {
+      if (sessionToken !== readAdminAccessToken()) retire();
+    });
+    return () => {
+      active.current = undefined;
+      unsubscribe();
+    };
+  }, [retire, sessionToken]);
+
+  const run = async <T,>(request: () => Promise<T>, accept?: (result: T) => void): Promise<T> => {
+    const generation = active.current;
+    const current = () => active.current === generation && isCurrent();
+    if (!current()) throw new Error("会话或权限已变更。");
+    try {
+      const result = await request();
+      if (!current()) throw new Error("会话或权限已变更，已丢弃过期响应。");
+      accept?.(result);
+      return result;
+    } catch (error) {
+      if (current() && isAuthDenied(error)) revoke();
+      throw error;
+    }
+  };
+
+  const readContent = <T extends { readonly contentAccess: boolean }>(
+    request: () => Promise<T>,
+  ) => {
+    const generation = redactionGeneration.current;
+    return run(request, (result) => {
+      if (result.contentAccess && generation !== redactionGeneration.current) {
+        throw new Error("评测正文访问权限已变化，已丢弃过期响应。");
+      }
+      if (!result.contentAccess && contentAccess.current === true) {
+        revoke();
+        throw new Error("评测正文访问权限已变化。");
+      }
+      if (!result.contentAccess && contentAccess.current === undefined) {
+        // 首次确认只读后，先前在途的正文响应不能覆盖已知权限。
+        redactionGeneration.current += 1;
+      }
+      contentAccess.current = result.contentAccess;
+    });
+  };
+
+  return { revoked, revoke, retire, isCurrent, run, readContent };
 }
 
 /**

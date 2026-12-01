@@ -996,7 +996,7 @@ export function EvaluationCasesPanel({
                             {item.caseId}
                             {isRetired && (
                               <Tag color="error" style={{ marginLeft: 6 }}>
-                                待退役
+                                待移除
                               </Tag>
                             )}
                             {!isRetired && isModified && (
@@ -1124,7 +1124,7 @@ export function EvaluationCasesPanel({
                                 type="text"
                                 onClick={() => toggleRetire(item.caseId)}
                               >
-                                {isRetired ? "撤销退役" : "退役"}
+                                {isRetired ? "恢复" : "移除"}
                               </Button>
                             </Space>
                           )}

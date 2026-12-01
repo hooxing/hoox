@@ -49,7 +49,7 @@ export class AgentReadRecovery {
 
 type AccessStatus = "confirmed" | "pending" | "disconnected" | "revoked";
 type HistoryReadState = "pending" | "disconnected";
-type WriteKind = "baseline" | "draft";
+type WriteKind = "baseline" | "draft" | "evaluation";
 
 const draftBaselineLock = "请先保存或放弃草稿";
 
@@ -241,7 +241,9 @@ export class AgentAccess {
     this.writing = true;
     this.update();
     try {
-      const result = await this.read(scope, request);
+      const result = await this.read(scope, request, undefined, {
+        revokeOnAuthDenied: kind !== "evaluation",
+      });
       if (this.isCurrent(scope)) await afterWrite?.(result);
       return result;
     } finally {
@@ -250,7 +252,12 @@ export class AgentAccess {
     }
   }
 
-  async read<T>(scope: string, request: () => Promise<T>, onError?: (error: unknown) => void) {
+  async read<T>(
+    scope: string,
+    request: () => Promise<T>,
+    onError?: (error: unknown) => void,
+    { revokeOnAuthDenied = true } = {},
+  ) {
     if (!this.isCurrent(scope)) throw new Error("会话或权限已变更。");
     try {
       const result = await request();
@@ -258,7 +265,7 @@ export class AgentAccess {
       return result;
     } catch (error) {
       if (this.isCurrent(scope)) {
-        if (isAuthDenied(error)) this.revoke();
+        if (isAuthDenied(error) && revokeOnAuthDenied) this.revoke();
         else onError?.(error);
       }
       throw error;

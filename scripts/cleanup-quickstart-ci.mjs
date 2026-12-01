@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { quickstartProjectName } from "./quickstart-project.mjs";
 
 function docker(args) {
@@ -52,9 +52,28 @@ docker([
   "--label",
   `com.docker.compose.project=${secondProject}`,
   "--label",
-  "com.hoox.quickstart.owner=independent-run-marker",
+  `com.hoox.quickstart.owner=${ownerId}`,
   secondProjectVolume,
 ]);
+const copiedEnv = env.replace(
+  /^QUICKSTART_COMPOSE_PROJECT_NAME=.*$/mu,
+  `QUICKSTART_COMPOSE_PROJECT_NAME=${secondProject}`,
+);
+let copiedEnvCleanup;
+try {
+  writeFileSync(".env", copiedEnv);
+  copiedEnvCleanup = spawnSync("corepack", ["pnpm", "quickstart:clean", "--", "--yes"], {
+    encoding: "utf8",
+  });
+} finally {
+  writeFileSync(".env", env);
+}
+if (copiedEnvCleanup.status === 0)
+  throw new Error("Cleanup accepted a .env copied from a different checkout");
+if (!`${copiedEnvCleanup.stdout}${copiedEnvCleanup.stderr}`.includes("复制了其他 checkout 的 .env"))
+  throw new Error("Copied .env cleanup failed without the expected ownership warning");
+if (!docker(["volume", "ls", "-q"]).includes(secondProjectVolume))
+  throw new Error("Copied .env cleanup removed a resource belonging to another project");
 const clean = spawnSync("corepack", ["pnpm", "quickstart:clean", "--", "--yes"], {
   stdio: "inherit",
 });
@@ -64,7 +83,7 @@ const afterCleanupVolumes = docker(["volume", "ls", "-q"]);
 if (!afterCleanupVolumes.includes(guardVolume))
   throw new Error("Cleanup removed an unowned volume in this project");
 if (!afterCleanupVolumes.includes(secondProjectVolume))
-  throw new Error("Cleanup affected a volume from another Compose project");
+  throw new Error("Cleanup affected an owner-marked volume from another Compose project");
 if (!afterCleanupContainers.includes(guardContainer.slice(0, 12)))
   throw new Error("Cleanup removed an unowned container in this project");
 docker(["rm", guardContainer]);

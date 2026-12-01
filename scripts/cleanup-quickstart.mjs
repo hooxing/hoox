@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
+import { quickstartProjectName } from "./quickstart-project.mjs";
 
 const ownerLabel = "com.hoox.quickstart.owner";
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
@@ -52,23 +53,21 @@ try {
   const project = env.match(/^QUICKSTART_COMPOSE_PROJECT_NAME=(.+)$/mu)?.[1];
   if (!ownerId || !/^[0-9a-f-]{36}$/iu.test(ownerId))
     throw new Error(".env 缺少有效 QUICKSTART_OWNER_ID；为保护数据，拒绝清理。");
-  if (!project || !/^hoox-quickstart-[0-9a-f]{16}$/u.test(project))
-    throw new Error(".env 缺少有效 QUICKSTART_COMPOSE_PROJECT_NAME；为保护数据，拒绝清理。");
-  const containers = docker(["ps", "-aq", "--filter", `label=${ownerLabel}=${ownerId}`]);
-  const volumes = docker(["volume", "ls", "-q", "--filter", `label=${ownerLabel}=${ownerId}`]);
-  const unownedContainers = docker([
-    "ps",
-    "-aq",
-    "--filter",
-    `label=com.docker.compose.project=${project}`,
-  ]).filter((id) => !containers.includes(id));
-  const unownedVolumes = docker([
-    "volume",
-    "ls",
-    "-q",
-    "--filter",
-    `label=com.docker.compose.project=${project}`,
-  ]).filter((name) => !volumes.includes(name));
+  const expectedProject = quickstartProjectName(process.cwd());
+  if (project !== expectedProject)
+    throw new Error(
+      `.env 中的 Compose project (${project || "缺失"}) 与当前仓库计算值 (${expectedProject}) 不一致；可能复制了其他 checkout 的 .env。为保护数据，拒绝清理。`,
+    );
+  const projectLabel = `label=com.docker.compose.project=${expectedProject}`;
+  const ownerFilter = `label=${ownerLabel}=${ownerId}`;
+  const containers = docker(["ps", "-aq", "--filter", projectLabel, "--filter", ownerFilter]);
+  const volumes = docker(["volume", "ls", "-q", "--filter", projectLabel, "--filter", ownerFilter]);
+  const unownedContainers = docker(["ps", "-aq", "--filter", projectLabel]).filter(
+    (id) => !containers.includes(id),
+  );
+  const unownedVolumes = docker(["volume", "ls", "-q", "--filter", projectLabel]).filter(
+    (name) => !volumes.includes(name),
+  );
   console.log("将删除以下仅属于本次 Quickstart 标记的资源：");
   console.log(`容器：${containers.length ? containers.join(", ") : "（无）"}`);
   console.log(`卷：${volumes.length ? volumes.join(", ") : "（无）"}`);
@@ -86,13 +85,22 @@ try {
   await stopQuickstartProcesses();
   if (containers.length) docker(["rm", "-f", ...containers]);
   if (volumes.length) docker(["volume", "rm", ...volumes]);
-  const remainingContainers = docker(["ps", "-aq", "--filter", `label=${ownerLabel}=${ownerId}`]);
+  const remainingContainers = docker([
+    "ps",
+    "-aq",
+    "--filter",
+    projectLabel,
+    "--filter",
+    ownerFilter,
+  ]);
   const remainingVolumes = docker([
     "volume",
     "ls",
     "-q",
     "--filter",
-    `label=${ownerLabel}=${ownerId}`,
+    projectLabel,
+    "--filter",
+    ownerFilter,
   ]);
   if (remainingContainers.length || remainingVolumes.length)
     throw new Error("仍有标记资源未删除。");

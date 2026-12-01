@@ -78,7 +78,17 @@ function SessionLaunchPage(
       </div>
     );
   }
-  return <EvaluationLaunchForm {...props} session={session} guard={guard} />;
+  return (
+    <EvaluationLaunchForm
+      {...props}
+      session={session}
+      guard={guard}
+      onBack={() => {
+        guard.retire();
+        props.onBack();
+      }}
+    />
+  );
 }
 
 function EvaluationLaunchForm({

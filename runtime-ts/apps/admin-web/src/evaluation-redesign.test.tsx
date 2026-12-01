@@ -858,6 +858,50 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     },
   );
 
+  it("就地抽屉的在途正文不能覆盖首次确认的只读权限", async () => {
+    const agents = createAgentFixture();
+    const matrix = evaluationRedesignFixtures.matrix.data;
+    const column = matrix.columns.find((item) => item.batchId === "batch_current");
+    if (!column) throw new Error("夹具缺少批次");
+    const suiteResponse =
+      Promise.withResolvers<Awaited<ReturnType<EvaluationRedesignApiContract["getSuite"]>>>();
+    const detailResponse =
+      Promise.withResolvers<Awaited<ReturnType<EvaluationRedesignApiContract["getBatchCase"]>>>();
+    const api = createRedesignApiFixture({
+      listBatches: vi.fn(async () => ({ items: [column] })),
+      getSuite: vi.fn(() => suiteResponse.promise),
+      getBatchCase: vi.fn(() => detailResponse.promise),
+    });
+    const page = render(
+      <AgentDefinitionsPage
+        api={agents}
+        evaluationRedesignApi={api}
+        destination={{ kind: "detail", id: "agent_refund", initialTab: "evaluations" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    act(() => button(page, "查看明细").click());
+    await settle();
+    expect(api.getBatchCase).toHaveBeenCalledTimes(1);
+    const { reviewer: _reviewer, ...suite } = evaluationRedesignFixtures.suiteVisible.data;
+    await act(async () =>
+      suiteResponse.resolve({
+        ...suite,
+        contentAccess: false,
+        permissions: { canWrite: false, canLaunch: false, canExport: false },
+      }),
+    );
+    await settle();
+    expect(page.textContent).toContain("当前账号无发起评测权限");
+    await act(async () => detailResponse.resolve(evaluationRedesignFixtures.detailVisible.data));
+    await settle();
+    expect(document.body.textContent).not.toContain("已为测试订单退款。");
+    expect(api.getCaseTrajectory).not.toHaveBeenCalled();
+    expect(page.textContent).toContain("[已脱敏导入用例]");
+  });
+
   it("Agent 发布确认仅展示最近评测结果作参考，无论通过率或历史版本均可一次确认发布且不调用门槛预检", async () => {
     const agents = createAgentFixture();
     const api = createRedesignApiFixture({

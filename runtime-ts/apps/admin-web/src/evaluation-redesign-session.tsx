@@ -204,7 +204,8 @@ export function useEvaluationOperationGuard(
   const [revoked, setRevoked] = useState(false);
   const active = useRef<symbol | undefined>(undefined);
   const denied = useRef(false);
-  const hadContent = useRef(false);
+  const contentAccess = useRef<boolean | undefined>(undefined);
+  const redactionGeneration = useRef(0);
   const isCurrent = () =>
     active.current !== undefined &&
     !denied.current &&
@@ -218,19 +219,21 @@ export function useEvaluationOperationGuard(
     purge();
   };
 
+  const retire = useCallback(() => {
+    active.current = undefined;
+    purge();
+  }, [purge]);
+
   useLayoutEffect(() => {
     active.current = Symbol();
     const unsubscribe = subscribeAdminSession(() => {
-      if (sessionToken !== readAdminAccessToken()) {
-        active.current = undefined;
-        purge();
-      }
+      if (sessionToken !== readAdminAccessToken()) retire();
     });
     return () => {
       active.current = undefined;
       unsubscribe();
     };
-  }, [purge, sessionToken]);
+  }, [retire, sessionToken]);
 
   const run = async <T,>(request: () => Promise<T>, accept?: (result: T) => void): Promise<T> => {
     const generation = active.current;
@@ -247,16 +250,27 @@ export function useEvaluationOperationGuard(
     }
   };
 
-  const readContent = <T extends { readonly contentAccess: boolean }>(request: () => Promise<T>) =>
-    run(request, (result) => {
-      if (result.contentAccess) hadContent.current = true;
-      else if (hadContent.current) {
+  const readContent = <T extends { readonly contentAccess: boolean }>(
+    request: () => Promise<T>,
+  ) => {
+    const generation = redactionGeneration.current;
+    return run(request, (result) => {
+      if (result.contentAccess && generation !== redactionGeneration.current) {
+        throw new Error("评测正文访问权限已变化，已丢弃过期响应。");
+      }
+      if (!result.contentAccess && contentAccess.current === true) {
         revoke();
         throw new Error("评测正文访问权限已变化。");
       }
+      if (!result.contentAccess && contentAccess.current === undefined) {
+        // 首次确认只读后，先前在途的正文响应不能覆盖已知权限。
+        redactionGeneration.current += 1;
+      }
+      contentAccess.current = result.contentAccess;
     });
+  };
 
-  return { revoked, revoke, isCurrent, run, readContent };
+  return { revoked, revoke, retire, isCurrent, run, readContent };
 }
 
 /**

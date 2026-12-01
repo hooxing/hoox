@@ -16,25 +16,27 @@
 | `GET /evaluations/reviewer-models`；`/evaluations/import-sources/*` | 按平台权限查模型、探测权限、搜索正式 Run、列出 Thread 轮次和预览；不接收目标 Agent 作为授权参数。 |
 | `POST s/import-case`；`GET s/cases/:caseId/attachments/:copyId/content` | 导入指定真实轮次到已存在的套件（要求内容版本）；按套件、用例、副本绑定审计下载。 |
 | `GET s/matrix` | 按作业快照比较所选批次。指定 `batchIds`（逗号分隔，最多六个）、`baselineBatchId`、`change=all/changed/regressed` 与游标；默认最近四列，优先已发布 Revision。返回用例及单格变化、套件版本及评审配置差异、批次用量与覆盖度。 |
-| `GET s/batches/:batchId/cases/:caseId`；`GET s/batches/:batchId/cases/:caseId/trajectory` | 单格详情与分页轨迹。轨迹可指定 `attemptId`，默认最新 Attempt；游标绑定单格与 Attempt。正文、模型解释及已留存的工具参数仅在 `contentAccess: true` 时返回，响应禁止缓存。 |
+| `GET s/batches/:batchId/cases/:caseId`；`GET s/batches/:batchId/cases/:caseId/trajectory` | 单格详情与分页轨迹。轨迹可指定 `attemptId`，默认取评分所用 Attempt（进行中或旧结果回退至最新 Attempt；明确未取证时不回退）；游标绑定单格与 Attempt。正文、模型解释及已留存的工具参数仅在 `contentAccess: true` 时返回，响应禁止缓存。 |
 | `POST s/batch-preview`；`POST/GET s/batches`；`GET/DELETE s/batches/:batchId` | 预检多个目标、幂等发起、分页、读摘要、请求取消。每个批次固定一个 Agent + Revision，无法证明的工具可用性不作为预警。真正调用工具可能有外部副作用，请使用测试账号。 |
 
 `tool_called_args` 只比较实际受理的一次同名调用，按指定顶层键包含、值递归精确相等。证据缺失或被裁剪时，若不能证明匹配或不匹配，断言为未知。PTC 根 `run_code` 不保留脚本参数；通过工具执行许可的子调用可独立匹配。`not_in_batch` 不是失败；双方通过且有分数时，下降严格超过 `0.15` 才算退步。历史证据状态不改变原结论。普通结构只读者收到脱敏用例摘要；有会话但该操作权限不足返回 `403`，层级错配返回 `404`，版本冲突返回 `409` 和当前版本。不使用客户端脱敏开关。结构数据不代表正文权限；丢失权限时客户端应丢弃旧正文并刷新。
 
+单格详情的 `content.actualToolCalls` 和 `content.actualArtifacts` 仅在具备正文权限且相关证据可用时提供。缺字段表示无法确认，`[]` 表示确实没有调用或已发布产物；调用的 `arguments` 缺字段也不等同于 `{}`。
+
 `averageLatencyMs` 是最新 Attempt 从持久化的模型执行开始检查点到终结的毫秒数（批次按有效样本平均），不计排队或启动准备。未终结、未实际启动即失败或取消、开始证据缺失或过期等情形不计样本；用 `latencyCoverage` 区分缺失和部分覆盖。
 
-## Agent 发布门槛
+## Agent 发布与旧门槛接口
 
-以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布；仅具备 `run_content.read` 的 active admin 可改规则。
+以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布。发布门槛已下线，旧路由仅保留兼容响应。套件 `gateDefinitionIds` 始终为空，`gatedOnly=true` 不匹配任何套件。
 
 | 方法与路径 | 请求与结果 |
 | --- | --- |
-| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates` 和 `rules`。 |
-| `PUT /evaluation-gates` | 用 `Idempotency-Key`、`expectedGeneration` 和 `rules` 整体替换。每条规则指定 `suiteId`、`minimumPassRateBps`（0–10000）和 `mode`（`block` 或 `warn`），空数组显式清除。版本变化或引用已归档套件返回 `409`；不存在的套件返回 `404`。 |
-| `GET /revisions/:revisionId/evaluation-gates` | 返回 `decision` 和逐条 `state`（`met`、`below_threshold`、`missing`、`stale`、`incomplete`）；没有可用证据时不返回 `batchId` 和 `passRate`。预检不是发布许可。 |
-| `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。阻断返回 `409 EVALUATION_GATES_BLOCKED` 和规则明细，不生效；只告警则发布成功，响应附 `evaluationGateWarnings`（无告警为 `[]`）。同键成功重试回放原响应。 |
+| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates: false` 和 `rules: []`。 |
+| `PUT /evaluation-gates` | 在通过原有管理权限检查后返回 `409 CONFLICT`，不再接受替换或清空；权限不足仍返回 `403`。 |
+| `GET /revisions/:revisionId/evaluation-gates` | 核对 Revision 归属后返回 `decision: allow` 和 `rules: []`；不代表该版本可发布。 |
+| `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。未撤销的历史 Revision 可重新发布，即使 Agent 已停用或当前版本已撤销。评测不阻断发布；兼容字段 `evaluationGateWarnings` 恒为 `[]`。同键成功重试回放原响应，不再次发布。 |
 
-被门槛引用的套件归档返回 `409`、`details.kind=suite_in_use` 和 `definitionIds`，须先解绑。判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#评测集与发布门槛)。
+归档不要求解除旧门槛绑定。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
 
 ## 旧 Agent 路径：只读与取消
 
@@ -75,4 +77,4 @@
 ## 已知限制
 
 - `operator` 不可写评测集或用例，但可以取消批次。取消要求请求能通过上游身份认证、操作者仍有有效平台角色、批次属于路径中的 Agent；它不再读取批次正文，也不额外要求账号或个人 Membership 处于 active。
-- 发布请求不能替换或省略 Agent 已保存的规则。单项模型评分不能作为抗提示注入的安全保证。
+- 单项模型评分不能作为抗提示注入的安全保证。

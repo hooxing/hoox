@@ -1288,12 +1288,17 @@ async function hasEvaluationArgumentEvidence(client: PoolClient, schema: string)
   return rows[0]?.present === true;
 }
 
-async function hasEvaluationGateState(client: PoolClient, schema: string): Promise<boolean> {
-  const result = await client.query<{ present: boolean }>(
-    `SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) IS NOT NULL AS present`,
+async function evaluationGateTablePrivileges(client: PoolClient, schema: string) {
+  const {
+    rows: [row],
+  } = await client.query<{ present: boolean; retired: boolean }>(
+    `SELECT gate.oid IS NOT NULL AS present, EXISTS (
+       SELECT 1 FROM pg_constraint WHERE conrelid=gate.oid AND conname='agent_evaluation_gates_retired'
+     ) AS retired FROM (SELECT to_regclass(format('%I.agent_evaluation_gates',$1::text)) AS oid) gate`,
     [schema],
   );
-  return result.rows[0]?.present === true;
+  if (!row?.present) return undefined;
+  return row.retired ? ["SELECT"] : ["SELECT", "INSERT", "DELETE"];
 }
 
 const evaluationBatchSettlementColumns = [
@@ -1376,6 +1381,14 @@ async function hasAdminRunExplorerState(client: PoolClient, schema: string): Pro
             AND to_regclass(format('%I.admin_run_event_outline',$1::text)) IS NOT NULL
             AND to_regclass(format('%I.admin_run_event_content',$1::text)) IS NOT NULL
             AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function hasEvaluationCellArtifacts(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT to_regclass(format('%I.admin_evaluation_cell_artifacts',$1::text)) IS NOT NULL AS present",
     [schema],
   );
   return result.rows[0]?.present === true;
@@ -1727,7 +1740,8 @@ export async function activeTablePolicy(
   }
   if (await hasEvaluationArgumentEvidence(client, schema))
     policy.set("evaluation_tool_argument_evidence", new Set(["INSERT"]));
-  if (await hasEvaluationGateState(client, schema)) policy.set("agent_evaluation_gates", new Set());
+  if (await evaluationGateTablePrivileges(client, schema))
+    policy.set("agent_evaluation_gates", new Set());
   if (await hasAgentEvaluationExecutionState(client, schema)) {
     policy.set("agent_evaluation_case_jobs", new Set());
   }
@@ -2928,9 +2942,8 @@ async function assertAdminControlBoundary(
     allowed.set("admin_evaluation_run_usage", new Set(["SELECT"]));
     allowed.set("admin_evaluation_review_usage", new Set(["SELECT"]));
   }
-  if (enabled && (await hasEvaluationGateState(client, context.schema))) {
-    allowed.set("agent_evaluation_gates", new Set(["SELECT", "INSERT", "DELETE"]));
-  }
+  const gatePrivileges = enabled && (await evaluationGateTablePrivileges(client, context.schema));
+  if (gatePrivileges) allowed.set("agent_evaluation_gates", new Set(gatePrivileges));
   const evaluationImportEnabled =
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
@@ -3207,6 +3220,7 @@ async function assertAdminControlBoundary(
         "admin_evaluation_case_projection",
         "admin_evaluation_job_projection",
         "admin_evaluation_executor_scope",
+        "admin_evaluation_cell_artifacts",
         "admin_evaluation_artifact_evidence",
         "admin_evaluation_queue",
         "admin_run_import_attachments",
@@ -3218,7 +3232,17 @@ async function assertAdminControlBoundary(
       ],
     ],
   );
+  const evaluationCellArtifactsEnabled =
+    enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   for (const row of viewPrivileges.rows) {
+    if (row.view_name === "admin_evaluation_cell_artifacts") {
+      if (row.allowed !== evaluationCellArtifactsEnabled)
+        throw new PersistenceError(
+          "CONSTRAINT_VIOLATION",
+          `Admin Control 受限视图权限偏离白名单：${row.view_name}.SELECT`,
+        );
+      continue;
+    }
     const expected =
       row.view_name === "admin_runtime_statistics"
         ? enabled
@@ -4530,9 +4554,15 @@ async function grantAdminControlAccess(
         ${schema}.admin_evaluation_cell_events,${schema}.admin_evaluation_argument_review,${schema}.admin_evaluation_selected_run_usage TO ${control};
         GRANT SELECT,DELETE ON TABLE ${schema}.expired_evaluation_argument_evidence TO ${control}`);
     }
-    if (await hasEvaluationGateState(client, context.schema)) {
+    if (await hasEvaluationCellArtifacts(client, context.schema)) {
       await client.query(
-        `GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
+        `GRANT SELECT ON TABLE ${schema}.admin_evaluation_cell_artifacts TO ${control}`,
+      );
+    }
+    const gatePrivileges = await evaluationGateTablePrivileges(client, context.schema);
+    if (gatePrivileges) {
+      await client.query(
+        `GRANT ${gatePrivileges.join(",")} ON TABLE ${schema}.agent_evaluation_gates TO ${control}`,
       );
     }
     if (evaluationImportEnabled) {

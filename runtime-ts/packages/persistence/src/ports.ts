@@ -210,6 +210,7 @@ export interface ThreadCreationPort {
     readonly membership: Membership;
     readonly thread: Thread;
     readonly workspace: Workspace;
+    readonly userApp?: true;
     readonly idempotency: IdempotentCommand;
   }): Promise<IdempotentCreateResult<Thread>>;
 }

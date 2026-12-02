@@ -1,6 +1,6 @@
 SET LOCAL lock_timeout = '5s';
 
--- 回退只重建旧结构；旧范围须从迁移前备份恢复，不能推导或放开。
+-- 只恢复旧库留下的范围；升级后新增 Agent 保持拒绝访问。
 -- 用户端已写入设置或快照时，不允许静默丢弃绑定事实。
 ALTER TABLE user_app_settings NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE run_agent_snapshots NO FORCE ROW LEVEL SECURITY;
@@ -15,6 +15,12 @@ ALTER TABLE run_agent_snapshots FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE agent_definitions ADD COLUMN availability_mode text NOT NULL DEFAULT 'selected_tenants' CHECK (availability_mode IN ('all_tenants','selected_tenants'));
 ALTER TABLE agent_definitions ALTER COLUMN availability_mode DROP DEFAULT;
+ALTER TABLE agent_definitions NO FORCE ROW LEVEL SECURITY;
+UPDATE agent_definitions d SET availability_mode=prior.mode
+  FROM migration_0055_rollback_payload m
+  CROSS JOIN LATERAL jsonb_to_record(m.payload) AS prior(id text,mode text)
+  WHERE m.kind='definition' AND d.id=prior.id;
+SET CONSTRAINTS ALL IMMEDIATE;
 
 CREATE TABLE agent_definition_tenants (
   definition_id text NOT NULL REFERENCES agent_definitions(id) ON DELETE CASCADE,
@@ -22,6 +28,19 @@ CREATE TABLE agent_definition_tenants (
   available boolean NOT NULL DEFAULT false,
   PRIMARY KEY (definition_id,tenant_id)
 );
+
+ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY;
+INSERT INTO agent_definition_tenants(definition_id,tenant_id,available)
+SELECT scope.definition_id,scope.tenant_id,scope.available
+  FROM migration_0055_rollback_payload m
+  CROSS JOIN LATERAL jsonb_to_record(m.payload) AS scope(definition_id text,tenant_id text,available boolean)
+  JOIN agent_definitions d ON d.id=scope.definition_id
+  JOIN tenants t ON t.id=scope.tenant_id
+  WHERE m.kind='scope';
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
+ALTER TABLE agent_definitions FORCE ROW LEVEL SECURITY;
+DROP TABLE migration_0055_rollback_payload;
 
 CREATE INDEX agent_definition_tenants_tenant_idx ON agent_definition_tenants(tenant_id,definition_id);
 ALTER TABLE agent_definition_tenants ENABLE ROW LEVEL SECURITY;

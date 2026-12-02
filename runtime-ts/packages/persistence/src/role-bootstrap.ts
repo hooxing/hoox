@@ -1818,6 +1818,7 @@ export async function activeTablePolicy(
   if (await tableExists(client, schema, "user_app_settings")) {
     policy.set("user_app_settings", new Set());
     policy.set("user_app_settings_audits", new Set());
+    policy.set("migration_0055_rollback_payload", new Set());
     policy.delete("agent_definition_tenants");
   }
   return policy;
@@ -1890,6 +1891,7 @@ export async function activeColumnUpdatePolicy(
   if (await tableExists(client, schema, "user_app_settings")) {
     policy.set("user_app_settings", new Set());
     policy.set("user_app_settings_audits", new Set());
+    policy.set("migration_0055_rollback_payload", new Set());
   }
   if (await hasAdminRunExplorerState(client, schema)) {
     policy.set("admin_run_content_access_audits", new Set());

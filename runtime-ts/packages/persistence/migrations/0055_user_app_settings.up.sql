@@ -101,9 +101,23 @@ BEGIN
     AS RESTRICTIVE FOR INSERT TO %I WITH CHECK (NOT user_app OR EXISTS (
       SELECT 1 FROM threads t WHERE t.tenant_id=run_agent_snapshots.tenant_id AND t.id=run_agent_snapshots.thread_id
         AND NOT t.is_playground AND NOT t.is_evaluation
+        AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.tenant_id=t.tenant_id
+          AND x.id=run_agent_snapshots.run_id AND x.origin<>'normal')
     ))$policy$,runtime);
   EXECUTE format('CREATE POLICY user_app_evaluation_snapshot_guard ON run_agent_snapshots AS RESTRICTIVE FOR INSERT TO %I WITH CHECK (NOT user_app)',evaluation);
 END $$;
 
+-- 旧数据仅供 down 恢复，应用角色没有权限，也不参与任何授权决策。
+CREATE TABLE migration_0055_rollback_payload (
+  kind text NOT NULL CHECK (kind IN ('definition','scope')),
+  payload jsonb NOT NULL
+);
+ALTER TABLE agent_definitions NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE agent_definition_tenants NO FORCE ROW LEVEL SECURITY;
+INSERT INTO migration_0055_rollback_payload(kind,payload)
+SELECT 'definition',jsonb_build_object('id',id,'mode',availability_mode) FROM agent_definitions
+UNION ALL
+SELECT 'scope',to_jsonb(s) FROM agent_definition_tenants s;
+ALTER TABLE agent_definitions FORCE ROW LEVEL SECURITY;
 DROP TABLE agent_definition_tenants;
 ALTER TABLE agent_definitions DROP COLUMN availability_mode;

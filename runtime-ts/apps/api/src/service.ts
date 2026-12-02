@@ -314,6 +314,7 @@ export class ApiService {
         membership: auth.tenant.membership,
         thread,
         workspace,
+        ...(userApp === undefined ? {} : { userApp: true as const }),
         idempotency: {
           key: idempotencyKey,
           requestHash: commandHash(

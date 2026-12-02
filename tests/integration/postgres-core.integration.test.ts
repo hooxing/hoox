@@ -96,6 +96,7 @@ import {
   PgUserAppRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
@@ -4571,8 +4572,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       [operator.user.id, viewer.user.id],
     );
     const repository = new PgAgentDefinitionRepository(adminControlPool);
-    const userApp = new PgUserAppRepository(adminControlPool);
-    const publicUserApp = new PgPublicUserAppRepository(runtimePool);
     const actors = new Map([
       ["Bearer operator", operator.user.id],
       ["Bearer viewer", viewer.user.id],
@@ -4583,7 +4582,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const app = createAdminControlApiApp({
       agents: repository,
-      userApp,
       auth: {
         async resolve(input) {
           const id = actors.get(input.authorization ?? "");
@@ -4828,102 +4826,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           (await repository.listAvailable(tenant)).map((item) => item.definition.id),
         ).toContain(id);
       }
-      const settingsRoute = "/v1/admin/control/user-app";
-      const initial = await read(settingsRoute);
-      expect(initial.json().data).toMatchObject({
-        enabled: true,
-        agentDefinitionId: "agent_default",
-      });
-      expect((await read(settingsRoute, "Bearer viewer")).statusCode).toBe(403);
-      await expect(
-        runtimePool.query("SELECT enabled FROM user_app_settings"),
-      ).rejects.toMatchObject({ code: "42501" });
-      await expect(
-        runtimePool.query("SELECT response FROM user_app_settings_audits"),
-      ).rejects.toMatchObject({ code: "42501" });
-      const generation = initial.json().data.generation as number;
-      const settingsWrite = (
-        body: {
-          enabled: boolean;
-          agentDefinitionId: string;
-          expectedGeneration: number;
-          requestId: string;
-        },
-        authorization = "Bearer operator",
-      ) => write(settingsRoute, body.requestId, body, authorization, "PUT");
-      const bind = {
-        enabled: true,
-        agentDefinitionId: id,
-        expectedGeneration: generation,
-        requestId: "bind-user-app-assistant",
-      };
-      expect((await settingsWrite(bind, "Bearer viewer")).statusCode).toBe(403);
-      const bound = await settingsWrite(bind);
-      expect(bound.statusCode).toBe(200);
-      expect((await settingsWrite(bind)).json().data).toEqual(bound.json().data);
-      expect((await settingsWrite({ ...bind, enabled: false })).statusCode).toBe(409);
-      expect((await settingsWrite({ ...bind, requestId: "bind-user-app-stale" })).statusCode).toBe(
-        409,
-      );
-      expect(await publicUserApp.read()).toEqual({
-        enabled: true,
-        agent: {
-          id,
-          displayName: content.displayName,
-          description: content.description,
-          suggestedQuestions: [],
-        },
-      });
-      const deactivateBound = await write(`${definition}/deactivate`, "agent-deactivate-bound", {
-        expectedGeneration: 2,
-      });
-      expect(deactivateBound.statusCode).toBe(409);
-      expect(deactivateBound.json().error.code).toBe("AGENT_BOUND_TO_USER_APP");
-      const revokeBound = await write(`${revisions}/${first}/revoke`, "agent-revoke-bound", {
-        expectedGeneration: 2,
-        reason: "替换旧配置",
-      });
-      expect(revokeBound.statusCode).toBe(409);
-      expect(revokeBound.json().error.code).toBe("AGENT_BOUND_TO_USER_APP");
-      const dispatch = new PgRunDispatchCreation(runtimePool);
-      for (const source of ["user_app", "api"] as const) {
-        const run = createRun({
-          id: runId(`run_binding_${source}`),
-          thread: operator.thread,
-          now: timestamp(5),
-        });
-        await expect(
-          dispatch.createQueuedRun({
-            scope: operator.scope,
-            thread: operator.thread,
-            run,
-            ...(source === "user_app" ? { userApp: true } : { origin: "api" }),
-            idempotency: { key: run.id, requestHash: sha256Digest("0".repeat(64)) },
-            inputText: "整理季度发货记录",
-          }),
-        ).resolves.toMatchObject({ outcome: "created" });
-        const snapshot = await withTenantTransaction(runtimePool, operator.scope, (client) =>
-          readRunAgentSnapshot(client, {
-            ...operator.scope,
-            threadId: operator.thread.id,
-            runId: run.id,
-          }),
-        );
-        if (source === "user_app")
-          expect(snapshot).toMatchObject({ userApp: true, definitionId: id, revisionId: first });
-        else {
-          expect(snapshot).toMatchObject({ definitionId: "agent_default" });
-          expect(snapshot).not.toHaveProperty("userApp");
-        }
-      }
-      const closed = await settingsWrite({
-        ...bind,
-        enabled: false,
-        expectedGeneration: generation + 1,
-        requestId: "close-user-app-assistant",
-      });
-      expect(closed.statusCode).toBe(200);
-      expect(await publicUserApp.read()).toBeUndefined();
       expect(
         (
           await write(`${definition}/deactivate`, "agent-admin-disable", { expectedGeneration: 2 })
@@ -4967,18 +4869,362 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         { action: "revoked", generation: "4" },
       ]);
     } finally {
-      try {
-        const { generation, agentDefinitionId, enabled } = await userApp.read(operator.user.id);
-        if (agentDefinitionId !== "agent_default" || !enabled)
-          await userApp.save(operator.user.id, {
-            enabled: true,
-            agentDefinitionId: "agent_default",
-            requestId: "restore-default-binding",
-            expectedGeneration: generation,
-          });
-      } finally {
-        await app.close();
+      await app.close();
+    }
+  });
+
+  it("用户端迁移移除旧范围限制，回退只恢复升级前的范围", async () => {
+    const target = await createIsolatedMigrationTarget("user_app_scope_migration");
+    const schema = target.context.schema;
+    const runtimePool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema,
+    });
+    const migrations = await loadMigrations();
+    const current = migrations.find((entry) => entry.name === "user_app_settings");
+    if (!current) throw new Error("缺少用户端迁移");
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: current.version - 1,
+        allowDestructive: true,
+        environment: "test",
+      });
+    try {
+      await migrateUp(target.pool, target.context);
+      await down();
+      const tenants = new PgCoreRepositories(runtimePool);
+      const warehouse = await createFixture("scope_warehouse", tenants);
+      const service = await createFixture("scope_service", tenants);
+      await administrativePool.query(
+        `UPDATE "${schema}".agent_definitions SET availability_mode='selected_tenants' WHERE id='agent_default'`,
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".agent_definition_tenants(definition_id,tenant_id,available)
+         VALUES('agent_default',$1,true),('agent_default',$2,false)`,
+        [warehouse.tenant.id, service.tenant.id],
+      );
+      const ids = (scope: typeof warehouse.scope) =>
+        withTenantTransaction(runtimePool, scope, async (client) =>
+          (
+            await client.query<{ id: string }>("SELECT id FROM agent_definitions ORDER BY id")
+          ).rows.map(({ id }) => id),
+        );
+      expect(await ids(warehouse.scope)).toEqual(["agent_default"]);
+      expect(await ids(service.scope)).toEqual([]);
+      await migrateUp(target.pool, target.context);
+      expect(await ids(warehouse.scope)).toEqual(["agent_default"]);
+      expect(await ids(service.scope)).toEqual(["agent_default"]);
+      expect(await new PgPublicUserAppRepository(runtimePool).read()).toMatchObject({
+        enabled: true,
+      });
+      await down();
+      expect(await ids(warehouse.scope)).toEqual(["agent_default"]);
+      expect(await ids(service.scope)).toEqual([]);
+      const scope = await administrativePool.query(
+        `SELECT tenant_id,available FROM "${schema}".agent_definition_tenants WHERE definition_id='agent_default' ORDER BY available`,
+      );
+      expect(scope.rows).toEqual([
+        { tenant_id: service.tenant.id, available: false },
+        { tenant_id: warehouse.tenant.id, available: true },
+      ]);
+    } finally {
+      await runtimePool.end();
+      await target.close();
+    }
+  });
+
+  it("后台 Agent 管理绑定用户端，用户端受理使用当前 Agent 且不影响 API Key", async () => {
+    const target = await createIsolatedMigrationTarget("user_app_binding");
+    const controlUrl = new URL(target.connectionString);
+    controlUrl.username = target.context.adminControlRole;
+    const schema = target.context.schema;
+    const adminControlPool = createPostgresPool({
+      connectionString: controlUrl.toString(),
+      schema,
+    });
+    const runtimePool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema,
+    });
+    onTestFinished(async () => {
+      await Promise.all([runtimePool.end(), adminControlPool.end()]);
+      await target.close();
+    });
+    await migrateUp(target.pool, target.context);
+    const repositories = new PgCoreRepositories(runtimePool);
+    const operator = await createFixture("binding_manager", repositories);
+    const viewer = await createFixture("binding_viewer", repositories);
+    await administrativePool.query(
+      `INSERT INTO "${schema}".platform_control_operators(user_id,role,status)
+       VALUES($1,'operator','active'),($2,'viewer','active')`,
+      [operator.user.id, viewer.user.id],
+    );
+    const repository = new PgAgentDefinitionRepository(adminControlPool);
+    const userApp = new PgUserAppRepository(adminControlPool);
+    const publicUserApp = new PgPublicUserAppRepository(runtimePool);
+    const defaultRevision = await repository.readAdminRevision(
+      operator.user.id,
+      "agent_default",
+      "agent_default_revision_1",
+    );
+    if (!defaultRevision) throw new Error("缺少内置助手初始版本");
+    const content = {
+      ...defaultRevision.content,
+      displayName: "经销商补货助手",
+      description: "跟进月度采购与物流",
+      suggestedQuestions: [],
+    };
+    const id = "agent_dealer_restock";
+    const first = "revision_dealer_restock_first";
+    await repository.createDraft({
+      actorUserId: operator.user.id,
+      id,
+      revisionId: first,
+      expectedGeneration: 0,
+      idempotencyKey: "create-restock-agent",
+      content,
+    });
+    await repository.publish({
+      actorUserId: operator.user.id,
+      definitionId: id,
+      revisionId: first,
+      expectedGeneration: 0,
+      idempotencyKey: "publish-restock-agent",
+    });
+    const { createAdminControlApiApp } = await import(
+      "../../runtime-ts/apps/admin-control-api/src/app.js"
+    );
+    const app = createAdminControlApiApp({
+      agents: repository,
+      userApp,
+      auth: {
+        async resolve({ authorization }) {
+          if (authorization === "Bearer operator") return { userId: operator.user.id };
+          if (authorization === "Bearer viewer") return { userId: viewer.user.id };
+          return undefined;
+        },
+      },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+    const definition = `/v1/admin/control/agent-definitions/${id}`;
+    const revisions = `${definition}/revisions`;
+    const write = (
+      url: string,
+      key: string,
+      payload: object,
+      authorization = "Bearer operator",
+      method: "POST" | "PUT" = "POST",
+    ) => app.inject({ method, url, headers: { authorization, "idempotency-key": key }, payload });
+    const read = (url: string, authorization = "Bearer operator") =>
+      app.inject({ method: "GET", url, headers: { authorization } });
+    try {
+      const settingsRoute = "/v1/admin/control/user-app";
+      const initial = await read(settingsRoute);
+      expect(initial.json().data).toMatchObject({
+        enabled: true,
+        agentDefinitionId: "agent_default",
+      });
+      expect((await read(settingsRoute, "Bearer viewer")).statusCode).toBe(403);
+      await expect(
+        runtimePool.query("SELECT enabled FROM user_app_settings"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        runtimePool.query("SELECT response FROM user_app_settings_audits"),
+      ).rejects.toMatchObject({ code: "42501" });
+      for (const pool of [runtimePool, adminControlPool]) {
+        await expect(
+          pool.query("SELECT payload FROM migration_0055_rollback_payload"),
+        ).rejects.toMatchObject({ code: "42501" });
       }
+      const generation = initial.json().data.generation as number;
+      const settingsWrite = (
+        body: {
+          enabled: boolean;
+          agentDefinitionId: string;
+          expectedGeneration: number;
+          requestId: string;
+        },
+        authorization = "Bearer operator",
+      ) => write(settingsRoute, body.requestId, body, authorization, "PUT");
+      const bind = {
+        enabled: true,
+        agentDefinitionId: id,
+        expectedGeneration: generation,
+        requestId: "bind-user-app-assistant",
+      };
+      expect((await settingsWrite(bind, "Bearer viewer")).statusCode).toBe(403);
+      const bound = await settingsWrite(bind);
+      expect(bound.statusCode).toBe(200);
+      expect((await settingsWrite(bind)).json().data).toEqual(bound.json().data);
+      expect((await settingsWrite({ ...bind, enabled: false })).statusCode).toBe(409);
+      expect((await settingsWrite({ ...bind, requestId: "bind-user-app-stale" })).statusCode).toBe(
+        409,
+      );
+      expect(await publicUserApp.read()).toEqual({
+        enabled: true,
+        agent: {
+          id,
+          displayName: content.displayName,
+          description: content.description,
+          suggestedQuestions: [],
+        },
+      });
+      const deactivateBound = await write(`${definition}/deactivate`, "agent-deactivate-bound", {
+        expectedGeneration: 1,
+      });
+      expect(deactivateBound.statusCode).toBe(409);
+      expect(deactivateBound.json().error.code).toBe("AGENT_BOUND_TO_USER_APP");
+      const revokeBound = await write(`${revisions}/${first}/revoke`, "agent-revoke-bound", {
+        expectedGeneration: 1,
+        reason: "替换旧配置",
+      });
+      expect(revokeBound.statusCode).toBe(409);
+      expect(revokeBound.json().error.code).toBe("AGENT_BOUND_TO_USER_APP");
+      const creation = new PgThreadCreation(runtimePool);
+      const browserThread = createThread({
+        id: threadId("thread_browser_binding"),
+        tenant: operator.tenant,
+        user: operator.user,
+        membership: operator.membership,
+        title: "跟进经销商补货",
+        now: timestamp(5),
+      });
+      const threadCommand = {
+        scope: operator.scope,
+        tenant: operator.tenant,
+        user: operator.user,
+        membership: operator.membership,
+        thread: browserThread,
+        workspace: createWorkspace({
+          id: workspaceId("workspace_browser_binding"),
+          thread: browserThread,
+          now: timestamp(5),
+        }),
+        userApp: true as const,
+        idempotency: { key: "create-browser-binding", requestHash: sha256Digest("0".repeat(64)) },
+      };
+      await expect(creation.createThread(threadCommand)).resolves.toMatchObject({
+        outcome: "created",
+        entity: { agentDefinitionId: id },
+      });
+      const dispatch = new PgRunDispatchCreation(runtimePool);
+      const inconsistentRun = createRun({
+        id: runId("run_api_with_browser_mark"),
+        thread: operator.thread,
+        now: timestamp(5),
+      });
+      await expect(
+        dispatch.createQueuedRun({
+          scope: operator.scope,
+          thread: operator.thread,
+          run: inconsistentRun,
+          origin: "api",
+          userApp: true,
+          idempotency: { key: inconsistentRun.id, requestHash: sha256Digest("0".repeat(64)) },
+          inputText: "检查经销商发货状态",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "42501" } });
+      for (const source of ["user_app", "api"] as const) {
+        const run = createRun({
+          id: runId(`run_binding_${source}`),
+          thread: operator.thread,
+          now: timestamp(5),
+        });
+        await expect(
+          dispatch.createQueuedRun({
+            scope: operator.scope,
+            thread: operator.thread,
+            run,
+            ...(source === "user_app" ? { userApp: true } : { origin: "api" }),
+            idempotency: { key: run.id, requestHash: sha256Digest("0".repeat(64)) },
+            inputText: "整理季度发货记录",
+          }),
+        ).resolves.toMatchObject({ outcome: "created" });
+        const snapshot = await withTenantTransaction(runtimePool, operator.scope, (client) =>
+          readRunAgentSnapshot(client, {
+            ...operator.scope,
+            threadId: operator.thread.id,
+            runId: run.id,
+          }),
+        );
+        if (source === "user_app")
+          expect(snapshot).toMatchObject({ userApp: true, definitionId: id, revisionId: first });
+        else {
+          expect(snapshot).toMatchObject({ definitionId: "agent_default" });
+          expect(snapshot).not.toHaveProperty("userApp");
+        }
+      }
+      const closed = await settingsWrite({
+        ...bind,
+        enabled: false,
+        expectedGeneration: generation + 1,
+        requestId: "close-user-app-assistant",
+      });
+      expect(closed.statusCode).toBe(200);
+      expect(await publicUserApp.read()).toBeUndefined();
+      await expect(
+        creation.createThread({
+          ...threadCommand,
+          idempotency: { ...threadCommand.idempotency, key: "create-while-closed" },
+        }),
+      ).rejects.toMatchObject({ kind: "disabled" });
+      const rebound = await settingsWrite({
+        ...bind,
+        agentDefinitionId: "agent_default",
+        expectedGeneration: generation + 2,
+        requestId: "restore-default-user-app-binding",
+      });
+      expect(rebound.statusCode).toBe(200);
+      const queued = createRun({
+        id: runId("run_candidate_after_rebinding"),
+        thread: browserThread,
+        now: timestamp(6),
+      });
+      await expect(
+        new PgThreadInputRouting(runtimePool).submit({
+          scope: operator.scope,
+          thread: browserThread,
+          fallbackRun: queued,
+          userApp: true,
+          inputText: "整理下一批月度采购订单",
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: false,
+          idempotency: { key: queued.id, requestHash: sha256Digest("0".repeat(64)) },
+        }),
+      ).resolves.toMatchObject({ outcome: "accepted" });
+      await expect(
+        withTenantTransaction(runtimePool, operator.scope, (client) =>
+          readRunAgentSnapshot(client, {
+            ...operator.scope,
+            threadId: browserThread.id,
+            runId: queued.id,
+          }),
+        ),
+      ).resolves.toMatchObject({ userApp: true, definitionId: "agent_default" });
+      expect(
+        (
+          await write(`${definition}/deactivate`, "deactivate-restock-agent", {
+            expectedGeneration: 1,
+          })
+        ).statusCode,
+      ).toBe(200);
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 54,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "55000" } });
+      expect((await publicUserApp.read())?.agent.id).toBe("agent_default");
+    } finally {
+      await app.close();
     }
   });
 

@@ -3976,6 +3976,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
   });
 
   async function gateFixture(tag: string) {
+    // 老门槛场景保留旧 schema；为现行 repository 补齐这批夹具原本显式写入的范围值。
+    await migrator.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='agent_definitions'::regclass
+        AND attname='availability_mode' AND NOT attisdropped) THEN
+        ALTER TABLE agent_definitions ALTER COLUMN availability_mode SET DEFAULT 'all_tenants';
+      END IF;
+    END $$`);
     const agents = new PgAgentDefinitionRepository(control);
     const evaluations = new PgEvaluationRepository(control);
     const source = required(

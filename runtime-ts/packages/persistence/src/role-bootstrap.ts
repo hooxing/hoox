@@ -16,6 +16,10 @@ const tablePrivileges = [
   "REFERENCES",
   "TRIGGER",
 ] as const;
+const runtimePublicReadOnlyViews = [
+  ["platform_branding", "public_branding"],
+  ["user_app_settings", "public_user_app_settings"],
+] as const;
 const sequencePrivileges = ["USAGE", "SELECT", "UPDATE"] as const;
 const migrationTable = "runtime_schema_migrations";
 const runWorkerTables = new Set([
@@ -3747,6 +3751,31 @@ async function assertActiveRuntimeWhitelist(
     throw new PersistenceError(
       "CONSTRAINT_VIOLATION",
       `Runtime 不得持有 sequence 权限：${grantedSequences.sort().join(",")}`,
+    );
+  }
+  const invalidPublicViews = await client.query<{ name: string }>(
+    `SELECT target.name
+       FROM unnest($3::text[]) AS target(name)
+       LEFT JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
+         AND relation.relkind='v' AND relation.relname=target.name
+      WHERE relation.oid IS NULL
+         OR NOT has_table_privilege($1,relation.oid,'SELECT')
+         OR has_table_privilege($1,relation.oid,'SELECT WITH GRANT OPTION')
+         OR has_table_privilege($1,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege($1,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,REFERENCES')
+      ORDER BY target.name`,
+    [
+      context.runtimeRole,
+      context.schema,
+      runtimePublicReadOnlyViews
+        .filter(([table]) => tablePolicy.has(table))
+        .map(([, view]) => view),
+    ],
+  );
+  if (invalidPublicViews.rows.length > 0) {
+    throw new PersistenceError(
+      "CONSTRAINT_VIOLATION",
+      `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);

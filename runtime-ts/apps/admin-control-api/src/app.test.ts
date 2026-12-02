@@ -251,7 +251,7 @@ describe("后台控制 API", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().data).toEqual({ canRead: true, canWrite: true, canPublish: true });
     expect(response.json().data).not.toHaveProperty("items");
-    expect(response.headers["cache-control"]).toContain("no-store");
+    expect(response.headers["cache-control"]).toBe("private, no-store, no-cache, must-revalidate");
 
     const tokenResponse = await app.inject({
       url: "/v1/admin/control/agent-access",

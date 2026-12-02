@@ -1,7 +1,8 @@
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import webConfig, {
   preserveInstallationSource as webSource,
+  serveWorkspaceShell,
 } from "../runtime-ts/apps/web/vite.config.js";
 import adminConfig, {
   preserveInstallationSource as adminSource,
@@ -60,4 +61,48 @@ describe.each([
       expect(await check(url)).toBeUndefined();
     },
   );
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("工作台开发与预览入口", () => {
+  it.each([
+    "/",
+    "/app",
+    "/index.html",
+    "/workspace.html",
+    "/app%2F新会话",
+    "/%2Findex.html",
+    "//index.html",
+    "/app%2F..%2Fworkspace.html",
+  ])("关闭时同等处理页面路径 %s", async (url) => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+    const end = vi.fn();
+    const writeHead = vi.fn(() => ({ end }));
+    const next = vi.fn();
+    await serveWorkspaceShell("http://127.0.0.1:3000")(
+      { method: "HEAD", url } as IncomingMessage,
+      { writeHead } as unknown as ServerResponse,
+      next,
+    );
+    expect(writeHead).toHaveBeenCalledWith(404, { "Cache-Control": "no-store" });
+    expect(end).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("开放时保留工作台查询参数，静态资源不查用户端设置", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetcher);
+    const middleware = serveWorkspaceShell("http://127.0.0.1:3000");
+    const page = { method: "GET", url: "/app?thread=example" };
+    const next = vi.fn();
+    await middleware(page as IncomingMessage, {} as ServerResponse, next);
+    expect(page.url).toBe("/workspace.html?thread=example");
+    const asset = { method: "GET", url: "/assets/entry.js" };
+    await middleware(asset as IncomingMessage, {} as ServerResponse, next);
+    expect(asset.url).toBe("/assets/entry.js");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledTimes(2);
+  });
 });

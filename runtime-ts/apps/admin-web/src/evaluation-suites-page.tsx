@@ -27,7 +27,6 @@ import {
   formatTimestamp,
   isAuthDenied,
   isContentVersionConflict,
-  isSuiteInUseConflict,
   reviewerModelKey,
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
@@ -103,10 +102,7 @@ function SessionSuitesPage({
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [createOpen, setCreateOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<EvaluationSuiteSummary>();
-  const [archiveError, setArchiveError] = useState<{
-    readonly message: string;
-    readonly definitionIds?: readonly string[];
-  }>();
+  const [archiveError, setArchiveError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
@@ -178,22 +174,11 @@ function SessionSuitesPage({
       });
     },
     onError: (caught) => {
-      if (isSuiteInUseConflict(caught)) {
-        setArchiveError({
-          message: caught.message,
-          definitionIds: caught.details.definitionIds,
-        });
-        return;
-      }
       if (isContentVersionConflict(caught)) {
-        setArchiveError({
-          message: `${caught.message} 请刷新列表后重试归档。`,
-        });
+        setArchiveError(`${caught.message} 请刷新列表后重试归档。`);
         return;
       }
-      setArchiveError({
-        message: caught instanceof Error ? caught.message : "归档评测集失败，请重试。",
-      });
+      setArchiveError(caught instanceof Error ? caught.message : "归档评测集失败，请重试。");
     },
   });
 
@@ -582,23 +567,7 @@ function SessionSuitesPage({
               归档后该评测集变为只读，历史运行与结果矩阵仍可查看，但不可编辑或发起新运行。归档将校验当前内容版本{" "}
               <code className="eval-mono">v{archiveTarget.contentVersion}</code>。
             </Typography.Paragraph>
-            {archiveError && (
-              <Alert
-                type="error"
-                showIcon
-                title={archiveError.message}
-                description={
-                  archiveError.definitionIds && archiveError.definitionIds.length > 0 ? (
-                    <div>
-                      仍引用该评测集的 Agent：
-                      {archiveError.definitionIds
-                        .map((id) => `${agentNameById.get(id) ?? id} (${id})`)
-                        .join("、")}
-                    </div>
-                  ) : undefined
-                }
-              />
-            )}
+            {archiveError && <Alert type="error" showIcon title={archiveError} />}
           </Space>
         </Modal>
       )}

@@ -69,6 +69,7 @@ export type EvaluationRedesignAgentApiContract = {
 export interface EvaluationRedesignApiContract {
   listSuites(
     query?: EvaluationRedesignRequest<"listSuites">["query"],
+    signal?: AbortSignal,
   ): Promise<EvaluationRedesignResponse<"listSuites">["data"]>;
   createSuite(
     body: EvaluationRedesignRequest<"createSuite">["body"],
@@ -133,6 +134,7 @@ export interface EvaluationRedesignApiContract {
   listBatches(
     suiteId: string,
     query?: EvaluationRedesignRequest<"listBatches">["query"],
+    signal?: AbortSignal,
   ): Promise<EvaluationRedesignResponse<"listBatches">["data"]>;
   getBatch(
     suiteId: string,
@@ -197,9 +199,6 @@ function safeStatusMessage(
   if (details && typeof details === "object" && "kind" in details) {
     if (details.kind === "content_version") {
       return `评测集内容版本已更新至 v${details.currentContentVersion}，请先核对后再重试。`;
-    }
-    if (details.kind === "suite_in_use") {
-      return "该评测集仍被发布门槛引用，请先解绑后再归档。";
     }
     if (details.kind === "attachments_require_confirmation") {
       return `所选范围内有 ${details.affectedCaseCount} 条用例包含附件，请确认仅导出文本、名称与断言。`;
@@ -348,9 +347,10 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
     return (parsed as SuccessEnvelope<T>).data;
   }
 
-  listSuites(query: EvaluationRedesignRequest<"listSuites">["query"] = {}) {
+  listSuites(query: EvaluationRedesignRequest<"listSuites">["query"] = {}, signal?: AbortSignal) {
     return this.requestJson<EvaluationRedesignResponse<"listSuites">["data"]>(
       `/evaluation-suites${buildQuery(query)}`,
+      signal ? { signal } : {},
     );
   }
 
@@ -568,9 +568,14 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
     );
   }
 
-  listBatches(suiteId: string, query: EvaluationRedesignRequest<"listBatches">["query"] = {}) {
+  listBatches(
+    suiteId: string,
+    query: EvaluationRedesignRequest<"listBatches">["query"] = {},
+    signal?: AbortSignal,
+  ) {
     return this.requestJson<EvaluationRedesignResponse<"listBatches">["data"]>(
       `/evaluation-suites/${encodeURIComponent(suiteId)}/batches${buildQuery(query)}`,
+      signal ? { signal } : {},
     );
   }
 

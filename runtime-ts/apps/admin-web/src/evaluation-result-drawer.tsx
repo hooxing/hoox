@@ -240,7 +240,7 @@ function FailedAssertionComparison({
   }
 
   if (assertion.kind === "artifact_exists") {
-    const expectedText = `${assertion.name ? `产物名称包含「${assertion.name}」` : "至少产出 1 个交付产物"}${assertion.type ? ` · 类型「${assertion.type}」` : ""}`;
+    const expectedText = `${assertion.name ? `产物名称为「${assertion.name}」` : "至少产出 1 个交付产物"}${assertion.type ? ` · 类型「${assertion.type}」` : ""}`;
     return (
       <section className="eval-assertion-comparison" aria-label="断言比对明细">
         <div className="eval-diff-row">
@@ -253,7 +253,7 @@ function FailedAssertionComparison({
           <div className="eval-diff-label">
             <strong>实际交付产物：</strong>
           </div>
-          {actualArtifacts && (actualArtifacts.length > 0 || completeEvidence) ? (
+          {actualArtifacts !== undefined ? (
             <pre className="eval-diff-box is-actual">
               {actualArtifacts.length > 0
                 ? actualArtifacts
@@ -702,7 +702,10 @@ export function EvaluationResultDrawer({
                                   : undefined
                               }
                               actualArtifacts={
-                                Array.isArray(p2Content?.actualArtifacts)
+                                Array.isArray(p2Content?.actualArtifacts) &&
+                                (p2Content.actualArtifacts.length > 0 ||
+                                  detail.evidenceStatus === "available" ||
+                                  detail.evidenceStatus === "partial")
                                   ? p2Content.actualArtifacts
                                   : undefined
                               }

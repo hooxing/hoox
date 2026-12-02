@@ -16,14 +16,15 @@ export function preserveInstallationSource(
   }
 }
 
-function serveWorkspaceShell(apiOrigin: string) {
+export function serveWorkspaceShell(apiOrigin: string) {
   return async (request: IncomingMessage, response: ServerResponse, next: () => void) => {
     if (request.method === "GET" || request.method === "HEAD") {
-      const url = URL.parse(request.url ?? "/", "http://127.0.0.1");
+      const target = request.url ?? "/";
+      const url = target.startsWith("/") ? URL.parse(`http://127.0.0.1${target}`) : null;
       if (url) {
         let pathname = url.pathname;
         try {
-          pathname = decodeURIComponent(pathname);
+          pathname = posix.normalize(decodeURIComponent(pathname).replace(/\\/gu, "/"));
         } catch {
           /* Vite 处理非法编码。 */
         }

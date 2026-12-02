@@ -1235,21 +1235,28 @@ async function findLatestRevisionEvaluation(
   let cursor: string | undefined;
   do {
     signal.throwIfAborted();
-    const page = await api.listSuites({
-      definitionId,
-      includeArchived: true,
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-    });
+    const page = await api.listSuites(
+      {
+        definitionId,
+        includeArchived: true,
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      },
+      signal,
+    );
     for (let offset = 0; offset < page.items.length; offset += 8) {
       signal.throwIfAborted();
       await Promise.all(
         page.items.slice(offset, offset + 8).map(async (suite) => {
-          const { items } = await api.listBatches(suite.suiteId, {
-            definitionId,
-            revisionId,
-            limit: 1,
-          });
+          const { items } = await api.listBatches(
+            suite.suiteId,
+            {
+              definitionId,
+              revisionId,
+              limit: 1,
+            },
+            signal,
+          );
           const batch = items.find(
             (item) =>
               item.target.definitionId === definitionId && item.target.revisionId === revisionId,
@@ -1269,6 +1276,7 @@ async function findLatestRevisionEvaluation(
     }
     cursor = page.nextCursor;
   } while (cursor);
+  signal.throwIfAborted();
   return latest;
 }
 

@@ -5,7 +5,6 @@ import {
   isAttachmentsConfirmConflict,
   isContentVersionConflict,
   isGatesBlockedError,
-  isSuiteInUseConflict,
 } from "./evaluation-redesign-session.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -16,7 +15,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("评测改版客户端 API", () => {
-  it("归档套件携带带引号的 If-Match，并解析 suite_in_use 冲突", async () => {
+  it("归档套件携带带引号的 If-Match，保留真实的内容版本冲突", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -24,8 +23,8 @@ describe("评测改版客户端 API", () => {
           {
             version: "v1",
             requestId: "req_1",
-            error: { code: "CONFLICT", message: "in use", retryable: false },
-            details: { kind: "suite_in_use", definitionIds: ["agent_refund"] },
+            error: { code: "CONFLICT", message: "content version conflict", retryable: false },
+            details: { kind: "content_version", suiteId: "suite_refund", currentContentVersion: 8 },
           },
           409,
         ),
@@ -34,20 +33,31 @@ describe("评测改版客户端 API", () => {
         jsonResponse({
           version: "v1",
           requestId: "req_2",
-          data: { suiteId: "suite_refund", contentVersion: 8, status: "archived" },
+          data: { suiteId: "suite_refund", contentVersion: 9, status: "archived" },
         }),
       );
-    const api = new EvaluationRedesignApi(fetcher, "/v1/admin/control", () => "idem-key-0001");
-
+    const api = new EvaluationRedesignApi(fetcher, "/v1/admin/control");
     const error = await api.archiveSuite("suite_refund", 7).catch((reason: unknown) => reason);
-    expect(isSuiteInUseConflict(error)).toBe(true);
-    if (isSuiteInUseConflict(error)) {
-      expect(error.details.definitionIds).toEqual(["agent_refund"]);
-    }
+    expect(isContentVersionConflict(error)).toBe(true);
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("If-Match")).toBe('"7"');
+    await expect(api.archiveSuite("suite_refund", 8)).resolves.toMatchObject({
+      status: "archived",
+      contentVersion: 9,
+    });
+  });
 
-    const archived = await api.archiveSuite("suite_refund", 7);
-    expect(archived.status).toBe("archived");
+  it("发布参考的评测集与批次请求沿用取消信号", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ version: "v1", data: { items: [] } }),
+    );
+    const api = new EvaluationRedesignApi(fetcher, "/v1/admin/control");
+    await api.listSuites({ limit: 100 }, controller.signal);
+    await api.listBatches("suite_refund", { limit: 1 }, controller.signal);
+    expect(fetcher.mock.calls.map(([, options]) => options?.signal)).toEqual([
+      controller.signal,
+      controller.signal,
+    ]);
   });
 
   it("提交批量导入、发起运行、替换门槛和发布均发送幂等键并在可重试失败时复用", async () => {

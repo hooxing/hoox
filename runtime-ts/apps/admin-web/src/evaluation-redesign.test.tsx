@@ -997,17 +997,24 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     act(() => button(root, "发布第 2 版").click());
     await settle();
-    expect(api.listSuites).toHaveBeenCalledWith({
-      definitionId: "agent_refund",
-      includeArchived: true,
-      limit: 100,
-      cursor: "second-page",
-    });
-    expect(api.listBatches).toHaveBeenCalledWith("suite_archived", {
-      definitionId: "agent_refund",
-      revisionId: "rev_draft",
-      limit: 1,
-    });
+    expect(api.listSuites).toHaveBeenCalledWith(
+      {
+        definitionId: "agent_refund",
+        includeArchived: true,
+        limit: 100,
+        cursor: "second-page",
+      },
+      expect.any(AbortSignal),
+    );
+    expect(api.listBatches).toHaveBeenCalledWith(
+      "suite_archived",
+      {
+        definitionId: "agent_refund",
+        revisionId: "rev_draft",
+        limit: 1,
+      },
+      expect.any(AbortSignal),
+    );
     expect(document.body.textContent).toContain("最近一次「归档历史最新评测」全部通过");
     expect(document.body.textContent).not.toContain("尚未运行过评测");
   });
@@ -1018,8 +1025,10 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       const agents = createAgentFixture();
       const api = createRedesignApiFixture();
       const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.listSuites>>>();
-      vi.mocked(api.listSuites).mockImplementation((query) => {
+      let referenceSignal: AbortSignal | undefined;
+      vi.mocked(api.listSuites).mockImplementation((query, signal) => {
         if (query?.definitionId && query.limit === 100) {
+          referenceSignal = signal;
           return state === "查询未完成"
             ? pending.promise
             : Promise.reject(new AdminApiError("评测参考无访问权限", 403, false));
@@ -1047,6 +1056,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       expect(api.publishRevision).toHaveBeenCalledExactlyOnceWith("agent_refund", "rev_draft", {
         expectedGeneration: 3,
       });
+      if (state === "查询未完成") expect(referenceSignal?.aborted).toBe(true);
       pending.resolve({ canCreate: true, items: [] });
     },
   );
@@ -1445,7 +1455,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(drawer2?.textContent).toContain("当前接口暂未返回实际产物明细");
   });
 
-  it.each(["过期", "证据裁剪", "已知为空"])(
+  it.each(["过期", "证据裁剪", "部分证据且产物为空", "已知为空"])(
     "评测抽屉区分%s，缺失的工具参数不是空对象",
     async (state) => {
       const base = evaluationRedesignFixtures.detailVisible.data;
@@ -1453,7 +1463,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         getBatchCase: vi.fn(async () => ({
           ...base,
           outcome: "failed" as const,
-          evidenceStatus: state === "过期" ? ("expired" as const) : ("available" as const),
+          evidenceStatus:
+            state === "过期"
+              ? ("expired" as const)
+              : state === "部分证据且产物为空"
+                ? ("partial" as const)
+                : ("available" as const),
           assertions: [0, 1, 2].map((assertionIndex) => ({
             assertionIndex,
             outcome: "failed" as const,
@@ -1469,9 +1484,11 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
               },
               { kind: "artifact_exists" as const, name: "summary.txt" },
             ],
-            ...(state === "证据裁剪"
-              ? { actualToolCalls: [{ toolName: "lookup" }] }
-              : { actualToolCalls: [], actualArtifacts: [] }),
+            ...(state === "已知为空" || state === "过期"
+              ? { actualToolCalls: [], actualArtifacts: [] }
+              : state === "部分证据且产物为空"
+                ? { actualToolCalls: [{ toolName: "lookup" }], actualArtifacts: [] }
+                : { actualToolCalls: [{ toolName: "lookup" }] }),
           },
         })),
       });
@@ -1496,15 +1513,21 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       await settle();
       const drawer = document.body.querySelector(".ant-drawer-body");
       if (!drawer) throw new Error("未打开结果详情抽屉");
+      expect(drawer.textContent).toContain("产物名称为「summary.txt」");
       if (state === "已知为空") {
         expect(drawer.textContent).toContain("本次运行未调用任何工具");
         expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
         expect(drawer.textContent).toContain("未调用工具 lookup");
       } else {
         expect(drawer.textContent).toContain("当前接口暂未返回实际工具参数明细");
-        expect(drawer.textContent).toContain("当前接口暂未返回实际产物明细");
+        if (state === "部分证据且产物为空") {
+          expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
+          expect(drawer.textContent).not.toContain("当前接口暂未返回实际产物明细");
+        } else {
+          expect(drawer.textContent).toContain("当前接口暂未返回实际产物明细");
+          expect(drawer.textContent).not.toContain("本次运行未产出任何交付产物");
+        }
         expect(drawer.textContent).not.toContain("本次运行未调用任何工具");
-        expect(drawer.textContent).not.toContain("本次运行未产出任何交付产物");
         expect(drawer.textContent).not.toContain("未调用工具 lookup");
         expect(drawer.textContent).not.toContain("复制实际参数");
         expect(

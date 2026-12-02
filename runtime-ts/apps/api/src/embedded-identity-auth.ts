@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   createEmbeddedBetterAuth,
+  customIdentityProviderId,
   emptyIdentityConfiguration,
   type EmbeddedBetterAuth,
   type IdentityConfiguration,
@@ -12,6 +13,23 @@ import type { LocalAccountAuthService } from "./local-account-auth.js";
 import { ApiFailure } from "./service.js";
 
 const EMAIL_VERIFICATION_RESEND_COOLDOWN_MS = 60_000;
+const OIDC_DISCOVERY_RETRY_MS = 30_000;
+
+function requestsCustomProvider(path: string, body: string | undefined): boolean {
+  if (path === `/api/auth/callback/${customIdentityProviderId}`) return true;
+  if (path !== "/api/auth/sign-in/social" || body === undefined) return false;
+  try {
+    const value: unknown = JSON.parse(body);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "provider" in value &&
+      value.provider === customIdentityProviderId
+    );
+  } catch {
+    return false;
+  }
+}
 
 async function consumeEmailVerificationResendCooldown(
   database: Pool,
@@ -61,13 +79,19 @@ export function createEmbeddedIdentityAuthService(input: {
         readonly versionToken: number;
         readonly auth: EmbeddedBetterAuth;
         readonly configuration: IdentityConfiguration;
+        readonly retryDiscoveryAt: Promise<number> | undefined;
       }>
     | undefined;
 
-  const resolve = async () => {
+  const resolve = async (retryCustomDiscovery = false) => {
     const persisted = await input.configurations.read(input.secret);
     const configuration = persisted?.configuration ?? emptyIdentityConfiguration();
-    if (cached?.versionToken === configuration.versionToken) return cached;
+    if (cached?.versionToken === configuration.versionToken) {
+      const current = cached;
+      if (!retryCustomDiscovery || current.retryDiscoveryAt === undefined) return current;
+      if (Date.now() < (await current.retryDiscoveryAt) || cached !== current)
+        return cached ?? current;
+    }
     const auth = createEmbeddedBetterAuth({
       database: input.database,
       baseURL: input.baseURL,
@@ -76,7 +100,23 @@ export function createEmbeddedIdentityAuthService(input: {
       secrets: persisted?.secrets ?? { providerSecrets: {} },
       ...(input.trustedOrigins === undefined ? {} : { trustedOrigins: input.trustedOrigins }),
     });
-    cached = Object.freeze({ versionToken: configuration.versionToken, auth, configuration });
+    // Better Auth 对失败的发现不注册 provider；同一版本只在自定义登录流量到来时限频重试。
+    const retryDiscoveryAt =
+      configuration.customOidc?.enabled && configuration.customOidc.protocol === "oidc"
+        ? auth.$context.then(
+            ({ socialProviders }) =>
+              socialProviders.some((provider) => provider.id === customIdentityProviderId)
+                ? Infinity
+                : Date.now() + OIDC_DISCOVERY_RETRY_MS,
+            () => Date.now() + OIDC_DISCOVERY_RETRY_MS,
+          )
+        : undefined;
+    cached = Object.freeze({
+      versionToken: configuration.versionToken,
+      auth,
+      configuration,
+      retryDiscoveryAt,
+    });
     return cached;
   };
 
@@ -130,7 +170,7 @@ export function createEmbeddedIdentityAuthService(input: {
           );
         }
       }
-      return (await resolve()).auth.handler(
+      return (await resolve(requestsCustomProvider(path, request.body))).auth.handler(
         new Request(new URL(request.path, input.baseURL), {
           method,
           headers: request.headers,

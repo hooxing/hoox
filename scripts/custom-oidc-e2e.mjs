@@ -230,6 +230,9 @@ async function setupHoox() {
     headers: { authorization: `Bearer ${accessToken}` },
   });
   await configureIdentity(accessToken, before.data, true);
+  const { body: publicConfig } = await json(`${api}/v1/auth/config`);
+  if (!publicConfig.data.emailPasswordEnabled || publicConfig.data.customOidc?.displayName !== \"Keycloak E2E 登录\")
+    throw new Error(\"Configured identity provider is not visible in public auth configuration\");
   return accessToken;
 }
 
@@ -243,7 +246,10 @@ async function signUpExistingAccount() {
       password: testPassword,
     }),
   });
-  if (!response.ok) throw new Error(`Existing-account fixture signup failed (${response.status})`);
+  if (!response.ok) {
+    const failure = await response.json().catch(() => ({}));
+    throw new Error(`Existing-account fixture signup failed (${response.status}, ${failure.code ?? \"unknown\"})`);
+  }
   const cookies = response.headers
     .getSetCookie()
     .map((value) => value.split(";", 1)[0])

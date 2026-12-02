@@ -1,4 +1,3 @@
-import { projectAgentHandoffHistory } from "./thread-agent-handoff.js";
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
 import { sha256Digest } from "@hoox/domain";
@@ -21,6 +20,7 @@ import type { Pool, PoolClient } from "pg";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import type { ThreadContextMessageView, ThreadContextReadPort } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
+import { projectAgentHandoffHistory } from "./thread-agent-handoff.js";
 
 export interface ThreadContextAppendBinding {
   readonly scope: ExecutionScope;

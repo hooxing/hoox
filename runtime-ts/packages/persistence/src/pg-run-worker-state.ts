@@ -42,7 +42,11 @@ import {
 import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { PersistenceError } from "./errors.js";
-import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
+import {
+  persistClientAction,
+  scheduleClientWait,
+  scheduleWaitingRun,
+} from "./pg-client-tool-calls.js";
 import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
 import {
@@ -54,6 +58,7 @@ import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
+import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
   enqueueRunStatusWebhook,
@@ -548,7 +553,8 @@ export class PgRunExecutionSetup {
         if (
           row.run_status !== "waiting" ||
           Number(row.run_version) !== input.expectedRunVersion ||
-          (row.answer_text ?? undefined) !== expectedPreviousAnswer
+          (row.answer_text ?? undefined) !== expectedPreviousAnswer ||
+          (await isSupersededUserAppRun(client, input.scope))
         ) {
           return "conflict";
         }
@@ -949,8 +955,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             }
             return { outcome: "recovery_required" } as const;
           }
-          if (row.run_status === "waiting" && row.answer_text === null) {
-            return { outcome: "waiting_for_answer" } as const;
+          if (row.run_status === "waiting") {
+            if (await abandonSupersededUserAppRuns(client, input.scope))
+              return { outcome: "terminal" } as const;
+            if (row.answer_text === null) return { outcome: "waiting_for_answer" } as const;
           }
           const existingLease = await client.query<{ expires_at: Date }>(
             `SELECT expires_at FROM workspace_write_leases
@@ -2001,6 +2009,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               [input.scope.tenantId, input.scope.threadId, input.scope.runId],
             );
           }
+          if (attemptStatus === "recovery_required")
+            await abandonSupersededUserAppRuns(client, input.scope, "queued_input");
           return "recovered" as const;
         },
         { isolationLevel: "SERIALIZABLE" },
@@ -2494,6 +2504,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         command.releaseFences !== true)
     )
       throw new RuntimeWriteAbort("protocol_invalid");
+    // 已开始的旧快照可以收口，但不能在改绑后发布新的待执行客户端动作。
+    const supersededWait =
+      command.nextRunStatus === "waiting" &&
+      (await isSupersededUserAppRun(client, command.fence.scope));
     for (const event of command.events) {
       let payload: unknown = event.payload;
       if (event.kind === "run_waiting" && event.payload.action !== undefined) {
@@ -2508,16 +2522,18 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           Buffer.byteLength(JSON.stringify(action.arguments)) > 16_384
         )
           throw new RuntimeWriteAbort("protocol_invalid");
-        payload = {
-          ...waiting,
-          ...(await persistClientAction(
-            client,
-            command.fence.scope,
-            String(row.attempt_id),
-            action,
-            databaseNow,
-          )),
-        };
+        payload = supersededWait
+          ? waiting
+          : {
+              ...waiting,
+              ...(await persistClientAction(
+                client,
+                command.fence.scope,
+                String(row.attempt_id),
+                action,
+                databaseNow,
+              )),
+            };
         if (row.run_origin === "evaluation")
           await appendEvaluationArguments(client, {
             tenantId: command.fence.scope.tenantId,
@@ -2548,7 +2564,14 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       );
     }
 
-    if (actionCount > 0)
+    if (supersededWait) {
+      await scheduleWaitingRun(
+        client,
+        command.fence.scope.tenantId,
+        command.fence.scope.runId,
+        new Date(databaseNow),
+      );
+    } else if (actionCount > 0)
       await scheduleClientWait(client, command.fence.scope.tenantId, command.fence.scope.runId);
     const outboxReceipts: RuntimeOutboxReceiptV1[] = [];
     for (const item of command.outbox) {
@@ -2764,6 +2787,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             attemptId: String(row.attempt_id),
             command: command.threadSandboxTerminal,
             forceClose:
+              supersededWait ||
               terminalAgent?.content.sandboxIdleAction !== "pause" ||
               (command.nextRunStatus === "failed" &&
                 (await isRunAgentRevoked(client, command.fence.scope))),
@@ -2781,6 +2805,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ),
           });
 
+    if (nextStatus === "recovery_required" && command.releaseFences === true) {
+      await abandonSupersededUserAppRuns(client, command.fence.scope, "queued_input");
+    }
     const state = await this.loadState(client, command.fence.scope, String(row.attempt_id));
     if (state === undefined) throw new Error("mutation 后无法读回状态");
     const receipt: RuntimeMutationReceiptV1 = {

@@ -38,7 +38,7 @@ import type {
   SandboxSessionRegistryPort,
   ThreadSandboxProviderPort,
 } from "@hoox/run-contracts";
-import { assertProtocolSize } from "@hoox/run-contracts";
+import { assertProtocolSize, threadActiveHistoryDigest } from "@hoox/run-contracts";
 import {
   digestCanonical,
   outboxPayloadDigest,
@@ -148,7 +148,10 @@ import {
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
-import { PgThreadContextHistoryRepository } from "../../runtime-ts/packages/persistence/src/thread-context.js";
+import {
+  PgThreadContextCompactionRepository,
+  PgThreadContextHistoryRepository,
+} from "../../runtime-ts/packages/persistence/src/thread-context.js";
 import { PgThreadContinuityReadRepository } from "../../runtime-ts/packages/persistence/src/thread-continuity.js";
 import { PgThreadSandboxSessionLifecycle } from "../../runtime-ts/packages/persistence/src/thread-sandbox-session.js";
 import { createWorkspaceManifest } from "../../runtime-ts/packages/workspace/src/manifest.js";
@@ -5311,7 +5314,123 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ).resolves.toEqual({ outcome: "protocol_invalid" });
   });
 
-  it.each(["submit", "timeout", "cancel", "evaluation"] as const)(
+  it.each(["before-input", "after-input"] as const)(
+    "用户端改绑（%s）只结束旧 recovery_required Run，不改写 Attempt 或再次领取",
+    async (order) => {
+      const label = `${order}-${suffix}`;
+      const f = await serialQueueFixture(`recovery-handoff-${label}`, 300_000);
+      const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+      const routing = new PgThreadInputRouting(runtime);
+      const oldRun = createRun({
+        id: runId(`old-recovery-${label}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      });
+      // 升级前的用户会话没有 user_app 标记；来源和冻结快照仍可区分 API Key Run。
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          run: oldRun,
+          thread: f.thread,
+          inputText: "核对东京办事处预算",
+          idempotency: { key: oldRun.id, requestHash: requestDigest(oldRun.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+      const [outbound] = await runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "office-budget",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      if (!outbound) throw new Error("旧投递缺失");
+      const scope = outbound.scope as ExecutionScope;
+      const claimed = await persistence.claim({
+        scope,
+        workerId: "office-budget-old",
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("旧 Run 领取失败");
+      await runDispatchOutbox.acknowledge({ claim: outbound, outcome: "dispatched" });
+      const parkOldRun = () =>
+        expect(
+          persistence.mutate(
+            signed({
+              idempotencyKey: "budget-receipt-unknown",
+              fence: claimed.fence,
+              expectedAttemptVersion: 0,
+              nextAttemptStatus: "recovery_required",
+              releaseFences: true,
+              events: [],
+              outbox: [],
+            }),
+          ),
+        ).resolves.toMatchObject({
+          outcome: "applied",
+          attempt: { status: "recovery_required" },
+          run: { status: order === "before-input" ? "running" : "cancelled" },
+        });
+      if (order === "before-input") {
+        await parkOldRun();
+        await expect(
+          persistence.claim({ scope, workerId: "office-budget-retry", leaseDurationMs: 30_000 }),
+        ).resolves.toEqual({ outcome: "recovery_required" });
+      }
+      const newRun = createRun({
+        id: runId(`new-recovery-${label}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      });
+      await expect(
+        routing.submit({
+          scope: f.tenantScope,
+          thread: f.thread,
+          fallbackRun: newRun,
+          userApp: true,
+          inputText: "列出需要复核的金额",
+          mode: "auto",
+          attachments: [],
+          fallbackToFollowUp: false,
+          idempotency: { key: newRun.id, requestHash: requestDigest(newRun.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "accepted", queuedRun: { id: newRun.id } });
+      if (order === "after-input") {
+        await expect(repositories.runs.get(f.tenantScope, oldRun.id)).resolves.toMatchObject({
+          entity: { status: "running" },
+        });
+        // 又改回旧 Agent 时，已经受理的新 Run 仍按自己的绑定快照解除队列阻塞。
+        await admin.query(`UPDATE "${schema}".user_app_settings SET agent_definition_id=$1`, [
+          f.thread.agentDefinitionId,
+        ]);
+        try {
+          await parkOldRun();
+        } finally {
+          await admin.query(`UPDATE "${schema}".user_app_settings SET agent_definition_id=$1`, [
+            "agent_default",
+          ]);
+        }
+      }
+      await expect(repositories.runs.get(f.tenantScope, oldRun.id)).resolves.toMatchObject({
+        entity: { status: "cancelled" },
+      });
+      const evidence = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query("SELECT status FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2", [
+          scope.tenantId,
+          scope.runId,
+        ]),
+      );
+      expect(evidence.rows).toEqual([{ status: "recovery_required" }]);
+      await expect(
+        runDispatchOutbox.claim({
+          tenantId: scope.tenantId,
+          dispatcherId: "office-budget-current",
+          limit: 1,
+          leaseMilliseconds: 30_000,
+        }),
+      ).resolves.toMatchObject([{ scope: { runId: newRun.id } }]);
+    },
+  );
+
+  it.each(["submit", "timeout", "cancel", "evaluation", "rebind"] as const)(
     "客户端工具 %s 与 waiting、持久事件和再次投递共享同一状态机",
     async (mode) => {
       const label = `client-${mode}-${suffix}`;
@@ -5342,7 +5461,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         scope: actor,
         run,
         thread: base.thread,
-        origin: "api",
+        origin: mode === "rebind" ? "normal" : "api",
         inputText: "查询指定城市",
         idempotency: { key: label, requestHash: requestDigest(label) },
       });
@@ -5461,6 +5580,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           },
         ),
       ]);
+      if (mode === "rebind") {
+        await admin.query(`UPDATE "${schema}".user_app_settings SET agent_definition_id=$1`, [
+          base.thread.agentDefinitionId,
+        ]);
+      }
       expect(await execute()).toEqual({ outcome: "waiting" });
       expect(await execute()).toMatchObject({ outcome: "ignored", reason: "waiting_for_answer" });
       expect(await dispatch()).toHaveLength(0);
@@ -5494,6 +5618,144 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         threadId: scope.threadId,
       });
       expect(sourceHasClientToolHistory).toBe(true);
+      if (mode === "rebind") {
+        await admin.query(
+          `UPDATE "${schema}".user_app_settings SET agent_definition_id='agent_default'`,
+        );
+        const oldResults = new PgClientToolResults(runtime);
+        await expect(
+          oldResults.submit({
+            scope: actor,
+            threadId: scope.threadId,
+            runId: scope.runId,
+            callId,
+            outcome: "succeeded",
+            result: "上海晴",
+          }),
+        ).resolves.toBe("conflict");
+        const next = createRun({
+          id: runId(`rebound-${label}`),
+          thread: base.thread,
+          now: base.thread.createdAt,
+        });
+        await expect(
+          new PgThreadInputRouting(runtime).submit({
+            scope: actor,
+            thread: base.thread,
+            fallbackRun: next,
+            userApp: true,
+            inputText: "换成明天的城市行程",
+            attachments: [],
+            mode: "auto",
+            fallbackToFollowUp: false,
+            idempotency: { key: next.id, requestHash: requestDigest(next.id) },
+          }),
+        ).resolves.toMatchObject({ outcome: "accepted", queuedRun: { id: next.id } });
+        await expect(repositories.runs.get(actor, run.id)).resolves.toMatchObject({
+          entity: { status: "cancelled" },
+        });
+        const [activated] = await dispatch();
+        expect(activated?.scope.runId).toBe(next.id);
+        if (!activated) throw new Error("交接投递缺失");
+        const persistence = new PgExecutionPersistence(runtime, {
+          threadContextWriteEnabled: true,
+        });
+        const nextScope = activated.scope as ExecutionScope;
+        const claimed = await persistence.claim({
+          scope: nextScope,
+          workerId: "city-itinerary",
+          leaseDurationMs: 30_000,
+        });
+        if (claimed.outcome !== "claimed") throw new Error("交接领取失败");
+        expect(claimed.snapshot.agent).toMatchObject({
+          definitionId: "agent_default",
+          userApp: true,
+        });
+        const reader = new PgThreadContextHistoryRepository(runtime, {} as BlobStore);
+        const compatibilityDigest = sha256Digest("c".repeat(64));
+        const readScope = {
+          scope: nextScope,
+          attemptId: claimed.snapshot.attempt.attemptId,
+          compatibilityDigest,
+          mode: "read" as const,
+        };
+        const history = await reader.readActiveHistory({
+          ...readScope,
+          throughSequence: claimed.snapshot.contextThroughSequence ?? 0,
+        });
+        expect(history).toMatchObject({ outcome: "ready", history: { agentHandoff: true } });
+        if (history.outcome !== "ready") throw new Error("改绑历史构造失败");
+        expect(history.history.messages).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ role: "user", text: "查询指定城市" }),
+            expect.objectContaining({
+              role: "assistant",
+              content: expect.arrayContaining([
+                { type: "text", text: expect.stringContaining("历史工具调用记录") },
+              ]),
+            }),
+          ]),
+        );
+        expect(JSON.stringify(history.history.messages)).not.toContain("toolCallId");
+        const checkpointId = `city-itinerary-${suffix}`;
+        const throughSequence = history.history.throughSequence;
+        const replacement = {
+          schemaVersion: 1,
+          projectionSchemaVersion: 1,
+          throughSequence,
+          messages: [
+            {
+              sequence: throughSequence,
+              role: "compactionHandoff",
+              checkpointId,
+              sourceFromSequence: 1,
+              sourceThroughSequence: throughSequence,
+              text: "城市查询未返回结果；保留当事人的行程目标。",
+              timestamp: Date.now(),
+            },
+          ],
+        } as const;
+        const checkpoint = await new PgThreadContextCompactionRepository(
+          runtime,
+          {} as BlobStore,
+        ).commit({
+          fence: claimed.fence,
+          attemptId: readScope.attemptId,
+          operationId: checkpointId,
+          checkpointId,
+          compatibilityDigest,
+          policyDigest: sha256Digest("d".repeat(64)),
+          tokenizerIdentity: "city-itinerary-tokenizer",
+          tokensBefore: 1000,
+          tokensAfter: 80,
+          path: "local",
+          sourceFromSequence: 1,
+          sourceThroughSequence: throughSequence,
+          sourceHistoryDigest: sha256Digest(history.history.digest),
+          replacement: { ...replacement, digest: threadActiveHistoryDigest(replacement) },
+        });
+        if (checkpoint.outcome !== "applied")
+          throw new Error(`改绑快照压缩未提交：${checkpoint.outcome}`);
+        await expect(
+          reader.readActiveHistory({
+            ...readScope,
+            throughSequence: checkpoint.checkpointFactSequence,
+          }),
+        ).resolves.toMatchObject({
+          outcome: "ready",
+          history: {
+            messages: [replacement.messages[0], { role: "user", text: "换成明天的城市行程" }],
+          },
+        });
+        const audit = await withTenantTransaction(runtime, actor, (client) =>
+          client.query(
+            "SELECT outcome FROM client_tool_calls WHERE tenant_id=$1 AND run_id=$2 AND call_id=$3",
+            [scope.tenantId, scope.runId, callId],
+          ),
+        );
+        expect(audit.rows).toEqual([{ outcome: null }]);
+        return;
+      }
       if (mode === "submit") {
         const attempt = await withTenantTransaction(
           runtime,

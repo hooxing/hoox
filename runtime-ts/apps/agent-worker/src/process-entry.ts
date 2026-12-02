@@ -10,8 +10,6 @@ import {
   SimpleArtifactDeliveryService,
 } from "@hoox/artifact";
 import { tenantId } from "@hoox/domain";
-import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
-import { parseS3ConditionalWrite, type S3ConditionalWrite } from "@hoox/persistence/blob";
 import {
   type Mem0DevelopmentConfiguration,
   Mem0PlatformMemoryProvider,
@@ -30,18 +28,19 @@ import {
   DurableTraceBlobPersistenceAdapter,
   DurableWorkspaceCandidateBlobWriter,
   PgBlobLifecycleRepository,
+  parseS3ConditionalWrite,
   probeS3BlobStore,
   RUNTIME_BLOB_OBJECT_PREFIX,
+  type S3ConditionalWrite,
 } from "@hoox/persistence/blob";
 import { createPostgresPool, probePostgres } from "@hoox/persistence/postgres";
-import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
+  ExternalToolCredentialDecryptor,
   PgAgentControlRepository,
   PgBackedSandboxSessionRegistry,
   PgClientToolCallHistoryReader,
-  ExternalToolCredentialDecryptor,
-  PgExternalToolSnapshotReader,
   PgExecutionPersistence,
+  PgExternalToolSnapshotReader,
   PgMemoryIngestionStore,
   PgModelWireTraceRepository,
   PgRecoveryMetrics,
@@ -71,6 +70,7 @@ import {
   PgThreadContinuityMetrics,
   PgThreadTitleGenerationStore,
 } from "@hoox/persistence/thread";
+import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
   bindTrustedPiModelContextCapability,
   createOpenAiCompatiblePiProvider,
@@ -108,6 +108,7 @@ import {
   ThreadTitleGenerationConsumer,
 } from "@hoox/thread-title";
 import { DeliverFileToolRouterFactory } from "@hoox/tool-router";
+import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
 import { installModelWireFetchInstrumentation, ModelWireTraceSession } from "./model-wire-trace.js";
@@ -1444,10 +1445,6 @@ async function assembleWorkerRuntime(
             enabled:
               configuration.threadContext.compaction.enabled &&
               (snapshot?.runtimeSettings?.configuration.compactionEnabled ?? true),
-            maxOutputTokens: Math.min(
-              configuration.threadContext.compaction.maxOutputTokens,
-              dynamicModel.model.maxTokens,
-            ),
           },
           dynamicModel.model,
           dynamicModel.modelRuntime,

@@ -1,4 +1,3 @@
-import { UserAppSettingsError } from "./pg-user-app.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
 import { historyFilesystemEntryName, historyFilesystemTimestamp } from "@hoox/resource";
@@ -11,8 +10,8 @@ import {
 } from "./pg-personal-history.js";
 import {
   createRunConfigurationSnapshots,
-  requireUserAppEnabled,
   RunAgentUnavailableError,
+  requireUserAppEnabled,
 } from "./pg-run-agent-snapshot.js";
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
 import {
@@ -25,6 +24,8 @@ import {
   enqueueThreadTitleGeneration,
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
+import { UserAppSettingsError } from "./pg-user-app.js";
+import { abandonSupersededUserAppRuns, targetsForeignAgent } from "./pg-user-app-run-handoff.js";
 import type {
   ThreadInputReceiptView,
   ThreadInputRoutingPort,
@@ -189,11 +190,21 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             [input.scope.tenantId, input.thread.id],
           );
           if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;
-          const head = await lockOrCreateThreadExecutionHead(
+          let head = await lockOrCreateThreadExecutionHead(
             client,
             input.scope.tenantId,
             input.thread.id,
           );
+          let crossingAgents = false;
+          if (input.userApp) {
+            await requireUserAppEnabled(client);
+            const scope = { tenantId: input.scope.tenantId, threadId: input.thread.id };
+            crossingAgents =
+              head.active_run_id !== null &&
+              (await targetsForeignAgent(client, { ...scope, runId: head.active_run_id }));
+            if (await abandonSupersededUserAppRuns(client, scope))
+              head = await lockOrCreateThreadExecutionHead(client, scope.tenantId, scope.threadId);
+          }
           const legacy = await client.query(
             `SELECT 1 FROM runs run
               WHERE run.tenant_id=$1 AND run.thread_id=$2
@@ -228,14 +239,13 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                     [input.scope.tenantId, head.active_run_id],
                   )
                 ).rows[0];
-          if (input.userApp) await requireUserAppEnabled(client);
           const decision = decideThreadInputRoute({
-            mode: input.mode,
+            mode: crossingAgents && input.mode === "auto" ? "follow_up" : input.mode,
             ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
             ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
             fallbackToFollowUp: input.fallbackToFollowUp,
-            activeRunId: head.active_run_id,
-            activeTurnId: head.active_turn_id,
+            activeRunId: crossingAgents ? null : head.active_run_id,
+            activeTurnId: crossingAgents ? null : head.active_turn_id,
             ...(active === undefined
               ? {}
               : {

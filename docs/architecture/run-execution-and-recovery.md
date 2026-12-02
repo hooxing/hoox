@@ -25,6 +25,8 @@ claimed/running/finalizing → recovery_required → abandoned | failed
 - `recovery_required` 不是第七个 Run 状态。公开 `RunDto.status` 仍逐字投影六态，另以可选 `executionStatus: "recovery_required"` 覆盖信号表达“当前没有 Agent 在继续执行”；Web 据此停止计时、动画和短轮询，用户可以通过取消显式结束该 Run。
 - 终态不可逆。修正通过新 Run、新 Attempt、新 Revision 或新 Artifact 表达，不改写已提交事实。
 
+用户端改绑后的新输入不能 steer 旧 Agent。已挂起的旧用户端 Run 不再接受客户端结果或授予恢复副作用许可；新输入受理时结束旧 waiting Run，或结束已进入 `recovery_required` 的旧 Run 以释放串行队列。作废时在同一事务清除续行输入并撤销待领取的 Run 投递；旧 Attempt、工具审计和幂等记录保持原样，不能作为新 Run 的执行授权。已经开始的旧快照仍可在原有栅栏内正常收口，但遇到已被取代的新等待时直接结束 Run，不进入可恢复状态。API Key 的独立 Run 不受改绑影响。
+
 ## 创建与投递
 
 - API 在一个 Tenant 事务内按 Membership → Thread → Workspace 锁序重验状态，原子写入 queued Run、不可变执行输入、Dispatch Outbox、[RunAgentSnapshot](agent-definition.md)、`RunSkillSnapshot` 与 API 幂等记录。Thread 创建同样原子写入 Thread、初始 Workspace 与幂等记录，不允许由 API 顺序组合多个 Repository。

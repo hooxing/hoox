@@ -5,6 +5,7 @@ export interface ThreadActiveHistoryV1 {
   readonly projectionSchemaVersion: 1;
   readonly throughSequence: number;
   readonly messages: readonly ThreadHistoryMessageV1[];
+  readonly agentHandoff?: true;
   readonly digest: string;
 }
 

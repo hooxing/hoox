@@ -20,6 +20,7 @@ import type { Pool, PoolClient } from "pg";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import type { ThreadContextMessageView, ThreadContextReadPort } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
+import { projectAgentHandoffHistory } from "./thread-agent-handoff.js";
 
 export interface ThreadContextAppendBinding {
   readonly scope: ExecutionScope;
@@ -314,6 +315,7 @@ export class PgThreadContextHistoryRepository implements ThreadContextHistoryPor
             this.blobs,
             input.scope.tenantId,
             input.scope.threadId,
+            input.scope.runId,
             input.throughSequence,
             input.compatibilityDigest,
           );
@@ -484,6 +486,7 @@ export class PgThreadContextCompactionRepository implements ThreadContextCompact
             this.blobs,
             input.fence.scope.tenantId,
             input.fence.scope.threadId,
+            input.fence.scope.runId,
             input.replacement.throughSequence,
             input.compatibilityDigest,
           );
@@ -745,6 +748,7 @@ async function readCheckpointAwareHistory(
   blobs: BlobStore,
   tenantId: string,
   threadId: string,
+  runId: string,
   throughSequence: number,
   compatibilityDigest: string,
 ): Promise<ThreadActiveHistoryV1 | undefined> {
@@ -870,27 +874,60 @@ async function readCheckpointAwareHistory(
     if (base.digest !== checkpoint.replacement_history_digest) return undefined;
     baseMessages = base.messages;
   }
-  const tail = await client.query<ContextRow>(
-    `SELECT sequence::text,kind,tool_call_id,tool_name,body_inline,body_reference_id,
-            body_sha256,body_size::text,body_incarnation_id::text,
-            body_physical_object_key,occurred_at
-       FROM thread_context_entries
-      WHERE tenant_id=$1 AND thread_id=$2 AND sequence>$3 AND sequence<=$4
-      ORDER BY thread_context_entries.sequence`,
-    [tenantId, threadId, baseThrough, throughSequence],
+  // 边界取原始历史，而不是 checkpoint 保留的尾部；切回同一 Agent 也不能恢复边界前的协议。
+  const rows = await client.query<ContextRow & { handoff: boolean }>(
+    `WITH last_foreign AS (
+       SELECT max(prior.sequence) AS sequence
+         FROM thread_context_entries prior
+         JOIN run_agent_snapshots current_agent ON current_agent.tenant_id=prior.tenant_id
+           AND current_agent.thread_id=prior.thread_id AND current_agent.run_id=$5
+         LEFT JOIN run_agent_snapshots source_agent ON source_agent.tenant_id=prior.tenant_id
+           AND source_agent.thread_id=prior.thread_id AND source_agent.run_id=prior.run_id
+        WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.sequence<=$4
+          AND prior.run_id IS NOT NULL AND source_agent.definition_id IS DISTINCT FROM current_agent.definition_id
+     )
+     SELECT entry.sequence::text,entry.kind,entry.tool_call_id,entry.tool_name,
+            entry.body_inline,entry.body_reference_id,entry.body_sha256,entry.body_size::text,
+            entry.body_incarnation_id::text,entry.body_physical_object_key,entry.occurred_at,
+            COALESCE(entry.sequence<=last_foreign.sequence OR source_run.status='cancelled',false) AS handoff
+       FROM thread_context_entries entry CROSS JOIN last_foreign
+       LEFT JOIN runs source_run ON source_run.tenant_id=entry.tenant_id
+         AND source_run.thread_id=entry.thread_id AND source_run.id=entry.run_id
+      WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.sequence<=$4
+        AND (entry.sequence>$3 OR entry.sequence=ANY($6::bigint[]))
+      ORDER BY entry.sequence`,
+    [
+      tenantId,
+      threadId,
+      baseThrough,
+      throughSequence,
+      runId,
+      baseMessages
+        .filter((message) => message.role !== "compactionHandoff")
+        .map((message) => message.sequence),
+    ],
   );
+  const tail = rows.rows.filter((row) => Number(row.sequence) > baseThrough);
   if (
-    tail.rows.length !== throughSequence - baseThrough ||
-    (throughSequence > baseThrough && safeSequence(tail.rows.at(-1)?.sequence) !== throughSequence)
+    tail.length !== throughSequence - baseThrough ||
+    (throughSequence > baseThrough && safeSequence(tail.at(-1)?.sequence) !== throughSequence)
   ) {
     return undefined;
   }
-  const projectedTail = await projectRows(tenantId, tail.rows, blobs);
+  const handoffSequences = new Set(
+    rows.rows.filter((row) => row.handoff).map((row) => safeSequence(row.sequence)),
+  );
+  const projectedTail = await projectRows(tenantId, tail, blobs);
+  const messages = [...baseMessages, ...projectedTail];
   const unsigned = {
     schemaVersion: 1 as const,
     projectionSchemaVersion: 1 as const,
     throughSequence,
-    messages: [...baseMessages, ...projectedTail],
+    messages:
+      handoffSequences.size === 0
+        ? messages
+        : projectAgentHandoffHistory(messages, handoffSequences),
+    ...(handoffSequences.size === 0 ? {} : { agentHandoff: true as const }),
   };
   const history: ThreadActiveHistoryV1 = {
     ...unsigned,

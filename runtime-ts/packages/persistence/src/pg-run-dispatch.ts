@@ -1,4 +1,3 @@
-import { UserAppSettingsError } from "./pg-user-app.js";
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT } from "@hoox/admin-control";
 import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
@@ -15,11 +14,14 @@ import {
   enqueueThreadFollowUp,
   LegacyRunDrainRequiredError,
   legacyInitialProjection,
+  lockThreadExecutionHead,
 } from "./pg-thread-run-queue.js";
 import {
   enqueueThreadTitleGeneration,
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
+import { UserAppSettingsError } from "./pg-user-app.js";
+import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
 import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
@@ -154,6 +156,14 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
             ? {}
             : { explicitInvocation: input.skillInvocation }),
         });
+        if (input.userApp) {
+          await lockThreadExecutionHead(client, input.scope.tenantId, input.run.threadId);
+          await abandonSupersededUserAppRuns(
+            client,
+            { tenantId: input.scope.tenantId, threadId: input.run.threadId },
+            { acceptedRunId: input.run.id },
+          );
+        }
         if (this.options.serialQueueV2Enabled === true) {
           const receiptId = await enqueueThreadFollowUp(client, {
             tenantId: input.scope.tenantId,

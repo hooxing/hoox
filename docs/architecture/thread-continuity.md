@@ -18,13 +18,15 @@ Runtime 在接近模型窗口时创建持久 compaction checkpoint。Checkpoint 
 
 压缩参数按 Run 固定，区别于压缩 checkpoint 中的历史正文。Worker 首次建立 Session 时先解析模型，解析后台当前压缩设置（未配置则回退部署值），把五项参数存入 `run_compaction_settings_snapshots`；使用部署回退模型的 Run 也会建立该快照。同一 Run 的重试和进程重启优先读取压缩快照，不改用之后的环境变量或后台运行参数。恢复时执行输出预算仍受实际使用模型的最大输出约束；若模型上限降低，执行预算会进一步裁剪，但不改写原快照，其余四项保持不变。
 
+用户端改绑不改写 Thread 或既有 Run：新输入按受理时的绑定冻结新 Run 快照。给模型重建上下文时，按历史条目所属 Run 的快照识别交接边界；边界前的历史及已取消 Run 的工具协议不会因切回原 Agent 而恢复。用户原话与助手正文保持原样，旧工具参数、结果以有界低信任文字附在助手历史中，不传递工具协议或推理签名。原始聊天记录和审计事实仍可查询。先投影，再用新模型和本轮输入预算计数；触及硬窗口时即使关闭软压缩也生成交接 checkpoint，必要时分段摘要。已开始的旧 Run 可以收口；挂起状态的处置见 [Run 执行与恢复](run-execution-and-recovery.md#状态分层)。
+
 升级前已绑定后台 `runtime_settings_revision` 的 Run，首次建立独立压缩快照时继承该历史配置；此前没有持久化部署参数的旧 Run 无法还原原始部署值，只能在首次建立快照时采用当前后台配置或部署回退值。模型与记忆首次解析会固定当前选择，包括未配置状态；已有空模型快照不会因后台新增模型改变选择。部署模型的具体参数仍来自环境变量，修改它们前应排空相应在途 Run。变量与默认值见[配置参考](../reference/configuration.md)，所有权与迁移取舍见[后台控制面与运行配置](admin-control-plane.md)。
 
 Runtime 在完整 `turn_end` 后提交事实并准备下一轮历史，Provider 请求前重新复核预算、工具能力和可信模型绑定。Runtime 在请求前产生的预算、绑定或受控续轮拒绝按调用 generation 归属，内存消息和未消费 steer 回滚到该次调用的检查点，已经持久化的工具事实保留。底层 `agent_end` 不表示 Runtime 已空闲；回滚完成后才发出 `agent.settled`，`abort()` 等待它捕获的执行事务跨过同步屏障，在此之前不允许新 prompt 重入。
 
 ## Sandbox 与 Workspace
 
-Sandbox 是可复用缓存，不是业务事实源。Run 完成且没有待执行 follow-up 时，Thread Sandbox Session 进入 pause；新输入优先 resume。Sandbox 不存在、超过保留策略或无法安全复用时，Runtime 创建新 Sandbox，并从最新 Workspace Revision 和 ResourceFS 能力重建环境。Workspace 只在 Sandbox 即将暂停或关闭前快照，交接给排队 follow-up 时文件随 Sandbox 延续，未快照改动的丢失边界见 [Workspace 快照时机](workspace-and-files.md#快照时机与采集)。
+Sandbox 是可复用缓存，不是业务事实源。Run 完成且没有待执行 follow-up 时，Thread Sandbox Session 进入 pause；新输入优先 resume。用户端改绑后，已取消的旧等待或不确定恢复 Attempt 的 Sandbox 不交给后续用户端 Run，即使已切回原 Agent；Runtime 隔离会话并登记清理意图。Sandbox 不存在、超过保留策略或无法安全复用时，Runtime 创建新 Sandbox，并从最新 Workspace Revision 和 ResourceFS 能力重建环境。Workspace 只在 Sandbox 即将暂停或关闭前快照，交接给排队 follow-up 时文件随 Sandbox 延续，未快照改动的丢失边界见 [Workspace 快照时机](workspace-and-files.md#快照时机与采集)。
 
 Run 交接必须在 Context、Workspace、租约和 Session 身份完成持久提交后发生。失去租约、generation 或 capability 的 Worker 不能继续复用或提交结果。
 

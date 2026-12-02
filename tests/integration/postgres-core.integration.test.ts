@@ -5880,6 +5880,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         scope: manager.scope,
         thread,
         run: createRun({ id: runId(id), thread, now: timestamp(5) }),
+        origin: "api",
         inputText: "执行",
         ...(skillInvocation === undefined ? {} : { skillInvocation }),
         idempotency: { key: id, requestHash: sha256Digest("0".repeat(64)) },

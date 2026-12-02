@@ -166,7 +166,7 @@ export function AutomationCenterDialog({
               maxLength={16_384}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
-              placeholder="描述每次到期后 Agent 要完成的工作"
+              placeholder="描述每次到期后要完成的工作"
             />
           </label>
           <label>

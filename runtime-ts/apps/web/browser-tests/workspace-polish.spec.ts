@@ -84,19 +84,25 @@ async function mockWorkspace(page: Page) {
         return data({ initialized: true });
       case "GET /api/v1/public/branding":
         return data({});
+      case "GET /api/v1/public/user-app":
+        return data({
+          enabled: true,
+          agent: {
+            id: "agent_default",
+            displayName: "Hoox 默认助手",
+            description: "",
+            suggestedQuestions: [],
+          },
+        });
+      case "GET /api/v1/auth/me":
+        return data({
+          id: "user_fixture",
+          displayName: "测试用户",
+          email: "tester@example.invalid",
+          canAccessAdmin: false,
+        });
       case "GET /api/v1/me/teams":
         return data({ items: [team] });
-      case "GET /api/v1/agents":
-        return data({
-          items: [
-            {
-              id: "agent_default",
-              displayName: "Hoox 默认助手",
-              description: "",
-              suggestedQuestions: [],
-            },
-          ],
-        });
       case "GET /api/v1/me/history-files":
         return data({ items: [], range: {}, hasOlder: false });
       case "GET /api/v1/threads":
@@ -132,6 +138,8 @@ async function mockWorkspace(page: Page) {
       case "GET /api/v1/threads/thread_team_new/runs/run_team_new/artifacts":
       case "GET /api/v1/threads/thread_running/runs/run_running/artifacts":
         return data({ items: [] });
+      case "GET /api/v1/threads/thread_team_new/runs/run_team_new/feedback":
+        return data({ feedback: null });
       case "GET /api/v1/threads/thread_running/runs/run_running/events/stream":
         return route.fulfill({
           contentType: "text/event-stream",
@@ -170,27 +178,21 @@ test("切换会话清除上一会话的文件活动和快速恢复占位", async
   await expect(page.locator(".run-progress-primary").getByText("正在生成文件")).toBeVisible();
   await page.getByRole("button", { name: cleanThread.title, exact: true }).click();
   await expect(page.getByRole("heading", { name: cleanThread.title })).toBeVisible();
-  await expect(page.getByText("从一个明确的目标开始")).toBeVisible();
+  await expect(page.getByText("从一个明确的目标开始")).toHaveCount(0);
+  await expect(page.locator(".conversation-empty")).toHaveCount(0);
   await expect(page.getByText("正在生成文件")).toHaveCount(0);
   await expect(page.getByText("正在恢复最新运行…")).toHaveCount(0);
   await capture(page, "02-switch-thread-clean");
   expect(unexpected).toEqual([]);
 });
 
-test("新会话展示真实空间，选择团队立即切换请求的 Tenant", async ({ page }) => {
+test("欢迎区不展示创建到选择器，通过侧栏团队新增对话入口在团队空间创建会话", async ({ page }) => {
   const { requests, unexpected } = await mockWorkspace(page);
   await page.getByRole("button", { name: "新建会话" }).click();
-  const destination = page.getByLabel("创建到");
-  await expect(destination).toHaveValue("");
-  await destination.selectOption(team.id);
-  await expect(destination).toHaveValue(team.id);
-  await expect
-    .poll(() =>
-      requests.some(
-        (request) => request.path === "GET /api/v1/agents" && request.tenant === team.id,
-      ),
-    )
-    .toBe(true);
+  await expect(page.getByLabel("创建到")).toHaveCount(0);
+  await expect(page.getByText("描述任务后会自动创建会话")).toHaveCount(0);
+  await page.getByRole("button", { name: `在${team.displayName}新增对话` }).click();
+  await expect(page.getByText(`当前将在「${team.displayName}」中创建新会话`)).toBeVisible();
   await capture(page, "03-team-destination");
   await page.getByRole("textbox", { name: "发送给 Hoox 的任务" }).fill(teamThread.title);
   await page.getByRole("button", { name: "发送任务", exact: true }).click();
@@ -200,4 +202,149 @@ test("新会话展示真实空间，选择团队立即切换请求的 Tenant", a
     { path: "POST /api/v1/threads/thread_team_new/inputs", tenant: team.id },
   ]);
   expect(unexpected).toEqual([]);
+});
+
+test("已有消息会话不渲染空状态且不显示 Agent 名称，回答反馈支持点按展开附言、提交与撤销", async ({
+  page,
+}) => {
+  const savedThread = {
+    id: "thread_margin_review",
+    title: "Q3 华东渠道毛利复盘",
+    status: "active",
+    agentDefinitionId: "agent_default",
+    createdAt: date,
+    updatedAt: date,
+  };
+  const savedRun = {
+    id: "run_margin_review",
+    threadId: savedThread.id,
+    status: "succeeded",
+    createdAt: date,
+    updatedAt: date,
+  };
+  let storedFeedback: {
+    runId: string;
+    revisionId: string;
+    userId: string;
+    rating: "up" | "down";
+    comment?: string;
+    createdAt: string;
+    updatedAt: string;
+  } | null = null;
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "hoox.auth-session.v2",
+      JSON.stringify({
+        accessToken: "workspace-mock-token",
+        expiresAt: "2099-12-31T23:59:59.000Z",
+        profile: { id: "user_fixture", displayName: "林知行", email: "linzhixing@example.com" },
+      }),
+    );
+  });
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const data = (value: unknown) => route.fulfill({ json: { data: value } });
+    switch (`${request.method()} ${pathname}`) {
+      case "GET /api/v1/installation":
+        return data({ initialized: true });
+      case "GET /api/v1/public/branding":
+        return data({});
+      case "GET /api/v1/public/user-app":
+        return data({
+          enabled: true,
+          agent: {
+            id: "agent_default",
+            displayName: "Hoox 默认 Agent",
+            description: "Hoox 默认 Agent",
+            suggestedQuestions: ["梳理本季度华东渠道的费用率与毛利变动"],
+          },
+        });
+      case "GET /api/v1/auth/me":
+        return data({
+          id: "user_fixture",
+          displayName: "林知行",
+          email: "linzhixing@example.com",
+          canAccessAdmin: false,
+        });
+      case "GET /api/v1/me/teams":
+        return data({ items: [] });
+      case "GET /api/v1/threads":
+        return data({ items: [savedThread] });
+      case "GET /api/v1/threads/thread_margin_review":
+        return data(savedThread);
+      case "GET /api/v1/threads/thread_margin_review/runs":
+        return data({ items: [savedRun] });
+      case "GET /api/v1/threads/thread_margin_review/runs/run_margin_review":
+        return data(savedRun);
+      case "GET /api/v1/threads/thread_margin_review/context":
+        return data({
+          items: [
+            {
+              sequence: 1,
+              role: "user",
+              runId: savedRun.id,
+              text: "帮我梳理 Q3 华东区渠道毛利下滑的主要原因。",
+              createdAt: date,
+            },
+            {
+              sequence: 2,
+              role: "assistant",
+              runId: savedRun.id,
+              phase: "final_answer",
+              text: "华东区 Q3 整体毛利率环比下降 2.4 个百分点，主要来自暑期返利阶梯触发与冷链仓配费上调。",
+              createdAt: date,
+            },
+          ],
+          hasMore: false,
+        });
+      case "GET /api/v1/threads/thread_margin_review/continuity":
+        return data({ queueDepth: 0, contextSequence: 2, compactionWindow: 0 });
+      case "GET /api/v1/threads/thread_margin_review/runs/run_margin_review/artifacts":
+        return data({ items: [] });
+      case "GET /api/v1/threads/thread_margin_review/runs/run_margin_review/events":
+        return data({ attemptId: "attempt_margin", items: [], hasMore: false });
+      case "GET /api/v1/threads/thread_margin_review/runs/run_margin_review/feedback":
+        return data({ feedback: storedFeedback });
+      case "PUT /api/v1/threads/thread_margin_review/runs/run_margin_review/feedback": {
+        const body = request.postDataJSON() as { rating: "up" | "down"; comment?: string };
+        storedFeedback = {
+          runId: savedRun.id,
+          revisionId: "rev_1",
+          userId: "user_fixture",
+          rating: body.rating,
+          ...(body.comment ? { comment: body.comment } : {}),
+          createdAt: date,
+          updatedAt: date,
+        };
+        return data({ feedback: storedFeedback });
+      }
+      case "DELETE /api/v1/threads/thread_margin_review/runs/run_margin_review/feedback":
+        storedFeedback = null;
+        return data({ feedback: null });
+      default:
+        return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+    }
+  });
+  await page.goto("/app");
+  await expect(page.getByRole("heading", { name: savedThread.title })).toBeVisible();
+  await expect(page.locator(".conversation-empty")).toHaveCount(0);
+  await expect(page.getByText("Hoox 默认 Agent")).toHaveCount(0);
+
+  const feedback = page.locator("fieldset.run-feedback");
+  await expect(feedback).toHaveAttribute("data-state", "default");
+  await expect(feedback.locator("button")).toHaveCount(2);
+
+  await feedback.getByRole("button", { name: "没帮助" }).click();
+  await expect(feedback).toHaveAttribute("data-state", "expanded");
+  await feedback
+    .getByRole("textbox", { name: "反馈附言" })
+    .fill("建议补充华东各渠道冷链临采溢价拆分明细。");
+  await feedback.getByRole("button", { name: "提交" }).click();
+  await expect(feedback).toHaveAttribute("data-state", "submitted");
+  await expect(feedback.getByText("感谢反馈")).toBeVisible();
+
+  await feedback.getByRole("button", { name: "撤销" }).click();
+  await expect(feedback).toHaveAttribute("data-state", "default");
+  await expect(feedback.getByText("感谢反馈")).toHaveCount(0);
 });

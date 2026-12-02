@@ -16,8 +16,10 @@ import {
   Paperclip,
   Send,
   Square,
-  Users,
+  ThumbsDown,
+  ThumbsUp,
   TriangleAlert,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -120,16 +122,24 @@ function CurrentAgentTurn({
           },
         ];
   const question = buildRunProgress(events).waitingQuestion;
+  const feedbackControl =
+    feedbackApi !== undefined &&
+    !run.executionStatus &&
+    ["succeeded", "failed", "cancelled"].includes(run.status) ? (
+      <RunFeedbackControl api={feedbackApi} threadId={run.threadId} runId={run.id} />
+    ) : undefined;
   return (
     <>
-      {blocks.length > 0 && (
-        <AgentTurn run={run} blocks={blocks} {...(onEndRun === undefined ? {} : { onEndRun })} />
+      {blocks.length > 0 ? (
+        <AgentTurn
+          run={run}
+          blocks={blocks}
+          {...(onEndRun === undefined ? {} : { onEndRun })}
+          {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
+        />
+      ) : (
+        feedbackControl
       )}
-      {feedbackApi !== undefined &&
-        !run.executionStatus &&
-        ["succeeded", "failed", "cancelled"].includes(run.status) && (
-          <RunFeedbackControl api={feedbackApi} threadId={run.threadId} runId={run.id} />
-        )}
       {question !== undefined && <AssistantMessage label="需要你的输入" text={question} />}
       {artifacts.length > 0 &&
         onPreviewArtifact !== undefined &&
@@ -635,6 +645,7 @@ function AgentTurn({
   processLoading = false,
   processLoadFailed = false,
   onEndRun,
+  footer,
 }: {
   readonly run: Run;
   readonly blocks: readonly ConversationBlock[];
@@ -642,6 +653,7 @@ function AgentTurn({
   readonly processLoading?: boolean;
   readonly processLoadFailed?: boolean;
   readonly onEndRun?: () => void;
+  readonly footer?: ReactNode;
 }) {
   const { configuration } = useBranding();
   const markerIndex = blocks.findLastIndex((block) => block.type === "finalization");
@@ -740,6 +752,7 @@ function AgentTurn({
             </div>
           )}
         </div>
+        {footer}
       </div>
     </article>
   );
@@ -844,17 +857,24 @@ function HistoricalAgentTurn({
   runId,
   messages,
   loadRunEvents,
+  footer,
 }: {
   readonly runId: string;
   readonly messages: readonly AssistantThreadContextMessage[];
   readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
+  readonly footer?: ReactNode;
 }) {
   const [loadedEvents, setLoadedEvents] = useState<readonly RunEvent[] | undefined>();
   const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
   const finalMessages = messages.filter((message) => message.phase === "final_answer");
   if (finalMessages.length === 0) {
-    return <AssistantMessage text={messages.map((message) => message.text).join("\n\n")} />;
+    return (
+      <>
+        <AssistantMessage text={messages.map((message) => message.text).join("\n\n")} />
+        {footer}
+      </>
+    );
   }
   const fallbackBlocks: ConversationBlock[] = [
     ...messages
@@ -909,6 +929,7 @@ function HistoricalAgentTurn({
       onProcessExpand={loadProcess}
       processLoading={loadState === "loading"}
       processLoadFailed={loadState === "failed"}
+      {...(footer === undefined ? {} : { footer })}
     />
   );
 }
@@ -1199,6 +1220,10 @@ export function ThreadTranscript({
               ? async (runId: string) =>
                   eventsInTranscriptInterval(await loadRunEvents(runId), item.after, item.before)
               : loadRunEvents;
+        const feedbackControl =
+          feedbackApi !== undefined && threadId !== undefined ? (
+            <RunFeedbackControl api={feedbackApi} threadId={threadId} runId={item.runId} />
+          ) : undefined;
         return (
           <Fragment key={`historical-feedback-${item.runId}-${firstMessage.sequence}`}>
             <HistoricalAgentTurn
@@ -1206,6 +1231,7 @@ export function ThreadTranscript({
               runId={item.runId}
               messages={item.messages}
               {...(loadSegmentEvents === undefined ? {} : { loadRunEvents: loadSegmentEvents })}
+              {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
             />
             {(artifactsByRun[item.runId]?.length ?? 0) > 0 &&
               onPreviewArtifact !== undefined &&
@@ -1216,9 +1242,6 @@ export function ThreadTranscript({
                   onDownload={onDownloadArtifact}
                 />
               )}
-            {feedbackApi !== undefined && threadId !== undefined && (
-              <RunFeedbackControl api={feedbackApi} threadId={threadId} runId={item.runId} />
-            )}
           </Fragment>
         );
       })()
@@ -1297,6 +1320,8 @@ function RunFeedbackControl({
   const [rating, setRating] = useState<"up" | "down">();
   const editVersion = useRef(0);
   const mutationVersion = useRef(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
   useEffect(() => {
     let active = true;
     const initialEditVersion = editVersion.current;
@@ -1327,16 +1352,42 @@ function RunFeedbackControl({
       active = false;
     };
   }, [api, threadId, runId]);
+
+  useEffect(() => {
+    if (open) {
+      textareaRef.current?.focus();
+    }
+  }, [open]);
+
+  const selectRating = (nextRating: "up" | "down") => {
+    editVersion.current += 1;
+    setRating(nextRating);
+    if (!open) {
+      setComment(feedback?.comment ?? "");
+    }
+    setSaveError(false);
+    setOpen(true);
+  };
+
+  const cancelDraft = () => {
+    setOpen(false);
+    setRating(feedback?.rating);
+    setComment(feedback?.comment ?? "");
+    setSaveError(false);
+  };
+
   const save = async () => {
     if (rating === undefined) return;
     mutationVersion.current += 1;
     setSaveError(false);
     setPending(true);
     try {
-      const value = await api.putRunFeedback(threadId, runId, rating, comment || undefined);
+      const trimmedComment = comment.trim();
+      const value = await api.putRunFeedback(threadId, runId, rating, trimmedComment || undefined);
       setFeedback(value.feedback);
       setComment(value.feedback?.comment ?? "");
       setRating(value.feedback?.rating);
+      setOpen(false);
       setLoadError(false);
     } catch {
       setSaveError(true);
@@ -1344,6 +1395,7 @@ function RunFeedbackControl({
       setPending(false);
     }
   };
+
   const revoke = async () => {
     mutationVersion.current += 1;
     setSaveError(false);
@@ -1353,6 +1405,7 @@ function RunFeedbackControl({
       setFeedback(null);
       setComment("");
       setRating(undefined);
+      setOpen(false);
       setLoadError(false);
     } catch {
       setSaveError(true);
@@ -1360,71 +1413,167 @@ function RunFeedbackControl({
       setPending(false);
     }
   };
-  const activeRating = rating ?? feedback?.rating;
-  const hasDraft =
-    (rating !== undefined && rating !== feedback?.rating) || comment !== (feedback?.comment ?? "");
+
+  const activeRating = open ? rating : feedback?.rating;
+  const isSubmitted = !open && loaded && feedback !== null;
+  const visualState = open ? "expanded" : isSubmitted ? "submitted" : "default";
+  const upTooltip =
+    feedback?.rating === "up" && !open
+      ? "已评有帮助"
+      : feedback !== null && !open
+        ? "改评为有帮助"
+        : "有帮助";
+  const downTooltip =
+    feedback?.rating === "down" && !open
+      ? "已评没帮助"
+      : feedback !== null && !open
+        ? "改评为没帮助"
+        : "没帮助";
+  const panelTitle =
+    rating === "down" ? "告诉我们哪里可以更好（可选）" : "补充说明这条回答最有帮助的地方（可选）";
+  const panelPlaceholder =
+    rating === "down"
+      ? "例如：结论缺少数据口径、格式不符合要求、漏掉了关键约束……"
+      : "例如：结构清晰、口径准确、可直接用于汇报……";
+
   return (
-    <fieldset className="run-feedback" aria-label="回答反馈">
-      <button
-        type="button"
-        disabled={pending}
-        aria-pressed={activeRating === "up"}
-        onClick={() => {
-          editVersion.current += 1;
-          setRating("up");
-          setSaveError(false);
-          setOpen(true);
-        }}
-      >
-        👍
-      </button>
-      <button
-        type="button"
-        disabled={pending}
-        aria-pressed={activeRating === "down"}
-        onClick={() => {
-          editVersion.current += 1;
-          setRating("down");
-          setSaveError(false);
-          setOpen(true);
-        }}
-      >
-        👎
-      </button>
-      <button type="button" disabled={pending} onClick={() => setOpen(!open)}>
-        附言
-      </button>
-      {feedback !== null && feedback !== undefined && (
-        <button type="button" disabled={pending || !loaded} onClick={() => void revoke()}>
-          撤销反馈
+    <fieldset className="run-feedback" data-state={visualState} aria-label="回答反馈">
+      <div className="run-feedback-bar">
+        <button
+          type="button"
+          className="rf-icon-btn"
+          data-rating="up"
+          disabled={pending}
+          aria-pressed={activeRating === "up"}
+          aria-label={upTooltip}
+          onClick={() => selectRating("up")}
+        >
+          <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span className="rf-tooltip" aria-hidden="true">
+            {upTooltip}
+          </span>
         </button>
-      )}
+        <button
+          type="button"
+          className="rf-icon-btn"
+          data-rating="down"
+          disabled={pending}
+          aria-pressed={activeRating === "down"}
+          aria-label={downTooltip}
+          onClick={() => selectRating("down")}
+        >
+          <ThumbsDown size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span className="rf-tooltip" aria-hidden="true">
+            {downTooltip}
+          </span>
+        </button>
+        {isSubmitted && (
+          <>
+            <span className="rf-divider" aria-hidden="true" />
+            <span className="rf-submitted-meta">
+              <span className="rf-submitted-badge">
+                <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+                感谢反馈
+              </span>
+              {feedback.comment && (
+                <span className="rf-comment-preview" title={feedback.comment}>
+                  “{feedback.comment}”
+                </span>
+              )}
+              <button
+                type="button"
+                className="rf-text-action"
+                disabled={pending}
+                onClick={() => {
+                  editVersion.current += 1;
+                  setRating(feedback.rating);
+                  setComment(feedback.comment ?? "");
+                  setSaveError(false);
+                  setOpen(true);
+                }}
+              >
+                {feedback.comment ? "编辑附言" : "补充附言"}
+              </button>
+              <button
+                type="button"
+                className="rf-text-action is-revoke"
+                disabled={pending}
+                onClick={() => void revoke()}
+              >
+                撤销
+              </button>
+            </span>
+          </>
+        )}
+      </div>
       {open && (
-        <label>
-          反馈附言
+        <div className="rf-panel">
+          <div className="rf-panel-head">
+            <span className="rf-panel-title">{panelTitle}</span>
+            <button
+              type="button"
+              className="rf-panel-close"
+              disabled={pending}
+              aria-label="收起附言"
+              onClick={cancelDraft}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
           <textarea
+            ref={textareaRef}
+            className="rf-textarea"
+            rows={2}
             maxLength={2000}
             disabled={pending}
+            aria-label="反馈附言"
+            placeholder={panelPlaceholder}
             value={comment}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !pending) {
+                event.preventDefault();
+                cancelDraft();
+              }
+            }}
             onChange={(event) => {
               editVersion.current += 1;
               setComment(event.target.value);
               setSaveError(false);
             }}
           />
-          <button
-            type="button"
-            disabled={pending || !loaded || rating === undefined}
-            onClick={() => void save()}
-          >
-            提交反馈
-          </button>
-        </label>
+          <div className="rf-panel-footer">
+            <span className="rf-hint">{comment.length} / 2000 · 可不填直接提交</span>
+            <div className="rf-panel-actions">
+              <button
+                type="button"
+                className="rf-btn-cancel"
+                disabled={pending}
+                onClick={cancelDraft}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="rf-btn-submit"
+                disabled={pending || !loaded || rating === undefined}
+                onClick={() => void save()}
+              >
+                {feedback !== null ? "保存" : "提交"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
-      {hasDraft && <span>有未提交的反馈草稿</span>}
-      {loadError && <span role="alert">反馈读取失败，请重试</span>}
-      {saveError && <span role="alert">反馈保存失败，请重试</span>}
-      {loaded && !hasDraft && feedback !== null && <span>已保存</span>}
+      {loadError && (
+        <span className="rf-error" role="alert">
+          反馈读取失败，请重试
+        </span>
+      )}
+      {saveError && (
+        <span className="rf-error" role="alert">
+          反馈保存失败，请重试
+        </span>
+      )}
     </fieldset>
   );
 }
@@ -1579,54 +1728,62 @@ export function NewThreadAgentWelcome({
   readonly agent?: AvailableAgent | undefined;
   readonly onSuggestedQuestion: (question: string) => void;
 }) {
-  if (agent === undefined) return null;
-  const description = agent.description.trim();
-  const welcomeMessage = agent.welcomeMessage?.trim();
-  const hasContent =
-    description.length > 0 ||
-    (welcomeMessage !== undefined && welcomeMessage.length > 0) ||
-    agent.suggestedQuestions.length > 0;
-  if (!hasContent) return null;
+  const questions = Array.from(
+    new Set(
+      agent?.suggestedQuestions
+        .map((question) => question.trim())
+        .filter((item) => item.length > 0) ?? [],
+    ),
+  );
+  if (questions.length === 0) return null;
   return (
     <div className="new-thread-agent-welcome">
-      {description.length > 0 && <p className="agent-welcome-description">{description}</p>}
-      {welcomeMessage && welcomeMessage !== description && (
-        <p className="agent-welcome-message">{welcomeMessage}</p>
-      )}
-      {agent.suggestedQuestions.length > 0 && (
-        <section className="agent-welcome-questions" aria-label="推荐问题">
-          {agent.suggestedQuestions.map((question) => (
-            <button
-              type="button"
-              className="suggested-question"
-              key={question}
-              onClick={() => onSuggestedQuestion(question)}
-            >
-              {question}
-            </button>
-          ))}
-        </section>
-      )}
+      <section className="agent-welcome-questions" aria-label="推荐问题">
+        {questions.map((question) => (
+          <button
+            type="button"
+            className="suggested-question"
+            key={question}
+            onClick={() => onSuggestedQuestion(question)}
+          >
+            {question}
+          </button>
+        ))}
+      </section>
     </div>
   );
 }
 
-export function EmptyConversation() {
-  const { configuration } = useBranding();
+export function EmptyConversation({
+  suggestedQuestions,
+  onSuggestedQuestion,
+}: {
+  readonly suggestedQuestions?: readonly string[] | undefined;
+  readonly onSuggestedQuestion?: (question: string) => void;
+} = {}) {
+  const questions = Array.from(
+    new Set(
+      (suggestedQuestions ?? [])
+        .map((question) => question.trim())
+        .filter((item) => item.length > 0),
+    ),
+  );
+  if (questions.length === 0) return null;
   return (
-    <div className="conversation-empty welcome-empty">
-      <BrandLogo
-        className="welcome-logo compact"
-        src={HOOX_HORIZONTAL_PATH}
-        alt=""
-        aria-hidden="true"
-      />
-      <div>
-        <h2>从一个明确的目标开始</h2>
-        <p>
-          描述希望 {configuration.productName} 完成的任务。执行过程和可交付产物会在这里持续更新。
-        </p>
-      </div>
+    <div className="conversation-empty thread-empty-clean">
+      <p>当前会话还没有消息，可以直接选一个问题开始</p>
+      <section className="agent-welcome-questions" aria-label="推荐问题">
+        {questions.map((question) => (
+          <button
+            type="button"
+            className="suggested-question"
+            key={question}
+            onClick={() => onSuggestedQuestion?.(question)}
+          >
+            {question}
+          </button>
+        ))}
+      </section>
     </div>
   );
 }
@@ -2152,7 +2309,6 @@ export function NavigationSidebar({
 
 export function ThreadHeader({
   thread,
-  agentName,
   run,
   continuity,
   actionLoading,
@@ -2162,7 +2318,6 @@ export function ThreadHeader({
   onPublishToTeam,
 }: {
   readonly thread: Thread;
-  readonly agentName?: string;
   readonly run: Run | undefined;
   readonly continuity?: ThreadContinuityStatus;
   readonly actionLoading: boolean;
@@ -2184,7 +2339,6 @@ export function ThreadHeader({
       <div className="conversation-title">
         <h1 title={thread.title}>{thread.title}</h1>
         <div className="run-meta">
-          {agentName !== undefined && <span>{agentName}</span>}
           <RunStatusBadge status={run?.status} executionStatus={run?.executionStatus} />
           {workspaceStateLabel !== undefined && <span>{workspaceStateLabel}</span>}
           {(continuity?.queueDepth ?? 0) > 0 && <span>后续任务 {continuity?.queueDepth}</span>}

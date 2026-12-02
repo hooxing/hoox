@@ -9,13 +9,15 @@ import { useEffect, useState } from "react";
 import { formatAgentTimestamp } from "./agent-harness.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
 
-const BUILTIN_AGENT_ID = "agent_default";
+const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
 
 interface StartPageData {
   readonly overview?: AdminControlOverviewDto | undefined;
   readonly agents?: AdminAgentDefinitionList | undefined;
   readonly suites?: readonly EvaluationSuiteSummary[] | undefined;
+  readonly userApp?: UserAppSettingsDto | undefined;
 }
 
 export function AdminStartPage({
@@ -23,12 +25,14 @@ export function AdminStartPage({
   agentApi,
   evaluationApi,
   publicationAccess,
+  userAppSettings,
   onNavigate,
 }: {
   readonly controlApi: AdminControlApiContract;
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
   readonly publicationAccess: boolean;
+  readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onNavigate: (path: string) => void;
 }) {
   const [data, setData] = useState<StartPageData>({});
@@ -52,21 +56,37 @@ export function AdminStartPage({
             .then((result) => result.items)
             .catch(() => undefined)
         : Promise.resolve(undefined);
+    const userAppTask =
+      userAppSettings !== undefined
+        ? Promise.resolve(userAppSettings)
+        : typeof controlApi.getUserAppSettings === "function"
+          ? controlApi.getUserAppSettings().catch(() => undefined)
+          : Promise.resolve(undefined);
 
-    void Promise.all([overviewTask, agentsTask, suitesTask]).then(([overview, agents, suites]) => {
-      if (!active) return;
-      setData({ overview, agents, suites });
-      setLoading(false);
-    });
+    void Promise.all([overviewTask, agentsTask, suitesTask, userAppTask]).then(
+      ([overview, agents, suites, userApp]) => {
+        if (!active) return;
+        setData({ overview, agents, suites, userApp });
+        setLoading(false);
+      },
+    );
     return () => {
       active = false;
     };
-  }, [agentApi, controlApi, evaluationApi]);
+  }, [agentApi, controlApi, evaluationApi, userAppSettings]);
 
   const overview = data.overview;
   const agentItems = data.agents?.items ?? [];
   const canManageAgents = data.agents?.canManage ?? false;
   const suites = data.suites ?? [];
+  const activeUserApp = userAppSettings ?? data.userApp;
+  const userAppEnabled = activeUserApp?.enabled ?? true;
+  const boundAgentId = activeUserApp?.boundAgentDefinitionId ?? BUILTIN_AGENT_ID;
+  const boundAgentItem = agentItems.find((item) => item.definition.id === boundAgentId);
+  const boundAgentName =
+    activeUserApp?.agent?.displayName ??
+    boundAgentItem?.revision?.displayName ??
+    (boundAgentId === BUILTIN_AGENT_ID ? "Hoox 默认助手" : boundAgentId);
 
   const customAgents = agentItems.filter((item) => item.definition.id !== BUILTIN_AGENT_ID);
   const publishedCustomAgents = customAgents.filter(
@@ -120,8 +140,8 @@ export function AdminStartPage({
         <div>
           <h1>将你的第一个业务 Agent 上线</h1>
           <p>
-            按步骤完成模型配置与 Agent
-            创建后即可直接发布到工作台；验证与评测为推荐步骤，可按需跳过。
+            按步骤完成模型配置与 Agent 创建后即可发布上线，通过自带用户端（/app）或公开 API
+            交付使用；验证与评测为推荐步骤，可按需跳过。
           </p>
         </div>
         <div className="start-progress-pill" role="status" aria-label="核心上线进度">
@@ -274,7 +294,7 @@ export function AdminStartPage({
             </div>
             <div className="start-step-body">
               <div className="start-step-title-line">
-                <strong>4. 发布上线并交付工作台</strong>
+                <strong>4. 发布并配置用户端或 API</strong>
                 <Tag
                   color={step4Done ? "success" : step1Done && step2Done ? "processing" : "default"}
                 >
@@ -282,66 +302,81 @@ export function AdminStartPage({
                 </Tag>
               </div>
               <p className="start-step-desc">
-                选择草稿版本发布并设定开放租户范围；上线后可一键在工作台打开，或复制直达链接交付团队成员使用。
+                发布版本后，所有有效 API Key
+                均可直接调用；如需提供开箱即用的网页对话入口，可在「用户端设置」绑定唯一
+                Agent、配置登录方式与品牌外观。
               </p>
               <div className="start-step-fact">
-                {latestPublishedCustomAgent ? (
+                {userAppEnabled ? (
                   <span>
-                    已上线业务 Agent：
-                    <strong>
-                      {latestPublishedCustomAgent.revision?.displayName ??
-                        latestPublishedCustomAgent.definition.id}
-                    </strong>
-                  </span>
-                ) : unpublishedCustomDraft ? (
-                  <span>
-                    「
-                    {unpublishedCustomDraft.revision?.displayName ??
-                      unpublishedCustomDraft.definition.id}
-                    」已就绪，可直接进入详情页发布上线
+                    自带用户端（<code>/app</code>）当前绑定：<strong>{boundAgentName}</strong>
+                    {latestPublishedCustomAgent
+                      ? ` · 已发布业务 Agent：${
+                          latestPublishedCustomAgent.revision?.displayName ??
+                          latestPublishedCustomAgent.definition.id
+                        }`
+                      : unpublishedCustomDraft
+                        ? ` · 「${
+                            unpublishedCustomDraft.revision?.displayName ??
+                            unpublishedCustomDraft.definition.id
+                          }」草稿已就绪`
+                        : ""}
                   </span>
                 ) : (
-                  <span>当前尚未有自定义业务 Agent 上线（内置默认助手已在工作台可用）</span>
+                  <span>
+                    自带用户端已关闭（访问 <code>/app</code> 返回 404）；可通过 API Key
+                    调用全部已发布 Agent
+                  </span>
                 )}
               </div>
             </div>
             <div className="start-step-actions">
               {latestPublishedCustomAgent ? (
                 <>
+                  {userAppEnabled && (
+                    <Button size="small" type="primary" href="/app">
+                      打开用户端 <ExportOutlined />
+                    </Button>
+                  )}
                   <Button
                     size="small"
-                    type="primary"
-                    href={`/app?agent=${encodeURIComponent(latestPublishedCustomAgent.definition.id)}`}
+                    type={userAppEnabled ? "default" : "primary"}
+                    onClick={() => onNavigate("/user-app")}
                   >
-                    在工作台打开 <ExportOutlined />
+                    前往用户端设置
                   </Button>
-                  <Button
-                    size="small"
-                    onClick={() =>
-                      onNavigate(
-                        `/agent-definitions/${encodeURIComponent(latestPublishedCustomAgent.definition.id)}`,
-                      )
-                    }
-                  >
-                    管理 Agent
+                  <Button size="small" onClick={() => onNavigate("/integration-api-keys")}>
+                    API Key
                   </Button>
                 </>
               ) : unpublishedCustomDraft ? (
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() =>
-                    onNavigate(
-                      `/agent-definitions/${encodeURIComponent(unpublishedCustomDraft.definition.id)}`,
-                    )
-                  }
-                >
-                  前往发布
-                </Button>
+                <>
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() =>
+                      onNavigate(
+                        `/agent-definitions/${encodeURIComponent(unpublishedCustomDraft.definition.id)}`,
+                      )
+                    }
+                  >
+                    前往发布
+                  </Button>
+                  <Button size="small" onClick={() => onNavigate("/user-app")}>
+                    用户端设置
+                  </Button>
+                </>
               ) : (
-                <Button size="small" href="/app">
-                  打开工作台 <ExportOutlined />
-                </Button>
+                <>
+                  <Button size="small" onClick={() => onNavigate("/user-app")}>
+                    用户端设置
+                  </Button>
+                  {userAppEnabled && (
+                    <Button size="small" href="/app">
+                      打开用户端 <ExportOutlined />
+                    </Button>
+                  )}
+                </>
               )}
             </div>
           </li>
@@ -375,6 +410,8 @@ export function AdminStartPage({
                 const displayName = revision?.displayName ?? definition.id;
                 const isBuiltin = definition.id === BUILTIN_AGENT_ID;
                 const isPublished = definition.status === "published";
+                const isBound = definition.id === boundAgentId;
+                const isLiveInUserApp = isBound && userAppEnabled && isPublished;
                 const avatarChar = Array.from(displayName)[0] ?? "A";
                 return (
                   <li key={definition.id} className="start-agent-row">
@@ -393,19 +430,25 @@ export function AdminStartPage({
                             {revision ? ` · 第 ${revision.revision} 版` : ""}
                           </Tag>
                           {isBuiltin && <Tag>平台内置</Tag>}
+                          {isLiveInUserApp && <Tag color="success">用户端使用中</Tag>}
+                          {isBound && !userAppEnabled && isPublished && (
+                            <Tag color="warning">已绑定·用户端关闭</Tag>
+                          )}
                         </div>
                         <div className="start-agent-meta">
-                          更新于 {formatAgentTimestamp(definition.updatedAt)}
+                          {isLiveInUserApp
+                            ? "自带用户端（/app）与 API 可用"
+                            : isPublished
+                              ? "可通过 API Key 调用"
+                              : "发布后可绑定用户端或供 API 调用"}{" "}
+                          · 更新于 {formatAgentTimestamp(definition.updatedAt)}
                         </div>
                       </div>
                     </div>
                     <div className="start-agent-actions">
-                      {isPublished && (
-                        <Button
-                          size="small"
-                          href={`/app?agent=${encodeURIComponent(definition.id)}`}
-                        >
-                          工作台 <ExportOutlined />
+                      {isLiveInUserApp && (
+                        <Button size="small" href="/app">
+                          打开用户端 <ExportOutlined />
                         </Button>
                       )}
                       <Button

@@ -1573,46 +1573,40 @@ export function formatArtifactSize(sizeBytes: number): string {
 }
 
 export function NewThreadAgentWelcome({
-  agents,
-  selectedAgentId,
-  onSelect,
+  agent,
   onSuggestedQuestion,
 }: {
-  readonly agents: readonly AvailableAgent[];
-  readonly selectedAgentId: string;
-  readonly onSelect: (agentId: string) => void;
+  readonly agent?: AvailableAgent | undefined;
   readonly onSuggestedQuestion: (question: string) => void;
 }) {
-  const selected = agents.find((agent) => agent.id === selectedAgentId);
+  if (agent === undefined) return null;
+  const description = agent.description.trim();
+  const welcomeMessage = agent.welcomeMessage?.trim();
+  const hasContent =
+    description.length > 0 ||
+    (welcomeMessage !== undefined && welcomeMessage.length > 0) ||
+    agent.suggestedQuestions.length > 0;
+  if (!hasContent) return null;
   return (
     <div className="new-thread-agent-welcome">
-      {agents.length > 1 && (
-        <label className="agent-picker">
-          <span>选择 Agent</span>
-          <select
-            aria-label="选择 Agent"
-            value={selectedAgentId}
-            onChange={(event) => onSelect(event.target.value)}
-          >
-            {agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+      {description.length > 0 && <p className="agent-welcome-description">{description}</p>}
+      {welcomeMessage && welcomeMessage !== description && (
+        <p className="agent-welcome-message">{welcomeMessage}</p>
       )}
-      {selected?.welcomeMessage && <p>{selected.welcomeMessage}</p>}
-      {selected?.suggestedQuestions.map((question) => (
-        <button
-          type="button"
-          className="suggested-question"
-          key={question}
-          onClick={() => onSuggestedQuestion(question)}
-        >
-          {question}
-        </button>
-      ))}
+      {agent.suggestedQuestions.length > 0 && (
+        <section className="agent-welcome-questions" aria-label="推荐问题">
+          {agent.suggestedQuestions.map((question) => (
+            <button
+              type="button"
+              className="suggested-question"
+              key={question}
+              onClick={() => onSuggestedQuestion(question)}
+            >
+              {question}
+            </button>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

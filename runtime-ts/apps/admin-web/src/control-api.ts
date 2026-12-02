@@ -53,6 +53,19 @@ import {
   findLocalPiModelCatalogModels,
   listLocalPiModelCatalogProviders,
 } from "./pi-model-catalog.js";
+import {
+  createDegradedUserAppSettings,
+  formatBoundAgentConflictMessage,
+  normalizeUserAppSettings,
+  serializeUserAppUpdatePayload,
+  USER_APP_BOUND_ERROR_CODE,
+  USER_APP_SETTINGS_PATH,
+  type UpdateIdentityWithCustomOidcRequest,
+  type UpdateUserAppSettingsInput,
+  type UserAppSettingsDto,
+} from "./user-app-api.js";
+
+export type AdminCreateAgentDefinitionInput = AdminCreateAgentDefinition;
 
 interface SuccessEnvelope<T> {
   readonly data: T;
@@ -63,7 +76,11 @@ interface ListEnvelope<T> {
 }
 
 interface ErrorEnvelope {
-  readonly error?: { readonly message?: string; readonly retryable?: boolean };
+  readonly error?: {
+    readonly code?: string;
+    readonly message?: string;
+    readonly retryable?: boolean;
+  };
 }
 
 function messageFor(status: number): string {
@@ -179,16 +196,20 @@ export class AdminControlApi {
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const failure = body as ErrorEnvelope | undefined;
+      const code = failure?.error?.code;
       const retryable = failure?.error?.retryable ?? response.status >= 500;
       if (requestFingerprint !== undefined && !retryable) {
         this.pendingIdempotencyKeys.delete(requestFingerprint);
       }
       throw new AdminApiError(
-        response.status === 400 && failure?.error?.message !== undefined
-          ? failure.error.message
-          : messageFor(response.status),
+        response.status === 409 && code === USER_APP_BOUND_ERROR_CODE
+          ? formatBoundAgentConflictMessage()
+          : response.status === 400 && failure?.error?.message !== undefined
+            ? failure.error.message
+            : messageFor(response.status),
         response.status,
         retryable,
+        code,
       );
     }
     if (typeof body !== "object" || body === null || !("data" in body)) {
@@ -342,7 +363,7 @@ export class AdminControlApi {
   }
 
   createAgentDefinition(
-    input: AdminCreateAgentDefinition,
+    input: AdminCreateAgentDefinitionInput,
   ): Promise<{ definition: AgentDefinitionDto; revision: AgentRevisionDto }> {
     return this.request("/agent-definitions", { method: "POST", body: JSON.stringify(input) });
   }
@@ -370,6 +391,26 @@ export class AdminControlApi {
       method: "POST",
       body: JSON.stringify(input),
     });
+  }
+
+  async getUserAppSettings(): Promise<UserAppSettingsDto> {
+    try {
+      const raw = await this.request<unknown>(USER_APP_SETTINGS_PATH, { cache: "no-store" });
+      return normalizeUserAppSettings(raw);
+    } catch (reason) {
+      if (reason instanceof AdminApiError && reason.status === 404) {
+        return createDegradedUserAppSettings();
+      }
+      throw reason;
+    }
+  }
+
+  async updateUserAppSettings(input: UpdateUserAppSettingsInput): Promise<UserAppSettingsDto> {
+    const raw = await this.request<unknown>(USER_APP_SETTINGS_PATH, {
+      method: "PUT",
+      body: JSON.stringify(serializeUserAppUpdatePayload(input)),
+    });
+    return normalizeUserAppSettings(raw);
   }
 
   overview(): Promise<AdminControlOverviewDto> {
@@ -403,7 +444,7 @@ export class AdminControlApi {
   }
 
   updateIdentityConfiguration(
-    input: UpdateIdentityAdminConfigurationRequest,
+    input: UpdateIdentityAdminConfigurationRequest | UpdateIdentityWithCustomOidcRequest,
   ): Promise<IdentityAdminConfigurationDto> {
     return this.request("/identity", { method: "PUT", body: JSON.stringify(input) });
   }
@@ -610,7 +651,13 @@ export type AdminControlApiContract = Pick<
   | "saveRuntimeSettingsConfiguration"
   | "probe"
   | "publish"
->;
+> &
+  Partial<
+    Pick<
+      AdminControlApi,
+      "getUserAppSettings" | "updateUserAppSettings" | "getBranding" | "saveBranding"
+    >
+  >;
 
 function agentPath(id: string): string {
   return `/agent-definitions/${encodeURIComponent(id)}`;

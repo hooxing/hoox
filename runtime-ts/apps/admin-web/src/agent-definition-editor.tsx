@@ -1271,6 +1271,10 @@ export function AgentDefinitionEditor({
                     />
                   </label>
                 </div>
+                <Typography.Text type="secondary">
+                  发布后所有有效 API Key 均可调用此
+                  Agent；如需交付给自带用户端（/app），可在详情页或「用户端设置」中一键绑定。
+                </Typography.Text>
               </div>
             </Card>
 

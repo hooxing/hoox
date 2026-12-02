@@ -18,10 +18,10 @@ export class EvaluationRedesignApiError extends AdminApiError {
     message: string,
     status: number,
     retryable: boolean,
-    readonly code?: string,
+    code?: string,
     readonly details?: EvaluationRedesignErrorDetails,
   ) {
-    super(message, status, retryable);
+    super(message, status, retryable, code);
     this.name = "EvaluationRedesignApiError";
   }
 }

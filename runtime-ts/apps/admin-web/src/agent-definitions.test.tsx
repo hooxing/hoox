@@ -384,10 +384,12 @@ describe("后台 Agent 管理", () => {
     expect(
       view.querySelector(".agent-table colgroup col:last-child")?.getAttribute("style"),
     ).toContain("210px");
-    expect(view.textContent).toContain("工作台");
+    expect(view.textContent).toContain("用户端使用");
     expect(view.textContent).toContain("查看详情");
     expect(view.textContent).toContain("新版助手");
     expect(view.textContent).toContain("草稿专员");
+    expect(view.querySelector('select[aria-label="按可用范围筛选"]')).toBeNull();
+    expect(view.querySelector('a[href*="?agent="]')).toBeNull();
     expect(view.textContent).not.toContain("最近评测通过率");
     expect(view.textContent).not.toContain("发布门槛状态");
     expect(view.textContent).not.toContain("回复语言");
@@ -405,8 +407,11 @@ describe("后台 Agent 管理", () => {
     );
     if (!allPill) throw new Error("缺少全部筛选按钮");
     act(() => allPill.click());
+    const searchInput = view.querySelector<HTMLInputElement>('input[aria-label="搜索 Agent"]');
+    if (!searchInput) throw new Error("缺少搜索框");
+    enter(searchInput, "新版助手");
     expect(view.textContent).toContain("新版助手");
-    expect(view.textContent).toContain("草稿专员");
+    expect(view.textContent).not.toContain("草稿专员");
     expect(view.querySelector('select[aria-label="按可用范围筛选"]')).toBeNull();
   });
 
@@ -483,6 +488,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(evalApi.getGates).not.toHaveBeenCalled();
     expect(evalApi.precheckGates).not.toHaveBeenCalled();
+    expect(list.textContent).toContain("可通过 API Key 调用");
     expect(list.textContent).toContain("第 2 版");
     expect(list.textContent).not.toContain("新建 Agent");
     act(() => button(list, "查看详情").click());
@@ -522,7 +528,7 @@ describe("后台 Agent 管理", () => {
     expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("Agent 管理");
   });
 
-  it("标记草稿必填项并在字段旁提示，允许省略欢迎语和建议问题，且已移除回复语言入口", async () => {
+  it("标记草稿必填项并在字段旁提示，允许省略欢迎语和建议问题，且已移除回复语言与可用范围入口", async () => {
     const onSave = vi.fn<
       (content: AgentRevisionDto["content"], versionNotes?: string) => Promise<void>
     >(async () => undefined);
@@ -537,6 +543,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     expect(page.textContent).not.toContain("回复语言");
+    expect(page.textContent).not.toContain("可用范围");
     const name = field<HTMLInputElement>(page, "显示名称（必填）");
     const instructions = field<HTMLTextAreaElement>(page, "Agent 指令（必填）");
     enter(name, "订单助手");
@@ -1106,6 +1113,48 @@ describe("后台 Agent 管理", () => {
     expect(button(document.body, "确认发布").disabled).toBe(false);
   });
 
+  it("详情页展示交付状态卡片并支持一键设为用户端 Agent，同时移除可用范围配置", async () => {
+    const api = fixture(true);
+    const onUpdateUserApp = vi.fn(async (input) => ({
+      enabled: input.enabled,
+      boundAgentDefinitionId: input.boundAgentDefinitionId,
+      generation: input.expectedGeneration + 1,
+    }));
+    const container = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        userAppSettings={{
+          enabled: true,
+          boundAgentDefinitionId: "agent_default",
+          generation: 4,
+        }}
+        onUpdateUserApp={onUpdateUserApp}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(container.textContent).toContain("交付状态");
+    expect(container.textContent).not.toContain("设置可用范围");
+    expect(container.querySelector('a[href*="?agent="]')).toBeNull();
+    act(() => button(container, "设为用户端 Agent").click());
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("未打开改绑确认弹窗");
+    expect(dialog.textContent).toContain("所有对话（含老对话）都跟随新 Agent");
+    act(() => button(dialog, `确认切换为「${current.content.displayName}」`).click());
+    await settle();
+    expect(onUpdateUserApp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedGeneration: 4,
+        enabled: true,
+        boundAgentDefinitionId: definition.id,
+      }),
+    );
+  });
+
   it("紧急撤销必须显式确认并告知在途 Run 的后果", async () => {
     const api = fixture(true);
     const container = render(
@@ -1138,6 +1187,38 @@ describe("后台 Agent 管理", () => {
   });
 
   it("写入结果未知时重试保留幂等键和请求内容", async () => {
+    const updatedUserApp = {
+      enabled: true,
+      boundAgentDefinitionId: definition.id,
+      generation: 4,
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(Response.json({ data: updatedUserApp }));
+    const api = new AdminControlApi(
+      fetcher,
+      undefined,
+      () => "agent-web-idempotency",
+      () => undefined,
+    );
+    const save = () =>
+      api.updateUserAppSettings({
+        expectedGeneration: 3,
+        requestId: "req_user_app_retry",
+        enabled: true,
+        boundAgentDefinitionId: definition.id,
+      });
+    await expect(save()).rejects.toMatchObject({ retryable: true });
+    await expect(save()).resolves.toEqual(updatedUserApp);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/v1/admin/control/user-app");
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+      "agent-web-idempotency",
+    );
+    expect(fetcher.mock.calls[0]).toEqual(fetcher.mock.calls[1]);
+  });
+
+  it("停用写入结果未知时重试保留幂等键和请求内容", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockRejectedValueOnce(new Error("network"))
@@ -2061,6 +2142,11 @@ describe("后台 Agent 管理", () => {
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "保留中的自定义 Harness");
 
+    // 切到概览：脏稿期间基线变更入口（如设为用户端 Agent）必须禁用，保持未保存改动。
+    clickTab(container, "概览");
+    await settle();
+    expect(container.textContent).not.toContain("设置可用范围");
+
     // 切到版本与发布：撤销按钮在脏稿期间必须禁用并提示「请先保存或放弃草稿」。
     clickTab(container, "版本与发布");
     await settle();
@@ -2579,6 +2665,60 @@ describe("后台 Agent 管理", () => {
     }
   });
 
+  it("基线停用操作在临时断开时保留；保存及基线刷新完成前不能开启草稿编辑", async () => {
+    const api = fixture(true);
+    const evaluation = evaluationFixture();
+    const updated =
+      Promise.withResolvers<Awaited<ReturnType<typeof api.deactivateAgentDefinition>>>();
+    const history = Promise.withResolvers<Awaited<ReturnType<typeof api.listAgentRevisions>>>();
+    api.deactivateAgentDefinition.mockReturnValueOnce(updated.promise);
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluation}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    act(() => button(view, "停用 Agent").click());
+    await settle();
+    const confirm = button(document.body, "确认停用");
+    await failAccessReview(api);
+    await assertReconnectAndSubmit(view, confirm, () => {
+      expect(api.deactivateAgentDefinition).not.toHaveBeenCalled();
+    });
+    expect(api.deactivateAgentDefinition).toHaveBeenCalledExactlyOnceWith(definition.id, {
+      expectedGeneration: definition.generation,
+    });
+
+    const edit = button(view, "编辑为新草稿");
+    expect(edit.disabled).toBe(true);
+    api.listAgentRevisions.mockReturnValueOnce(history.promise);
+    const generation = definition.generation + 1;
+    await act(async () => updated.resolve({ ...definition, status: "disabled", generation }));
+    await settle();
+    expect(edit.disabled).toBe(true);
+    await act(async () =>
+      history.resolve({
+        definition: { ...definition, status: "disabled", generation },
+        items: [summary(current)],
+      }),
+    );
+    await settle();
+    expect(edit.disabled).toBe(false);
+    act(() => edit.click());
+    await settle();
+    enter(field<HTMLInputElement>(view, "显示名称"), "基于更新完毕的基线");
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledExactlyOnceWith(
+      definition.id,
+      expect.objectContaining({ expectedGeneration: generation }),
+    );
+  });
+
   it("跨标签的脏草稿禁止修改基线操作，且可以用原基线保存草稿", async () => {
     const api = fixture(true);
     const evaluation = evaluationFixture();
@@ -3062,6 +3202,11 @@ describe("后台 Agent 管理", () => {
         api={api}
         evaluationRedesignApi={evalApi}
         destination={{ kind: "detail", id: pubDefinition.id }}
+        userAppSettings={{
+          enabled: true,
+          boundAgentDefinitionId: pubDefinition.id,
+          generation: 1,
+        }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
       />,
@@ -3070,11 +3215,10 @@ describe("后台 Agent 管理", () => {
 
     // 不应因为存在更早的旧草稿而弹出黄色催发布横幅
     expect(container.textContent).not.toContain("尚未发布，工作台当前仍使用");
-    // 已发布详情头提供工作台直达链接
-    const workbenchLink = container.querySelector<HTMLAnchorElement>(
-      `a[href="/app?agent=${pubDefinition.id}"]`,
-    );
-    expect(workbenchLink).not.toBeNull();
+    // 已绑定用户端时详情头提供纯净 /app 入口，绝不拼 ?agent=
+    expect(container.querySelector('a[href*="?agent="]')).toBeNull();
+    const userAppLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
+    expect(userAppLink).not.toBeNull();
     // 维护人展示 createdByDisplayName，绝不泄漏原始 UUID
     expect(container.textContent).toContain("林晓");
     expect(container.textContent).not.toContain("usr_01955555-aaaa");
@@ -3114,7 +3258,7 @@ describe("后台 Agent 管理", () => {
       expect.any(Object),
     );
     expect(container.textContent).toContain("已发布上线");
-    expect(container.textContent).toContain("复制工作台链接");
+    expect(container.textContent).toContain("复制 /app 链接");
   });
 
   it("未发布草稿详情使用「草稿」表述，不误称「线上」", async () => {

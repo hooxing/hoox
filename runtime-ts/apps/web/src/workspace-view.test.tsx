@@ -390,50 +390,33 @@ describe("工作台展示组件", () => {
     }
   });
 
-  it("多 Agent 时显示选择器、欢迎语和可填入输入框的建议问题", () => {
-    const salesAgent = {
-      id: "agent_sales",
-      displayName: "销售助手",
-      description: "销售",
-      welcomeMessage: "想跟进哪位客户？",
-      suggestedQuestions: ["整理本周线索"],
+  it("欢迎页展示绑定 Agent 的简介、开场白和可填入输入框的推荐问题，且不渲染 Agent 选择器", () => {
+    const boundAgent = {
+      id: "agent_legal",
+      displayName: "法务合规顾问",
+      description: "审阅采购、SaaS 与保密协议条款，输出风险评级与修订建议。",
+      welcomeMessage: "发来合同文本或合规问题，我来按公司审阅口径标出风险条款。",
+      suggestedQuestions: ["核查这份补充协议里的违约责任上限", "整理保密协议签署前自查清单"],
     };
-    const agents = [
-      { id: "agent_default", displayName: "默认助手", description: "默认", suggestedQuestions: [] },
-      salesAgent,
-    ];
-    const onSelect = vi.fn();
     const onSuggestedQuestion = vi.fn();
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
       act(() =>
         root.render(
-          <NewThreadAgentWelcome
-            agents={agents}
-            selectedAgentId="agent_sales"
-            onSelect={onSelect}
-            onSuggestedQuestion={onSuggestedQuestion}
-          />,
-        ),
-      );
-      expect(container.querySelector("select")?.value).toBe("agent_sales");
-      expect(container.textContent).toContain("想跟进哪位客户？");
-      const suggestion = container.querySelector(".suggested-question");
-      expect(suggestion?.textContent).toBe("整理本周线索");
-      act(() => suggestion?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-      expect(onSuggestedQuestion).toHaveBeenCalledWith("整理本周线索");
-      act(() =>
-        root.render(
-          <NewThreadAgentWelcome
-            agents={[salesAgent]}
-            selectedAgentId="agent_sales"
-            onSelect={onSelect}
-            onSuggestedQuestion={onSuggestedQuestion}
-          />,
+          <NewThreadAgentWelcome agent={boundAgent} onSuggestedQuestion={onSuggestedQuestion} />,
         ),
       );
       expect(container.querySelector("select")).toBeNull();
+      expect(container.textContent).toContain("审阅采购、SaaS 与保密协议条款");
+      expect(container.textContent).toContain("发来合同文本或合规问题");
+      const suggestions = [...container.querySelectorAll<HTMLButtonElement>(".suggested-question")];
+      expect(suggestions.map((item) => item.textContent)).toEqual([
+        "核查这份补充协议里的违约责任上限",
+        "整理保密协议签署前自查清单",
+      ]);
+      act(() => suggestions[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(onSuggestedQuestion).toHaveBeenCalledWith("核查这份补充协议里的违约责任上限");
     } finally {
       act(() => root.unmount());
     }

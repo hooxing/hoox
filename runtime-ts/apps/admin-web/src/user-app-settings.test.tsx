@@ -1,0 +1,548 @@
+// @vitest-environment jsdom
+
+import type {
+  AdminAgentDefinitionList,
+  AgentDefinitionDto,
+  AgentRevisionDto,
+  IdentityAdminConfigurationDto,
+} from "@hoox/protocol";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
+import { App } from "./app.js";
+import { AgentDefinitionsPage } from "./agent-definitions.js";
+import {
+  AdminControlApi,
+  type AdminControlApiContract,
+  type AgentDefinitionApiContract,
+} from "./control-api.js";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import {
+  CUSTOM_OIDC_CALLBACK_PATH,
+  serializeUserAppUpdatePayload,
+  USER_APP_BOUND_ERROR_CODE,
+  type UserAppSettingsDto,
+} from "./user-app-api.js";
+import { UserAppSettingsPage } from "./user-app-settings.js";
+
+const roots: Root[] = [];
+const clients: QueryClient[] = [];
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+
+afterEach(() => {
+  for (const root of roots.splice(0)) act(() => root.unmount());
+  for (const client of clients.splice(0)) client.clear();
+  document.body.replaceChildren();
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+function mount(node: React.ReactNode): HTMLDivElement {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  clients.push(client);
+  const root = createRoot(container);
+  roots.push(root);
+  act(() => root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
+  return container;
+}
+
+function findButton(root: ParentNode, text: string): HTMLButtonElement {
+  const match = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.replace(/\s+/gu, " ").trim() === text,
+  );
+  if (!match) {
+    throw new Error(`未找到按钮：${text}`);
+  }
+  return match;
+}
+
+function setInputValue(control: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const prototype =
+    control instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(control, value);
+  control.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+const legalDefinition: AgentDefinitionDto = {
+  id: "agent_legal_compliance",
+  status: "published",
+  currentRevisionId: "arev_legal_3",
+  generation: 5,
+  createdAt: "2026-11-20T09:00:00.000Z",
+  updatedAt: "2026-11-30T10:00:00.000Z",
+};
+
+const supportDefinition: AgentDefinitionDto = {
+  id: "agent_support_engineer",
+  status: "published",
+  currentRevisionId: "arev_support_2",
+  generation: 3,
+  createdAt: "2026-11-22T09:00:00.000Z",
+  updatedAt: "2026-11-29T10:00:00.000Z",
+};
+
+const draftDefinition: AgentDefinitionDto = {
+  id: "agent_bid_proposal",
+  status: "draft",
+  generation: 1,
+  createdAt: "2026-11-30T09:00:00.000Z",
+  updatedAt: "2026-12-01T08:00:00.000Z",
+};
+
+const legalRevision: AgentRevisionDto = {
+  id: "arev_legal_3",
+  definitionId: legalDefinition.id,
+  revision: 3,
+  status: "published",
+  digest: "a".repeat(64),
+  createdAt: "2026-11-30T10:00:00.000Z",
+  createdBy: "林致远",
+  versionNotes: "补充数据跨境传输与违约责任上限审阅口径",
+  content: {
+    displayName: "法务合规顾问",
+    description: "审阅采购、SaaS 与保密协议条款，输出风险评级与修订建议。",
+    welcomeMessage: "你好，发来合同文本或合规问题，我会按公司审阅口径标出风险条款。",
+    suggestedQuestions: ["核查这份补充协议里的违约责任上限"],
+    operatorInstructions: "按高风险、中风险、提示项分级输出审阅结论。",
+    model: { mode: "platform_default" },
+    tools: { mode: "platform_default" },
+    skillVersions: [],
+    includeTenantSkills: true,
+    sandboxIdleAction: "pause",
+    memory: { mode: "platform_default" },
+  },
+};
+
+function makeAgentList(): AdminAgentDefinitionList {
+  return {
+    canManage: true,
+    defaultHarnessPrompt: "平台默认规则",
+    builtinToolLimit: ["read", "write"],
+    pinnedModelOptions: [],
+    externalToolOptions: [],
+    skillOptions: [],
+    items: [
+      {
+        definition: legalDefinition,
+        revision: {
+          id: "arev_legal_3",
+          definitionId: legalDefinition.id,
+          revision: 3,
+          status: "published",
+          displayName: "法务合规顾问",
+          versionNotes: "补充数据跨境传输与违约责任上限审阅口径",
+          digest: "a".repeat(64),
+          createdAt: "2026-11-30T10:00:00.000Z",
+          createdBy: "林致远",
+        },
+      },
+      {
+        definition: supportDefinition,
+        revision: {
+          id: "arev_support_2",
+          definitionId: supportDefinition.id,
+          revision: 2,
+          status: "published",
+          displayName: "客户支持工程师",
+          versionNotes: "接入工单状态查询与错误码排查知识库",
+          digest: "b".repeat(64),
+          createdAt: "2026-11-29T10:00:00.000Z",
+          createdBy: "陈嘉豪",
+        },
+      },
+      {
+        definition: draftDefinition,
+        revision: {
+          id: "arev_bid_1",
+          definitionId: draftDefinition.id,
+          revision: 1,
+          status: "draft",
+          displayName: "招投标方案助手",
+          versionNotes: "初版草稿，待补充行业案例",
+          digest: "c".repeat(64),
+          createdAt: "2026-12-01T08:00:00.000Z",
+          createdBy: "林致远",
+        },
+      },
+    ],
+  };
+}
+
+function makeIdentity(extra?: Record<string, unknown>): IdentityAdminConfigurationDto {
+  return {
+    versionToken: 4,
+    emailPasswordEnabled: true,
+    emailVerificationEnabled: false,
+    smtpPort: 465,
+    smtpSecure: true,
+    smtpPasswordConfigured: false,
+    registrationEnabled: true,
+    phoneEnabled: false,
+    smsWebhookSecretConfigured: false,
+    providers: [
+      { key: "google", enabled: false, clientId: "", secretConfigured: false },
+      { key: "github", enabled: false, clientId: "", secretConfigured: false },
+      { key: "wechat", enabled: true, clientId: "wx8f21a904c3b1e72d", secretConfigured: true },
+      { key: "qq", enabled: false, clientId: "", secretConfigured: false },
+    ],
+    ...extra,
+  } as IdentityAdminConfigurationDto;
+}
+
+describe("P3 后台用户端设置与导航收敛", () => {
+  it("支持关闭用户端二次确认与改绑 Agent 确认弹窗", async () => {
+    const initialUserApp: UserAppSettingsDto = {
+      enabled: true,
+      boundAgentDefinitionId: legalDefinition.id,
+      generation: 2,
+      agent: {
+        id: legalDefinition.id,
+        displayName: "法务合规顾问",
+        status: "published",
+        currentRevision: 3,
+      },
+    };
+    const updateUserAppSettings = vi.fn(async (input) => ({
+      enabled: input.enabled,
+      boundAgentDefinitionId: input.boundAgentDefinitionId,
+      generation: input.expectedGeneration + 1,
+    }));
+    const onUserAppChanged = vi.fn();
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => initialUserApp),
+      updateUserAppSettings,
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+      updateIdentityConfiguration: vi.fn(async () => makeIdentity()),
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = mount(
+      <UserAppSettingsPage
+        controlApi={controlApi}
+        agentApi={agentApi}
+        onUserAppChanged={onUserAppChanged}
+      />,
+    );
+    await settle();
+
+    expect(container.textContent).toContain("法务合规顾问");
+    expect(container.textContent).toContain("当前用户端使用中");
+    expect(container.textContent).toContain("所有对话（含历史老对话）都会跟随新 Agent");
+
+    // 点击切换为「客户支持工程师」并确认改绑弹窗
+    act(() => findButton(container, "切换为此 Agent").click());
+    await settle();
+    const rebindDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!rebindDialog) throw new Error("未打开改绑确认弹窗");
+    expect(rebindDialog.textContent).toContain("确认更换用户端绑定的 Agent");
+    expect(rebindDialog.textContent).toContain("旧 Agent 的工具调用记录会自动转为普通文字");
+    act(() => findButton(rebindDialog, "确认切换为「客户支持工程师」").click());
+    await settle();
+    expect(updateUserAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedGeneration: 2,
+        enabled: true,
+        boundAgentDefinitionId: supportDefinition.id,
+      }),
+    );
+    expect(onUserAppChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ boundAgentDefinitionId: supportDefinition.id, generation: 3 }),
+    );
+
+    // 关闭用户端弹出 404 影响确认窗
+    const switchBtn = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="关闭自带用户端"]',
+    );
+    expect(switchBtn).not.toBeNull();
+    act(() => switchBtn?.click());
+    await settle();
+    const disableDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!disableDialog) throw new Error("未打开关闭用户端确认弹窗");
+    expect(disableDialog.textContent).toContain(
+      "用户端页面（/app）与产品介绍首页（/）将直接返回 HTTP 404",
+    );
+    act(() => findButton(disableDialog, "确认关闭用户端").click());
+    await settle();
+    expect(updateUserAppSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        expectedGeneration: 3,
+        enabled: false,
+        boundAgentDefinitionId: supportDefinition.id,
+      }),
+    );
+  });
+
+  it("账号方式页签支持自带注册登录与自定义 OIDC / OAuth 2.0 表单提交", async () => {
+    const updateIdentityConfiguration = vi.fn(async () =>
+      makeIdentity({
+        customOidc: {
+          enabled: true,
+          displayName: "青禾统一账号登录",
+          protocol: "oidc",
+          issuerUrl: "https://sso.qinghe-legal.cn",
+          clientId: "hoox-legal-web",
+          secretConfigured: true,
+          scopes: ["openid", "profile", "email"],
+          disableBuiltinLogin: true,
+        },
+      }),
+    );
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+      updateIdentityConfiguration,
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = mount(
+      <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} initialTab="auth" />,
+    );
+    await settle();
+
+    // 默认在自带注册登录模式，复用现有 IdentityConfigurationPanel
+    expect(container.textContent).toContain("基础访问策略");
+
+    // 切换到「接开发者自己的登录」
+    const externalToggle = [
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+    ].find((btn) => btn.textContent?.includes("接开发者自己的登录"));
+    expect(externalToggle).toBeDefined();
+    act(() => externalToggle?.click());
+    await settle();
+
+    // 启用自定义 OIDC 并填写字段
+    const enableToggle = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="开启自定义 OIDC / OAuth 2.0 登录"]',
+    );
+    expect(enableToggle).not.toBeNull();
+    act(() => enableToggle?.click());
+
+    const issuerInput = container.querySelector<HTMLInputElement>(
+      'input[placeholder="https://sso.company.cn"]',
+    );
+    const clientIdInput = container.querySelector<HTMLInputElement>(
+      'input[placeholder="填写身份源 Client ID"]',
+    );
+    const secretInput = container.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!issuerInput || !clientIdInput || !secretInput) {
+      throw new Error("自定义 OIDC 表单字段缺失");
+    }
+
+    act(() => {
+      setInputValue(issuerInput, "https://sso.qinghe-legal.cn");
+      setInputValue(clientIdInput, "hoox-legal-web");
+      setInputValue(secretInput, "oidc_secret_value_2026");
+    });
+
+    const form = container.querySelector<HTMLFormElement>("form.user-app-oidc-form");
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle();
+
+    expect(updateIdentityConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedVersionToken: 4,
+        customOidc: expect.objectContaining({
+          enabled: true,
+          protocol: "oidc",
+          issuerUrl: "https://sso.qinghe-legal.cn",
+          clientId: "hoox-legal-web",
+          clientSecret: "oidc_secret_value_2026",
+          scopes: ["openid", "profile", "email"],
+          disableBuiltinLogin: true,
+        }),
+      }),
+    );
+  });
+
+  it("导航将用户端放在上线与运行首位，/identity 与 /branding 兼容重定向，关闭态顶栏不指向 /app", async () => {
+    const controlApi = {
+      getControlAccess: vi.fn(async () => ({ allowed: true })),
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: false,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+      updateIdentityConfiguration: vi.fn(async () => makeIdentity()),
+    } as unknown as AdminControlApiContract;
+    const skillApi = {
+      listSubmissions: vi.fn(async () => ({ items: [] })),
+      getSubmission: vi.fn(),
+      createSubmission: vi.fn(),
+      submitSubmission: vi.fn(),
+      reviewSubmission: vi.fn(),
+      publishSubmission: vi.fn(),
+      revokeSubmission: vi.fn(),
+      getPublicationAccess: vi.fn(async () => ({ role: "admin", namespaces: [] })),
+    } as unknown as SkillAdminApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    act(() =>
+      root.render(
+        <App
+          apiClient={skillApi}
+          controlApi={controlApi}
+          agentApi={agentApi}
+          initialPath="/identity"
+        />,
+      ),
+    );
+    await settle();
+
+    // /identity 已重定向到 /user-app?tab=auth，菜单中展示「用户端 · 已关闭」且顶栏不再提供 /app 链接
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("用户端");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("已关闭");
+    expect(container.querySelector(".platform-header a[href='/app']")).toBeNull();
+    expect(container.querySelector(".platform-header")?.textContent).toContain("用户端已关闭");
+    expect(container.textContent).toContain("自带注册登录");
+  });
+
+  it("停用正被用户端绑定的 Agent 返回 409 时提示先改绑或关闭用户端", async () => {
+    const onOpenUserAppSettings = vi.fn();
+    const api = {
+      getAgentAccess: vi.fn(async () => ({ canRead: true, canWrite: true, canPublish: true })),
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+      listAgentRevisions: vi.fn(async () => ({
+        definition: legalDefinition,
+        items: [
+          {
+            id: legalRevision.id,
+            definitionId: legalDefinition.id,
+            revision: 3,
+            status: "published" as const,
+            displayName: "法务合规顾问",
+            digest: legalRevision.digest,
+            createdAt: legalRevision.createdAt,
+            createdBy: legalRevision.createdBy,
+          },
+        ],
+      })),
+      readAgentRevision: vi.fn(async () => legalRevision),
+      createAgentDefinition: vi.fn(),
+      saveAgentRevision: vi.fn(),
+      deactivateAgentDefinition: vi.fn(async () => {
+        throw new AdminApiError(
+          "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。",
+          409,
+          false,
+          USER_APP_BOUND_ERROR_CODE,
+        );
+      }),
+      revokeAgentRevision: vi.fn(),
+      exportAgentConfiguration: vi.fn(async () => "schemaVersion: 1\n"),
+      validateAgentConfiguration: vi.fn(async () => ({ valid: true })),
+      importAgentConfiguration: vi.fn(),
+    } satisfies AgentDefinitionApiContract;
+    const evaluationApi = {
+      listSuites: vi.fn(async () => ({ canCreate: true, items: [] })),
+      listBatches: vi.fn(async () => ({ items: [] })),
+    } as unknown as EvaluationRedesignApiContract;
+
+    const container = mount(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationApi}
+        destination={{ kind: "detail", id: legalDefinition.id }}
+        userAppSettings={{
+          enabled: true,
+          boundAgentDefinitionId: legalDefinition.id,
+          generation: 3,
+        }}
+        onOpenUserAppSettings={onOpenUserAppSettings}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    expect(container.textContent).toContain("用户端使用中");
+    expect(container.textContent).toContain("交付状态");
+    act(() => findButton(container, "停用 Agent").click());
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("未打开停用确认弹窗");
+    expect(dialog.textContent).toContain("该 Agent 正被自带用户端使用");
+    act(() => findButton(dialog, "确认停用").click());
+    await settle();
+    expect(dialog.textContent).toContain("请先在「用户端设置」更换绑定或关闭用户端");
+    act(() => findButton(dialog, "前往用户端设置").click());
+    expect(onOpenUserAppSettings).toHaveBeenCalledOnce();
+  });
+
+  it("控制面适配器正确处理 404 优雅降级与 409 AGENT_BOUND_TO_USER_APP 错误码", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { code: USER_APP_BOUND_ERROR_CODE, message: "bound", retryable: false },
+          }),
+          { status: 409 },
+        ),
+      );
+    const controlApi = new AdminControlApi(fetcher, undefined, undefined, () => undefined);
+    const degraded = await controlApi.getUserAppSettings();
+    expect(degraded).toMatchObject({
+      enabled: true,
+      boundAgentDefinitionId: "agent_default",
+      degraded: true,
+    });
+    expect(
+      serializeUserAppUpdatePayload({
+        expectedGeneration: 3,
+        requestId: "req_contract_check",
+        enabled: true,
+        boundAgentDefinitionId: "agent_legal_compliance",
+      }),
+    ).toEqual({
+      expectedGeneration: 3,
+      requestId: "req_contract_check",
+      enabled: true,
+      agentDefinitionId: "agent_legal_compliance",
+    });
+    expect(CUSTOM_OIDC_CALLBACK_PATH).toBe("/api/auth/callback/custom");
+    await expect(
+      controlApi.deactivateAgentDefinition("agent_legal_compliance", { expectedGeneration: 5 }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: USER_APP_BOUND_ERROR_CODE,
+      message: "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。",
+    });
+  });
+});

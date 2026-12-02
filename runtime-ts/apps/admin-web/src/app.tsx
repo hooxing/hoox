@@ -2,7 +2,6 @@ import {
   AppstoreAddOutlined,
   AuditOutlined,
   BarChartOutlined,
-  BgColorsOutlined,
   BulbOutlined,
   ClusterOutlined,
   CompassOutlined,
@@ -11,6 +10,7 @@ import {
   DashboardOutlined,
   ExperimentOutlined,
   ExportOutlined,
+  GlobalOutlined,
   IdcardOutlined,
   KeyOutlined,
   LineChartOutlined,
@@ -18,14 +18,13 @@ import {
   MenuUnfoldOutlined,
   PlayCircleOutlined,
   RobotOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
   ShareAltOutlined,
   TeamOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
 import type { SkillPublicationStatus } from "@hoox/protocol";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +39,6 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { BrandingSettings } from "./branding-settings.js";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
 import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
@@ -83,6 +81,12 @@ import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
 import { extractSkillMetadataPrefill, SkillMetadataError } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
 import { AdminStartPage } from "./start-page.js";
+import {
+  createDegradedUserAppSettings,
+  type UpdateUserAppSettingsInput,
+  type UserAppSettingsDto,
+} from "./user-app-api.js";
+import { UserAppSettingsPage, type UserAppSettingsTab } from "./user-app-settings.js";
 
 const defaultApi = new SkillAdminApi();
 const defaultRunApi = new RunExplorerApi();
@@ -1085,11 +1089,9 @@ const platformNavigationItems: NonNullable<MenuProps["items"]> = [
   { key: "/overview", icon: <DashboardOutlined />, label: "概览驾驶舱" },
   { key: "/analytics", icon: <BarChartOutlined />, label: "数据运营" },
   { key: "/users", icon: <TeamOutlined />, label: "用户管理" },
-  { key: "/identity", icon: <SafetyCertificateOutlined />, label: "身份与登录" },
   { key: "/memory", icon: <BulbOutlined />, label: "记忆服务" },
   { key: "/sandboxes", icon: <ContainerOutlined />, label: "沙箱服务" },
   { key: "/access-tokens", icon: <IdcardOutlined />, label: "后台访问令牌" },
-  { key: "/branding", icon: <BgColorsOutlined />, label: "品牌设置" },
   { key: "/settings", icon: <ControlOutlined />, label: "运行设置" },
   { key: "/audits", icon: <AuditOutlined />, label: "操作审计" },
 ];
@@ -1103,6 +1105,7 @@ const PLATFORM_MENU_KEYS = new Set(
 function buildAdminNavigation(
   controlAccess: boolean,
   publicationAccess: boolean,
+  userAppEnabled: boolean,
 ): NonNullable<MenuProps["items"]> {
   if (!controlAccess) {
     return publicationAccess
@@ -1144,6 +1147,18 @@ function buildAdminNavigation(
       type: "group",
       label: "上线与运行",
       children: [
+        {
+          key: "/user-app",
+          icon: <GlobalOutlined />,
+          label: (
+            <span className="platform-nav-user-app-label">
+              <span>用户端</span>
+              <span className={`platform-nav-pill ${userAppEnabled ? "is-on" : "is-off"}`}>
+                {userAppEnabled ? "已开启" : "已关闭"}
+              </span>
+            </span>
+          ),
+        },
         { key: "/runs", icon: <LineChartOutlined />, label: "运行记录" },
         { key: "/integration-api-keys", icon: <KeyOutlined />, label: "API Key" },
         { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: "Webhook" },
@@ -1163,7 +1178,11 @@ const pageMetadata: Readonly<
 > = {
   "/start": {
     title: "开始使用",
-    description: "按步骤配置模型、构建 Agent、验证并发布到工作台",
+    description: "按步骤配置模型、构建 Agent、验证并配置用户端或 API",
+  },
+  "/user-app": {
+    title: "用户端",
+    description: "管理自带用户端（/app）的开关、唯一绑定 Agent、账号方式与品牌外观",
   },
   "/overview": {
     title: "概览驾驶舱",
@@ -1180,7 +1199,7 @@ const pageMetadata: Readonly<
   "/evaluations": { title: "评测", description: "管理评测用例与断言，验证 Agent 版本" },
   "/agent-definitions": {
     title: "Agent 管理",
-    description: "管理 Agent 的草稿、已发布版本与租户开放范围",
+    description: "管理 Agent 的草稿、已发布版本与用户端绑定关系",
   },
   "/runs": {
     title: "运行记录",
@@ -1193,10 +1212,6 @@ const pageMetadata: Readonly<
   "/access-tokens": {
     title: "后台访问令牌",
     description: "签发和撤销 CLI 与 CI 的 Agent 配置凭据",
-  },
-  "/identity": {
-    title: "身份与登录",
-    description: "登录方式、开放注册与第三方身份源",
   },
   "/models": {
     title: "模型服务",
@@ -1216,12 +1231,11 @@ const pageMetadata: Readonly<
     description: "查看不可变的控制面变更记录",
   },
   "/settings": { title: "运行设置", description: "在线调整默认工具、任务并发与上下文压缩" },
-  "/branding": { title: "品牌设置", description: "定制产品名、Logo、主题主色与工作台模块" },
 };
 
 const defaultPageMetadata = {
   title: "开始使用",
-  description: "按步骤配置模型、构建 Agent、验证并发布到工作台",
+  description: "按步骤配置模型、构建 Agent、验证并配置用户端或 API",
 } as const;
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
@@ -1439,6 +1453,43 @@ function RunExplorerDetailRoute({
   );
 }
 
+function UserAppSettingsRoute({
+  controlApi,
+  agentApi,
+  userAppSettings,
+  onUserAppChanged,
+}: {
+  readonly controlApi: AdminControlApiContract;
+  readonly agentApi: AgentDefinitionApiContract;
+  readonly userAppSettings?: UserAppSettingsDto | undefined;
+  readonly onUserAppChanged: (next: UserAppSettingsDto) => void;
+}) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab");
+  const initialTab: UserAppSettingsTab =
+    rawTab === "auth" || rawTab === "branding" ? rawTab : "binding";
+  return (
+    <UserAppSettingsPage
+      controlApi={controlApi}
+      agentApi={agentApi}
+      initialTab={initialTab}
+      userAppSettings={userAppSettings}
+      onUserAppChanged={onUserAppChanged}
+      onTabChange={(tab) => {
+        const next = new URLSearchParams(searchParams);
+        if (tab === "binding") next.delete("tab");
+        else next.set("tab", tab);
+        setSearchParams(next, { replace: true });
+      }}
+      onOpenAgent={(definitionId) =>
+        navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
+      }
+      onOpenAgents={() => navigate("/agent-definitions")}
+    />
+  );
+}
+
 function AgentDefinitionsRoute({
   api,
   kind,
@@ -1446,6 +1497,8 @@ function AgentDefinitionsRoute({
   controlApi,
   skillApi,
   canPublishSkills,
+  userAppSettings,
+  onUpdateUserApp,
 }: {
   readonly api: AgentDefinitionApiContract;
   readonly kind: "list" | "create" | "detail";
@@ -1453,6 +1506,10 @@ function AgentDefinitionsRoute({
   readonly controlApi: AdminControlApiContract;
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly canPublishSkills?: boolean | undefined;
+  readonly userAppSettings?: UserAppSettingsDto | undefined;
+  readonly onUpdateUserApp?:
+    | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
+    | undefined;
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
@@ -1498,6 +1555,9 @@ function AgentDefinitionsRoute({
       evaluationRedesignApi={evaluationRedesignApi}
       loadAgentMetrics={loadAgentMetrics}
       loadDefaultModelSummary={loadDefaultModelSummary}
+      userAppSettings={userAppSettings}
+      onUpdateUserApp={onUpdateUserApp}
+      onOpenUserAppSettings={() => navigate("/user-app")}
       {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
       onOpen={(id) =>
@@ -1545,6 +1605,7 @@ function AdminPlatform({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState(false);
   const activeControlApi = controlApi ?? defaultManagementApi;
   const [access, setAccess] = useState<AdminControlAccess>();
@@ -1553,6 +1614,33 @@ function AdminPlatform({
   const [permissionError, setPermissionError] = useState(false);
   const [permissionsReady, setPermissionsReady] = useState(false);
   const [permissionRetry, setPermissionRetry] = useState(0);
+  const userAppQuery = useQuery({
+    queryKey: ["admin-user-app-settings"],
+    enabled: controlAccess && typeof activeControlApi.getUserAppSettings === "function",
+    queryFn: () =>
+      typeof activeControlApi.getUserAppSettings === "function"
+        ? activeControlApi.getUserAppSettings()
+        : Promise.resolve(createDegradedUserAppSettings()),
+    staleTime: 15_000,
+    retry: false,
+  });
+  const userAppSettings = userAppQuery.data;
+  const userAppEnabled = userAppSettings?.enabled ?? true;
+  const handleUserAppChanged = useCallback(
+    (next: UserAppSettingsDto) => {
+      queryClient.setQueryData(["admin-user-app-settings"], next);
+    },
+    [queryClient],
+  );
+  const updateUserApp = useMemo(() => {
+    const updater = activeControlApi.updateUserAppSettings;
+    if (typeof updater !== "function") return undefined;
+    return async (input: UpdateUserAppSettingsInput) => {
+      const updated = await updater.call(activeControlApi, input);
+      queryClient.setQueryData(["admin-user-app-settings"], updated);
+      return updated;
+    };
+  }, [activeControlApi, queryClient]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: permissionRetry 是权限查询失败后的显式重试触发器。
   useEffect(() => {
     let active = true;
@@ -1635,7 +1723,7 @@ function AdminPlatform({
     );
   }
 
-  const allowedNavigation = buildAdminNavigation(controlAccess, publicationAccess);
+  const allowedNavigation = buildAdminNavigation(controlAccess, publicationAccess, userAppEnabled);
   const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor);
   const actorInitial = Array.from(actorDisplayName)[0] ?? "管";
@@ -1709,14 +1797,21 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <a
-              className="platform-workbench-link"
-              href="/app"
-              title="前往最终用户对话工作台（/app）"
-            >
-              <span>打开工作台</span>
-              <ExportOutlined aria-hidden="true" />
-            </a>
+            {userAppEnabled ? (
+              <a className="platform-workbench-link" href="/app" title="前往自带用户端（/app）">
+                <span>打开用户端</span>
+                <ExportOutlined aria-hidden="true" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                className="platform-workbench-link is-disabled"
+                onClick={() => navigate("/user-app")}
+                title="自带用户端已关闭，访问 /app 与 / 将返回 404"
+              >
+                <span>用户端已关闭</span>
+              </button>
+            )}
             <span className="platform-operator" title={access?.actor?.email}>
               <span className="platform-operator-avatar" aria-hidden="true">
                 {actorInitial}
@@ -1745,11 +1840,27 @@ function AdminPlatform({
                       agentApi={agentApi}
                       evaluationApi={evaluationRedesignApi}
                       publicationAccess={publicationAccess}
+                      userAppSettings={userAppSettings}
                       onNavigate={(path) => navigate(path)}
                     />
                   }
                 />
-                <Route path="/branding" element={<BrandingSettings />} />
+                <Route
+                  path="/user-app"
+                  element={
+                    <UserAppSettingsRoute
+                      controlApi={activeControlApi}
+                      agentApi={agentApi}
+                      userAppSettings={userAppSettings}
+                      onUserAppChanged={handleUserAppChanged}
+                    />
+                  }
+                />
+                <Route
+                  path="/branding"
+                  element={<Navigate to="/user-app?tab=branding" replace />}
+                />
+                <Route path="/identity" element={<Navigate to="/user-app?tab=auth" replace />} />
                 <Route
                   path="/access-tokens"
                   element={<AdminAccessTokensPage api={defaultManagementApi} />}
@@ -1780,15 +1891,6 @@ function AdminPlatform({
                   element={
                     <AdminControlConsole
                       view="users"
-                      {...(controlApi === undefined ? {} : { api: controlApi })}
-                    />
-                  }
-                />
-                <Route
-                  path="/identity"
-                  element={
-                    <AdminControlConsole
-                      view="identity"
                       {...(controlApi === undefined ? {} : { api: controlApi })}
                     />
                   }
@@ -1829,6 +1931,8 @@ function AdminPlatform({
                       controlApi={activeControlApi}
                       skillApi={apiClient}
                       canPublishSkills={publicationAccess}
+                      userAppSettings={userAppSettings}
+                      onUpdateUserApp={updateUserApp}
                     />
                   }
                 />
@@ -1842,6 +1946,8 @@ function AdminPlatform({
                       controlApi={activeControlApi}
                       skillApi={apiClient}
                       canPublishSkills={publicationAccess}
+                      userAppSettings={userAppSettings}
+                      onUpdateUserApp={updateUserApp}
                     />
                   }
                 />
@@ -1855,6 +1961,8 @@ function AdminPlatform({
                       controlApi={activeControlApi}
                       skillApi={apiClient}
                       canPublishSkills={publicationAccess}
+                      userAppSettings={userAppSettings}
+                      onUpdateUserApp={updateUserApp}
                     />
                   }
                 />
@@ -2063,12 +2171,20 @@ export function App({
       <main className="admin-login-required" aria-label="后台登录提示">
         <section>
           <p className="eyebrow">{branding.productName} Admin</p>
-          <h1>请先登录 {branding.productName} 工作台</h1>
+          <h1>请先登录 {branding.productName} 管理后台</h1>
           <p>
-            后台不再使用浏览器 Basic 密码框；仅 Demo 管理员的有效 {branding.productName}{" "}
+            后台不再使用浏览器 Basic 密码框；仅平台管理员的有效 {branding.productName}{" "}
             会话可以调用后台接口。
           </p>
-          <a href="/">前往工作台登录</a>
+          <a
+            href={
+              import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
+                ? import.meta.env.BASE_URL
+                : "/admin/"
+            }
+          >
+            前往管理员登录
+          </a>
         </section>
       </main>
     );

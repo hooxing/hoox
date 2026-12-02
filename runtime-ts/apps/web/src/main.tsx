@@ -153,10 +153,6 @@ export function compactThreadTitle(title: string, limit = 16): string {
   return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : normalized;
 }
 
-export function readRequestedAgentId(search: string): string | undefined {
-  const value = new URLSearchParams(search).get("agent")?.trim();
-  return value && value.length > 0 ? value : undefined;
-}
 type WorkspaceApi = Pick<
   RuntimeApi,
   | "archiveThread"
@@ -172,6 +168,7 @@ type WorkspaceApi = Pick<
   | "previewArtifact"
   | "uploadResource"
 > & {
+  readonly getPublicUserApp?: RuntimeApi["getPublicUserApp"];
   readonly getRunFeedback?: RuntimeApi["getRunFeedback"];
   readonly putRunFeedback?: RuntimeApi["putRunFeedback"];
   readonly deleteRunFeedback?: RuntimeApi["deleteRunFeedback"];
@@ -466,17 +463,14 @@ function AuthenticatedWorkspace({
     readonly threads: readonly Thread[];
   }>();
   const [availableAgents, setAvailableAgents] = useState<readonly AvailableAgent[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState("agent_default");
+  const [boundAgent, setBoundAgent] = useState<AvailableAgent>();
+  const [userAppDisabled, setUserAppDisabled] = useState(false);
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [personalThreadsLoading, setPersonalThreadsLoading] = useState(false);
   const [teamThreadsLoading, setTeamThreadsLoading] = useState(false);
   const [cloudTeamId, setCloudTeamId] = useState<string>();
   const [teamCenterOpen, setTeamCenterOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
-  const pendingRequestedAgentRef = useRef<string | undefined>(
-    typeof window !== "undefined" ? readRequestedAgentId(window.location.search) : undefined,
-  );
-  const hasRequestedAgentOnMountRef = useRef(pendingRequestedAgentRef.current !== undefined);
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
@@ -593,8 +587,6 @@ function AuthenticatedWorkspace({
       if (previousTeamId !== teamId) {
         threadListRequestRef.current += 1;
         dispatch({ type: "threads", threads: [] });
-        setAvailableAgents([]);
-        setSelectedAgentId("agent_default");
       }
       // 用户显式进入新会话时必须保持空白，不能被刷新逻辑自动选回已有任务。
       initialSelectionAppliedRef.current = true;
@@ -723,36 +715,58 @@ function AuthenticatedWorkspace({
   }, [accountProfile.id, apiClient]);
 
   useEffect(() => {
-    if (apiClient.listAvailableAgents === undefined) return;
     let stopped = false;
-    void apiClient
-      .listAvailableAgents(activeTeamId)
-      .then((agents) => {
-        if (stopped || workspaceTenantRef.current !== activeTeamId) return;
-        setAvailableAgents(agents);
-        const requestedAgentId = pendingRequestedAgentRef.current;
-        if (requestedAgentId !== undefined) {
-          pendingRequestedAgentRef.current = undefined;
-        }
-        setSelectedAgentId((current) => {
-          if (
-            requestedAgentId !== undefined &&
-            agents.some((agent) => agent.id === requestedAgentId)
-          ) {
-            return requestedAgentId;
-          }
-          return agents.some((agent) => agent.id === current)
-            ? current
-            : (agents.find((agent) => agent.id === "agent_default")?.id ??
-                agents[0]?.id ??
-                "agent_default");
+    const loadFallbackAgents = () => {
+      setBoundAgent(undefined);
+      if (apiClient.listAvailableAgents === undefined) return;
+      void apiClient
+        .listAvailableAgents(activeTeamId)
+        .then((agents) => {
+          if (stopped || workspaceTenantRef.current !== activeTeamId) return;
+          setAvailableAgents(agents);
+        })
+        .catch((reason: unknown) => {
+          if (stopped || workspaceTenantRef.current !== activeTeamId) return;
+          setAvailableAgents([]);
+          if (!isUnavailableResource(reason)) setError(workspaceError(reason, "加载 Agent 失败"));
         });
+    };
+
+    if (apiClient.getPublicUserApp === undefined) {
+      loadFallbackAgents();
+      return () => {
+        stopped = true;
+      };
+    }
+
+    void apiClient
+      .getPublicUserApp()
+      .then((result) => {
+        if (stopped) return;
+        if (result.status === "disabled") {
+          setUserAppDisabled(true);
+          setBoundAgent(undefined);
+          return;
+        }
+        setUserAppDisabled(false);
+        if (result.status === "enabled") {
+          setBoundAgent(result.agent);
+          setAvailableAgents((current) =>
+            current.some((item) => item.id === result.agent.id) ? current : [result.agent],
+          );
+          return;
+        }
+        // 拿不到用户端绑定信息时只按旧路径补充会话列表名称映射，绝不把列表首项当成绑定 Agent。
+        loadFallbackAgents();
       })
       .catch((reason: unknown) => {
-        if (stopped || workspaceTenantRef.current !== activeTeamId) return;
-        setAvailableAgents([]);
-        if (!isUnavailableResource(reason)) setError(workspaceError(reason, "加载 Agent 失败"));
+        if (stopped) return;
+        setBoundAgent(undefined);
+        if (!isUnavailableResource(reason)) {
+          setError(workspaceError(reason, "加载用户端配置失败"));
+        }
       });
+
     return () => {
       stopped = true;
     };
@@ -779,15 +793,13 @@ function AuthenticatedWorkspace({
       dispatch({ type: "threads", threads });
       if (!initialSelectionAppliedRef.current) {
         initialSelectionAppliedRef.current = true;
-        if (!hasRequestedAgentOnMountRef.current) {
-          const initialThreadId = chooseInitialThread(threads);
-          if (
-            initialThreadId !== undefined &&
-            expectedNavigation.selectedThreadId === undefined &&
-            navigationRef.current.isCurrent(expectedNavigation)
-          ) {
-            selectThread(initialThreadId);
-          }
+        const initialThreadId = chooseInitialThread(threads);
+        if (
+          initialThreadId !== undefined &&
+          expectedNavigation.selectedThreadId === undefined &&
+          navigationRef.current.isCurrent(expectedNavigation)
+        ) {
+          selectThread(initialThreadId);
         }
       }
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
@@ -1314,7 +1326,7 @@ function AuthenticatedWorkspace({
         throw new ApiError("文件与引用合计超过 20 个附件，请减少后发送。", 400, false);
       let threadId = state.selectedThreadId;
       if (threadId === undefined) {
-        const thread = await apiClient.createThread(deriveThreadTitle(request), selectedAgentId);
+        const thread = await apiClient.createThread(deriveThreadTitle(request));
         if (!navigationRef.current.isCurrent(expectedNavigation)) return;
         dispatch({ type: "threadCreated", thread });
         moveInputTo(thread.id);
@@ -1621,9 +1633,14 @@ function AuthenticatedWorkspace({
     }
   };
   const selected = state.threads.find((thread) => thread.id === state.selectedThreadId);
-  const selectedAgentName = availableAgents.find(
-    (agent) => agent.id === selected?.agentDefinitionId,
-  )?.displayName;
+  const resolveThreadAgentName = (agentDefinitionId: string | undefined): string | undefined => {
+    if (agentDefinitionId === undefined) return undefined;
+    if (boundAgent !== undefined && boundAgent.id === agentDefinitionId) {
+      return boundAgent.displayName;
+    }
+    return availableAgents.find((agent) => agent.id === agentDefinitionId)?.displayName;
+  };
+  const selectedAgentName = resolveThreadAgentName(selected?.agentDefinitionId);
   const currentRecovery =
     recoveryUi !== undefined &&
     recoveryUi.threadId === state.selectedThreadId &&
@@ -1681,6 +1698,14 @@ function AuthenticatedWorkspace({
     observer.observe(content);
     return () => observer.disconnect();
   }, [state.selectedThreadId]);
+  if (userAppDisabled) {
+    return (
+      <main className="empty primary" aria-label="用户端未开启">
+        <h1>404</h1>
+        <p>自带用户端已关闭，当前页面不可访问。</p>
+      </main>
+    );
+  }
   return (
     <FilePreviewContext.Provider value={previewContext}>
       <main
@@ -1774,9 +1799,7 @@ function AuthenticatedWorkspace({
                     <div className="empty compact">还没有团队任务。</div>
                   ) : (
                     teamThreads.map((thread) => {
-                      const agentName = availableAgents.find(
-                        (agent) => agent.id === thread.agentDefinitionId,
-                      )?.displayName;
+                      const agentName = resolveThreadAgentName(thread.agentDefinitionId);
                       return (
                         <button
                           type="button"
@@ -1820,9 +1843,7 @@ function AuthenticatedWorkspace({
               <div className="empty compact">创建第一个会话以开始工作。</div>
             ) : (
               visiblePersonalThreads.map((thread) => {
-                const agentName = availableAgents.find(
-                  (agent) => agent.id === thread.agentDefinitionId,
-                )?.displayName;
+                const agentName = resolveThreadAgentName(thread.agentDefinitionId);
                 return (
                   <div className="personal-thread-row" key={thread.id}>
                     <button
@@ -1966,12 +1987,7 @@ function AuthenticatedWorkspace({
                   onSwitch={switchWorkspace}
                 />
               )}
-              <NewThreadAgentWelcome
-                agents={availableAgents}
-                selectedAgentId={selectedAgentId}
-                onSelect={setSelectedAgentId}
-                onSuggestedQuestion={setInput}
-              />
+              <NewThreadAgentWelcome agent={boundAgent} onSuggestedQuestion={setInput} />
             </div>
           ) : (
             <>

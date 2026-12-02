@@ -130,7 +130,9 @@ describe("后台 Playground", () => {
     expect(
       fetcher.mock.calls
         .map(([path]) => path)
-        .filter((path) => path !== "/v1/admin/control/access"),
+        .filter(
+          (path) => path !== "/v1/admin/control/access" && path !== "/v1/admin/control/user-app",
+        ),
     ).toEqual([list]);
   });
 
@@ -149,7 +151,9 @@ describe("后台 Playground", () => {
     expect(
       fetcher.mock.calls
         .map(([path]) => path)
-        .filter((path) => path !== "/v1/admin/control/access"),
+        .filter(
+          (path) => path !== "/v1/admin/control/access" && path !== "/v1/admin/control/user-app",
+        ),
     ).toEqual([
       list,
       `${list}/agent_first/revisions`,
@@ -213,7 +217,9 @@ describe("后台 Playground", () => {
     expect(
       fetcher.mock.calls
         .map(([path]) => path)
-        .filter((path) => path !== "/v1/admin/control/access"),
+        .filter(
+          (path) => path !== "/v1/admin/control/access" && path !== "/v1/admin/control/user-app",
+        ),
     ).toEqual([list, `${list}/agent_first/revisions`, endpoint]);
   });
 

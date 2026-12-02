@@ -211,7 +211,7 @@ describe("AdminStartPage 开始使用引导页", () => {
     expect(onNavigate).toHaveBeenCalledWith("/agent-definitions/agent_ops_helper");
   });
 
-  it("即使跳过第三步评测，发布 Agent 后核心进度仍达成 3 / 3 并提供工作台直达链接", async () => {
+  it("即使跳过第三步评测，发布 Agent 后核心进度仍达成 3 / 3 并引导配置用户端或 API", async () => {
     const onNavigate = vi.fn();
     const { container } = renderStart({
       overview: makeOverview(true),
@@ -223,12 +223,19 @@ describe("AdminStartPage 开始使用引导页", () => {
 
     expect(container.textContent).toContain("核心步骤 3 / 3");
     expect(container.textContent).toContain("已上线（评测可选）");
+    expect(container.textContent).toContain("4. 发布并配置用户端或 API");
+    expect(container.querySelector('a[href*="?agent="]')).toBeNull();
 
-    const openWorkbenchLink = container.querySelector(
-      'a[href="/app?agent=agent_ops_helper"]',
-    ) as HTMLAnchorElement | null;
-    expect(openWorkbenchLink).not.toBeNull();
-    expect(openWorkbenchLink?.textContent).toContain("在工作台打开");
+    const openUserAppLink = container.querySelector('a[href="/app"]') as HTMLAnchorElement | null;
+    expect(openUserAppLink).not.toBeNull();
+    expect(openUserAppLink?.textContent).toContain("打开用户端");
+
+    const userAppSettingsBtn = [...container.querySelectorAll("button")].find((node) =>
+      node.textContent?.includes("前往用户端设置"),
+    );
+    expect(userAppSettingsBtn).toBeDefined();
+    act(() => userAppSettingsBtn?.click());
+    expect(onNavigate).toHaveBeenCalledWith("/user-app");
 
     const overviewBtn = [...container.querySelectorAll("button")].find((node) =>
       node.textContent?.includes("概览驾驶舱"),

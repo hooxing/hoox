@@ -79,6 +79,14 @@ import {
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
 import { formatAgentCreator } from "./skill-version-format.js";
+import {
+  isBoundToUserAppConflict,
+  publicUserAppUrl,
+  USER_APP_FALLBACK_AGENT_ID,
+  type UpdateUserAppSettingsInput,
+  type UserAppSettingsDto,
+} from "./user-app-api.js";
+import { RebindUserAppModal } from "./user-app-modals.js";
 
 export const agentStatusLabels = {
   draft: "草稿",
@@ -160,6 +168,11 @@ type AgentDefinitionsPageProps = {
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
   readonly loadDefaultModelSummary?: (() => Promise<string | undefined>) | undefined;
+  readonly userAppSettings?: UserAppSettingsDto | undefined;
+  readonly onUpdateUserApp?:
+    | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
+    | undefined;
+  readonly onOpenUserAppSettings?: (() => void) | undefined;
   readonly onOpen: (id?: string) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -192,6 +205,9 @@ function SessionAgentDefinitionsPage({
   skillApi,
   loadAgentMetrics,
   loadDefaultModelSummary,
+  userAppSettings,
+  onUpdateUserApp,
+  onOpenUserAppSettings,
   onOpen,
   onBack,
   onOpenPlayground,
@@ -215,6 +231,10 @@ function SessionAgentDefinitionsPage({
   const [importResult, setImportResult] = useState<string>();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | keyof typeof agentStatusLabels>("all");
+  const [rebindTargetId, setRebindTargetId] = useState<string>();
+  const [rebindBusy, setRebindBusy] = useState(false);
+  const [rebindError, setRebindError] = useState<string>();
+  const [rebindNotice, setRebindNotice] = useState<string>();
 
   useLayoutEffect(() => {
     access.start();
@@ -446,6 +466,10 @@ function SessionAgentDefinitionsPage({
           }}
           evaluationRedesignApi={evaluationRedesignApi}
           loadAgentMetrics={loadAgentMetrics}
+          userAppSettings={userAppSettings}
+          onUpdateUserApp={onUpdateUserApp}
+          onOpenUserAppSettings={onOpenUserAppSettings}
+          listItems={items}
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
           onOpenPlayground={onOpenPlayground}
@@ -456,6 +480,24 @@ function SessionAgentDefinitionsPage({
       </>
     );
   }
+
+  const effectiveUserApp: UserAppSettingsDto = userAppSettings ?? {
+    enabled: true,
+    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
+    generation: 0,
+  };
+  const boundAgentItem = items.find(
+    (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
+  );
+  const boundAgentName =
+    effectiveUserApp.agent?.displayName ??
+    boundAgentItem?.revision?.displayName ??
+    (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
+      ? "Hoox 默认助手"
+      : effectiveUserApp.boundAgentDefinitionId);
+  const boundAgentRevision =
+    effectiveUserApp.agent?.currentRevision ?? boundAgentItem?.revision?.revision;
+  const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
     all: items.length,
@@ -483,7 +525,7 @@ function SessionAgentDefinitionsPage({
         <div>
           <Typography.Title level={2}>Agent 列表</Typography.Title>
           <Typography.Text type="secondary">
-            管理平台内所有 Agent 的发布状态、当前版本。
+            管理平台内所有 Agent 的发布状态、当前版本与用户端绑定关系。
           </Typography.Text>
         </div>
         {canManage && (
@@ -497,7 +539,32 @@ function SessionAgentDefinitionsPage({
           </Space>
         )}
       </div>
+      <div
+        className={`user-app-binding-banner ${effectiveUserApp.enabled ? "is-enabled" : "is-disabled"}`}
+      >
+        <div className="user-app-binding-banner-copy">
+          <strong>
+            {effectiveUserApp.enabled
+              ? `自带用户端（/app）当前使用：${boundAgentName}${boundAgentRevision !== undefined ? `（第 ${boundAgentRevision} 版）` : ""}`
+              : `自带用户端已关闭（访问 /app 返回 404），原绑定：${boundAgentName}`}
+          </strong>
+          <span>所有已发布 Agent 均可通过 API Key 调用。</span>
+        </div>
+        <Space wrap size={8}>
+          {effectiveUserApp.enabled && (
+            <Button size="small" href="/app">
+              打开用户端 <ExportOutlined />
+            </Button>
+          )}
+          {onOpenUserAppSettings && (
+            <Button size="small" type="primary" onClick={onOpenUserAppSettings}>
+              用户端设置 →
+            </Button>
+          )}
+        </Space>
+      </div>
       {importResult && <Alert type="success" showIcon title={importResult} />}
+      {rebindNotice && <Alert type="success" showIcon title={rebindNotice} />}
       {canManage && (
         <AgentConfigurationImport
           api={api}
@@ -556,10 +623,11 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table">
               <colgroup>
-                <col style={{ width: "21%" }} />
-                <col style={{ width: "10%" }} />
-                <col style={{ width: "24%" }} />
-                <col style={{ width: "15%" }} />
+                <col style={{ width: "26%" }} />
+                <col style={{ width: "9%" }} />
+                <col style={{ width: "20%" }} />
+                <col style={{ width: "17%" }} />
+                <col style={{ width: "13%" }} />
                 <col style={{ width: 210 }} />
               </colgroup>
               <thead>
@@ -567,6 +635,7 @@ function SessionAgentDefinitionsPage({
                   <th>Agent</th>
                   <th>状态</th>
                   <th>当前版本</th>
+                  <th>用户端使用</th>
                   <th>最近更新</th>
                   <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
@@ -574,14 +643,17 @@ function SessionAgentDefinitionsPage({
               <tbody>
                 {filteredItems.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="agent-table-empty">
+                    <td colSpan={6} className="agent-table-empty">
                       没有符合条件的 Agent。
                     </td>
                   </tr>
                 ) : (
                   filteredItems.map(({ definition, revision }) => {
                     const name = revision?.displayName ?? definition.id;
-                    const isBuiltin = definition.id === "agent_default";
+                    const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
+                    const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
+                    const isPublished = definition.status === "published";
+                    const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
                     const avatarText = Array.from(name)[0] ?? "A";
                     const versionLabel = revision
                       ? formatRevisionLabel({
@@ -619,6 +691,14 @@ function SessionAgentDefinitionsPage({
                                   </button>
                                 </Tooltip>
                                 {isBuiltin && <Tag>默认内置</Tag>}
+                                {isLiveInUserApp && (
+                                  <Tag color="success">
+                                    <span className="user-app-live-dot" /> 用户端使用中
+                                  </Tag>
+                                )}
+                                {isBound && !effectiveUserApp.enabled && isPublished && (
+                                  <Tag color="warning">已绑定·用户端关闭</Tag>
+                                )}
                               </div>
                               <div
                                 className="agent-list-note"
@@ -638,6 +718,25 @@ function SessionAgentDefinitionsPage({
                           </span>
                         </td>
                         <td>
+                          {isLiveInUserApp ? (
+                            <div className="user-app-usage-cell">
+                              <strong className="user-app-usage-active">当前用户端 Agent</strong>
+                              <span className="agent-muted-text agent-sub-meta">入口：/app</span>
+                            </div>
+                          ) : isBound && isPublished ? (
+                            <span className="user-app-usage-closed">已绑定（当前已关闭）</span>
+                          ) : isPublished ? (
+                            <div className="user-app-usage-cell">
+                              <span>未绑定</span>
+                              <span className="agent-muted-text agent-sub-meta">
+                                可通过 API Key 调用
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="agent-muted-text">发布后可绑定</span>
+                          )}
+                        </td>
+                        <td>
                           <div>{formatAgentTimestamp(definition.updatedAt)}</div>
                           {revision && (
                             <div className="agent-muted-text agent-sub-meta">
@@ -647,13 +746,26 @@ function SessionAgentDefinitionsPage({
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <Space size={4}>
-                            {definition.status === "published" && (
-                              <Button
-                                size="small"
-                                href={`/app?agent=${encodeURIComponent(definition.id)}`}
-                              >
-                                工作台 <ExportOutlined />
+                            {isLiveInUserApp ? (
+                              <Button size="small" href="/app">
+                                打开用户端 <ExportOutlined />
                               </Button>
+                            ) : (
+                              isPublished &&
+                              !isBound &&
+                              canManage &&
+                              onUpdateUserApp && (
+                                <Button
+                                  size="small"
+                                  disabled={writeLocked}
+                                  onClick={() => {
+                                    setRebindError(undefined);
+                                    setRebindTargetId(definition.id);
+                                  }}
+                                >
+                                  设为用户端
+                                </Button>
+                              )
                             )}
                             <Button size="small" onClick={() => onOpen(definition.id)}>
                               查看详情
@@ -668,6 +780,52 @@ function SessionAgentDefinitionsPage({
             </table>
           </div>
         </section>
+      )}
+      {onUpdateUserApp && (
+        <RebindUserAppModal
+          open={rebindTargetId !== undefined}
+          currentAgentName={boundAgentName}
+          currentAgentRevision={boundAgentRevision}
+          targetAgentName={
+            rebindTargetItem?.revision?.displayName ??
+            rebindTargetItem?.definition.id ??
+            rebindTargetId ??
+            ""
+          }
+          targetAgentRevision={rebindTargetItem?.revision?.revision}
+          confirmLoading={rebindBusy}
+          error={rebindError}
+          onCancel={() => {
+            if (!rebindBusy) setRebindTargetId(undefined);
+          }}
+          onConfirm={() => {
+            if (!rebindTargetId || rebindBusy) return;
+            const targetName =
+              rebindTargetItem?.revision?.displayName ??
+              rebindTargetItem?.definition.id ??
+              rebindTargetId;
+            setRebindBusy(true);
+            setRebindError(undefined);
+            void onUpdateUserApp({
+              expectedGeneration: effectiveUserApp.generation,
+              requestId: crypto.randomUUID(),
+              enabled: effectiveUserApp.enabled,
+              boundAgentDefinitionId: rebindTargetId,
+            })
+              .then(() => {
+                setRebindTargetId(undefined);
+                setRebindNotice(`用户端已切换绑定为「${targetName}」。`);
+              })
+              .catch((reason: unknown) => {
+                setRebindError(
+                  reason instanceof Error ? reason.message : "切换用户端绑定失败，请重试。",
+                );
+              })
+              .finally(() => {
+                setRebindBusy(false);
+              });
+          }}
+        />
       )}
     </div>
   );
@@ -1057,6 +1215,10 @@ function AgentHistory({
   onSkillPublished,
   evaluationRedesignApi,
   loadAgentMetrics,
+  userAppSettings,
+  onUpdateUserApp,
+  onOpenUserAppSettings,
+  listItems,
   onRevalidatePermissions,
   onBack,
   onOpenPlayground,
@@ -1084,6 +1246,12 @@ function AgentHistory({
   readonly loadAgentMetrics?:
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
+  readonly userAppSettings?: UserAppSettingsDto | undefined;
+  readonly onUpdateUserApp?:
+    | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
+    | undefined;
+  readonly onOpenUserAppSettings?: (() => void) | undefined;
+  readonly listItems?: Readonly<AdminAgentDefinitionList["items"]> | undefined;
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -1160,6 +1328,10 @@ function AgentHistory({
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [rebindOpen, setRebindOpen] = useState(false);
+  const [rebindBusy, setRebindBusy] = useState(false);
+  const [rebindError, setRebindError] = useState<string>();
+  const [copiedAgentId, setCopiedAgentId] = useState(false);
   const [draftSession, setDraftSession] = useState<DraftEditSession>();
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
@@ -1565,20 +1737,46 @@ function AgentHistory({
   const busy = mutation.isPending;
   const nextRevisionNumber = (items[0]?.revision ?? 0) + 1;
   const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
-  const workbenchUrl = `/app?agent=${encodeURIComponent(id)}`;
+  const effectiveUserApp: UserAppSettingsDto = userAppSettings ?? {
+    enabled: true,
+    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
+    generation: 0,
+  };
+  const isBoundToUserApp = definition.id === effectiveUserApp.boundAgentDefinitionId;
+  const isLiveInUserApp =
+    isBoundToUserApp && effectiveUserApp.enabled && definition.status === "published";
+  const isBoundButClosed =
+    isBoundToUserApp && !effectiveUserApp.enabled && definition.status === "published";
+  const currentBoundListItem = listItems?.find(
+    (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
+  );
+  const currentBoundAgentName =
+    effectiveUserApp.agent?.displayName ??
+    currentBoundListItem?.revision?.displayName ??
+    (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
+      ? "Hoox 默认助手"
+      : effectiveUserApp.boundAgentDefinitionId);
+  const currentBoundAgentRevision =
+    effectiveUserApp.agent?.currentRevision ?? currentBoundListItem?.revision?.revision;
   const isPublishedOverview =
     onlineRevisionId !== undefined &&
     resolvedOverviewRevision?.id === onlineRevisionId &&
     resolvedOverviewRevision.status === "published";
-  const copyWorkbenchLink = () => {
-    const shareUrl =
-      typeof window !== "undefined" ? `${window.location.origin}${workbenchUrl}` : workbenchUrl;
+  const copyAppLink = () => {
+    const shareUrl = publicUserAppUrl();
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
     }
     setCopiedWorkbenchLink(true);
     window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => setCopiedWorkbenchLink(false), 2200);
+  };
+  const copyAgentId = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(id).catch(() => undefined);
+    }
+    setCopiedAgentId(true);
+    window.setTimeout(() => setCopiedAgentId(false), 2200);
   };
 
   const latestEvalBatch = recentEvalBatches.batches[0];
@@ -1721,6 +1919,12 @@ function AgentHistory({
                   showCopy={false}
                 />
               )}
+              {isLiveInUserApp && (
+                <Tag color="success">
+                  <span className="user-app-live-dot" /> 用户端使用中
+                </Tag>
+              )}
+              {isBoundButClosed && <Tag color="warning">用户端已绑定 · 当前已关闭</Tag>}
             </div>
             <div className="agent-detail-sub">
               {resolvedOverviewRevision?.content.description && (
@@ -1735,7 +1939,9 @@ function AgentHistory({
                     {`Agent ID：${id}\n当前线上版本：${currentPublishedRevision ? `第 ${currentPublishedRevision} 版` : "暂无"}`}
                   </span>
                 }
-              ></Tooltip>
+              >
+                <code className="agent-id-hint">{id}</code>
+              </Tooltip>
               <span>·</span>
               <span>更新于 {formatAgentTimestamp(definition.updatedAt)}</span>
             </div>
@@ -1743,11 +1949,32 @@ function AgentHistory({
         </div>
 
         <Space wrap className="agent-head-actions">
-          {definition.status === "published" && !isEditing && (
-            <Button type="primary" href={workbenchUrl}>
-              在工作台打开 <ExportOutlined />
+          {!isEditing && isLiveInUserApp && (
+            <Button type="primary" href="/app">
+              打开用户端 <ExportOutlined />
             </Button>
           )}
+          {!isEditing && isBoundButClosed && onOpenUserAppSettings && (
+            <Button type="primary" onClick={() => guardNavigation(onOpenUserAppSettings)}>
+              去开启用户端
+            </Button>
+          )}
+          {!isEditing &&
+            definition.status === "published" &&
+            !isBoundToUserApp &&
+            canManage &&
+            onUpdateUserApp && (
+              <Button
+                type="primary"
+                disabled={baselineLocked}
+                onClick={() => {
+                  setRebindError(undefined);
+                  setRebindOpen(true);
+                }}
+              >
+                设为用户端 Agent
+              </Button>
+            )}
           {canManage && (
             <>
               {onOpenPlayground && (
@@ -1784,7 +2011,13 @@ function AgentHistory({
                 </Button>
               )}
               {definition.status === "published" && !isEditing && (
-                <Button disabled={baselineLocked} onClick={() => setDeactivateOpen(true)}>
+                <Button
+                  disabled={baselineLocked}
+                  onClick={() => {
+                    mutation.reset();
+                    setDeactivateOpen(true);
+                  }}
+                >
                   停用 Agent
                 </Button>
               )}
@@ -1833,22 +2066,44 @@ function AgentHistory({
               {publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "版本"}已发布上线
             </strong>
             <span>
+              {isLiveInUserApp
+                ? "本 Agent 正被自带用户端使用，/app 已自动切换为最新已发布版本，无需重新绑定。"
+                : "现在所有有效 API Key 均可调用本 Agent；如需直接提供自带网页给终端用户，可将其设为用户端 Agent。"}
               {supersededDrafts.length > 0
                 ? `早期未发布的 ${supersededDrafts.length} 个草稿已自动收起并标为「已被取代」。`
                 : ""}
             </span>
           </div>
           <Space wrap size={8}>
-            <Button size="small" type="primary" href={workbenchUrl}>
-              在工作台打开 <ExportOutlined />
-            </Button>
-            <Button
-              size="small"
-              icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
-              onClick={copyWorkbenchLink}
-            >
-              {copiedWorkbenchLink ? "已复制链接" : "复制工作台链接"}
-            </Button>
+            {isLiveInUserApp ? (
+              <>
+                <Button size="small" type="primary" href="/app">
+                  打开用户端 <ExportOutlined />
+                </Button>
+                <Button
+                  size="small"
+                  icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
+                  onClick={copyAppLink}
+                >
+                  {copiedWorkbenchLink ? "已复制 /app 链接" : "复制 /app 链接"}
+                </Button>
+              </>
+            ) : (
+              canManage &&
+              onUpdateUserApp && (
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={baselineLocked}
+                  onClick={() => {
+                    setRebindError(undefined);
+                    setRebindOpen(true);
+                  }}
+                >
+                  设为用户端 Agent
+                </Button>
+              )
+            )}
           </Space>
         </section>
       )}
@@ -1983,6 +2238,15 @@ function AgentHistory({
                 <>
                   <div className="agent-kpi-label">状态</div>
                   <div className="agent-kpi-val">{agentStatusLabels[definition.status]}</div>
+                  <div className="agent-kpi-meta">
+                    {isLiveInUserApp
+                      ? "用户端使用中（/app）"
+                      : isBoundButClosed
+                        ? "已绑定用户端（已关闭）"
+                        : definition.status === "published"
+                          ? "全部 API Key 可调用"
+                          : "未对外发布"}
+                  </div>
                 </>
               )}
             </div>
@@ -2154,12 +2418,148 @@ function AgentHistory({
             </div>
 
             <div className="agent-col-stack">
+              <Card title="交付状态">
+                <div className="user-app-delivery-stack">
+                  <div
+                    className={`user-app-delivery-row${
+                      isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
+                    }`}
+                  >
+                    <div className="user-app-delivery-head">
+                      <strong>
+                        {isLiveInUserApp && <span className="user-app-live-dot" />}
+                        自带用户端（/app）
+                      </strong>
+                      {isLiveInUserApp ? (
+                        <Tag color="success">使用中</Tag>
+                      ) : isBoundButClosed ? (
+                        <Tag color="warning">已绑定 · 已关闭</Tag>
+                      ) : definition.status === "published" ? (
+                        <Tag>未绑定</Tag>
+                      ) : (
+                        <Tag>发布后可绑定</Tag>
+                      )}
+                    </div>
+                    {isLiveInUserApp ? (
+                      <>
+                        <p>
+                          终端用户访问 <code>/app</code> 时将直接使用本
+                          Agent，并自动跟随最新已发布版本
+                          {currentPublishedRevision
+                            ? `（当前第 ${currentPublishedRevision} 版）`
+                            : ""}
+                          。
+                        </p>
+                        <Space wrap size={6}>
+                          <Button size="small" type="primary" href="/app">
+                            打开用户端 <ExportOutlined />
+                          </Button>
+                          <Button
+                            size="small"
+                            icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
+                            onClick={copyAppLink}
+                          >
+                            {copiedWorkbenchLink ? "已复制链接" : "复制 /app 链接"}
+                          </Button>
+                          {onOpenUserAppSettings && (
+                            <Button
+                              size="small"
+                              type="link"
+                              onClick={() => guardNavigation(onOpenUserAppSettings)}
+                            >
+                              用户端设置 →
+                            </Button>
+                          )}
+                        </Space>
+                      </>
+                    ) : isBoundButClosed ? (
+                      <>
+                        <p>
+                          本 Agent 已绑定为用户端 Agent，但自带用户端开关当前处于关闭状态（访问{" "}
+                          <code>/app</code> 与 <code>/</code> 返回 404）。
+                        </p>
+                        {onOpenUserAppSettings && (
+                          <Button
+                            size="small"
+                            type="primary"
+                            onClick={() => guardNavigation(onOpenUserAppSettings)}
+                          >
+                            前往开启用户端 →
+                          </Button>
+                        )}
+                      </>
+                    ) : definition.status === "published" ? (
+                      <>
+                        <p>
+                          当前自带用户端正使用「<strong>{currentBoundAgentName}</strong>
+                          」。如要由本 Agent 对外服务，可直接切换绑定。
+                        </p>
+                        <Space wrap size={6}>
+                          {canManage && onUpdateUserApp && (
+                            <Button
+                              size="small"
+                              type="primary"
+                              disabled={baselineLocked}
+                              onClick={() => {
+                                setRebindError(undefined);
+                                setRebindOpen(true);
+                              }}
+                            >
+                              设为用户端 Agent
+                            </Button>
+                          )}
+                          {onOpenUserAppSettings && (
+                            <Button
+                              size="small"
+                              type="link"
+                              onClick={() => guardNavigation(onOpenUserAppSettings)}
+                            >
+                              查看用户端设置
+                            </Button>
+                          )}
+                        </Space>
+                      </>
+                    ) : (
+                      <p>自带用户端只能绑定已发布的 Agent。请先完成配置并发布首个版本。</p>
+                    )}
+                  </div>
+
+                  <div className="user-app-delivery-row">
+                    <div className="user-app-delivery-head">
+                      <strong>公开 API（/v1/threads）</strong>
+                      <Tag color={definition.status === "published" ? "blue" : "default"}>
+                        {definition.status === "published" ? "全部 API Key 可调用" : "待发布"}
+                      </Tag>
+                    </div>
+                    {definition.status === "published" ? (
+                      <>
+                        <p>
+                          调用方在创建会话时传入 <code>agentDefinitionId: &quot;{id}&quot;</code>{" "}
+                          即可调用，不再受租户可用范围限制。
+                        </p>
+                        <div>
+                          <Button
+                            size="small"
+                            icon={copiedAgentId ? <CheckOutlined /> : <CopyOutlined />}
+                            onClick={copyAgentId}
+                          >
+                            {copiedAgentId ? "已复制 Agent ID" : "复制 Agent ID"}
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <p>发布后即可被平台内所有有效 API Key 调用。</p>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
               <Card
-                title="工作台展示预览"
+                title="用户端欢迎页预览"
                 extra={
-                  definition.status === "published" ? (
-                    <Button size="small" type="link" href={workbenchUrl}>
-                      在工作台打开 <ExportOutlined />
+                  isLiveInUserApp ? (
+                    <Button size="small" type="link" href="/app">
+                      打开用户端 <ExportOutlined />
                     </Button>
                   ) : undefined
                 }
@@ -2599,7 +2999,10 @@ function AgentHistory({
           okButtonProps={{ danger: true, disabled: baselineLocked, title: baselineLockReason }}
           confirmLoading={busy}
           onCancel={() => {
-            if (!busy) setDeactivateOpen(false);
+            if (!busy) {
+              setDeactivateOpen(false);
+              mutation.reset();
+            }
           }}
           onOk={() =>
             action(
@@ -2611,10 +3014,53 @@ function AgentHistory({
             )
           }
         >
-          <p>
-            停用后，终端工作台与公开 API 将不再展示此 Agent，也无法发起新 Run。正在执行的 Run
-            不受停用影响；如需立即终止在途 Run，请前往「版本与发布」执行紧急撤销。
-          </p>
+          <div className="user-app-modal-body">
+            {isLiveInUserApp && (
+              <Alert
+                type="warning"
+                showIcon
+                title="该 Agent 正被自带用户端使用"
+                description="请先在「用户端设置」更换绑定或关闭用户端后再停用。"
+                action={
+                  onOpenUserAppSettings ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setDeactivateOpen(false);
+                        guardNavigation(onOpenUserAppSettings);
+                      }}
+                    >
+                      前往用户端设置
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+            <p>
+              停用后，公开 API 将无法再以此 Agent 发起新 Run。正在执行的 Run
+              不受停用影响；如需立即终止在途 Run，请前往「版本与发布」执行紧急撤销。
+            </p>
+            {mutation.error && (
+              <Alert
+                type="error"
+                showIcon
+                title={mutation.error.message}
+                action={
+                  isBoundToUserAppConflict(mutation.error) && onOpenUserAppSettings ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setDeactivateOpen(false);
+                        guardNavigation(onOpenUserAppSettings);
+                      }}
+                    >
+                      前往用户端设置
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+          </div>
         </Modal>
       )}
 
@@ -2632,7 +3078,10 @@ function AgentHistory({
             title: baselineLockReason,
           }}
           onCancel={() => {
-            if (!busy) setRevokeWork(undefined);
+            if (!busy) {
+              setRevokeWork(undefined);
+              mutation.reset();
+            }
           }}
           onOk={() =>
             action(
@@ -2645,22 +3094,102 @@ function AgentHistory({
             )
           }
         >
-          <p>撤销不可恢复。使用此版本的在途 Run 将在下一个安全点失败关闭，不会自动切换版本。</p>
-          {revokeWork.current && <p>这是当前版本，撤销后该 Agent 将不再接受新 Run。</p>}
-          <label className="agent-field" htmlFor={reasonId}>
-            <span>撤销原因（最多 500 字节）</span>
-            <Input.TextArea
-              id={reasonId}
-              rows={3}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          <div className="agent-muted-text agent-mono" style={{ marginTop: 4 }}>
-            {utf8ByteLength(reason.trim())} / 500 字节
+          <div className="user-app-modal-body">
+            {revokeWork.current && isLiveInUserApp && (
+              <Alert
+                type="warning"
+                showIcon
+                title="该 Agent 正被自带用户端使用"
+                description="撤销当前线上版本前，请先在「用户端设置」改绑其他 Agent 或关闭用户端。"
+                action={
+                  onOpenUserAppSettings ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setRevokeWork(undefined);
+                        guardNavigation(onOpenUserAppSettings);
+                      }}
+                    >
+                      前往用户端设置
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+            <p>撤销不可恢复。使用此版本的在途 Run 将在下一个安全点失败关闭，不会自动切换版本。</p>
+            {revokeWork.current && <p>这是当前版本，撤销后该 Agent 将不再接受新 Run。</p>}
+            <label className="agent-field" htmlFor={reasonId}>
+              <span>撤销原因（最多 500 字节）</span>
+              <Input.TextArea
+                id={reasonId}
+                rows={3}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+            <div className="agent-muted-text agent-mono" style={{ marginTop: 4 }}>
+              {utf8ByteLength(reason.trim())} / 500 字节
+            </div>
+            {mutation.error && (
+              <Alert
+                type="error"
+                showIcon
+                title={mutation.error.message}
+                action={
+                  isBoundToUserAppConflict(mutation.error) && onOpenUserAppSettings ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setRevokeWork(undefined);
+                        guardNavigation(onOpenUserAppSettings);
+                      }}
+                    >
+                      前往用户端设置
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
           </div>
-          {mutation.error && <Alert type="error" showIcon title={mutation.error.message} />}
         </Modal>
+      )}
+
+      {canManage && onUpdateUserApp && (
+        <RebindUserAppModal
+          open={rebindOpen}
+          currentAgentName={currentBoundAgentName}
+          currentAgentRevision={currentBoundAgentRevision}
+          targetAgentName={displayedName}
+          targetAgentRevision={currentPublishedRevision ?? items[0]?.revision}
+          confirmLoading={rebindBusy}
+          error={rebindError}
+          onCancel={() => {
+            if (!rebindBusy) setRebindOpen(false);
+          }}
+          onConfirm={() => {
+            if (rebindBusy) return;
+            setRebindBusy(true);
+            setRebindError(undefined);
+            void onUpdateUserApp({
+              expectedGeneration: effectiveUserApp.generation,
+              requestId: crypto.randomUUID(),
+              enabled: effectiveUserApp.enabled,
+              boundAgentDefinitionId: id,
+            })
+              .then(() => {
+                setRebindOpen(false);
+                setNotice(`用户端已切换绑定为「${displayedName}」。`);
+              })
+              .catch((caught: unknown) => {
+                setRebindError(
+                  caught instanceof Error ? caught.message : "切换用户端绑定失败，请重试。",
+                );
+              })
+              .finally(() => {
+                setRebindBusy(false);
+              });
+          }}
+        />
       )}
 
       {/* 轻量发布确认弹窗（展示最近评测作参考，不阻挡） */}

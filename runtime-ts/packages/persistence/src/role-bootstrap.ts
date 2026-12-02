@@ -1253,6 +1253,14 @@ async function hasAgentDefinitionState(client: PoolClient, schema: string): Prom
   return result.rows[0]?.present === true;
 }
 
+async function tableExists(client: PoolClient, schema: string, table: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL AS present",
+    [schema, table],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_suites',$1::text)) IS NOT NULL AS present`,
@@ -1806,6 +1814,11 @@ export async function activeTablePolicy(
   ) {
     policy.set("platform_branding", new Set());
     policy.set("platform_branding_audits", new Set());
+  }
+  if (await tableExists(client, schema, "user_app_settings")) {
+    policy.set("user_app_settings", new Set());
+    policy.set("user_app_settings_audits", new Set());
+    policy.delete("agent_definition_tenants");
   }
   return policy;
 }
@@ -2908,7 +2921,8 @@ async function assertAdminControlBoundary(
   }
   if (agentDefinitionsEnabled) {
     allowed.set("agent_definitions", new Set(["SELECT", "INSERT"]));
-    allowed.set("agent_definition_tenants", new Set(["SELECT", "INSERT", "DELETE"]));
+    if (await tableExists(client, context.schema, "agent_definition_tenants"))
+      allowed.set("agent_definition_tenants", new Set(["SELECT", "INSERT", "DELETE"]));
     allowed.set("agent_revisions", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_revision_revocations", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_definition_commands", new Set(["SELECT", "INSERT"]));
@@ -2986,6 +3000,12 @@ async function assertAdminControlBoundary(
     allowed.set("platform_branding", new Set(["SELECT", "UPDATE"]));
     allowed.set("platform_branding_audits", new Set(["SELECT", "INSERT"]));
   }
+  const userAppEnabled =
+    enabled && (await tableExists(client, context.schema, "user_app_settings"));
+  if (userAppEnabled) {
+    allowed.set("user_app_settings", new Set(["SELECT"]));
+    allowed.set("user_app_settings_audits", new Set(["SELECT", "INSERT"]));
+  }
   const relations = await client.query<{ readonly table_name: string }>(
     `SELECT relname AS table_name FROM pg_class
       WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','p')`,
@@ -3041,9 +3061,21 @@ async function assertAdminControlBoundary(
   if (agentDefinitionsEnabled)
     updatePolicy.set(
       "agent_definitions",
-      new Set(["status", "generation", "availability_mode", "current_revision_id", "updated_at"]),
+      new Set([
+        "status",
+        "generation",
+        "current_revision_id",
+        "updated_at",
+        ...(allowed.has("agent_definition_tenants") ? ["availability_mode"] : []),
+      ]),
     );
-  if (agentDefinitionsEnabled) updatePolicy.set("agent_definition_tenants", new Set(["available"]));
+  if (allowed.has("agent_definition_tenants"))
+    updatePolicy.set("agent_definition_tenants", new Set(["available"]));
+  if (userAppEnabled)
+    updatePolicy.set(
+      "user_app_settings",
+      new Set(["enabled", "agent_definition_id", "generation", "updated_by", "updated_at"]),
+    );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
   if (boundEvaluationEvidence)
     updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
@@ -4289,7 +4321,7 @@ async function rebindRoleScopedPolicies(
         ('agent_definition_commands','agent_commands_admin'), ('agent_definition_audits','agent_audits_admin')
       )
       AND EXISTS (SELECT 1 FROM pg_policies gate WHERE gate.schemaname=$1
-        AND gate.tablename='agent_definition_tenants' AND gate.policyname='agent_control_manage')`,
+        AND gate.tablename='agent_definitions' AND gate.policyname='agent_control_read')`,
     [context.schema],
   );
   for (const { tablename, policyname } of agentControlPolicies.rows) {
@@ -4499,15 +4531,29 @@ async function grantAdminControlAccess(
      GRANT UPDATE(generation,updated_at) ON TABLE ${schema}.admin_control_generation TO ${control};
      GRANT SELECT ON TABLE ${schema}.admin_runtime_statistics TO ${control}`,
   );
+  if (await tableExists(client, context.schema, "user_app_settings")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER POLICY user_app_owner_read ON ${schema}.user_app_settings TO ${migrator};
+      ALTER POLICY user_app_control ON ${schema}.user_app_settings TO ${control};
+      ALTER POLICY user_app_audit_control ON ${schema}.user_app_settings_audits TO ${control};
+      ALTER VIEW ${schema}.public_user_app_settings OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.public_user_app_settings TO ${quoteIdentifier(context.runtimeRole)};
+      GRANT SELECT ON ${schema}.user_app_settings TO ${control};
+      GRANT UPDATE(enabled,agent_definition_id,generation,updated_by,updated_at) ON ${schema}.user_app_settings TO ${control};
+      GRANT SELECT,INSERT ON ${schema}.user_app_settings_audits TO ${control}`);
+  }
   if (await hasAgentDefinitionState(client, context.schema)) {
+    const legacyScope = await tableExists(client, context.schema, "agent_definition_tenants");
+    if (legacyScope) {
+      await client.query(`GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_definition_tenants TO ${control};
+        GRANT UPDATE(available) ON TABLE ${schema}.agent_definition_tenants TO ${control}`);
+    }
     await client.query(
       `GRANT SELECT,INSERT ON TABLE ${schema}.agent_definitions TO ${control};
-       GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.agent_definition_tenants TO ${control};
-       GRANT UPDATE(available) ON TABLE ${schema}.agent_definition_tenants TO ${control};
        GRANT SELECT(user_id,display_name) ON TABLE ${schema}.user_accounts TO ${control};
        GRANT SELECT,INSERT ON TABLE ${schema}.agent_revisions,${schema}.agent_revision_revocations,
          ${schema}.agent_definition_commands,${schema}.agent_definition_audits TO ${control};
-       GRANT UPDATE(status,generation,availability_mode,current_revision_id,updated_at)
+       GRANT UPDATE(status,generation,current_revision_id,updated_at${legacyScope ? ",availability_mode" : ""})
          ON TABLE ${schema}.agent_definitions TO ${control};
        GRANT UPDATE(status) ON TABLE ${schema}.agent_revisions TO ${control};
        GRANT USAGE ON SEQUENCE ${schema}.agent_definition_audits_audit_id_seq TO ${control}`,
@@ -5386,9 +5432,11 @@ export async function bootstrapRuntimeAccessOnClient(
   }
   if (await hasAgentDefinitionState(client, context.schema)) {
     await client.query(
-      `GRANT SELECT ON TABLE ${schema}.agent_definitions,${schema}.agent_definition_tenants,${schema}.agent_revisions,${schema}.agent_revision_revocations TO ${role}`,
+      `GRANT SELECT ON TABLE ${schema}.agent_definitions,${schema}.agent_revisions,${schema}.agent_revision_revocations TO ${role}`,
     );
   }
+  if (await tableExists(client, context.schema, "agent_definition_tenants"))
+    await client.query(`GRANT SELECT ON ${schema}.agent_definition_tenants TO ${role}`);
   if (await hasAdminControlState(client, context.schema)) {
     await client.query(
       `GRANT SELECT ON TABLE

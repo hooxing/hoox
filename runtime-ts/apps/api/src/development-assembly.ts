@@ -13,6 +13,7 @@ import {
   createEvaluationProtectedAttachmentMaterializer,
   PgInstallationRepository,
   PgPublicBrandingRepository,
+  PgPublicUserAppRepository,
 } from "@hoox/persistence/postgres";
 import { BlobSkillContentStore, DurableResourceUploadBlobAdapter } from "@hoox/persistence/thread";
 import type { ServiceAssemblyFactory } from "@hoox/process-runtime";
@@ -240,6 +241,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
                 }),
           localAccounts,
           publicBranding: new PgPublicBrandingRepository(persistence.identityDatabase),
+          publicUserApp: new PgPublicUserAppRepository(persistence.identityDatabase),
           installation: {
             repository: new PgInstallationRepository(persistence.identityDatabase),
             administratorAccounts: createLocalAccountAuthService({

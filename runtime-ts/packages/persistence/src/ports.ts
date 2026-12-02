@@ -152,6 +152,7 @@ export interface ThreadInputRoutingPort {
     readonly thread: Thread;
     /** 只在进入 follow-up（含 terminal fallback）时使用，不能提前创建。 */
     readonly fallbackRun: Run;
+    readonly userApp?: true;
     readonly inputText: string;
     readonly attachments: readonly ResourceAttachmentReference[];
     readonly mode: ThreadInputMode;
@@ -228,6 +229,7 @@ export interface EnqueueOutboxPort {
     readonly scope: TenantScope;
     readonly run: Run;
     readonly origin?: "normal" | "api";
+    readonly userApp?: true;
     /** 用于回放时以经过领域校验的父 Thread 重建 Run，不接受裸 threadId。 */
     readonly thread: Thread;
     /** 已由 API 按 UTF-8 字节上限验证，持久层仍必须以数据库约束兜底。 */

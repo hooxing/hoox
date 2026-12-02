@@ -34,6 +34,7 @@ vi.mock("@hoox/tool-router", () => ({ probeMcpEndpoint: mocks.probeMcpEndpoint }
 
 vi.mock("@hoox/persistence/admin", () => ({
   PgBrandingRepository: class {},
+  PgUserAppRepository: class {},
   PgEvaluationDriver: class {},
   PgEvaluationRepository: class {},
   PgIntegrationAdminRepository: class {},

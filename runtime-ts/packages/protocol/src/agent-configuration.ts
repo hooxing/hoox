@@ -1,11 +1,7 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { isAlias, parseDocument, stringify } from "yaml";
-import {
-  AgentAvailabilitySchema,
-  AgentRevisionContentSchema,
-  AgentVersionNotesSchema,
-} from "./agent-definition.js";
+import { AgentRevisionContentSchema, AgentVersionNotesSchema } from "./agent-definition.js";
 import { IdSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
@@ -21,7 +17,7 @@ const allowedCoreTags = new Set([
 const AgentConfigurationSchema = Type.Object(
   {
     schemaVersion: Type.Literal(1),
-    definition: Type.Object({ id: IdSchema, availability: AgentAvailabilitySchema }, strict),
+    definition: Type.Object({ id: IdSchema }, strict),
     revision: Type.Object(
       {
         content: AgentRevisionContentSchema,
@@ -176,6 +172,11 @@ export function parseAgentConfiguration(source: string): AgentConfiguration {
     fail("/", "INVALID_YAML", "YAML 无法安全解析");
   }
   ensureJsonValues(parsed);
+  if (typeof parsed === "object" && parsed !== null && "definition" in parsed) {
+    const { definition } = parsed;
+    if (typeof definition === "object" && definition !== null && !Array.isArray(definition))
+      delete (definition as Record<string, unknown>).availability;
+  }
   return validate(parsed);
 }
 

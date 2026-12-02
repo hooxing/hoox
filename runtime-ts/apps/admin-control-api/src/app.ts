@@ -35,6 +35,9 @@ import {
   createErrorEnvelope,
   normalizeRuntimeToolSelection,
   ErrorEnvelopeSchema,
+  AdminUserAppSuccessEnvelopeSchema,
+  SaveUserAppRequestSchema,
+  type SaveUserAppRequest,
   IdentityAdminConfigurationSuccessEnvelopeSchema,
   MemoryProviderRevisionListSuccessEnvelopeSchema,
   MemoryProviderRevisionSuccessEnvelopeSchema,
@@ -88,6 +91,8 @@ import {
 import { PersistenceError } from "@hoox/persistence/postgres";
 import {
   AdminAccessTokenQuotaError,
+  UserAppSettingsError,
+  type PgUserAppRepository,
   type AdminAccessTokenScope,
   type PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
@@ -144,6 +149,7 @@ type ControlServiceContract = Pick<
 >;
 
 export interface AdminControlApiDependencies {
+  readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
   readonly branding?: BrandingAdminPort;
   readonly integrations?: IntegrationAdminPort;
   readonly sandbox?: SandboxControlServicePort;
@@ -350,6 +356,27 @@ export function createAdminControlApiApp(
   }
   if (dependencies.runs !== undefined) {
     registerRunExplorerRoutes(app, dependencies.runs, { actor, success });
+  }
+  if (dependencies.userApp) {
+    const userApp = dependencies.userApp;
+    app.get(
+      "/v1/admin/control/user-app",
+      {
+        schema: { response: responseSchemas(AdminUserAppSuccessEnvelopeSchema) },
+      },
+      async (request) => success(request, await userApp.read(await actor(request))),
+    );
+    app.put<{ Body: SaveUserAppRequest }>(
+      "/v1/admin/control/user-app",
+      {
+        preValidation: async (request) => requireJson(request),
+        schema: {
+          body: SaveUserAppRequestSchema,
+          response: responseSchemas(AdminUserAppSuccessEnvelopeSchema),
+        },
+      },
+      async (request) => success(request, await userApp.save(await actor(request), request.body)),
+    );
   }
   if (dependencies.branding) {
     const branding = dependencies.branding;
@@ -941,6 +968,7 @@ type FailureKind =
   | "forbidden"
   | "not_found"
   | "conflict"
+  | "agent_bound_to_user_app"
   | "dependency_unavailable"
   | "internal";
 
@@ -951,6 +979,11 @@ class AdminControlApiFailure extends Error {
 }
 
 function failureKind(error: unknown, request: FastifyRequest): FailureKind {
+  if (error instanceof UserAppSettingsError) {
+    if (error.kind === "bound") return "agent_bound_to_user_app";
+    if (error.kind === "forbidden") return "forbidden";
+    if (error.kind === "invalid_agent") return "bad_request";
+  }
   if (error instanceof BrandingError)
     return error.kind === "forbidden" ? "unauthorized" : "conflict";
   if (error instanceof AgentConfigurationError) return "bad_request";
@@ -990,7 +1023,8 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (error instanceof AgentDefinitionAccessError) return "unauthorized";
   if (
     error instanceof PersistenceError &&
-    (request.url.startsWith("/v1/admin/control/agent-definitions") ||
+    (request.routeOptions.url === "/v1/admin/control/user-app" ||
+      request.url.startsWith("/v1/admin/control/agent-definitions") ||
       request.routeOptions.url?.startsWith("/v1/admin/control/agent-metrics") ||
       request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX) ||
       request.routeOptions.url?.startsWith("/v1/admin/control/integrations/"))
@@ -1036,13 +1070,15 @@ function validationMessage(
   request: FastifyRequest,
   kind: FailureKind,
 ): string | undefined {
+  if (error instanceof UserAppSettingsError && error.kind === "invalid_agent")
+    return "请选择已发布的 Agent";
   if (error instanceof AgentConfigurationError) return "Agent 配置文件校验失败";
   if (error instanceof ExternalToolAdminError) return error.message;
   if (kind !== "bad_request" || request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX))
     return undefined;
   if (error instanceof AgentDefinitionValidationError) return error.message;
   if (request.url.startsWith("/v1/admin/control/agent-definitions")) {
-    return "Agent 配置字段、可用范围或当前状态不符合要求";
+    return "Agent 配置字段或当前状态不符合要求";
   }
   if (!request.url.includes("/model-providers")) return undefined;
   if (error instanceof TypeError) return error.message;
@@ -1057,6 +1093,7 @@ function failureResponse(requestId: string, kind: FailureKind, message?: string)
     forbidden: 403,
     not_found: 404,
     conflict: 409,
+    agent_bound_to_user_app: 409,
     dependency_unavailable: 503,
     internal: 500,
   }[kind];

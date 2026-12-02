@@ -1,3 +1,4 @@
+import { UserAppSettingsError } from "./pg-user-app.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
 import { historyFilesystemEntryName, historyFilesystemTimestamp } from "@hoox/resource";
@@ -10,6 +11,7 @@ import {
 } from "./pg-personal-history.js";
 import {
   createRunConfigurationSnapshots,
+  requireUserAppEnabled,
   RunAgentUnavailableError,
 } from "./pg-run-agent-snapshot.js";
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
@@ -226,6 +228,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                     [input.scope.tenantId, head.active_run_id],
                   )
                 ).rows[0];
+          if (input.userApp) await requireUserAppEnabled(client);
           const decision = decideThreadInputRoute({
             mode: input.mode,
             ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
@@ -277,6 +280,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                   tenantId: input.scope.tenantId,
                   threadId: input.thread.id,
                   runId: input.fallbackRun.id,
+                  ...(input.userApp ? { userApp: true as const } : {}),
                   userId: input.scope.userId,
                 });
               }
@@ -441,6 +445,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
           // 原始 COMMIT 结果仍未知；下方统一映射，禁止重写或生成第二个 receipt。
         }
       }
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "提交 Thread 统一输入");
     }
   }
@@ -501,6 +506,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
       tenantId: input.scope.tenantId,
       threadId: input.thread.id,
       runId: input.fallbackRun.id,
+      ...(input.userApp ? { userApp: true as const } : {}),
       userId: input.scope.userId,
       ...(input.skillInvocation === undefined ? {} : { explicitInvocation: input.skillInvocation }),
     });

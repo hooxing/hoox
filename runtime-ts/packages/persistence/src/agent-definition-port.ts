@@ -1,4 +1,4 @@
-import type { AgentAvailability, AgentRevisionContent } from "@hoox/domain";
+import type { AgentRevisionContent } from "@hoox/domain";
 import type {
   AdminPublishAgentRevisionWithGatesResult,
   EvaluationGateRule,
@@ -14,7 +14,6 @@ export interface StoredAgentDefinition {
   readonly id: string;
   readonly status: "draft" | "published" | "disabled" | "revoked";
   readonly generation: number;
-  readonly availability: AgentAvailability;
   readonly currentRevisionId?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -35,7 +34,6 @@ export interface CreateAgentDefinitionDraftInput {
   readonly versionNotes?: string;
   readonly actorUserId: string;
   readonly id: string;
-  readonly availability: AgentAvailability;
   readonly content: AgentRevisionContent;
   readonly revisionId: string;
   readonly idempotencyKey: string;
@@ -51,7 +49,7 @@ export interface CreateAgentRevisionDraftInput {
   readonly idempotencyKey: string;
   readonly expectedGeneration: number;
   readonly auditAction?: "created" | "imported";
-  readonly importDefinition?: { readonly id: string; readonly availability: AgentAvailability };
+  readonly importDefinition?: { readonly id: string };
 }
 export interface AgentDefinitionCommandInput {
   readonly actorUserId: string;
@@ -94,10 +92,6 @@ export interface AgentDefinitionRepositoryPort {
   readRevisionById(tenantId: string, revisionId: string): Promise<StoredAgentRevision | undefined>;
 }
 
-export interface SetAgentAvailabilityInput extends AgentDefinitionCommandInput {
-  readonly availability: AgentAvailability;
-}
-
 export interface StoredAgentRevisionSummary extends Omit<StoredAgentRevision, "content"> {
   readonly displayName: string;
   readonly changedSections?: readonly (
@@ -134,7 +128,6 @@ export interface AgentDefinitionAdminRepositoryPort
     actorUserId: string,
     configuration: {
       readonly id: string;
-      readonly availability: AgentAvailability;
       readonly content: AgentRevisionContent;
       readonly definitionId?: string;
       readonly expectedGeneration?: number;
@@ -191,5 +184,4 @@ export interface AgentDefinitionAdminRepositoryPort
     definitionId: string,
     revisionId: string,
   ): Promise<StoredAgentRevision | undefined>;
-  setAvailability(input: SetAgentAvailabilityInput): Promise<StoredAgentDefinition>;
 }

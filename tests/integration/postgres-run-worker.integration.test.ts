@@ -5351,6 +5351,27 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       if (claimed.outcome !== "claimed") throw new Error("旧 Run 领取失败");
       await runDispatchOutbox.acknowledge({ claim: outbound, outcome: "dispatched" });
+      const provider = fakeThreadSandboxProvider(new FakeSandboxGateway());
+      const connect = vi.fn(provider.connect);
+      const lifecycle = new PgThreadSandboxSessionLifecycle(
+        runtime,
+        { ...provider, connect },
+        {
+          pausedRetentionSeconds: 600,
+          transitionWaitMs: 1_000,
+        },
+      );
+      const acquireSandbox = (fence: ExecutionFence, attemptId: string) =>
+        lifecycle.acquire({
+          scope: fence.scope,
+          attemptId,
+          owner: "office-budget",
+          leaseDurationMs: 30_000,
+          signal: new AbortController().signal,
+          requiresResourceFilesystem: false,
+        });
+      const oldSandbox = await acquireSandbox(claimed.fence, claimed.snapshot.attempt.attemptId);
+      if (oldSandbox.outcome !== "ready") throw new Error("旧运行环境未创建");
       const parkOldRun = () =>
         expect(
           persistence.mutate(
@@ -5420,14 +5441,54 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         ]),
       );
       expect(evidence.rows).toEqual([{ status: "recovery_required" }]);
+      const [successor] = await runDispatchOutbox.claim({
+        tenantId: scope.tenantId,
+        dispatcherId: "office-budget-current",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      expect(successor?.scope.runId).toBe(newRun.id);
+      if (!successor) throw new Error("新投递缺失");
+      const active = await persistence.claim({
+        scope: successor.scope as ExecutionScope,
+        workerId: "office-budget-current",
+        leaseDurationMs: 30_000,
+      });
+      if (active.outcome !== "claimed") throw new Error("新 Run 领取失败");
       await expect(
-        runDispatchOutbox.claim({
-          tenantId: scope.tenantId,
-          dispatcherId: "office-budget-current",
-          limit: 1,
-          leaseMilliseconds: 30_000,
-        }),
-      ).resolves.toMatchObject([{ scope: { runId: newRun.id } }]);
+        acquireSandbox(active.fence, active.snapshot.attempt.attemptId),
+      ).resolves.toMatchObject({
+        outcome: "ready",
+        lease: { generation: oldSandbox.lease.generation + 1 },
+      });
+      expect(connect).not.toHaveBeenCalled();
+      const obsolete = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT session.state,effect.effect_kind,effect.state AS effect_state
+            FROM thread_sandbox_sessions session JOIN sandbox_lifecycle_effects effect
+              ON effect.tenant_id=session.tenant_id AND effect.effect_id=session.current_effect_id
+           WHERE session.tenant_id=$1 AND session.session_id=$2`,
+          [scope.tenantId, oldSandbox.lease.sessionId],
+        ),
+      );
+      expect(obsolete.rows).toEqual([
+        { state: "unknown", effect_kind: "terminate", effect_state: "pending" },
+      ]);
+      const cleanup = new PgThreadSandboxLifecycleConsumerStore(runtime, 600, false);
+      const retired = await cleanup.claimNext({
+        tenantId: scope.tenantId,
+        workerId: "office-budget-cleanup",
+        leaseMs: 30_000,
+      });
+      expect(retired).toMatchObject({
+        sessionId: oldSandbox.lease.sessionId,
+        generation: oldSandbox.lease.generation,
+        effectKind: "terminate",
+        mode: "execute",
+      });
+      if (!retired) throw new Error("旧运行环境的清理意图未被领取");
+      await expect(cleanup.markRemoteStarted(retired)).resolves.toBe(true);
+      await expect(cleanup.resolve(retired, "terminated")).resolves.toBe(true);
     },
   );
 

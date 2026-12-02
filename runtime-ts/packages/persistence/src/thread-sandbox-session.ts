@@ -701,6 +701,9 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     const row = result.rows[0];
     if (row === undefined) return this.prepareColdGeneration(client, input);
     if (row.state === "pausing" || row.state === "resuming") return { kind: "wait" };
+    if (await this.retireParkedPredecessor(client, input.scope, row)) {
+      return this.prepareColdGeneration(client, input);
+    }
     if (row.state === "paused" && row.retention_expires_at !== null) {
       const now = await databaseNow(client);
       if (row.retention_expires_at.getTime() <= now.getTime()) {
@@ -782,6 +785,66 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     );
     if (transitioned.rowCount !== 1) throw new Error("Sandbox resume CAS 冲突");
     return { kind: "connect", row, lease, effectId, source: "paused_resumed" };
+  }
+
+  private async retireParkedPredecessor(
+    client: PoolClient,
+    scope: ExecutionScope,
+    session: SessionRow,
+  ): Promise<boolean> {
+    // 已取消的旧 Attempt 不得通过共享 Sandbox 重新连接或唤醒；只留下清理意图。
+    const operationId = `agent-handoff/${session.session_id}/${session.generation}`;
+    const effect = await client.query<{ readonly effect_id: string; readonly run_id: string }>(
+      `WITH previous AS (
+         SELECT run_id,attempt_id FROM thread_sandbox_leases
+          WHERE tenant_id=$1 AND session_id=$2 AND attempt_id IS NOT NULL
+          ORDER BY lease_epoch DESC LIMIT 1
+       )
+       INSERT INTO sandbox_lifecycle_effects(
+         tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,state,
+         run_id,attempt_id,provider_key,provider_sandbox_id,expected_session_state
+       ) SELECT $1,$5,$6,$7,$2,$8,'terminate','pending',previous.run_id,previous.attempt_id,$9,$10,$11
+           FROM previous JOIN execution_attempts attempt
+             ON attempt.tenant_id=$1 AND attempt.run_id=previous.run_id AND attempt.attempt_id=previous.attempt_id
+           JOIN runs old_run ON old_run.tenant_id=$1 AND old_run.thread_id=$3 AND old_run.id=previous.run_id
+           JOIN run_agent_snapshots old_agent ON old_agent.tenant_id=$1 AND old_agent.run_id=old_run.id
+           JOIN run_agent_snapshots new_agent ON new_agent.tenant_id=$1 AND new_agent.thread_id=$3 AND new_agent.run_id=$4
+          WHERE attempt.status IN ('waiting','recovery_required') AND old_run.status='cancelled'
+            AND (old_agent.user_app OR (old_run.origin='normal' AND NOT EXISTS (
+              SELECT 1 FROM scheduled_task_occurrences occurrence
+               WHERE occurrence.tenant_id=old_run.tenant_id AND occurrence.run_id=old_run.id
+            )))
+            AND new_agent.user_app AND old_agent.definition_id<>new_agent.definition_id
+       RETURNING effect_id,run_id`,
+      [
+        scope.tenantId,
+        session.session_id,
+        scope.threadId,
+        scope.runId,
+        `sandbox-effect-${randomUUID()}`,
+        operationId,
+        digestCanonical({ operationId }),
+        Number(session.generation),
+        session.provider_key,
+        session.provider_sandbox_id,
+        session.state,
+      ],
+    );
+    const retired = effect.rows[0];
+    if (retired === undefined) return false;
+    const isolated = await client.query(
+      `UPDATE thread_sandbox_sessions
+          SET state='unknown',current_effect_id=$3,paused_at=NULL,retention_expires_at=NULL,updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND session_id=$2 AND state=$4`,
+      [scope.tenantId, session.session_id, retired.effect_id, session.state],
+    );
+    if (isolated.rowCount !== 1) throw new Error("旧 Sandbox 隔离 CAS 冲突");
+    await client.query(
+      `UPDATE thread_sandbox_leases SET released_at=clock_timestamp(),updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND session_id=$2 AND run_id=$3 AND released_at IS NULL`,
+      [scope.tenantId, session.session_id, retired.run_id],
+    );
+    return true;
   }
 
   private async prepareColdGeneration(

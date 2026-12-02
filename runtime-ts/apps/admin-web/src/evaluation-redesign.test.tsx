@@ -84,7 +84,6 @@ function createAgentFixture(): AgentDefinitionApiContract {
     saveAgentRevision: vi.fn(),
     deactivateAgentDefinition: vi.fn(),
     revokeAgentRevision: vi.fn(),
-    setAgentAvailability: vi.fn(),
     exportAgentConfiguration: vi.fn(async () => "schemaVersion: 1\n"),
     validateAgentConfiguration: vi.fn(async () => ({ valid: true })),
     importAgentConfiguration: vi.fn(),

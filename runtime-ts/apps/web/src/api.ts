@@ -1,4 +1,9 @@
 import { readServerEvents } from "./server-events.js";
+import {
+  normalizePublicUserAppResponse,
+  PUBLIC_USER_APP_PATH,
+  type PublicUserAppResult,
+} from "./user-app-client.js";
 
 export type AccountProfile = {
   readonly id: string;
@@ -14,6 +19,7 @@ export type AccountSession = {
 };
 
 export type IdentityProviderKey = "google" | "github" | "wechat" | "qq";
+export type SocialSignInProviderKey = IdentityProviderKey | "custom";
 
 export type IdentityAuthConfiguration = {
   readonly emailPasswordEnabled: boolean;
@@ -24,6 +30,10 @@ export type IdentityAuthConfiguration = {
     readonly key: IdentityProviderKey;
     readonly enabled: boolean;
   }[];
+  readonly customOidc?: {
+    readonly providerId: string;
+    readonly displayName: string;
+  };
 };
 
 export type Thread = {
@@ -556,7 +566,7 @@ export class RuntimeApi {
     }
   }
 
-  async beginSocialSignIn(provider: IdentityProviderKey, callbackURL: string): Promise<string> {
+  async beginSocialSignIn(provider: SocialSignInProviderKey, callbackURL: string): Promise<string> {
     const result = await this.betterAuthRequest<{ readonly url?: unknown }>("/sign-in/social", {
       provider,
       callbackURL,
@@ -877,6 +887,24 @@ export class RuntimeApi {
       return isThreadContinuityStatus(value) ? value : undefined;
     } catch (error) {
       if (this.ignoreMissingThreadRead("continuity", error)) return undefined;
+      throw error;
+    }
+  }
+  async getPublicUserApp(): Promise<PublicUserAppResult> {
+    try {
+      const raw = await this.request<unknown>(
+        PUBLIC_USER_APP_PATH,
+        { cache: "no-store" },
+        null,
+        false,
+      );
+      return normalizePublicUserAppResponse(raw);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return error.code === "route_not_registered"
+          ? { status: "unavailable" }
+          : { status: "disabled" };
+      }
       throw error;
     }
   }

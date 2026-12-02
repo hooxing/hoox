@@ -827,7 +827,7 @@ describe("Agent 工作台恢复接入", () => {
         .closest("form")
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    expect(createThread).toHaveBeenCalledWith("团队任务", "agent_default");
+    expect(createThread).toHaveBeenCalledWith("团队任务");
     expect(createRun).toHaveBeenCalledWith(created.id, "团队任务");
   });
 
@@ -1300,44 +1300,40 @@ describe("Agent 工作台恢复接入", () => {
     });
     await settleEffects();
 
-    expect(apiClient.createThread).toHaveBeenCalledWith("生成一份周报", "agent_default");
+    expect(apiClient.createThread).toHaveBeenCalledWith("生成一份周报");
     expect(apiClient.createThread).toHaveBeenCalledTimes(1);
     expect(apiClient.createRun).toHaveBeenCalledWith(createdThread.id, "生成一份周报");
     expect(container.querySelector("h1")?.textContent).toBe(createdThread.title);
   });
 
-  it("新建任务可选 Agent，欢迎问题填入后按所选 Agent 创建 Thread", async () => {
-    const createdThread = thread("thread_sales");
-    const createdRun = run("run_sales", createdThread.id);
+  it("通过公开接口读取唯一绑定 Agent，不展示选择器，点击推荐问题可填入并创建对话", async () => {
+    const createdThread = thread("thread_legal");
+    const createdRun = run("run_legal", createdThread.id);
+    const listAvailableAgents = vi.fn(async () => []);
     const apiClient = apiFixture({
       listThreads: vi.fn(async () => []),
-      listAvailableAgents: vi.fn(async () => [
-        {
-          id: "agent_default",
-          displayName: "默认助手",
-          description: "默认",
-          suggestedQuestions: [],
+      getPublicUserApp: vi.fn(async () => ({
+        status: "enabled" as const,
+        agent: {
+          id: "agent_legal",
+          displayName: "法务合规顾问",
+          description: "审阅采购、SaaS 与保密协议条款，输出风险评级与修订建议。",
+          welcomeMessage: "发来合同文本或合规问题，我来按公司最新口径标出风险条款。",
+          suggestedQuestions: ["核查这份补充协议里的违约责任上限"],
         },
-        {
-          id: "agent_sales",
-          displayName: "销售助手",
-          description: "销售",
-          welcomeMessage: "想整理哪类线索？",
-          suggestedQuestions: ["整理本周线索"],
-        },
-      ]),
+      })),
+      listAvailableAgents,
       createThread: vi.fn(async () => createdThread),
       createRun: vi.fn(async () => createdRun),
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
     await settleEffects();
-    const selector = container.querySelector<HTMLSelectElement>('select[aria-label="选择 Agent"]');
-    if (selector === null) throw new Error("Agent 选择器未显示");
-    act(() => {
-      selector.value = "agent_sales";
-      selector.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
+    expect(listAvailableAgents).not.toHaveBeenCalled();
+    expect(container.querySelector("h1")?.textContent).toBe("法务合规顾问");
+    expect(container.textContent).toContain("审阅采购、SaaS 与保密协议条款");
+    expect(container.textContent).toContain("发来合同文本或合规问题");
     const suggestion = container.querySelector(".suggested-question");
     if (!(suggestion instanceof HTMLButtonElement)) throw new Error("建议问题未显示");
     act(() => suggestion.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -1345,7 +1341,7 @@ describe("Agent 工作台恢复接入", () => {
     if (form === null) throw new Error("任务输入区未显示");
     act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settleEffects();
-    expect(apiClient.createThread).toHaveBeenCalledWith("整理本周线索", "agent_sales");
+    expect(apiClient.createThread).toHaveBeenCalledWith("核查这份补充协议里的违约责任上限");
   });
 
   it("上传图片发送后保留在用户消息中并加载 inline 预览", async () => {
@@ -1882,53 +1878,55 @@ describe("Agent 工作台恢复接入", () => {
     expect(menuLink).not.toBeNull();
   });
 
-  it("支持 /app?agent=<id> 预选目标 Agent 并在侧栏以两行形式展示对话标题与元信息", async () => {
+  it("不再支持 /app?agent=<id> 预选，同时保留侧栏对话两行结构与 Agent 名称", async () => {
     const previousUrl = window.location.pathname + window.location.search;
     window.history.replaceState({}, "", "/app?agent=agent_research");
     try {
       const existingThread = {
         ...thread("thread_existing"),
         title: "上一轮季度经营数据复盘记录",
-        agentDefinitionId: "agent_default",
+        agentDefinitionId: "agent_legal",
       };
       const apiClient = apiFixture({
         listThreads: vi.fn(async () => [existingThread]),
-        listAvailableAgents: vi.fn(async () => [
-          {
-            id: "agent_default",
-            displayName: "Hoox 默认助手",
-            description: "通用默认助手",
-            welcomeMessage: "你好",
-            suggestedQuestions: [],
-            modelMode: "platform_default" as const,
-            toolCallingMode: "native" as const,
+        getPublicUserApp: vi.fn(async () => ({
+          status: "enabled" as const,
+          agent: {
+            id: "agent_legal",
+            displayName: "法务合规顾问",
+            description: "审阅合同与合规条款",
+            welcomeMessage: "请发送合同条款",
+            suggestedQuestions: ["核查保密条款"],
           },
-          {
-            id: "agent_research",
-            displayName: "行业研报助手",
-            description: "专注行业分析与结构化纪要",
-            welcomeMessage: "请提供研究主题",
-            suggestedQuestions: [],
-            modelMode: "platform_default" as const,
-            toolCallingMode: "native" as const,
-          },
-        ]),
+        })),
       });
       const { container } = mount(apiClient);
       await settleEffects();
 
-      // URL 带 ?agent= 时保留新建对话态并预选目标 Agent，不自动切回旧对话
-      expect(container.querySelector(".thread.selected")).toBeNull();
-      expect(container.textContent).toContain("行业研报助手");
+      // URL 带 ?agent= 不再触发预选或拦截自动选中已有会话
+      expect(container.querySelector(".thread.selected")).not.toBeNull();
+      expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
 
-      // 侧栏对话项包含两行结构（标题 + 元信息）
+      // 侧栏对话项保留两行结构（标题 + Agent 名称元信息）
       const threadRow = container.querySelector(".thread");
       expect(threadRow?.querySelector(".thread-title")?.textContent).toContain(
         "上一轮季度经营数据复盘记录",
       );
-      expect(threadRow?.querySelector(".thread-meta")?.textContent).toContain("Hoox 默认助手");
+      expect(threadRow?.querySelector(".thread-meta")?.textContent).toContain("法务合规顾问");
     } finally {
       window.history.replaceState({}, "", previousUrl || "/");
     }
+  });
+
+  it("用户端被关闭时渲染 404 提示页且不展示选择器", async () => {
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => []),
+      getPublicUserApp: vi.fn(async () => ({ status: "disabled" as const })),
+    });
+    const { container } = mount(apiClient);
+    await settleEffects();
+
+    expect(container.querySelector('[aria-label="用户端未开启"]')?.textContent).toContain("404");
+    expect(container.textContent).toContain("自带用户端已关闭");
   });
 });

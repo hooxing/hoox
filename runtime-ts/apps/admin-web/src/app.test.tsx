@@ -168,7 +168,7 @@ describe("技能发布管理界面", () => {
     expect(host.querySelector(".platform-logo")?.textContent).toContain("定制后台");
     expect(document.documentElement.style.getPropertyValue("--action-primary")).toBe("#336699");
   });
-  it("真实后台缺少 Hoox 会话时展示工作台登录入口", () => {
+  it("真实后台缺少 Hoox 会话时展示管理员登录入口（不指向已可能 404 的根路径）", () => {
     localStorage.clear();
     const container = document.createElement("div");
     document.body.append(container);
@@ -178,9 +178,9 @@ describe("技能发布管理界面", () => {
     act(() => root.render(<App />));
 
     expect(container.querySelector('[aria-label="后台登录提示"]')?.textContent).toContain(
-      "请先登录 Hoox 工作台",
+      "请先登录 Hoox 管理后台",
     );
-    expect(container.querySelector<HTMLAnchorElement>("a")?.getAttribute("href")).toBe("/");
+    expect(container.querySelector<HTMLAnchorElement>("a")?.getAttribute("href")).toBe("/admin/");
   });
 
   it("把 Demo 子路径转换为 BrowserRouter basename", () => {

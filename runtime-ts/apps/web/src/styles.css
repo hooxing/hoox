@@ -1959,10 +1959,25 @@ h2 {
 }
 .new-thread-agent-welcome {
   display: flex;
-  max-width: 520px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  max-width: 560px;
   align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.agent-welcome-description,
+.agent-welcome-message {
+  margin: 0;
+  max-width: 520px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.agent-welcome-questions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+  margin-top: 4px;
 }
 .agent-picker {
   display: inline-flex;

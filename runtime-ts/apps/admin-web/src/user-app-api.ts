@@ -1,0 +1,278 @@
+import type {
+  IdentityAdminConfigurationDto,
+  UpdateIdentityAdminConfigurationRequest,
+} from "@hoox/protocol";
+import { AdminApiError } from "./api.js";
+
+/**
+ * P3 自带用户端与自定义 OIDC / OAuth 2.0 前端适配层。
+ *
+ * 将控制面路径、请求/响应字段归一化、错误码与优雅降级集中在单处，
+ * 便于与后端契约文档（docs/plans/20261202-p3-user-app-contract.md）逐项核对同步。
+ */
+export const USER_APP_SETTINGS_PATH = "/user-app";
+export const USER_APP_BOUND_ERROR_CODE = "AGENT_BOUND_TO_USER_APP";
+export const USER_APP_FALLBACK_AGENT_ID = "agent_default";
+export const CUSTOM_OIDC_CALLBACK_PATH = "/api/auth/callback/custom";
+
+export interface UserAppBoundAgentSummary {
+  readonly id: string;
+  readonly displayName: string;
+  readonly status?: string;
+  readonly currentRevision?: number;
+  readonly description?: string;
+  readonly welcomeMessage?: string;
+  readonly suggestedQuestions?: readonly string[];
+}
+
+export interface UserAppSettingsDto {
+  readonly enabled: boolean;
+  readonly boundAgentDefinitionId: string;
+  readonly generation: number;
+  readonly agent?: UserAppBoundAgentSummary;
+  readonly updatedAt?: string;
+  readonly updatedBy?: string;
+  /** 控制面尚未启用 /v1/admin/control/user-app 时用于提示只读降级态。 */
+  readonly degraded?: boolean;
+}
+
+export interface UpdateUserAppSettingsInput {
+  readonly expectedGeneration: number;
+  readonly requestId?: string;
+  readonly enabled: boolean;
+  readonly boundAgentDefinitionId: string;
+}
+
+export type CustomOidcProtocol = "oidc" | "oauth2";
+export type CustomOidcTokenEndpointAuth = "client_secret_basic" | "client_secret_post";
+
+export interface CustomOidcConfigurationDto {
+  readonly enabled: boolean;
+  readonly displayName: string;
+  readonly protocol: CustomOidcProtocol;
+  readonly issuerUrl?: string;
+  readonly authorizationUrl?: string;
+  readonly tokenUrl?: string;
+  readonly userInfoUrl?: string;
+  readonly tokenEndpointAuth?: CustomOidcTokenEndpointAuth;
+  readonly clientId: string;
+  readonly secretConfigured: boolean;
+  readonly scopes: string;
+  readonly disableBuiltinLogin: boolean;
+}
+
+export interface CustomOidcUpdateInput {
+  readonly enabled: boolean;
+  readonly displayName: string;
+  readonly protocol: CustomOidcProtocol;
+  readonly issuerUrl?: string;
+  readonly authorizationUrl?: string;
+  readonly tokenUrl?: string;
+  readonly userInfoUrl?: string;
+  readonly tokenEndpointAuth?: CustomOidcTokenEndpointAuth;
+  readonly clientId: string;
+  readonly clientSecret?: string;
+  readonly scopes: string;
+  readonly disableBuiltinLogin: boolean;
+}
+
+export type UpdateIdentityWithCustomOidcRequest = UpdateIdentityAdminConfigurationRequest & {
+  readonly customOidc?: CustomOidcUpdateInput;
+};
+
+export interface UserAppSettingsApiContract {
+  readonly getUserAppSettings?: () => Promise<UserAppSettingsDto>;
+  readonly updateUserAppSettings?: (
+    input: UpdateUserAppSettingsInput,
+  ) => Promise<UserAppSettingsDto>;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function readStringArray(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+export function normalizeUserAppBoundAgent(raw: unknown): UserAppBoundAgentSummary | undefined {
+  const record = asRecord(raw);
+  if (record === undefined) return undefined;
+  const id = readString(record.id);
+  if (id === undefined) return undefined;
+  const displayName = readString(record.displayName) ?? id;
+  const status = readString(record.status);
+  const currentRevision =
+    typeof record.currentRevision === "number" && Number.isFinite(record.currentRevision)
+      ? record.currentRevision
+      : typeof record.revision === "number" && Number.isFinite(record.revision)
+        ? record.revision
+        : undefined;
+  const description = readString(record.description);
+  const welcomeMessage = readString(record.welcomeMessage);
+  const suggestedQuestions = readStringArray(record.suggestedQuestions);
+  return {
+    id,
+    displayName,
+    ...(status === undefined ? {} : { status }),
+    ...(currentRevision === undefined ? {} : { currentRevision }),
+    ...(description === undefined ? {} : { description }),
+    ...(welcomeMessage === undefined ? {} : { welcomeMessage }),
+    ...(suggestedQuestions === undefined ? {} : { suggestedQuestions }),
+  };
+}
+
+export function normalizeUserAppSettings(raw: unknown): UserAppSettingsDto {
+  const record = asRecord(raw);
+  if (record === undefined) {
+    return {
+      enabled: true,
+      boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
+      generation: 0,
+      degraded: true,
+    };
+  }
+  const agent = normalizeUserAppBoundAgent(record.agent);
+  const boundAgentDefinitionId =
+    readString(record.boundAgentDefinitionId) ??
+    readString(record.agentDefinitionId) ??
+    agent?.id ??
+    USER_APP_FALLBACK_AGENT_ID;
+  const enabled = typeof record.enabled === "boolean" ? record.enabled : true;
+  const generation =
+    typeof record.generation === "number" &&
+    Number.isSafeInteger(record.generation) &&
+    record.generation >= 0
+      ? record.generation
+      : 0;
+  const updatedAt = readString(record.updatedAt);
+  const updatedBy = readString(record.updatedBy);
+  return {
+    enabled,
+    boundAgentDefinitionId,
+    generation,
+    ...(agent === undefined ? {} : { agent }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(updatedBy === undefined ? {} : { updatedBy }),
+  };
+}
+
+export function serializeUserAppUpdatePayload(
+  input: UpdateUserAppSettingsInput,
+): Record<string, unknown> {
+  return {
+    expectedGeneration: input.expectedGeneration,
+    requestId: input.requestId ?? crypto.randomUUID(),
+    enabled: input.enabled,
+    agentDefinitionId: input.boundAgentDefinitionId,
+  };
+}
+
+export function createDegradedUserAppSettings(): UserAppSettingsDto {
+  return {
+    enabled: true,
+    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
+    generation: 0,
+    degraded: true,
+  };
+}
+
+export function isBoundToUserAppConflict(error: unknown): boolean {
+  return (
+    error instanceof AdminApiError &&
+    error.status === 409 &&
+    error.code === USER_APP_BOUND_ERROR_CODE
+  );
+}
+
+export function formatBoundAgentConflictMessage(): string {
+  return "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。";
+}
+
+export function readCustomOidcConfiguration(
+  identity: IdentityAdminConfigurationDto | undefined,
+): CustomOidcConfigurationDto | undefined {
+  if (identity === undefined) return undefined;
+  const raw = asRecord((identity as unknown as Record<string, unknown>).customOidc);
+  if (raw === undefined) return undefined;
+  const protocol: CustomOidcProtocol = raw.protocol === "oauth2" ? "oauth2" : "oidc";
+  const issuerUrl = readString(raw.issuerUrl);
+  const authorizationUrl = readString(raw.authorizationUrl);
+  const tokenUrl = readString(raw.tokenUrl);
+  const userInfoUrl = readString(raw.userInfoUrl);
+  const tokenEndpointAuth: CustomOidcTokenEndpointAuth | undefined =
+    raw.tokenEndpointAuth === "client_secret_basic" ||
+    raw.tokenEndpointAuth === "client_secret_post"
+      ? raw.tokenEndpointAuth
+      : undefined;
+  return {
+    enabled: raw.enabled === true,
+    displayName: readString(raw.displayName) ?? "企业统一登录",
+    protocol,
+    ...(issuerUrl === undefined ? {} : { issuerUrl }),
+    ...(authorizationUrl === undefined ? {} : { authorizationUrl }),
+    ...(tokenUrl === undefined ? {} : { tokenUrl }),
+    ...(userInfoUrl === undefined ? {} : { userInfoUrl }),
+    ...(tokenEndpointAuth === undefined ? {} : { tokenEndpointAuth }),
+    clientId: readString(raw.clientId) ?? "",
+    secretConfigured: raw.secretConfigured === true,
+    scopes: readString(raw.scopes) ?? "openid profile email",
+    disableBuiltinLogin: raw.disableBuiltinLogin === true,
+  };
+}
+
+export function buildIdentityUpdateWithCustomOidc(
+  identity: IdentityAdminConfigurationDto,
+  customOidc: CustomOidcUpdateInput,
+): UpdateIdentityWithCustomOidcRequest {
+  return {
+    expectedVersionToken: identity.versionToken,
+    emailPasswordEnabled: identity.emailPasswordEnabled,
+    emailVerificationEnabled: identity.emailVerificationEnabled,
+    ...(identity.emailFromAddress ? { emailFromAddress: identity.emailFromAddress } : {}),
+    ...(identity.emailFromName ? { emailFromName: identity.emailFromName } : {}),
+    ...(identity.smtpHost ? { smtpHost: identity.smtpHost } : {}),
+    smtpPort: identity.smtpPort,
+    smtpSecure: identity.smtpSecure,
+    ...(identity.smtpUsername ? { smtpUsername: identity.smtpUsername } : {}),
+    registrationEnabled: identity.registrationEnabled,
+    phoneEnabled: identity.phoneEnabled,
+    ...(identity.smsWebhookUrl ? { smsWebhookUrl: identity.smsWebhookUrl } : {}),
+    providers: identity.providers.map(({ key, enabled, clientId }) => ({
+      key,
+      enabled,
+      clientId,
+    })),
+    customOidc,
+  };
+}
+
+export function defaultCustomOidcRedirectUri(): string {
+  if (typeof window === "undefined" || !window.location?.origin) {
+    return CUSTOM_OIDC_CALLBACK_PATH;
+  }
+  return `${window.location.origin}${CUSTOM_OIDC_CALLBACK_PATH}`;
+}
+
+export function isValidHttpsEndpoint(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function publicUserAppUrl(): string {
+  if (typeof window === "undefined" || !window.location?.origin) return "/app";
+  return `${window.location.origin}/app`;
+}

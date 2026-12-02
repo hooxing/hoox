@@ -213,7 +213,11 @@ function requiredControl<T extends HTMLInputElement | HTMLTextAreaElement | HTML
 function navigationItem(container: HTMLElement, label: string): HTMLElement {
   const findItem = () =>
     [...container.querySelectorAll<HTMLElement>(".ant-menu-item")].find(
-      (candidate) => candidate.textContent?.trim() === label,
+      (candidate) =>
+        candidate.textContent?.trim() === label ||
+        candidate
+          .querySelector(".platform-nav-user-app-label > span:first-child")
+          ?.textContent?.trim() === label,
     );
   const direct = findItem();
   if (direct !== undefined) return direct;
@@ -792,7 +796,13 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "身份与登录").click());
+    act(() => navigationItem(container, "用户端").click());
+    await settle();
+    const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
+      el.textContent?.includes("账号方式"),
+    );
+    if (authTab === undefined) throw new Error("账号方式页签缺失");
+    act(() => authTab.click());
     await settle();
 
     expect(api.getIdentityConfiguration).toHaveBeenCalledOnce();
@@ -913,7 +923,13 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "身份与登录").click());
+    act(() => navigationItem(container, "用户端").click());
+    await settle();
+    const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
+      el.textContent?.includes("账号方式"),
+    );
+    if (authTab === undefined) throw new Error("账号方式页签缺失");
+    act(() => authTab.click());
     await settle();
     const status = () =>
       [
@@ -1195,7 +1211,13 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "身份与登录").click());
+    act(() => navigationItem(container, "用户端").click());
+    await settle();
+    const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
+      el.textContent?.includes("账号方式"),
+    );
+    if (authTab === undefined) throw new Error("账号方式页签缺失");
+    act(() => authTab.click());
     await settle();
     const name = requiredControl(
       container.querySelector<HTMLInputElement>('input[placeholder="Hoox"]'),
@@ -1942,7 +1964,7 @@ describe("统一平台管理导航", () => {
     expect(container.textContent).not.toContain("部署类型见服务端检测");
     const workbenchLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
     expect(workbenchLink).not.toBeNull();
-    expect(workbenchLink?.textContent).toContain("打开工作台");
+    expect(workbenchLink?.textContent).toContain("打开用户端");
     expect(container.textContent).toContain("林晓");
 
     // 平台管理默认折叠，点击展开后核验所有导航项图标唯一

@@ -6,8 +6,10 @@ const defaultApi = new AdminControlApi();
 
 export function InstallationProgress({
   api = defaultApi,
+  userAppEnabled = true,
 }: {
   api?: Pick<AdminControlApi, "overview" | "sandboxOverview">;
+  userAppEnabled?: boolean;
 }) {
   const status = useQuery({
     queryKey: ["installation-progress"],
@@ -52,7 +54,11 @@ export function InstallationProgress({
           检查配置
         </button>
         {" · "}
-        <a href="/app">进入工作台 / 稍后配置</a>
+        {userAppEnabled ? (
+          <a href="/app">进入用户端 / 稍后配置</a>
+        ) : (
+          <Link to="/user-app">前往用户端设置</Link>
+        )}
       </div>
     </aside>
   );

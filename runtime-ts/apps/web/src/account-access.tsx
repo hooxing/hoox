@@ -29,12 +29,17 @@ export type AccountSession = {
 };
 
 export type IdentityProviderKey = "google" | "github" | "wechat" | "qq";
+export type SocialSignInProviderKey = IdentityProviderKey | "custom";
 export type IdentityAuthConfiguration = {
   readonly emailPasswordEnabled: boolean;
   readonly emailVerificationEnabled: boolean;
   readonly registrationEnabled: boolean;
   readonly phoneEnabled: boolean;
   readonly providers: readonly { readonly key: IdentityProviderKey; readonly enabled: boolean }[];
+  readonly customOidc?: {
+    readonly providerId: string;
+    readonly displayName: string;
+  };
 };
 
 export type AccountAccessApi = {
@@ -65,7 +70,7 @@ export type AccountAccessApi = {
     readonly email: string;
     readonly password: string;
   }): Promise<AccountSession>;
-  beginSocialSignIn?(provider: IdentityProviderKey, callbackURL: string): Promise<string>;
+  beginSocialSignIn?(provider: SocialSignInProviderKey, callbackURL: string): Promise<string>;
   sendPhoneOtp?(phoneNumber: string): Promise<void>;
   verifyPhoneOtp?(phoneNumber: string, code: string): Promise<AccountSession>;
 };
@@ -387,7 +392,7 @@ export function AccountAccess({
     }
   };
 
-  const socialSignIn = async (provider: IdentityProviderKey) => {
+  const socialSignIn = async (provider: SocialSignInProviderKey) => {
     if (api.beginSocialSignIn === undefined) return;
     setSubmitting(true);
     setError(undefined);
@@ -402,6 +407,7 @@ export function AccountAccess({
   };
 
   const enabledProviders = configuration.providers.filter((provider) => provider.enabled);
+  const customOidc = configuration.customOidc;
   return (
     <main className="account-access-shell">
       <section className="account-access-card" aria-labelledby="account-access-title">
@@ -604,8 +610,20 @@ export function AccountAccess({
               {submitting ? "请稍候…" : phoneCodeSent ? "验证并登录" : "发送验证码"}
             </button>
           </form>
-        ) : (
+        ) : customOidc !== undefined ? null : (
           <p className="empty-state">管理员尚未启用此登录方式。</p>
+        )}
+        {mode === "login" && customOidc !== undefined && (
+          <div className="account-social-providers">
+            <button
+              type="button"
+              className="account-access-submit"
+              disabled={submitting}
+              onClick={() => void socialSignIn("custom")}
+            >
+              {customOidc.displayName}
+            </button>
+          </div>
         )}
         {mode === "login" && enabledProviders.length > 0 && (
           <div className="account-social-providers">

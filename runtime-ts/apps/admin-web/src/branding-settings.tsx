@@ -11,6 +11,7 @@ import { brandingTokens, useBranding } from "@hoox/ui-theme/branding";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { AdminControlApi } from "./control-api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
+import type { UserAppBoundAgentSummary } from "./user-app-api.js";
 
 const defaultApi = new AdminControlApi();
 type BrandingApi = Pick<AdminControlApi, "getBranding" | "saveBranding">;
@@ -21,7 +22,13 @@ const moduleLabels = {
   skills: "技能中心",
   automations: "定时任务",
 };
-export function BrandingSettings({ api = defaultApi }: { readonly api?: BrandingApi }) {
+export function BrandingSettings({
+  api = defaultApi,
+  boundAgent,
+}: {
+  readonly api?: BrandingApi;
+  readonly boundAgent?: UserAppBoundAgentSummary | undefined;
+}) {
   const { update, defaultTokens } = useBranding();
   const [draft, setDraft] = useState<BrandConfiguration>(() => normalizeBranding(DEFAULT_BRANDING));
   const [generation, setGeneration] = useState<number>();
@@ -259,6 +266,14 @@ export function BrandingSettings({ api = defaultApi }: { readonly api?: Branding
         >
           <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt="Logo 预览" />
           <h2>{preview.productName}</h2>
+          {boundAgent && (
+            <div className="branding-preview-agent">
+              <strong>{boundAgent.displayName}</strong>
+              {(boundAgent.welcomeMessage ?? boundAgent.description) && (
+                <p>{boundAgent.welcomeMessage ?? boundAgent.description}</p>
+              )}
+            </div>
+          )}
           <button type="button">主色按钮预览</button>
           <p>
             隐藏：{preview.hiddenModules.map((module) => moduleLabels[module]).join("、") || "无"}

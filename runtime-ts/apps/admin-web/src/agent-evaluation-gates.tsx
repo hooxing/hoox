@@ -1278,7 +1278,6 @@ export function AgentPublishModal({
   session,
   definitionId,
   agentName,
-  availabilityLabel,
   currentPublishedRevision,
   revisionId,
   revisions,
@@ -1298,7 +1297,6 @@ export function AgentPublishModal({
   readonly session: string;
   readonly definitionId: string;
   readonly agentName?: string | undefined;
-  readonly availabilityLabel?: string | undefined;
   readonly currentPublishedRevision?: number | undefined;
   readonly revisionId: string;
   readonly revisions?: readonly AgentRevisionSummaryItem[] | undefined;
@@ -1398,7 +1396,6 @@ export function AgentPublishModal({
             {targetSummary?.versionNotes?.trim()
               ? `版本说明：${targetSummary.versionNotes.trim()}`
               : "未填写版本说明"}
-            {availabilityLabel ? ` · 开放范围：${availabilityLabel}` : ""}
           </div>
         </div>
 

@@ -123,7 +123,14 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
   return (
     <main className="installation-page">
       <section className="installation-card" aria-labelledby="installation-title">
-        <a className="installation-brand" href="/">
+        <a
+          className="installation-brand"
+          href={
+            import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
+              ? import.meta.env.BASE_URL
+              : "/admin/"
+          }
+        >
           {branding.logoDataUrl ? <BrandLogo /> : branding.productName}
         </a>
         <p className="installation-eyebrow">
@@ -188,11 +195,6 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
         </form>
         {!status.initialized && (
           <p className="installation-note">账号保存在当前实例中。模型和沙箱可在启动后配置。</p>
-        )}
-        {status.initialized && (
-          <p className="installation-note">
-            <a href="/app">使用工作台的其他登录方式</a>
-          </p>
         )}
       </section>
     </main>

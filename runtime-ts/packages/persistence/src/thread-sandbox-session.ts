@@ -814,7 +814,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               SELECT 1 FROM scheduled_task_occurrences occurrence
                WHERE occurrence.tenant_id=old_run.tenant_id AND occurrence.run_id=old_run.id
             )))
-            AND new_agent.user_app AND old_agent.definition_id<>new_agent.definition_id
+            AND new_agent.user_app AND old_run.id<>new_agent.run_id
        RETURNING effect_id,run_id`,
       [
         scope.tenantId,

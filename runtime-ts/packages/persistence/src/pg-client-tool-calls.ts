@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { ClientToolAction, ExecutionScope } from "@hoox/run-contracts";
 import type { Pool, PoolClient } from "pg";
-import { isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
+import { lockThreadExecutionHead } from "./pg-thread-run-queue.js";
+import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import { enqueueClientActionWebhook } from "./pg-webhooks.js";
 import { scheduleWorkerTenantAt } from "./pg-worker-tenant-assignment.js";
 import type { TenantScope } from "./ports.js";
@@ -197,15 +198,27 @@ export class PgClientToolResults {
 }
 
 export async function expireClientToolCalls(client: PoolClient, tenantId: string, limit: number) {
-  const due = await client.query<{ id: string }>(
-    `SELECT r.id FROM runs r
+  const due = await client.query<{ id: string; thread_id: string }>(
+    `SELECT r.id,r.thread_id FROM runs r
       WHERE r.tenant_id=$1 AND r.status='waiting' AND EXISTS (
         SELECT 1 FROM client_tool_calls c WHERE c.tenant_id=r.tenant_id AND c.run_id=r.id
           AND c.outcome IS NULL AND c.deadline<=statement_timestamp()
-      ) ORDER BY r.id LIMIT $2 FOR UPDATE OF r SKIP LOCKED`,
+      ) ORDER BY r.thread_id,r.id LIMIT $2`,
     [tenantId, limit],
   );
-  for (const { id } of due.rows) {
+  for (const { id, thread_id: threadId } of due.rows) {
+    // 先锁 Thread，再锁 Run；作废可能推进队列，不能从 Run 行锁反向获取 Thread 锁。
+    await lockThreadExecutionHead(client, tenantId, threadId);
+    const waiting = await client.query(
+      `SELECT 1 FROM runs WHERE tenant_id=$1 AND thread_id=$2 AND id=$3 AND status='waiting'
+        FOR UPDATE SKIP LOCKED`,
+      [tenantId, threadId, id],
+    );
+    if (
+      waiting.rowCount !== 1 ||
+      (await abandonSupersededUserAppRuns(client, { tenantId, threadId, runId: id }))
+    )
+      continue;
     const timedOut = await client.query<{ attempt_id: string }>(
       `UPDATE client_tool_calls SET outcome='timeout'
         WHERE tenant_id=$1 AND run_id=$2 AND outcome IS NULL AND deadline<=clock_timestamp() RETURNING attempt_id`,

@@ -39,14 +39,18 @@ export async function isSupersededUserAppRun(
   return result.rowCount === 1;
 }
 
-/** 新输入已受理到当前绑定；只结束无法安全续行的旧 Run，Attempt 和工具凭据仍保留。 */
+/** 结束无法安全续行的旧 Run，保留 Attempt 和工具审计，但清除续行输入。 */
 export async function abandonSupersededUserAppRuns(
   client: PoolClient,
   scope: ThreadScope & { readonly runId?: string },
-  target?: { readonly acceptedRunId: string } | "queued_input",
+  target?: { readonly acceptedRunId: string } | "queued_input" | "fenced_wait",
 ): Promise<boolean> {
-  const newInput =
-    target === "queued_input"
+  const fencedWait = target === "fenced_wait";
+  if (fencedWait && scope.runId === undefined) throw new TypeError("作废等待缺少 Run ID");
+  // 写入等待的事务已在 Fence 内观察到改绑，不得再次读取易变的绑定位。
+  const newInput = fencedWait
+    ? "TRUE"
+    : target === "queued_input"
       ? queuedHandoff
       : target === undefined
         ? `(${bindingChanged} OR ${queuedHandoff})`
@@ -63,11 +67,15 @@ export async function abandonSupersededUserAppRuns(
         AND ($3::text IS NULL OR run.id=$3)
         AND snapshot.tenant_id=run.tenant_id AND snapshot.thread_id=run.thread_id AND snapshot.run_id=run.id
         AND ${newInput} AND ${userAppSource}
-        AND (run.status='waiting' OR (run.status='running' AND (
+        AND ${
+          fencedWait
+            ? `run.status='running'`
+            : `(run.status='waiting' OR (run.status='running' AND (
           SELECT attempt.status FROM execution_attempts attempt
            WHERE attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id
            ORDER BY attempt.created_at DESC LIMIT 1
-        )='recovery_required'))
+        )='recovery_required'))`
+        }
       RETURNING run.id,run.version,run.updated_at`,
     [
       scope.tenantId,
@@ -77,6 +85,18 @@ export async function abandonSupersededUserAppRuns(
     ],
   );
   for (const run of parked.rows) {
+    await client.query(
+      `UPDATE run_execution_inputs SET answer_text=NULL,updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND answer_text IS NOT NULL`,
+      [scope.tenantId, scope.threadId, run.id],
+    );
+    await client.query(
+      `UPDATE run_dispatch_outbox
+          SET state='cancelled',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+              last_error_code='terminal',updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state IN ('ready','claimed')`,
+      [scope.tenantId, scope.threadId, run.id],
+    );
     await enqueueRunStatusWebhook(client, {
       ...scope,
       runId: run.id,

@@ -874,17 +874,25 @@ async function readCheckpointAwareHistory(
     if (base.digest !== checkpoint.replacement_history_digest) return undefined;
     baseMessages = base.messages;
   }
-  const rows = await client.query<ContextRow & { foreign_agent: boolean }>(
-    `SELECT entry.sequence::text,entry.kind,entry.tool_call_id,entry.tool_name,
+  // 边界取原始历史，而不是 checkpoint 保留的尾部；切回同一 Agent 也不能恢复边界前的协议。
+  const rows = await client.query<ContextRow & { handoff: boolean }>(
+    `WITH last_foreign AS (
+       SELECT max(prior.sequence) AS sequence
+         FROM thread_context_entries prior
+         JOIN run_agent_snapshots current_agent ON current_agent.tenant_id=prior.tenant_id
+           AND current_agent.thread_id=prior.thread_id AND current_agent.run_id=$5
+         LEFT JOIN run_agent_snapshots source_agent ON source_agent.tenant_id=prior.tenant_id
+           AND source_agent.thread_id=prior.thread_id AND source_agent.run_id=prior.run_id
+        WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.sequence<=$4
+          AND prior.run_id IS NOT NULL AND source_agent.definition_id IS DISTINCT FROM current_agent.definition_id
+     )
+     SELECT entry.sequence::text,entry.kind,entry.tool_call_id,entry.tool_name,
             entry.body_inline,entry.body_reference_id,entry.body_sha256,entry.body_size::text,
             entry.body_incarnation_id::text,entry.body_physical_object_key,entry.occurred_at,
-            (current_agent.definition_id IS NOT NULL AND entry.run_id IS NOT NULL
-              AND source_agent.definition_id IS DISTINCT FROM current_agent.definition_id) AS foreign_agent
-       FROM thread_context_entries entry
-       LEFT JOIN run_agent_snapshots current_agent ON current_agent.tenant_id=entry.tenant_id
-         AND current_agent.thread_id=entry.thread_id AND current_agent.run_id=$5
-       LEFT JOIN run_agent_snapshots source_agent ON source_agent.tenant_id=entry.tenant_id
-         AND source_agent.thread_id=entry.thread_id AND source_agent.run_id=entry.run_id
+            COALESCE(entry.sequence<=last_foreign.sequence OR source_run.status='cancelled',false) AS handoff
+       FROM thread_context_entries entry CROSS JOIN last_foreign
+       LEFT JOIN runs source_run ON source_run.tenant_id=entry.tenant_id
+         AND source_run.thread_id=entry.thread_id AND source_run.id=entry.run_id
       WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.sequence<=$4
         AND (entry.sequence>$3 OR entry.sequence=ANY($6::bigint[]))
       ORDER BY entry.sequence`,
@@ -906,8 +914,8 @@ async function readCheckpointAwareHistory(
   ) {
     return undefined;
   }
-  const foreignSequences = new Set(
-    rows.rows.filter((row) => row.foreign_agent).map((row) => safeSequence(row.sequence)),
+  const handoffSequences = new Set(
+    rows.rows.filter((row) => row.handoff).map((row) => safeSequence(row.sequence)),
   );
   const projectedTail = await projectRows(tenantId, tail, blobs);
   const messages = [...baseMessages, ...projectedTail];
@@ -916,10 +924,10 @@ async function readCheckpointAwareHistory(
     projectionSchemaVersion: 1 as const,
     throughSequence,
     messages:
-      foreignSequences.size === 0
+      handoffSequences.size === 0
         ? messages
-        : projectAgentHandoffHistory(messages, foreignSequences),
-    ...(foreignSequences.size === 0 ? {} : { agentHandoff: true as const }),
+        : projectAgentHandoffHistory(messages, handoffSequences),
+    ...(handoffSequences.size === 0 ? {} : { agentHandoff: true as const }),
   };
   const history: ThreadActiveHistoryV1 = {
     ...unsigned,

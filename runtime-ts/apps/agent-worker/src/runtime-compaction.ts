@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import type { Models } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
 import {
   buildRuntimeCompactionReplacement,
   decideRuntimeCompaction,
@@ -13,8 +15,6 @@ import type {
   ThreadContextCompactionCommitPort,
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
-import type { Models } from "@earendil-works/pi-ai";
 import { digestCanonical } from "./mutation-protocol.js";
 
 export interface RuntimeCompactionConfiguration {
@@ -142,12 +142,11 @@ export class RuntimeCompactionCoordinator {
     let summary: string;
     try {
       const source = serializeRuntimeCompactionSource(decision.source);
-      summary =
-        this.path === "remote"
-          ? await this.compactRemote(source)
-          : forceHandoff
-            ? await this.compactHandoff(source)
-            : await this.compactLocal(source);
+      const summarize =
+        this.path === "remote" ? this.compactRemote.bind(this) : this.compactLocal.bind(this);
+      summary = forceHandoff
+        ? await this.compactHandoff(source, summarize)
+        : await summarize(source);
     } catch (error) {
       await this.recordCompaction(
         input.fence,
@@ -320,7 +319,10 @@ export class RuntimeCompactionCoordinator {
     );
   }
 
-  private async compactHandoff(source: string): Promise<string> {
+  private async compactHandoff(
+    source: string,
+    summarize: (text: string, signal: AbortSignal, maxOutputTokens: number) => Promise<string>,
+  ): Promise<string> {
     const count = (text: string) => this.modelContext.tokenizer.countTokens(text);
     const window = this.modelContext.descriptor.contextWindow;
     const maxOutputTokens = Math.min(
@@ -351,7 +353,7 @@ export class RuntimeCompactionCoordinator {
           size -= 1;
         if (size <= 0) throw new Error("Runtime compactor 无法划分历史输入");
         partials.push(
-          await this.compactLocal(pending.slice(offset, offset + size), signal, maxOutputTokens),
+          await summarize(pending.slice(offset, offset + size), signal, maxOutputTokens),
         );
         offset += size;
       }
@@ -359,7 +361,7 @@ export class RuntimeCompactionCoordinator {
       if (count(reduced) >= count(pending)) throw new Error("Runtime compactor 分段后未缩短历史");
       pending = reduced;
     }
-    return await this.compactLocal(pending, signal, maxOutputTokens);
+    return await summarize(pending, signal, maxOutputTokens);
   }
 
   private async compactLocal(
@@ -417,22 +419,19 @@ export class RuntimeCompactionCoordinator {
     throw new Error("Runtime compactor 两次生成均无可用摘要", { cause: lastError });
   }
 
-  private async compactRemote(source: string): Promise<string> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.configuration.timeoutMs);
-    timer.unref?.();
-    try {
-      const text = await this.remote?.compact({
-        systemPrompt: HANDOFF_SYSTEM_PROMPT,
-        lowTrustSource: source,
-        maxOutputTokens: this.configuration.maxOutputTokens,
-        signal: controller.signal,
-      });
-      if (typeof text !== "string" || !text.trim()) throw new Error("Remote compactor 输出无效");
-      return text.trim();
-    } finally {
-      clearTimeout(timer);
-    }
+  private async compactRemote(
+    source: string,
+    signal: AbortSignal = AbortSignal.timeout(this.configuration.timeoutMs),
+    maxOutputTokens = this.configuration.maxOutputTokens,
+  ): Promise<string> {
+    const text = await this.remote?.compact({
+      systemPrompt: HANDOFF_SYSTEM_PROMPT,
+      lowTrustSource: source,
+      maxOutputTokens,
+      signal,
+    });
+    if (typeof text !== "string" || !text.trim()) throw new Error("Remote compactor 输出无效");
+    return text.trim();
   }
 }
 

@@ -18,8 +18,8 @@ import {
 } from "./mutation-protocol.js";
 import type {
   AgentControlPersistencePort,
-  AgentUserInput,
   AgentSessionFactoryPort,
+  AgentUserInput,
   CancellationPort,
   ClaimedExecutionSnapshot,
   ClockPort,
@@ -27,8 +27,8 @@ import type {
   ExecutionPersistencePort,
   ExecutionScope,
   ExternalEffectCall,
-  ExternalToolSnapshotError,
   ExternalEffectPermit,
+  ExternalToolSnapshotError,
   OrphanSandboxCleanupPort,
   RecoveryMetricsPort,
   RuntimeMutation,
@@ -57,12 +57,6 @@ import {
   type ExecutionContext,
 } from "./run-worker-context.js";
 import { type PendingThreadSteer, RunEventPipeline } from "./run-worker-event-pipeline.js";
-import { directAttachmentProbePaths } from "./run-worker-resource-probe.js";
-import {
-  type EnsureSandboxReady,
-  RunSandboxPreparation,
-} from "./run-worker-sandbox-preparation.js";
-import { createRunTimings, type RunTimings } from "./run-worker-timing.js";
 import {
   agentEvent,
   agentEventAt,
@@ -73,19 +67,6 @@ import {
   terminalFailureMessage,
   waitingEvent,
 } from "./run-worker-events.js";
-import {
-  alertOutbox,
-  cleanupIntentKey,
-  cleanupOutbox,
-  cleanupUnknownOutbox,
-  rawAlertOutbox,
-  recoveryCleanupOutbox,
-  terminalSandboxCommand,
-} from "./run-worker-outbox.js";
-import {
-  reportWorkspaceVerifyFailure,
-  validateWorkspaceCandidate,
-} from "./run-worker-workspace-failures.js";
 import {
   closeEventAcceptance,
   refreshLocalStop,
@@ -101,6 +82,25 @@ import {
   receiptMatches,
   snapshotMatches,
 } from "./run-worker-fact-matching.js";
+import {
+  alertOutbox,
+  cleanupIntentKey,
+  cleanupOutbox,
+  cleanupUnknownOutbox,
+  rawAlertOutbox,
+  recoveryCleanupOutbox,
+  terminalSandboxCommand,
+} from "./run-worker-outbox.js";
+import { directAttachmentProbePaths } from "./run-worker-resource-probe.js";
+import {
+  type EnsureSandboxReady,
+  RunSandboxPreparation,
+} from "./run-worker-sandbox-preparation.js";
+import { createRunTimings, type RunTimings } from "./run-worker-timing.js";
+import {
+  reportWorkspaceVerifyFailure,
+  validateWorkspaceCandidate,
+} from "./run-worker-workspace-failures.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
 
 export interface RunWorkerOptions {
@@ -1114,7 +1114,7 @@ export class RunWorker {
         this.completeThreadSandboxTerminalEffect.bind(this, context, sandbox, waiting),
       );
     }
-    return { outcome: "waiting" };
+    return { outcome: waiting.run.status === "cancelled" ? "cancelled" : "waiting" };
   }
 
   async #finishSucceeded(
@@ -1658,6 +1658,11 @@ export class RunWorker {
         context.attemptVersion = result.attemptVersion;
         context.nextEventSequence = result.nextEventSequence;
         context.databaseNow = result.databaseNow;
+        const abandonedWait =
+          input.nextRunStatus === "waiting" && result.run.status === "cancelled";
+        if (abandonedWait) {
+          recordedEvents = recordedEvents.filter((event) => event.kind !== "run_waiting");
+        }
         context.run = result.run;
         context.workspace = result.workspace;
         context.actualCommittedStage = result.attempt.stage;
@@ -1669,7 +1674,7 @@ export class RunWorker {
         this.dependencies.telemetry?.recordMutation(
           context.attemptId,
           input.events,
-          input.nextRunStatus,
+          abandonedWait ? "cancelled" : input.nextRunStatus,
         );
       }
       return result;

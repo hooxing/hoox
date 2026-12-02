@@ -87,7 +87,6 @@ import {
   migrateDown,
   migrateUp,
 } from "../../runtime-ts/packages/persistence/src/migrations.js";
-import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -147,6 +146,7 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
 import {
   PgThreadContextCompactionRepository,
@@ -5491,6 +5491,505 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       await expect(cleanup.resolve(retired, "terminated")).resolves.toBe(true);
     },
   );
+
+  const bindUserApp = (definitionId: string) =>
+    admin.query(`UPDATE "${schema}".user_app_settings SET agent_definition_id=$1`, [definitionId]);
+  const contextBody = (value: Readonly<Record<string, unknown>>) => ({
+    storage: "inline" as const,
+    value,
+    sha256: digestCanonical(value),
+    size: Buffer.byteLength(JSON.stringify(value), "utf8"),
+  });
+  const rebindDispatch = (tenant: string, dispatcherId: string) =>
+    runDispatchOutbox.claim({
+      tenantId: tenant,
+      dispatcherId,
+      limit: 1,
+      leaseMilliseconds: 30_000,
+    });
+  const submitUserAppInput = (
+    f: Awaited<ReturnType<typeof serialQueueFixture>>,
+    id: string,
+    inputText: string,
+    extra: { readonly mode?: "auto" | "steer" } = {},
+  ) => {
+    const next = createRun({ id: runId(id), thread: f.thread, now: f.thread.createdAt });
+    return {
+      next,
+      result: new PgThreadInputRouting(runtime).submit({
+        scope: f.tenantScope,
+        thread: f.thread,
+        fallbackRun: next,
+        userApp: true,
+        inputText,
+        attachments: [],
+        mode: extra.mode ?? "auto",
+        fallbackToFollowUp: false,
+        idempotency: { key: next.id, requestHash: requestDigest(next.id) },
+      }),
+    };
+  };
+  /** 用户端 Run 1（Agent A）发起客户端工具调用并进入 waiting；工具调用已写入 Thread 历史但没有 tool_result。 */
+  const parkClientToolRun = async (label: string) => {
+    const f = await serialQueueFixture(label, 300_000);
+    const persistence = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+    await bindUserApp(f.thread.agentDefinitionId);
+    const run = createRun({
+      id: runId(`parked-${label}`),
+      thread: f.thread,
+      now: f.thread.createdAt,
+    });
+    await new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true }).createQueuedRun({
+      scope: f.tenantScope,
+      run,
+      thread: f.thread,
+      inputText: "查询指定城市",
+      idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+    });
+    const [outbound] = await rebindDispatch(f.tenantScope.tenantId, `parked-${label}`);
+    if (!outbound) throw new Error("旧投递缺失");
+    const scope = outbound.scope as ExecutionScope;
+    const claimed = await persistence.claim({
+      scope,
+      workerId: `parked-${label}`,
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("旧 Run 领取失败");
+    await runDispatchOutbox.acknowledge({ claim: outbound, outcome: "dispatched" });
+    const attemptId = claimed.snapshot.attempt.attemptId;
+    const callId = `lookup-${label}`;
+    await expect(
+      persistence.mutate(
+        signed({
+          idempotencyKey: `${attemptId}/turn`,
+          fence: claimed.fence,
+          expectedAttemptVersion: 0,
+          nextAttemptStatus: "running",
+          events: [],
+          outbox: [],
+          threadContextAppend: {
+            schemaVersion: 1,
+            idempotencyKey: `${attemptId}/context/turn/0`,
+            entries: [
+              {
+                entryId: `${attemptId}/assistant`,
+                kind: "assistant_message",
+                body: contextBody({
+                  role: "assistant",
+                  text: "先查一下城市",
+                  content: [
+                    { type: "text", text: "先查一下城市" },
+                    { type: "thinking", thinking: "需要调用客户端工具", thinkingSignature: "sig" },
+                  ],
+                  api: "openai-completions",
+                  provider: "integration",
+                  model: "integration-model",
+                  stopReason: "toolUse",
+                  timestamp: 1,
+                }),
+              },
+              {
+                entryId: `${attemptId}/call`,
+                kind: "tool_call",
+                toolCallId: callId,
+                toolName: "client_lookup",
+                body: contextBody({
+                  name: "client_lookup",
+                  arguments: { city: "上海" },
+                  timestamp: 1,
+                }),
+              },
+            ],
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({ outcome: "applied" });
+    const clientCallId = `client_${"a".repeat(64)}`;
+    const wait = (
+      idempotencyKey: string,
+      expectedAttemptVersion: number,
+      sequence: number,
+      { fence, callId }: { fence: ExecutionFence; callId: string } = {
+        fence: claimed.fence,
+        callId: clientCallId,
+      },
+    ) =>
+      persistence.mutate(
+        signed({
+          idempotencyKey,
+          fence,
+          expectedAttemptVersion,
+          nextAttemptStatus: "waiting",
+          nextRunStatus: "waiting",
+          releaseFences: true,
+          effectInvocation: { callId, toolName: "client_lookup" },
+          events: [
+            {
+              schemaVersion: 1,
+              kind: "agent_event",
+              sequence,
+              payload: { type: "tool.started", callId, name: "client_lookup" },
+            },
+            {
+              schemaVersion: 1,
+              kind: "run_waiting",
+              sequence: sequence + 1,
+              payload: {
+                question: "等待客户端工具结果",
+                checkpointId: `${attemptId}/wait`,
+                action: {
+                  callId,
+                  toolName: "client_lookup",
+                  arguments: { city: "上海" },
+                  waitTimeoutMs: 300_000,
+                },
+              },
+            },
+          ],
+          outbox: [],
+        }),
+      );
+    return { f, persistence, run, scope, claimed, attemptId, clientCallId, wait };
+  };
+
+  it("改绑回原 Agent（A→B→A）后，已作废等待的工具调用只作为文字进入历史，对话继续可用", async () => {
+    const label = `abba-${suffix}`;
+    const parked = await parkClientToolRun(label);
+    const { f, persistence } = parked;
+    try {
+      const sequence = parked.claimed.snapshot.attempt.nextEventSequence;
+      await expect(parked.wait(`${parked.attemptId}/wait`, 1, sequence)).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "waiting" },
+      });
+      await bindUserApp("agent_default");
+      const second = submitUserAppInput(f, `abba-b-${suffix}`, "换成明天的城市行程");
+      await expect(second.result).resolves.toMatchObject({ outcome: "accepted" });
+      await expect(repositories.runs.get(f.tenantScope, parked.run.id)).resolves.toMatchObject({
+        entity: { status: "cancelled" },
+      });
+      const [activatedB] = await rebindDispatch(f.tenantScope.tenantId, `abba-b-${label}`);
+      if (activatedB?.scope.runId !== second.next.id) throw new Error("Agent B 投递缺失");
+      const claimedB = await persistence.claim({
+        scope: activatedB.scope as ExecutionScope,
+        workerId: `abba-b-${label}`,
+        leaseDurationMs: 30_000,
+      });
+      if (claimedB.outcome !== "claimed") throw new Error("Agent B 领取失败");
+      await runDispatchOutbox.acknowledge({ claim: activatedB, outcome: "dispatched" });
+      const attemptB = claimedB.snapshot.attempt.attemptId;
+      const settleB = [
+        signed({
+          idempotencyKey: `${attemptB}/turn`,
+          fence: claimedB.fence,
+          expectedAttemptVersion: 0,
+          nextAttemptStatus: "running",
+          events: [],
+          outbox: [],
+          threadContextAppend: {
+            schemaVersion: 1,
+            idempotencyKey: `${attemptB}/context/turn/0`,
+            entries: [
+              {
+                entryId: `${attemptB}/assistant`,
+                kind: "assistant_message",
+                body: contextBody({
+                  role: "assistant",
+                  text: "明天的行程已安排",
+                  content: [{ type: "text", text: "明天的行程已安排" }],
+                  api: "openai-completions",
+                  provider: "integration",
+                  model: "integration-model",
+                  stopReason: "stop",
+                  timestamp: 2,
+                }),
+              },
+            ],
+          },
+        }),
+        signed({
+          idempotencyKey: `${attemptB}/finalizing`,
+          fence: claimedB.fence,
+          expectedAttemptVersion: 1,
+          nextAttemptStatus: "finalizing",
+          nextStage: "finalizing",
+          events: [],
+          outbox: [],
+        }),
+        signed({
+          idempotencyKey: `${attemptB}/terminal`,
+          fence: claimedB.fence,
+          expectedAttemptVersion: 2,
+          nextAttemptStatus: "succeeded",
+          nextStage: "finished",
+          nextRunStatus: "succeeded",
+          releaseFences: true,
+          events: [],
+          outbox: [],
+          threadContextAppend: {
+            schemaVersion: 1,
+            idempotencyKey: `${attemptB}/context/final`,
+            entries: [
+              {
+                entryId: `${attemptB}/workspace`,
+                kind: "workspace_unchanged",
+                body: contextBody({ outcome: "unchanged", revisionId: null }),
+              },
+              {
+                entryId: `${attemptB}/terminal`,
+                kind: "run_terminal",
+                body: contextBody({ status: "succeeded" }),
+              },
+            ],
+          },
+        }),
+      ];
+      for (const command of settleB) {
+        await expect(persistence.mutate(command)).resolves.toMatchObject({ outcome: "applied" });
+      }
+
+      // 管理员把用户端切回原 Agent A；原 Agent 的旧 waiting 工具调用不得复活为原生工具协议。
+      await bindUserApp(f.thread.agentDefinitionId);
+      const third = submitUserAppInput(f, `abba-a-${suffix}`, "继续规划后天的行程");
+      await expect(third.result).resolves.toMatchObject({ outcome: "accepted" });
+      const [activatedA] = await rebindDispatch(f.tenantScope.tenantId, `abba-a-${label}`);
+      if (activatedA?.scope.runId !== third.next.id) throw new Error("回滚后的投递缺失");
+      const claimedA = await persistence.claim({
+        scope: activatedA.scope as ExecutionScope,
+        workerId: `abba-a-${label}`,
+        leaseDurationMs: 30_000,
+      });
+      if (claimedA.outcome !== "claimed") throw new Error("回滚后领取失败");
+      expect(claimedA.snapshot.agent).toMatchObject({ definitionId: f.thread.agentDefinitionId });
+      const history = await new PgThreadContextHistoryRepository(
+        runtime,
+        {} as BlobStore,
+      ).readActiveHistory({
+        scope: activatedA.scope as ExecutionScope,
+        attemptId: claimedA.snapshot.attempt.attemptId,
+        compatibilityDigest: sha256Digest("c".repeat(64)),
+        mode: "read",
+        throughSequence: claimedA.snapshot.contextThroughSequence ?? 0,
+      });
+      expect(history).toMatchObject({ outcome: "ready", history: { agentHandoff: true } });
+      if (history.outcome !== "ready") throw new Error("回滚后历史构造失败");
+      const encoded = JSON.stringify(history.history.messages);
+      expect(encoded).not.toContain('"type":"toolCall"');
+      expect(encoded).not.toContain("thinkingSignature");
+      expect(history.history.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: "user", text: "查询指定城市" }),
+          expect.objectContaining({
+            role: "assistant",
+            content: expect.arrayContaining([
+              { type: "text", text: expect.stringContaining("历史工具调用记录") },
+            ]),
+          }),
+          expect.objectContaining({ role: "user", text: "换成明天的城市行程" }),
+        ]),
+      );
+      const audit = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query("SELECT outcome FROM client_tool_calls WHERE tenant_id=$1 AND run_id=$2", [
+          parked.scope.tenantId,
+          parked.scope.runId,
+        ]),
+      );
+      expect(audit.rows).toEqual([{ outcome: null }]);
+    } finally {
+      await bindUserApp("agent_default");
+    }
+  });
+
+  it("改绑后到达的客户端等待直接作废并清掉可重放回执，切回原 Agent 也不会续跑", async () => {
+    const parked = await parkClientToolRun(`superseded-wait-${suffix}`);
+    const { f, persistence } = parked;
+    try {
+      await expect(
+        parked.wait(
+          `${parked.attemptId}/wait`,
+          1,
+          parked.claimed.snapshot.attempt.nextEventSequence,
+        ),
+      ).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "waiting" },
+      });
+      await expect(
+        new PgClientToolResults(runtime).submit({
+          scope: f.tenantScope,
+          threadId: parked.scope.threadId,
+          runId: parked.scope.runId,
+          callId: parked.clientCallId,
+          outcome: "succeeded",
+          result: "上一轮回执",
+        }),
+      ).resolves.toBe("accepted");
+      const [resumeDispatch] = await rebindDispatch(f.tenantScope.tenantId, "resume-old-wait");
+      if (!resumeDispatch) throw new Error("第一轮工具回执未调度续跑");
+      const resumed = await persistence.claim({
+        scope: parked.scope,
+        workerId: "resume-old-wait",
+        leaseDurationMs: 30_000,
+      });
+      if (resumed.outcome !== "claimed") throw new Error("未领取第一轮回执");
+      expect(resumed.snapshot.answer).toContain("上一轮回执");
+      expect(resumed.snapshot.clientToolResume).toBe(true);
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${resumed.snapshot.attempt.attemptId}/start`,
+            fence: resumed.fence,
+            expectedAttemptVersion: 0,
+            nextAttemptStatus: "running",
+            events: [],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      await bindUserApp("agent_default");
+      const rejectedWait = await parked.wait(
+        `${resumed.snapshot.attempt.attemptId}/wait`,
+        1,
+        resumed.snapshot.attempt.nextEventSequence,
+        { fence: resumed.fence, callId: `client_${"b".repeat(64)}` },
+      );
+      // 在重新认领前改绑回去：旧 Run 已是终态，不会续跑，也没有旧回执可供重放。
+      await bindUserApp(f.thread.agentDefinitionId);
+      await expect(
+        persistence.claim({
+          scope: parked.scope,
+          workerId: "superseded-wait",
+          leaseDurationMs: 30_000,
+        }),
+      ).resolves.toMatchObject({ outcome: "busy" });
+      expect(rejectedWait).toMatchObject({
+        outcome: "applied",
+        run: { status: "cancelled" },
+        attempt: { status: "waiting" },
+      });
+      await expect(
+        runDispatchOutbox.acknowledge({ claim: resumeDispatch, outcome: "waiting" }),
+      ).resolves.toBeUndefined();
+      await expect(
+        rebindDispatch(f.tenantScope.tenantId, "dispatch-after-rebind"),
+      ).resolves.toEqual([]);
+      const state = await admin.query(
+        `SELECT input.answer_text,run.status,
+                (SELECT count(*)::int FROM "${schema}".client_tool_calls call
+                  WHERE call.tenant_id=run.tenant_id AND call.run_id=run.id) AS client_calls,
+                (SELECT state FROM "${schema}".run_dispatch_outbox outbox
+                  WHERE outbox.tenant_id=run.tenant_id AND outbox.run_id=run.id) AS dispatch_state,
+                (SELECT count(*)::int FROM "${schema}".execution_attempts attempt
+                  WHERE attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id) AS attempts
+           FROM "${schema}".runs run JOIN "${schema}".run_execution_inputs input
+             ON input.tenant_id=run.tenant_id AND input.run_id=run.id
+          WHERE run.tenant_id=$1 AND run.id=$2`,
+        [parked.scope.tenantId, parked.scope.runId],
+      );
+      expect(state.rows).toEqual([
+        {
+          answer_text: null,
+          status: "cancelled",
+          client_calls: 1,
+          dispatch_state: "cancelled",
+          attempts: 2,
+        },
+      ]);
+    } finally {
+      await bindUserApp("agent_default");
+    }
+  });
+
+  it("已被改绑作废的 waiting 用户端 Run 不因客户端工具超时而被改写，被拒绝的输入也不提交作废", async () => {
+    const parked = await parkClientToolRun(`superseded-timeout-${suffix}`);
+    const { f, persistence } = parked;
+    const provider = fakeThreadSandboxProvider(new FakeSandboxGateway());
+    const connect = vi.fn(provider.connect);
+    const lifecycle = new PgThreadSandboxSessionLifecycle(
+      runtime,
+      { ...provider, connect },
+      {
+        pausedRetentionSeconds: 600,
+        transitionWaitMs: 1_000,
+      },
+    );
+    const acquire = (scope: ExecutionScope, attemptId: string) =>
+      lifecycle.acquire({
+        scope,
+        attemptId,
+        owner: "timeout-sandbox",
+        leaseDurationMs: 30_000,
+        signal: new AbortController().signal,
+        requiresResourceFilesystem: false,
+      });
+    try {
+      const oldSandbox = await acquire(parked.scope, parked.attemptId);
+      if (oldSandbox.outcome !== "ready") throw new Error("旧运行环境未创建");
+      const sequence = parked.claimed.snapshot.attempt.nextEventSequence;
+      await expect(parked.wait(`${parked.attemptId}/wait`, 1, sequence)).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "waiting" },
+      });
+      await bindUserApp("agent_default");
+      const audit = () =>
+        admin.query(
+          `SELECT call.outcome,input.answer_text,run.status
+             FROM "${schema}".client_tool_calls call
+             JOIN "${schema}".runs run ON run.tenant_id=call.tenant_id AND run.id=call.run_id
+             JOIN "${schema}".run_execution_inputs input
+               ON input.tenant_id=call.tenant_id AND input.run_id=call.run_id
+            WHERE call.tenant_id=$1 AND call.run_id=$2`,
+          [parked.scope.tenantId, parked.scope.runId],
+        );
+      const rejected = submitUserAppInput(f, `superseded-reject-${suffix}`, "只尝试转向", {
+        mode: "steer",
+      });
+      await expect(rejected.result).resolves.toMatchObject({
+        outcome: "accepted",
+        receipt: { disposition: "rejected" },
+      });
+      expect((await audit()).rows).toEqual([
+        { outcome: null, answer_text: null, status: "waiting" },
+      ]);
+      await admin.query(
+        `UPDATE "${schema}".client_tool_calls SET deadline=clock_timestamp()-interval '1 second'
+          WHERE tenant_id=$1 AND run_id=$2`,
+        [parked.scope.tenantId, parked.scope.runId],
+      );
+      await rebindDispatch(f.tenantScope.tenantId, "superseded-timeout");
+      expect((await audit()).rows).toEqual([
+        { outcome: null, answer_text: null, status: "cancelled" },
+      ]);
+      await bindUserApp(f.thread.agentDefinitionId);
+      await expect(rebindDispatch(f.tenantScope.tenantId, "timeout-after-rebind")).resolves.toEqual(
+        [],
+      );
+      await admin.query(
+        `UPDATE "${schema}".thread_sandbox_leases SET expires_at=created_at+interval '1 millisecond'
+          WHERE tenant_id=$1 AND run_id=$2`,
+        [parked.scope.tenantId, parked.scope.runId],
+      );
+      const next = submitUserAppInput(f, `timeout-rebound-${suffix}`, "从头规划行程");
+      await expect(next.result).resolves.toMatchObject({ outcome: "accepted" });
+      const [dispatched] = await rebindDispatch(f.tenantScope.tenantId, "timeout-next-run");
+      if (dispatched?.scope.runId !== next.next.id) throw new Error("新投递缺失");
+      const nextScope = dispatched.scope as ExecutionScope;
+      const claimed = await persistence.claim({
+        scope: nextScope,
+        workerId: "timeout-next-run",
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("新 Run 领取失败");
+      expect(claimed.snapshot.agent).toMatchObject({ definitionId: f.thread.agentDefinitionId });
+      await expect(acquire(nextScope, claimed.snapshot.attempt.attemptId)).resolves.toMatchObject({
+        outcome: "ready",
+        lease: { generation: oldSandbox.lease.generation + 1 },
+      });
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      await bindUserApp("agent_default");
+    }
+  });
 
   it.each(["submit", "timeout", "cancel", "evaluation", "rebind"] as const)(
     "客户端工具 %s 与 waiting、持久事件和再次投递共享同一状态机",

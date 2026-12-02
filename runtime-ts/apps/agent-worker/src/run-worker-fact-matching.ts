@@ -120,6 +120,12 @@ export function appliedSnapshotMatches(
   const expectedStage = command.nextStage ?? context.actualCommittedStage;
   const expectedStatus = command.nextAttemptStatus ?? context.actualAttemptStatus;
   const expectedRevision = command.workspaceChange?.revisionId ?? context.currentRevisionId;
+  // 同一事务可以结束已被改绑的等待，仍保留原 Attempt 的等待审计。
+  const abandonedWait =
+    command.nextRunStatus === "waiting" &&
+    command.nextAttemptStatus === "waiting" &&
+    command.releaseFences === true &&
+    result.run.status === "cancelled";
   return (
     sameScope(context.scope, result.scope) &&
     entitiesMatch(context.scope, result.run, result.workspace) &&
@@ -134,7 +140,9 @@ export function appliedSnapshotMatches(
         ? context.projectionVersion
         : context.projectionVersion + 1) &&
     result.attempt.currentRevisionId === expectedRevision &&
-    (command.nextRunStatus === undefined || result.run.status === command.nextRunStatus) &&
+    (command.nextRunStatus === undefined ||
+      result.run.status === command.nextRunStatus ||
+      abandonedWait) &&
     result.workspace.currentRevisionId === result.attempt.currentRevisionId
   );
 }

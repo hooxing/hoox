@@ -694,7 +694,7 @@ describe("RuntimeCompactionCoordinator", () => {
 
   it("新模型无法一次容纳旧用户原文时，在同一硬窗口预算内分段生成交接摘要", async () => {
     const original = active(
-      [{ sequence: 1, role: "user", text: "请核对账单：" + "📋".repeat(5_000), timestamp: 1 }],
+      [{ sequence: 1, role: "user", text: `请核对账单：${"📋".repeat(5_000)}`, timestamp: 1 }],
       1,
     );
     const { digest: _digest, ...material } = original;
@@ -760,6 +760,66 @@ describe("RuntimeCompactionCoordinator", () => {
     expect(stream.mock.calls.length).toBeGreaterThan(2);
     expect(new Set(stream.mock.calls.map(([, context]) => context.systemPrompt)).size).toBe(1);
     expect(stream.mock.calls.at(-1)?.[1].messages[0].content).toContain("partialSummaries");
+    expect(prepared.messages).toEqual([
+      expect.objectContaining({ role: "compactionHandoff", text: "保留账单核对目标。" }),
+    ]);
+  });
+
+  it("remote 压缩在交接时同样按新模型硬窗口分段，不把完整历史直接发给远端", async () => {
+    const original = active(
+      [{ sequence: 1, role: "user", text: `请核对账单：${"📋".repeat(5_000)}`, timestamp: 1 }],
+      1,
+    );
+    const { digest: _digest, ...material } = original;
+    const unsigned = { ...material, agentHandoff: true as const };
+    const history = { ...unsigned, digest: threadActiveHistoryDigest(unsigned) };
+    const compact = vi.fn(
+      async (request: {
+        readonly lowTrustSource: string;
+        readonly maxOutputTokens: number;
+        readonly signal: AbortSignal;
+      }) => {
+        expect(request.lowTrustSource.isWellFormed()).toBe(true);
+        expect(Buffer.byteLength(request.lowTrustSource) + request.maxOutputTokens).toBeLessThan(
+          10_000,
+        );
+        expect(request.signal.aborted).toBe(false);
+        return "保留账单核对目标。";
+      },
+    );
+    const coordinator = new RuntimeCompactionCoordinator(
+      {
+        enabled: false,
+        path: "remote",
+        softLimitPercent: 80,
+        targetPercent: 55,
+        recentUserTokens: 1000,
+        maxOutputTokens: 100,
+        timeoutMs: 1000,
+      },
+      model,
+      {} as never,
+      modelContext,
+      {
+        commit: vi.fn(async (input) => ({
+          outcome: "applied" as const,
+          checkpointId: input.checkpointId,
+          windowNumber: 1,
+          checkpointFactSequence: 2,
+        })),
+      },
+      { compact },
+    );
+    const prepared = await coordinator.prepare({
+      fence,
+      attemptId: "attempt-remote-chunk-handoff",
+      compatibilityDigest: "9".repeat(64),
+      availableHistoryTokens: 8_000,
+      additionalVisibleTokens: 300,
+      history,
+    });
+    expect(compact.mock.calls.length).toBeGreaterThan(2);
+    expect(compact.mock.calls.at(-1)?.[0].lowTrustSource).toContain("partialSummaries");
     expect(prepared.messages).toEqual([
       expect.objectContaining({ role: "compactionHandoff", text: "保留账单核对目标。" }),
     ]);

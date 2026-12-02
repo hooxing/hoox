@@ -1,5 +1,4 @@
 import { PinnedRunModelUnavailableError } from "@hoox/admin-control";
-import type { RunPhaseTimingDiagnosticsPort } from "./run-phase-diagnostics.js";
 import {
   type RunPersonalizationSnapshot,
   resourceId,
@@ -8,6 +7,7 @@ import {
   sha256Digest,
   type TenantId,
   tenantId,
+  transitionRun,
   type UserId,
 } from "@hoox/domain";
 import type { MemoryRetriever } from "@hoox/memory";
@@ -37,9 +37,10 @@ import type {
   ThreadContinuityMetricsPort,
 } from "./ports.js";
 import type { RunEventDiagnosticsPort } from "./run-event-diagnostics.js";
+import type { RunPhaseTimingDiagnosticsPort } from "./run-phase-diagnostics.js";
 import type { RunStartupTimingDiagnosticsPort } from "./run-startup-diagnostics.js";
-import { fakeAgentSnapshot } from "./testing/agent-snapshot.js";
 import { RunWorker, type RunWorkerOptions } from "./run-worker.js";
+import { fakeAgentSnapshot } from "./testing/agent-snapshot.js";
 import {
   BlockingAgentSession,
   FakeCancellationPort,
@@ -3085,6 +3086,33 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(resumed.prompts).toEqual(["只处理 Markdown"]);
     expect(h.factory.projections[1]).toEqual(projection);
     expect(h.persistence.record(resumedScope).run.status).toBe("succeeded");
+  });
+
+  it("Worker 接受持久层作废的等待，不返回 waiting 或镜像等待问题", async () => {
+    const persist = vi.fn(async () => undefined);
+    const h = harness(
+      [
+        new ScriptedAgentSession([{ type: "agent.started" }], {
+          kind: "waiting",
+          question: "不应再请求回答",
+          rolloutProjection: { schemaVersion: 2, checkpointId: "abandoned-wait", items: [] },
+        }),
+      ],
+      fakeSeed(),
+      {},
+      { persist },
+    );
+    const mutate = h.persistence.mutate.bind(h.persistence);
+    vi.spyOn(h.persistence, "mutate").mockImplementation(async (command) => {
+      const result = await mutate(command);
+      if (result.outcome === "applied" && command.nextRunStatus === "waiting") {
+        return { ...result, run: transitionRun(result.run, "cancelled", result.databaseNow) };
+      }
+      return result;
+    });
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "cancelled" });
+    expect(persist).toHaveBeenCalled();
+    expect(JSON.stringify(persist.mock.calls)).not.toContain("不应再请求回答");
   });
 
   it("model_execution_started 后租约过期由 Worker 入口自动收敛且不会重跑模型", async () => {

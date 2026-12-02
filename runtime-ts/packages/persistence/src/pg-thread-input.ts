@@ -196,6 +196,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             input.thread.id,
           );
           let foreignHead: typeof head | undefined;
+          let supersededAbandoned = false;
           if (input.userApp) {
             await requireUserAppEnabled(client);
             const scope = { tenantId: input.scope.tenantId, threadId: input.thread.id };
@@ -204,7 +205,10 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
               (await targetsForeignAgent(client, { ...scope, runId: head.active_run_id }))
             )
               foreignHead = head;
-            if (await abandonSupersededUserAppRuns(client, scope))
+            // 作废旧 Run 只随被受理的输入提交；被拒绝的请求在下方回滚到这个保存点。
+            await client.query("SAVEPOINT superseded_user_app_runs");
+            supersededAbandoned = await abandonSupersededUserAppRuns(client, scope);
+            if (supersededAbandoned)
               head = await lockOrCreateThreadExecutionHead(client, scope.tenantId, scope.threadId);
           }
           const legacy = await client.query(
@@ -264,6 +268,17 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
           });
           const action = decision.action;
           const rejectionCode = decision.action === "reject" ? decision.rejectionCode : undefined;
+          if (input.userApp) {
+            if (action === "reject" && supersededAbandoned) {
+              await client.query("ROLLBACK TO SAVEPOINT superseded_user_app_runs");
+              head = await lockOrCreateThreadExecutionHead(
+                client,
+                input.scope.tenantId,
+                input.thread.id,
+              );
+            }
+            await client.query("RELEASE SAVEPOINT superseded_user_app_runs");
+          }
 
           const receiptId = `input-${randomUUID()}`;
           const inputSequence = safeSequence(head.next_input_sequence, "input sequence");

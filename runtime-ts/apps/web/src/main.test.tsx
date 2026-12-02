@@ -1331,9 +1331,16 @@ describe("Agent 工作台恢复接入", () => {
     await settleEffects();
     expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
     expect(listAvailableAgents).not.toHaveBeenCalled();
-    expect(container.querySelector("h1")?.textContent).toBe("法务合规顾问");
-    expect(container.textContent).toContain("审阅采购、SaaS 与保密协议条款");
-    expect(container.textContent).toContain("发来合同文本或合规问题");
+    expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+    expect(container.querySelector(".empty.primary > p")?.textContent).toBe(
+      "描述任务后会自动创建会话，并用首条请求作为标题。",
+    );
+    expect(container.querySelector(".new-thread-agent-welcome")?.textContent).toContain(
+      "审阅采购、SaaS 与保密协议条款",
+    );
+    expect(container.querySelector(".new-thread-agent-welcome")?.textContent).toContain(
+      "发来合同文本或合规问题",
+    );
     const suggestion = container.querySelector(".suggested-question");
     if (!(suggestion instanceof HTMLButtonElement)) throw new Error("建议问题未显示");
     act(() => suggestion.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -1928,5 +1935,67 @@ describe("Agent 工作台恢复接入", () => {
 
     expect(container.querySelector('[aria-label="用户端未开启"]')?.textContent).toContain("404");
     expect(container.textContent).toContain("自带用户端已关闭");
+  });
+
+  it("拿不到用户端绑定信息时不把 Agent 列表首项当成绑定 Agent，保持原有默认欢迎页", async () => {
+    const firstAgent = {
+      id: "agent_sales",
+      displayName: "销售线索助手",
+      description: "不应误展示的首项 Agent 简介",
+      welcomeMessage: "不应误展示的首项欢迎语",
+      suggestedQuestions: ["不应误展示的首项推荐问题"],
+    };
+    const secondAgent = {
+      id: "agent_legal",
+      displayName: "法务合规顾问",
+      description: "法务简介",
+      suggestedQuestions: [],
+    };
+
+    // 1. 公开用户端接口返回 unavailable（如旧后端未注册路由）时，不将 listAvailableAgents[0] 当作绑定 Agent
+    const unavailableApi = apiFixture({
+      listThreads: vi.fn(async () => []),
+      getPublicUserApp: vi.fn(async () => ({ status: "unavailable" as const })),
+      listAvailableAgents: vi.fn(async () => [firstAgent, secondAgent]),
+    });
+    const unavailable = mount(unavailableApi);
+    await settleEffects();
+
+    expect(unavailable.container.querySelector(".empty.primary h1")?.textContent).toBe(
+      "准备好协作了吗？",
+    );
+    expect(unavailable.container.querySelector(".empty.primary > p")?.textContent).toBe(
+      "描述任务后会自动创建会话，并用首条请求作为标题。",
+    );
+    expect(unavailable.container.querySelector(".new-thread-agent-welcome")).toBeNull();
+    expect(unavailable.container.textContent).not.toContain(firstAgent.description);
+    expect(unavailable.container.textContent).not.toContain(firstAgent.welcomeMessage);
+    expect(unavailable.container.textContent).not.toContain("不应误展示的首项推荐问题");
+
+    // 2. 旧客户端未提供 getPublicUserApp 时，列表仍可用于还原历史会话的 Agent 名称，但不渲染错误的欢迎页绑定 Agent
+    const existingThread = {
+      ...thread("thread_legacy_agent"),
+      title: "历史线索复盘",
+      agentDefinitionId: firstAgent.id,
+    };
+    const legacyApi = apiFixture({
+      listThreads: vi.fn(async () => [existingThread]),
+      listAvailableAgents: vi.fn(async () => [firstAgent, secondAgent]),
+    });
+    const legacy = mount(legacyApi);
+    await settleEffects();
+
+    expect(legacy.container.querySelector(".thread .thread-meta")?.textContent).toContain(
+      "销售线索助手",
+    );
+    act(() => legacy.container.querySelector<HTMLButtonElement>(".new-thread-button")?.click());
+    await settleEffects();
+    expect(legacy.container.querySelector(".empty.primary h1")?.textContent).toBe(
+      "准备好协作了吗？",
+    );
+    expect(legacy.container.querySelector(".empty.primary > p")?.textContent).toBe(
+      "描述任务后会自动创建会话，并用首条请求作为标题。",
+    );
+    expect(legacy.container.querySelector(".new-thread-agent-welcome")).toBeNull();
   });
 });

@@ -1965,8 +1965,8 @@ h2 {
   gap: 10px;
   text-align: center;
 }
-.agent-welcome-description,
-.agent-welcome-message {
+.empty.primary .agent-welcome-description,
+.empty.primary .agent-welcome-message {
   margin: 0;
   max-width: 520px;
   color: var(--text-secondary);

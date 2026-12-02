@@ -266,6 +266,150 @@ describe("内嵌身份登录方式", () => {
       Array.from(container.querySelectorAll('[role="tab"]')).map((item) => item.textContent),
     ).toEqual(["登录"]);
   });
+
+  it("未配置自定义身份源时登录页保持原样，不渲染额外入口", async () => {
+    const plainApi: AccountAccessApi = {
+      registerAccount: vi.fn(),
+      loginAccount: vi.fn(),
+      getIdentityConfiguration: vi.fn(async () => ({
+        emailPasswordEnabled: true,
+        emailVerificationEnabled: false,
+        registrationEnabled: true,
+        phoneEnabled: false,
+        providers: [
+          { key: "google" as const, enabled: false },
+          { key: "github" as const, enabled: false },
+          { key: "wechat" as const, enabled: false },
+          { key: "qq" as const, enabled: false },
+        ],
+      })),
+    };
+    const plainContainer = mount(<AccountAccess api={plainApi} onAuthenticated={vi.fn()} />);
+    await vi.waitFor(() => expect(plainApi.getIdentityConfiguration).toHaveBeenCalledTimes(1));
+    expect(plainContainer.querySelector(".account-social-providers")).toBeNull();
+    expect(plainContainer.querySelectorAll(".account-access-submit")).toHaveLength(1);
+
+    const qqOnlyApi: AccountAccessApi = {
+      registerAccount: vi.fn(),
+      loginAccount: vi.fn(),
+      getIdentityConfiguration: vi.fn(async () => ({
+        emailPasswordEnabled: true,
+        emailVerificationEnabled: false,
+        registrationEnabled: false,
+        phoneEnabled: false,
+        providers: [
+          { key: "google" as const, enabled: false },
+          { key: "github" as const, enabled: false },
+          { key: "wechat" as const, enabled: false },
+          { key: "qq" as const, enabled: true },
+        ],
+      })),
+      beginSocialSignIn: vi.fn(),
+    };
+    const qqOnlyContainer = mount(<AccountAccess api={qqOnlyApi} onAuthenticated={vi.fn()} />);
+    await vi.waitFor(() => expect(qqOnlyContainer.textContent).toContain("QQ"));
+    const providerGroups = qqOnlyContainer.querySelectorAll(".account-social-providers");
+    expect(providerGroups).toHaveLength(1);
+    const buttons = Array.from(providerGroups[0]?.querySelectorAll("button") ?? []);
+    expect(buttons.map((button) => button.textContent)).toEqual(["QQ"]);
+    expect(buttons[0]?.className).toBe("");
+  });
+
+  it("启用自定义身份源时与现有第三方登录按钮样式位置完全一致，并可发起 custom 登录", async () => {
+    const beginSocialSignIn = vi.fn(async () => new Promise<string>(() => {}));
+    const mixedApi: AccountAccessApi = {
+      registerAccount: vi.fn(),
+      loginAccount: vi.fn(),
+      getIdentityConfiguration: vi.fn(async () => ({
+        emailPasswordEnabled: true,
+        emailVerificationEnabled: false,
+        registrationEnabled: true,
+        phoneEnabled: false,
+        providers: [
+          { key: "google" as const, enabled: false },
+          { key: "github" as const, enabled: false },
+          { key: "wechat" as const, enabled: false },
+          { key: "qq" as const, enabled: true },
+        ],
+        customOidc: {
+          providerId: "custom",
+          displayName: "企业单点登录",
+        },
+      })),
+      beginSocialSignIn,
+    };
+    const mixedContainer = mount(<AccountAccess api={mixedApi} onAuthenticated={vi.fn()} />);
+    await vi.waitFor(() => expect(mixedContainer.textContent).toContain("企业单点登录"));
+
+    const providerGroups = mixedContainer.querySelectorAll(".account-social-providers");
+    expect(providerGroups).toHaveLength(1);
+    expect(providerGroups[0]?.querySelector("span")?.textContent).toBe("或使用第三方账号");
+    const buttons = Array.from(providerGroups[0]?.querySelectorAll("button") ?? []);
+    expect(buttons.map((button) => button.textContent)).toEqual(["QQ", "企业单点登录"]);
+    expect(buttons[0]?.className).toBe("");
+    expect(buttons[1]?.className).toBe(buttons[0]?.className);
+    expect(mixedContainer.querySelectorAll(".account-access-submit")).toHaveLength(1);
+
+    // 切换到注册页签时，与现有第三方按钮一样隐藏
+    act(() => {
+      Array.from(mixedContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find((button) => button.textContent === "注册")
+        ?.click();
+    });
+    expect(mixedContainer.querySelector(".account-social-providers")).toBeNull();
+
+    // 切回登录页签点击自定义身份源按钮，调用 provider="custom"
+    act(() => {
+      Array.from(mixedContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find((button) => button.textContent === "登录")
+        ?.click();
+    });
+    const customButton = Array.from(
+      mixedContainer.querySelectorAll<HTMLButtonElement>(".account-social-providers button"),
+    ).find((button) => button.textContent === "企业单点登录");
+    expect(customButton).toBeDefined();
+    act(() => customButton?.click());
+    await vi.waitFor(() =>
+      expect(beginSocialSignIn).toHaveBeenCalledWith("custom", expect.any(String)),
+    );
+
+    // 仅启用自定义身份源（关闭内置登录）时，仍沿用第三方按钮容器与样式并展示失败提示
+    const failingSocial = vi.fn(async () => {
+      throw new Error("身份服务暂不可用");
+    });
+    const customOnlyApi: AccountAccessApi = {
+      registerAccount: vi.fn(),
+      loginAccount: vi.fn(),
+      getIdentityConfiguration: vi.fn(async () => ({
+        emailPasswordEnabled: false,
+        emailVerificationEnabled: false,
+        registrationEnabled: false,
+        phoneEnabled: false,
+        providers: [],
+        customOidc: {
+          providerId: "custom",
+          displayName: "公司账号登录",
+        },
+      })),
+      beginSocialSignIn: failingSocial,
+    };
+    const customOnlyContainer = mount(
+      <AccountAccess api={customOnlyApi} onAuthenticated={vi.fn()} />,
+    );
+    await vi.waitFor(() => expect(customOnlyContainer.textContent).toContain("公司账号登录"));
+    expect(customOnlyContainer.textContent).not.toContain("管理员尚未启用此登录方式。");
+    const onlyButtons = Array.from(
+      customOnlyContainer.querySelectorAll<HTMLButtonElement>(".account-social-providers button"),
+    );
+    expect(onlyButtons.map((button) => button.textContent)).toEqual(["公司账号登录"]);
+    expect(onlyButtons[0]?.className).toBe("");
+    act(() => onlyButtons[0]?.click());
+    await vi.waitFor(() =>
+      expect(customOnlyContainer.querySelector('[role="alert"]')?.textContent).toContain(
+        "登录失败，请稍后重试",
+      ),
+    );
+  });
 });
 
 describe("侧栏用户设置菜单", () => {

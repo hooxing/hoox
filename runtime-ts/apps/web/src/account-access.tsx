@@ -407,7 +407,16 @@ export function AccountAccess({
   };
 
   const enabledProviders = configuration.providers.filter((provider) => provider.enabled);
-  const customOidc = configuration.customOidc;
+  const customOidc =
+    configuration.customOidc !== undefined &&
+    configuration.customOidc.providerId.trim().length > 0 &&
+    configuration.customOidc.displayName.trim().length > 0
+      ? {
+          providerId: configuration.customOidc.providerId.trim(),
+          displayName: configuration.customOidc.displayName.trim(),
+        }
+      : undefined;
+  const hasSocialProviders = enabledProviders.length > 0 || customOidc !== undefined;
   return (
     <main className="account-access-shell">
       <section className="account-access-card" aria-labelledby="account-access-title">
@@ -619,19 +628,7 @@ export function AccountAccess({
         ) : (
           <p className="empty-state">管理员尚未启用此登录方式。</p>
         )}
-        {mode === "login" && customOidc !== undefined && (
-          <div className="account-social-providers">
-            <button
-              type="button"
-              className="account-access-submit"
-              disabled={submitting}
-              onClick={() => void socialSignIn("custom")}
-            >
-              {customOidc.displayName}
-            </button>
-          </div>
-        )}
-        {mode === "login" && enabledProviders.length > 0 && (
+        {mode === "login" && hasSocialProviders && (
           <div className="account-social-providers">
             <span>或使用第三方账号</span>
             {enabledProviders.map((provider) => (
@@ -650,6 +647,16 @@ export function AccountAccess({
                       : "QQ"}
               </button>
             ))}
+            {customOidc !== undefined && (
+              <button
+                key={`custom:${customOidc.providerId}`}
+                type="button"
+                disabled={submitting}
+                onClick={() => void socialSignIn("custom")}
+              >
+                {customOidc.displayName}
+              </button>
+            )}
           </div>
         )}
         {mode === "login" && api.getIdentityConfiguration === undefined && (

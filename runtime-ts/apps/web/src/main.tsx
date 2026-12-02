@@ -717,13 +717,13 @@ function AuthenticatedWorkspace({
   useEffect(() => {
     let stopped = false;
     const loadFallbackAgents = () => {
+      setBoundAgent(undefined);
       if (apiClient.listAvailableAgents === undefined) return;
       void apiClient
         .listAvailableAgents(activeTeamId)
         .then((agents) => {
           if (stopped || workspaceTenantRef.current !== activeTeamId) return;
           setAvailableAgents(agents);
-          setBoundAgent(agents[0]);
         })
         .catch((reason: unknown) => {
           if (stopped || workspaceTenantRef.current !== activeTeamId) return;
@@ -756,11 +756,12 @@ function AuthenticatedWorkspace({
           );
           return;
         }
-        // 后端尚未启用 /v1/public/user-app 时优雅降级读取可用 Agent，不展示选择器。
+        // 拿不到用户端绑定信息时只按旧路径补充会话列表名称映射，绝不把列表首项当成绑定 Agent。
         loadFallbackAgents();
       })
       .catch((reason: unknown) => {
         if (stopped) return;
+        setBoundAgent(undefined);
         if (!isUnavailableResource(reason)) {
           setError(workspaceError(reason, "加载用户端配置失败"));
         }
@@ -1976,8 +1977,8 @@ function AuthenticatedWorkspace({
                 alt=""
                 aria-hidden="true"
               />
-              <h1>{boundAgent?.displayName ?? "准备好协作了吗？"}</h1>
-              {boundAgent === undefined && <p>描述任务后会自动创建会话，并用首条请求作为标题。</p>}
+              <h1>准备好协作了吗？</h1>
+              <p>描述任务后会自动创建会话，并用首条请求作为标题。</p>
               {moduleVisible(branding, "team_spaces") && teams.length > 0 && (
                 <SpaceDestinationPicker
                   teams={teams}

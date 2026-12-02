@@ -5388,6 +5388,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           userApp: true,
           inputText: "列出需要复核的金额",
           mode: "auto",
+          expectedRunId: oldRun.id,
           attachments: [],
           fallbackToFollowUp: false,
           idempotency: { key: newRun.id, requestHash: requestDigest(newRun.id) },

@@ -195,13 +195,15 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             input.scope.tenantId,
             input.thread.id,
           );
-          let crossingAgents = false;
+          let foreignHead: typeof head | undefined;
           if (input.userApp) {
             await requireUserAppEnabled(client);
             const scope = { tenantId: input.scope.tenantId, threadId: input.thread.id };
-            crossingAgents =
+            if (
               head.active_run_id !== null &&
-              (await targetsForeignAgent(client, { ...scope, runId: head.active_run_id }));
+              (await targetsForeignAgent(client, { ...scope, runId: head.active_run_id }))
+            )
+              foreignHead = head;
             if (await abandonSupersededUserAppRuns(client, scope))
               head = await lockOrCreateThreadExecutionHead(client, scope.tenantId, scope.threadId);
           }
@@ -239,13 +241,19 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                     [input.scope.tenantId, head.active_run_id],
                   )
                 ).rows[0];
+          const followsForeignTurn =
+            foreignHead !== undefined &&
+            (input.expectedRunId === undefined ||
+              input.expectedRunId === foreignHead.active_run_id) &&
+            (input.expectedTurnId === undefined ||
+              input.expectedTurnId === foreignHead.active_turn_id);
           const decision = decideThreadInputRoute({
-            mode: crossingAgents && input.mode === "auto" ? "follow_up" : input.mode,
+            mode: followsForeignTurn && input.mode === "auto" ? "follow_up" : input.mode,
             ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
             ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
             fallbackToFollowUp: input.fallbackToFollowUp,
-            activeRunId: crossingAgents ? null : head.active_run_id,
-            activeTurnId: crossingAgents ? null : head.active_turn_id,
+            activeRunId: foreignHead === undefined ? head.active_run_id : null,
+            activeTurnId: foreignHead === undefined ? head.active_turn_id : null,
             ...(active === undefined
               ? {}
               : {

@@ -1000,9 +1000,10 @@ async function seedWebhookRun(
 }
 
 describe("PostgreSQL 迁移与强权限边界", () => {
-  it("对已应用 0047 但缺少创建者名称列授权的数据库执行前向迁移并验证 ACL 白名单", async () => {
+  it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
     const target = await createIsolatedMigrationTarget("creator_name_acl");
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
+    const cutoverDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-through-0050-"));
     try {
       const migrations = await loadMigrations();
       const expectedHead = migrations.map(({ version, name, checksum }) => ({
@@ -1053,11 +1054,71 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           `${target.context.schema}.admin_evaluation_cell_artifacts`,
         ]),
       ).resolves.toMatchObject({ rows: [{ projection: null }] });
+      const verifyGatePolicy = (present: boolean) =>
+        expect(
+          target.pool.query(
+            "SELECT EXISTS(SELECT FROM pg_policies WHERE schemaname=current_schema() AND policyname='agent_bound_gate_publication') AS present",
+          ),
+        ).resolves.toMatchObject({ rows: [{ present }] });
+      await verifyGatePolicy(false);
+      const rollBackTo48 = () =>
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 48,
+          allowDestructive: true,
+          environment: "test",
+        });
+      const recordsThrough = (version: number) =>
+        expectedHead.filter((record) => record.version <= version);
+      await expect(rollBackTo48()).resolves.toEqual(recordsThrough(48));
+      await verifyGatePolicy(true);
+      for (const migration of migrations.filter((item) => item.version <= 50)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          const fileName = `${prefix}_${migration.name}.${direction}.sql`;
+          await copyFile(
+            join(sourceMigrationDirectory, fileName),
+            join(cutoverDirectory, fileName),
+          );
+        }
+      }
+      const cutover = { ...target.context, directory: cutoverDirectory };
+      const limitedMigrator = createPostgresPool({
+        connectionString: target.connectionString,
+        schema: target.context.schema,
+        statementTimeoutMs: 1_500,
+      });
+      try {
+        await withTransaction(administrativePool, async (client) => {
+          await client.query(
+            `LOCK TABLE "${target.context.schema}".agent_definition_audits IN ACCESS EXCLUSIVE MODE`,
+          );
+          await expect(migrateUpWithReport(limitedMigrator, cutover)).rejects.toMatchObject({
+            cause: { code: "57014" },
+          });
+        });
+      } finally {
+        await limitedMigrator.end();
+      }
+      await verifyGatePolicy(true);
+
+      await expect(migrateUpWithReport(target.pool, cutover)).resolves.toEqual({
+        records: recordsThrough(50),
+        appliedCount: 2,
+      });
+      await verifyGatePolicy(false);
+      await expect(migrateUpWithReport(target.pool, cutover)).resolves.toEqual({
+        records: recordsThrough(50),
+        appliedCount: 0,
+      });
+      await expect(rollBackTo48()).resolves.toEqual(recordsThrough(48));
+      await verifyGatePolicy(true);
       await expect(migrateUp(target.pool, target.context)).resolves.toEqual(expectedHead);
       await expect(verifyArtifactAccess()).resolves.toMatchObject({
         rows: [{ detail_control: true, detail_runtime: false, raw_control: false }],
       });
     } finally {
+      await rm(cutoverDirectory, { recursive: true, force: true });
       await rm(legacyDirectory, { recursive: true, force: true });
       await target.close();
     }
@@ -4870,6 +4931,35 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ]);
     } finally {
       await app.close();
+    }
+  });
+
+  it("AgentDefinition 用户端与品牌公开视图只允许 Runtime 读取，重复部署拒绝授权漂移", async () => {
+    const target = await createIsolatedMigrationTarget("public_views_acl");
+    const { schema, runtimeRole } = target.context;
+    try {
+      const records = await migrateUp(target.pool, target.context);
+      for (const [view, column] of [
+        ["public_branding", "configuration"],
+        ["public_user_app_settings", "enabled"],
+      ] as const) {
+        const relation = `"${schema}".${view}`;
+        await target.pool.query(`REVOKE SELECT ON ${relation} FROM "${runtimeRole}"`);
+        await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+          code: "CONSTRAINT_VIOLATION",
+          message: `Runtime 公开视图权限偏离白名单：${view}`,
+        });
+        await target.pool.query(`GRANT SELECT ON ${relation} TO "${runtimeRole}"`);
+        await target.pool.query(`GRANT UPDATE(${column}) ON ${relation} TO "${runtimeRole}"`);
+        await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+          code: "CONSTRAINT_VIOLATION",
+          message: `Runtime 公开视图权限偏离白名单：${view}`,
+        });
+        await target.pool.query(`REVOKE UPDATE(${column}) ON ${relation} FROM "${runtimeRole}"`);
+      }
+      await expect(migrateUp(target.pool, target.context)).resolves.toEqual(records);
+    } finally {
+      await target.close();
     }
   });
 

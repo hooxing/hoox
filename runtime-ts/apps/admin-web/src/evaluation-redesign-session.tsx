@@ -47,21 +47,6 @@ export function isContentVersionConflict(error: unknown): error is EvaluationRed
   );
 }
 
-export function isSuiteInUseConflict(error: unknown): error is EvaluationRedesignApiError & {
-  readonly details: {
-    readonly kind: "suite_in_use";
-    readonly definitionIds: readonly string[];
-  };
-} {
-  return (
-    error instanceof EvaluationRedesignApiError &&
-    error.status === 409 &&
-    error.details !== undefined &&
-    "kind" in error.details &&
-    error.details.kind === "suite_in_use"
-  );
-}
-
 export function isAttachmentsConfirmConflict(
   error: unknown,
 ): error is EvaluationRedesignApiError & {

@@ -793,13 +793,6 @@ export const EvaluationRedesignErrorEnvelopeSchema = Type.Union([
   detailedError(
     "CONFLICT",
     Type.Object(
-      { kind: Type.Literal("suite_in_use"), definitionIds: Type.Array(IdSchema) },
-      strict,
-    ),
-  ),
-  detailedError(
-    "CONFLICT",
-    Type.Object(
       { kind: Type.Literal("attachments_require_confirmation"), affectedCaseCount: Count },
       strict,
     ),

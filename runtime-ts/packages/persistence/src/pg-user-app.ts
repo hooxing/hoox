@@ -39,6 +39,8 @@ export class PgUserAppRepository {
     return withTransaction(this.pool, async (client) => {
       await authorize(client, userId);
       return readSettings(client);
+    }).catch((error: unknown) => {
+      throw mapUserAppError(error, "读取用户端配置");
     });
   }
 
@@ -109,8 +111,23 @@ export class PgUserAppRepository {
         ],
       );
       return result;
+    }).catch((error: unknown) => {
+      throw mapUserAppError(error, "保存用户端配置");
     });
   }
+}
+
+function mapUserAppError(error: unknown, operation: string): Error {
+  if (error instanceof UserAppSettingsError) return error;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "55P03" || error.code === "57014")
+  ) {
+    return new PersistenceError("UNAVAILABLE", `${operation}暂时不可用`);
+  }
+  return mapPersistenceError(error, operation);
 }
 
 /** 调用方已持有定义行锁，避免与并发启用或改绑交叉。 */

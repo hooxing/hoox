@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const authState = vi.hoisted(() => ({
   handler: vi.fn(async () => Response.json({ ok: true })),
   getSession: vi.fn(),
+  getProviders: vi.fn<() => Promise<{ id: string }[]>>(),
 }));
 
 vi.mock("@hoox/identity", () => ({
+  customIdentityProviderId: "custom",
   createEmbeddedBetterAuth: vi.fn(() => ({
     handler: authState.handler,
     api: { getSession: authState.getSession },
+    $context: authState.getProviders().then((socialProviders) => ({ socialProviders })),
   })),
   emptyIdentityConfiguration: () => ({
     versionToken: 0,
@@ -29,6 +32,7 @@ vi.mock("@hoox/identity", () => ({
   }),
 }));
 
+import { createEmbeddedBetterAuth, type IdentityConfiguration } from "@hoox/identity";
 import { createEmbeddedIdentityAuthService } from "./embedded-identity-auth.js";
 
 const configuration = {
@@ -53,7 +57,7 @@ const configuration = {
   },
 } as const;
 
-function fixture() {
+function fixture(identityConfiguration: IdentityConfiguration = configuration) {
   const database = {
     query: vi.fn(async (_text: string, _values?: readonly unknown[]) => ({
       rows: [{ present: 1 }],
@@ -71,7 +75,7 @@ function fixture() {
     database: database as never,
     configurations: {
       read: vi.fn(async () => ({
-        configuration,
+        configuration: identityConfiguration,
         secrets: { providerSecrets: {}, smtpPassword: "smtp-password" },
       })),
       save: vi.fn(),
@@ -86,6 +90,8 @@ function fixture() {
 beforeEach(() => {
   authState.handler.mockClear();
   authState.getSession.mockReset();
+  authState.getProviders.mockReset().mockResolvedValue([]);
+  vi.mocked(createEmbeddedBetterAuth).mockClear();
 });
 
 describe("内嵌邮箱验证码边界", () => {
@@ -187,4 +193,48 @@ describe("内嵌邮箱验证码边界", () => {
       email: "social@example.com",
     });
   });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it("自定义 OIDC 发现失败后仅对自定义登录流量限频重试，同一版本恢复后继续复用", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  authState.getProviders.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "custom" }]);
+  const { service } = fixture({
+    ...configuration,
+    customOidc: {
+      enabled: true,
+      disableBuiltinLogin: true,
+      protocol: "oidc",
+      issuerUrl: "https://idp.example.invalid",
+      displayName: "测试身份源",
+      clientId: "client-fixture",
+      scopes: ["openid"],
+      secretConfigured: true,
+    },
+  });
+  const signIn = (provider: string) =>
+    service.handle({
+      method: "POST",
+      path: "/api/auth/sign-in/social",
+      headers: new Headers({ "content-type": "application/json" }),
+      body: JSON.stringify({ provider }),
+    });
+  await signIn("custom");
+  await signIn("custom");
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledOnce();
+
+  clock.mockReturnValue(31_000);
+  await service.publicConfiguration();
+  await signIn("github");
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledOnce();
+
+  await Promise.all([signIn("custom"), signIn("custom")]);
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(createEmbeddedBetterAuth).mock.calls[1]?.[0]).toEqual(
+    vi.mocked(createEmbeddedBetterAuth).mock.calls[0]?.[0],
+  );
+  clock.mockReturnValue(300_000);
+  await signIn("custom");
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledTimes(2);
 });

@@ -924,18 +924,28 @@ function AuthenticatedWorkspace({
     for (const message of state.threadContext ?? []) {
       if (message.runId !== undefined && message.runId !== currentRunId) runIds.add(message.runId);
     }
-    void Promise.all(
-      [...runIds].map(
-        async (runId) => [runId, await apiClient.listArtifacts(threadId, runId)] as const,
-      ),
-    )
-      .then((entries) => {
-        if (stopped || !navigationRef.current.isCurrent(expected)) return;
-        for (const [runId, artifacts] of entries) dispatch({ type: "artifacts", runId, artifacts });
-      })
-      .catch(() => undefined);
+    const retryTimers: ReturnType<typeof setTimeout>[] = [];
+    const isCurrent = () => !stopped && navigationRef.current.isCurrent(expected);
+    const loadArtifacts = async (runId: string, retry: boolean) => {
+      if (!isCurrent()) return;
+      try {
+        const artifacts = await apiClient.listArtifacts(threadId, runId);
+        if (isCurrent()) dispatch({ type: "artifacts", runId, artifacts });
+      } catch (reason) {
+        if (
+          retry &&
+          isCurrent() &&
+          !isUnavailableResource(reason) &&
+          (!(reason instanceof ApiError) || reason.retryable)
+        ) {
+          retryTimers.push(setTimeout(() => void loadArtifacts(runId, false), 500));
+        }
+      }
+    };
+    for (const runId of runIds) void loadArtifacts(runId, true);
     return () => {
       stopped = true;
+      for (const timer of retryTimers) clearTimeout(timer);
     };
   }, [apiClient, state.selectedThreadId, state.threadContext, state.run?.id]);
 

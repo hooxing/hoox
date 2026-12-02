@@ -356,6 +356,45 @@ describe("Agent 工作台恢复接入", () => {
     );
   });
 
+  it("历史交付物独立加载，只重试暂时失败的轮次", async () => {
+    vi.useFakeTimers();
+    const active = thread("artifact_history");
+    let failed = false;
+    const calls = vi.fn(async (_threadId: string, runId: string) => {
+      if (runId === "denied") throw new ApiError("不可访问", 403, false);
+      if (runId === "transient" && !failed) {
+        failed = true;
+        throw new ApiError("暂不可用", 503, true);
+      }
+      return [{ ...textArtifact(), id: `artifact_${runId}`, name: `${runId}.txt` }];
+    });
+    const { container } = mount(
+      apiFixture({
+        listThreads: async () => [active],
+        listThreadContext: async () =>
+          ["transient", "success", "denied"].map((runId, index) => ({
+            role: "assistant" as const,
+            runId,
+            sequence: index + 1,
+            text: `已执行 ${runId}`,
+            createdAt: active.createdAt,
+          })),
+        listArtifacts: calls,
+      }),
+    );
+    await settleEffects();
+    expect(container.textContent).toContain("success.txt");
+    expect(container.textContent).not.toContain("transient.txt");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(container.textContent).toContain("transient.txt");
+    expect(calls.mock.calls.map(([, id]) => id)).toEqual([
+      "transient",
+      "success",
+      "denied",
+      "transient",
+    ]);
+  });
+
   it("历史引用从原 Run 和不可变版本重新读取，切换会话立即关闭预览", async () => {
     const active = thread("reference_history");
     const reference: FileReference = {

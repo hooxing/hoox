@@ -610,7 +610,13 @@ export function AccountAccess({
               {submitting ? "请稍候…" : phoneCodeSent ? "验证并登录" : "发送验证码"}
             </button>
           </form>
-        ) : customOidc !== undefined ? null : (
+        ) : customOidc !== undefined ? (
+          error !== undefined ? (
+            <div className="account-access-error" role="alert">
+              {error}
+            </div>
+          ) : null
+        ) : (
           <p className="empty-state">管理员尚未启用此登录方式。</p>
         )}
         {mode === "login" && customOidc !== undefined && (

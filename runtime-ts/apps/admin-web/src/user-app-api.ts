@@ -57,7 +57,7 @@ export interface CustomOidcConfigurationDto {
   readonly tokenEndpointAuth?: CustomOidcTokenEndpointAuth;
   readonly clientId: string;
   readonly secretConfigured: boolean;
-  readonly scopes: string;
+  readonly scopes: readonly string[];
   readonly disableBuiltinLogin: boolean;
 }
 
@@ -72,7 +72,7 @@ export interface CustomOidcUpdateInput {
   readonly tokenEndpointAuth?: CustomOidcTokenEndpointAuth;
   readonly clientId: string;
   readonly clientSecret?: string;
-  readonly scopes: string;
+  readonly scopes: readonly string[];
   readonly disableBuiltinLogin: boolean;
 }
 
@@ -196,6 +196,24 @@ export function formatBoundAgentConflictMessage(): string {
   return "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。";
 }
 
+export const DEFAULT_CUSTOM_OIDC_SCOPES: readonly string[] = ["openid", "profile", "email"];
+
+export function parseCustomOidcScopes(value: string): readonly string[] {
+  const parsed = [
+    ...new Set(
+      value
+        .split(/[\s,]+/u)
+        .map((token) => token.trim())
+        .filter((token) => token.length > 0),
+    ),
+  ];
+  return parsed.length > 0 ? parsed : DEFAULT_CUSTOM_OIDC_SCOPES;
+}
+
+export function isValidCustomOidcScope(scope: string): boolean {
+  return /^[!#-[\]-~]{1,128}$/u.test(scope);
+}
+
 export function readCustomOidcConfiguration(
   identity: IdentityAdminConfigurationDto | undefined,
 ): CustomOidcConfigurationDto | undefined {
@@ -212,6 +230,14 @@ export function readCustomOidcConfiguration(
     raw.tokenEndpointAuth === "client_secret_post"
       ? raw.tokenEndpointAuth
       : undefined;
+  const rawScopesArray = readStringArray(raw.scopes);
+  const rawScopesString = readString(raw.scopes);
+  const scopes =
+    rawScopesArray !== undefined && rawScopesArray.length > 0
+      ? rawScopesArray
+      : rawScopesString !== undefined
+        ? parseCustomOidcScopes(rawScopesString)
+        : DEFAULT_CUSTOM_OIDC_SCOPES;
   return {
     enabled: raw.enabled === true,
     displayName: readString(raw.displayName) ?? "企业统一登录",
@@ -223,7 +249,7 @@ export function readCustomOidcConfiguration(
     ...(tokenEndpointAuth === undefined ? {} : { tokenEndpointAuth }),
     clientId: readString(raw.clientId) ?? "",
     secretConfigured: raw.secretConfigured === true,
-    scopes: readString(raw.scopes) ?? "openid profile email",
+    scopes,
     disableBuiltinLogin: raw.disableBuiltinLogin === true,
   };
 }
@@ -267,6 +293,16 @@ export function isValidHttpsEndpoint(value: string): boolean {
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isValidOidcIssuerUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!isValidHttpsEndpoint(trimmed)) return false;
+  try {
+    return new URL(trimmed).search.length === 0;
   } catch {
     return false;
   }

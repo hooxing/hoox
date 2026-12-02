@@ -28,7 +28,10 @@ import {
   type CustomOidcTokenEndpointAuth,
   createDegradedUserAppSettings,
   defaultCustomOidcRedirectUri,
+  isValidCustomOidcScope,
   isValidHttpsEndpoint,
+  isValidOidcIssuerUrl,
+  parseCustomOidcScopes,
   publicUserAppUrl,
   readCustomOidcConfiguration,
   USER_APP_FALLBACK_AGENT_ID,
@@ -89,7 +92,7 @@ function CustomOidcSettingsPanel({
     setTokenEndpointAuth(existing.tokenEndpointAuth ?? "");
     setClientId(existing.clientId);
     setClientSecret("");
-    setScopes(existing.scopes);
+    setScopes(existing.scopes.join(" "));
     setDisableBuiltinLogin(existing.disableBuiltinLogin);
   }, [existing]);
 
@@ -118,7 +121,10 @@ function CustomOidcSettingsPanel({
     const trimmedName = displayName.trim();
     const trimmedClientId = clientId.trim();
     const trimmedSecret = clientSecret.trim();
-    const trimmedScopes = scopes.trim() || "openid profile email";
+    const parsedScopes = parseCustomOidcScopes(scopes);
+    if (parsedScopes.length > 32 || parsedScopes.some((scope) => !isValidCustomOidcScope(scope))) {
+      return "Scopes 最多填写 32 项，每项为不含空白与控制字符的标准标识。";
+    }
     if (enabled) {
       if (trimmedName.length === 0) return "请填写登录按钮名称。";
       if (trimmedClientId.length === 0) return "请填写 Client ID。";
@@ -128,8 +134,8 @@ function CustomOidcSettingsPanel({
           : "首次启用自定义 OIDC / OAuth 2.0 必须填写 Client Secret。";
       }
       if (protocol === "oidc") {
-        if (!isValidHttpsEndpoint(issuerUrl)) {
-          return "Issuer / Discovery URL 必须是有效的 HTTPS 地址。";
+        if (!isValidOidcIssuerUrl(issuerUrl)) {
+          return "Issuer / Discovery URL 必须是有效的 HTTPS 地址且不能包含查询参数。";
         }
       } else {
         if (!isValidHttpsEndpoint(authorizationUrl)) {
@@ -156,7 +162,7 @@ function CustomOidcSettingsPanel({
       ...(tokenEndpointAuth ? { tokenEndpointAuth } : {}),
       clientId: trimmedClientId,
       ...(trimmedSecret.length > 0 ? { clientSecret: trimmedSecret } : {}),
-      scopes: trimmedScopes,
+      scopes: parsedScopes,
       disableBuiltinLogin,
     };
   };

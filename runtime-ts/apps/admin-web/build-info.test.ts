@@ -30,10 +30,10 @@ describe("后台构建元数据", () => {
   });
 
   it("可选覆盖缺失或无效时读取仓库根版本与完整 Git SHA", () => {
-    vi.mocked(readFileSync).mockReturnValueOnce('{"version":"0.1.0"}');
+    vi.mocked(readFileSync).mockReturnValueOnce('{"version":"0.1.1"}');
     vi.mocked(execFileSync).mockReturnValueOnce(`${commit}\n`);
     expect(resolveBuildInfo({ HOOX_BUILD_SHA: "" }, now)).toEqual({
-      version: "0.1.0",
+      version: "0.1.1",
       sha: commit,
       builtAt: now.toISOString(),
     });

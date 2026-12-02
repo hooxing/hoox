@@ -1,0 +1,66 @@
+name: 自定义 OIDC 登录 E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/custom-oidc-e2e.yml"
+      - ".github/workflows/ci.yml"
+      - "scripts/custom-oidc-e2e.mjs"
+      - "runtime-ts/packages/identity/**"
+      - "runtime-ts/apps/api/src/**"
+      - "runtime-ts/apps/admin-control-api/src/**"
+      - "runtime-ts/apps/web/src/account-access.tsx"
+      - "runtime-ts/apps/web/src/api.ts"
+      - "runtime-ts/apps/web/src/main.tsx"
+      - "runtime-ts/packages/protocol/src/**"
+      - "pnpm-lock.yaml"
+      - "docker-compose.quickstart.yml"
+      - "scripts/quickstart.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-oidc-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  keycloak-login:
+    name: Keycloak OIDC 登录与安全边界
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+      - name: 安装 Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: 安装依赖与 Chromium
+        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: 生成本次 Job 专用的 Keycloak TLS 证书
+        run: |
+          mkdir -p "$RUNNER_TEMP/hoox-oidc-e2e"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$RUNNER_TEMP/hoox-oidc-e2e/tls.key" -out "$RUNNER_TEMP/hoox-oidc-e2e/tls.crt" -subj "/CN=keycloak.example.com" -addext "subjectAltName=DNS:keycloak.example.com"
+          chmod 0644 "$RUNNER_TEMP/hoox-oidc-e2e/tls.key"
+          echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hoox-oidc-e2e/tls.crt" >> "$GITHUB_ENV"
+      - name: 真实 Keycloak OIDC 登录端到端测试
+        run: node scripts/custom-oidc-e2e.mjs
+      - name: 输出脱敏诊断
+        if: ${{ failure() }}
+        run: node scripts/quickstart-ci-diagnostics.mjs
+      - name: 清理本次 Job 创建的身份源与证书
+        if: ${{ always() }}
+        run: |
+          docker rm --force "hoox-keycloak-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 2>/dev/null || true
+          if [ -f "$RUNNER_TEMP/hoox-oidc-e2e/quickstart-created" ] && [ -f .env ]; then pnpm quickstart:clean -- --yes && rm .env; fi
+          sudo sed -i '/hoox-oidc-e2e$/d' /etc/hosts
+          sudo rm -f /usr/local/share/ca-certificates/hoox-oidc-e2e.crt
+          sudo update-ca-certificates
+          rm -rf "$RUNNER_TEMP/hoox-oidc-e2e"

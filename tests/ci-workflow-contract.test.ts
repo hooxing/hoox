@@ -112,6 +112,21 @@ describe("CI 工作流效率契约", () => {
     );
   });
 
+  it("真实 Keycloak OIDC E2E 仅在相关 PR 文件变化或手动触发时运行并覆盖安全边界", () => {
+    const workflow = source(".github/workflows/custom-oidc-e2e.yml");
+    const scenario = source("scripts/custom-oidc-e2e.mjs");
+
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toContain("pull_request:\n    paths:");
+    expect(workflow).toContain("runs-on: ubuntu-latest");
+    expect(workflow).toContain("playwright install --with-deps chromium");
+    expect(scenario).toContain("quay.io/keycloak/keycloak:26.3.3");
+    expect(scenario).toContain("/v1/admin/control/identity");
+    expect(scenario).toContain("${expectedState}-mismatch");
+    expect(scenario).toContain("Unverified OIDC email was linked to the existing account");
+    expect(scenario).toContain("Disabled provider button is still visible");
+  });
+
   it("PR 取消过期运行而 main 保持完整", () => {
     const workflow = source(".github/workflows/ci.yml");
 

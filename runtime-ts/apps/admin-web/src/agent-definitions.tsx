@@ -2,7 +2,6 @@ import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
-  AgentDefinitionDto,
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
   AgentPinnedModelReferenceDto,
@@ -26,7 +25,6 @@ import {
   Typography,
 } from "antd";
 import {
-  type FormEvent,
   useCallback,
   useEffect,
   useId,

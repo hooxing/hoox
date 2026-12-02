@@ -266,11 +266,160 @@ describe("身份配置", () => {
     ).toBe("https://sms.example.invalid/send");
   });
 
+  const customOidc = {
+    enabled: true,
+    displayName: "北岸物流账号",
+    protocol: "oidc" as const,
+    issuerUrl: "https://login.example.invalid/realms/warehouse",
+    scopes: ["profile", "email"],
+    clientId: "warehouse-portal",
+    clientSecret: "oidc-client-placeholder",
+    disableBuiltinLogin: true,
+  };
+  const editable = {
+    expectedVersionToken: 0,
+    emailPasswordEnabled: true,
+    emailVerificationEnabled: false,
+    smtpPort: 465,
+    smtpSecure: true,
+    registrationEnabled: true,
+    phoneEnabled: false,
+    providers: emptyIdentityConfiguration().providers,
+  };
+
+  it("自定义 OIDC 使用发现文档、PKCE 和已验证 ID Token；密钥只进入加密配置", async () => {
+    const normalized = normalizeEditableIdentityConfiguration(
+      { ...editable, customOidc },
+      { providerSecrets: {} },
+    );
+    expect(normalized.configuration.customOidc).toMatchObject({
+      scopes: ["openid", "profile", "email"],
+      secretConfigured: true,
+    });
+    expect(normalized.configuration.customOidc).not.toHaveProperty("clientSecret");
+    const encrypted = encryptIdentitySecrets(secret, normalized.secrets);
+    expect(Buffer.from(encrypted.ciphertext).includes(customOidc.clientSecret)).toBe(false);
+    expect(decryptIdentitySecrets(secret, encrypted).customOidcSecret).toBe(
+      customOidc.clientSecret,
+    );
+    const { clientSecret: _omitted, ...sameProvider } = customOidc;
+    const update = (source: typeof sameProvider) =>
+      normalizeEditableIdentityConfiguration(
+        { ...editable, customOidc: source },
+        normalized.secrets,
+        normalized.configuration.customOidc,
+      );
+    expect(update({ ...sameProvider, displayName: "北岸企业登录" }).secrets.customOidcSecret).toBe(
+      customOidc.clientSecret,
+    );
+    expect(() =>
+      update({ ...sameProvider, issuerUrl: "https://accounts.example.invalid/realms/warehouse" }),
+    ).toThrow("IDENTITY_CUSTOM_PROVIDER_INCOMPLETE");
+    expect(() => update({ ...sameProvider, issuerUrl: "https://127.0.0.1/oidc" })).toThrow(
+      "IDENTITY_CUSTOM_URL_INVALID",
+    );
+    const config = createEmbeddedBetterAuthOptions({
+      baseURL: "https://portal.example.invalid",
+      secret,
+      database: {} as never,
+      ...normalized,
+    });
+    expect(config.emailAndPassword.enabled).toBe(false);
+    expect(config.account.accountLinking).toMatchObject({ disableImplicitLinking: true });
+    const plugins = config.plugins as unknown as readonly {
+      id: string;
+      options?: {
+        config?: Array<{
+          getUserInfo(tokens: { idToken?: string }): Promise<unknown>;
+        }>;
+      };
+    }[];
+    const provider = plugins.find((plugin) => plugin.id === "generic-oauth")?.options?.config?.[0];
+    expect(provider).toMatchObject({
+      providerId: "custom",
+      pkce: true,
+      requireIdTokenVerification: true,
+      discoveryUrl: `${customOidc.issuerUrl}/.well-known/openid-configuration`,
+    });
+    await expect(provider?.getUserInfo({})).resolves.toBeNull();
+    const differentIssuer = Buffer.from(
+      JSON.stringify({ iss: "https://accounts.example.invalid", sub: "warehouse-manager" }),
+    ).toString("base64url");
+    await expect(
+      provider?.getUserInfo({ idToken: `header.${differentIssuer}.signature` }),
+    ).resolves.toBeNull();
+  });
+
+  it("标准 OAuth 2.0 需要明确端点，不信任资料中的未验证邮箱", async () => {
+    const provider = {
+      enabled: true,
+      displayName: "北岸合作伙伴",
+      protocol: "oauth2" as const,
+      authorizationUrl: "https://partners.example.invalid/authorize",
+      tokenUrl: "https://partners.example.invalid/token",
+      userInfoUrl: "https://partners.example.invalid/me",
+      clientId: "partners-portal",
+      clientSecret: "oauth-client-placeholder",
+      scopes: ["profile"],
+      disableBuiltinLogin: false,
+    };
+    const normalized = normalizeEditableIdentityConfiguration(
+      { ...editable, customOidc: provider },
+      { providerSecrets: {} },
+    );
+    const config = createEmbeddedBetterAuthOptions({
+      baseURL: "https://portal.example.invalid",
+      secret,
+      database: {} as never,
+      ...normalized,
+    });
+    expect(config.emailAndPassword.enabled).toBe(true);
+    const plugins = config.plugins as unknown as readonly {
+      id: string;
+      options?: {
+        config?: Array<{
+          getUserInfo(tokens: { accessToken: string }): Promise<unknown>;
+        }>;
+      };
+    }[];
+    const runtime = plugins.find((plugin) => plugin.id === "generic-oauth")?.options?.config?.[0];
+    expect(runtime).toMatchObject({
+      providerId: "custom",
+      authorizationUrl: provider.authorizationUrl,
+      tokenUrl: provider.tokenUrl,
+      pkce: true,
+    });
+    const fetch = vi.fn(async () =>
+      Response.json({
+        id: "partner-103",
+        name: "华北渠道经理",
+        email: "orders@example.invalid",
+        email_verified: true,
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(
+        runtime?.getUserInfo({ accessToken: "oauth-token-placeholder" }),
+      ).resolves.toMatchObject({
+        name: "华北渠道经理",
+        emailVerified: false,
+        email: expect.stringMatching(/@identity\.hoox\.invalid$/u),
+      });
+      expect(fetch).toHaveBeenCalledWith(
+        provider.userInfoUrl,
+        expect.objectContaining({ redirect: "error" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("关闭注册时禁止邮箱、OAuth 和手机号隐式创建用户", async () => {
     const database = {
       query: vi.fn(async () => ({ rows: [], rowCount: 0 })),
     };
-    const configuration = normalizeEditableIdentityConfiguration(
+    const { configuration, secrets } = normalizeEditableIdentityConfiguration(
       {
         expectedVersionToken: 0,
         emailPasswordEnabled: true,
@@ -278,6 +427,7 @@ describe("身份配置", () => {
         smtpPort: 465,
         smtpSecure: true,
         registrationEnabled: false,
+        customOidc: { ...customOidc, disableBuiltinLogin: false },
         phoneEnabled: true,
         smsWebhookUrl: "https://sms.example.invalid/send",
         providers: {
@@ -288,13 +438,13 @@ describe("身份配置", () => {
         },
       },
       { providerSecrets: { google: "google-secret", qq: "qq-secret" } },
-    ).configuration;
+    );
     const options = createEmbeddedBetterAuthOptions({
       database: database as never,
       baseURL: "http://127.0.0.1:3001",
       secret,
       configuration,
-      secrets: { providerSecrets: { google: "google-secret", qq: "qq-secret" } },
+      secrets,
     });
     expect(options.emailAndPassword?.disableSignUp).toBe(true);
     expect(options.socialProviders?.google).toMatchObject({ disableImplicitSignUp: true });
@@ -309,9 +459,10 @@ describe("身份配置", () => {
         }) => Promise<void>;
       };
     }[];
-    expect(
-      plugins.find((plugin) => plugin.id === "generic-oauth")?.options?.config?.[0],
-    ).toMatchObject({ disableImplicitSignUp: true });
+    expect(plugins.find((plugin) => plugin.id === "generic-oauth")?.options?.config).toEqual([
+      expect.objectContaining({ providerId: "custom", disableSignUp: true }),
+      expect.objectContaining({ providerId: "qq", disableImplicitSignUp: true }),
+    ]);
     const phone = plugins.find((plugin) => plugin.id === "phone-number");
     expect(phone?.options?.signUpOnVerification).toBeUndefined();
     await expect(

@@ -52,8 +52,8 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
 
 | 方法与路径 | 作用域 | 用途 |
 | --- | --- | --- |
-| `GET /v1/agents` | `threads:read` | 列出当前空间可用 Agent |
-| `POST /v1/threads` | `threads:create` | 创建 Thread，可指定可用 Agent |
+| `GET /v1/agents` | `threads:read` | 列出平台已发布的 Agent |
+| `POST /v1/threads` | `threads:create` | 创建 Thread，可指定任一已发布 Agent |
 | `GET /v1/threads` | `threads:read` | 游标分页列出 Thread |
 | `GET /v1/threads/{threadId}` | `threads:read` | 查询 Thread |
 | `GET /v1/threads/{threadId}/runs` | `runs:read` | 查询该 Thread 最近 Run |

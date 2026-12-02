@@ -62,7 +62,7 @@ const operations = [
     method: "get",
     path: "/v1/agents",
     id: "listAgents",
-    summary: "列出当前空间可用 Agent",
+    summary: "列出平台已发布的 Agent",
     scope: "threads:read",
     response: AvailableAgentListSuccessEnvelopeSchema,
   },

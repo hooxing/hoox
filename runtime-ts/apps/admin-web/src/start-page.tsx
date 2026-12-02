@@ -6,7 +6,6 @@ import type {
 } from "@hoox/protocol";
 import { Button, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
-import { availabilityText } from "./agent-definition-editor.js";
 import { formatAgentTimestamp } from "./agent-harness.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -293,7 +292,6 @@ export function AdminStartPage({
                       {latestPublishedCustomAgent.revision?.displayName ??
                         latestPublishedCustomAgent.definition.id}
                     </strong>
-                    （{availabilityText(latestPublishedCustomAgent.definition.availability)}）
                   </span>
                 ) : unpublishedCustomDraft ? (
                   <span>
@@ -397,8 +395,7 @@ export function AdminStartPage({
                           {isBuiltin && <Tag>平台内置</Tag>}
                         </div>
                         <div className="start-agent-meta">
-                          {availabilityText(definition.availability)} · 更新于{" "}
-                          {formatAgentTimestamp(definition.updatedAt)}
+                          更新于 {formatAgentTimestamp(definition.updatedAt)}
                         </div>
                       </div>
                     </div>

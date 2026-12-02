@@ -5,7 +5,7 @@ import { runCli, type CliDependencies } from "../src/cli.js";
 const token = "background-credential-placeholder";
 const configuration = {
   schemaVersion: 1,
-  definition: { id: "agent_example", availability: { mode: "all_tenants" } },
+  definition: { id: "agent_example" },
   revision: {
     content: {
       displayName: "示例 Agent",

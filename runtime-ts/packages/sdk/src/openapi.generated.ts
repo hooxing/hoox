@@ -12,6 +12,7 @@ export type ErrorEnvelope = {
       | "NOT_FOUND"
       | "CONFLICT"
       | "AGENT_REVISION_UNAVAILABLE"
+      | "AGENT_BOUND_TO_USER_APP"
       | "INVALID_STATE"
       | "RATE_LIMITED"
       | "DEPENDENCY_UNAVAILABLE"

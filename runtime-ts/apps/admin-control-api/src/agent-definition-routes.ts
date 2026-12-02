@@ -1,4 +1,4 @@
-import { tenantId, validateAgentRevisionContent } from "@hoox/domain";
+import { validateAgentRevisionContent } from "@hoox/domain";
 import { createHash } from "node:crypto";
 import {
   AgentDefinitionAccessError,

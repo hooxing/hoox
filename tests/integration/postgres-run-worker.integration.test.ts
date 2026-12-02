@@ -277,7 +277,7 @@ async function serialQueueFixture(
     });
     await withTransaction(admin, async (client) => {
       await client.query(
-        `INSERT INTO "${schema}".agent_definitions(id,status,availability_mode,current_revision_id) VALUES($1,'published','all_tenants',$2)`,
+        `INSERT INTO "${schema}".agent_definitions(id,status,current_revision_id) VALUES($1,'published',$2)`,
         [id, `${id}-rev`],
       );
       await client.query(
@@ -4465,10 +4465,9 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         `INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES($1,'admin','active');`,
         [userA.id],
       );
-      await admin.query(
-        `INSERT INTO "${schema}".agent_definitions(id,status,availability_mode) VALUES($1,'draft','selected_tenants')`,
-        [definitionId],
-      );
+      await admin.query(`INSERT INTO "${schema}".agent_definitions(id,status) VALUES($1,'draft')`, [
+        definitionId,
+      ]);
       const draft = fakeAgentSnapshot({
         tools: {
           mode: "configured",

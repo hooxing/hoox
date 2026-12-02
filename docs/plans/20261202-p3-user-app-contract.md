@@ -21,6 +21,6 @@
 
 ## 自定义身份源
 
-管理员通过现有 `GET / PUT /v1/admin/control/identity` 读写可选 `customOidc`。写入包含 `enabled`、`displayName`、`protocol`（`oidc` / `oauth2`）、`issuerUrl`（OIDC）、`authorizationUrl` / `tokenUrl` / `userInfoUrl`（OAuth 2.0）、`clientId`、`scopes`、`disableBuiltinLogin` 和可选 `clientSecret`。读取只带 `secretConfigured`，不返回密钥；省略密钥保留原密钥。
+管理员通过现有 `GET / PUT /v1/admin/control/identity` 读写可选 `customOidc`。写入包含 `enabled`、`displayName`、`protocol`（`oidc` / `oauth2`）、`issuerUrl`（OIDC）、`authorizationUrl` / `tokenUrl` / `userInfoUrl`（OAuth 2.0）、可选的 `tokenEndpointAuth`（`client_secret_basic` / `client_secret_post`）、`clientId`、`scopes`、`disableBuiltinLogin` 和可选 `clientSecret`。读取只带 `secretConfigured`，不返回密钥；身份源和客户端保持不变时，省略密钥保留原密钥；更换身份源或客户端后必须提供新密钥。省略整个 `customOidc` 保持原设置；要停用应提交 `enabled: false`。身份源由部署管理员信任和配置；网络出口应限制到所用身份提供方。
 
-`GET /v1/auth/config` 只发布登录所需资料：可选 `customOidc: { providerId, displayName }`；固定 `providerId` 为 `custom`。通过 Better Auth 的 `/api/auth/sign-in/oauth2` 开始登录，回调为 `/api/auth/oauth2/callback/custom`（部署代理可有外层路径前缀，以 Better Auth 对外基址为准）。关闭内置方式时隐藏内置登录入口，管理员安装登录仍独立可用。
+`GET /v1/auth/config` 只发布登录所需资料：可选 `customOidc: { providerId, displayName }`；固定 `providerId` 为 `custom`。通过 Better Auth 的 `/api/auth/sign-in/social`（`provider: "custom"`）开始登录，回调为 `/api/auth/callback/custom`（部署代理可有外层路径前缀，以 Better Auth 对外基址为准）。全局关闭注册时，自定义身份源只允许现有账号登录。关闭内置方式时后端禁用内置登录入口，管理员安装登录仍独立可用。OIDC 通过发现文档验证 ID Token；OAuth 2.0 用户资料端点应返回稳定 `id`。

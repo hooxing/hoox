@@ -1,6 +1,17 @@
 SET LOCAL lock_timeout = '5s';
 
--- 恢复旧结构；历史白名单已移除，回退后保持拒绝访问，须从迁移前备份恢复旧配置。
+-- 回退只重建旧结构；旧范围须从迁移前备份恢复，不能推导或放开。
+-- 用户端已写入设置或快照时，不允许静默丢弃绑定事实。
+ALTER TABLE user_app_settings NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE run_agent_snapshots NO FORCE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM user_app_settings WHERE generation<>0)
+    OR EXISTS (SELECT 1 FROM run_agent_snapshots WHERE user_app) THEN
+    RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='用户端已写入设置或快照；只能从迁移前备份恢复';
+  END IF;
+END $$;
+ALTER TABLE run_agent_snapshots FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE agent_definitions ADD COLUMN availability_mode text NOT NULL DEFAULT 'selected_tenants' CHECK (availability_mode IN ('all_tenants','selected_tenants'));
 ALTER TABLE agent_definitions ALTER COLUMN availability_mode DROP DEFAULT;
@@ -78,6 +89,9 @@ CREATE POLICY run_agent_snapshots_insert ON run_agent_snapshots FOR INSERT
       AND r.content_digest=run_agent_snapshots.revision_digest AND r.content=run_agent_snapshots.content
   ));
 
+DROP POLICY user_app_snapshot_insert ON run_agent_snapshots;
+DROP POLICY user_app_snapshot_thread_guard ON run_agent_snapshots;
+DROP POLICY user_app_evaluation_snapshot_guard ON run_agent_snapshots;
 ALTER TABLE run_agent_snapshots DROP COLUMN user_app;
 DROP VIEW public_user_app_settings;
 DROP TABLE user_app_settings_audits;

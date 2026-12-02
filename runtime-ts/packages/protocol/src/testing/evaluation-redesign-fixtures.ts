@@ -215,7 +215,7 @@ export const evaluationRedesignFixtures = {
       id: "agent_refund",
       status: "published",
       generation: 4,
-      availability: { mode: "all_tenants" },
+
       currentRevisionId: "rev_draft",
       createdAt: recordedAt,
       updatedAt: recordedAt,

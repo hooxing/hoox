@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, loadEnv } from "vite";
+import { userAppClosed } from "./user-app-gate.mjs";
 import { resolveApiTarget } from "./src/config.js";
 
 // 代理不得把远程安装请求伪装成本地回环；保留 Host 并标记原始远程来源。
@@ -15,23 +16,31 @@ export function preserveInstallationSource(
   }
 }
 
-function serveWorkspaceShell(
-  request: IncomingMessage,
-  _response: ServerResponse,
-  next: () => void,
-): void {
-  if (request.method === "GET" || request.method === "HEAD") {
-    const url = URL.parse(request.url ?? "/", "http://127.0.0.1");
-    if (
-      url &&
-      (url.pathname === "/app" ||
-        url.pathname.startsWith("/app/") ||
-        ((url.pathname === "/" || url.pathname === "/index.html") && url.searchParams.has("error")))
-    ) {
-      request.url = `/workspace.html${url.search}`;
+function serveWorkspaceShell(apiOrigin: string) {
+  return async (request: IncomingMessage, response: ServerResponse, next: () => void) => {
+    if (request.method === "GET" || request.method === "HEAD") {
+      const url = URL.parse(request.url ?? "/", "http://127.0.0.1");
+      if (url) {
+        let pathname = url.pathname;
+        try {
+          pathname = decodeURIComponent(pathname);
+        } catch {
+          /* Vite 处理非法编码。 */
+        }
+        const isApp =
+          pathname === "/app" || pathname.startsWith("/app/") || pathname === "/workspace.html";
+        const isLanding = pathname === "/" || pathname === "/index.html";
+        if ((isApp || isLanding) && (await userAppClosed(apiOrigin))) {
+          response.writeHead(404, { "Cache-Control": "no-store" }).end();
+          return;
+        }
+        if (isApp || (isLanding && url.searchParams.has("error"))) {
+          request.url = `/workspace.html${url.search}`;
+        }
+      }
     }
-  }
-  next();
+    next();
+  };
 }
 
 function bypassInternalApi(request: IncomingMessage): false | undefined {
@@ -54,10 +63,10 @@ export default defineConfig(({ mode }) => {
       {
         name: "hoox-workspace-shell",
         configureServer(server) {
-          server.middlewares.use(serveWorkspaceShell);
+          server.middlewares.use(serveWorkspaceShell(target));
         },
         configurePreviewServer(server) {
-          server.middlewares.use(serveWorkspaceShell);
+          server.middlewares.use(serveWorkspaceShell(target));
         },
       },
     ],

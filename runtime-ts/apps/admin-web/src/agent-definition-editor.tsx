@@ -1,6 +1,5 @@
 import {
   type AdminAgentDefinitionList,
-  type AdminSetAgentAvailability,
   AGENT_HARNESS_PROMPT_MAX_BYTES,
   AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES,
   type AgentPinnedModelReferenceDto,
@@ -26,8 +25,6 @@ import type { SkillAdminApiContract } from "./api.js";
 import { type InlinePublishedSkill, InlineSkillUploadModal } from "./inline-skill-upload-modal.js";
 import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
 
-export const allTenants = { mode: "all_tenants" } as const;
-const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
 const lines = (text: string) =>
   text
     .split(/\r?\n/u)
@@ -35,75 +32,6 @@ const lines = (text: string) =>
     .filter(Boolean);
 
 const TOOL_GROUP_ORDER = ["文件与命令", "任务与交付", "智能体协作"] as const;
-
-export function availabilityText(value: AdminSetAgentAvailability["availability"]) {
-  return value.mode === "all_tenants" ? "全部租户" : `指定租户（${value.tenantIds.length}）`;
-}
-
-export function parseAvailability(
-  mode: string,
-  text: string,
-): AdminSetAgentAvailability["availability"] {
-  if (mode === "all_tenants") return allTenants;
-  const tenantIds = lines(text);
-  if (
-    tenantIds.length === 0 ||
-    tenantIds.length > 1000 ||
-    tenantIds.some((id) => !idPattern.test(id)) ||
-    new Set(tenantIds).size !== tenantIds.length
-  ) {
-    throw new Error("请逐行填写 1 至 1000 个格式有效且不重复的租户 ID。");
-  }
-  return { mode: "selected_tenants", tenantIds };
-}
-
-export function AvailabilityFields({
-  mode,
-  text,
-  onMode,
-  onText,
-  error,
-}: {
-  readonly mode: string;
-  readonly text: string;
-  readonly onMode: (value: string) => void;
-  readonly onText: (value: string) => void;
-  readonly error?: string | undefined;
-}) {
-  const inputId = useId();
-  return (
-    <div className="agent-fields">
-      <label className="agent-field">
-        <span>可用范围</span>
-        <select value={mode} onChange={(event) => onMode(event.target.value)}>
-          <option value="all_tenants">全部租户</option>
-          <option value="selected_tenants">指定租户</option>
-        </select>
-      </label>
-      {mode === "selected_tenants" && (
-        <label className="agent-field" htmlFor={inputId}>
-          <span>租户 ID（每行一个，必填）</span>
-          <Input.TextArea
-            id={inputId}
-            rows={3}
-            value={text}
-            onChange={(event) => onText(event.target.value)}
-            required
-            status={error ? "error" : ""}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? `${inputId}-error` : undefined}
-            placeholder={"tenant_ops\ntenant_sre"}
-          />
-          {error && (
-            <Typography.Text type="danger" id={`${inputId}-error`}>
-              {error}
-            </Typography.Text>
-          )}
-        </label>
-      )}
-    </div>
-  );
-}
 
 export function AgentWorkbenchPreview({
   displayName,
@@ -337,11 +265,7 @@ export function AgentDefinitionEditor({
   readonly controlledWorkspace?: AgentDraftWorkspace | undefined;
   readonly onControlledWorkspaceChange?: ((next: AgentDraftWorkspace) => void) | undefined;
   readonly onNavigateTools?: (() => void) | undefined;
-  readonly onSave: (
-    content: AgentRevisionContentDto,
-    availability?: AdminSetAgentAvailability["availability"],
-    versionNotes?: string,
-  ) => Promise<void>;
+  readonly onSave: (content: AgentRevisionContentDto, versionNotes?: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
   const formId = useId();
@@ -375,8 +299,6 @@ export function AgentDefinitionEditor({
   const [expandedClientTools, setExpandedClientTools] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [scope, setScope] = useState("all_tenants");
-  const [tenantIds, setTenantIds] = useState("");
   const [error, setError] = useState<string>();
   const [submitted, setSubmitted] = useState(false);
 
@@ -412,10 +334,6 @@ export function AgentDefinitionEditor({
   const missingName = !content.displayName.trim();
   const missingDescription = !content.description.trim();
   const missingInstructions = !content.operatorInstructions.trim();
-  const missingTenants =
-    (initial === undefined || mode === "create") &&
-    scope === "selected_tenants" &&
-    !tenantIds.trim();
   const nameError = submitted && missingName;
   const descriptionError = submitted && missingDescription;
   const instructionsHelpId = `${formId}-instructions-status`;
@@ -631,7 +549,7 @@ export function AgentDefinitionEditor({
     if (saving || readOnly || writeDisabled) return;
     setError(undefined);
     setSubmitted(true);
-    if (missingName || missingDescription || missingInstructions || missingTenants) return;
+    if (missingName || missingDescription || missingInstructions) return;
     try {
       if (instructionError) throw new Error(instructionError);
       if (harnessError) throw new Error(harnessError);
@@ -683,13 +601,7 @@ export function AgentDefinitionEditor({
               }),
             };
       const payload = buildContentForSave(content, harness, suggestedQuestions, tools);
-      await onSave(
-        payload,
-        initial === undefined || mode === "create"
-          ? parseAvailability(scope, tenantIds)
-          : undefined,
-        versionNotes,
-      );
+      await onSave(payload, versionNotes);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "无法保存草稿，请重试。");
     }
@@ -715,11 +627,6 @@ export function AgentDefinitionEditor({
         label: "Agent 指令",
         ok: !missingInstructions && !instructionError,
         err: Boolean(instructionError),
-      },
-      {
-        label: "可用范围",
-        ok: scope === "all_tenants" || Boolean(tenantIds.trim()),
-        err: false,
       },
       ...(harnessError ? [{ label: "基础运行规则（Harness Prompt）", ok: false, err: true }] : []),
     ];
@@ -1345,16 +1252,9 @@ export function AgentDefinitionEditor({
               </div>
             </Card>
 
-            <Card id="create-sec-scope" title="05 · 可用范围与版本说明">
+            <Card id="create-sec-notes" title="05 · 版本说明">
               <div className="agent-fields">
                 <div className="agent-field-grid-2">
-                  <label className="agent-field">
-                    <span>发布后可见范围</span>
-                    <select value={scope} onChange={(event) => setScope(event.target.value)}>
-                      <option value="all_tenants">全部租户</option>
-                      <option value="selected_tenants">指定租户</option>
-                    </select>
-                  </label>
                   <label className="agent-field" htmlFor={`${formId}-version-notes`}>
                     <span>版本说明（可选，最多 2000 字符）</span>
                     <Input
@@ -1371,23 +1271,6 @@ export function AgentDefinitionEditor({
                     />
                   </label>
                 </div>
-                {scope === "selected_tenants" && (
-                  <label className="agent-field" htmlFor={`${formId}-tenants`}>
-                    <span>租户 ID（每行一个，必填）</span>
-                    <Input.TextArea
-                      id={`${formId}-tenants`}
-                      rows={3}
-                      value={tenantIds}
-                      required
-                      status={submitted && missingTenants ? "error" : ""}
-                      onChange={(event) => setTenantIds(event.target.value)}
-                      placeholder={"tenant_ops\ntenant_sre"}
-                    />
-                    {submitted && missingTenants && (
-                      <Typography.Text type="danger">请填写租户 ID。</Typography.Text>
-                    )}
-                  </label>
-                )}
               </div>
             </Card>
 
@@ -1408,7 +1291,7 @@ export function AgentDefinitionEditor({
                 <a href="#create-sec-instructions">02 指令</a>
                 <a href="#create-sec-model">03 模型</a>
                 <a href="#create-sec-tools">04 工具与 Skill</a>
-                <a href="#create-sec-scope">05 范围</a>
+                <a href="#create-sec-notes">05 版本说明</a>
               </nav>
               <ul className="agent-check-list">
                 {checks.map((item) => (
@@ -2763,17 +2646,6 @@ export function AgentDefinitionEditor({
           </label>
         </div>
       </Card>
-      {initial === undefined && (
-        <Card title="可用范围">
-          <AvailabilityFields
-            mode={scope}
-            text={tenantIds}
-            onMode={setScope}
-            onText={setTenantIds}
-            error={submitted && missingTenants ? "请填写租户 ID。" : undefined}
-          />
-        </Card>
-      )}
       <Card title="版本说明">
         <label className="agent-field" htmlFor={`${formId}-version-notes`}>
           <span>版本说明（可选，最多 2000 字符）</span>

@@ -73,20 +73,37 @@ END $$;
 -- 候选 Run 在转入队列前没有 runs 行。非 Thread 初始 Agent 的快照必须取开启的当前绑定。
 ALTER TABLE run_agent_snapshots ADD COLUMN user_app boolean NOT NULL DEFAULT false;
 ALTER POLICY run_agent_snapshots_insert ON run_agent_snapshots WITH CHECK (
-  tenant_id=NULLIF(current_setting('app.tenant_id',true),'') AND EXISTS (
+  NOT user_app AND tenant_id=NULLIF(current_setting('app.tenant_id',true),'') AND EXISTS (
     SELECT 1 FROM threads t
-    JOIN agent_definitions d ON d.id=run_agent_snapshots.definition_id AND d.status='published'
+    JOIN agent_definitions d ON d.id=t.agent_definition_id AND d.status='published'
     JOIN agent_revisions r ON r.definition_id=d.id AND r.id=d.current_revision_id
     WHERE NOT t.is_playground AND t.tenant_id=run_agent_snapshots.tenant_id AND t.id=run_agent_snapshots.thread_id
-      AND ((NOT run_agent_snapshots.user_app AND d.id=t.agent_definition_id) OR (
-        run_agent_snapshots.user_app AND
-        EXISTS (SELECT 1 FROM public_user_app_settings s WHERE s.enabled AND s.agent_definition_id=d.id)
-        AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.tenant_id=t.tenant_id AND x.id=run_agent_snapshots.run_id AND x.origin<>'normal')
-      ))
-      AND r.id=run_agent_snapshots.revision_id AND r.status='published'
+      AND d.id=run_agent_snapshots.definition_id AND r.id=run_agent_snapshots.revision_id AND r.status='published'
       AND r.content_digest=run_agent_snapshots.revision_digest AND r.content=run_agent_snapshots.content
   )
 );
+DO $$
+DECLARE runtime text := current_setting('app.runtime_role');
+        evaluation text := CASE WHEN length(runtime)<=52 THEN runtime||'_evaluation'
+          ELSE left(runtime,43)||'_'||left(md5(runtime),8)||'_evaluation' END;
+BEGIN
+  EXECUTE format($policy$CREATE POLICY user_app_snapshot_insert ON run_agent_snapshots FOR INSERT TO %I WITH CHECK (
+    user_app AND tenant_id=NULLIF(current_setting('app.tenant_id',true),'') AND EXISTS (
+      SELECT 1 FROM public_user_app_settings s
+      JOIN agent_definitions d ON d.id=s.agent_definition_id AND d.status='published'
+      JOIN agent_revisions r ON r.definition_id=d.id AND r.id=d.current_revision_id
+      WHERE s.enabled AND s.agent IS NOT NULL AND d.id=run_agent_snapshots.definition_id
+        AND r.id=run_agent_snapshots.revision_id AND r.status='published'
+        AND r.content_digest=run_agent_snapshots.revision_digest AND r.content=run_agent_snapshots.content
+    )
+  )$policy$,runtime);
+  EXECUTE format($policy$CREATE POLICY user_app_snapshot_thread_guard ON run_agent_snapshots
+    AS RESTRICTIVE FOR INSERT TO %I WITH CHECK (NOT user_app OR EXISTS (
+      SELECT 1 FROM threads t WHERE t.tenant_id=run_agent_snapshots.tenant_id AND t.id=run_agent_snapshots.thread_id
+        AND NOT t.is_playground AND NOT t.is_evaluation
+    ))$policy$,runtime);
+  EXECUTE format('CREATE POLICY user_app_evaluation_snapshot_guard ON run_agent_snapshots AS RESTRICTIVE FOR INSERT TO %I WITH CHECK (NOT user_app)',evaluation);
+END $$;
 
 DROP TABLE agent_definition_tenants;
 ALTER TABLE agent_definitions DROP COLUMN availability_mode;

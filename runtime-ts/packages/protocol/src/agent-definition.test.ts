@@ -65,7 +65,7 @@ describe("AgentDefinition 协议 Schema", () => {
     expect(
       Value.Check(CreateAgentDefinitionRequestSchema, {
         id: "agent_valid",
-        availability: { mode: "all_tenants" },
+
         content,
         idempotencyKey: "agent-create-1",
         expectedGeneration: 0,
@@ -120,7 +120,7 @@ describe("AgentDefinition 协议 Schema", () => {
     expect(
       Value.Check(CreateAgentDefinitionRequestSchema, {
         id: "agent_valid",
-        availability: { mode: "all_tenants" },
+
         content,
         idempotencyKey: "agent-create-1",
         expectedGeneration: 0,

@@ -34,7 +34,7 @@ function agentsFixture(): EvaluationRedesignAgentApiContract {
             status: "published",
             currentRevisionId: "rev_published",
             generation: 1,
-            availability: { mode: "all_tenants" },
+
             createdAt: timestamp,
             updatedAt: timestamp,
           },
@@ -57,7 +57,7 @@ function agentsFixture(): EvaluationRedesignAgentApiContract {
         status: "published",
         currentRevisionId: "rev_published",
         generation: 1,
-        availability: { mode: "all_tenants" },
+
         createdAt: timestamp,
         updatedAt: timestamp,
       },

@@ -951,6 +951,7 @@ function identityDto(configuration: import("@hoox/identity").IdentityConfigurati
       ? {}
       : { smsWebhookUrl: configuration.smsWebhookUrl }),
     smsWebhookSecretConfigured: configuration.smsWebhookSecretConfigured,
+    ...(configuration.customOidc === undefined ? {} : { customOidc: configuration.customOidc }),
     providers: (["google", "github", "wechat", "qq"] as const).map((key) => ({
       key,
       enabled: configuration.providers[key].enabled,

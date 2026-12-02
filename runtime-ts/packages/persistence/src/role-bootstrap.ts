@@ -1878,13 +1878,18 @@ export async function activeColumnUpdatePolicy(
   if (await hasAgentDefinitionState(client, schema)) {
     for (const table of [
       "agent_definitions",
-      "agent_definition_tenants",
       "agent_revisions",
       "agent_revision_revocations",
       "agent_definition_commands",
       "agent_definition_audits",
     ])
       policy.set(table, new Set());
+  }
+  if (await tableExists(client, schema, "agent_definition_tenants"))
+    policy.set("agent_definition_tenants", new Set());
+  if (await tableExists(client, schema, "user_app_settings")) {
+    policy.set("user_app_settings", new Set());
+    policy.set("user_app_settings_audits", new Set());
   }
   if (await hasAdminRunExplorerState(client, schema)) {
     policy.set("admin_run_content_access_audits", new Set());
@@ -4536,6 +4541,9 @@ async function grantAdminControlAccess(
     await client.query(`ALTER POLICY user_app_owner_read ON ${schema}.user_app_settings TO ${migrator};
       ALTER POLICY user_app_control ON ${schema}.user_app_settings TO ${control};
       ALTER POLICY user_app_audit_control ON ${schema}.user_app_settings_audits TO ${control};
+      ALTER POLICY user_app_snapshot_insert ON ${schema}.run_agent_snapshots TO ${quoteIdentifier(context.runtimeRole)};
+      ALTER POLICY user_app_snapshot_thread_guard ON ${schema}.run_agent_snapshots TO ${quoteIdentifier(context.runtimeRole)};
+      ALTER POLICY user_app_evaluation_snapshot_guard ON ${schema}.run_agent_snapshots TO ${quoteIdentifier(evaluationRoleName(context.runtimeRole))};
       ALTER VIEW ${schema}.public_user_app_settings OWNER TO ${migrator};
       GRANT SELECT ON ${schema}.public_user_app_settings TO ${quoteIdentifier(context.runtimeRole)};
       GRANT SELECT ON ${schema}.user_app_settings TO ${control};

@@ -804,11 +804,11 @@ describe("Agent 工作台恢复接入", () => {
     );
   });
 
-  it("新会话落点选择器与创建请求使用同一个团队空间", async () => {
+  it("欢迎区不再渲染创建到选择器，通过侧栏团队新增对话入口可创建到目标团队并可切回个人空间", async () => {
     const team: TeamSummary = {
       id: "tenant_e1_team",
-      displayName: "工作台测试团队",
-      role: "member",
+      displayName: "华东运营分析组",
+      role: "owner",
       joinedAt: "2026-08-09T08:00:00.000Z",
     };
     const created = thread("thread_created_in_team");
@@ -822,6 +822,9 @@ describe("Agent 工作台恢复接入", () => {
       return run("run_created_in_team", created.id);
     });
     const listThreadsForTenant = vi.fn(async (_tenant?: string) => []);
+    const setTenantId = vi.fn((tenant?: string) => {
+      activeTenant = tenant;
+    });
     const apiClient = apiFixture({
       listTeams: vi.fn(async () => [team]),
       createTeam: vi.fn(async () => team),
@@ -833,31 +836,41 @@ describe("Agent 工作台恢复接入", () => {
       listThreadsForTenant,
       createThread,
       createRun,
-      setTenantId: vi.fn((tenant) => {
-        activeTenant = tenant;
-      }),
+      setTenantId,
     });
     const { container } = mount(apiClient);
     await settleEffects();
-    const destination = container.querySelector<HTMLSelectElement>(
-      ".empty.primary .agent-picker select",
-    );
-    if (destination === null) throw new Error("未找到会话创建落点");
-    expect(destination.value).toBe("");
+
+    expect(container.querySelector(".empty.primary .space-picker")).toBeNull();
+    expect(container.querySelector(".empty.primary .agent-picker")).toBeNull();
+    expect(container.querySelector(".empty.primary > p")).toBeNull();
+    expect(container.textContent).not.toContain("描述任务后会自动创建会话");
     expect(listThreadsForTenant.mock.calls.filter(([tenant]) => tenant === undefined)).toHaveLength(
       1,
     );
-    await act(async () => {
-      destination.value = team.id;
-      destination.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(destination.selectedOptions[0]?.textContent).toBe(team.displayName);
+
+    const newTeamButton = container.querySelector<HTMLButtonElement>(".team-new-thread-shortcut");
+    if (newTeamButton === null) throw new Error("未找到侧栏团队新增对话按钮");
+    await act(async () => newTeamButton.click());
+    await settleEffects();
+    expect(setTenantId).toHaveBeenLastCalledWith(team.id);
+    expect(container.querySelector(".empty.primary > p")?.textContent).toContain(team.displayName);
+
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>(".new-thread-button")?.click(),
+    );
+    await settleEffects();
+    expect(setTenantId).toHaveBeenLastCalledWith(undefined);
+    expect(container.querySelector(".empty.primary > p")).toBeNull();
+
+    await act(async () => newTeamButton.click());
+    await settleEffects();
     const textarea = container.querySelector<HTMLTextAreaElement>(".composer textarea");
     if (textarea === null) throw new Error("未找到输入框");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
         textarea,
-        "团队任务",
+        "华东冷链协议费率核对",
       );
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -866,62 +879,8 @@ describe("Agent 工作台恢复接入", () => {
         .closest("form")
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    expect(createThread).toHaveBeenCalledWith("团队任务");
-    expect(createRun).toHaveBeenCalledWith(created.id, "团队任务");
-  });
-
-  it("新会话空间选择器保留可访问标签与自定义控件结构，并支持切回个人空间", async () => {
-    const team: TeamSummary = {
-      id: "tenant_picker_team",
-      displayName: "设计协作团队",
-      role: "owner",
-      joinedAt: "2026-08-09T08:00:00.000Z",
-    };
-    const setTenantId = vi.fn();
-    const apiClient = apiFixture({
-      listTeams: vi.fn(async () => [team]),
-      createTeam: vi.fn(async () => team),
-      listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(),
-      changeTeamMemberRole: vi.fn(),
-      removeTeamMember: vi.fn(),
-      dissolveTeam: vi.fn(),
-      listThreadsForTenant: vi.fn(async () => []),
-      setTenantId,
-    });
-    const { container } = mount(apiClient);
-    await settleEffects();
-
-    const picker = container.querySelector<HTMLLabelElement>(
-      ".empty.primary .agent-picker.space-picker",
-    );
-    const destination = picker?.querySelector<HTMLSelectElement>(".space-picker-control select");
-    const chevron = picker?.querySelector(".space-picker-control .space-picker-chevron");
-    if (picker === null || destination === null || destination === undefined) {
-      throw new Error("未找到新建会话空间选择器");
-    }
-    expect(destination.id).not.toBe("");
-    expect(picker.htmlFor).toBe(destination.id);
-    expect(picker.querySelector("span")?.textContent).toBe("创建到");
-    expect(Array.from(destination.labels ?? [])).toContain(picker);
-    expect(chevron?.getAttribute("aria-hidden")).toBe("true");
-    expect(destination.value).toBe("");
-    expect(destination.selectedOptions[0]?.textContent).toBe("个人空间");
-
-    await act(async () => {
-      destination.value = team.id;
-      destination.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(setTenantId).toHaveBeenLastCalledWith(team.id);
-    expect(destination.selectedOptions[0]?.textContent).toBe(team.displayName);
-
-    await act(async () => {
-      destination.value = "";
-      destination.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(setTenantId).toHaveBeenLastCalledWith(undefined);
-    expect(destination.value).toBe("");
-    expect(destination.selectedOptions[0]?.textContent).toBe("个人空间");
+    expect(createThread).toHaveBeenCalledWith("华东冷链协议费率核对");
+    expect(createRun).toHaveBeenCalledWith(created.id, "华东冷链协议费率核对");
   });
 
   it("个人任务永久保留，团队切换只改变团队任务栏，新建会话始终回到个人空间", async () => {
@@ -1345,7 +1304,7 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector("h1")?.textContent).toBe(createdThread.title);
   });
 
-  it("通过公开接口读取唯一绑定 Agent，不展示选择器，点击推荐问题可填入并创建对话", async () => {
+  it("通过公开接口读取绑定配置，不暴露 Agent 身份与旧副文，仅点击推荐问题填入并创建对话", async () => {
     const createdThread = thread("thread_legal");
     const createdRun = run("run_legal", createdThread.id);
     const listAvailableAgents = vi.fn(async () => []);
@@ -1371,15 +1330,11 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
     expect(listAvailableAgents).not.toHaveBeenCalled();
     expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
-    expect(container.querySelector(".empty.primary > p")?.textContent).toBe(
-      "描述任务后会自动创建会话，并用首条请求作为标题。",
-    );
-    expect(container.querySelector(".new-thread-agent-welcome")?.textContent).toContain(
-      "审阅采购、SaaS 与保密协议条款",
-    );
-    expect(container.querySelector(".new-thread-agent-welcome")?.textContent).toContain(
-      "发来合同文本或合规问题",
-    );
+    expect(container.querySelector(".empty.primary > p")).toBeNull();
+    expect(container.textContent).not.toContain("描述任务后会自动创建会话");
+    expect(container.textContent).not.toContain("法务合规顾问");
+    expect(container.textContent).not.toContain("审阅采购、SaaS 与保密协议条款");
+    expect(container.textContent).not.toContain("发来合同文本或合规问题");
     const suggestion = container.querySelector(".suggested-question");
     if (!(suggestion instanceof HTMLButtonElement)) throw new Error("建议问题未显示");
     act(() => suggestion.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -1605,7 +1560,8 @@ describe("Agent 工作台恢复接入", () => {
 
     await act(async () => recoveries[1]?.request.resolve([]));
     expect(container.textContent).toContain("就绪");
-    expect(container.textContent).toContain("从一个明确的目标开始");
+    expect(container.textContent).not.toContain("从一个明确的目标开始");
+    expect(container.querySelector(".conversation-empty")).toBeNull();
     expect(container.textContent).not.toContain("正在恢复最新运行");
 
     const firstButton = [...container.querySelectorAll<HTMLButtonElement>(".thread")].find(
@@ -1924,7 +1880,75 @@ describe("Agent 工作台恢复接入", () => {
     expect(menuLink).not.toBeNull();
   });
 
-  it("不再支持 /app?agent=<id> 预选，同时保留侧栏对话两行结构与 Agent 名称", async () => {
+  it("已有消息或运行的会话恢复完成后不再渲染空状态，真·空会话按推荐问题配置展示或留空", async () => {
+    const withMessages = { ...thread("thread_with_messages"), title: "Q3 华东渠道毛利复盘" };
+    const emptyThread = { ...thread("thread_empty_only"), title: "2027 华北市场预算拆解" };
+    const completedRun = { ...run("run_done", withMessages.id), status: "succeeded" as const };
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => [withMessages, emptyThread]),
+      listLatestRuns: vi.fn(async (threadId: string) =>
+        threadId === withMessages.id ? [completedRun] : [],
+      ),
+      getRun: vi.fn(async () => completedRun),
+      listThreadContext: vi.fn(async (threadId: string) =>
+        threadId === withMessages.id
+          ? [
+              {
+                sequence: 1,
+                role: "user" as const,
+                runId: completedRun.id,
+                text: "梳理华东渠道毛利变化",
+                createdAt: completedRun.createdAt,
+              },
+              {
+                sequence: 2,
+                role: "assistant" as const,
+                runId: completedRun.id,
+                phase: "final_answer" as const,
+                text: "华东区整体毛利率环比下降 2.4 个百分点。",
+                createdAt: completedRun.updatedAt,
+              },
+            ]
+          : [],
+      ),
+      getPublicUserApp: vi.fn(async () => ({
+        status: "enabled" as const,
+        agent: {
+          id: "agent_default",
+          displayName: "Hoox 默认 Agent",
+          description: "Hoox 默认 Agent",
+          suggestedQuestions: ["梳理本季度华东渠道的费用率与毛利变动"],
+        },
+      })),
+    });
+    const { container } = mount(apiClient);
+    await settleEffects();
+
+    // 已有消息和已完成运行的会话底部不应再渲染空状态
+    expect(container.querySelector(".conversation-empty")).toBeNull();
+    expect(container.querySelector(".thread-empty-clean")).toBeNull();
+    expect(container.textContent).not.toContain("从一个明确的目标开始");
+    expect(container.textContent).toContain("华东区整体毛利率环比下降 2.4 个百分点。");
+
+    // 切换到无消息、无运行的真·空会话时，展示推荐问题且可填入输入框
+    const emptyButton = [...container.querySelectorAll<HTMLButtonElement>(".thread")].find(
+      (button) => button.textContent?.includes(emptyThread.title),
+    );
+    if (emptyButton === undefined) throw new Error("未找到空会话按钮");
+    act(() => emptyButton.click());
+    await settleEffects();
+
+    const suggestion = container.querySelector<HTMLButtonElement>(
+      ".thread-empty-clean .suggested-question",
+    );
+    expect(suggestion?.textContent).toBe("梳理本季度华东渠道的费用率与毛利变动");
+    act(() => suggestion?.click());
+    expect(container.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe(
+      "梳理本季度华东渠道的费用率与毛利变动",
+    );
+  });
+
+  it("不再支持 /app?agent=<id> 预选，侧栏和对话顶栏不展示 Agent 名称（保留归档标识）", async () => {
     const previousUrl = window.location.pathname + window.location.search;
     window.history.replaceState({}, "", "/app?agent=agent_research");
     try {
@@ -1933,8 +1957,29 @@ describe("Agent 工作台恢复接入", () => {
         title: "上一轮季度经营数据复盘记录",
         agentDefinitionId: "agent_legal",
       };
+      const archivedTeamThread = {
+        ...thread("thread_team_archived", "archived"),
+        title: "Q2 代理商返利结算归档",
+        agentDefinitionId: "agent_legal",
+      };
+      const team: TeamSummary = {
+        id: "tenant_ops",
+        displayName: "华东运营分析组",
+        role: "member",
+        joinedAt: "2026-08-09T08:00:00.000Z",
+      };
       const apiClient = apiFixture({
         listThreads: vi.fn(async () => [existingThread]),
+        listThreadsForTenant: vi.fn(async (tenantId?: string) =>
+          tenantId === team.id ? [archivedTeamThread] : [existingThread],
+        ),
+        listTeams: vi.fn(async () => [team]),
+        createTeam: vi.fn(async () => team),
+        listTeamMembers: vi.fn(async () => []),
+        addTeamMember: vi.fn(),
+        changeTeamMemberRole: vi.fn(),
+        removeTeamMember: vi.fn(),
+        dissolveTeam: vi.fn(),
         getPublicUserApp: vi.fn(async () => ({
           status: "enabled" as const,
           agent: {
@@ -1953,12 +1998,24 @@ describe("Agent 工作台恢复接入", () => {
       expect(container.querySelector(".thread.selected")).not.toBeNull();
       expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
 
-      // 侧栏对话项保留两行结构（标题 + Agent 名称元信息）
-      const threadRow = container.querySelector(".thread");
-      expect(threadRow?.querySelector(".thread-title")?.textContent).toContain(
+      // 侧栏个人会话、团队会话和对话顶栏均不展示 Agent 名称
+      const personalThreadRow = container.querySelector(".personal-thread-row .thread");
+      expect(personalThreadRow?.querySelector(".thread-title")?.textContent).toContain(
         "上一轮季度经营数据复盘记录",
       );
-      expect(threadRow?.querySelector(".thread-meta")?.textContent).toContain("法务合规顾问");
+      expect(personalThreadRow?.querySelector(".thread-meta")).toBeNull();
+      expect(container.querySelector(".conversation-header")?.textContent).not.toContain(
+        "法务合规顾问",
+      );
+      expect(container.textContent).not.toContain("法务合规顾问");
+
+      // 展开团队空间检查归档标识仍保留，但无 Agent 名称
+      const teamToggle = container.querySelector<HTMLButtonElement>(".team-switcher-summary");
+      if (teamToggle?.getAttribute("aria-expanded") === "false") {
+        act(() => teamToggle.click());
+      }
+      const teamThreadRow = container.querySelector(".team-task-list .thread");
+      expect(teamThreadRow?.querySelector(".thread-meta")?.textContent).toBe("已归档");
     } finally {
       window.history.replaceState({}, "", previousUrl || "/");
     }
@@ -1976,7 +2033,7 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.textContent).toContain("自带用户端已关闭");
   });
 
-  it("拿不到用户端绑定信息时不把 Agent 列表首项当成绑定 Agent，保持原有默认欢迎页", async () => {
+  it("拿不到用户端绑定信息时不调用 Agent 列表兜底，欢迎页保持干净居中", async () => {
     const firstAgent = {
       id: "agent_sales",
       displayName: "销售线索助手",
@@ -1984,34 +2041,28 @@ describe("Agent 工作台恢复接入", () => {
       welcomeMessage: "不应误展示的首项欢迎语",
       suggestedQuestions: ["不应误展示的首项推荐问题"],
     };
-    const secondAgent = {
-      id: "agent_legal",
-      displayName: "法务合规顾问",
-      description: "法务简介",
-      suggestedQuestions: [],
-    };
+    const listAvailableAgents = vi.fn(async () => [firstAgent]);
 
-    // 1. 公开用户端接口返回 unavailable（如旧后端未注册路由）时，不将 listAvailableAgents[0] 当作绑定 Agent
+    // 1. 公开用户端接口返回 unavailable（如旧后端未注册路由）时，不请求 listAvailableAgents
     const unavailableApi = apiFixture({
       listThreads: vi.fn(async () => []),
       getPublicUserApp: vi.fn(async () => ({ status: "unavailable" as const })),
-      listAvailableAgents: vi.fn(async () => [firstAgent, secondAgent]),
+      listAvailableAgents,
     });
     const unavailable = mount(unavailableApi);
     await settleEffects();
 
+    expect(listAvailableAgents).not.toHaveBeenCalled();
     expect(unavailable.container.querySelector(".empty.primary h1")?.textContent).toBe(
       "准备好协作了吗？",
     );
-    expect(unavailable.container.querySelector(".empty.primary > p")?.textContent).toBe(
-      "描述任务后会自动创建会话，并用首条请求作为标题。",
-    );
+    expect(unavailable.container.querySelector(".empty.primary > p")).toBeNull();
     expect(unavailable.container.querySelector(".new-thread-agent-welcome")).toBeNull();
+    expect(unavailable.container.textContent).not.toContain(firstAgent.displayName);
     expect(unavailable.container.textContent).not.toContain(firstAgent.description);
-    expect(unavailable.container.textContent).not.toContain(firstAgent.welcomeMessage);
     expect(unavailable.container.textContent).not.toContain("不应误展示的首项推荐问题");
 
-    // 2. 旧客户端未提供 getPublicUserApp 时，列表仍可用于还原历史会话的 Agent 名称，但不渲染错误的欢迎页绑定 Agent
+    // 2. 旧客户端未提供 getPublicUserApp 时也不渲染 Agent 名称或推荐问题
     const existingThread = {
       ...thread("thread_legacy_agent"),
       title: "历史线索复盘",
@@ -2019,22 +2070,19 @@ describe("Agent 工作台恢复接入", () => {
     };
     const legacyApi = apiFixture({
       listThreads: vi.fn(async () => [existingThread]),
-      listAvailableAgents: vi.fn(async () => [firstAgent, secondAgent]),
+      listAvailableAgents,
     });
     const legacy = mount(legacyApi);
     await settleEffects();
 
-    expect(legacy.container.querySelector(".thread .thread-meta")?.textContent).toContain(
-      "销售线索助手",
-    );
+    expect(listAvailableAgents).not.toHaveBeenCalled();
+    expect(legacy.container.querySelector(".thread .thread-meta")).toBeNull();
     act(() => legacy.container.querySelector<HTMLButtonElement>(".new-thread-button")?.click());
     await settleEffects();
     expect(legacy.container.querySelector(".empty.primary h1")?.textContent).toBe(
       "准备好协作了吗？",
     );
-    expect(legacy.container.querySelector(".empty.primary > p")?.textContent).toBe(
-      "描述任务后会自动创建会话，并用首条请求作为标题。",
-    );
+    expect(legacy.container.querySelector(".empty.primary > p")).toBeNull();
     expect(legacy.container.querySelector(".new-thread-agent-welcome")).toBeNull();
   });
 });

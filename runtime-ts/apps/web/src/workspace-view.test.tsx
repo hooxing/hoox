@@ -50,7 +50,7 @@ describe("工作台展示组件", () => {
     createdAt: "2026-07-29T00:00:00.000Z",
     updatedAt: "2026-07-29T00:00:00.000Z",
   };
-  it("对已结束助手回答回显并保存当前用户反馈与附言", async () => {
+  it("对已结束助手回答使用线性图标回显、提交附言与撤销反馈，默认不展示附言文字按钮", async () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     const feedbackApi = {
@@ -82,32 +82,55 @@ describe("工作台展示组件", () => {
         ),
       );
       expect(feedbackApi.getRunFeedback).toHaveBeenCalledWith("thread-1", "run-1");
-      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback button");
-      await act(async () => buttons[0]?.click());
+      const fieldset = container.querySelector<HTMLFieldSetElement>(".run-feedback");
+      expect(fieldset?.dataset.state).toBe("default");
+      const initialButtons = container.querySelectorAll<HTMLButtonElement>(".run-feedback button");
+      expect(initialButtons).toHaveLength(2);
+      expect(container.textContent).not.toContain("👍");
+      expect(container.textContent).not.toContain("👎");
+      expect(container.textContent).not.toContain("附言");
+      expect(initialButtons[0]?.getAttribute("aria-label")).toBe("有帮助");
+      expect(initialButtons[1]?.getAttribute("aria-label")).toBe("没帮助");
+      expect(initialButtons[0]?.querySelector("svg")).not.toBeNull();
+      expect(initialButtons[1]?.querySelector("svg")).not.toBeNull();
+
+      await act(async () => initialButtons[0]?.click());
+      expect(fieldset?.dataset.state).toBe("expanded");
       const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
       if (textarea === null) throw new Error("反馈附言输入框缺失");
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
           textarea,
-          "很有帮助",
+          "结构清晰，可直接用于周报汇总",
         );
         textarea.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      const submit = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".run-feedback button"),
-      ).find((button) => button.textContent === "提交反馈");
+      const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
+      expect(submit?.textContent).toBe("提交");
       await act(async () => submit?.click());
       expect(feedbackApi.putRunFeedback).toHaveBeenCalledWith(
         "thread-1",
         "run-1",
         "up",
-        "很有帮助",
+        "结构清晰，可直接用于周报汇总",
       );
+      expect(fieldset?.dataset.state).toBe("submitted");
+      expect(container.querySelector(".run-feedback textarea")).toBeNull();
+      expect(container.textContent).toContain("感谢反馈");
+      expect(container.textContent).toContain("结构清晰，可直接用于周报汇总");
+      expect(container.textContent).toContain("编辑附言");
+
+      const revoke = container.querySelector<HTMLButtonElement>(".rf-text-action.is-revoke");
+      expect(revoke?.textContent).toBe("撤销");
+      await act(async () => revoke?.click());
+      expect(feedbackApi.deleteRunFeedback).toHaveBeenCalledWith("thread-1", "run-1");
+      expect(fieldset?.dataset.state).toBe("default");
+      expect(container.textContent).not.toContain("感谢反馈");
     } finally {
       await act(async () => root.unmount());
     }
   });
-  it("保存期间锁定附言，保存成功后清除读取错误", async () => {
+  it("保存期间锁定附言，保存成功后收起面板并清除读取错误", async () => {
     let resolvePut!: (value: {
       feedback: {
         runId: string;
@@ -144,11 +167,9 @@ describe("工作台展示组件", () => {
         ),
       );
       expect(container.textContent).toContain("反馈读取失败");
-      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback button");
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
       await act(async () => buttons[0]?.click());
-      const submit = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".run-feedback button"),
-      ).find((button) => button.textContent === "提交反馈");
+      const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
       await act(async () => submit?.click());
       const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
       expect(textarea?.disabled).toBe(true);
@@ -164,9 +185,10 @@ describe("工作台展示组件", () => {
           },
         }),
       );
-      expect(textarea?.disabled).toBe(false);
+      expect(container.querySelector(".run-feedback textarea")).toBeNull();
       expect(container.textContent).not.toContain("反馈读取失败");
-      expect(container.textContent).toContain("已保存");
+      expect(container.textContent).toContain("感谢反馈");
+      expect(container.textContent).toContain("补充附言");
     } finally {
       await act(async () => root.unmount());
     }
@@ -202,10 +224,12 @@ describe("工作台展示组件", () => {
           />,
         ),
       );
-      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback button");
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
       await act(async () => buttons[0]?.click());
       const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
-      if (textarea === null) throw new Error("反馈附言输入框缺失");
+      const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
+      if (textarea === null || submit === null) throw new Error("反馈附言输入框缺失");
+      expect(submit.disabled).toBe(true);
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
           textarea,
@@ -215,14 +239,14 @@ describe("工作台展示组件", () => {
       });
       await act(async () => resolveFeedback({ feedback: null }));
       expect(textarea.value).toBe("编辑中的草稿");
-      expect(container.textContent).toContain("有未提交的反馈草稿");
+      expect(submit.disabled).toBe(false);
       expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
       expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
     } finally {
       await act(async () => root.unmount());
     }
   });
-  it("更改已保存评分时只选中当前草稿评分", async () => {
+  it("更改已保存评分时只选中当前草稿评分，取消可还原已提交态", async () => {
     const feedbackApi = {
       getRunFeedback: vi.fn(async () => ({
         feedback: {
@@ -260,10 +284,18 @@ describe("工作台展示组件", () => {
         ),
       );
       await act(async () => await Promise.resolve());
-      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback button");
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
+      expect(buttons[0]?.getAttribute("aria-label")).toBe("已评有帮助");
+      expect(buttons[1]?.getAttribute("aria-label")).toBe("改评为没帮助");
       await act(async () => buttons[1]?.click());
       expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
       expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+      expect(container.querySelector(".rf-btn-submit")?.textContent).toBe("保存");
+
+      await act(async () => container.querySelector<HTMLButtonElement>(".rf-btn-cancel")?.click());
+      expect(container.querySelector(".run-feedback textarea")).toBeNull();
+      expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
+      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
     } finally {
       await act(async () => root.unmount());
     }
@@ -390,7 +422,7 @@ describe("工作台展示组件", () => {
     }
   });
 
-  it("欢迎页展示绑定 Agent 的简介、开场白和可填入输入框的推荐问题，且不渲染 Agent 选择器", () => {
+  it("欢迎页不展示 Agent 简介与开场白，仅在有推荐问题时展示可点击问题列表", () => {
     const boundAgent = {
       id: "agent_legal",
       displayName: "法务合规顾问",
@@ -408,8 +440,9 @@ describe("工作台展示组件", () => {
         ),
       );
       expect(container.querySelector("select")).toBeNull();
-      expect(container.textContent).toContain("审阅采购、SaaS 与保密协议条款");
-      expect(container.textContent).toContain("发来合同文本或合规问题");
+      expect(container.textContent).not.toContain("法务合规顾问");
+      expect(container.textContent).not.toContain("审阅采购、SaaS 与保密协议条款");
+      expect(container.textContent).not.toContain("发来合同文本或合规问题");
       const suggestions = [...container.querySelectorAll<HTMLButtonElement>(".suggested-question")];
       expect(suggestions.map((item) => item.textContent)).toEqual([
         "核查这份补充协议里的违约责任上限",
@@ -417,17 +450,49 @@ describe("工作台展示组件", () => {
       ]);
       act(() => suggestions[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
       expect(onSuggestedQuestion).toHaveBeenCalledWith("核查这份补充协议里的违约责任上限");
+
+      act(() =>
+        root.render(
+          <NewThreadAgentWelcome
+            agent={{ ...boundAgent, suggestedQuestions: [] }}
+            onSuggestedQuestion={onSuggestedQuestion}
+          />,
+        ),
+      );
+      expect(container.innerHTML).toBe("");
     } finally {
       act(() => root.unmount());
     }
   });
 
-  it("会话空状态使用透明横版品牌图", () => {
-    const html = renderToStaticMarkup(<EmptyConversation />);
+  it("空会话去掉旧说明与 Logo，有推荐问题时展示推荐问题，无推荐问题时返回空", () => {
+    expect(renderToStaticMarkup(<EmptyConversation />)).toBe("");
+    expect(renderToStaticMarkup(<EmptyConversation suggestedQuestions={[]} />)).toBe("");
 
-    expect(html).toContain('class="welcome-logo compact"');
-    expect(html).toContain('src="/brand/hoox-horizontal-transparent.png"');
-    expect(html).not.toContain("✦");
+    const onSuggestedQuestion = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          <EmptyConversation
+            suggestedQuestions={["梳理本季度华东渠道毛利变动", "对比华东与华南返利执行效率"]}
+            onSuggestedQuestion={onSuggestedQuestion}
+          />,
+        ),
+      );
+      expect(container.textContent).not.toContain("从一个明确的目标开始");
+      expect(container.querySelector(".welcome-logo")).toBeNull();
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>(".suggested-question")];
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        "梳理本季度华东渠道毛利变动",
+        "对比华东与华南返利执行效率",
+      ]);
+      act(() => buttons[0]?.click());
+      expect(onSuggestedQuestion).toHaveBeenCalledWith("梳理本季度华东渠道毛利变动");
+    } finally {
+      act(() => root.unmount());
+    }
   });
 
   it("recovery_required 不再显示执行动画或累计运行时间", () => {

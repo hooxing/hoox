@@ -120,25 +120,16 @@ describe("工作台滚动区域样式", () => {
   });
 });
 
-describe("新建会话空间选择器样式", () => {
-  it("去除原生下拉外观并复用工作台语义 Token 与 40px 点击高度", () => {
+describe("回答反馈与精简欢迎区样式", () => {
+  it("已清理欢迎区空间选择器与旧虚线空态，反馈控件使用线性图标与轻卡片样式", () => {
+    expect(styles).not.toContain(".space-picker");
+    expect(styles).not.toContain(".agent-picker");
+    expect(styles).not.toContain(".welcome-empty");
+    expect(styles).not.toContain(".agent-welcome-description");
+    expect(styles).not.toContain(".agent-welcome-message");
+    expect(styles).toMatch(/\.rf-icon-btn\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;/su);
     expect(styles).toMatch(
-      /\.agent-picker\s*\{[^}]*gap:\s*var\(--space-2\);[^}]*color:\s*var\(--text-secondary\);[^}]*font-size:\s*var\(--text-sm\);/su,
-    );
-    expect(styles).toMatch(
-      /\.agent-picker select\s*\{[^}]*min-height:\s*40px;[^}]*border:\s*1px solid var\(--border-strong\);[^}]*border-radius:\s*var\(--radius-md\);[^}]*color:\s*var\(--text-primary\);[^}]*background:\s*var\(--surface-raised\);[^}]*font:\s*inherit;/su,
-    );
-    expect(styles).toMatch(
-      /\.agent-picker select:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--surface-hover\);/su,
-    );
-    expect(styles).toMatch(
-      /\.agent-picker select:disabled\s*\{[^}]*color:\s*var\(--action-disabled-text\);[^}]*background:\s*var\(--action-disabled\);/su,
-    );
-    expect(styles).toMatch(
-      /\.space-picker-control select\s*\{[^}]*appearance:\s*none;[^}]*-webkit-appearance:\s*none;[^}]*text-overflow:\s*ellipsis;/su,
-    );
-    expect(styles).toMatch(
-      /\.space-picker-chevron\s*\{[^}]*pointer-events:\s*none;[^}]*color:\s*var\(--text-secondary\);/su,
+      /\.rf-panel\s*\{[^}]*border:\s*1px solid var\(--border-subtle\);[^}]*background:\s*var\(--surface-raised\);/su,
     );
   });
 });

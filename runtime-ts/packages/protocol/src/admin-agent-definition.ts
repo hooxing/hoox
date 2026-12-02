@@ -1,6 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
 import {
-  AgentAvailabilitySchema,
   AgentDefinitionDtoSchema,
   AgentPinnedModelReferenceSchema,
   AgentRevisionContentSchema,
@@ -17,7 +16,6 @@ export const AdminCreateAgentDefinitionSchema = Type.Object(
   {
     id: IdSchema,
     revisionId: IdSchema,
-    availability: AgentAvailabilitySchema,
     content: AgentRevisionContentSchema,
     versionNotes: Type.Optional(AgentVersionNotesSchema),
     expectedGeneration,
@@ -58,12 +56,6 @@ export const AdminRevokeAgentRevisionSchema = Type.Object(
   strict,
 );
 export type AdminRevokeAgentRevision = Static<typeof AdminRevokeAgentRevisionSchema>;
-export const AdminSetAgentAvailabilitySchema = Type.Object(
-  { expectedGeneration, availability: AgentAvailabilitySchema },
-  strict,
-);
-export type AdminSetAgentAvailability = Static<typeof AdminSetAgentAvailabilitySchema>;
-
 const AgentRevisionSummarySchema = Type.Object(
   {
     ...Type.Omit(AgentRevisionDtoSchema, ["content"]).properties,

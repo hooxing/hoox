@@ -3472,7 +3472,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const anotherAgent = `agent_cross_${suffix}`;
     const revision = `revision_cross_${suffix}`;
     await administrator.query(
-      `INSERT INTO "${schema}".agent_definitions(id,status,availability_mode) VALUES($1,'draft','all_tenants')`,
+      `INSERT INTO "${schema}".agent_definitions(id,status) VALUES($1,'draft')`,
       [anotherAgent],
     );
     await administrator.query(
@@ -3976,6 +3976,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
   });
 
   async function gateFixture(tag: string) {
+    // 老门槛场景保留旧 schema；为现行 repository 补齐这批夹具原本显式写入的范围值。
+    await migrator.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='agent_definitions'::regclass
+        AND attname='availability_mode' AND NOT attisdropped) THEN
+        ALTER TABLE agent_definitions ALTER COLUMN availability_mode SET DEFAULT 'all_tenants';
+      END IF;
+    END $$`);
     const agents = new PgAgentDefinitionRepository(control);
     const evaluations = new PgEvaluationRepository(control);
     const source = required(
@@ -3991,7 +3998,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expectedGeneration: 0,
       idempotencyKey: `gate-create-${tag}-01`,
       content: source.content,
-      availability: { mode: "selected_tenants", tenantIds: [tenantId(admin1TenantId)] },
     });
     async function suite(name: string, cases = 1) {
       const { suiteId, contentVersion } = await evaluations.independent.createSuite(admin1UserId, {
@@ -4093,11 +4099,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         await database((client) =>
           client.query(
             `SELECT d.generation::int,d.status,r.status AS revision_status,d.current_revision_id,
-          (SELECT available FROM agent_definition_tenants WHERE definition_id=d.id AND tenant_id=$3),
           (SELECT count(*)::int FROM agent_definition_audits WHERE definition_id=d.id AND action='published') AS publications,
-          (SELECT count(*)::int FROM agent_definition_commands WHERE idempotency_key=$4) AS commands
+          (SELECT count(*)::int FROM agent_definition_commands WHERE idempotency_key=$3) AS commands
          FROM agent_definitions d JOIN agent_revisions r ON r.definition_id=d.id AND r.id=$2 WHERE d.id=$1`,
-            [definitionId, revisionId, admin1TenantId, commandKey],
+            [definitionId, revisionId, commandKey],
           ),
         )
       ).rows[0];
@@ -5284,7 +5289,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect(initial).toMatchObject({
         status: "draft",
         revision_status: "draft",
-        available: false,
         publications: 0,
         commands: 0,
       });
@@ -5326,7 +5330,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect(await f.facts(key)).toMatchObject({
         status: "published",
         revision_status: "published",
-        available: true,
         publications: 1,
         commands: 1,
       });
@@ -5482,7 +5485,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const continuePublish = Promise.withResolvers<void>();
     const publisher = new PgAgentDefinitionRepository(
       beforeQuery(control, async (sql) => {
-        if (!sql.includes("UPDATE agent_definition_tenants SET available=true")) return;
+        if (!sql.includes("UPDATE agent_definitions SET status='published'")) return;
         publishWriteReached.resolve();
         await continuePublish.promise;
       }),
@@ -5512,7 +5515,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       generation: generation + 1,
       status: "published",
       revision_status: "published",
-      available: true,
       publications: 1,
       commands: 1,
     });
@@ -5547,7 +5549,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const continuePublish = Promise.withResolvers<void>();
     const publisher = new PgAgentDefinitionRepository(
       beforeQuery(control, async (sql) => {
-        if (!sql.includes("UPDATE agent_definition_tenants SET available=true")) return;
+        if (!sql.includes("UPDATE agent_definitions SET status='published'")) return;
         afterEvidence.resolve();
         await continuePublish.promise;
       }),

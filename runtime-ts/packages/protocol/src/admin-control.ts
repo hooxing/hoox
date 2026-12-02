@@ -587,6 +587,22 @@ const IdentityProviderKeyAdminSchema = Type.Union([
   Type.Literal("qq"),
 ]);
 
+const customIdentityFields = {
+  enabled: Type.Boolean(),
+  displayName: Type.String({ maxLength: 128 }),
+  protocol: Type.Union([Type.Literal("oidc"), Type.Literal("oauth2")]),
+  issuerUrl: Type.Optional(ProviderUrlSchema),
+  authorizationUrl: Type.Optional(ProviderUrlSchema),
+  tokenUrl: Type.Optional(ProviderUrlSchema),
+  userInfoUrl: Type.Optional(ProviderUrlSchema),
+  clientId: Type.String({ maxLength: 512 }),
+  scopes: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 32 }),
+  tokenEndpointAuth: Type.Optional(
+    Type.Union([Type.Literal("client_secret_post"), Type.Literal("client_secret_basic")]),
+  ),
+  disableBuiltinLogin: Type.Boolean(),
+};
+
 export const IdentityAdminConfigurationDtoSchema = Type.Object(
   {
     versionToken: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
@@ -603,6 +619,9 @@ export const IdentityAdminConfigurationDtoSchema = Type.Object(
     phoneEnabled: Type.Boolean(),
     smsWebhookUrl: Type.Optional(ProviderUrlSchema),
     smsWebhookSecretConfigured: Type.Boolean(),
+    customOidc: Type.Optional(
+      Type.Object({ ...customIdentityFields, secretConfigured: Type.Boolean() }, strict),
+    ),
     providers: Type.Array(
       Type.Object(
         {
@@ -638,6 +657,15 @@ export const UpdateIdentityAdminConfigurationRequestSchema = Type.Object(
     phoneEnabled: Type.Boolean(),
     smsWebhookUrl: Type.Optional(ProviderUrlSchema),
     smsWebhookSecret: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+    customOidc: Type.Optional(
+      Type.Object(
+        {
+          ...customIdentityFields,
+          clientSecret: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+        },
+        strict,
+      ),
+    ),
     providers: Type.Array(
       Type.Object(
         {

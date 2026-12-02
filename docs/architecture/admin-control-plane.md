@@ -113,6 +113,5 @@ Agent 版本在受理 Run 时固定，见 [Agent 定义、版本与 Run 快照](
 - 保存编辑会追加一个草稿 Revision，不修改已有版本，也不切换当前发布版本。发布时显式选择草稿；版本差异由两个获授权的不可变 Revision 正文在浏览器比较，列表和历史不返回正文。Operator 指令使用 UTF-8 字节上限且不接受动态模板变量。显式内置工具名单在保存和发布时均受平台当前运行设置约束。
 - 长期记忆可跟随平台、启用或关闭；显式启用不绕过平台设置。初始种子 Revision 的历史布尔设置在后台读取时映射为当前显式开关，不改写原始正文与摘要。
 - 模型编辑器可选择跟随平台默认，或从已保存的 Provider 版本中固定一个已启用、绑定托管凭据且符合 Agent 引用约束的模型。保存与发布均按精确三元组校验；界面及管理接口不返回凭据。
-- 可用范围属于 Definition，不属于 Revision。管理员可选择全部 Tenant 或指定 Tenant ID。变更不需要发布新 Revision；停用时保留已配置范围，重新发布后才恢复该范围内的可用性。
-- 写操作使用 `Idempotency-Key` 请求头和 `expectedGeneration`。重复的同一命令返回原结果；相同键用于其他请求、或用过期的 generation 提交不同命令，会返回冲突。Definition 状态、范围、审计与幂等结果同事务提交，失败不留下部分范围或审计。
-- 停用阻止新 Run；撤销是不可恢复的独立事实。撤销当前 Revision 时 Definition 也进入撤销状态，不自动回退到历史版本。页面要求确认并填写撤销原因；撤销与停用对 Run 的不同影响见 [Agent 生命周期](../specs/custom-agent-platform.md#43-生命周期)。
+- 写操作使用 `Idempotency-Key` 请求头和 `expectedGeneration`。重复的同一命令返回原结果；相同键用于其他请求、或用过期的 generation 提交不同命令，会返回冲突。Definition 状态、审计与幂等结果同事务提交，失败不留下部分更新。
+- 停用阻止新 Run；撤销是不可恢复的独立事实。用户端开启时，停用绑定 Agent 或撤销其当前版本返回 `409 AGENT_BOUND_TO_USER_APP`，需先改绑或关闭用户端。撤销当前 Revision 时 Definition 也进入撤销状态，不自动回退到历史版本。页面要求确认并填写撤销原因；撤销与停用对 Run 的不同影响见 [Agent 生命周期](../specs/custom-agent-platform.md#43-生命周期)。

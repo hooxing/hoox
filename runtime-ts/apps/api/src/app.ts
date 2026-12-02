@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { MAX_RUN_INPUT_UTF8_BYTES } from "@hoox/protocol";
-import { DEFAULT_BRANDING, normalizeBranding } from "@hoox/protocol";
+import {
+  DEFAULT_BRANDING,
+  normalizeBranding,
+  PublicUserAppSuccessEnvelopeSchema,
+} from "@hoox/protocol";
 import { success } from "./http.js";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
@@ -31,7 +35,7 @@ import { registerRunFeedbackRoutes } from "./routes/run-feedback.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerThreadAndRunRoutes } from "./routes/threads-and-runs.js";
-import { ApiService } from "./service.js";
+import { ApiFailure, ApiService } from "./service.js";
 
 export type { ApiDependencies } from "./dependencies.js";
 
@@ -96,6 +100,16 @@ export function createApiApp(
           },
   });
   const service = new ApiService(normalizedDependencies);
+  app.get(
+    "/v1/public/user-app",
+    { schema: { response: { 200: PublicUserAppSuccessEnvelopeSchema } } },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const settings = await normalizedDependencies.publicUserApp?.read();
+      if (!settings) throw new ApiFailure("not_found");
+      return success(request, settings);
+    },
+  );
   app.get("/v1/public/branding", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     return success(

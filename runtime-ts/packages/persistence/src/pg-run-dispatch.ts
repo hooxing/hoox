@@ -14,11 +14,14 @@ import {
   enqueueThreadFollowUp,
   LegacyRunDrainRequiredError,
   legacyInitialProjection,
+  lockThreadExecutionHead,
 } from "./pg-thread-run-queue.js";
 import {
   enqueueThreadTitleGeneration,
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
+import { UserAppSettingsError } from "./pg-user-app.js";
+import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
 import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
@@ -147,11 +150,20 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
           tenantId: input.scope.tenantId,
           threadId: input.run.threadId,
           runId: input.run.id,
+          ...(input.userApp ? { userApp: true as const } : {}),
           userId: input.scope.userId,
           ...(input.skillInvocation === undefined
             ? {}
             : { explicitInvocation: input.skillInvocation }),
         });
+        if (input.userApp) {
+          await lockThreadExecutionHead(client, input.scope.tenantId, input.run.threadId);
+          await abandonSupersededUserAppRuns(
+            client,
+            { tenantId: input.scope.tenantId, threadId: input.run.threadId },
+            { acceptedRunId: input.run.id },
+          );
+        }
         if (this.options.serialQueueV2Enabled === true) {
           const receiptId = await enqueueThreadFollowUp(client, {
             tenantId: input.scope.tenantId,
@@ -248,6 +260,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         const replay = await this.readReplay(input);
         if (replay !== undefined) return replay;
       }
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "原子创建 Run 与投递 Outbox");
     }
   }

@@ -1254,21 +1254,23 @@ export function AgentDefinitionEditor({
 
             <Card id="create-sec-notes" title="05 · 版本说明">
               <div className="agent-fields">
-                <label className="agent-field" htmlFor={`${formId}-version-notes`}>
-                  <span>版本说明（可选，最多 2000 字符）</span>
-                  <Input
-                    id={`${formId}-version-notes`}
-                    maxLength={2000}
-                    value={versionNotes}
-                    onChange={(event) =>
-                      updateWorkspace((previous) => ({
-                        ...previous,
-                        versionNotes: event.target.value,
-                      }))
-                    }
-                    placeholder="记录本次配置要点，仅供后台管理，不发送给模型"
-                  />
-                </label>
+                <div className="agent-field-grid-2">
+                  <label className="agent-field" htmlFor={`${formId}-version-notes`}>
+                    <span>版本说明（可选，最多 2000 字符）</span>
+                    <Input
+                      id={`${formId}-version-notes`}
+                      maxLength={2000}
+                      value={versionNotes}
+                      onChange={(event) =>
+                        updateWorkspace((previous) => ({
+                          ...previous,
+                          versionNotes: event.target.value,
+                        }))
+                      }
+                      placeholder="记录本次配置要点，仅供后台管理，不发送给模型"
+                    />
+                  </label>
+                </div>
                 <Typography.Text type="secondary">
                   发布后所有有效 API Key 均可调用此
                   Agent；如需交付给自带用户端（/app），可在详情页或「用户端设置」中一键绑定。

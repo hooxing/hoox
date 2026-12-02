@@ -11,6 +11,7 @@ export const publicErrorCodes = [
   "NOT_FOUND",
   "CONFLICT",
   "AGENT_REVISION_UNAVAILABLE",
+  "AGENT_BOUND_TO_USER_APP",
   "INVALID_STATE",
   "RATE_LIMITED",
   "DEPENDENCY_UNAVAILABLE",
@@ -59,6 +60,7 @@ export type PublicFailure =
   | { readonly kind: "not_found" }
   | { readonly kind: "conflict" }
   | { readonly kind: "agent_revision_unavailable" }
+  | { readonly kind: "agent_bound_to_user_app" }
   | { readonly kind: "invalid_state" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "dependency_unavailable" }
@@ -84,6 +86,11 @@ const fixedErrors: Readonly<Record<PublicFailure["kind"], ErrorEnvelope["error"]
   forbidden: Object.freeze({ code: "FORBIDDEN", message: "凭据无权执行此操作", retryable: false }),
   not_found: Object.freeze({ code: "NOT_FOUND", message: "请求的资源不存在", retryable: false }),
   conflict: Object.freeze({ code: "CONFLICT", message: "资源状态已经变化", retryable: true }),
+  agent_bound_to_user_app: Object.freeze({
+    code: "AGENT_BOUND_TO_USER_APP",
+    message: "此 Agent 正被用户端使用。请先改绑或关闭用户端。",
+    retryable: false,
+  }),
   agent_revision_unavailable: Object.freeze({
     code: "AGENT_REVISION_UNAVAILABLE",
     message: "所选 Agent 当前不可用，请联系管理员或选择其他 Agent",

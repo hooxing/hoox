@@ -10,7 +10,6 @@ import {
   validateAgentVersionNotes,
   type AgentRevisionContent,
 } from "./agent-definition.js";
-import { tenantId } from "./ids.js";
 const content: AgentRevisionContent = {
   displayName: "助手",
   description: "默认",
@@ -161,30 +160,12 @@ describe("AgentDefinition 领域约束", () => {
       validateAgentRevisionContent({ ...content, operatorInstructions: "é".repeat(16385) }),
     ).toThrow("长度无效");
   });
-  it("创建时冻结指定 Tenant 可用范围", () => {
-    const ids = [tenantId("tenant_alpha")];
-    const definition = createAgentDefinition({
-      id: "agent_example",
-      status: "draft",
-      generation: 0,
-      availability: { mode: "selected_tenants", tenantIds: ids },
-      createdAt: "2026-11-19T00:00:00.000Z",
-      updatedAt: "2026-11-19T00:00:00.000Z",
-    });
-    ids.push(tenantId("tenant_beta"));
-    expect(definition.availability).toEqual({
-      mode: "selected_tenants",
-      tenantIds: [tenantId("tenant_alpha")],
-    });
-    expect(Object.isFrozen(definition.availability)).toBe(true);
-  });
   it("执行发布、停用和撤销的 generation 与当前 Revision 转换", () => {
     const now = "2026-11-19T00:00:00.000Z";
     const definition = createAgentDefinition({
       id: "agent_lifecycle",
       status: "draft",
       generation: 0,
-      availability: { mode: "all_tenants" },
       createdAt: now,
       updatedAt: now,
     });

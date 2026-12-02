@@ -1,9 +1,4 @@
 import {
-  normalizeRuntimeToolSelection,
-  RUNTIME_TOOL_NAMES,
-  type RuntimeToolName,
-} from "@hoox/protocol";
-import {
   defaultModelConfiguration,
   type ModelProviderConfiguration,
   PinnedRunModelUnavailableError,
@@ -22,6 +17,11 @@ import {
   type MemoryRetriever,
   type RetrievedMemory,
 } from "@hoox/memory";
+import {
+  normalizeRuntimeToolSelection,
+  RUNTIME_TOOL_NAMES,
+  type RuntimeToolName,
+} from "@hoox/protocol";
 import type {
   AgentSessionFactoryPort,
   RunAgentSnapshot,
@@ -147,6 +147,7 @@ export class RuntimeConfiguredSessionFactory implements AgentSessionFactoryPort 
       snapshot?.model?.configuration.providerKey ?? "deployment",
       snapshot?.model?.revision ?? 0,
       snapshot?.model?.configuration.defaultModelId,
+      snapshot?.runtimeSettings?.configuration.compactionEnabled ?? true,
       compactionSettings.softLimitPercent,
       compactionSettings.targetPercent,
       compactionSettings.recentUserTokens,

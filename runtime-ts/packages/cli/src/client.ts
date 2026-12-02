@@ -47,7 +47,7 @@ const fieldErrorMessages = new Map<string, string>([
 
 const knownAgentConfigurationPaths = [
   /^\/(?:schemaVersion|definition|revision)$/u,
-  /^\/definition\/(?:id|availability)$/u,
+  /^\/definition\/id$/u,
   /^\/revision\/(?:versionNotes|content)$/u,
   /^\/revision\/content\/(?:displayName|description|avatarRef|welcomeMessage|suggestedQuestions|operatorInstructions|harnessPrompt|model|tools|skillVersions|includeTenantSkills|sandboxTemplateId|sandboxIdleAction|memory)$/u,
   /^\/revision\/content\/(?:suggestedQuestions|skillVersions)\/\d+(?:\/(?:skillId|version))?$/u,

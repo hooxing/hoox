@@ -5,16 +5,6 @@ const strict = { additionalProperties: false } as const;
 export const AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES = 32768;
 export const AGENT_HARNESS_PROMPT_MAX_BYTES = 16 * 1024;
 const boundedText = (maxLength: number) => Type.String({ minLength: 1, maxLength });
-export const AgentAvailabilitySchema = Type.Union([
-  Type.Object({ mode: Type.Literal("all_tenants") }, strict),
-  Type.Object(
-    {
-      mode: Type.Literal("selected_tenants"),
-      tenantIds: Type.Array(IdSchema, { minItems: 1, maxItems: 1000, uniqueItems: true }),
-    },
-    strict,
-  ),
-]);
 export const AgentPinnedModelReferenceSchema = Type.Object(
   {
     mode: Type.Literal("pinned"),
@@ -146,7 +136,6 @@ export const AgentDefinitionDtoSchema = Type.Object(
     id: IdSchema,
     status: AgentDefinitionStatusSchema,
     generation: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-    availability: AgentAvailabilitySchema,
     currentRevisionId: Type.Optional(IdSchema),
     createdAt: IsoTimestampSchema,
     updatedAt: IsoTimestampSchema,
@@ -173,7 +162,6 @@ export type AgentRevisionDto = Static<typeof AgentRevisionDtoSchema>;
 export const CreateAgentDefinitionRequestSchema = Type.Object(
   {
     id: IdSchema,
-    availability: AgentAvailabilitySchema,
     content: AgentRevisionContentSchema,
     versionNotes: Type.Optional(AgentVersionNotesSchema),
     idempotencyKey: boundedText(200),

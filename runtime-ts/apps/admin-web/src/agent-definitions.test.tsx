@@ -31,7 +31,6 @@ const definition: AgentDefinitionDto = {
   status: "published",
   currentRevisionId: "revision_second",
   generation: 3,
-  availability: { mode: "selected_tenants", tenantIds: ["tenant_test"] },
   createdAt: timestamp,
   updatedAt: timestamp,
 };
@@ -343,14 +342,13 @@ describe("后台 Agent 管理", () => {
     expect(button(document.body, "确认导入为草稿").disabled).toBe(true);
   });
 
-  it("列表页支持按真实状态、范围与关键词筛选，不展示虚构评测列", async () => {
+  it("列表页支持按真实状态与关键词筛选，不展示虚构评测列", async () => {
     const api = fixture(true);
     const { currentRevisionId: _omitCurrent, ...defWithoutCurrent } = definition;
     const draftDef: AgentDefinitionDto = {
       ...defWithoutCurrent,
       id: "agent_draft_only",
       status: "draft",
-      availability: { mode: "all_tenants" },
     };
     api.listAgentDefinitions.mockResolvedValue({
       canManage: true,
@@ -414,6 +412,7 @@ describe("后台 Agent 管理", () => {
     enter(searchInput, "新版助手");
     expect(view.textContent).toContain("新版助手");
     expect(view.textContent).not.toContain("草稿专员");
+    expect(view.querySelector('select[aria-label="按可用范围筛选"]')).toBeNull();
   });
 
   it("增删客户端工具并保存编辑后的 Schema 与等待时限", async () => {
@@ -490,6 +489,7 @@ describe("后台 Agent 管理", () => {
     expect(evalApi.getGates).not.toHaveBeenCalled();
     expect(evalApi.precheckGates).not.toHaveBeenCalled();
     expect(list.textContent).toContain("可通过 API Key 调用");
+    expect(list.textContent).toContain("第 2 版");
     expect(list.textContent).not.toContain("新建 Agent");
     act(() => button(list, "查看详情").click());
     expect(onOpen).toHaveBeenCalledWith(definition.id);
@@ -1212,6 +1212,29 @@ describe("后台 Agent 管理", () => {
     await expect(save()).rejects.toMatchObject({ retryable: true });
     await expect(save()).resolves.toEqual(updatedUserApp);
     expect(fetcher.mock.calls[0]?.[0]).toBe("/v1/admin/control/user-app");
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+      "agent-web-idempotency",
+    );
+    expect(fetcher.mock.calls[0]).toEqual(fetcher.mock.calls[1]);
+  });
+
+  it("停用写入结果未知时重试保留幂等键和请求内容", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(Response.json({ data: definition }));
+    const api = new AdminControlApi(
+      fetcher,
+      undefined,
+      () => "agent-web-idempotency",
+      () => undefined,
+    );
+    const save = () => api.deactivateAgentDefinition(definition.id, { expectedGeneration: 3 });
+    await expect(save()).rejects.toMatchObject({ retryable: true });
+    await expect(save()).resolves.toEqual(definition);
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      "/v1/admin/control/agent-definitions/agent_example/deactivate",
+    );
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
       "agent-web-idempotency",
     );
@@ -2091,7 +2114,7 @@ describe("后台 Agent 管理", () => {
     expect(ordinaryView.textContent).not.toContain("会话已失效或权限已变更");
   });
 
-  it("有未保存草稿时禁用修改可用范围与撤销/发布等基线变更操作并提示请先保存或放弃草稿，离开页面按钮先确认", async () => {
+  it("有未保存草稿时禁用撤销/发布等基线变更操作并提示请先保存或放弃草稿，离开页面按钮先确认", async () => {
     const api = fixture(true);
     const onOpenPlayground = vi.fn();
     const onOpenEvaluations = vi.fn();

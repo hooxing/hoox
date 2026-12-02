@@ -1,3 +1,4 @@
+import { requireAgentNotBoundToUserApp, UserAppSettingsError } from "./pg-user-app.js";
 import { createHash } from "node:crypto";
 import {
   agentBuiltinToolLimit,
@@ -7,10 +8,8 @@ import {
   EvaluationRedesignError,
 } from "@hoox/admin-control";
 import {
-  type AgentAvailability,
   type AgentRevisionContent,
   DomainError,
-  tenantId,
   decodeStoredAgentRevisionContent,
   validateAgentRevisionContent,
   validateAgentVersionNotes,
@@ -25,7 +24,6 @@ import type {
   AgentPublishResult,
   PublishAgentRevisionInput,
   AgentDefinitionRepositoryPort,
-  SetAgentAvailabilityInput,
   StoredAgentDefinition,
   StoredAgentRevision,
   StoredAgentRevisionSummary,
@@ -49,7 +47,6 @@ interface DefinitionRow extends QueryResultRow {
   id: string;
   status: StoredAgentDefinition["status"];
   generation: string;
-  availability_mode: "all_tenants" | "selected_tenants";
   current_revision_id: string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -80,19 +77,11 @@ function canonical(value: unknown): string {
 function digest(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
-function mapDefinition(
-  row: DefinitionRow,
-  tenantIds: readonly string[] = [],
-): StoredAgentDefinition {
-  const availability: AgentAvailability =
-    row.availability_mode === "all_tenants"
-      ? { mode: "all_tenants" }
-      : { mode: "selected_tenants", tenantIds: Object.freeze(tenantIds.map(tenantId)) };
+function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
   return Object.freeze({
     id: row.id,
     status: row.status,
     generation: Number(row.generation),
-    availability,
     ...(row.current_revision_id === null ? {} : { currentRevisionId: row.current_revision_id }),
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
@@ -390,33 +379,6 @@ async function validateRevisionReferences(
   }
 }
 
-function availabilityIds(availability: AgentAvailability) {
-  if (availability.mode === "all_tenants") return [];
-  const ids = availability.tenantIds;
-  if (ids.length < 1 || ids.length > 1000 || new Set(ids).size !== ids.length) {
-    throw new AgentDefinitionValidationError("请提供 1 至 1000 个不重复的 Tenant ID");
-  }
-  return [...ids].sort();
-}
-function normalizedAvailability(availability: AgentAvailability): AgentAvailability {
-  return availability.mode === "selected_tenants"
-    ? { mode: availability.mode, tenantIds: availabilityIds(availability) }
-    : availability;
-}
-
-async function insertScopes(
-  client: PoolClient,
-  id: string,
-  ids: readonly string[],
-  available: boolean,
-) {
-  if (ids.length === 0) return;
-  await client.query(
-    `INSERT INTO agent_definition_tenants(definition_id,tenant_id,available)
-     SELECT $1,tenant_id,$3 FROM unnest($2::text[]) AS tenant_id`,
-    [id, ids, available],
-  );
-}
 async function lockIdempotency(
   client: PoolClient,
   key: string,
@@ -452,7 +414,7 @@ async function readDefinition(
   lock = false,
 ): Promise<DefinitionRow | undefined> {
   const row = await client.query<DefinitionRow>(
-    `SELECT id,status,generation::text,availability_mode,current_revision_id,created_at,updated_at FROM agent_definitions WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
+    `SELECT id,status,generation::text,current_revision_id,created_at,updated_at FROM agent_definitions WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
     [id],
   );
   return row.rows[0];
@@ -486,17 +448,6 @@ async function lockRevisionCommand(
       "Agent Revision 已撤销",
     );
   return { definition, revision };
-}
-async function scopeIds(
-  client: PoolClient,
-  id: string,
-  includeInactive = false,
-): Promise<string[]> {
-  const result = await client.query<{ tenant_id: string }>(
-    "SELECT tenant_id FROM agent_definition_tenants WHERE definition_id=$1 AND ($2 OR available) ORDER BY tenant_id",
-    [id, includeInactive],
-  );
-  return result.rows.map((row) => row.tenant_id);
 }
 async function readRevision(client: PoolClient, id: string): Promise<RevisionRow | undefined> {
   const result = await client.query<RevisionRow>(
@@ -559,7 +510,7 @@ export class PgAgentDefinitionRepository
     actorUserId: string,
     configuration: {
       readonly id: string;
-      readonly availability: AgentAvailability;
+
       readonly content: AgentRevisionContent;
       readonly definitionId?: string;
       readonly expectedGeneration?: number;
@@ -567,7 +518,6 @@ export class PgAgentDefinitionRepository
   ): Promise<void> {
     try {
       await admin(this.pool, actorUserId, async (client) => {
-        availabilityIds(configuration.availability);
         if (configuration.definitionId !== undefined) {
           const definition = await readDefinition(client, configuration.definitionId, true);
           if (
@@ -578,16 +528,6 @@ export class PgAgentDefinitionRepository
               Number(definition.generation) !== configuration.expectedGeneration)
           ) {
             throw new PersistenceError("CONFLICT", "导入目标 Agent 状态或 generation 已变化");
-          }
-          const currentAvailability = mapDefinition(
-            definition,
-            await scopeIds(client, definition.id, true),
-          ).availability;
-          if (
-            canonical(normalizedAvailability(currentAvailability)) !==
-            canonical(normalizedAvailability(configuration.availability))
-          ) {
-            throw new AgentDefinitionValidationError("文件的可用范围与目标 Agent 不一致");
           }
         } else if (await readDefinition(client, configuration.id)) {
           throw new PersistenceError("CONFLICT", "导入文件中的 Agent ID 已被占用");
@@ -606,10 +546,7 @@ export class PgAgentDefinitionRepository
         const row = await readRevision(client, revisionId);
         if (!definition || !row || row.definition_id !== definitionId) return undefined;
         const revision = mapRevision(row, await revocationExists(client, row.id));
-        const storedDefinition = mapDefinition(
-          definition,
-          await scopeIds(client, definitionId, true),
-        );
+        const storedDefinition = mapDefinition(definition);
         await client.query(
           "INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason) VALUES($1,$2,$3,'exported',$4,'导出 Agent 配置文件')",
           [actorUserId, definitionId, revisionId, storedDefinition.generation],
@@ -623,12 +560,10 @@ export class PgAgentDefinitionRepository
 
   async listDefinitions(actorUserId: string) {
     return adminRead(this.pool, actorUserId, async (client, canManage) => {
-      const result = await client.query<
-        DefinitionRow & { tenant_ids: string[]; summary: RevisionSummaryRow | null }
-      >(
-        `SELECT d.id,d.status,d.generation::text,d.availability_mode,d.current_revision_id,
+      const result = await client.query<DefinitionRow & { summary: RevisionSummaryRow | null }>(
+        `SELECT d.id,d.status,d.generation::text,d.current_revision_id,
            d.created_at,d.updated_at,
-           ARRAY(SELECT tenant_id FROM agent_definition_tenants s WHERE s.definition_id=d.id ORDER BY tenant_id) AS tenant_ids,
+
            row_to_json(summary) AS summary
          FROM agent_definitions d
          LEFT JOIN LATERAL (
@@ -695,7 +630,7 @@ export class PgAgentDefinitionRepository
             }))
           : [],
         items: result.rows.map((row) => ({
-          definition: mapDefinition(row, row.tenant_ids),
+          definition: mapDefinition(row),
           ...(row.summary === null ? {} : { revision: mapRevisionSummary(row.summary) }),
         })),
       };
@@ -712,7 +647,7 @@ export class PgAgentDefinitionRepository
         [definitionId, canManage],
       );
       return {
-        definition: mapDefinition(row, await scopeIds(client, definitionId, true)),
+        definition: mapDefinition(row),
         items: revisions.rows.map((revision, index) => {
           const previous = revisions.rows[index + 1];
           return {
@@ -746,7 +681,6 @@ export class PgAgentDefinitionRepository
     versionNotes?: string;
     actorUserId: string;
     id: string;
-    availability: AgentAvailability;
     content: AgentRevisionContent;
     revisionId: string;
     idempotencyKey: string;
@@ -765,12 +699,12 @@ export class PgAgentDefinitionRepository
         const digestValue = digest(normalizedContent);
         const hasCreatorName = await hasRevisionCreatorDisplayNameColumn(client);
         const displayName = hasCreatorName ? await actorDisplayName(client, input.actorUserId) : "";
-        const ids = availabilityIds(input.availability);
+
         await client.query(
-          "INSERT INTO agent_definitions(id,status,generation,availability_mode) VALUES($1,'draft',0,$2)",
-          [input.id, input.availability.mode],
+          "INSERT INTO agent_definitions(id,status,generation) VALUES($1,'draft',0)",
+          [input.id],
         );
-        await insertScopes(client, input.id, ids, false);
+
         await client.query(
           hasCreatorName
             ? "INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by,version_notes,created_by_display_name) VALUES($1,$2,1,'draft',$3,$4,$5,$6,$7)"
@@ -789,7 +723,7 @@ export class PgAgentDefinitionRepository
         const revision = await readRevision(client, input.revisionId);
         if (!row || !revision) throw new TypeError("Agent 草稿写入后缺少记录");
         const result = {
-          definition: mapDefinition(row, ids),
+          definition: mapDefinition(row),
           revision: mapRevision(revision, false),
         };
         await client.query(
@@ -819,7 +753,7 @@ export class PgAgentDefinitionRepository
     idempotencyKey: string;
     expectedGeneration: number;
     auditAction?: "created" | "imported";
-    importDefinition?: { readonly id: string; readonly availability: AgentAvailability };
+    importDefinition?: { readonly id: string };
   }): Promise<StoredAgentRevision> {
     try {
       return await admin(this.pool, input.actorUserId, async (client) => {
@@ -837,16 +771,6 @@ export class PgAgentDefinitionRepository
         if (input.importDefinition !== undefined) {
           if (input.importDefinition.id !== definition.id) {
             throw new AgentDefinitionValidationError("文件中的 Agent ID 与导入目标不一致");
-          }
-          const currentAvailability = mapDefinition(
-            definition,
-            await scopeIds(client, definition.id, true),
-          ).availability;
-          if (
-            canonical(normalizedAvailability(currentAvailability)) !==
-            canonical(normalizedAvailability(input.importDefinition.availability))
-          ) {
-            throw new AgentDefinitionValidationError("文件的可用范围与目标 Agent 不一致");
           }
         }
         const content = await validateDraft(client, input.content);
@@ -1039,10 +963,6 @@ export class PgAgentDefinitionRepository
           requireActiveProvider: true,
         });
         await requireAgentManager(client, input.actorUserId);
-        await client.query(
-          "UPDATE agent_definition_tenants SET available=true WHERE definition_id=$1",
-          [input.definitionId],
-        );
         const updatedDefinition = await client.query(
           "UPDATE agent_definitions SET status='published',generation=generation+1,current_revision_id=$2,updated_at=clock_timestamp() WHERE id=$1",
           [input.definitionId, input.revisionId],
@@ -1056,7 +976,7 @@ export class PgAgentDefinitionRepository
         const row = await readDefinition(client, input.definitionId);
         if (!row) throw new TypeError("Agent 发布后记录缺失");
         const result = {
-          ...mapDefinition(row, await scopeIds(client, row.id, true)),
+          ...mapDefinition(row),
           evaluationGateWarnings: [],
         };
         await client.query(
@@ -1079,39 +999,6 @@ export class PgAgentDefinitionRepository
     } catch (error) {
       if (error instanceof EvaluationRedesignError) throw error;
       throw mapPersistenceError(error, "发布 Agent Revision");
-    }
-  }
-
-  async setAvailability(input: SetAgentAvailabilityInput): Promise<StoredAgentDefinition> {
-    try {
-      return await admin(this.pool, input.actorUserId, async (client) => {
-        const request = { action: "availability_changed", ...input };
-        const replay = await lockIdempotency(client, input.idempotencyKey, request);
-        if (replay !== undefined) return replay as StoredAgentDefinition;
-        const def = await readDefinition(client, input.definitionId, true);
-        if (!def || Number(def.generation) !== input.expectedGeneration)
-          throw new PersistenceError("CONFLICT", "Agent generation 已变化");
-        const ids = availabilityIds(input.availability);
-        await client.query("DELETE FROM agent_definition_tenants WHERE definition_id=$1", [
-          input.definitionId,
-        ]);
-        await insertScopes(client, input.definitionId, ids, def.status === "published");
-        await client.query(
-          "UPDATE agent_definitions SET availability_mode=$2,generation=generation+1,updated_at=clock_timestamp() WHERE id=$1",
-          [input.definitionId, input.availability.mode],
-        );
-        const row = await readDefinition(client, input.definitionId);
-        if (!row) throw new TypeError("Agent 可用范围更新后记录缺失");
-        const result = mapDefinition(row, ids);
-        await client.query(
-          "INSERT INTO agent_definition_audits(actor_user_id,definition_id,action,generation,reason) VALUES($1,$2,'availability_changed',$3,$4)",
-          [input.actorUserId, input.definitionId, row.generation, "设置 Agent 可用范围"],
-        );
-        await recordCommand(client, input.idempotencyKey, request, result);
-        return result;
-      });
-    } catch (error) {
-      throw mapPersistenceError(error, "设置 Agent 可用范围");
     }
   }
 
@@ -1138,22 +1025,19 @@ export class PgAgentDefinitionRepository
         await requireAgentManager(client, input.actorUserId);
         if (replay !== undefined) return replay as StoredAgentDefinition;
         const { definition: def } = await lockRevisionCommand(client, input, "revoke");
+        if (def.current_revision_id === input.revisionId)
+          await requireAgentNotBoundToUserApp(client, def.id);
         await client.query("INSERT INTO agent_revision_revocations(revision_id) VALUES($1)", [
           input.revisionId,
         ]);
         const nextStatus = def.current_revision_id === input.revisionId ? "revoked" : def.status;
-        if (def.current_revision_id === input.revisionId)
-          await client.query(
-            "UPDATE agent_definition_tenants SET available=false WHERE definition_id=$1",
-            [input.definitionId],
-          );
         await client.query(
           "UPDATE agent_definitions SET status=$2,generation=generation+1,updated_at=clock_timestamp() WHERE id=$1",
           [input.definitionId, nextStatus],
         );
         const row = await readDefinition(client, input.definitionId);
         if (!row) throw new TypeError("Agent 撤销后记录缺失");
-        const result = mapDefinition(row, await scopeIds(client, row.id, true));
+        const result = mapDefinition(row);
         await client.query(
           "INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason) VALUES($1,$2,$3,'revoked',$4,$5)",
           [input.actorUserId, input.definitionId, input.revisionId, row.generation, input.reason],
@@ -1163,6 +1047,7 @@ export class PgAgentDefinitionRepository
         return result;
       });
     } catch (error) {
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "撤销 Agent Revision");
     }
   }
@@ -1187,18 +1072,14 @@ export class PgAgentDefinitionRepository
           throw new PersistenceError("CONFLICT", "Agent generation 已变化");
         if (def.status !== "published")
           throw new PersistenceError("CONSTRAINT_VIOLATION", "只有已发布 AgentDefinition 可以停用");
-        // 默认 Agent 也可被停用；不可删除由管理连接不持有 DELETE ACL 保证。
-        await client.query(
-          "UPDATE agent_definition_tenants SET available=false WHERE definition_id=$1",
-          [input.definitionId],
-        );
+        await requireAgentNotBoundToUserApp(client, def.id);
         await client.query(
           "UPDATE agent_definitions SET status=$2,generation=generation+1,updated_at=clock_timestamp() WHERE id=$1",
           [input.definitionId, status],
         );
         const row = await readDefinition(client, input.definitionId);
         if (!row) throw new TypeError("Agent 状态变更后记录缺失");
-        const result = mapDefinition(row, await scopeIds(client, row.id, true));
+        const result = mapDefinition(row);
         await client.query(
           "INSERT INTO agent_definition_audits(actor_user_id,definition_id,action,generation,reason) VALUES($1,$2,$3,$4,$5)",
           [input.actorUserId, input.definitionId, action, row.generation, reason],
@@ -1207,6 +1088,7 @@ export class PgAgentDefinitionRepository
         return result;
       });
     } catch (error) {
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "变更 Agent 状态");
     }
   }
@@ -1223,7 +1105,7 @@ export class PgAgentDefinitionRepository
       { tenantId },
       async (client) => {
         const result = await client.query<DefinitionRow>(
-          `SELECT id,status,generation::text,availability_mode,current_revision_id,created_at,updated_at
+          `SELECT id,status,generation::text,current_revision_id,created_at,updated_at
              FROM agent_definitions WHERE id=$1`,
           [definitionId],
         );
@@ -1254,8 +1136,7 @@ export class PgAgentDefinitionRepository
       { tenantId },
       async (client) => {
         const result = await client.query<DefinitionRow>(
-          `SELECT d.id,d.status,d.generation::text,d.availability_mode,d.current_revision_id,d.created_at,d.updated_at FROM agent_definitions d WHERE d.status='published' AND (d.availability_mode='all_tenants' OR EXISTS(SELECT 1 FROM agent_definition_tenants s WHERE s.definition_id=d.id AND s.tenant_id=$1 AND s.available)) ORDER BY d.id`,
-          [tenantId],
+          `SELECT d.id,d.status,d.generation::text,d.current_revision_id,d.created_at,d.updated_at FROM agent_definitions d WHERE d.status='published' ORDER BY d.id`,
         );
         const values = [];
         for (const row of result.rows) {
@@ -1264,7 +1145,7 @@ export class PgAgentDefinitionRepository
           if (!rev || (await revocationExists(client, rev.id))) continue;
           values.push(
             Object.freeze({
-              definition: mapDefinition(row, await scopeIds(client, row.id)),
+              definition: mapDefinition(row),
               revision: mapRevision(rev, false),
             }),
           );
@@ -1305,11 +1186,6 @@ export class PgAgentDefinitionRepository
       async (client) => {
         const rev = await readRevision(client, revisionId);
         if (!rev) return undefined;
-        const allowed = await client.query(
-          "SELECT 1 FROM agent_definitions d WHERE d.id=$1 AND (d.availability_mode='all_tenants' OR EXISTS(SELECT 1 FROM agent_definition_tenants s WHERE s.definition_id=d.id AND s.tenant_id=$2 AND s.available))",
-          [rev.definition_id, tenantId],
-        );
-        if (allowed.rowCount !== 1) return undefined;
         if (await revocationExists(client, revisionId))
           throw new PersistenceError("CONSTRAINT_VIOLATION", "Agent Revision 已撤销");
         return mapRevision(rev, false);

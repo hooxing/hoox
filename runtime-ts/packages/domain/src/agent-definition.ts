@@ -1,14 +1,10 @@
 import { normalizeExternalToolSchema } from "./external-tool.js";
 import { sealEntity, type Entity } from "./entity.js";
 import { domainInvariant } from "./errors.js";
-import { isoTimestamp, sha256Digest, type Sha256Digest, type TenantId } from "./ids.js";
+import { isoTimestamp, sha256Digest, type Sha256Digest } from "./ids.js";
 
 export type AgentDefinitionStatus = "draft" | "published" | "disabled" | "revoked";
 export type AgentRevisionStatus = "draft" | "published" | "revoked";
-export type AgentAvailability =
-  | { readonly mode: "all_tenants" }
-  | { readonly mode: "selected_tenants"; readonly tenantIds: readonly TenantId[] };
-
 /** Revision 内容保持 JSON 兼容；规范化边界负责拒绝凭据与请求级动态值。 */
 export interface AgentRevisionContent {
   readonly displayName: string;
@@ -56,7 +52,6 @@ export interface AgentDefinitionData {
   readonly id: string;
   readonly status: AgentDefinitionStatus;
   readonly generation: number;
-  readonly availability: AgentAvailability;
   readonly currentRevisionId?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -309,33 +304,11 @@ export function createAgentDefinition(input: AgentDefinitionData): AgentDefiniti
     "AgentDefinition 状态无效",
   );
   domainInvariant(
-    input.availability.mode === "all_tenants" || input.availability.mode === "selected_tenants",
-    "INVALID_ARGUMENT",
-    "Agent 可用范围模式无效",
-  );
-  domainInvariant(
     Number.isSafeInteger(input.generation) && input.generation >= 0,
     "INVALID_ARGUMENT",
     "Agent generation 无效",
   );
-  if (input.availability.mode === "selected_tenants") {
-    domainInvariant(
-      input.availability.tenantIds.length > 0 &&
-        new Set(input.availability.tenantIds).size === input.availability.tenantIds.length,
-      "INVALID_ARGUMENT",
-      "Agent Tenant 范围无效",
-    );
-  }
-  return sealEntity("AgentDefinition", {
-    ...input,
-    availability:
-      input.availability.mode === "selected_tenants"
-        ? Object.freeze({
-            mode: input.availability.mode,
-            tenantIds: Object.freeze([...input.availability.tenantIds]),
-          })
-        : Object.freeze({ mode: input.availability.mode }),
-  });
+  return sealEntity("AgentDefinition", { ...input });
 }
 export function createAgentRevision(
   input: Omit<AgentRevisionData, "digest"> & { readonly digest: string },

@@ -64,6 +64,15 @@ export const IdentityAuthConfigurationDtoSchema = Type.Object(
     emailVerificationEnabled: Type.Boolean(),
     registrationEnabled: Type.Boolean(),
     phoneEnabled: Type.Boolean(),
+    customOidc: Type.Optional(
+      Type.Object(
+        {
+          providerId: Type.Literal("custom"),
+          displayName: Type.String({ minLength: 1, maxLength: 128 }),
+        },
+        strict,
+      ),
+    ),
     providers: Type.Array(
       Type.Object({ key: IdentityProviderKeySchema, enabled: Type.Boolean() }, strict),
       { minItems: 4, maxItems: 4 },

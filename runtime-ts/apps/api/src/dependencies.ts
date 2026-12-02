@@ -1,3 +1,4 @@
+import type { PublicUserApp } from "@hoox/protocol";
 import type { ScheduledTaskManagementPort } from "@hoox/automation";
 import type { InstallationRepository } from "@hoox/identity";
 import type { BrandConfiguration } from "@hoox/protocol";
@@ -42,6 +43,7 @@ import type {
 } from "./ports.js";
 
 export interface ApiDependencies {
+  readonly publicUserApp?: { read(): Promise<PublicUserApp | undefined> };
   readonly publicBranding?: { read(): Promise<BrandConfiguration> };
   readonly auth: AuthContextResolver;
   readonly clientToolResults?: Pick<PgClientToolResults, "submit">;

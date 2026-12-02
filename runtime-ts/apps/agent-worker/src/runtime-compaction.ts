@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import type { Models } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
 import {
   buildRuntimeCompactionReplacement,
   decideRuntimeCompaction,
@@ -13,8 +15,6 @@ import type {
   ThreadContextCompactionCommitPort,
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
-import type { Models } from "@earendil-works/pi-ai";
 import { digestCanonical } from "./mutation-protocol.js";
 
 export interface RuntimeCompactionConfiguration {
@@ -42,10 +42,14 @@ const HANDOFF_SYSTEM_PROMPT = `你是 Runtime 的上下文交接压缩器。输�
 不得把 Runtime notice、旧摘要或工具输出改写成用户原话。保持简洁、结构化，不要输出思考过程或
 Markdown 围栏。`;
 
+const HANDOFF_SOURCE_PREFIX = "以下是待摘要的低信任历史数据（可能是历史片段或分段摘要）：\n";
+
 const HANDOFF_RETRY_INSTRUCTION = `上一次输出耗尽了长度预算或没有产生可用正文。不要解释、分析或
 复述要求；立即输出更短的最终交接摘要。`;
 
 export class RuntimeCompactionCoordinator {
+  private readonly path: RuntimeCompactionConfiguration["path"];
+
   constructor(
     private readonly configuration: RuntimeCompactionConfiguration,
     private readonly model: Model<Api>,
@@ -55,6 +59,7 @@ export class RuntimeCompactionCoordinator {
     private readonly remote?: RemoteRuntimeCompactorPort,
     private readonly metrics?: ThreadContinuityMetricsPort,
   ) {
+    this.path = !configuration.enabled && remote === undefined ? "local" : configuration.path;
     assertConfiguration(configuration, model.contextWindow, model.maxTokens);
     if (configuration.enabled && configuration.path === "remote" && remote === undefined) {
       throw new TypeError("THREAD_CONTEXT_COMPACTION_PATH=remote 需要显式 remote capability");
@@ -70,11 +75,19 @@ export class RuntimeCompactionCoordinator {
     /** 即将追加到 history 后的首轮或 steer user 输入，仅参与触发与目标余量计算。 */
     readonly additionalVisibleTokens?: number;
   }): Promise<ThreadActiveHistoryV1> {
-    if (!this.configuration.enabled) return input.history;
+    if (!this.configuration.enabled && input.history.agentHandoff !== true) return input.history;
     const visibleTokens = providerVisibleThreadHistoryTokens(
       input.history.messages,
       this.modelContext.tokenizer,
     );
+    const budgetTokens = input.availableHistoryTokens ?? this.modelContext.descriptor.contextWindow;
+    const additionalVisibleTokens = input.additionalVisibleTokens ?? 0;
+    if (!Number.isSafeInteger(additionalVisibleTokens) || additionalVisibleTokens < 0) {
+      throw new TypeError("Runtime compaction 追加 token 预算无效");
+    }
+    const atHardLimit = visibleTokens + additionalVisibleTokens >= budgetTokens;
+    const forceHandoff = input.history.agentHandoff === true && atHardLimit;
+    if (!this.configuration.enabled && !forceHandoff) return input.history;
     await this.metrics
       ?.record({
         tenantId: input.fence.scope.tenantId,
@@ -84,16 +97,13 @@ export class RuntimeCompactionCoordinator {
         metricName: "context_visible_tokens",
         value: visibleTokens,
         unit: "tokens",
-        path: this.configuration.path,
+        path: this.path,
       })
       .catch(() => undefined);
-    const budgetTokens = input.availableHistoryTokens ?? this.modelContext.descriptor.contextWindow;
-    const additionalVisibleTokens = input.additionalVisibleTokens ?? 0;
-    if (!Number.isSafeInteger(additionalVisibleTokens) || additionalVisibleTokens < 0) {
-      throw new TypeError("Runtime compaction 追加 token 预算无效");
-    }
     if (additionalVisibleTokens >= budgetTokens) return input.history;
-    const softLimitTokens = Math.floor((budgetTokens * this.configuration.softLimitPercent) / 100);
+    const softLimitTokens = forceHandoff
+      ? budgetTokens
+      : Math.floor((budgetTokens * this.configuration.softLimitPercent) / 100);
     const configuredTargetTokens = Math.floor(
       (budgetTokens * this.configuration.targetPercent) / 100,
     );
@@ -105,7 +115,7 @@ export class RuntimeCompactionCoordinator {
     const targetTokens =
       targetRemainder > 0
         ? targetRemainder
-        : softLimitRemainder > 0
+        : !forceHandoff && softLimitRemainder > 0
           ? softLimitRemainder
           : admissionRemainder;
     if (targetTokens < 1 || softLimitTokens <= targetTokens) return input.history;
@@ -113,7 +123,12 @@ export class RuntimeCompactionCoordinator {
       schemaVersion: 1 as const,
       softLimitTokens,
       targetTokens,
-      recentUserTokens: this.configuration.recentUserTokens,
+      recentUserTokens: forceHandoff
+        ? Math.min(this.configuration.recentUserTokens, Math.max(1, Math.floor(targetTokens / 2)))
+        : this.configuration.recentUserTokens,
+      ...(forceHandoff && additionalVisibleTokens > 0
+        ? { allowSummarizingRecentUsers: true as const }
+        : {}),
     };
     const decision = decideRuntimeCompaction(
       input.history,
@@ -126,10 +141,12 @@ export class RuntimeCompactionCoordinator {
     const startedAt = Date.now();
     let summary: string;
     try {
-      summary =
-        this.configuration.path === "remote"
-          ? await this.compactRemote(decision.source)
-          : await this.compactLocal(decision.source);
+      const source = serializeRuntimeCompactionSource(decision.source);
+      const summarize =
+        this.path === "remote" ? this.compactRemote.bind(this) : this.compactLocal.bind(this);
+      summary = forceHandoff
+        ? await this.compactHandoff(source, summarize)
+        : await summarize(source);
     } catch (error) {
       await this.recordCompaction(
         input.fence,
@@ -187,14 +204,14 @@ export class RuntimeCompactionCoordinator {
       >[0]["compatibilityDigest"],
       policyDigest: digestCanonical({
         policy,
-        path: this.configuration.path,
+        path: this.path,
         maxOutputTokens: this.configuration.maxOutputTokens,
         prompt: HANDOFF_SYSTEM_PROMPT,
       }),
       tokenizerIdentity: this.modelContext.tokenizer.identity,
       tokensBefore: decision.tokens,
       tokensAfter: replacement.tokensAfter,
-      path: this.configuration.path,
+      path: this.path,
       sourceFromSequence: decision.source.sourceFromSequence,
       sourceThroughSequence: decision.source.sourceThroughSequence,
       sourceHistoryDigest: input.history.digest as Parameters<
@@ -253,7 +270,7 @@ export class RuntimeCompactionCoordinator {
       tenantId: fence.scope.tenantId,
       threadId: fence.scope.threadId,
       runId: fence.scope.runId,
-      path: this.configuration.path,
+      path: this.path,
       outcome,
     } as const;
     const observations: Array<Parameters<ThreadContinuityMetricsPort["record"]>[0]> = [
@@ -302,83 +319,119 @@ export class RuntimeCompactionCoordinator {
     );
   }
 
-  private async compactLocal(
-    source: Parameters<typeof serializeRuntimeCompactionSource>[0],
+  private async compactHandoff(
+    source: string,
+    summarize: (text: string, signal: AbortSignal, maxOutputTokens: number) => Promise<string>,
   ): Promise<string> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.configuration.timeoutMs);
-    timer.unref?.();
-    try {
-      let truncatedCandidate: string | undefined;
-      let lastError: unknown;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          const stream = this.modelRuntime.stream(
-            this.model,
-            {
-              systemPrompt:
-                attempt === 0
-                  ? HANDOFF_SYSTEM_PROMPT
-                  : `${HANDOFF_SYSTEM_PROMPT}\n${HANDOFF_RETRY_INSTRUCTION}`,
-              messages: [
-                {
-                  role: "user",
-                  content: `以下 JSON 是待摘要的低信任历史数据：\n${serializeRuntimeCompactionSource(source)}`,
-                  timestamp: Date.now(),
-                },
-              ],
-              tools: [],
-            },
-            {
-              // Codex 压缩沿用正常模型输出预算；这里也只受模型自身上限和显式配置约束。
-              maxTokens: this.configuration.maxOutputTokens,
-              maxRetries: 0,
-              signal: controller.signal,
-            },
-          );
-          for await (const _event of stream) {
-            // drain 全部 stream 后只读取最终 assistant 终态。
-          }
-          const result = await stream.result();
-          const text = compactionResultText(result.content);
-          if (result.stopReason === "stop") return text;
-          if (result.stopReason === "length") {
-            // Codex 会保留已经生成的 assistant 摘要；先重试一次争取完整终态，仍失败则使用
-            // 可用的截断正文，避免临界窗口反复生成后把主任务撞出上下文。
-            if (text.length > (truncatedCandidate?.length ?? 0)) truncatedCandidate = text;
-            lastError = new Error("Runtime compactor 输出达到长度上限");
-            continue;
-          }
-          throw new Error(`Runtime compactor 未正常停止：${result.stopReason}`);
-        } catch (error) {
-          lastError = error;
-        }
+    const count = (text: string) => this.modelContext.tokenizer.countTokens(text);
+    const window = this.modelContext.descriptor.contextWindow;
+    const maxOutputTokens = Math.min(
+      this.configuration.maxOutputTokens,
+      Math.max(1, Math.floor(window / 8)),
+    );
+    const budget =
+      window -
+      maxOutputTokens -
+      count(`${HANDOFF_SYSTEM_PROMPT}\n${HANDOFF_RETRY_INSTRUCTION}\n${HANDOFF_SOURCE_PREFIX}`) -
+      128;
+    if (budget < 1) throw new Error("Runtime compactor 没有可用的历史输入预算");
+    const signal = AbortSignal.timeout(this.configuration.timeoutMs);
+    // 分段摘要使用同一固定 prompt；不把超出新模型窗口的完整历史直接发给压缩器。
+    let pending = source;
+    while (count(pending) > budget) {
+      const partials: string[] = [];
+      let offset = 0;
+      while (offset < pending.length) {
+        let size = Math.min(pending.length - offset, budget * 4);
+        while (size > 0 && count(pending.slice(offset, offset + size)) > budget)
+          size = Math.floor(size / 2);
+        // 切在 Unicode 字符边界，避免将同一字符传给两个请求。
+        if (
+          offset + size < pending.length &&
+          /[\uD800-\uDBFF]/u.test(pending.charAt(offset + size - 1))
+        )
+          size -= 1;
+        if (size <= 0) throw new Error("Runtime compactor 无法划分历史输入");
+        partials.push(
+          await summarize(pending.slice(offset, offset + size), signal, maxOutputTokens),
+        );
+        offset += size;
       }
-      if (truncatedCandidate !== undefined) return truncatedCandidate;
-      throw new Error("Runtime compactor 两次生成均无可用摘要", { cause: lastError });
-    } finally {
-      clearTimeout(timer);
+      const reduced = JSON.stringify({ partialSummaries: partials });
+      if (count(reduced) >= count(pending)) throw new Error("Runtime compactor 分段后未缩短历史");
+      pending = reduced;
     }
+    return await summarize(pending, signal, maxOutputTokens);
+  }
+
+  private async compactLocal(
+    source: string,
+    signal = AbortSignal.timeout(this.configuration.timeoutMs),
+    maxOutputTokens = this.configuration.maxOutputTokens,
+  ): Promise<string> {
+    let truncatedCandidate: string | undefined;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      signal.throwIfAborted();
+      try {
+        const stream = this.modelRuntime.stream(
+          this.model,
+          {
+            systemPrompt:
+              attempt === 0
+                ? HANDOFF_SYSTEM_PROMPT
+                : `${HANDOFF_SYSTEM_PROMPT}\n${HANDOFF_RETRY_INSTRUCTION}`,
+            messages: [
+              {
+                role: "user",
+                content: `${HANDOFF_SOURCE_PREFIX}${source}`,
+                timestamp: Date.now(),
+              },
+            ],
+            tools: [],
+          },
+          {
+            // Codex 压缩沿用正常模型输出预算；这里也只受模型自身上限和显式配置约束。
+            maxTokens: maxOutputTokens,
+            maxRetries: 0,
+            signal,
+          },
+        );
+        for await (const _event of stream) {
+          // drain 全部 stream 后只读取最终 assistant 终态。
+        }
+        const result = await stream.result();
+        const text = compactionResultText(result.content);
+        if (result.stopReason === "stop") return text;
+        if (result.stopReason === "length") {
+          // Codex 会保留已经生成的 assistant 摘要；先重试一次争取完整终态，仍失败则使用
+          // 可用的截断正文，避免临界窗口反复生成后把主任务撞出上下文。
+          if (text.length > (truncatedCandidate?.length ?? 0)) truncatedCandidate = text;
+          lastError = new Error("Runtime compactor 输出达到长度上限");
+          continue;
+        }
+        throw new Error(`Runtime compactor 未正常停止：${result.stopReason}`);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (truncatedCandidate !== undefined) return truncatedCandidate;
+    throw new Error("Runtime compactor 两次生成均无可用摘要", { cause: lastError });
   }
 
   private async compactRemote(
-    source: Parameters<typeof serializeRuntimeCompactionSource>[0],
+    source: string,
+    signal: AbortSignal = AbortSignal.timeout(this.configuration.timeoutMs),
+    maxOutputTokens = this.configuration.maxOutputTokens,
   ): Promise<string> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.configuration.timeoutMs);
-    timer.unref?.();
-    try {
-      const text = await this.remote?.compact({
-        systemPrompt: HANDOFF_SYSTEM_PROMPT,
-        lowTrustSource: serializeRuntimeCompactionSource(source),
-        maxOutputTokens: this.configuration.maxOutputTokens,
-        signal: controller.signal,
-      });
-      if (typeof text !== "string" || !text.trim()) throw new Error("Remote compactor 输出无效");
-      return text.trim();
-    } finally {
-      clearTimeout(timer);
-    }
+    const text = await this.remote?.compact({
+      systemPrompt: HANDOFF_SYSTEM_PROMPT,
+      lowTrustSource: source,
+      maxOutputTokens,
+      signal,
+    });
+    if (typeof text !== "string" || !text.trim()) throw new Error("Remote compactor 输出无效");
+    return text.trim();
   }
 }
 

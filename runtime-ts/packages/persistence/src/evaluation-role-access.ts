@@ -8,7 +8,6 @@ const reads = [
   "workspaces",
   "agent_definitions",
   "agent_revisions",
-  "agent_definition_tenants",
   "skills",
   "skill_versions",
   "skill_version_files",
@@ -105,17 +104,25 @@ export async function grantEvaluationAccess(
         [context.schema],
       )
     ).rows[0]?.present === true;
+  const hasLegacyAvailability =
+    (
+      await client.query<{ present: boolean }>(
+        `SELECT to_regclass(format('%I.agent_definition_tenants',$1::text)) IS NOT NULL AS present`,
+        [context.schema],
+      )
+    ).rows[0]?.present === true;
+  const schemaReads = hasLegacyAvailability ? [...reads, "agent_definition_tenants"] : reads;
   const activeReads = hasAttachmentProxy
     ? ([
-        ...reads,
+        ...schemaReads,
         "evaluation_approved_attachment_copies",
         "evaluation_attachment_command_view",
         "evaluation_staging_cleanup_candidates_view",
         "agent_evaluation_materialization_staging",
       ] as const)
     : hasApprovedAttachments
-      ? ([...reads, "evaluation_approved_attachment_copies"] as const)
-      : reads;
+      ? ([...schemaReads, "evaluation_approved_attachment_copies"] as const)
+      : schemaReads;
   const activeInserts = hasAttachmentProxy
     ? ([...inserts, "resources", "resource_versions"] as const)
     : inserts;

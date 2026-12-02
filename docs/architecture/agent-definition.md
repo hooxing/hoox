@@ -4,9 +4,9 @@
 
 ## 所有权与生效时机
 
-- AgentDefinition 归平台所有。Tenant 只能使用管理员发布且向它开放的 Agent。Thread 创建后不能换绑 AgentDefinition；Thread 不绑定具体 Revision。既有 Thread 默认绑定内置 Agent。
-- 工作台通过 `GET /v1/agents` 获取当前 Tenant 可用的已发布展示信息；仅返回名称、简介、头像、欢迎语和建议问题，不返回 Harness、Operator 指令或草稿。新建 Thread 可选择其中一个 Agent，未指定时绑定 `agent_default`；只有多个可用 Agent 时才显示选择控件。Thread 列表与对话头部以 Thread 的 `agentDefinitionId` 对应当前可用 Agent 名称。
-- 新建 Thread 选择的 Agent 若 RLS 不可见（不存在、跨 Tenant、不在可用范围或已停用），统一返回 `404 NOT_FOUND`，不区分原因。若定义仍可见但没有可用的已发布 Revision，则返回 `409 AGENT_REVISION_UNAVAILABLE`。已有 Thread 发起 Run 时由 A3 按相同 409 错误码失败关闭。
+- AgentDefinition 归平台所有。API Key 可以在自身 Tenant 使用任一已发布 Agent；用户端只使用后台当前绑定的已发布 Agent。Thread 记录创建时的 AgentDefinition，不绑定具体 Revision，也不会因用户端改绑而回写。
+- `GET /v1/agents` 返回已发布的展示目录；`GET /v1/public/user-app` 只返回用户端当前绑定的展示信息。两者都不返回 Harness、Operator 指令或草稿。用户端新建 Thread 由后端按当前绑定决定 Agent；API Key 未指定时仍使用 `agent_default`。
+- API Key 选择不存在或未发布的 Agent 时统一返回 `404 NOT_FOUND`。若定义仍可见但没有可用的已发布 Revision，则返回 `409 AGENT_REVISION_UNAVAILABLE`。已有 Thread 发起 API Key Run 时，未找到其 Agent 的可用已发布 Revision 同样返回 409。
 - Revision 发布后正文不可改写。发布新 Revision 改变后续 Run 的选择，不修改既有 Run 的内容；停用 Definition 只阻止后续 Run。
 - Revision 可带最多 2000 字符的后台版本说明，在创建草稿或编辑为新草稿时填写。发布后的 Revision 正文和说明均不可更改；控制面数据库角色没有说明字段的更新权限。说明是管理元数据，不属于 Revision 执行内容、摘要或 `RunAgentSnapshot`，不会进入模型 Prompt。后台历史显示说明摘要与相邻前一版本的配置分区变化；详情显示完整说明。旧 Revision 的说明为空。
 - 受理 Run 时在同一事务内写入 `RunAgentSnapshot`、`RunSkillSnapshot` 和其他受理事实。快照保存 Thread 绑定、Revision ID、内容摘要及完整内容（包括外部工具精确版本 ID，不含外部工具凭据）。Worker 的读取授权与错误分类见[外部工具快照读取](#外部工具快照读取)。可转成 follow-up 的 steer 候选在输入受理时一起固定两个快照，实际转入队列时不重新解析。
@@ -24,13 +24,15 @@ Harness 只影响模型行为，不是权限边界。工具可用范围仍由 Re
 
 `@hoox/cli` 通过既有后台控制面执行 `validate --remote`、`push`、`pull`，不新增发布入口或绕过领域授权。非浏览器认证复用独立 audience 的后台 JWT 后备，不将公开 API Key 升格为管理凭据。离线 `validate` 与后台导入使用 protocol 的同一结构校验器；远程 dry-run 和实际导入继续拥有引用与当前权限的最终判定权。CLI 的显式本地配置、令牌和输出文件读写集中在 Tool Router 的 `cli-files` 子入口，不注册为模型工具，不读写 Agent Workspace。可执行发布物内联这些边界与解析器，不依赖私有 workspace 包；命令输出、退出码和重试范围见 [CLI 参考](../reference/cli.md)。
 
-后台以 `schemaVersion: 1` 的 YAML 交换 Definition 元数据和单个 Revision 的可发布配置。格式字段与接口见 [Agent 配置文件参考](../reference/agent-configuration.md)。导出只读取配置正文和引用，不读取凭据密文或明文；导入和 dry-run 都使用管理权限，并重新校验已保存的模型凭据引用、外部工具版本与 Tenant 范围。新增 Definition 或追加 Revision 均只创建草稿，不会发布；导入和导出分别写入独立审计动作。追加到现有 Definition 时，配置文件 ID 与可用范围必须匹配目标，并提供预期 generation。
+后台以 `schemaVersion: 1` 的 YAML 交换 Definition 元数据和单个 Revision 的可发布配置。格式字段与接口见 [Agent 配置文件参考](../reference/agent-configuration.md)。导出只读取配置正文和引用，不读取凭据密文或明文；导入和 dry-run 都使用管理权限，并重新校验已保存的模型凭据引用及外部工具版本。新增 Definition 或追加 Revision 均只创建草稿，不会发布；导入和导出分别写入独立审计动作。追加到现有 Definition 时，配置文件 ID 必须匹配目标，并提供预期 generation。
 
 ## 发布与评测参考
 
-发布和撤销锁同一 AgentDefinition 行，并按 `generation` 校验并发写入。发布只接受属于该 Agent 且无不可逆撤销事实的 Revision，并重新检查模型、Skill、工具等引用。撤销当前版本会使 Agent 下线，不自动回退。操作者可确认发布另一个未撤销版本；停用后也可确认重新发布原线上版本。成功时可用范围、当前指针、审计和幂等事实一起提交，不改写旧 Revision 正文或版本号。
+发布和撤销锁同一 AgentDefinition 行，并按 `generation` 校验并发写入。发布只接受属于该 Agent 且无不可逆撤销事实的 Revision，并重新检查模型、Skill、工具等引用。撤销当前版本会使 Agent 下线，不自动回退。操作者可确认发布另一个未撤销版本；停用后也可确认重新发布原线上版本。成功时当前指针、审计和幂等事实一起提交，不改写旧 Revision 正文或版本号。
 
 评测不限制发布。确认界面可以引用目标 Revision 的最近评测批次；缺少、未通过或未完成的评测不改变发布判定。发布门槛已下线：活动绑定不再保存，历史配置和发布审计仍保留。旧的读取和预检接口只返回空规则，不签发发布许可。见[评测管理 API](../reference/admin-evaluations.md#agent-发布与旧门槛接口)。
+
+旧租户范围不参与运行时授权。迁移仅在 Migrator 私有的回退数据中保留原配置，应用角色无权读取。开发环境回退可恢复原范围；升级后新增的定义不获得旧模式下的使用权限。写入用户端设置或 Run 快照后只能从迁移前备份恢复，防止回退丢弃绑定事实。
 
 ## 执行与失败边界
 

@@ -74,6 +74,10 @@
                     "type": "string"
                   },
                   {
+                    "const": "AGENT_BOUND_TO_USER_APP",
+                    "type": "string"
+                  },
+                  {
                     "const": "INVALID_STATE",
                     "type": "string"
                   },
@@ -1714,7 +1718,7 @@
     "/v1/agents": {
       "get": {
         "operationId": "listAgents",
-        "summary": "列出当前空间可用 Agent",
+        "summary": "列出平台已发布的 Agent",
         "tags": ["Public v1"],
         "security": [
           {

@@ -1,13 +1,20 @@
 import { createHash } from "node:crypto";
 import type { ClientToolAction, ExecutionScope } from "@hoox/run-contracts";
 import type { Pool, PoolClient } from "pg";
+import { lockThreadExecutionHead } from "./pg-thread-run-queue.js";
+import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import { enqueueClientActionWebhook } from "./pg-webhooks.js";
 import { scheduleWorkerTenantAt } from "./pg-worker-tenant-assignment.js";
 import type { TenantScope } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
 
 /** Run 行锁是 waiting、结果、超时和取消的共同线性化点。重排同一 dispatch 会清除旧 token，使迟到 ack 无效。 */
-async function schedule(client: PoolClient, tenantId: string, runId: string, at: Date) {
+export async function scheduleWaitingRun(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+  at: Date,
+) {
   const updated = await client.query(
     `UPDATE run_dispatch_outbox SET state='ready',next_attempt_at=GREATEST($3,clock_timestamp()),
             claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,last_error_code=NULL,updated_at=clock_timestamp()
@@ -71,7 +78,7 @@ export async function scheduleClientWait(client: PoolClient, tenantId: string, r
   );
   const deadline = due.rows[0]?.deadline;
   if (!deadline) throw new Error("客户端等待缺少截止时间");
-  await schedule(client, tenantId, runId, deadline);
+  await scheduleWaitingRun(client, tenantId, runId, deadline);
 }
 
 async function advanceWait(client: PoolClient, tenantId: string, runId: string, attemptId: string) {
@@ -90,7 +97,7 @@ async function advanceWait(client: PoolClient, tenantId: string, runId: string, 
   );
   const pending = result.rows.find((r) => r.outcome === null);
   if (pending) {
-    await schedule(client, tenantId, runId, pending.deadline);
+    await scheduleWaitingRun(client, tenantId, runId, pending.deadline);
     return;
   }
   const answer = JSON.stringify({
@@ -109,7 +116,7 @@ async function advanceWait(client: PoolClient, tenantId: string, runId: string, 
       WHERE tenant_id=$1 AND run_id=$2`,
     [tenantId, runId, answer],
   );
-  await schedule(client, tenantId, runId, new Date(0));
+  await scheduleWaitingRun(client, tenantId, runId, new Date(0));
 }
 
 export class PgClientToolCallHistoryReader {
@@ -173,7 +180,11 @@ export class PgClientToolResults {
       if (locked.rows[0]?.status === "cancelled") return "conflict";
       if (call.result_digest !== null)
         return call.result_digest === digest ? "accepted" : "conflict";
-      if (locked.rows[0]?.status !== "waiting") return "conflict";
+      if (
+        locked.rows[0]?.status !== "waiting" ||
+        (await isSupersededUserAppRun(client, { tenantId: scope.tenantId, threadId, runId }))
+      )
+        return "conflict";
       const changed = await client.query(
         `UPDATE client_tool_calls SET outcome=$4,result_digest=$5,response_text=$6,truncated=$7
           WHERE tenant_id=$1 AND run_id=$2 AND call_id=$3 AND outcome IS NULL AND deadline>clock_timestamp()`,
@@ -187,15 +198,27 @@ export class PgClientToolResults {
 }
 
 export async function expireClientToolCalls(client: PoolClient, tenantId: string, limit: number) {
-  const due = await client.query<{ id: string }>(
-    `SELECT r.id FROM runs r
+  const due = await client.query<{ id: string; thread_id: string }>(
+    `SELECT r.id,r.thread_id FROM runs r
       WHERE r.tenant_id=$1 AND r.status='waiting' AND EXISTS (
         SELECT 1 FROM client_tool_calls c WHERE c.tenant_id=r.tenant_id AND c.run_id=r.id
           AND c.outcome IS NULL AND c.deadline<=statement_timestamp()
-      ) ORDER BY r.id LIMIT $2 FOR UPDATE OF r SKIP LOCKED`,
+      ) ORDER BY r.thread_id,r.id LIMIT $2`,
     [tenantId, limit],
   );
-  for (const { id } of due.rows) {
+  for (const { id, thread_id: threadId } of due.rows) {
+    // 先锁 Thread，再锁 Run；作废可能推进队列，不能从 Run 行锁反向获取 Thread 锁。
+    await lockThreadExecutionHead(client, tenantId, threadId);
+    const waiting = await client.query(
+      `SELECT 1 FROM runs WHERE tenant_id=$1 AND thread_id=$2 AND id=$3 AND status='waiting'
+        FOR UPDATE SKIP LOCKED`,
+      [tenantId, threadId, id],
+    );
+    if (
+      waiting.rowCount !== 1 ||
+      (await abandonSupersededUserAppRuns(client, { tenantId, threadId, runId: id }))
+    )
+      continue;
     const timedOut = await client.query<{ attempt_id: string }>(
       `UPDATE client_tool_calls SET outcome='timeout'
         WHERE tenant_id=$1 AND run_id=$2 AND outcome IS NULL AND deadline<=clock_timestamp() RETURNING attempt_id`,

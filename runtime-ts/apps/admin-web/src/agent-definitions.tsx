@@ -2109,7 +2109,7 @@ function AgentHistory({
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
       {transferError && <Alert type="error" showIcon title={transferError} />}
-      {mutation.isError && !deactivateOpen && !revokeWork && !isEditing && (
+      {mutation.isError && !revokeWork && !isEditing && (
         <Alert
           type="error"
           showIcon

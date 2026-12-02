@@ -234,13 +234,6 @@ export function registerEvaluationRedesignRoutes(
         });
         return {
           ...result,
-          availability:
-            result.availability.mode === "all_tenants"
-              ? result.availability
-              : {
-                  mode: "selected_tenants" as const,
-                  tenantIds: [...result.availability.tenantIds],
-                },
         };
       });
     }

@@ -276,7 +276,7 @@ export function buildIdentityUpdateWithCustomOidc(
       enabled,
       clientId,
     })),
-    customOidc,
+    customOidc: { ...customOidc, scopes: [...customOidc.scopes] },
   };
 }
 

@@ -1,8 +1,6 @@
 schemaVersion: 1
 definition:
   id: agent_work_assistant
-  availability:
-    mode: all_tenants
 revision:
   content:
     skillVersions: []

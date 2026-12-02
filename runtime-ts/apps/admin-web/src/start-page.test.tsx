@@ -101,7 +101,7 @@ function makeAgentList(status: "draft" | "published"): AdminAgentDefinitionList 
         definition: {
           id: "agent_ops_helper",
           status,
-          availability: { mode: "all_tenants" },
+
           ...(status === "published" ? { currentRevisionId: "arev_1" } : {}),
           generation: 1,
           createdAt: "2026-11-30T09:00:00.000Z",

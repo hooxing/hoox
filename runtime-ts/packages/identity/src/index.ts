@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
-import { emailOTP, genericOAuth, phoneNumber } from "better-auth/plugins";
+import { emailOTP, genericOAuth, type GenericOAuthConfig, phoneNumber } from "better-auth/plugins";
+import { isIP } from "node:net";
 import type { OAuth2Tokens } from "better-auth/oauth2";
 import { createTransport } from "nodemailer";
 import type { Pool } from "pg";
@@ -13,6 +14,25 @@ export interface IdentityProviderConfiguration {
   readonly clientId: string;
   readonly clientSecret?: string;
   readonly secretConfigured: boolean;
+}
+
+export const customIdentityProviderId = "custom";
+export interface CustomIdentityProvider {
+  readonly enabled: boolean;
+  readonly displayName: string;
+  readonly protocol: "oidc" | "oauth2";
+  readonly issuerUrl?: string;
+  readonly authorizationUrl?: string;
+  readonly tokenUrl?: string;
+  readonly userInfoUrl?: string;
+  readonly clientId: string;
+  readonly scopes: readonly string[];
+  readonly tokenEndpointAuth?: "client_secret_post" | "client_secret_basic";
+  readonly disableBuiltinLogin: boolean;
+}
+
+export function builtinLoginDisabled(configuration: IdentityConfiguration): boolean {
+  return configuration.customOidc?.enabled === true && configuration.customOidc.disableBuiltinLogin;
 }
 
 export interface IdentityConfiguration {
@@ -31,17 +51,20 @@ export interface IdentityConfiguration {
   readonly smsWebhookUrl?: string;
   readonly smsWebhookSecretConfigured: boolean;
   readonly providers: Readonly<Record<IdentityProviderKey, IdentityProviderConfiguration>>;
+  readonly customOidc?: CustomIdentityProvider & { readonly secretConfigured: boolean };
   readonly updatedAt?: string;
   readonly updatedBy?: string;
 }
 
 export interface IdentityConfigurationSecrets {
+  readonly customOidcSecret?: string;
   readonly providerSecrets: Partial<Record<IdentityProviderKey, string>>;
   readonly smtpPassword?: string;
   readonly smsWebhookSecret?: string;
 }
 
 export interface EditableIdentityConfiguration {
+  readonly customOidc?: CustomIdentityProvider & { readonly clientSecret?: string };
   readonly expectedVersionToken: number;
   readonly emailPasswordEnabled: boolean;
   readonly emailVerificationEnabled: boolean;
@@ -165,9 +188,93 @@ function normalizeEmailAddress(value: string | undefined): string | undefined {
   return normalized;
 }
 
+function normalizeIdentityProviderUrl(value: string | undefined): string | undefined {
+  const normalized = normalizedText(value, 2048);
+  if (!normalized) return undefined;
+  const url = new URL(normalized);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    isIP(url.hostname.replace(/^\[|\]$/gu, "")) ||
+    !url.hostname.includes(".") ||
+    /(?:^|\.)(?:localhost|local|internal)$/u.test(url.hostname.replace(/\.$/u, ""))
+  ) {
+    throw new TypeError("IDENTITY_CUSTOM_URL_INVALID");
+  }
+  return normalized;
+}
+
+function customIdentityNamespace(provider: CustomIdentityProvider) {
+  return JSON.stringify([
+    provider.protocol,
+    provider.clientId,
+    provider.protocol === "oidc"
+      ? provider.issuerUrl
+      : [provider.authorizationUrl, provider.tokenUrl, provider.userInfoUrl],
+  ]);
+}
+
+function normalizeCustomIdentityProvider(
+  input: NonNullable<EditableIdentityConfiguration["customOidc"]>,
+  current: IdentityConfiguration["customOidc"],
+  previousSecret: string | undefined,
+) {
+  const displayName = normalizedText(input.displayName, 128) ?? "";
+  const clientId = normalizedText(input.clientId, 512) ?? "";
+  const issuerUrl = normalizeIdentityProviderUrl(input.issuerUrl);
+  const authorizationUrl = normalizeIdentityProviderUrl(input.authorizationUrl);
+  const tokenUrl = normalizeIdentityProviderUrl(input.tokenUrl);
+  const userInfoUrl = normalizeIdentityProviderUrl(input.userInfoUrl);
+  if (issuerUrl && new URL(issuerUrl).search) throw new TypeError("IDENTITY_CUSTOM_ISSUER_INVALID");
+  const scopes = [...new Set(input.scopes)];
+  if (scopes.length > 32 || scopes.some((scope) => !/^[!#-\[\]-~]{1,128}$/u.test(scope)))
+    throw new TypeError("IDENTITY_CUSTOM_SCOPES_INVALID");
+  if (input.protocol === "oidc" && !scopes.includes("openid")) scopes.unshift("openid");
+  if (scopes.length > 32) throw new TypeError("IDENTITY_CUSTOM_SCOPES_INVALID");
+  const provider: CustomIdentityProvider = {
+    enabled: input.enabled,
+    displayName,
+    protocol: input.protocol,
+    clientId,
+    scopes,
+    disableBuiltinLogin: input.disableBuiltinLogin,
+    ...(input.tokenEndpointAuth === undefined
+      ? {}
+      : { tokenEndpointAuth: input.tokenEndpointAuth }),
+    ...(input.protocol === "oidc"
+      ? issuerUrl === undefined
+        ? {}
+        : { issuerUrl }
+      : {
+          ...(authorizationUrl === undefined ? {} : { authorizationUrl }),
+          ...(tokenUrl === undefined ? {} : { tokenUrl }),
+          ...(userInfoUrl === undefined ? {} : { userInfoUrl }),
+        }),
+  };
+  if (input.protocol === "oidc" ? authorizationUrl || tokenUrl || userInfoUrl : issuerUrl)
+    throw new TypeError("IDENTITY_CUSTOM_PROTOCOL_FIELDS_INVALID");
+  const secret =
+    normalizedText(input.clientSecret, 4096) ??
+    (current && customIdentityNamespace(current) === customIdentityNamespace(provider)
+      ? previousSecret
+      : undefined);
+  if (
+    provider.enabled &&
+    (!displayName ||
+      !clientId ||
+      !secret ||
+      (provider.protocol === "oidc" ? !issuerUrl : !authorizationUrl || !tokenUrl || !userInfoUrl))
+  )
+    throw new TypeError("IDENTITY_CUSTOM_PROVIDER_INCOMPLETE");
+  return { provider: { ...provider, secretConfigured: secret !== undefined }, secret };
+}
+
 export function normalizeEditableIdentityConfiguration(
   input: EditableIdentityConfiguration,
   currentSecrets: IdentityConfigurationSecrets,
+  currentCustomOidc?: IdentityConfiguration["customOidc"],
 ): Readonly<{
   configuration: Omit<IdentityConfiguration, "updatedAt" | "updatedBy">;
   secrets: IdentityConfigurationSecrets;
@@ -216,9 +323,18 @@ export function normalizeEditableIdentityConfiguration(
   if (input.phoneEnabled && smsWebhookUrl === undefined) {
     throw new TypeError("IDENTITY_SMS_WEBHOOK_REQUIRED");
   }
+  const custom =
+    input.customOidc === undefined
+      ? { provider: currentCustomOidc, secret: currentSecrets.customOidcSecret }
+      : normalizeCustomIdentityProvider(
+          input.customOidc,
+          currentCustomOidc,
+          currentSecrets.customOidcSecret,
+        );
   return Object.freeze({
     configuration: Object.freeze({
       versionToken: input.expectedVersionToken + 1,
+      ...(custom.provider === undefined ? {} : { customOidc: custom.provider }),
       emailPasswordEnabled: input.emailPasswordEnabled,
       emailVerificationEnabled: input.emailVerificationEnabled,
       ...(emailFromAddress === undefined ? {} : { emailFromAddress }),
@@ -236,6 +352,7 @@ export function normalizeEditableIdentityConfiguration(
     }),
     secrets: Object.freeze({
       providerSecrets: Object.freeze(providerSecrets),
+      ...(custom.secret === undefined ? {} : { customOidcSecret: custom.secret }),
       ...(smtpPassword === undefined ? {} : { smtpPassword }),
       ...(smsWebhookSecret === undefined ? {} : { smsWebhookSecret }),
     }),
@@ -274,6 +391,7 @@ export function decryptIdentitySecrets(
     decipher.final(),
   ]).toString("utf8");
   const parsed = JSON.parse(plaintext) as {
+    readonly customOidcSecret?: unknown;
     readonly providerSecrets?: Partial<Record<IdentityProviderKey, unknown>>;
     readonly smtpPassword?: unknown;
     readonly smsWebhookSecret?: unknown;
@@ -285,6 +403,9 @@ export function decryptIdentitySecrets(
   }
   return Object.freeze({
     providerSecrets: Object.freeze(providerSecrets),
+    ...(typeof parsed.customOidcSecret === "string" && parsed.customOidcSecret.length > 0
+      ? { customOidcSecret: parsed.customOidcSecret }
+      : {}),
     ...(typeof parsed.smtpPassword === "string" && parsed.smtpPassword.length > 0
       ? { smtpPassword: parsed.smtpPassword }
       : {}),
@@ -450,6 +571,91 @@ function createEmailOtpSender(
   };
 }
 
+function customGenericOAuth(
+  configuration: IdentityConfiguration,
+  secrets: IdentityConfigurationSecrets,
+): GenericOAuthConfig | undefined {
+  const provider = configuration.customOidc;
+  if (!provider?.enabled) return undefined;
+  if (!secrets.customOidcSecret) throw new TypeError("IDENTITY_CUSTOM_SECRET_MISSING");
+  const isOidc = provider.protocol === "oidc";
+  const issuer = provider.issuerUrl;
+  const userInfoUrl = provider.userInfoUrl;
+  const subject = (profile: {
+    sub?: string | number | null | undefined;
+    id?: string | number | null | undefined;
+  }) => {
+    const id = isOidc ? profile.sub : profile.id;
+    return (typeof id === "string" && id.length > 0 && Buffer.byteLength(id) <= 2048) ||
+      (typeof id === "number" && Number.isSafeInteger(id))
+      ? createHash("sha256")
+          .update(JSON.stringify([customIdentityNamespace(provider), id]))
+          .digest("hex")
+      : "";
+  };
+  return {
+    providerId: customIdentityProviderId,
+    name: provider.displayName,
+    clientId: provider.clientId,
+    clientSecret: secrets.customOidcSecret,
+    scopes: [...provider.scopes],
+    pkce: true,
+    disableSignUp: !configuration.registrationEnabled,
+    ...(provider.tokenEndpointAuth === undefined
+      ? {}
+      : { tokenEndpointAuth: { method: provider.tokenEndpointAuth } }),
+    ...(isOidc && issuer
+      ? {
+          discoveryUrl: `${issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`,
+          requireIdTokenVerification: true,
+        }
+      : { authorizationUrl: provider.authorizationUrl, tokenUrl: provider.tokenUrl }),
+    accountSubject: ({ profile }) => subject(profile),
+    async getUserInfo(tokens) {
+      // genericOAuth 在调用映射前校验 OIDC 的签名、受众和 nonce；没有 id_token 不降级。
+      let data: unknown;
+      if (isOidc) {
+        const payload = tokens.idToken?.split(".")[1];
+        if (!payload) return null;
+        try {
+          data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+        } catch {
+          return null;
+        }
+      } else {
+        if (!userInfoUrl || !tokens.accessToken) return null;
+        const response = await fetch(userInfoUrl, {
+          headers: { Authorization: `Bearer ${tokens.accessToken}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!response.ok) return null;
+        data = await response.json();
+      }
+      if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+      const raw = data as Record<string, unknown>;
+      if (isOidc && raw.iss !== issuer) return null;
+      const id = isOidc ? raw.sub : raw.id;
+      if (typeof id !== "string" && typeof id !== "number") return null;
+      const key = subject(isOidc ? { sub: id } : { id });
+      if (!key) return null;
+      const verifiedEmail =
+        isOidc &&
+        raw.email_verified === true &&
+        typeof raw.email === "string" &&
+        emailPattern.test(raw.email)
+          ? raw.email
+          : undefined;
+      return {
+        ...(isOidc ? { sub: id } : { id }),
+        name: typeof raw.name === "string" && raw.name.trim() ? raw.name : provider.displayName,
+        email: verifiedEmail ?? `${key}@identity.hoox.invalid`,
+        emailVerified: verifiedEmail !== undefined,
+      };
+    },
+  };
+}
+
 export function createEmbeddedBetterAuthOptions(input: {
   readonly database: Pool;
   readonly baseURL: string;
@@ -459,10 +665,17 @@ export function createEmbeddedBetterAuthOptions(input: {
   readonly trustedOrigins?: readonly string[];
 }) {
   const { configuration, secrets } = input;
-  const googleSecret = requireSecret(configuration, secrets, "google");
-  const githubSecret = requireSecret(configuration, secrets, "github");
-  const wechatSecret = requireSecret(configuration, secrets, "wechat");
-  const qqSecret = requireSecret(configuration, secrets, "qq");
+  const builtinDisabled = builtinLoginDisabled(configuration);
+  const googleSecret = builtinDisabled
+    ? undefined
+    : requireSecret(configuration, secrets, "google");
+  const githubSecret = builtinDisabled
+    ? undefined
+    : requireSecret(configuration, secrets, "github");
+  const wechatSecret = builtinDisabled
+    ? undefined
+    : requireSecret(configuration, secrets, "wechat");
+  const qqSecret = builtinDisabled ? undefined : requireSecret(configuration, secrets, "qq");
   const socialProviders: NonNullable<BetterAuthOptions["socialProviders"]> = {};
   if (googleSecret !== undefined) {
     socialProviders.google = {
@@ -488,7 +701,12 @@ export function createEmbeddedBetterAuthOptions(input: {
     };
   }
   const plugins: BetterAuthPlugin[] = [];
-  const sendVerificationOTP = createEmailOtpSender(configuration, secrets);
+  const sendVerificationOTP = builtinDisabled
+    ? undefined
+    : createEmailOtpSender(configuration, secrets);
+  const oauthProviders: GenericOAuthConfig[] = [];
+  const custom = customGenericOAuth(configuration, secrets);
+  if (custom) oauthProviders.push(custom);
   if (sendVerificationOTP !== undefined) {
     plugins.push(
       emailOTP({
@@ -504,37 +722,32 @@ export function createEmbeddedBetterAuthOptions(input: {
   }
   if (qqSecret !== undefined) {
     const clientId = configuration.providers.qq.clientId;
-    plugins.push(
-      genericOAuth({
-        config: [
-          {
-            providerId: "qq",
-            name: "QQ",
-            clientId,
-            clientSecret: qqSecret,
-            authorizationUrl: "https://graph.qq.com/oauth2.0/authorize",
-            tokenUrl: "https://graph.qq.com/oauth2.0/token",
-            scopes: ["get_user_info"],
-            pkce: false,
-            disableImplicitSignUp: !configuration.registrationEnabled,
-            getToken: ({ code, redirectURI }) =>
-              qqToken({ clientId, clientSecret: qqSecret, code, redirectURI }),
-            getUserInfo: (tokens) => qqUserInfo(clientId, tokens),
-            mapProfileToUser: (profile) => ({
-              name: typeof profile.name === "string" ? profile.name : "QQ 用户",
-              email:
-                typeof profile.email === "string" && emailPattern.test(profile.email)
-                  ? profile.email
-                  : `${String(profile.id)}@qq.invalid`,
-              emailVerified: false,
-              ...(typeof profile.image === "string" ? { image: profile.image } : {}),
-            }),
-          },
-        ],
+    oauthProviders.push({
+      providerId: "qq",
+      name: "QQ",
+      clientId,
+      clientSecret: qqSecret,
+      authorizationUrl: "https://graph.qq.com/oauth2.0/authorize",
+      tokenUrl: "https://graph.qq.com/oauth2.0/token",
+      scopes: ["get_user_info"],
+      pkce: false,
+      disableImplicitSignUp: !configuration.registrationEnabled,
+      getToken: ({ code, redirectURI }) =>
+        qqToken({ clientId, clientSecret: qqSecret, code, redirectURI }),
+      getUserInfo: (tokens) => qqUserInfo(clientId, tokens),
+      mapProfileToUser: (profile) => ({
+        name: typeof profile.name === "string" ? profile.name : "QQ 用户",
+        email:
+          typeof profile.email === "string" && emailPattern.test(profile.email)
+            ? profile.email
+            : `${String(profile.id)}@qq.invalid`,
+        emailVerified: false,
+        ...(typeof profile.image === "string" ? { image: profile.image } : {}),
       }),
-    );
+    });
   }
-  if (configuration.phoneEnabled && configuration.smsWebhookUrl !== undefined) {
+  if (oauthProviders.length > 0) plugins.push(genericOAuth({ config: oauthProviders }));
+  if (!builtinDisabled && configuration.phoneEnabled && configuration.smsWebhookUrl !== undefined) {
     plugins.push(
       phoneNumber({
         requireVerification: true,
@@ -582,7 +795,7 @@ export function createEmbeddedBetterAuthOptions(input: {
     database: input.database,
     trustedOrigins: [...(input.trustedOrigins ?? [])],
     emailAndPassword: {
-      enabled: configuration.emailPasswordEnabled,
+      enabled: !builtinDisabled && configuration.emailPasswordEnabled,
       disableSignUp: !configuration.registrationEnabled,
       requireEmailVerification: configuration.emailVerificationEnabled,
       minPasswordLength: 8,
@@ -604,6 +817,7 @@ export function createEmbeddedBetterAuthOptions(input: {
     account: {
       modelName: "better_auth_accounts",
       encryptOAuthTokens: true,
+      ...(custom === undefined ? {} : { accountLinking: { disableImplicitLinking: true } }),
       fields: {
         accountId: "account_id",
         providerId: "provider_id",

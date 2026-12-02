@@ -54,6 +54,7 @@ import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
+import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
   enqueueRunStatusWebhook,
@@ -548,7 +549,8 @@ export class PgRunExecutionSetup {
         if (
           row.run_status !== "waiting" ||
           Number(row.run_version) !== input.expectedRunVersion ||
-          (row.answer_text ?? undefined) !== expectedPreviousAnswer
+          (row.answer_text ?? undefined) !== expectedPreviousAnswer ||
+          (await isSupersededUserAppRun(client, input.scope))
         ) {
           return "conflict";
         }
@@ -949,8 +951,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             }
             return { outcome: "recovery_required" } as const;
           }
-          if (row.run_status === "waiting" && row.answer_text === null) {
-            return { outcome: "waiting_for_answer" } as const;
+          if (row.run_status === "waiting") {
+            if (await abandonSupersededUserAppRuns(client, input.scope))
+              return { outcome: "terminal" } as const;
+            if (row.answer_text === null) return { outcome: "waiting_for_answer" } as const;
           }
           const existingLease = await client.query<{ expires_at: Date }>(
             `SELECT expires_at FROM workspace_write_leases
@@ -2001,6 +2005,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               [input.scope.tenantId, input.scope.threadId, input.scope.runId],
             );
           }
+          if (attemptStatus === "recovery_required")
+            await abandonSupersededUserAppRuns(client, input.scope, "queued_input");
           return "recovered" as const;
         },
         { isolationLevel: "SERIALIZABLE" },
@@ -2375,6 +2381,16 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       };
     }
 
+    // 已开始的旧快照只能收口；被取代的等待不发布新动作，也不允许后续续行。
+    const supersededWait =
+      command.nextRunStatus === "waiting" &&
+      (await isSupersededUserAppRun(client, command.fence.scope));
+    if (
+      supersededWait &&
+      (command.releaseFences !== true || command.nextAttemptStatus !== "waiting")
+    ) {
+      throw new RuntimeWriteAbort("protocol_invalid");
+    }
     let threadContextReceipt: RuntimeMutationReceiptV1["threadContext"];
     let threadSteerReceipt: RuntimeMutationReceiptV1["threadSteer"];
     if (pendingSteer !== undefined && command.threadSteer !== undefined) {
@@ -2457,7 +2473,24 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       threadContextReceipt = await appendThreadContext(
         client,
         { scope: command.fence.scope, attemptId: String(row.attempt_id) },
-        command.threadContextAppend,
+        supersededWait
+          ? {
+              ...command.threadContextAppend,
+              entries: command.threadContextAppend.entries.map((entry) => {
+                if (entry.kind !== "run_terminal") return entry;
+                const value = { status: "cancelled" };
+                return {
+                  ...entry,
+                  body: {
+                    storage: "inline" as const,
+                    value,
+                    sha256: digestCanonical(value),
+                    size: Buffer.byteLength(JSON.stringify(value), "utf8"),
+                  },
+                };
+              }),
+            }
+          : command.threadContextAppend,
         databaseNow,
       );
     }
@@ -2495,6 +2528,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     )
       throw new RuntimeWriteAbort("protocol_invalid");
     for (const event of command.events) {
+      let kind: RuntimeMutation["events"][number]["kind"] = event.kind;
       let payload: unknown = event.payload;
       if (event.kind === "run_waiting" && event.payload.action !== undefined) {
         const { action, ...waiting } = event.payload;
@@ -2508,16 +2542,17 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           Buffer.byteLength(JSON.stringify(action.arguments)) > 16_384
         )
           throw new RuntimeWriteAbort("protocol_invalid");
-        payload = {
-          ...waiting,
-          ...(await persistClientAction(
-            client,
-            command.fence.scope,
-            String(row.attempt_id),
-            action,
-            databaseNow,
-          )),
-        };
+        if (!supersededWait)
+          payload = {
+            ...waiting,
+            ...(await persistClientAction(
+              client,
+              command.fence.scope,
+              String(row.attempt_id),
+              action,
+              databaseNow,
+            )),
+          };
         if (row.run_origin === "evaluation")
           await appendEvaluationArguments(client, {
             tenantId: command.fence.scope.tenantId,
@@ -2529,6 +2564,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             retentionDays: this.options.evaluationArgumentRetentionDays ?? 30,
           });
       }
+      if (supersededWait && event.kind === "run_waiting") {
+        kind = "attempt_state_changed";
+        payload = { status: "waiting", stage: command.nextStage ?? row.attempt_stage };
+      }
       await client.query(
         `WITH inserted AS (INSERT INTO run_events(
            tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at
@@ -2539,7 +2578,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           row.attempt_id,
           event.sequence,
           event.schemaVersion,
-          event.kind,
+          kind,
           JSON.stringify(payload),
           databaseNow,
           RUN_EVENT_WAKE_CHANNEL,
@@ -2548,7 +2587,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       );
     }
 
-    if (actionCount > 0)
+    if (!supersededWait && actionCount > 0)
       await scheduleClientWait(client, command.fence.scope.tenantId, command.fence.scope.runId);
     const outboxReceipts: RuntimeOutboxReceiptV1[] = [];
     for (const item of command.outbox) {
@@ -2591,7 +2630,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       };
     }
 
-    if (command.nextRunStatus !== undefined && !externallyCancelled) {
+    if (!supersededWait && command.nextRunStatus !== undefined && !externallyCancelled) {
       const updated = await client.query<{ readonly version: string }>(
         `UPDATE runs SET status=$3,version=version+1,updated_at=$4
           WHERE tenant_id=$1 AND id=$2 AND status='running'
@@ -2697,7 +2736,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           command.fence.workspaceLease.epoch,
         ],
       );
-      if (command.nextRunStatus === "waiting" && row.queue_state === "active") {
+      if (!supersededWait && command.nextRunStatus === "waiting" && row.queue_state === "active") {
         const releasedWriter = await client.query(
           `UPDATE thread_execution_heads
               SET writer_owner=NULL,writer_token=NULL,writer_expires_at=NULL,
@@ -2733,18 +2772,25 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     }
 
     let activatedNextRunId: string | undefined;
+    const terminalRunStatus = supersededWait ? "cancelled" : command.nextRunStatus;
     if (
       command.releaseFences === true &&
-      command.nextRunStatus !== undefined &&
-      ["succeeded", "failed", "cancelled"].includes(command.nextRunStatus)
+      (terminalRunStatus === "succeeded" ||
+        terminalRunStatus === "failed" ||
+        terminalRunStatus === "cancelled")
     ) {
-      await settleActiveThreadRun(client, {
-        tenantId: command.fence.scope.tenantId,
-        threadId: command.fence.scope.threadId,
-        runId: command.fence.scope.runId,
-        runStatus: command.nextRunStatus as "succeeded" | "failed" | "cancelled",
-        databaseNow,
-      });
+      if (supersededWait) {
+        if (!(await abandonSupersededUserAppRuns(client, command.fence.scope, "fenced_wait")))
+          throw new RuntimeWriteAbort("conflict");
+      } else {
+        await settleActiveThreadRun(client, {
+          tenantId: command.fence.scope.tenantId,
+          threadId: command.fence.scope.threadId,
+          runId: command.fence.scope.runId,
+          runStatus: terminalRunStatus,
+          databaseNow,
+        });
+      }
       const activeHead = await client.query<{ active_run_id: string | null }>(
         `SELECT active_run_id FROM thread_execution_heads
           WHERE tenant_id=$1 AND thread_id=$2`,
@@ -2764,6 +2810,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             attemptId: String(row.attempt_id),
             command: command.threadSandboxTerminal,
             forceClose:
+              supersededWait ||
               terminalAgent?.content.sandboxIdleAction !== "pause" ||
               (command.nextRunStatus === "failed" &&
                 (await isRunAgentRevoked(client, command.fence.scope))),
@@ -2781,6 +2828,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ),
           });
 
+    if (nextStatus === "recovery_required" && command.releaseFences === true) {
+      await abandonSupersededUserAppRuns(client, command.fence.scope, "queued_input");
+    }
     const state = await this.loadState(client, command.fence.scope, String(row.attempt_id));
     if (state === undefined) throw new Error("mutation 后无法读回状态");
     const receipt: RuntimeMutationReceiptV1 = {

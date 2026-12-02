@@ -426,7 +426,7 @@ export function externalToolRegistryTests(
           actorUserId,
           expectedGeneration: 0,
           idempotencyKey: `${definitionId}_save`,
-          availability: { mode: "all_tenants" as const },
+
           content,
         };
         const invalid = {

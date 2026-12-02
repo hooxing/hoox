@@ -65,9 +65,7 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 
-export type AdminCreateAgentDefinitionInput = Omit<AdminCreateAgentDefinition, "availability"> & {
-  readonly availability?: AdminCreateAgentDefinition["availability"];
-};
+export type AdminCreateAgentDefinitionInput = AdminCreateAgentDefinition;
 
 interface SuccessEnvelope<T> {
   readonly data: T;

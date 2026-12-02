@@ -1,3 +1,4 @@
+import type { ApiDependencies } from "./dependencies.js";
 import { createHash } from "node:crypto";
 import {
   createRun,
@@ -37,6 +38,7 @@ import {
 import {
   cancelScopedRun,
   PersistenceError,
+  UserAppSettingsError,
   type RunExperienceReadPort,
 } from "@hoox/persistence/postgres";
 import { toRunDto, toThreadDto } from "@hoox/protocol-mapper";
@@ -92,6 +94,7 @@ interface AuthContext {
 }
 
 interface ServiceDependencies {
+  readonly publicUserApp?: ApiDependencies["publicUserApp"];
   readonly experience?: RunExperienceReadPort;
   readonly auth: AuthContextResolver;
   readonly apiKeys?: ApiKeyAuthenticationPort;
@@ -116,6 +119,8 @@ function commandHash(operation: string, value: unknown): string {
 }
 
 function mapDomainFailure(error: unknown): never {
+  if (error instanceof UserAppSettingsError && error.kind === "disabled")
+    throw new ApiFailure("not_found");
   if (!(error instanceof DomainError)) throw error;
   switch (error.code) {
     case "INVALID_ARGUMENT":
@@ -246,6 +251,14 @@ export class ApiService {
     }));
   }
 
+  private async readUserApp(auth: AuthContext) {
+    if (auth.apiKey !== undefined || this.dependencies.publicUserApp === undefined)
+      return undefined;
+    const settings = await this.dependencies.publicUserApp.read();
+    if (!settings) throw new ApiFailure("not_found");
+    return settings;
+  }
+
   async createThread(
     auth: AuthContext,
     title: string,
@@ -255,9 +268,11 @@ export class ApiService {
     try {
       const capability = this.dependencies.createCapability;
       if (capability === undefined) throw new ApiFailure("not_found");
-      const agentDefinitionId = requestedAgentDefinitionId ?? DEFAULT_AGENT_DEFINITION_ID;
+      const userApp = await this.readUserApp(auth);
+      const agentDefinitionId =
+        userApp?.agent.id ?? requestedAgentDefinitionId ?? DEFAULT_AGENT_DEFINITION_ID;
       // 省略选择器时保留升级前的内建默认 Agent 路径；只有显式选择才经过目录可见性校验。
-      if (requestedAgentDefinitionId !== undefined) {
+      if (userApp === undefined && requestedAgentDefinitionId !== undefined) {
         const agentRepository = this.dependencies.agentDefinitions;
         if (agentRepository === undefined) throw new ApiFailure("dependency_unavailable");
         const selection = await agentRepository.readVisibleCurrent(
@@ -299,11 +314,12 @@ export class ApiService {
         membership: auth.tenant.membership,
         thread,
         workspace,
+        ...(userApp === undefined ? {} : { userApp: true as const }),
         idempotency: {
           key: idempotencyKey,
           requestHash: commandHash(
             "thread.create",
-            agentDefinitionId === DEFAULT_AGENT_DEFINITION_ID
+            userApp !== undefined || agentDefinitionId === DEFAULT_AGENT_DEFINITION_ID
               ? { title: thread.title }
               : { title: thread.title, agentDefinitionId },
           ),
@@ -405,6 +421,7 @@ export class ApiService {
     try {
       const capability = this.dependencies.createCapability;
       if (capability === undefined) throw new ApiFailure("not_found");
+      const userApp = await this.readUserApp(auth);
       // JavaScript 字符串长度是 UTF-16 code unit，不能作为持久输入的配额依据。
       if (
         inputText.trim().length === 0 ||
@@ -448,6 +465,7 @@ export class ApiService {
         run,
         thread: thread.entity,
         ...(auth.apiKey === undefined ? {} : { origin: "api" as const }),
+        ...(userApp === undefined ? {} : { userApp: true as const }),
         inputText,
         ...(skillInvocation === undefined ? {} : { skillInvocation }),
         idempotency,
@@ -473,6 +491,7 @@ export class ApiService {
     try {
       const routing = this.dependencies.createCapability?.threadInputs;
       if (routing === undefined) throw new ApiFailure("not_found");
+      const userApp = await this.readUserApp(auth);
       const attachmentReferences = [...(input.attachments ?? [])];
       const fileReferences: FileReference[] = [];
       for (const reference of input.fileReferences ?? []) {
@@ -575,6 +594,7 @@ export class ApiService {
         scope: auth.scope,
         thread: thread.entity,
         fallbackRun,
+        ...(userApp === undefined ? {} : { userApp: true as const }),
         inputText,
         attachments: (attachments ?? []).map((attachment) => ({
           resourceId: attachment.resourceId,

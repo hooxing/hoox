@@ -83,7 +83,6 @@ function setInputValue(control: HTMLInputElement | HTMLTextAreaElement, value: s
 const legalDefinition: AgentDefinitionDto = {
   id: "agent_legal_compliance",
   status: "published",
-  availability: { mode: "all_tenants" },
   currentRevisionId: "arev_legal_3",
   generation: 5,
   createdAt: "2026-11-20T09:00:00.000Z",
@@ -93,7 +92,6 @@ const legalDefinition: AgentDefinitionDto = {
 const supportDefinition: AgentDefinitionDto = {
   id: "agent_support_engineer",
   status: "published",
-  availability: { mode: "all_tenants" },
   currentRevisionId: "arev_support_2",
   generation: 3,
   createdAt: "2026-11-22T09:00:00.000Z",
@@ -103,7 +101,6 @@ const supportDefinition: AgentDefinitionDto = {
 const draftDefinition: AgentDefinitionDto = {
   id: "agent_bid_proposal",
   status: "draft",
-  availability: { mode: "all_tenants" },
   generation: 1,
   createdAt: "2026-11-30T09:00:00.000Z",
   updatedAt: "2026-12-01T08:00:00.000Z",

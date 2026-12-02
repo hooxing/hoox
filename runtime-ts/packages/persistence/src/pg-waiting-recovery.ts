@@ -10,6 +10,7 @@ import {
 import type { ExecutionScope } from "@hoox/run-contracts";
 import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
 import type { Pool, PoolClient } from "pg";
+import { isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import { withTenantTransaction } from "./postgres.js";
 
 export interface PgWaitingCheckpointInput {
@@ -624,6 +625,8 @@ class PgWaitingRecoveryStoreImpl {
         input.checkpointId,
       );
       if (existing === undefined) return { outcome: "not_found" as const };
+      if (await isSupersededUserAppRun(client, input.scope))
+        return { outcome: "resolved" as const };
       const state = await client.query<{ database_now: Date; waiting: boolean }>(
         `SELECT clock_timestamp() AS database_now,
           EXISTS(SELECT 1 FROM runs run JOIN execution_attempts attempt
@@ -1618,7 +1621,14 @@ class PgWaitingRecoveryStoreImpl {
        ) AS valid`,
       [row.tenant_id, row.attempt_id, row.run_id, row.attempt_generation],
     );
-    return current.rows[0]?.valid === true;
+    return (
+      current.rows[0]?.valid === true &&
+      !(await isSupersededUserAppRun(client, {
+        tenantId: row.tenant_id,
+        threadId: row.thread_id,
+        runId: row.run_id,
+      }))
+    );
   }
 
   async #lockRun(client: PoolClient, tenant: string, run: string): Promise<boolean> {

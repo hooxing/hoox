@@ -71,8 +71,10 @@ export function createIdentityAdminService(input: {
             ? {}
             : { smsWebhookSecret: command.smsWebhookSecret }),
           providers: command.providers,
+          ...(command.customOidc === undefined ? {} : { customOidc: command.customOidc }),
         },
         current?.secrets ?? { providerSecrets: {} },
+        current?.configuration.customOidc,
       );
       const outcome = await input.repository.save({
         actorUserId: context.actorUserId,

@@ -410,7 +410,7 @@ describe("后台控制 API", () => {
       id: "agent_transfer",
       status: "published" as const,
       generation: 1,
-      availability: { mode: "all_tenants" as const },
+
       currentRevisionId: "agent_transfer_revision",
       createdAt: "2026-11-20T00:00:00.000Z",
       updatedAt: "2026-11-20T00:00:00.000Z",

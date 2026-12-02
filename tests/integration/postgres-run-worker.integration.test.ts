@@ -82,7 +82,12 @@ import {
   bootstrapEvaluationRole,
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
-import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import {
+  loadMigrations,
+  migrateDown,
+  migrateUp,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -792,15 +797,21 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         allowDestructive: true,
         environment: "test",
       });
+      const lastOnlineMigration = (await loadMigrations()).find(
+        (migration) => migration.name === "admin_statistics_skill_rls",
+      );
+      if (!lastOnlineMigration) throw new Error("缺少 0055 前的在线迁移边界");
       const pausedMigrator = {
         async connect() {
           const client = await migrator.connect();
           return {
             release: client.release.bind(client),
             async query(sql: string, ...params: unknown[]) {
-              if (sql === "COMMIT")
+              const result = await Reflect.apply(client.query, client, [sql, ...params]);
+              if (sql === lastOnlineMigration.upSql)
                 try {
-                  // 执行完 0044、权限装配与校验；在锁还未释放时，从另一 Runtime 连接写入。
+                  // 0044 至 0054 不应阻塞写入；0055 另有运行表 DDL，不纳入这个在线迁移探针。
+                  await verifyRuntimeAccessOnClient(client, security);
                   const locks = await client.query<{ relname: string; mode: string }>(
                     `SELECT c.relname,l.mode FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
                     JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -853,7 +864,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
                   probeFailure = error;
                   throw error;
                 }
-              return Reflect.apply(client.query, client, [sql, ...params]);
+              return result;
             },
           };
         },

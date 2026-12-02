@@ -4873,7 +4873,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
-  it("用户端迁移移除旧范围限制，回退只恢复升级前的范围", async () => {
+  it("AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围", async () => {
     const target = await createIsolatedMigrationTarget("user_app_scope_migration");
     const schema = target.context.schema;
     const runtimePool = createPostgresPool({

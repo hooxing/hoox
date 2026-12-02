@@ -44,10 +44,12 @@ jobs:
           cache: pnpm
       - name: 安装依赖与 Chromium
         run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: 安装 Chromium 信任库工具
+        run: sudo apt-get update && sudo apt-get install --yes libnss3-tools
       - name: 生成本次 Job 专用的 Keycloak TLS 证书
         run: |
           mkdir -p "$RUNNER_TEMP/hoox-oidc-e2e"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$RUNNER_TEMP/hoox-oidc-e2e/tls.key" -out "$RUNNER_TEMP/hoox-oidc-e2e/tls.crt" -subj "/CN=keycloak.example.com" -addext "subjectAltName=DNS:keycloak.example.com"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$RUNNER_TEMP/hoox-oidc-e2e/tls.key" -out "$RUNNER_TEMP/hoox-oidc-e2e/tls.crt" -subj "/CN=keycloak.example.com" -addext "subjectAltName=DNS:keycloak.example.com" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign,digitalSignature" -addext "extendedKeyUsage=serverAuth"
           chmod 0644 "$RUNNER_TEMP/hoox-oidc-e2e/tls.key"
           echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hoox-oidc-e2e/tls.crt" >> "$GITHUB_ENV"
       - name: 真实 Keycloak OIDC 登录端到端测试
@@ -61,6 +63,7 @@ jobs:
           docker rm --force "hoox-keycloak-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 2>/dev/null || true
           if [ -f "$RUNNER_TEMP/hoox-oidc-e2e/quickstart-created" ] && [ -f .env ]; then pnpm quickstart:clean -- --yes && rm .env; fi
           sudo sed -i '/hoox-oidc-e2e$/d' /etc/hosts
+          certutil -D -d sql:$HOME/.pki/nssdb -n "Hoox OIDC E2E" 2>/dev/null || true
           sudo rm -f /usr/local/share/ca-certificates/hoox-oidc-e2e.crt
           sudo update-ca-certificates
           rm -rf "$RUNNER_TEMP/hoox-oidc-e2e"

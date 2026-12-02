@@ -21,6 +21,7 @@ let quickstartStarted = false;
 let quickstartCleanupFailed = false;
 let hostsAdded = false;
 let certTrusted = false;
+let browserCertTrusted = false;
 const api = "http://127.0.0.1:3001";
 const adminApi = "http://127.0.0.1:3003";
 const appUrl = "http://127.0.0.1:4173/app";
@@ -86,6 +87,22 @@ async function startKeycloak() {
   run("sudo", ["install", "-m", "0644", join(temp, "tls.crt"), trustFile]);
   run("sudo", ["update-ca-certificates"]);
   certTrusted = true;
+  const nssDatabase = join(process.env.HOME, ".pki/nssdb");
+  run("mkdir", ["-p", nssDatabase]);
+  if (spawnSync("certutil", ["-L", "-d", `sql:${nssDatabase}`], { stdio: "ignore" }).status !== 0)
+    run("certutil", ["-N", "--empty-password", "-d", `sql:${nssDatabase}`]);
+  run("certutil", [
+    "-A",
+    "-d",
+    `sql:${nssDatabase}`,
+    "-n",
+    "Hoox OIDC E2E",
+    "-t",
+    "C,,",
+    "-i",
+    join(temp, "tls.crt"),
+  ]);
+  browserCertTrusted = true;
   const hosts = await readFile("/etc/hosts", "utf8");
   if (hosts.split(String.fromCharCode(10)).some((entry) => entry.split(/\s+/u).includes(host)))
     throw new Error(`${host} already has an /etc/hosts entry`);
@@ -302,7 +319,7 @@ async function assertStateMismatch() {
 async function browserLogin(email) {
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ ignoreHTTPSErrors: false });
+    const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(appUrl, { waitUntil: "networkidle" });
     const loginButton = page.getByRole("button", { name: "Keycloak E2E 登录", exact: true });
@@ -398,6 +415,13 @@ try {
       { stdio: "inherit" },
     );
     if (cleanHosts.status !== 0) process.exitCode = 1;
+  }
+  if (browserCertTrusted) {
+    spawnSync(
+      "certutil",
+      ["-D", "-d", `sql:${join(process.env.HOME, ".pki/nssdb")}`, "-n", "Hoox OIDC E2E"],
+      { stdio: "inherit" },
+    );
   }
   if (certTrusted) {
     spawnSync("sudo", ["rm", "-f", trustFile], { stdio: "inherit" });

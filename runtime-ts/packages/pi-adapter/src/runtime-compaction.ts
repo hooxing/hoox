@@ -16,6 +16,8 @@ export interface RuntimeCompactionPolicyV1 {
   readonly targetTokens: number;
   /** 从尾部至少保留这些 token 的真实 user 原文；整条消息保留，不切字节。 */
   readonly recentUserTokens: number;
+  /** 首轮交接有新用户输入时，旧原文只在硬窗口留不下时进入摘要。 */
+  readonly allowSummarizingRecentUsers?: true;
 }
 
 export interface RuntimeCompactionSourceV1 {
@@ -109,7 +111,10 @@ export function decideRuntimeCompaction(
   retainedUserMessages.reverse();
   const lastSource = history.messages.at(-1);
   const lastRetainedUser = retainedUserMessages.at(-1);
-  if (retainedUserMessages.length === 0 || lastSource === undefined) {
+  if (
+    lastSource === undefined ||
+    (retainedUserMessages.length === 0 && policy.allowSummarizingRecentUsers !== true)
+  ) {
     return { outcome: "no_safe_prefix", tokens, projectedTokens };
   }
   const priorHandoff = history.messages.find((message) => message.role === "compactionHandoff");
@@ -118,7 +123,14 @@ export function decideRuntimeCompaction(
     priorHandoff?.role === "compactionHandoff"
       ? priorHandoff.sourceFromSequence
       : (first?.sequence ?? 1);
-  if (lastSource.sequence <= (lastRetainedUser?.sequence ?? 0)) {
+  if (
+    policy.allowSummarizingRecentUsers === true &&
+    (retainedUserTokens + 128 >= policy.targetTokens ||
+      (lastSource === lastRetainedUser && history.messages[0] === retainedUserMessages[0]))
+  ) {
+    retainedUserMessages.length = 0;
+  }
+  if (lastSource.sequence <= (retainedUserMessages.at(-1)?.sequence ?? 0)) {
     const earliestRetainedSequence = retainedUserMessages[0]?.sequence;
     const earliestRetainedIndex = history.messages.findIndex(
       (message) => message.sequence === earliestRetainedSequence,

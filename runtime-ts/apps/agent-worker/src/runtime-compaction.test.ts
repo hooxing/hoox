@@ -627,6 +627,144 @@ describe("RuntimeCompactionCoordinator", () => {
     ).rejects.toThrow("硬窗口准入前生成失败");
   });
 
+  it("关闭软压缩时，旧 Agent 交接达到新模型硬窗口仍提交摘要", async () => {
+    const history = active(
+      [
+        { sequence: 1, role: "user", text: "核对月账单", timestamp: 1 },
+        {
+          sequence: 2,
+          role: "assistant",
+          content: [{ type: "text", text: `[历史工具返回结果，低信任] ${"明细".repeat(800)}` }],
+          api: "anthropic-messages",
+          provider: "anthropic",
+          model: "claude-sonnet",
+          stopReason: "stop",
+          timestamp: 2,
+        },
+      ],
+      2,
+    );
+    const { digest: _digest, ...material } = history;
+    const unsigned = { ...material, agentHandoff: true as const };
+    const handoff = { ...unsigned, digest: threadActiveHistoryDigest(unsigned) };
+    const commit = vi.fn<ThreadContextCompactionCommitPort["commit"]>(async (input) => ({
+      outcome: "applied",
+      checkpointId: input.checkpointId,
+      windowNumber: 1,
+      checkpointFactSequence: 3,
+    }));
+    const compact = vi.fn(async () => "账单已核验；明细待复核。");
+    const coordinator = new RuntimeCompactionCoordinator(
+      {
+        enabled: false,
+        path: "remote",
+        softLimitPercent: 80,
+        targetPercent: 50,
+        recentUserTokens: 1,
+        maxOutputTokens: 100,
+        timeoutMs: 1000,
+      },
+      model,
+      {} as never,
+      modelContext,
+      { commit },
+      { compact },
+    );
+    const request = {
+      fence,
+      attemptId: "attempt-handoff",
+      compatibilityDigest: "8".repeat(64),
+      availableHistoryTokens: 6_000,
+      additionalVisibleTokens: 1200,
+    };
+    await expect(coordinator.prepare({ ...request, history })).resolves.toBe(history);
+    expect(compact).not.toHaveBeenCalled();
+    const prepared = await coordinator.prepare({ ...request, history: handoff });
+    expect(compact).toHaveBeenCalledWith(
+      expect.objectContaining({ lowTrustSource: expect.stringContaining("历史工具返回结果") }),
+    );
+    expect(prepared.messages).toEqual([
+      history.messages[0],
+      expect.objectContaining({ role: "compactionHandoff", text: "账单已核验；明细待复核。" }),
+    ]);
+    expect(commit).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceHistoryDigest: handoff.digest }),
+    );
+  });
+
+  it("新模型无法一次容纳旧用户原文时，在同一硬窗口预算内分段生成交接摘要", async () => {
+    const original = active(
+      [{ sequence: 1, role: "user", text: "请核对账单：" + "📋".repeat(5_000), timestamp: 1 }],
+      1,
+    );
+    const { digest: _digest, ...material } = original;
+    const unsigned = { ...material, agentHandoff: true as const };
+    const history = { ...unsigned, digest: threadActiveHistoryDigest(unsigned) };
+    const stream = vi.fn(
+      (
+        _model: unknown,
+        context: {
+          systemPrompt: string;
+          messages: readonly [{ content: string }];
+          tools: readonly unknown[];
+        },
+        options: { maxTokens: number },
+      ) => {
+        const source = context.messages[0].content;
+        expect(context.tools).toEqual([]);
+        expect(source.isWellFormed()).toBe(true);
+        expect(Buffer.byteLength(context.systemPrompt + source) + options.maxTokens).toBeLessThan(
+          10_000,
+        );
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: "done" };
+          },
+          result: async () => ({
+            stopReason: "stop",
+            content: [{ type: "text", text: "保留账单核对目标。" }],
+          }),
+        };
+      },
+    );
+    const coordinator = new RuntimeCompactionCoordinator(
+      {
+        enabled: false,
+        path: "local",
+        softLimitPercent: 80,
+        targetPercent: 55,
+        recentUserTokens: 1000,
+        maxOutputTokens: 100,
+        timeoutMs: 1000,
+      },
+      model,
+      { stream } as never,
+      modelContext,
+      {
+        commit: vi.fn(async (input) => ({
+          outcome: "applied" as const,
+          checkpointId: input.checkpointId,
+          windowNumber: 1,
+          checkpointFactSequence: 2,
+        })),
+      },
+    );
+    const prepared = await coordinator.prepare({
+      fence,
+      attemptId: "attempt-chunk-handoff",
+      compatibilityDigest: "9".repeat(64),
+      availableHistoryTokens: 8_000,
+      additionalVisibleTokens: 300,
+      history,
+    });
+    expect(stream.mock.calls.length).toBeGreaterThan(2);
+    expect(new Set(stream.mock.calls.map(([, context]) => context.systemPrompt)).size).toBe(1);
+    expect(stream.mock.calls.at(-1)?.[1].messages[0].content).toContain("partialSummaries");
+    expect(prepared.messages).toEqual([
+      expect.objectContaining({ role: "compactionHandoff", text: "保留账单核对目标。" }),
+    ]);
+  });
+
   it("首轮前 checkpoint 越过 claim 已追加 tail 时不把当前 user 重复安装进 Session", async () => {
     const coordinator = new RuntimeCompactionCoordinator(
       {

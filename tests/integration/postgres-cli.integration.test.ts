@@ -182,10 +182,10 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     if (!initial) throw new Error("CLI 测试缺少默认 Agent Revision");
     yaml = serializeAgentConfiguration({
       schemaVersion: 1,
-      definition: { id: "agent_cli_roundtrip", availability: { mode: "all_tenants" } },
+      definition: { id: "agent_cli_roundtrip" },
       revision: {
-        content: { ...initial.content, displayName: "CLI 往返测试" },
-        versionNotes: "占位测试配置",
+        content: { ...initial.content, displayName: "物流异常分流" },
+        versionNotes: "新增配送异常处理指引",
       },
     });
     directory = await mkdtemp(join(tmpdir(), "hoox-cli-postgres-"));

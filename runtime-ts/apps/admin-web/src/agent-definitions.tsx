@@ -2,8 +2,6 @@ import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
-  AdminSetAgentAvailability,
-  AgentDefinitionDto,
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
   AgentPinnedModelReferenceDto,
@@ -27,7 +25,6 @@ import {
   Typography,
 } from "antd";
 import {
-  type FormEvent,
   useCallback,
   useEffect,
   useId,
@@ -39,14 +36,7 @@ import {
 } from "react";
 import { subscribeAdminSession } from "./admin-session.js";
 import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
-import {
-  AgentDefinitionEditor,
-  AgentWorkbenchPreview,
-  AvailabilityFields,
-  allTenants,
-  availabilityText,
-  parseAvailability,
-} from "./agent-definition-editor.js";
+import { AgentDefinitionEditor, AgentWorkbenchPreview } from "./agent-definition-editor.js";
 import {
   AgentInlineEvaluationPanel,
   AgentPublishModal,
@@ -225,7 +215,6 @@ function SessionAgentDefinitionsPage({
   const [importResult, setImportResult] = useState<string>();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | keyof typeof agentStatusLabels>("all");
-  const [scopeFilter, setScopeFilter] = useState<"all" | "all_tenants" | "selected_tenants">("all");
 
   useLayoutEffect(() => {
     access.start();
@@ -478,7 +467,6 @@ function SessionAgentDefinitionsPage({
   const keyword = search.trim().toLocaleLowerCase();
   const filteredItems = items.filter(({ definition, revision }) => {
     if (statusFilter !== "all" && definition.status !== statusFilter) return false;
-    if (scopeFilter !== "all" && definition.availability.mode !== scopeFilter) return false;
     if (keyword) {
       const creatorName = formatAgentCreator(revision);
       const haystack =
@@ -495,7 +483,7 @@ function SessionAgentDefinitionsPage({
         <div>
           <Typography.Title level={2}>Agent 列表</Typography.Title>
           <Typography.Text type="secondary">
-            管理平台内所有 Agent 的发布状态、当前版本与租户开放范围。
+            管理平台内所有 Agent 的发布状态、当前版本。
           </Typography.Text>
         </div>
         {canManage && (
@@ -564,20 +552,6 @@ function SessionAgentDefinitionsPage({
                 ))}
               </fieldset>
             </div>
-            <label className="agent-scope-filter">
-              <span className="sr-only">按可用范围筛选</span>
-              <select
-                aria-label="按可用范围筛选"
-                value={scopeFilter}
-                onChange={(event) =>
-                  setScopeFilter(event.target.value as "all" | "all_tenants" | "selected_tenants")
-                }
-              >
-                <option value="all">全部可用范围</option>
-                <option value="all_tenants">全部租户</option>
-                <option value="selected_tenants">指定租户</option>
-              </select>
-            </label>
           </div>
           <div className="agent-table-wrap">
             <table className="agent-table">
@@ -585,7 +559,6 @@ function SessionAgentDefinitionsPage({
                 <col style={{ width: "21%" }} />
                 <col style={{ width: "10%" }} />
                 <col style={{ width: "24%" }} />
-                <col style={{ width: "14%" }} />
                 <col style={{ width: "15%" }} />
                 <col style={{ width: 210 }} />
               </colgroup>
@@ -594,7 +567,6 @@ function SessionAgentDefinitionsPage({
                   <th>Agent</th>
                   <th>状态</th>
                   <th>当前版本</th>
-                  <th>可用范围</th>
                   <th>最近更新</th>
                   <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
@@ -602,7 +574,7 @@ function SessionAgentDefinitionsPage({
               <tbody>
                 {filteredItems.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="agent-table-empty">
+                    <td colSpan={5} className="agent-table-empty">
                       没有符合条件的 Agent。
                     </td>
                   </tr>
@@ -665,7 +637,6 @@ function SessionAgentDefinitionsPage({
                             {versionLabel}
                           </span>
                         </td>
-                        <td>{availabilityText(definition.availability)}</td>
                         <td>
                           <div>{formatAgentTimestamp(definition.updatedAt)}</div>
                           {revision && (
@@ -980,7 +951,7 @@ function CreateAgent({
         saving={create.isPending}
         writeDisabled={writeLocked}
         onCancel={onBack}
-        onSave={async (content, availability = allTenants, versionNotes) => {
+        onSave={async (content, versionNotes) => {
           if (access.writeLock(permissionScope, "baseline")) return;
           await create.mutateAsync({
             id,
@@ -988,7 +959,6 @@ function CreateAgent({
             expectedGeneration: 0,
             content,
             ...(versionNotes === undefined ? {} : { versionNotes }),
-            availability,
           });
         }}
       />
@@ -1190,7 +1160,6 @@ function AgentHistory({
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [editingScope, setEditingScope] = useState(false);
   const [draftSession, setDraftSession] = useState<DraftEditSession>();
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
@@ -1532,18 +1501,13 @@ function AgentHistory({
     await mutation.mutateAsync(async () => {
       await writeDetail(kind, write);
       if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
-      setEditingScope(false);
       setRevokeWork(undefined);
       setDeactivateOpen(false);
       setNotice(message);
     });
   }
 
-  function saveDraft(
-    content: AgentRevisionContentDto,
-    _availability?: AdminSetAgentAvailability["availability"],
-    versionNotes?: string,
-  ) {
+  function saveDraft(content: AgentRevisionContentDto, versionNotes?: string) {
     if (!draftSession) return Promise.resolve();
     return run(
       async () => {
@@ -1771,9 +1735,7 @@ function AgentHistory({
                     {`Agent ID：${id}\n当前线上版本：${currentPublishedRevision ? `第 ${currentPublishedRevision} 版` : "暂无"}`}
                   </span>
                 }
-              >
-                <span className="agent-id-hint">{availabilityText(definition.availability)}</span>
-              </Tooltip>
+              ></Tooltip>
               <span>·</span>
               <span>更新于 {formatAgentTimestamp(definition.updatedAt)}</span>
             </div>
@@ -1871,7 +1833,6 @@ function AgentHistory({
               {publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "版本"}已发布上线
             </strong>
             <span>
-              当前对<strong>{availabilityText(definition.availability)}</strong>生效。
               {supersededDrafts.length > 0
                 ? `早期未发布的 ${supersededDrafts.length} 个草稿已自动收起并标为「已被取代」。`
                 : ""}
@@ -1893,7 +1854,7 @@ function AgentHistory({
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
       {transferError && <Alert type="error" showIcon title={transferError} />}
-      {mutation.isError && !editingScope && !revokeWork && !isEditing && (
+      {mutation.isError && !revokeWork && !isEditing && (
         <Alert
           type="error"
           showIcon
@@ -2022,7 +1983,6 @@ function AgentHistory({
                 <>
                   <div className="agent-kpi-label">状态</div>
                   <div className="agent-kpi-val">{agentStatusLabels[definition.status]}</div>
-                  <div className="agent-kpi-meta">{availabilityText(definition.availability)}</div>
                 </>
               )}
             </div>
@@ -2194,66 +2154,6 @@ function AgentHistory({
             </div>
 
             <div className="agent-col-stack">
-              <Card
-                title="可用范围"
-                extra={
-                  canManage &&
-                  !editingScope && (
-                    <Tooltip title={baselineLockReason}>
-                      <Button
-                        size="small"
-                        disabled={baselineLocked}
-                        onClick={() => setEditingScope(true)}
-                      >
-                        设置可用范围
-                      </Button>
-                    </Tooltip>
-                  )
-                }
-              >
-                {isDraftDirty && (
-                  <Typography.Text type="warning" style={{ fontSize: 12 }}>
-                    请先保存或放弃草稿，再修改可用范围。
-                  </Typography.Text>
-                )}
-                {editingScope && canManage ? (
-                  <AvailabilityEditor
-                    definition={definition}
-                    saving={busy}
-                    writeLocked={baselineLocked}
-                    onCancel={() => setEditingScope(false)}
-                    onSave={(availability) =>
-                      run(
-                        () =>
-                          api.setAgentAvailability(id, {
-                            availability,
-                            expectedGeneration: definition.generation,
-                          }),
-                        "可用范围已更新。",
-                      )
-                    }
-                  />
-                ) : (
-                  <div className="agent-fields">
-                    <strong>{availabilityText(definition.availability)}</strong>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {definition.availability.mode === "all_tenants"
-                        ? "当前对平台内全部租户开放。修改后立即影响新建对话可见性。"
-                        : "仅下列租户可在工作台或公开 API 中选择此 Agent："}
-                    </Typography.Text>
-                    {definition.availability.mode === "selected_tenants" && (
-                      <ul className="agent-tenant-chips">
-                        {definition.availability.tenantIds.map((tenantId) => (
-                          <li key={tenantId}>
-                            <code>{tenantId}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </Card>
-
               <Card
                 title="工作台展示预览"
                 extra={
@@ -2772,7 +2672,6 @@ function AgentHistory({
           session={session}
           definitionId={id}
           agentName={displayedName}
-          availabilityLabel={availabilityText(definition.availability)}
           currentPublishedRevision={currentPublishedRevision}
           revisionId={publishTarget.revisionId}
           revisions={items}
@@ -2911,52 +2810,6 @@ function RevisionHistoryRow({
         )}
       </Space>
     </li>
-  );
-}
-
-function AvailabilityEditor({
-  definition,
-  saving,
-  writeLocked,
-  onSave,
-  onCancel,
-}: {
-  readonly definition: AgentDefinitionDto;
-  readonly saving: boolean;
-  readonly writeLocked: boolean;
-  readonly onSave: (value: AdminSetAgentAvailability["availability"]) => Promise<void>;
-  readonly onCancel: () => void;
-}) {
-  const [mode, setMode] = useState<string>(definition.availability.mode);
-  const [text, setText] = useState(
-    definition.availability.mode === "selected_tenants"
-      ? definition.availability.tenantIds.join("\n")
-      : "",
-  );
-  const [error, setError] = useState<string>();
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving || writeLocked) return;
-    setError(undefined);
-    try {
-      await onSave(parseAvailability(mode, text));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "无法更新可用范围，请重试。");
-    }
-  }
-  return (
-    <form className="agent-form" onSubmit={(event) => void submit(event)}>
-      <AvailabilityFields mode={mode} text={text} onMode={setMode} onText={setText} />
-      {error && <Alert type="error" showIcon title={error} />}
-      <Space>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={writeLocked}>
-          保存可用范围
-        </Button>
-        <Button onClick={onCancel} disabled={saving}>
-          取消
-        </Button>
-      </Space>
-    </form>
   );
 }
 

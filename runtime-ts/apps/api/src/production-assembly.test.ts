@@ -51,6 +51,7 @@ vi.mock("@hoox/persistence/blob", async (importOriginal) => ({
 vi.mock("@hoox/persistence/postgres", () => ({
   PgInstallationRepository: class {},
   PgPublicBrandingRepository: class {},
+  PgPublicUserAppRepository: class {},
   createApiPersistenceRuntime: mocks.createApiPersistenceRuntime,
   createEvaluationProtectedAttachmentMaterializer: vi.fn(() => ({})),
 }));

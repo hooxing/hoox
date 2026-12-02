@@ -1,3 +1,8 @@
+import {
+  builtinLoginDisabled,
+  customIdentityProviderId,
+  identityProviderKeys,
+} from "@hoox/identity";
 import { userId } from "@hoox/domain";
 import {
   AccountProfileSuccessEnvelopeSchema,
@@ -61,15 +66,24 @@ export function registerAuthRoutes(
       { schema: { response: { 200: IdentityAuthConfigurationSuccessEnvelopeSchema } } },
       async (request) => {
         const configuration = await identity.publicConfiguration();
+        const builtinDisabled = builtinLoginDisabled(configuration);
         return success(request, {
-          emailPasswordEnabled: configuration.emailPasswordEnabled,
-          emailVerificationEnabled: configuration.emailVerificationEnabled,
-          registrationEnabled: configuration.registrationEnabled,
-          phoneEnabled: configuration.phoneEnabled,
-          providers: ["google", "github", "wechat", "qq"].map((key) => ({
+          emailPasswordEnabled: !builtinDisabled && configuration.emailPasswordEnabled,
+          emailVerificationEnabled: !builtinDisabled && configuration.emailVerificationEnabled,
+          registrationEnabled: !builtinDisabled && configuration.registrationEnabled,
+          phoneEnabled: !builtinDisabled && configuration.phoneEnabled,
+          providers: identityProviderKeys.map((key) => ({
             key,
-            enabled: configuration.providers[key as keyof typeof configuration.providers].enabled,
+            enabled: !builtinDisabled && configuration.providers[key].enabled,
           })),
+          ...(configuration.customOidc?.enabled === true
+            ? {
+                customOidc: {
+                  providerId: customIdentityProviderId,
+                  displayName: configuration.customOidc.displayName,
+                },
+              }
+            : {}),
         });
       },
     );

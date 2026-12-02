@@ -12,7 +12,6 @@
 | --- | --- | --- |
 | `schemaVersion` | 整数，固定为 `1` | 配置文件格式版本，与 Agent Revision 版本无关。 |
 | `definition.id` | Agent ID | 新建 Definition 时的 ID；导入新 Definition 时不能与现有 ID 冲突。 |
-| `definition.availability` | `all_tenants` 或 `selected_tenants` | Definition 可用范围；Tenant ID 必须已存在。 |
 | `revision.content.displayName` | 字符串，1–200 字符 | Agent 展示名称。 |
 | `revision.content.description` | 字符串，最多 2048 字符 | Agent 简介。 |
 | `revision.content.avatarRef` | 可选字符串，最多 512 字符 | 展示头像引用。 |
@@ -39,8 +38,6 @@
 schemaVersion: 1
 definition:
   id: agent_example
-  availability:
-    mode: all_tenants
 revision:
   content:
     displayName: 示例助手
@@ -94,4 +91,4 @@ revision:
 }
 ```
 
-`expectedGeneration` 对新 Definition 可省略或为 `0`；向已有 Definition 追加时必填。文件中的 Definition ID 与可用范围必须和目标一致。`dryRun: true` 校验格式、管理权限、Agent ID/目标状态、模型凭据引用和外部工具版本，不创建草稿、不写导入审计。`selected_tenants` 中 Tenant ID 是否仍存在由数据库外键在实际导入事务中确认；为避免越过 Tenant RLS，dry-run 不直接探测 Tenant 表。校验成功返回 `data.valid: true`；失败返回 `data.valid: false` 和带 `path`、`code`、`message` 的 `errors`。实际导入将 `dryRun` 设为 `false`，成功响应包含新草稿；已发布 Revision 不变，导入不会自动发布。实际失败以 `400` 和 `validationErrors` 返回结构化字段错误。
+`expectedGeneration` 对新 Definition 可省略或为 `0`；向已有 Definition 追加时必填。文件中的 Definition ID 必须和目标一致；导入忽略旧文件的 `definition.availability`，导出不包含该字段。`dryRun: true` 校验格式、管理权限、Agent ID/目标状态、模型凭据引用和外部工具版本，不创建草稿、不写导入审计。校验成功返回 `data.valid: true`；失败返回 `data.valid: false` 和带 `path`、`code`、`message` 的 `errors`。实际导入将 `dryRun` 设为 `false`，成功响应包含新草稿；已发布 Revision 不变，导入不会自动发布。实际失败以 `400` 和 `validationErrors` 返回结构化字段错误。

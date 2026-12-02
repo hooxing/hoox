@@ -25,7 +25,7 @@ MCP 接入的细节契约由 [MCP 与外部工具接入规范](mcp-and-external-
 
 | 方式 | 典型用户 | 需要 Hoox 提供 |
 | --- | --- | --- |
-| A. 后台配置，直接用 Hoox 工作台交付 | 企业内部团队、希望快速上线的业务方 | 后台编辑 Agent、不改代码接入工具、工作台选择 Agent、品牌定制 |
+| A. 后台配置，直接用 Hoox 工作台交付 | 企业内部团队、希望快速上线的业务方 | 后台编辑 Agent、不改代码接入工具、为用户端绑定 Agent、品牌定制 |
 | B. 把 Hoox 当作 Agent 后端（Headless） | 有自己产品和前端的公司 | 服务凭据、稳定公开 API、终端用户映射、事件流、Webhook、客户端工具、SDK |
 | C. Fork 并修改代码 | 需要深度定制的开发者 | 稳定的 Provider 与工具扩展点及其文档 |
 
@@ -51,7 +51,7 @@ A 和 B 的共同要求是**不修改 Hoox 代码**。凡是 A、B 用户需要�
 
 现有代码中的 `AgentThread` 表示 Run 内的 Root 或子 Agent 对话，与本文的新概念不同。为避免混淆，新概念固定命名为：
 
-- **AgentDefinition**：一个可交付的 Agent，有稳定 ID、名称和可用范围。
+- **AgentDefinition**：一个可交付的 Agent，有稳定 ID 和名称。
 - **AgentRevision**：AgentDefinition 的不可变版本，承载全部行为配置。
 - **RunAgentSnapshot**：Run 创建时固定的 AgentRevision 引用及其摘要。
 
@@ -80,17 +80,17 @@ AgentRevision 发布后不可原地修改。修改即创建新的草稿 Revision
 - **停用**：AgentDefinition 停用后不能创建新 Run；在途 Run 按快照继续完成。
 - **紧急撤销**：撤销某个 Revision 后，使用它的在途 Run 在下一个安全点失败关闭，不静默替换为其他 Revision。
 
-发布、停用和撤销使用与现有控制面相同的幂等键、`expectedGeneration` 和审计。
+发布、停用和撤销使用与现有控制面相同的幂等键、`expectedGeneration` 和审计。用户端开启时，停用绑定 Agent 或撤销其当前版本前须改绑或关闭用户端。
 
-### 4.4 所有权与可用范围
+### 4.4 所有权与使用权
 
-AgentDefinition 只归平台所有，由具有 Agent 管理角色的管理员创建和发布，模式与 Skill 中心一致。每个 AgentDefinition 声明可用范围：全部 Tenant，或指定的个人/团队 Tenant。个人和团队（包括团队 Owner/Admin）只有使用权，**不能创建、编辑或发布 AgentDefinition**；这是产品边界，不是首版暂缓的功能。
+AgentDefinition 只归平台所有，由具有 Agent 管理角色的管理员创建和发布，模式与 Skill 中心一致。API Key 可以在自身 Tenant 内使用任一已发布 Agent；用户端由管理员绑定一个已发布 Agent。个人和团队（包括团队 Owner/Admin）只有使用权，**不能创建、编辑或发布 AgentDefinition**；这是产品边界，不是首版暂缓的功能。
 
 安装初始化和迁移必须创建一个内置的**默认 Agent**，其指令、工具和模型设置与当前行为等价。已有 Thread 绑定到默认 Agent。默认 Agent 可以编辑，但不能删除。
 
 ### 4.5 Thread 与 Run 的绑定
 
-- Thread 创建时绑定一个 AgentDefinition，之后不可更改。
+- Thread 记录创建时的 AgentDefinition，不回写历史。API Key 的 Run 沿用该 Agent；用户端新 Run 按受理时的当前绑定选择 Agent。
 - 每个 Run 创建时，在与 `RunSkillSnapshot` 相同的事务边界内写入 `RunAgentSnapshot`，固定当时已发布的 AgentRevision。
 - 同一 Run 的重试、恢复 Attempt 和子 Agent 只读取快照，不反查当前 Revision。快照缺失或摘要不匹配时失败关闭。
 - 同一 Thread 的后续 Run 可以使用更新后的 Revision。历史中出现当前 Revision 不再提供的工具调用时，上下文按历史事实呈现，不得让模型以为该工具仍可调用。

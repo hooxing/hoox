@@ -7,6 +7,7 @@ import {
 import { createHash } from "node:crypto";
 
 export interface RunAgentSnapshot {
+  readonly userApp?: true;
   readonly definitionId: string;
   readonly revisionId: string;
   readonly revisionDigest: Sha256Digest;

@@ -33,11 +33,23 @@
 
 路径中的 `/me` 表示以当前认证用户发起操作，不必然表示数据属于全局个人空间；最终作用域仍由该路由的 `TenantScope` 和业务校验决定。
 
+## 用户端设置
+
+`GET /v1/public/user-app` 不要求登录；开启时 `data` 为 `{ enabled: true, agent }`。`agent` 含 `id`、`displayName`、`description`、`suggestedQuestions` 和可选的 `avatarRef`、`welcomeMessage`。关闭时该接口与 `/`、`/app` 页面返回 404；后台和 API Key 调用不受影响。
+
+后台 `GET /v1/admin/control/user-app` 返回 `{ enabled, agentDefinitionId, generation, agent? }`。`PUT` 接受 `{ enabled, agentDefinitionId, expectedGeneration, requestId }`，返回相同结构。首次安装默认开启并绑定 `agent_default`。启用或改绑必须指向已发布的 Agent。关闭可以保留现有绑定。重试须使用相同请求 ID 与原始请求；代数过期或复用同一 ID 提交不同内容返回 409。开启时停用绑定 Agent 或撤销其当前版本返回 `409 AGENT_BOUND_TO_USER_APP`；先改绑或关闭用户端。
+
+## 自定义身份源
+
+`GET / PUT /v1/admin/control/identity` 的 `customOidc` 支持 `protocol: "oidc"`（设置 `issuerUrl`）和 `protocol: "oauth2"`（设置 `authorizationUrl`、`tokenUrl` 和 `userInfoUrl`）。两种协议均需 `enabled`、`displayName`、`clientId`、`scopes`、`disableBuiltinLogin`，可以选择 `tokenEndpointAuth` 为 `client_secret_basic` 或 `client_secret_post`。`clientSecret` 只写不读，响应以 `secretConfigured` 表示已配置。客户端或身份端点变更后必须写入新密钥；未变更时可省略。省略整个 `customOidc` 保留原配置，提交 `enabled: false` 停用。
+
+`GET /v1/auth/config` 在身份源启用时返回 `customOidc: { providerId: "custom", displayName }`。浏览器发起 `POST /api/auth/sign-in/social`，在请求体中传入 `provider: "custom"`。身份提供方的回调地址为 Better Auth 对外基址下的 `/api/auth/callback/custom`，应包含部署实际使用的代理前缀。详细信任边界见[身份、账号与会话](../architecture/identity-and-session.md)。
+
 ## Agent 与 Thread 创建
 
-`GET /v1/agents` 使用当前已认证 Tenant 返回可用的已发布 Agent，API Key 需要 `threads:read` 作用域。响应 `data.items` 中每项只包含 `id`、`displayName`、`description`、可选 `avatarRef`、可选 `welcomeMessage` 和 `suggestedQuestions`；Operator 指令、草稿与 Revision 管理信息不会返回。结果受 Tenant RLS 可见性约束。
+`GET /v1/agents` 在已认证 Tenant 下返回平台已发布 Agent，API Key 需要 `threads:read` 作用域。响应 `data.items` 中每项只包含 `id`、`displayName`、`description`、可选 `avatarRef`、可选 `welcomeMessage` 和 `suggestedQuestions`；Operator 指令、草稿与 Revision 管理信息不会返回。目录不按空间过滤；会话、密钥权限和数据访问仍受其原有的 Tenant 隔离约束。
 
-创建 Thread 时可在原有标题之外传入 `agentDefinitionId`：
+API Key 创建 Thread 时可在标题之外传入 `agentDefinitionId`：
 
 ```http
 POST /v1/threads
@@ -47,7 +59,7 @@ Content-Type: application/json
 {"title":"整理客户反馈","agentDefinitionId":"agent_support"}
 ```
 
-省略该字段时仍绑定 `agent_default`。成功响应的 Thread DTO 带有 `agentDefinitionId`。RLS 不可见的定义（包括不存在、跨 Tenant、不在可用范围和已停用定义）统一返回 `404 NOT_FOUND`，不区分原因；仅定义仍可见但没有可用的已发布 Revision 时返回 `409 AGENT_REVISION_UNAVAILABLE`。已有 Thread 创建 Run 时沿用 A3 的该 409 语义。新建 Thread 不会改写已有 Thread 的 Agent 绑定。
+省略该字段时仍绑定 `agent_default`。成功响应的 Thread DTO 带有 `agentDefinitionId`。不存在或未发布的 Agent 返回 `404 NOT_FOUND`；仅定义仍可见但没有可用的已发布 Revision 时返回 `409 AGENT_REVISION_UNAVAILABLE`。通过用户会话从用户端创建 Thread 时，服务端按当前绑定选择 Agent，不采纳 `agentDefinitionId`。用户端的新 Run 以受理时当前绑定为准；API Key Run 沿用 Thread 初始 Agent。无论哪种方式都不回写既有 Thread 的初始绑定。
 
 ## 后台 Agent 固定模型
 

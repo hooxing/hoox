@@ -1,3 +1,4 @@
+import { UserAppSettingsError } from "./pg-user-app.js";
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT } from "@hoox/admin-control";
 import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
@@ -147,6 +148,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
           tenantId: input.scope.tenantId,
           threadId: input.run.threadId,
           runId: input.run.id,
+          ...(input.userApp ? { userApp: true as const } : {}),
           userId: input.scope.userId,
           ...(input.skillInvocation === undefined
             ? {}
@@ -248,6 +250,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         const replay = await this.readReplay(input);
         if (replay !== undefined) return replay;
       }
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "原子创建 Run 与投递 Outbox");
     }
   }

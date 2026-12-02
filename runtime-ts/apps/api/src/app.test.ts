@@ -564,6 +564,7 @@ function fixture(
     readonly installation?: ApiDependencies["installation"];
     readonly demoAdminUserId?: string;
     readonly agentDefinitions?: ApiDependencies["agentDefinitions"];
+    readonly publicUserApp?: ApiDependencies["publicUserApp"];
     readonly playground?: ApiDependencies["playground"];
     readonly evaluationCommand?: ApiDependencies["evaluationCommand"];
     readonly evaluationAttachmentCommand?: ApiDependencies["evaluationAttachmentCommand"];
@@ -648,6 +649,7 @@ function fixture(
       ? { evaluationAttachmentCommand: options.evaluationAttachmentCommand }
       : {}),
     ...(options.playground ? { playground: options.playground } : {}),
+    ...(options.publicUserApp === undefined ? {} : { publicUserApp: options.publicUserApp }),
     agentDefinitions:
       options.agentDefinitions ??
       ({
@@ -1089,6 +1091,39 @@ describe("工作台 Agent 路由", () => {
     expect(result.statusCode).toBe(400);
     expect(state.threads.size).toBe(0);
     expect(state.runs.size).toBe(0);
+  });
+
+  it("公开用户端入口只返回展示字段；会话创建忽略客户端指定的 Agent，关闭返回 404", async () => {
+    const agent = {
+      id: "agent_orders",
+      displayName: "订单助手",
+      description: "跟进发货与售后",
+      welcomeMessage: "你好，想查询哪份订单？",
+      suggestedQuestions: ["汇总本周待发货订单"],
+      operatorInstructions: "不应公开",
+    };
+    const read = vi.fn<NonNullable<ApiDependencies["publicUserApp"]>["read"]>();
+    read.mockResolvedValue({ enabled: true, agent });
+    const { app } = fixture({ publicUserApp: { read } });
+    openApps.push(app);
+    const publicResponse = await app.inject({ method: "GET", url: "/v1/public/user-app" });
+    expect(publicResponse.statusCode).toBe(200);
+    expect(publicResponse.headers["cache-control"]).toBe("no-store");
+    expect(publicResponse.json().data).toMatchObject({ enabled: true, agent: { id: agent.id } });
+    expect(publicResponse.json().data.agent).not.toHaveProperty("operatorInstructions");
+    const create = () =>
+      app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        headers: { authorization: "Bearer token-a", "idempotency-key": "customer-order-review" },
+        payload: { title: "归档待发货订单", agentDefinitionId: "agent_missing" },
+      });
+    const created = await create();
+    expect(created.statusCode).toBe(200);
+    expect(created.json().data.agentDefinitionId).toBe(agent.id);
+    read.mockResolvedValue(undefined);
+    expect((await app.inject({ method: "HEAD", url: "/v1/public/user-app" })).statusCode).toBe(404);
+    expect((await create()).statusCode).toBe(404);
   });
 
   it("仅返回展示字段，并将选中 Agent 固定到新 Thread", async () => {

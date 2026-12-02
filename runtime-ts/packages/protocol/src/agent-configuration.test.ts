@@ -8,7 +8,7 @@ import {
 
 const configuration = {
   schemaVersion: 1 as const,
-  definition: { id: "agent_example", availability: { mode: "all_tenants" as const } },
+  definition: { id: "agent_example" },
   revision: {
     content: {
       displayName: "示例 Agent",
@@ -61,6 +61,28 @@ describe("Agent YAML 配置文件", () => {
         revision: { content: { ...configuration.revision.content, replyLanguage: "zh-CN" } },
       }),
     ).toThrow(AgentConfigurationError);
+  });
+
+  it("只在导入时忽略旧版可用范围，不放宽其他字段校验", () => {
+    const yaml = serializeAgentConfiguration(configuration);
+    const legacy = yaml.replace(
+      "  id: agent_example",
+      "  id: agent_example\n  availability:\n    mode: selected_tenants\n    tenantIds: [tenant_warehouse]",
+    );
+    expect(parseAgentConfiguration(legacy)).toEqual(parseAgentConfiguration(yaml));
+    expect(serializeAgentConfiguration(parseAgentConfiguration(legacy))).not.toContain(
+      "availability",
+    );
+    expect(
+      errors(
+        legacy.replace(
+          "    tenantIds: [tenant_warehouse]",
+          "    tenantIds: [tenant_warehouse]\n  unsupported: value",
+        ),
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ path: "/definition/unsupported", code: "UNKNOWN_FIELD" }),
+    );
   });
 
   it("只导出引用和配置，不会夹带秘密字段或值", () => {

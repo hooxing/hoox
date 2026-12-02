@@ -1,4 +1,4 @@
-import { tenantId, validateAgentRevisionContent } from "@hoox/domain";
+import { validateAgentRevisionContent } from "@hoox/domain";
 import { createHash } from "node:crypto";
 import {
   AgentDefinitionAccessError,
@@ -18,8 +18,6 @@ import {
   AdminRevokeAgentRevisionSchema,
   type AdminSaveAgentRevision,
   AdminSaveAgentRevisionSchema,
-  type AdminSetAgentAvailability,
-  AdminSetAgentAvailabilitySchema,
   AgentDefinitionDtoSchema,
   AgentDefinitionResponseSchema,
   AgentRevisionDtoSchema,
@@ -41,12 +39,6 @@ type DefinitionPath = { definitionId: string };
 type RevisionPath = DefinitionPath & { revisionId: string };
 type ImportPath = { definitionId?: string };
 type ImportBody = { yaml: string; dryRun: boolean; expectedGeneration?: number };
-
-function availability(value: AdminSetAgentAvailability["availability"]) {
-  return value.mode === "selected_tenants"
-    ? { mode: value.mode, tenantIds: value.tenantIds.map(tenantId) }
-    : value;
-}
 
 export function registerAgentDefinitionRoutes(
   app: FastifyInstance,
@@ -110,7 +102,6 @@ export function registerAgentDefinitionRoutes(
         schemaVersion: 1,
         definition: {
           id: result.definition.id,
-          availability: result.definition.availability,
         },
         revision: {
           content: result.revision.content,
@@ -182,12 +173,10 @@ export function registerAgentDefinitionRoutes(
       if (request.body.dryRun) return success(request, { valid: false, errors: validationErrors });
       throw new AgentConfigurationError(validationErrors);
     }
-    const importedAvailability = availability(imported.definition.availability);
     if (request.body.dryRun) {
       try {
         await agents.validateImport(actorUserId, {
           id: imported.definition.id,
-          availability: importedAvailability,
           content,
           ...(definitionId === undefined ? {} : { definitionId }),
           ...(request.body.expectedGeneration === undefined
@@ -201,10 +190,7 @@ export function registerAgentDefinitionRoutes(
             valid: false,
             errors: [
               {
-                path:
-                  error.message.includes("Tenant") || error.message.includes("可用范围")
-                    ? "/definition/availability"
-                    : "/revision/content",
+                path: "/revision/content",
                 code: "REFERENCE_INVALID",
                 message: error.message,
               },
@@ -219,18 +205,6 @@ export function registerAgentDefinitionRoutes(
                 path: "/definition/id",
                 code: "CONFLICT",
                 message: "导入目标不存在、状态已变化或新建 ID 已被占用",
-              },
-            ],
-          });
-        }
-        if (error instanceof PersistenceError && error.code === "CONSTRAINT_VIOLATION") {
-          return success(request, {
-            valid: false,
-            errors: [
-              {
-                path: "/definition/availability",
-                code: "REFERENCE_INVALID",
-                message: "可用范围引用无效或已不存在",
               },
             ],
           });
@@ -255,7 +229,7 @@ export function registerAgentDefinitionRoutes(
           content,
           expectedGeneration: request.body.expectedGeneration as number,
           auditAction: "imported",
-          importDefinition: { id: imported.definition.id, availability: importedAvailability },
+          importDefinition: { id: imported.definition.id },
           ...(notes === undefined ? {} : { versionNotes: notes }),
         });
         return reply.code(201).send(success(request, result));
@@ -264,7 +238,6 @@ export function registerAgentDefinitionRoutes(
         actorUserId,
         idempotencyKey: idempotency,
         id: imported.definition.id,
-        availability: importedAvailability,
         revisionId,
         content,
         expectedGeneration: 0,
@@ -277,21 +250,9 @@ export function registerAgentDefinitionRoutes(
       if (error instanceof AgentDefinitionValidationError) {
         throw new AgentConfigurationError([
           {
-            path:
-              error.message.includes("Tenant") || error.message.includes("可用范围")
-                ? "/definition/availability"
-                : "/revision/content",
+            path: "/revision/content",
             code: "REFERENCE_INVALID",
             message: error.message,
-          },
-        ]);
-      }
-      if (error instanceof PersistenceError && error.code === "CONSTRAINT_VIOLATION") {
-        throw new AgentConfigurationError([
-          {
-            path: "/definition/availability",
-            code: "REFERENCE_INVALID",
-            message: "可用范围引用无效或已不存在",
           },
         ]);
       }
@@ -325,7 +286,6 @@ export function registerAgentDefinitionRoutes(
       const result = await agents.createDraft({
         ...(await command(request)),
         ...request.body,
-        availability: availability(request.body.availability),
       });
       return reply.code(201).send(success(request, result));
     },
@@ -390,26 +350,5 @@ export function registerAgentDefinitionRoutes(
         await agents.revoke({ ...context, ...request.params, ...request.body }),
       );
     },
-  );
-  app.put<{ Params: DefinitionPath; Body: AdminSetAgentAvailability }>(
-    `${base}/:definitionId/availability`,
-    {
-      preValidation: json,
-      schema: {
-        params: definitionPath,
-        body: AdminSetAgentAvailabilitySchema,
-        response: response(AgentDefinitionDtoSchema),
-      },
-    },
-    async (request) =>
-      success(
-        request,
-        await agents.setAvailability({
-          ...(await command(request)),
-          ...request.params,
-          ...request.body,
-          availability: availability(request.body.availability),
-        }),
-      ),
   );
 }

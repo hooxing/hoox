@@ -53,7 +53,7 @@ hoox push agent.yaml --definition agent_example --expected-generation 3 --json
 hoox push agent.yaml --definition agent_example --expected-generation 3 --dry-run
 ```
 
-不指定 `--definition` 时按 YAML 中的 ID 创建 Definition 及首个草稿；可省略 generation，或显式传 `0`。向已有 Definition 追加草稿时必须同时传目标 ID 和当前 generation；文件 ID 与可用范围必须匹配目标。成功输出 `definitionId`、`revisionId`、`status: draft` 和本次 `idempotencyKey`。**push 不自动发布，也不改变当前已发布 Revision。** `--dry-run` 只校验，不创建草稿。
+不指定 `--definition` 时按 YAML 中的 ID 创建 Definition 及首个草稿；可省略 generation，或显式传 `0`。向已有 Definition 追加草稿时必须同时传目标 ID 和当前 generation；文件 ID 必须匹配目标。成功输出 `definitionId`、`revisionId`、`status: draft` 和本次 `idempotencyKey`。**push 不自动发布，也不改变当前已发布 Revision。** `--dry-run` 只校验，不创建草稿。
 
 每次 push 自动生成一个 `Idempotency-Key`。单次命令对网络异常、超时、408、429、500、502、503、504 最多尝试三次，重试复用同一键和同一请求正文；其他 4xx 不重试。网络失败后的最终错误不意味着服务端一定未提交。不同命令调用会生成新键；不确定结果时先在后台核对草稿，再决定是否重新 push，不能把重跑整个命令当成同一幂等请求。
 

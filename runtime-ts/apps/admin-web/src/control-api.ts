@@ -16,7 +16,6 @@ import type {
   AdminCreateAgentDefinition,
   AdminRevokeAgentRevision,
   AdminSaveAgentRevision,
-  AdminSetAgentAvailability,
   AgentDefinitionDto,
   AgentRevisionDto,
   AdminControlOverviewDto,
@@ -373,13 +372,6 @@ export class AdminControlApi {
     });
   }
 
-  setAgentAvailability(id: string, input: AdminSetAgentAvailability): Promise<AgentDefinitionDto> {
-    return this.request(`${agentPath(id)}/availability`, {
-      method: "PUT",
-      body: JSON.stringify(input),
-    });
-  }
-
   overview(): Promise<AdminControlOverviewDto> {
     return this.request("/overview");
   }
@@ -638,7 +630,6 @@ export type AgentDefinitionApiContract = Pick<
   | "saveAgentRevision"
   | "deactivateAgentDefinition"
   | "revokeAgentRevision"
-  | "setAgentAvailability"
   | "exportAgentConfiguration"
   | "validateAgentConfiguration"
   | "importAgentConfiguration"

@@ -1,6 +1,7 @@
 import { rehydrateThread, type Thread } from "@hoox/domain";
 import type { QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { UserAppSettingsError } from "./pg-user-app.js";
 import type { IdempotentCreateResult, ThreadCreationPort } from "./ports.js";
 import {
   type Pool,
@@ -57,9 +58,14 @@ export class PgThreadCreation implements ThreadCreationPort {
         ]);
         const afterLockReplay = await this.readReplay(client, input);
         if (afterLockReplay !== undefined) return afterLockReplay;
-        const createdThread = await client.query(
+        const createdThread = await client.query<{ agent_definition_id: string }>(
           `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at,agent_definition_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+           ${
+             input.userApp
+               ? "SELECT $1,$2,$3,$4,$5,$6,$7,agent_definition_id FROM public_user_app_settings WHERE enabled AND agent IS NOT NULL"
+               : "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
+}
+           RETURNING agent_definition_id`,
           [
             input.scope.tenantId,
             input.thread.id,
@@ -68,10 +74,14 @@ export class PgThreadCreation implements ThreadCreationPort {
             input.thread.status,
             input.thread.createdAt,
             input.thread.updatedAt,
-            input.thread.agentDefinitionId,
+            ...(input.userApp ? [] : [input.thread.agentDefinitionId]),
           ],
         );
-        if (createdThread.rowCount !== 1) throw new TypeError("创建 Thread 未写入");
+        const selectedAgent = createdThread.rows[0]?.agent_definition_id;
+        if (selectedAgent === undefined) {
+          if (input.userApp) throw new UserAppSettingsError("disabled");
+          throw new TypeError("创建 Thread 未写入");
+        }
         const createdWorkspace = await client.query(
           `INSERT INTO workspaces(
              tenant_id,id,thread_id,current_revision_number,current_revision_id,lease_epoch,created_at,updated_at
@@ -104,7 +114,18 @@ export class PgThreadCreation implements ThreadCreationPort {
             input.thread.id,
           ],
         );
-        return { outcome: "created", entity: input.thread } as const;
+        return {
+          outcome: "created",
+          entity:
+            selectedAgent === input.thread.agentDefinitionId
+              ? input.thread
+              : rehydrateThread(
+                  { ...input.thread, agentDefinitionId: selectedAgent },
+                  input.tenant,
+                  input.user,
+                  input.membership,
+                ),
+        } as const;
       });
       committed = true;
       await this.options.afterCommit?.("create_thread");
@@ -120,6 +141,7 @@ export class PgThreadCreation implements ThreadCreationPort {
           throw mapPersistenceError(readbackError, "读取 Thread 创建恢复结果");
         }
       }
+      if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "原子创建 Thread 与 Workspace");
     }
   }

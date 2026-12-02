@@ -8,6 +8,7 @@ import {
   parseSiteOrigin,
   renderSitemap,
 } from "../runtime-ts/apps/web/landing-metadata.mjs";
+import { userAppClosed } from "../runtime-ts/apps/web/user-app-gate.mjs";
 
 const defaultRoot = fileURLToPath(new URL("../runtime-ts/apps/web/dist", import.meta.url));
 const root = resolve(process.env.STATIC_ROOT ?? defaultRoot);
@@ -32,6 +33,7 @@ const mimeTypes = new Map([
   [".woff2", "font/woff2"],
 ]);
 
+const apiOrigin = process.argv[2] ?? "http://127.0.0.1:3001";
 const index = join(root, "index.html");
 const robots = join(root, "robots.txt");
 const sitemap = join(root, "sitemap.xml");
@@ -61,7 +63,7 @@ function resolveRequestPath(url) {
   return hasWorkspace && !isLandingPath ? workspace : index;
 }
 
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
@@ -75,6 +77,10 @@ const server = createServer((request, response) => {
   }
   if (path === undefined || !existsSync(path)) {
     response.writeHead(404).end();
+    return;
+  }
+  if (hasWorkspace && (path === index || path === workspace) && (await userAppClosed(apiOrigin))) {
+    response.writeHead(404, { "Cache-Control": "no-store" }).end();
     return;
   }
   const extension = extname(path).toLowerCase();

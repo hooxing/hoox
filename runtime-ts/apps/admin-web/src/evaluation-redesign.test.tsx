@@ -27,7 +27,7 @@ function createAgentFixture(): AgentDefinitionApiContract {
     status: "published" as const,
     currentRevisionId: "rev_published",
     generation: 3,
-    availability: { mode: "all_tenants" as const },
+
     createdAt: timestamp,
     updatedAt: timestamp,
   };

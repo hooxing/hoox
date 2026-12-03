@@ -34,7 +34,6 @@ import {
   formatCoverageBadge,
   formatLatencyMs,
   formatPassRate,
-  formatTimestamp,
   formatUsageTokens,
   isAuthDenied,
   isBatchActive,
@@ -54,6 +53,7 @@ import {
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 
 type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
 

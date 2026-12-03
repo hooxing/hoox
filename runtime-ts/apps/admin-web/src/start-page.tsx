@@ -6,10 +6,10 @@ import type {
 } from "@hoox/protocol";
 import { Button, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
-import { formatAgentTimestamp } from "./agent-harness.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
+import { formatTimestamp } from "./format-time.js";
 
 const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
 
@@ -441,7 +441,7 @@ export function AdminStartPage({
                             : isPublished
                               ? "可通过 API Key 调用"
                               : "发布后可绑定用户端或供 API 调用"}{" "}
-                          · 更新于 {formatAgentTimestamp(definition.updatedAt)}
+                          · 更新于 {formatTimestamp(definition.updatedAt)}
                         </div>
                       </div>
                     </div>

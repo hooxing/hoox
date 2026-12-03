@@ -13,7 +13,6 @@ import type {
 import { useBranding } from "@hoox/ui-theme/branding";
 import { Alert, Button, Card, Input, Spin, Tag } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { formatAgentTimestamp } from "./agent-harness.js";
 import { BrandingSettings } from "./branding-settings.js";
 import {
   AdminControlApi,
@@ -39,6 +38,7 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
+import { formatTimestamp } from "./format-time.js";
 
 export type UserAppSettingsTab = "binding" | "auth" | "branding";
 
@@ -890,7 +890,7 @@ export function UserAppSettingsPage({
                               {revision?.versionNotes?.trim()
                                 ? `${revision.versionNotes.trim()} · `
                                 : ""}
-                              更新于 {formatAgentTimestamp(definition.updatedAt)}
+                              更新于 {formatTimestamp(definition.updatedAt)}
                             </div>
                           </div>
                         </div>

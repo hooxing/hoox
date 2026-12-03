@@ -50,7 +50,6 @@ import {
   computeBoundedLineDiff,
   createAgentDraftWorkspace,
   DEFAULT_DIFF_VISIBLE_LINES,
-  formatAgentTimestamp,
   groupConsecutiveDrafts,
   HARNESS_DEFAULT_DISPLAY_LABEL,
   isAgentDraftWorkspaceDirty,
@@ -78,12 +77,13 @@ import {
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 import { formatAgentCreator } from "./skill-version-format.js";
 import {
   isBoundToUserAppConflict,
   publicUserAppUrl,
-  USER_APP_FALLBACK_AGENT_ID,
   type UpdateUserAppSettingsInput,
+  USER_APP_FALLBACK_AGENT_ID,
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
@@ -737,7 +737,7 @@ function SessionAgentDefinitionsPage({
                           )}
                         </td>
                         <td>
-                          <div>{formatAgentTimestamp(definition.updatedAt)}</div>
+                          <div>{formatTimestamp(definition.updatedAt)}</div>
                           {revision && (
                             <div className="agent-muted-text agent-sub-meta">
                               {formatAgentCreator(revision)}
@@ -1943,7 +1943,7 @@ function AgentHistory({
                 <code className="agent-id-hint">{id}</code>
               </Tooltip>
               <span>·</span>
-              <span>更新于 {formatAgentTimestamp(definition.updatedAt)}</span>
+              <span>更新于 {formatTimestamp(definition.updatedAt)}</span>
             </div>
           </div>
         </div>
@@ -2143,8 +2143,7 @@ function AgentHistory({
                   />
                 </div>
                 <div className="agent-draft-banner-sub">
-                  {formatAgentCreator(latestDraft)} 创建于{" "}
-                  {formatAgentTimestamp(latestDraft.createdAt)}
+                  {formatAgentCreator(latestDraft)} 创建于 {formatTimestamp(latestDraft.createdAt)}
                   {latestDraft.changedSections && latestDraft.changedSections.length > 0
                     ? ` · 改动分区：${latestDraft.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
                     : ""}
@@ -2383,7 +2382,7 @@ function AgentHistory({
                               {item.id === onlineRevisionId && <Tag color="success">当前线上</Tag>}
                             </div>
                             <div className="agent-mini-rev-meta">
-                              {formatAgentTimestamp(item.createdAt)} · {formatAgentCreator(item)}
+                              {formatTimestamp(item.createdAt)} · {formatAgentCreator(item)}
                               {item.changedSections && item.changedSections.length > 0
                                 ? ` · 改动：${item.changedSections.map((sec) => sectionLabels[sec]).join("、")}`
                                 : item.revision === 1
@@ -3291,7 +3290,7 @@ function RevisionHistoryRow({
         </Space>
       </div>
       <div className="agent-rev-item-meta">
-        <span>{formatAgentTimestamp(item.createdAt)}</span>
+        <span>{formatTimestamp(item.createdAt)}</span>
         <span>·</span>
         <span>{formatAgentCreator(item)}</span>
       </div>

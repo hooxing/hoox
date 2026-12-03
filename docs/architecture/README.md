@@ -28,3 +28,4 @@
 ## 决策记录
 
 - [0001：Workspace 运行依赖环检查](adr/0001-workspace-runtime-dependency-dag.md)
+- [0002：统一部署 Sandbox Provider 选择](adr/0002-sandbox-provider-selection.md)

@@ -47,6 +47,7 @@ import {
   CubeSandboxGateway,
   E2BSandboxGateway,
   type RuntimeSandboxGateway,
+  parseSandboxProviderSelection,
   resolveCubeProxyRouting,
   type SandboxProviderKey,
   SandboxProviderRegistry,
@@ -256,20 +257,6 @@ export interface SchedulerProcessConfiguration {
   readonly shutdownTimeoutMilliseconds: number;
 }
 
-function parseSandboxProviderKey(value: string): SandboxProviderKey {
-  if (value === "cube" || value === "e2b" || value === "tencent-ags") return value;
-  throw new TypeError("SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b 或 tencent-ags");
-}
-
-function parseEnabledSandboxProviders(value: string): readonly SandboxProviderKey[] {
-  if (value === "") return Object.freeze([]);
-  const keys = value.split(",").map((item) => parseSandboxProviderKey(item.trim()));
-  if (keys.length === 0 || new Set(keys).size !== keys.length) {
-    throw new TypeError("SANDBOX_ENABLED_PROVIDERS 必须是非空且不重复的 Provider 列表");
-  }
-  return Object.freeze(keys);
-}
-
 function requireOptionalEnvironment(value: string | undefined, name: string): string {
   if (value === undefined) throw new TypeError(`${name} 在启用 E2B Provider 时必填`);
   return value;
@@ -355,15 +342,7 @@ export function parseSchedulerProcessEnvironment(
   if (parsed.runtimeEnvironment === "production") {
     assertProductionHttpsEndpoint(s3Endpoint, "S3_ENDPOINT");
   }
-  const defaultProviderKey = parseSandboxProviderKey(
-    parsed.values.SANDBOX_DEFAULT_PROVIDER ?? "cube",
-  );
-  const enabledProviderKeys = parseEnabledSandboxProviders(
-    parsed.values.SANDBOX_ENABLED_PROVIDERS ?? (parsed.values.CUBESANDBOX_API_URL ? "cube" : ""),
-  );
-  if (enabledProviderKeys.length > 0 && !enabledProviderKeys.includes(defaultProviderKey)) {
-    throw new TypeError("SANDBOX_DEFAULT_PROVIDER 必须包含在 SANDBOX_ENABLED_PROVIDERS 中");
-  }
+  const { defaultProviderKey, enabledProviderKeys } = parseSandboxProviderSelection(parsed.values);
   const e2b = enabledProviderKeys.includes("e2b")
     ? Object.freeze({
         apiKey: requireOptionalEnvironment(parsed.values.E2B_API_KEY, "E2B_API_KEY"),

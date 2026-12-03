@@ -84,7 +84,19 @@ describe("Scheduler 进程入口", () => {
       )
         delete env[key];
     }
-    expect(parseSchedulerProcessEnvironment(env).sandbox.enabledProviderKeys).toEqual([]);
+    expect(
+      parseSchedulerProcessEnvironment({
+        ...productionEnvironment(),
+        SANDBOX_ENABLED_PROVIDERS: "",
+      }).sandbox,
+    ).toMatchObject({
+      defaultProviderKey: "cube",
+      enabledProviderKeys: ["cube"],
+    });
+    expect(parseSchedulerProcessEnvironment(env).sandbox).toMatchObject({
+      defaultProviderKey: "cube",
+      enabledProviderKeys: [],
+    });
     expect(() =>
       parseSchedulerProcessEnvironment({ ...env, SANDBOX_ENABLED_PROVIDERS: "cube" }),
     ).toThrow("CUBESANDBOX_API_URL");
@@ -266,18 +278,31 @@ describe("Scheduler 进程入口", () => {
     ).toThrow("角色必须与");
   });
 
+  it.each([
+    [" ", "环境配置无效：INVALID:SANDBOX_ENABLED_PROVIDERS"],
+    ["cube, cube", "SANDBOX_ENABLED_PROVIDERS 必须是非空且不重复的 Provider 列表"],
+  ])("对非法部署 Provider 列表 %j 保留诊断", (enabled, message) => {
+    expect(() =>
+      parseSchedulerProcessEnvironment({
+        ...productionEnvironment(),
+        SANDBOX_ENABLED_PROVIDERS: enabled,
+      }),
+    ).toThrow(message);
+  });
+
   it("Scheduler 显式启用 E2B 时构造 Provider 路由配置", () => {
     const configuration = parseSchedulerProcessEnvironment({
       ...productionEnvironment(),
       SANDBOX_DEFAULT_PROVIDER: "e2b",
-      SANDBOX_ENABLED_PROVIDERS: "cube,e2b",
+      SANDBOX_ENABLED_PROVIDERS: "e2b, cube",
       E2B_API_KEY: "opaque-e2b-test-key",
     });
     expect(configuration.sandbox).toMatchObject({
       defaultProviderKey: "e2b",
-      enabledProviderKeys: ["cube", "e2b"],
+      enabledProviderKeys: ["e2b", "cube"],
       e2b: { apiKey: "opaque-e2b-test-key" },
     });
+    expect(Object.isFrozen(configuration.sandbox.enabledProviderKeys)).toBe(true);
   });
 
   it("Scheduler 支持部分显式 Proxy 配置，显式 scheme 优先于 443 默认", () => {

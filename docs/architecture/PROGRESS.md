@@ -7,4 +7,6 @@
 - 以 `main@4fd405a7` 为基线，核对 #172、#176 文件范围；完成架构地图、12 个审计维度、循环清单和任务池。
 - E01 将 Session 读取分类、当前 manifest 限额和完成结果的 Workspace Scope 比对归入既有包内支持模块，删除两边私有副本；实际 Worker 两条路径、历史限额和端口维持不变。不改前端源码、CI workflow、测试配置、HTTP 契约或数据库。
 - E02 在原 `deps:check` 增加内部运行依赖环检查，覆盖间接环、可选依赖、自依赖与非运行边；未新增 CI 或分析器。
-- 改动前 `corepack pnpm check` 通过格式、lint、构建及 `typecheck:built`，全量 Vitest 在此主机基线已有失败（9 文件、100 用例，涉及后台 Web、API 和 Pi PTC）。改动前窄范围行为基线 143/143 通过；PR 与复测结果待记录。下一轮优先复核 E03，必要时等待 #172/#176 后再碰重叠区域。
+- 改动前 `corepack pnpm check` 通过格式、lint、构建及 `typecheck:built`，全量 Vitest 在此主机基线已有失败（9 文件、100 用例，涉及后台 Web、API 和 Pi PTC）。改动前窄范围行为基线 143/143 通过。
+- 重构后 Workspace / Worker 等 178 个用例通过；依赖契约 12 个用例通过，旧检查上新增的间接环及可选依赖/自环测试按预期失败。
+- [PR #177](https://github.com/hooxing/hoox/pull/177) 的 Checks 是 CI 状态入口；不会将本地基线失败算作通过。下一轮从合并后的 `main` 复核 E03；CI 与团队/功能开关的重叠区域等 #172/#176 合并后处理。

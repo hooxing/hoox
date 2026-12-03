@@ -125,6 +125,17 @@ Remove-Item Env:RUN_PG_RUN_WORKER_INTEGRATION
 
 该命令会使用管理连接创建、迁移和清理隔离角色与 Schema，只能指向专用测试数据库。
 
+### PostgreSQL 集成套件清单
+
+`tests/integration/suites.json` 是 CI 选用 PostgreSQL 集成用例的唯一清单。每个 `*.integration.test.ts` 必须归属一个套件，或登记为延期并写明原因；新增未归属的文件时 `corepack pnpm check:integration-suites` 失败。按标题选择的文件，`check` 会用 `vitest list` 收集文件中的全部用例（不连接数据库），文件中出现清单之外的用例即失败。Job 名以 `nightly-` 开头的套件由定时工作流执行（`.github/workflows/nightly-integration.yml`），不进入 PR 门禁。执行单个套件时，脚本会按 JSON 报告核对每个声明的文件或标题确实执行且通过，零执行、静默跳过或改名都会失败：
+
+```powershell
+node scripts/integration-suites.mjs check
+node scripts/integration-suites.mjs run postgres-installation
+```
+
+安装套件需要先由 `corepack pnpm --filter @hoox/persistence prepare:ci:setup` 创建 `hoox_setup_ci` 空库（需 `SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE=true` 与 `SETUP_CI_DATABASE_PASSWORD`，且只能指向一次性测试库）；其余套件的环境变量与 CI 的 `m4-development-blackbox` 与 `postgres-integration` 任务一致。
+
 ### MinIO 集成
 
 ```powershell

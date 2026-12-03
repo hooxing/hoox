@@ -17,15 +17,20 @@ jobs:
   verify:
     name: 工程基线校验
     if: ${{ always() }}
-    needs: [engineering-checks]
+    needs: [engineering-checks, postgres-integration, browser-file-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 确认工程检查成功
+      - name: 确认工程检查与新增门禁成功
         env:
           ENGINEERING_RESULT: ${{ needs.engineering-checks.result }}
-        # 跳过、取消和失败都不能让兼容旧名称的合并门禁显示成功。
-        run: test "$ENGINEERING_RESULT" = success
+          POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
+          BROWSER_RESULT: ${{ needs.browser-file-preview.result }}
+        # 跳过、取消和失败都不能让兼容旧名称的合并门禁显示成功；新增的 PostgreSQL 与浏览器门禁同样纳入。
+        run: |
+          test "$ENGINEERING_RESULT" = success
+          test "$POSTGRES_INTEGRATION_RESULT" = success
+          test "$BROWSER_RESULT" = success
 
   engineering-checks:
     name: 工程构建与测试
@@ -58,6 +63,10 @@ jobs:
 
       - name: 校验公开 API OpenAPI 产物
         run: pnpm api:openapi:check
+
+      - name: 校验 PostgreSQL 集成测试套件清单
+        # 每个集成测试文件必须归属一个套件或延期记录；未归属的新文件在此失败。
+        run: pnpm check:integration-suites
 
       - name: 生产配置契约与依赖漏洞审计
         run: pnpm config:check:production && pnpm security:audit:production
@@ -215,36 +224,31 @@ jobs:
         # M4 套件结束会删除受限角色；快照验证先运行，随后 M4 仍从无 dist 状态启动。
         run: |
           pnpm build:m4-runtime-dependencies
-          pnpm exec vitest run --config vitest.integration.config.ts tests/integration/postgres-core.integration.test.ts -t "PostgreSQL Runtime 模型与模式快照"
+          node scripts/integration-suites.mjs run postgres-runtime-model-snapshot
 
-      - name: 验证 Agent 平台新增 PostgreSQL 集成测试
-        env:
-          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-        # 每个套件用管理连接自建并清理带随机后缀的隔离 Schema 与受限角色，不使用也不删除 m4_ci_* 角色。
-        # 新增套件时在 suites 数组中追加一行。
-        run: |
-          pnpm --filter "@hoox/persistence..." build
-          pnpm --filter "@hoox/api..." build
-          pnpm --filter "@hoox/admin-control-api^..." build
-          suites=(
-            tests/integration/postgres-admin-run-explorer.integration.test.ts
-            tests/integration/postgres-cli.integration.test.ts
-            tests/integration/postgres-evaluation-thread-import.integration.test.ts
-            tests/integration/sdk-public-api.integration.test.ts
-          )
-          pnpm exec vitest run --config vitest.integration.config.ts "${suites[@]}"
-
-      - name: 验证 AgentDefinition 迁移、默认 Agent 与 Thread 绑定权限
+      - name: 验证 Agent 平台 PostgreSQL 集成套件
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
-        # postgres-core 体量大，只运行 Agent 平台新增的用例；必须在 M4 删除受限角色之前执行。
+        # 每个套件的用例清单与执行结果由 tests/integration/suites.json 核对；新增套件时在清单中声明。
+        # 必须在 M4 删除受限角色之前执行。
         run: |
+          pnpm --filter "@hoox/persistence..." build
+          pnpm --filter "@hoox/api..." build
           pnpm --filter "@hoox/admin-control-api^..." build
-          pnpm exec vitest run --config vitest.integration.config.ts tests/integration/postgres-core.integration.test.ts tests/integration/postgres-demo-webhook.integration.test.ts -t "带数据旧库升级|Webhook|默认 Agent|AgentDefinition|后台 Agent 管理|RunAgentSnapshot|外部工具注册管理|外部工具密文|外部工具 Agent 选择投影|外部工具原始名称迁移|外部工具快照视图|API Key|集成 Membership|Key 无法认证|down 的 DDL 与 ACL 收敛失败|down 只有显式 test 授权|Agent 自带 Skill|评测|HTTP API 经真实 PostgreSQL RLS 隔离 Thread/Run 并完成取消"
+          node scripts/integration-suites.mjs run postgres-agent-platform
+
+      - name: 验证平台管理、CLI 与 SDK 公共入口
+        env:
+          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_RUNTIME_ROLE: m4_ci_runtime
+          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+        run: node scripts/integration-suites.mjs run postgres-platform-surfaces
 
       - name: 验证 ResourceFS PostgreSQL 来源隔离与历史目录
         env:
@@ -253,7 +257,7 @@ jobs:
           DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
-        run: pnpm exec vitest run --config vitest.integration.config.ts tests/integration/postgres-resource.integration.test.ts
+        run: node scripts/integration-suites.mjs run postgres-resource
 
       - name: 验证 Rollout 流锁后的双租约与 PTC journal
         env:
@@ -262,7 +266,7 @@ jobs:
           DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
-        run: pnpm exec vitest run --config vitest.integration.config.ts tests/integration/postgres-ptc-rollout.integration.test.ts tests/integration/postgres-waiting-recovery.integration.test.ts
+        run: node scripts/integration-suites.mjs run postgres-runtime-recovery
 
       - name: 启动 Skill Center 对象存储
         # MinIO 开源版已归档；使用与本地验证一致的 SeaweedFS 4.53（按镜像摘要固定）提供真实 S3 语义
@@ -299,7 +303,7 @@ jobs:
           SKILL_PUBLISHER_S3_ACCESS_KEY_ID: ci-s3-placeholder
           SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY: ci-s3-placeholder-secret
           SKILL_PUBLISHER_S3_FORCE_PATH_STYLE: "true"
-        run: pnpm exec vitest run --config vitest.integration.config.ts tests/integration/postgres-skill-center.integration.test.ts
+        run: node scripts/integration-suites.mjs run postgres-skill-center
 
       - name: 验证对象存储兼容性（Blob、条件写入、预签名、Worker 物化与 WebDAV）
         env:
@@ -310,7 +314,7 @@ jobs:
           S3_ACCESS_KEY_ID: ci-s3-placeholder
           S3_SECRET_ACCESS_KEY: ci-s3-placeholder-secret
           S3_FORCE_PATH_STYLE: "true"
-        run: pnpm storage:conformance
+        run: node scripts/integration-suites.mjs run object-storage-conformance
 
       - name: 运行 M4 真实 PostgreSQL 黑盒 Gate
         env:
@@ -333,3 +337,150 @@ jobs:
           DATABASE_SCHEMA: m4_ci_runtime_schema
         # M4 独立清理运行时依赖的 dist，以此回归验证黑盒不依赖其他 Job 或缓存遗留。
         run: pnpm test:integration:m4:clean
+
+  postgres-integration:
+    name: PostgreSQL 集成套件（安装、迁移、Rollout 与产品数据）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.10-alpine
+        env:
+          POSTGRES_DB: agent_runtime_ci
+          POSTGRES_USER: hooxing
+          POSTGRES_PASSWORD: ci-placeholder-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hooxing -d agent_runtime_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      DATABASE_RUNTIME_ROLE: m4_ci_runtime
+      DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        # pnpm/action-setup v4.1.0
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 准备 M4 受限数据库角色
+        env:
+          M4_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
+          M4_DATABASE_ADMIN_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_RUNTIME_ROLE: m4_ci_runtime
+          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+          DATABASE_SKILL_PUBLISHER_ROLE: m4_ci_skill_publisher
+          DATABASE_WORKER_COORDINATOR_ROLE: m4_ci_worker_coordinator
+          DATABASE_TRAJECTORY_DIRECTORY_ROLE: m4_ci_trajectory_directory
+          DATABASE_TEAM_COORDINATOR_ROLE: m4_ci_team_coordinator
+          DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control
+          DATABASE_WEBHOOK_DISPATCHER_ROLE: m4_ci_webhook_dispatcher
+          DATABASE_SCHEMA: m4_ci_runtime_schema
+          M4_DATABASE_RUNTIME_PASSWORD: ci-runtime-placeholder-password
+          M4_DATABASE_MIGRATOR_PASSWORD: ci-migrator-placeholder-password
+          M4_DATABASE_SKILL_PUBLISHER_PASSWORD: ci-skill-publisher-placeholder-password
+          M4_DATABASE_WORKER_COORDINATOR_PASSWORD: ci-worker-coordinator-placeholder-password
+          M4_DATABASE_TRAJECTORY_DIRECTORY_PASSWORD: ci-trajectory-directory-placeholder-password
+          M4_DATABASE_TEAM_COORDINATOR_PASSWORD: ci-team-coordinator-placeholder-password
+          M4_DATABASE_ADMIN_CONTROL_PASSWORD: ci-admin-control-placeholder-password
+          M4_DATABASE_WEBHOOK_DISPATCHER_PASSWORD: ci-webhook-dispatcher-placeholder-password
+        run: pnpm --filter @hoox/persistence prepare:ci:m4
+
+      - name: 准备安装 CI 空数据库（hoox_setup_ci）
+        env:
+          SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
+          SETUP_CI_DATABASE_PASSWORD: ci-setup-placeholder-password
+        # 只创建 setup_ci_* 角色与 hoox_setup_ci 数据库，迁移到空状态；首个管理员由测试自己初始化。
+        run: pnpm --filter @hoox/persistence prepare:ci:setup
+
+      - name: 构建 PostgreSQL 套件依赖
+        run: |
+          pnpm --filter "@hoox/persistence..." build
+          pnpm --filter "@hoox/api..." build
+          pnpm --filter "@hoox/admin-control-api^..." build
+
+      - name: 验证首次管理员初始化、并发与旧身份不可接管
+        env:
+          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/hoox_setup_ci
+          DATABASE_URL: postgresql://setup_ci_runtime:ci-setup-placeholder-password@127.0.0.1:5432/hoox_setup_ci
+          DATABASE_SCHEMA: setup_ci_schema
+          HOOX_INSTALLATION_TEST_ISOLATED: "true"
+        run: node scripts/integration-suites.mjs run postgres-installation
+
+      - name: 验证模型报文跨 Tenant、User、Thread 与 Run 的读取拒绝
+        run: node scripts/integration-suites.mjs run postgres-model-wire-trace-read
+
+      - name: 验证迁移并发串行化、checksum 拒绝与 Runtime 无 DDL
+        run: node scripts/integration-suites.mjs run postgres-migration-integrity
+
+      - name: 验证 Rollout 双栅栏与 RLS 隔离
+        run: node scripts/integration-suites.mjs run postgres-rollout-fence
+
+      - name: 验证产品数据表的迁移、品牌与标题模型权限
+        run: node scripts/integration-suites.mjs run postgres-product-data
+
+      - name: 验证其余 PostgreSQL 核心边界用例（Membership、评审结算与 Thread/Run 并发）
+        # 放在最后执行：它会在同一数据库中大量迁移与改写 Schema，不能影响前面的套件。
+        run: node scripts/integration-suites.mjs run postgres-core-remaining
+
+  browser-file-preview:
+    name: Chromium 文件预览浏览器测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        # pnpm/action-setup v4.1.0
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建浏览器测试依赖
+        # 先完整构建被 Web 直接依赖的工作区包，避免 Vite 在依赖产物尚未生成时启动。
+        run: pnpm --filter "@hoox/web^..." build
+
+      - name: 安装 Chromium 与系统依赖
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 运行文件预览浏览器用例
+        # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
+        run: pnpm test:web:file-preview
+
+      - name: 输出失败用例的页面快照（仅文本）
+        if: ${{ failure() }}
+        # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。
+        run: |
+          find .tmp/file-preview-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true

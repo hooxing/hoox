@@ -156,7 +156,8 @@ describe("Demo 持续部署契约", () => {
     expect(ci).toMatch(
       /engineering-checks:\s+name: 工程构建与测试\s+runs-on: ubuntu-latest\s+timeout-minutes: 2[0-9]/u,
     );
-    expect(ci.match(/DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control/gu)).toHaveLength(2);
+    // M4 准备与 PostgreSQL 集成套件各准备一次同名角色（独立服务容器），黑盒步骤不再重复声明。
+    expect(ci.match(/DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control/gu)).toHaveLength(3);
     expect(ci).toContain(
       "M4_DATABASE_ADMIN_CONTROL_PASSWORD: ci-admin-control-placeholder-password",
     );

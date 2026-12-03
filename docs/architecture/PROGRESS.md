@@ -25,6 +25,13 @@
 - 重构后 Workspace / Worker 等 178 个用例通过；依赖契约 12 个用例通过，旧检查上新增的间接环及可选依赖/自环测试按预期失败。
 - [PR #177](https://github.com/hooxing/hoox/pull/177) 的 Checks 是 CI 状态入口；不会将本地基线失败算作通过。下一轮从合并后的 `main` 复核 E03；CI 与团队/功能开关的重叠区域等 #172/#176 合并后处理。
 
+## 前端分片：第 2 批（F07 扫描结论，2026-12-03）
+
+- 以 `main@e31288e9` 为基线。核对用户端 `formatDate` 与管理端 `formatTimestamp`、用户端 `accountErrorMessage` 与管理端失败回退，结论为语义不同或无同语义副本，不合并。
+- 临时运行 `knip@5`（未加入依赖）扫描两个应用：27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖；`user-app-gate.d.mts` 与 `browser-tests/harness.tsx` 为误报。逐项判定后，无价值明确项，本批未改源码、依赖或锁文件。
+- 新增 F09（管理端与用户端同一运行状态的可见文字不一致，待设计确认）、F10–F12（价值不明的死符号、类型导出、未用依赖声明与 `formatDate` 非法时间的防御性问题）；F07 标记为完成。
+- 验证：根目录 `format:check`、`lint`（仅既有警告，无错误）与 `git diff --check` 通过；未改动源码，故未执行 typecheck、应用测试与生产构建，本批不构成运行行为的验证。
+
 ## 前端分片：第 1 批（管理端时间戳与错误文案，2026-12-03）
 
 - 以 `main@ad82019b` 为基线，[PR #178](https://github.com/hooxing/hoox/pull/178) 完成 F01 与 F02：`formatTimestamp` 与 `formatAgentTimestamp` 合并到 `format-time.ts`，通用失败文案统一到 `admin-error-message.ts`；删除旧定义，迁移全部调用方。

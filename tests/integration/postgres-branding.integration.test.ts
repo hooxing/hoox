@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_BRANDING } from "../../runtime-ts/packages/protocol/src/branding.js";
+import { bootstrapEvaluationRole } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
 import {
   migrateUp,
   migrateDown,
@@ -58,6 +59,18 @@ describe("PostgreSQL 平台品牌", () => {
       `GRANT CONNECT ON DATABASE "${database}" TO ${createdRoles.map((role) => `"${role}"`).join(",")}`,
     );
     await administrator.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    // 迁移的 Runtime ACL 收敛要求派生评测角色已由超级用户预置，与生产升级前置条件一致。
+    const evaluationClient = await administrator.connect();
+    try {
+      await evaluationClient.query("BEGIN");
+      await bootstrapEvaluationRole(evaluationClient, roles.runtimeRole);
+      await evaluationClient.query("COMMIT");
+    } catch (error) {
+      await evaluationClient.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      evaluationClient.release();
+    }
     migrator = rolePool(roles.migratorRole);
     runtime = rolePool(roles.runtimeRole);
     control = rolePool(roles.adminControlRole);

@@ -1,0 +1,319 @@
+{
+  "$comment": "PostgreSQL 集成测试套件清单：CI 只运行这里声明的套件。每个 *.integration.test.ts 必须归属一个套件或一条延期记录，否则 node scripts/integration-suites.mjs check 失败；标题选择条目要求每个标题精确执行且通过，改名或静默跳过都会失败。同一用例只能属于一个套件。",
+  "suites": [
+    {
+      "id": "postgres-runtime-model-snapshot",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-core.integration.test.ts",
+          "tests": [
+            "受限 runtime 角色只读当前 active 模型，不创建快照、不解析记忆且切换后重新读取",
+            "active 模型解密失败或缺失凭据必须抛错，不能返回无配置或采用部署回退",
+            "真实 PG 新 Run 绑定工具模式和名单 revision，切换后新 Run 生效且重建仓储恢复旧选择"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "postgres-agent-platform",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-core.integration.test.ts",
+          "tests": [
+            "评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退",
+            "评测角色只允许 Runtime 显式切换，并拒绝危险属性、越权成员与权限继承",
+            "拒绝已有评测角色携带同库其他 Schema 的有效对象权限",
+            "拒绝评测角色及 PUBLIC 的大对象 SELECT 与 UPDATE 权限",
+            "仅允许受控超级用户预置评测角色",
+            "迁移前置检查对缺失评测角色给出生产预置步骤",
+            "迁移缺少派生评测角色时在任何 DDL 前指向生产预置入口",
+            "评测 SET LOCAL ROLE 在提交、应用异常、SQL 错误与 stale 命令后不泄漏到池中下一事务",
+            "评测策略不进入普通 custom/generic 计划，且可回滚重放",
+            "评测命令只授权租约的 planned Run，并拒绝伪造来源与快照",
+            "评测正文列仅经身份投影开放，结果只允许追加写入",
+            "评测身份失效仍可取消和清理，且用例版本固定并校验路径归属",
+            "评测调度：并发占位、取消和租约换代重放不复制 Run",
+            "评测 API 将失效账号与撤销角色统一映射为鉴权失败",
+            "评测旧镜像仅绑定 user_id 时仍可在评审数据库创建批次及用例任务",
+            "评测领取：账号行被锁时两个批次仍能独立领取",
+            "评测结算：持久回复、工具和已发布 Artifact 必须经过本人正文审计",
+            "评测迁移建立 Agent 级资源、后台 RLS，并可单独回滚与重放",
+            "14→15 升级以真实 Migrator 回填正常 Webhook，并允许 Dispatcher 投递且可回退",
+            "Webhook 角色边界：Dispatcher 只读投递列，Runtime 与 Team Coordinator 不能改写密文或 Outbox",
+            "Webhook Dispatcher 角色更换后撤销旧角色的 Schema、表与列权限",
+            "Webhook 停用、轮换与次数上限在领取时对整个订阅生效",
+            "Webhook 并发逻辑删除与 Run 取消不会回滚业务状态",
+            "Webhook 数据库客户端截止时间淘汰悬挂连接后可继续使用连接池",
+            "Webhook 事件随 API 取消在同一事务入队，版本冲突与重放不重复入队",
+            "为迁移前已有 Thread 回填不可变默认 Agent 绑定",
+            "带数据旧库升级在即时约束下保留 Agent 与 Thread，未修复 SQL 以 55006 失败",
+            "历史默认 Agent Revision 校验原始摘要后忽略回复语言",
+            "默认 Agent Revision 的工具配置跟随平台运行设置",
+            "RunAgentSnapshot 只读解析精确的固定模型，不采用 active、默认条目或部署凭据",
+            "AgentDefinition 发布引用未激活的模型 Provider 版本时拒绝、保存草稿仍允许；并发激活须等待发布判定后再生效",
+            "后台 Agent 管理拒绝草稿越权并验证停用和撤销",
+            "AgentDefinition 用户端与品牌公开视图只允许 Runtime 读取，重复部署拒绝授权漂移",
+            "AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围",
+            "后台 Agent 管理绑定用户端，用户端受理使用当前 Agent 且不影响 API Key",
+            "后台 Agent 管理在发布时重新校验平台内置工具上限",
+            "AgentDefinition 发布、撤销与 Thread 绑定 ACL",
+            "RunAgentSnapshot 固定创建时的 Revision，发布、停用与重启恢复不改写，撤销阻断安全点和许可",
+            "Agent 自带 Skill 缺失、撤销或摘要不一致时拒绝创建 Run，不回退到 Tenant 版本",
+            "RunAgentSnapshot 默认 Agent 保留 Prompt Golden 字节，损坏和缺失快照不回退",
+            "HTTP API 经真实 PostgreSQL RLS 隔离 Thread/Run 并完成取消",
+            "外部工具原始名称迁移仅允许 MCP 版本绑定远程工具名",
+            "外部工具快照视图仅向 Worker Coordinator 开放双栅栏读取，Runtime 只能读许可门",
+            "外部工具快照视图真实 Runtime 即使持有正确证明并切换 Tenant/Run 也不可读密文",
+            "外部工具快照视图拒绝 stale claim、workspace fence 与错配 scope",
+            "外部工具快照视图拒绝数据库已过期的 claim，调用者未来时间无效",
+            "外部工具快照视图拒绝数据库已过期的 lease，调用者未来时间无效",
+            "外部工具快照视图已撤销许可不可消费，读取错误保留明确撤销分类",
+            "外部工具快照视图许可绑定精确版本并发消费恰好一次，不能换绑同名新版本",
+            "外部工具快照视图拒绝许可引用快照外的同名版本",
+            "外部工具快照视图撤销先持有 FK KEY SHARE 时消费等待，提交后重新读取并拒绝",
+            "外部工具快照视图真实消费事务持锁至提交，阻塞后到撤销且不需要 Runtime 底表 UPDATE 权限",
+            "外部工具 Agent 选择投影不含 Schema 与凭据字段",
+            "外部工具密文仅允许 Admin Control 写入，Runtime 零权限",
+            "down 的 DDL 与 ACL 收敛失败时整体回滚",
+            "down 只有显式 test 授权可执行并能再次向前",
+            "后台接入只允许平台管理员，跨 Tenant 管理与审计原子提交",
+            "Admin Control 的集成授权限制列与 Tenant，审计失败回滚创建",
+            "仅持久化哈希，按 Tenant 隔离并在吊销后同步禁用集成 Membership",
+            "Runtime 不能直接撤销人类成员 Membership",
+            "到期的 Key 无法认证",
+            "第二个版本写入失败会回滚整个批次，同一命令可成功重试",
+            "成功预览后发布必须重新探测：混合清单 不产生任何版本",
+            "成功预览后发布必须重新探测：空清单 不产生任何版本",
+            "成功预览后发布必须重新探测：连接失败 不产生任何版本",
+            "探测端口误报合规时，发布仍拒绝包含不受支持 Schema 的整批工具",
+            "凭据必须先清除才可更改 endpoint，下一次探测不向新地址传送旧凭据",
+            "凭据只写；重放不重复发布、撤销或审计，同键更换凭据拒绝",
+            "operator 只能读取 Agent 选择投影，不能注册、探测、接触凭据、发布或撤销",
+            "无发布记录的版本不可被 Agent 保存，已有草稿也不能发布",
+            "已撤销的版本不可被 Agent 保存，已有草稿也不能发布",
+            "跨连接同键并发发布只探测并提交一次，异摘要冲突",
+            "明确失败释放执行权但保留摘要，同键可恢复且异请求不能复用",
+            "超时声明可由另一连接接管，旧执行者不能提交或释放新声明",
+            "COMMIT before 断响应时精确读回，缺少回执则保留租约后恢复",
+            "COMMIT after 断响应时精确读回，缺少回执则保留租约后恢复",
+            "注册与审计数据存在时拒绝回退且数据和迁移记录不变"
+          ]
+        },
+        {
+          "file": "postgres-demo-webhook.integration.test.ts",
+          "tests": ["Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递"]
+        }
+      ]
+    },
+    {
+      "id": "postgres-platform-surfaces",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-admin-run-explorer.integration.test.ts"
+        },
+        {
+          "file": "postgres-cli.integration.test.ts"
+        },
+        {
+          "file": "postgres-evaluation-thread-import.integration.test.ts",
+          "allowSkipped": ["记录 10000 × 6 历史作业及结果的矩阵计划"]
+        },
+        {
+          "file": "sdk-public-api.integration.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "postgres-resource",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-resource.integration.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "postgres-runtime-recovery",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-ptc-rollout.integration.test.ts"
+        },
+        {
+          "file": "postgres-waiting-recovery.integration.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "postgres-skill-center",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-skill-center.integration.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "object-storage-conformance",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "object-storage-conformance.integration.test.ts",
+          "minPassed": 1
+        }
+      ]
+    },
+    {
+      "id": "postgres-run-worker",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-run-worker.integration.test.ts",
+          "minPassed": 59
+        }
+      ]
+    },
+    {
+      "id": "postgres-installation",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-installation.integration.test.ts",
+          "minPassed": 5
+        }
+      ]
+    },
+    {
+      "id": "postgres-model-wire-trace-read",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-model-wire-trace-read.integration.test.ts",
+          "minPassed": 2
+        }
+      ]
+    },
+    {
+      "id": "postgres-migration-integrity",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-core.integration.test.ts",
+          "tests": [
+            "并发迁移串行化且 D1 与 A1 均落入受限 Schema",
+            "checksum 同时绑定 down SQL，并拒绝孤立和重复版本",
+            "Runtime 角色不安全时在任何迁移 DDL 之前失败",
+            "up/down 在 Runtime 有 Schema CREATE 或数据库 TEMP 时不产生任何 DDL",
+            "Runtime 角色不能 DDL、创建 Schema 或绕过 RLS 跨租户写"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "postgres-rollout-fence",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-rollout.integration.test.ts",
+          "minPassed": 15
+        }
+      ]
+    },
+    {
+      "id": "postgres-product-data",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-artifact.integration.test.ts",
+          "minPassed": 8
+        },
+        {
+          "file": "postgres-branding.integration.test.ts",
+          "minPassed": 4
+        },
+        {
+          "file": "postgres-title-model-access.integration.test.ts",
+          "minPassed": 5
+        }
+      ]
+    },
+    {
+      "id": "postgres-core-remaining",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-core.integration.test.ts",
+          "tests": [
+            "空间级映射跨 Key 稳定，并发幂等且不同空间隔离",
+            "不同终端用户的 Thread、Run、Workspace 经真实 RLS 隔离，集成身份也不可见",
+            "后台目录显示来源并支持停用/恢复，无作用域或失效集成身份不能创建映射",
+            "在对象创建前拒绝全局及 Schema 局部默认 ACL",
+            "评审配置：发起等待保存提交后校验新 Revision，并固定全部 job 的同一快照",
+            "评审配置：旧镜像 operator 不得借删除套件级联删除标准，新版管理员可显式清理",
+            "评审预留与在途结算：正常",
+            "评审预留与在途结算：提交后降权",
+            "评审预留与在途结算：提交后取消",
+            "评审预留与在途结算：提交后轮换",
+            "评审预留与在途结算：预留前轮换",
+            "评审预留与在途结算：无效评分",
+            "评审预留与在途结算：结算凭证不符",
+            "评审预留与在途结算：首笔写账锁超时",
+            "评审预留与在途结算：写账提交未知且结算失败",
+            "评审预留与在途结算：第二条响应中断",
+            "评审预留与在途结算：在途重领",
+            "评审预留与在途结算：伪造预留",
+            "真实 Migrator 跨租户回填客户端工具 Thread 及多级 Fork 后代",
+            "托管沙箱配置验证权限、发布门禁、版本并发及实例绑定隔离",
+            "后台聚合策略支持回滚重建和导入后的角色重绑定",
+            "后台聚合跨租户统计与用量，但不扩大控制角色或 Runtime 的底表权限",
+            "记忆密钥独立于模型托管、加密保存且只影响新 Run",
+            "模型保存可直接启用并由新 Run 固化，旧 Run 在切换后保持不变",
+            "真实 PostgreSQL 读取历史异常 Provider 标识时完成脱敏而不是返回失败",
+            "归档命令等待 Membership 行锁，并在降权提交后拒绝归档",
+            "Runtime 不能修改 Membership 的 status、role 或其他授权字段",
+            "Team Coordinator 只在独立连接中更新 Membership 授权列",
+            "归档等待 Thread 锁后使用数据库时间，并保持 updated_at 单调",
+            "同一 Membership 的共享锁不阻塞另一 Thread 归档",
+            "Playground 来源数据在 FORCE RLS 隐藏时仍阻止回退并保留隔离事实",
+            "导入导出审计在迁移角色受 RLS 限制时仍以 P0001 阻止回退",
+            "首次 up 的 ACL 白名单失败时回滚全部业务 DDL",
+            "migration SQL 创建 routine 时整次 up 回滚",
+            "Migrator 不得拥有目标以外 Schema 或跨 Schema 对象",
+            "目标 SECURITY DEFINER 与跨 Schema routine 均在首个 DDL 前拒绝",
+            "目标与跨 Schema 的 Migrator-owned 独立 type 均在首个 DDL 前拒绝",
+            "任意 routine 默认 ACL 记录都在首个 DDL 前拒绝",
+            "Migrator 对无关 Schema 的有效 CREATE 在首个 DDL 前拒绝",
+            "Migrator 或 search_path 不安全时在任何迁移 DDL 之前失败",
+            "bootstrap 先拒绝上游角色，再清除 PUBLIC 残留授权",
+            "Runtime 的业务 Schema 不包含可执行 Routine",
+            "双方 Membership 活动时可恢复不同 Tenant/Thread 创建者",
+            "TenantScope 让跨租户实体不可见",
+            "相同时间戳和 version 的 Thread/Run CAS 都只有一个更新成功",
+            "Run 更新拒绝合法 wrong-parent 碰撞 id，并保持数据库真实父级",
+            "真实父 Thread 归档与 Run 更新按 Thread→Run 固定锁序完成",
+            "Thread 归档后拒绝创建 Run 和 Workspace",
+            "Thread 归档与 Run 创建竞态按父行锁串行化",
+            "Run 终态后拒绝 Lease、Revision 与 Release",
+            "Run 终态与 Revision 提交竞态按 Run 行锁串行化",
+            "相同 parent/revision/epoch 并发提交恰好一个成功",
+            "数据库时钟拒绝过期、错误 root Run 和错误 epoch",
+            "事务中途失败完整回滚",
+            "无后台模型时并发首次解析只固化一个部署版本，跨租户不可见且 Runtime 不可改删",
+            "升级恢复旧 Run 继承已固定的运行参数引用，新 Run 仍只使用部署值",
+            "后台运行设置独立保存并热读取，新 Run 生效且旧 Run 保持快照"
+          ]
+        }
+      ]
+    }
+  ],
+  "deferred": [
+    {
+      "file": "postgres-blob-lifecycle.integration.test.ts",
+      "placement": "nightly",
+      "reason": "依赖真实 S3 兼容对象存储与较长的 Blob 生命周期用例，PR 门禁成本高；归入定时任务，定时工作流尚未落地。"
+    }
+  ]
+}

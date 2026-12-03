@@ -7,8 +7,8 @@ function source(path: string): string {
   return readFileSync(new URL(path, repositoryRoot), "utf8");
 }
 
-function ciJob(name: string): string {
-  const workflow = source(".github/workflows/ci.yml");
+function ciJob(name: string, path = ".github/workflows/ci.yml"): string {
+  const workflow = source(path);
   const job = new RegExp(`^  ${name}:\\r?\\n([\\s\\S]*?)(?=^  [\\w-]+:|$(?![\\s\\S]))`, "mu").exec(
     workflow,
   )?.[1];
@@ -56,6 +56,27 @@ describe("CI 工作流效率契约", () => {
       gate.indexOf("pnpm test:integration:m4:clean"),
     );
     expect(gate).not.toContain("continue-on-error:");
+  });
+
+  it.each([
+    [
+      ".github/workflows/ci.yml",
+      "m4-development-blackbox",
+      ["postgres-skill-center", "object-storage-conformance"],
+    ],
+    [".github/workflows/nightly-integration.yml", "blob-lifecycle", ["postgres-blob-lifecycle"]],
+  ] as const)("%s 的 %s 在各自套件之前共用唯一的 SeaweedFS 启动入口", (path, name, suites) => {
+    const job = ciJob(name, path);
+    const starts = [
+      ...job.matchAll(/^ {8}run: bash \.github\/scripts\/start-ci-seaweedfs\.sh\r?$/gmu),
+    ];
+    expect(starts).toHaveLength(1);
+    expect(source(path)).not.toMatch(/chrislusf\/seaweedfs:|s3\.bucket\.create/u);
+    for (const suite of suites) {
+      expect(job.indexOf(`integration-suites.mjs run ${suite}`), suite).toBeGreaterThan(
+        starts[0]?.index ?? 0,
+      );
+    }
   });
 
   it("M4 与 PostgreSQL 集成 Job 只通过显式套件清单运行，不再手写用例标题过滤", () => {

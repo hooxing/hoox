@@ -51,7 +51,7 @@ corepack pnpm storage:conformance
 | --- | --- | --- |
 | SeaweedFS 4.53 | 2026-11-25 | `http://127.0.0.1:19000`，Bucket `agent-runtime-dev`，region `us-east-1`，path style，公网与内部端点相同；16 项测试全部通过，包括清理验证 |
 | MinIO RELEASE.2025-04-22T22-12-26Z（源码编译，与 Demo 同版本） | 2026-11-25 | `http://127.0.0.1:19100`，path style，公网与内部端点相同；16 项全部通过 |
-| SeaweedFS 4.53 官方镜像（按摘要固定） | CI 每次运行 | 由 CI 的 M4 作业启动，覆盖本套件与 Skill Center 套件。曾试用 adobe/s3mock，但它不实现条件写入、预签名过期与签名校验，不能作为兼容性验收端点 |
+| SeaweedFS 4.53 官方镜像（按摘要固定） | CI 每次运行 | CI 的 M4 与夜间 Blob 作业共用 [SeaweedFS 启动脚本](../../.github/scripts/start-ci-seaweedfs.sh)，在各自的 Runner 创建专用 Bucket，并在未签名请求返回 403 后执行测试。M4 覆盖本套件和 Skill Center，夜间作业覆盖 Blob 生命周期。曾试用 adobe/s3mock，但它不实现条件写入、预签名过期与签名校验，不能作为兼容性验收端点 |
 | 阿里云 OSS（S3 兼容接口） | 2026-11-25 | 首尔 `oss-ap-northeast-2`，端点 `https://s3.oss-ap-northeast-2.aliyuncs.com`，虚拟主机风格（`S3_FORCE_PATH_STYLE=false`），公网与内部端点相同；16 项全部通过，使用 OSS 条件首写与不覆盖响应类型策略，包括清理验证 |
 
 ### 阿里云 OSS 配置与权限

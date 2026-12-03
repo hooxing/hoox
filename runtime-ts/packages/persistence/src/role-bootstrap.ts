@@ -1732,6 +1732,9 @@ export async function activeTablePolicy(
   if (!(await hasEmbeddedIdentityState(client, schema))) {
     for (const table of embeddedIdentityTables) policy.delete(table);
   }
+  if (await tableExists(client, schema, "better_auth_mailbox_proofs")) {
+    policy.set("better_auth_mailbox_proofs", new Set(["SELECT", "INSERT", "UPDATE"]));
+  }
   if (await hasExternalToolState(client, schema)) {
     for (const table of [
       "external_tool_versions",
@@ -2740,6 +2743,7 @@ async function activeTeamCoordinatorTablePolicy(
   policy.delete("tenant_webhooks");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
+  policy.delete("better_auth_mailbox_proofs");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
     policy.set("team_personalization_settings", new Set(["SELECT", "INSERT"]));
@@ -3976,6 +3980,11 @@ async function assertActiveRuntimeWhitelist(
   if (await tableExists(client, context.schema, "user_app_teams_runtime_gate")) {
     await assertFeatureViewPrivileges(client, context, "user_app_teams_runtime_gate", [
       context.runtimeRole,
+    ]);
+  }
+  if (await tableExists(client, context.schema, "team_invitation_verified_mailbox")) {
+    await assertFeatureViewPrivileges(client, context, "team_invitation_verified_mailbox", [
+      context.teamCoordinatorRole,
     ]);
   }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
@@ -6170,6 +6179,15 @@ export async function bootstrapRuntimeAccessOnClient(
       await client.query(
         `GRANT SELECT ON ${schema}.webhook_paused_team_tenants TO ${quoteIdentifier(context.webhookDispatcherRole)}`,
       );
+  }
+  if (await tableExists(client, context.schema, "team_invitation_verified_mailbox")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER TABLE ${schema}.better_auth_mailbox_proofs OWNER TO ${migrator};
+      ALTER POLICY auth_mailbox_proofs_migrator_read ON ${schema}.better_auth_mailbox_proofs TO ${migrator};
+      ALTER POLICY auth_mailbox_proofs_runtime ON ${schema}.better_auth_mailbox_proofs TO ${role};
+      GRANT SELECT,INSERT,UPDATE ON ${schema}.better_auth_mailbox_proofs TO ${role};
+      ALTER VIEW ${schema}.team_invitation_verified_mailbox OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.team_invitation_verified_mailbox TO ${quoteIdentifier(context.teamCoordinatorRole)}`);
   }
   await assertActiveRuntimeWhitelist(client, context);
   await assertWebhookBoundary(client, context, staleSchedulerRoles);

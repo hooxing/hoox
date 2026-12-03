@@ -33,6 +33,10 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
+import {
+  createEmbeddedBetterAuth,
+  emptyIdentityConfiguration,
+} from "../../runtime-ts/packages/identity/src/index.js";
 import type {
   CoreRepositories,
   TenantScope,
@@ -10387,6 +10391,112 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("邮箱邀请证明不由旧 email_verified 回填，只能读取本人且换邮箱即失效", async () => {
+    const target = await createIsolatedMigrationTarget("team_mailbox");
+    const { schema } = target.context;
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema,
+    });
+    const teamUrl = new URL(target.connectionString);
+    teamUrl.username = target.context.teamCoordinatorRole;
+    const teamPool = createPostgresPool({ connectionString: teamUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      const core = new PgCoreRepositories(appPool);
+      const [buyer, outsider] = await Promise.all([
+        createTenantFixture("mailbox_buyer", core),
+        createTenantFixture("mailbox_outsider", core),
+      ]);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".better_auth_users(id,name,email,email_verified)
+          VALUES ('auth_buyer','采购员','buyer@example.invalid',true);
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+          display_name,password_algorithm,password_salt,password_hash,better_auth_user_id,created_at,updated_at,status)
+          VALUES ('user_mailbox_buyer','tenant_mailbox_buyer','buyer@example.invalid','buyer@example.invalid',
+          '采购员','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),
+          'auth_buyer',now(),now(),'active');
+      `);
+      await migrateUp(target.pool, target.context);
+      const proof = (scope: typeof buyer.scope) =>
+        withTenantTransaction(teamPool, scope, (client) =>
+          client.query("SELECT normalized_email FROM team_invitation_verified_mailbox"),
+        );
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        appPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        teamPool.query("SELECT email_verified FROM better_auth_users"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT verified_email FROM better_auth_mailbox_proofs"),
+      ).rejects.toMatchObject({ code: "42501" });
+      const auth = createEmbeddedBetterAuth({
+        database: appPool,
+        baseURL: "https://workspace.example.invalid",
+        secret: "synthetic-better-auth-secret-for-mailbox-test",
+        configuration: {
+          ...emptyIdentityConfiguration(),
+          emailVerificationEnabled: true,
+          emailFromAddress: "no-reply@example.invalid",
+          smtpHost: "smtp.example.invalid",
+          smtpUsername: "mailer@example.invalid",
+        },
+        secrets: { providerSecrets: {}, smtpPassword: "synthetic-smtp-password" },
+      });
+      // 使用 Better Auth 的仅服务端测试入口，实际通过校验端点消费一次性验证码。
+      const otp = await (
+        auth.api as unknown as {
+          createVerificationOTP(input: {
+            body: { email: string; type: "email-verification" };
+          }): Promise<string>;
+        }
+      ).createVerificationOTP({
+        body: { email: "buyer@example.invalid", type: "email-verification" },
+      });
+      const response = await auth.handler(
+        new Request("https://workspace.example.invalid/api/auth/email-otp/verify-email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://workspace.example.invalid",
+          },
+          body: JSON.stringify({ email: "buyer@example.invalid", otp }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({
+        rows: [{ normalized_email: "buyer@example.invalid" }],
+      });
+      await expect(proof(outsider.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).resolves.toMatchObject({ rows: [] });
+      await appPool.query(`UPDATE better_auth_users SET email='other@example.invalid' WHERE id='auth_buyer';
+                           UPDATE better_auth_users SET email='buyer@example.invalid' WHERE id='auth_buyer'`);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42P01" });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end()]);
+      await target.close();
+    }
+  });
+
   it("共享邀请只存摘要并在真实 PostgreSQL 上隔离权限、守住并发成员上限和回退边界", async () => {
     const target = await createIsolatedMigrationTarget("team_links");
     const schema = target.context.schema;

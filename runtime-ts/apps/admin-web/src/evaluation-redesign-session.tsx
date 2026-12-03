@@ -349,11 +349,6 @@ export function formatPassRateDelta(delta: number | null): string {
   return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}pp`;
 }
 
-export function formatBpsAsPercent(bps: number): string {
-  const pct = bps / 100;
-  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2).replace(/0+$/u, "")}%`;
-}
-
 export function formatLatencyMs(ms: number | null): string {
   if (ms === null) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -506,39 +501,6 @@ export const evidenceStatusInfo: Readonly<
     label: "正文已按角色脱敏",
     tone: "default",
     detail: "当前账号无正文访问权限（run_content.read），仅展示结构化判定与事件骨架。",
-  },
-};
-
-export const gateStateInfo: Readonly<
-  Record<
-    EvaluationGateDecision["state"],
-    { readonly label: string; readonly color: string; readonly description: string }
-  >
-> = {
-  met: {
-    label: "已达标",
-    color: "success",
-    description: "当前草稿在最新评测集版本上通过率满足门槛。",
-  },
-  below_threshold: {
-    label: "未达标",
-    color: "error",
-    description: "最新完整批次通过率低于配置门槛。",
-  },
-  missing: {
-    label: "缺少评测结果",
-    color: "warning",
-    description: "当前草稿尚未在该评测集上运行。",
-  },
-  stale: {
-    label: "评测版本过期",
-    color: "warning",
-    description: "仅有旧版本评测集的历史批次，需基于当前版本重跑。",
-  },
-  incomplete: {
-    label: "批次未完成",
-    color: "warning",
-    description: "同版本仅有排队中、执行中、不完整或已取消的批次。",
   },
 };
 

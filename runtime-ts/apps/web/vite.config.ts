@@ -59,6 +59,18 @@ export default defineConfig(({ mode }) => {
   const target = resolveApiTarget({ ...process.env, ...loadEnv(mode, process.cwd(), "VITE_") });
   return {
     worker: { format: "es" },
+    // 文件预览通过动态 import 加载下列依赖（含 Worker 内的 exceljs）。冷缓存下若等到用户点击才被 Vite 发现，
+    // 会触发一次整页重载并丢失预览面板；预先打包可让依赖在启动时就绪。
+    optimizeDeps: {
+      include: [
+        "exceljs",
+        "jszip",
+        "docx-preview",
+        "@aiden0z/pptx-renderer",
+        "html-to-image",
+        "pdfjs-dist",
+      ],
+    },
     plugins: [
       react(),
       {

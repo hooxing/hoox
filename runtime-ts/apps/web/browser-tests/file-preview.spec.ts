@@ -90,14 +90,29 @@ for (const extension of ["docx", "pptx", "pdf", "png", "txt", "md", "xlsx", "csv
     await page.getByRole("button", { name: `预览 sample.${extension}`, exact: true }).click();
     const pane = page.locator(".file-preview-panel");
     if (extension === "xlsx" || extension === "csv") {
-      await expect(pane.getByRole("button", { name: "A1", exact: true })).toBeVisible();
+      // 表格在 Worker 中解析，组件的解析预算为 20 秒（超时后显示 role=alert）。
+      // 等待“A1 出现”或“解析错误提示出现”二者之一：超过组件预算时测试会失败并带上组件的真实错误文字，
+      // 而不是仅报告单元格找不到；等待上限略长于组件预算，确保超时提示能够被观察到。
+      const a1 = pane.getByRole("button", { name: "A1", exact: true });
+      const alert = pane.getByRole("alert");
+      await expect(a1.or(alert)).toBeVisible({ timeout: 30_000 });
+      if (await alert.isVisible()) {
+        throw new Error(`表格预览未能渲染：${(await alert.textContent()) ?? "(无文字)"}`);
+      }
       await pane.getByRole("textbox", { name: "单元格范围" }).fill("A1:B2");
       await pane.getByRole("button", { name: "选择范围", exact: true }).click();
       if (extension === "xlsx") await expect(pane.getByText("合并区域说明")).toBeVisible();
     } else {
       await expect(pane.locator(".preview-selection-hint")).toBeVisible();
       if (extension !== "png") await pane.getByRole("button", { name: "更多预览操作" }).click();
-      await pane.getByRole("button", { name: "框选区域", exact: true }).click();
+      // 无可选文字时预览提示条也有同名按钮；此处明确使用刚打开的更多菜单，避免严格模式下的二义定位。
+      const regionButton =
+        extension === "png"
+          ? pane.getByRole("button", { name: "框选区域", exact: true })
+          : pane
+              .locator(".preview-more-menu")
+              .getByRole("button", { name: "框选区域", exact: true });
+      await regionButton.click();
       const frame = page.frames().find((candidate) => candidate.url() === "about:srcdoc");
       if (!frame) throw new Error("预览 iframe 未创建");
       const content = frame.locator(extension === "docx" ? "section.docx:visible" : "#page");

@@ -46,32 +46,92 @@ describe("CI 工作流效率契约", () => {
 
   it("M4 门禁先执行 Runtime 模型与模式快照，再运行完整黑盒", () => {
     const gate = ciJob("m4-development-blackbox");
-    expect(gate).toContain(
-      'tests/integration/postgres-core.integration.test.ts -t "PostgreSQL Runtime 模型与模式快照"',
+    expect(
+      gate.indexOf("integration-suites.mjs run postgres-runtime-model-snapshot"),
+    ).toBeGreaterThan(-1);
+    expect(gate.indexOf("integration-suites.mjs run postgres-runtime-model-snapshot")).toBeLessThan(
+      gate.indexOf("integration-suites.mjs run postgres-agent-platform"),
     );
-    expect(gate.indexOf("postgres-core.integration.test.ts")).toBeLessThan(
+    expect(gate.indexOf("integration-suites.mjs run postgres-agent-platform")).toBeLessThan(
       gate.indexOf("pnpm test:integration:m4:clean"),
     );
     expect(gate).not.toContain("continue-on-error:");
   });
 
-  it("Agent 平台新增的 PostgreSQL 集成套件在快照之后、M4 黑盒之前运行", () => {
-    const gate = ciJob("m4-development-blackbox");
-    const step = gate.indexOf("name: 验证 Agent 平台新增 PostgreSQL 集成测试");
-    expect(step).toBeGreaterThan(gate.indexOf("postgres-core.integration.test.ts"));
-    expect(step).toBeLessThan(gate.indexOf("pnpm test:integration:m4:clean"));
-    expect(gate).toContain("tests/integration/postgres-admin-run-explorer.integration.test.ts");
-    expect(gate).toContain("tests/integration/postgres-cli.integration.test.ts");
+  it("M4 与 PostgreSQL 集成 Job 只通过显式套件清单运行，不再手写用例标题过滤", () => {
+    for (const jobName of ["m4-development-blackbox", "postgres-integration"]) {
+      const job = ciJob(jobName);
+      expect(job, jobName).not.toMatch(/-t "/u);
+      expect(job, jobName).not.toMatch(/vitest run --config vitest\.integration\.config\.ts/u);
+    }
   });
 
-  it("工程基线校验只在工程检查成功时通过，失败或跳过不能绕过合并门禁", () => {
+  it("每个声明在清单中的套件都由对应 CI Job 执行，且 CI 中引用的套件都已声明", () => {
+    const manifest = JSON.parse(source("tests/integration/suites.json")) as {
+      suites: { id: string; job: string }[];
+    };
+    // 黑盒步骤通过 pnpm 脚本间接执行套件，需沿脚本引用展开后再比对。
+    const scripts = (JSON.parse(source("package.json")) as { scripts: Record<string, string> })
+      .scripts;
+    const suitesOf = (text: string, seen = new Set<string>()): string[] => {
+      const ids = [...text.matchAll(/integration-suites\.mjs run ([a-z0-9-]+)/gu)].map(
+        (match) => match[1] ?? "",
+      );
+      for (const match of text.matchAll(/pnpm ([\w:.-]+)/gu)) {
+        const script = match[1] ?? "";
+        if (scripts[script] !== undefined && !seen.has(script)) {
+          seen.add(script);
+          ids.push(...suitesOf(scripts[script], seen));
+        }
+      }
+      return ids;
+    };
+    const invoked = new Map<string, string>();
+    for (const jobName of ["m4-development-blackbox", "postgres-integration"]) {
+      for (const id of suitesOf(ciJob(jobName))) invoked.set(id, jobName);
+    }
+    for (const suite of manifest.suites) {
+      if (suite.job === "m4-development-blackbox" || suite.job === "postgres-integration") {
+        expect(invoked.get(suite.id), `套件 ${suite.id} 必须在 ${suite.job} 中执行`).toBe(
+          suite.job,
+        );
+      }
+    }
+    const declared = new Set(manifest.suites.map((suite) => suite.id));
+    for (const [id] of invoked) {
+      expect(declared.has(id), `CI 引用了未声明的套件 ${id}`).toBe(true);
+    }
+  });
+
+  it("工程基线校验汇总工程与新增门禁，失败或跳过不能绕过合并门禁", () => {
     const gate = ciJob("verify");
     expect(gate).toContain("name: 工程基线校验");
     expect(gate).toContain("if: $" + "{{ always() }}");
-    expect(gate).toContain("needs: [engineering-checks]");
+    expect(gate).toContain(
+      "needs: [engineering-checks, postgres-integration, browser-file-preview]",
+    );
     expect(gate).not.toContain("continue-on-error:");
     expect(gate).toContain("ENGINEERING_RESULT: $" + "{{ needs.engineering-checks.result }}");
-    expect(gate).toContain('run: test "$ENGINEERING_RESULT" = success');
+    expect(gate).toContain('test "$ENGINEERING_RESULT" = success');
+    expect(gate).toContain('test "$POSTGRES_INTEGRATION_RESULT" = success');
+    expect(gate).toContain('test "$BROWSER_RESULT" = success');
+  });
+
+  it("工程 Job 校验集成套件清单，未归属的集成测试文件会使 CI 失败", () => {
+    expect(ciJob("engineering-checks")).toContain("run: pnpm check:integration-suites");
+  });
+
+  it("Chromium 文件预览任务先构建依赖、安装浏览器，并运行 18 个既有用例的配置", () => {
+    const job = ciJob("browser-file-preview");
+    expect(job.indexOf('pnpm --filter "@hoox/web^..." build')).toBeLessThan(
+      job.indexOf("pnpm exec playwright install --with-deps chromium"),
+    );
+    expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
+      job.indexOf("run: pnpm test:web:file-preview"),
+    );
+    const config = source("playwright.file-preview.config.ts");
+    expect(config).toContain("reuseExistingServer: false");
+    expect(config).not.toContain("reuseExistingServer: true");
   });
 
   it("完整工程 Gate 只构建一次并复用构建结果", () => {

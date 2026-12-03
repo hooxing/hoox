@@ -15,6 +15,7 @@ export default defineConfig({
   webServer: {
     command: "pnpm --filter @hoox/web dev --port 4188",
     url: "http://127.0.0.1:4188/browser-tests/file-preview.html",
-    reuseExistingServer: true,
+    // 禁止复用已有进程：陈旧的 Vite 服务可能指向旧依赖或旧页面，测试必须验证本次启动的服务。
+    reuseExistingServer: false,
   },
 });

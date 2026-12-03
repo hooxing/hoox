@@ -30,6 +30,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
 import { PiWorkerSessionFactory } from "../../runtime-ts/apps/agent-worker/src/pi-session-factory.js";
+import { fakeAgentSnapshot } from "../../runtime-ts/apps/agent-worker/src/testing/agent-snapshot.js";
 import {
   startWorkerProcess,
   WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
@@ -657,14 +658,47 @@ describe("PostgreSQL stable blob 生命周期", () => {
 
   it("durable dispatch 经真实 PG RunWorker、Faux Pi 与 S3 Observation 完成生产消费闭环", async () => {
     const label = `worker_vertical_${unique}`;
-    const actorUserId = userId(`blob_user_a_${unique}`);
+    // 前一个用例的真实 Worker 进程可能在关闭时遗留 Tenant 租约（到期前不可重领）。
+    // 本用例使用独立 Tenant，才能只验证 durable dispatch 的消费闭环。
+    const verticalScope = { tenantId: `blob_tenant_v_${unique}` } as const;
+    await seedTenant(verticalScope, "v");
+    const actorUserId = userId(`blob_user_v_${unique}`);
     const executionScope = {
-      tenantId: tenantId(scopeA.tenantId),
+      tenantId: tenantId(verticalScope.tenantId),
       threadId: threadId(`thread_${label}`),
       runId: runId(`run_${label}`),
       rootRunId: runId(`run_${label}`),
       workspaceId: `workspace_${label}` as never,
     } satisfies ExecutionScope;
+    // Agent 定义目录的写入受平台操作员 RLS 约束，运行时角色只读；与其他集成用例一样由
+    // 引导超级用户准备已发布 Revision，本用例之后的运行读取仍走真实 Runtime 角色。
+    const agentSnapshot = fakeAgentSnapshot();
+    const agentClient = await administrativePool.connect();
+    try {
+      // current_revision 外键为 DEFERRABLE INITIALLY DEFERRED，定义与 Revision 必须同一事务提交。
+      await agentClient.query("BEGIN");
+      await agentClient.query(
+        `INSERT INTO "${schema}".agent_definitions(id,status,current_revision_id) VALUES($1,'published',$2)`,
+        [`blob_agent_${label}`, `blob_agent_${label}_rev`],
+      );
+      await agentClient.query(
+        `INSERT INTO "${schema}".agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
+           VALUES($1,$2,1,'published',$3,$4,$5)`,
+        [
+          `blob_agent_${label}_rev`,
+          `blob_agent_${label}`,
+          JSON.stringify(agentSnapshot.content),
+          agentSnapshot.revisionDigest,
+          actorUserId,
+        ],
+      );
+      await agentClient.query("COMMIT");
+    } catch (error) {
+      await agentClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      agentClient.release();
+    }
     const initialProjection = Object.freeze({
       schemaVersion: 2 as const,
       checkpointId: "initial",
@@ -673,22 +707,22 @@ describe("PostgreSQL stable blob 生命周期", () => {
     const inputText = "执行一次受控命令并交付生成文件后完成";
     await withTenantTransaction(
       runtimePool,
-      { tenantId: scopeA.tenantId, userId: actorUserId },
+      { tenantId: verticalScope.tenantId, userId: actorUserId },
       async (client) => {
         await client.query(
           `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
              VALUES ($1,$2,$3,'Worker 纵向测试','active',clock_timestamp(),clock_timestamp())`,
-          [scopeA.tenantId, executionScope.threadId, actorUserId],
+          [verticalScope.tenantId, executionScope.threadId, actorUserId],
         );
         await client.query(
           `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
              VALUES ($1,$2,$3,'queued',clock_timestamp(),clock_timestamp())`,
-          [scopeA.tenantId, executionScope.runId, executionScope.threadId],
+          [verticalScope.tenantId, executionScope.runId, executionScope.threadId],
         );
         await client.query(
           `INSERT INTO workspaces(tenant_id,id,thread_id,created_at,updated_at)
              VALUES ($1,$2,$3,clock_timestamp(),clock_timestamp())`,
-          [scopeA.tenantId, executionScope.workspaceId, executionScope.threadId],
+          [verticalScope.tenantId, executionScope.workspaceId, executionScope.threadId],
         );
         await client.query(
           `INSERT INTO run_execution_inputs(
@@ -696,7 +730,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
                initial_projection,initial_projection_digest)
              VALUES ($1,$2,$3,$4,$2,$5,$6::jsonb,$7)`,
           [
-            scopeA.tenantId,
+            verticalScope.tenantId,
             executionScope.runId,
             executionScope.threadId,
             executionScope.workspaceId,
@@ -710,7 +744,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
                tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state)
              VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
           [
-            scopeA.tenantId,
+            verticalScope.tenantId,
             randomUUID(),
             executionScope.runId,
             executionScope.threadId,
@@ -719,6 +753,21 @@ describe("PostgreSQL stable blob 生命周期", () => {
           ],
         );
       },
+    );
+
+    // 运行快照由 API 创建 Run 时在同一控制面事务写入；此处与上方 Agent 目录一样由引导超级用户准备。
+    await administrativePool.query(
+      `INSERT INTO "${schema}".run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+      [
+        verticalScope.tenantId,
+        executionScope.runId,
+        executionScope.threadId,
+        `blob_agent_${label}`,
+        `blob_agent_${label}_rev`,
+        agentSnapshot.revisionDigest,
+        JSON.stringify(agentSnapshot.content),
+      ],
     );
 
     const gateway = new FakeSandboxGateway();
@@ -840,7 +889,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
       runtime: runtimePool,
       coordinator: workerCoordinatorPool,
     });
-    await tenantAssignments.wake(scopeA.tenantId);
+    await tenantAssignments.wake(verticalScope.tenantId);
     const loop = new AgentWorkerPollingLoop(
       tenantAssignments,
       new PgRunDispatchOutbox(runtimePool),
@@ -855,17 +904,19 @@ describe("PostgreSQL stable blob 生命周期", () => {
     loop.start();
     try {
       let status = "queued";
-      for (let index = 0; index < 200 && status !== "succeeded"; index += 1) {
+      // 轮询上限覆盖 CI 中真实 PG、S3 Observation 与 Faux Pi 的启动与写入开销；成功后立即退出。
+      const deadline = Date.now() + 30_000;
+      while (status !== "succeeded" && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
         status = await withTenantTransaction(
           runtimePool,
-          { tenantId: scopeA.tenantId },
+          { tenantId: verticalScope.tenantId },
           async (client) =>
             String(
               (
                 await client.query<{ status: string }>(
                   "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2",
-                  [scopeA.tenantId, executionScope.runId],
+                  [verticalScope.tenantId, executionScope.runId],
                 )
               ).rows[0]?.status,
             ),
@@ -878,7 +929,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     expect(faux.state.callCount).toBe(3);
     const facts = await withTenantTransaction(
       runtimePool,
-      { tenantId: scopeA.tenantId, userId: actorUserId },
+      { tenantId: verticalScope.tenantId, userId: actorUserId },
       async (client) =>
         client.query<{
           kind: string;
@@ -894,7 +945,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
                  ON reference.tenant_id=entry.tenant_id
                 AND reference.reference_id=entry.blob_reference_id
               WHERE entry.tenant_id=$1 AND entry.run_id=$2 ORDER BY entry.sequence`,
-          [scopeA.tenantId, executionScope.runId],
+          [verticalScope.tenantId, executionScope.runId],
         ),
     );
     expect(facts.rows.map((row) => row.kind)).toEqual([
@@ -914,7 +965,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
 
     const published = await withTenantTransaction(
       runtimePool,
-      { tenantId: scopeA.tenantId, userId: actorUserId },
+      { tenantId: verticalScope.tenantId, userId: actorUserId },
       (client) =>
         client.query<{ readonly artifact_id: string; readonly target: string }>(
           `SELECT publication.id AS artifact_id,settlement.target
@@ -923,7 +974,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
                  ON settlement.tenant_id=publication.tenant_id
                 AND settlement.artifact_id=publication.id
               WHERE publication.tenant_id=$1 AND publication.run_id=$2`,
-          [scopeA.tenantId, executionScope.runId],
+          [verticalScope.tenantId, executionScope.runId],
         ),
     );
     expect(published.rows).toHaveLength(1);
@@ -940,7 +991,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
       },
     );
     const download = await artifactService.createDownload({
-      request: { tenantId: tenantId(scopeA.tenantId), userId: actorUserId },
+      request: { tenantId: tenantId(verticalScope.tenantId), userId: actorUserId },
       artifactId: artifactId(String(published.rows[0]?.artifact_id)),
     });
     const response = await fetch(download.url);

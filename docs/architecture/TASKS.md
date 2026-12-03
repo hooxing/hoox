@@ -30,8 +30,12 @@
 | F04 · 价值不明（前端分片） | 管理端 5 个 API 类各自做成功信封解析与“无法识别的数据”错误映射（`AdminControlApi`、`EvaluationRedesignApi`、`RunExplorerApi`、`IntegrationApi`、`api.ts`） | 各自保留／抽取共享解包函数 → 先补错误映射基线测试，再抽取，保留各类的错误子类与幂等逻辑；`AdminControlApi`/`EvaluationRedesignApi` 的幂等与重试路径不改 | 权限与幂等边界须等价；中/中 |
 | F05 · 待评估（前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
 | F06 · 等 packages 任务 | 字节大小格式化：管理端 `formatBytes` 与用户端 `formatArtifactSize` 语义接近 | 两应用各自保留／共享包 → 跨应用共享涉及共享包，留给后端/包降熵任务 | 跨应用依赖；低/低 |
-| F07 · 待扫描（前端分片） | 用户端 `cloud-drive.tsx` 的 `formatDate`、`account-access.tsx` 的 `accountErrorMessage` 未与管理端对照；两应用未使用导出未系统扫描 | 逐项核对语义后决定 → 扫描后再排期 | 中/低 |
+| F07 · 完成（扫描结论，前端分片） | 用户端 `formatDate` 与管理端时间格式语义不同（只显示月日、非法值抛错）；`accountErrorMessage` 只有用户端一处定义，无同语义副本；两应用 knip 扫描得 27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖，另有 2 个 knip 误报文件 | 逐项核对后不合并，无价值明确项，本批不改代码 → 候选分别记入 F09–F12 | 低/低，详见下方五问 |
 | F08 · 等 #176 合并（前端分片） | 团队、邀请、功能开关相关前端文件 | 本轮不碰 → 等 #176 合并后重建基线 | 高/中 |
+| F09 · 待决定（需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
+| F10 · 价值不明（前端分片） | 4 个定义后无引用的导出（`AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread`）及约 23 个仅因 `export` 而被 knip 报告的内部辅助 | 删除或去掉导出／保留 → 保留；`AgentPublishGateModal` 可能是在建界面，删除前需 owner 确认 | 删除可能丢失在建界面，去导出无收益；低/低 |
+| F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
+| F12 · 价值不明（前端分片） | 用户端 `formatDate` 对非法时间戳会抛 `RangeError`（管理端同类显示“—”）；`lastFileAt` 在服务端 DTO 受 IsoTimestampSchema 约束，客户端不做解析，未观察到故障 | 加兜底／不改 → 不改；若需防御，作为独立缺陷另开评估 | 仅在数据异常时崩溃，无已发生证据；低/低 |
 
 ## 待主人确认
 
@@ -71,3 +75,13 @@
 5. 不做的后果：仍有五份约三行的守卫代码，短期无可观测影响。
 
 结论：价值不明，留在任务池，本批不实施。
+
+### F07 价值审查（扫描结论）
+
+1. 受益者与问题：用户端和管理端维护者想知道时间、错误文案及未用导出中哪些是真实重复或死代码，避免把“看起来相似”的实现误合并。
+2. 依据：`cloud-drive.tsx` 的 `formatDate` 只输出月日（`Intl` 短格式），管理端 `formatTimestamp` 输出完整日期时间并把非法值显示为“—”，语义不同，不是重复；`accountErrorMessage` 只在 `account-access.tsx` 定义，五处调用都在同文件内，管理端的失败回退走 `admin-error-message.ts` 的 `AdminApiError`，没有同语义副本。knip（`knip@5` 临时运行，未加入依赖）报告的导出中，23 个仍被本文件内部引用，仅去掉 `export`；4 个（`AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread`）全仓库无引用；`user-app-gate.d.mts` 被 `vite.config.ts` 引用，`browser-tests/harness.tsx` 被 `file-preview.html` 引用，二者为 knip 误报。
+3. 代价：删除 4 个定义后无引用的符号即可完成；但 `AgentPublishGateModal` 属于评测发布界面，可能是在建功能，删除会丢失 owner 的工作；去掉内部辅助的 `export` 无运行或维护收益。
+4. 更省的办法：不改代码，把扫描方法与误报清单留在本记录，需要时再按 knip 复现；不把 knip 加入依赖（它只能给出候选，误报需人工判断，属于 F07 的非目标）。
+5. 不做的后果：仍有 4 个死符号和一批多余导出留在源码中，读者可能误以为有调用；未来若需要，恢复代价低。两应用当前的运行行为不受影响。
+
+结论：扫描后没有价值明确项。本批不改 `apps/web`、`apps/admin-web` 的源码、依赖或锁文件；可见文字差异（F09）与其余候选分别待决定或留存，不在 F07 内实施。

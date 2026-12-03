@@ -15,7 +15,9 @@ import type {
 } from "@hoox/domain";
 import type {
   AcceptTeamInvitationResult,
+  CreateTeamEmailInvitationRequest,
   CreateTeamLinkInvitationResult,
+  PendingTeamEmailInvitationDto,
   TeamCapabilities,
   TeamInvitationDto,
   TeamInvitationListQuery,
@@ -431,6 +433,33 @@ export interface TeamInvitationPort {
     readonly actorUserId: UserId;
     readonly proof: TeamInvitationProof;
   }): Promise<TeamInvitationResult<AcceptTeamInvitationResult>>;
+}
+
+export interface TeamEmailInvitationPort {
+  createEmail(input: {
+    readonly scope: TenantScope;
+    readonly email: string;
+    readonly role: CreateTeamEmailInvitationRequest["role"];
+    readonly commandId: string;
+  }): Promise<TeamInvitationResult<Extract<TeamInvitationDto, { kind: "email" }>>>;
+  resendEmail(input: {
+    readonly scope: TenantScope;
+    readonly invitationId: string;
+    readonly commandId: string;
+  }): Promise<TeamInvitationResult<Extract<TeamInvitationDto, { kind: "email" }>>>;
+  listPendingEmail(input: {
+    readonly actorUserId: UserId;
+    readonly query: TeamInvitationListQuery;
+  }): Promise<
+    TeamInvitationResult<{
+      readonly items: readonly PendingTeamEmailInvitationDto[];
+      readonly nextCursor: string | null;
+    }>
+  >;
+  ignoreEmail(input: {
+    readonly actorUserId: UserId;
+    readonly invitationId: string;
+  }): Promise<TeamInvitationResult<{ readonly ignored: true }>>;
 }
 
 export interface ForkedThreadMessage {

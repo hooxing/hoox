@@ -33,10 +33,6 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
-import {
-  createEmbeddedBetterAuth,
-  emptyIdentityConfiguration,
-} from "../../runtime-ts/packages/identity/src/index.js";
 import type {
   CoreRepositories,
   TenantScope,
@@ -52,6 +48,10 @@ import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabil
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
 import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
+import {
+  createEmbeddedBetterAuth,
+  emptyIdentityConfiguration,
+} from "../../runtime-ts/packages/identity/src/index.js";
 import {
   assertEvaluationRoleSafe,
   bootstrapEvaluationRole,
@@ -10631,6 +10631,211 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     } finally {
       vi.unstubAllGlobals();
       await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
+  it("邮箱邀请只向已证实收件人展示待办，由一次性邮件令牌或本人待办结算", async () => {
+    const target = await createIsolatedMigrationTarget("team_email");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const [owner, recipient, outsider] = await Promise.all([
+        createFixture("email_owner", core),
+        createFixture("email_recipient", core),
+        createFixture("email_outsider", core),
+      ]);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".better_auth_users(id,name,email,email_verified) VALUES
+          ('mail-recipient','收件人','recipient@example.invalid',true),
+          ('mail-outsider','另一个账号','outsider@example.invalid',true);
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+          display_name,better_auth_user_id,created_at,updated_at,status) VALUES
+          ('user_email_recipient','tenant_email_recipient','recipient@example.invalid','recipient@example.invalid',
+          '收件人','mail-recipient',now(),now(),'active'),
+          ('user_email_outsider','tenant_email_outsider','outsider@example.invalid','outsider@example.invalid',
+          '另一个账号','mail-outsider',now(),now(),'active');
+      `);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const teamId = tenantId("team_email_integration");
+      const ownerScope = { tenantId: teamId, userId: owner.user.id };
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          membershipId: membershipId("member_email_owner"),
+          displayName: "邮箱邀请测试团队",
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const command = {
+        scope: ownerScope,
+        role: "member",
+        email: " Recipient@Example.invalid ",
+        commandId: "mail_create_one",
+      } as const;
+      const created = await invitations.createEmail(command);
+      if (created.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${created.outcome}`);
+      expect(created.value).toMatchObject({
+        kind: "email",
+        status: "active",
+        maskedEmail: "r***@example.invalid",
+        deliveryStatus: "queued",
+      });
+      const id = created.value.id;
+      const stored = await administrativePool.query(
+        `SELECT invite.recipient_email,invite.token_digest,to_jsonb(outbox) AS outbox
+          FROM "${schema}".team_link_invitations invite JOIN "${schema}".team_invitation_mail_outbox outbox
+            ON outbox.tenant_id=invite.tenant_id AND outbox.invitation_id=invite.id WHERE invite.id=$1`,
+        [id],
+      );
+      expect(stored.rows[0]).toMatchObject({
+        recipient_email: "recipient@example.invalid",
+        token_digest: null,
+        outbox: { status: "queued", invitation_id: id },
+      });
+      expect(Object.keys(stored.rows[0]?.outbox ?? {}).sort()).toEqual([
+        "created_at",
+        "invitation_id",
+        "lease_id",
+        "lease_until",
+        "status",
+        "tenant_id",
+      ]);
+      await expect(invitations.createEmail(command)).resolves.toEqual(created);
+      await expect(
+        invitations.createEmail({ ...command, email: "outsider@example.invalid" }),
+      ).resolves.toEqual({ outcome: "conflict" });
+      await expect(invitations.list({ scope: ownerScope, query: {} })).resolves.toMatchObject({
+        value: { items: [created.value] },
+      });
+      await expect(
+        appPool.query("SELECT * FROM team_invitation_mail_outbox"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_mail_outbox"),
+      ).resolves.toMatchObject({ rows: [] });
+      const pending = (actorUserId: typeof recipient.user.id) =>
+        invitations.listPendingEmail({ actorUserId, query: {} });
+      const own = { actorUserId: recipient.user.id, proof: { inviteId: id } };
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      await expect(invitations.preview(own)).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        invitations.ignoreEmail({ actorUserId: recipient.user.id, invitationId: id }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        withTenantTransaction(
+          teamPool,
+          { tenantId: teamId, userId: outsider.user.id },
+          async (client) => {
+            await client.query(
+              "SELECT set_config('app.team_link_mode','accept',true),set_config('app.team_email_invitation_id',$1,true)",
+              [id],
+            );
+            return client.query("SELECT id FROM tenants");
+          },
+        ),
+      ).resolves.toMatchObject({ rows: [] });
+      const tokenBytes = randomBytes(32);
+      const token = tokenBytes.toString("base64url");
+      await administrativePool.query(
+        `UPDATE "${schema}".team_link_invitations SET token_digest=$2 WHERE id=$1`,
+        [id, createHash("sha256").update(tokenBytes).digest()],
+      );
+      await expect(
+        invitations.accept({ actorUserId: outsider.user.id, proof: { token } }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      const accepted = await invitations.accept({
+        actorUserId: recipient.user.id,
+        proof: { token },
+      });
+      expect(accepted).toMatchObject({
+        outcome: "succeeded",
+        value: { team: { id: teamId, role: "member" } },
+      });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { token } }),
+      ).resolves.toEqual(accepted);
+      await expect(
+        teams.leave({ scope: { tenantId: teamId, userId: recipient.user.id } }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { token } }),
+      ).resolves.toEqual({ outcome: "team_invitation_revoked" });
+      await administrativePool.query(`INSERT INTO "${schema}".better_auth_mailbox_proofs(better_auth_user_id,verified_email)
+         VALUES ('mail-recipient','recipient@example.invalid')`);
+      const next = await invitations.createEmail({ ...command, commandId: "mail_create_two" });
+      if (next.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${next.outcome}`);
+      const nextId = next.value.id;
+      await expect(pending(outsider.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({
+        value: { items: [{ id: nextId, status: "can_accept" }] },
+      });
+      const resend = { scope: ownerScope, invitationId: nextId, commandId: "mail_resend_two" };
+      const replacement = await invitations.resendEmail(resend);
+      if (replacement.outcome !== "succeeded")
+        throw new Error(`邮箱邀请未重发: ${replacement.outcome}`);
+      await expect(invitations.resendEmail(resend)).resolves.toEqual(replacement);
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: nextId } }),
+      ).resolves.toEqual({ outcome: "team_invitation_revoked" });
+      await expect(
+        invitations.ignoreEmail({
+          actorUserId: recipient.user.id,
+          invitationId: replacement.value.id,
+        }),
+      ).resolves.toEqual({ outcome: "succeeded", value: { ignored: true } });
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      const last = await invitations.createEmail({ ...command, commandId: "mail_create_three" });
+      if (last.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${last.outcome}`);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, enabled: boolean) =>
+        settings.save(owner.user.id, {
+          requestId: `mail_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam: 2 },
+          features: { ...initial.features, teams: enabled },
+        });
+      await save(0, true);
+      const shared = await invitations.createLink({ ...command, commandId: "mail_create_link" });
+      if (shared.outcome !== "succeeded" || !shared.value.token) throw new Error("共享链接未创建");
+      const joins = await Promise.all([
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
+        invitations.accept({ actorUserId: outsider.user.id, proof: { token: shared.value.token } }),
+      ]);
+      expect(joins.map((entry) => entry.outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      await save(1, false);
+      await expect(
+        invitations.createEmail({ ...command, commandId: "mail_create_disabled" }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(pending(recipient.user.id)).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          allowDestructive: true,
+          environment: "test",
+          targetVersion: 64,
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
       await target.close();
     }
   });

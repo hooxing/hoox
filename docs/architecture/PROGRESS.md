@@ -25,6 +25,12 @@
 - 重构后 Workspace / Worker 等 178 个用例通过；依赖契约 12 个用例通过，旧检查上新增的间接环及可选依赖/自环测试按预期失败。
 - [PR #177](https://github.com/hooxing/hoox/pull/177) 的 Checks 是 CI 状态入口；不会将本地基线失败算作通过。下一轮从合并后的 `main` 复核 E03；CI 与团队/功能开关的重叠区域等 #172/#176 合并后处理。
 
+## 前端分片：第 3 批（F10 残留门槛与死代码删除，2026-12-03）
+
+- 以 #183 合并后的 `main@b0679e08` 为基线。按 `git log -S` 与代码搜索确认 `formatBpsAsPercent`、`gateStateInfo` 只服务于 `65a21f2f` 下线的门槛流程；`AgentPublishGateModal` 为未使用别名；`canCreateThread` 随 `c5c8b083` 失去调用方；`.eval-gate-*` 样式无 TSX 引用。
+- 删除上述符号、别名、CSS 块及 `canCreateThread`；保留仍渲染的 `AgentPublishModal`。外观与行为不变。
+- 验证：根目录 `format:check`、`lint` 通过；`pnpm build` 通过；admin-web 与 web 的 `typecheck` 通过；admin-web 相关 4 个测试文件 108 个用例通过；web 全量 35 个文件 317 个用例通过；两应用生产构建通过。
+
 ## 前端分片：第 2 批（F07 扫描结论，2026-12-03）
 
 - 以 `main@e31288e9` 为基线。核对用户端 `formatDate` 与管理端 `formatTimestamp`、用户端 `accountErrorMessage` 与管理端失败回退，结论为语义不同或无同语义副本，不合并。

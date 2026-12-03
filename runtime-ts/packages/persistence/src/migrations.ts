@@ -74,6 +74,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [68, "thread_attachment_uploads"],
   [69, "thread_sandbox_resource_access"],
   [70, "run_effect_feature_fence"],
+  [71, "run_feature_policy_pause"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

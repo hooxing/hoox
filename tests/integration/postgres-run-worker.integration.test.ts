@@ -5437,6 +5437,22 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       await expect(persistence.consumeExternalEffectPermit(firstUse)).resolves.toEqual({
         outcome: "already_consumed",
       });
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/unsafe-feature-pause`,
+            fence,
+            expectedAttemptVersion,
+            pauseForFeaturePolicy: true,
+            nextRunStatus: "queued",
+            nextAttemptStatus: "abandoned",
+            nextStage: "finished",
+            releaseFences: true,
+            events: [],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
       await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
       await expect(
         persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
@@ -5516,6 +5532,114 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
     await expect(start(approved.permit)).resolves.toEqual({ outcome: "started", value: "started" });
     expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it("功能策略变化时可安全回队，保持 FIFO、释放双栅栏且不重复写入用户上下文", async () => {
+    const f = await serialQueueFixture(`feature-pause-${suffix}`);
+    const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+    const worker = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+    const runs = [0, 1].map((i) =>
+      createRun({
+        id: runId(`feature-pause-${i}-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+    );
+    for (const run of runs) {
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          run,
+          thread: f.thread,
+          inputText: run.id,
+          idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+    }
+    const claimDispatch = () =>
+      runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "feature-pause-dispatch",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+    const [dispatch] = await claimDispatch();
+    if (!dispatch) throw new Error("未领取第一个 Run 的投递");
+    const scope = dispatch.scope as ExecutionScope;
+    const claimed = await worker.claim({
+      scope,
+      workerId: "feature-pause-first",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("未领取暂停前的 Run");
+    const command = signed({
+      idempotencyKey: `${claimed.snapshot.attempt.attemptId}/feature-pause`,
+      fence: claimed.fence,
+      expectedAttemptVersion: 0,
+      pauseForFeaturePolicy: true,
+      nextRunStatus: "queued",
+      nextAttemptStatus: "abandoned",
+      nextStage: "finished",
+      releaseFences: true,
+      events: [],
+      outbox: [],
+    });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+      await expect(worker.checkProviderFeaturePolicy({ fence: claimed.fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(worker.mutate(command)).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "queued" },
+      });
+      await expect(
+        worker.readMutation({ scope, idempotencyKey: command.idempotencyKey }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      await expect(worker.checkProviderFeaturePolicy({ fence: claimed.fence })).resolves.toEqual({
+        outcome: "fence_lost",
+      });
+      // 迟到的投递确认不得覆盖事务重唤醒或跳过当前 FIFO 首项。
+      await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
+      const [resumeDispatch] = await claimDispatch();
+      expect(resumeDispatch).toMatchObject({
+        scope: { runId: scope.runId },
+        generation: dispatch.generation + 1,
+      });
+      if (!resumeDispatch) throw new Error("没有重唤醒");
+      const resumed = await worker.claim({
+        scope,
+        workerId: "feature-pause-second",
+        leaseDurationMs: 30_000,
+      });
+      expect(resumed).toMatchObject({
+        outcome: "claimed",
+        snapshot: { input: scope.runId, personalizationEnabled: false },
+      });
+      if (resumed.outcome !== "claimed") throw new Error("无法恢复未开始的 Run");
+      expect(resumed.fence.workspaceLease.epoch).toBeGreaterThan(
+        claimed.fence.workspaceLease.epoch,
+      );
+      const history = await withTenantTransaction(runtime, f.tenantScope, async (client) => {
+        const context = await client.query(
+          `SELECT kind FROM thread_context_entries
+          WHERE tenant_id=$1 AND run_id=$2 ORDER BY sequence`,
+          [scope.tenantId, scope.runId],
+        );
+        const paused = await client.query(
+          `SELECT feature_pause_reason FROM execution_attempts
+          WHERE tenant_id=$1 AND attempt_id=$2`,
+          [scope.tenantId, claimed.snapshot.attempt.attemptId],
+        );
+        return { context: context.rows, paused: paused.rows };
+      });
+      expect(history).toEqual({
+        context: [{ kind: "run_started" }, { kind: "user_message" }, { kind: "run_started" }],
+        paused: [{ feature_pause_reason: "context_policy_changed" }],
+      });
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+    }
   });
 
   it("model_continue 只绑定已持久化的 Artifact 修正轮次与最新 Attempt version", async () => {

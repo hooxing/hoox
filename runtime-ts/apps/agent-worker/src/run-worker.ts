@@ -145,6 +145,7 @@ interface ActiveRun {
 
 export type RunWorkerResult =
   | { readonly outcome: "succeeded" | "waiting" | "failed" | "cancelled" }
+  | { readonly outcome: "feature_paused" }
   | { readonly outcome: "recovery_required"; readonly code: StableWorkerErrorCode }
   | {
       readonly outcome: "ignored";
@@ -511,6 +512,7 @@ export class RunWorker {
 
   async #runAttempt(run: ActiveRun): Promise<RunWorkerResult> {
     const { context, snapshot, scope, cancellation } = run;
+    await this.checkProviderFeaturePolicy(context, cancellation);
     if (typeof snapshot.agent === "string")
       return await this.finalizeWithoutRevision(context, "failed", snapshot.agent);
     if (snapshot.explicitSkillDisabled)
@@ -2181,11 +2183,26 @@ export class RunWorker {
         : await this.finalizeWithoutRevision(context, "failed", "TIMEOUT");
     }
     if (stopped === "feature_disabled") {
-      return await this.requireRecovery(
-        context,
-        "FEATURE_POLICY_CHANGED",
-        recoveryCleanupOutbox(context, sandbox),
-      );
+      const outbox = recoveryCleanupOutbox(context, sandbox);
+      const paused = await this.applyMutation(context, {
+        idempotencyKey: `${context.attemptId}/feature-pause`,
+        pauseForFeaturePolicy: true,
+        nextAttemptStatus: "abandoned",
+        nextRunStatus: "queued",
+        nextStage: "finished",
+        events: [],
+        outbox,
+        releaseFences: true,
+        ...(context.threadSandboxLease === undefined
+          ? {}
+          : {
+              threadSandboxTerminal: terminalSandboxCommand(context.threadSandboxLease),
+            }),
+      });
+      if (isApplied(paused)) return { outcome: "feature_paused" };
+      if (paused.outcome !== "feature_pause_unsafe")
+        return await this.handleMutationFailure(paused);
+      return await this.requireRecovery(context, "FEATURE_POLICY_CHANGED", outbox);
     }
     if (stopped === "shutdown") {
       return await this.requireRecovery(

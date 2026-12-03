@@ -1877,6 +1877,19 @@ export async function activeTablePolicy(
   return policy;
 }
 
+async function hasRunFeaturePauseColumn(client: PoolClient, schema: string): Promise<boolean> {
+  const {
+    rows: [result],
+  } = await client.query<{ readonly present: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema=$1 AND table_name='execution_attempts' AND column_name='feature_pause_reason'
+     ) AS present`,
+    [schema],
+  );
+  return result?.present === true;
+}
+
 export async function activeColumnUpdatePolicy(
   client: PoolClient,
   schema: string,
@@ -1887,6 +1900,11 @@ export async function activeColumnUpdatePolicy(
       "scheduled_task_occurrences",
       new Set([...(policy.get("scheduled_task_occurrences") ?? []), "dispatch_claim_id"]),
     );
+  if (await hasRunFeaturePauseColumn(client, schema)) {
+    const columns = new Set(policy.get("execution_attempts"));
+    columns.add("feature_pause_reason");
+    policy.set("execution_attempts", columns);
+  }
   if (await tableExists(client, schema, "thread_attachment_uploads"))
     policy.set("thread_attachment_uploads", new Set(["first_thread_id"]));
   if (await hasRunFeedback(client, schema))
@@ -2789,6 +2807,9 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
     occurrenceColumns.delete("dispatch_claim_id");
     policy.set("scheduled_task_occurrences", occurrenceColumns);
   }
+  const attemptColumns = new Set(policy.get("execution_attempts"));
+  attemptColumns.delete("feature_pause_reason");
+  policy.set("execution_attempts", attemptColumns);
   // 显式移除 Webhook 表：Team Coordinator 不得改写订阅密文、停用状态或任何 Outbox 列。
   policy.delete("tenant_webhooks");
   policy.delete("thread_attachment_uploads");
@@ -6136,6 +6157,11 @@ export async function bootstrapRuntimeAccessOnClient(
        ON TABLE ${schema}.blob_references TO ${role}`,
   );
   if (await hasRunWorkerState(client)) {
+    if (await hasRunFeaturePauseColumn(client, context.schema)) {
+      await client.query(
+        `GRANT UPDATE(feature_pause_reason) ON ${schema}.execution_attempts TO ${role}`,
+      );
+    }
     await client.query(
       `GRANT UPDATE(answer_text, updated_at)
        ON TABLE ${schema}.run_execution_inputs TO ${role};

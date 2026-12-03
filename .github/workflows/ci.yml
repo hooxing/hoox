@@ -478,3 +478,9 @@ jobs:
       - name: 运行文件预览浏览器用例
         # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
         run: pnpm test:web:file-preview
+
+      - name: 输出失败用例的页面快照（仅文本）
+        if: ${{ failure() }}
+        # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。
+        run: |
+          find .tmp/file-preview-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true

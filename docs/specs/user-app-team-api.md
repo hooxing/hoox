@@ -8,12 +8,27 @@
 | --- | --- |
 | `GET /v1/admin/control/user-app/features` | 无 → `AdminUserAppFeatureSettings` (`200`) |
 | `PUT /v1/admin/control/user-app/features` | `SaveUserAppFeatureSettingsRequest` → `AdminUserAppFeatureSettings` (`200`) |
+| `GET /v1/admin/control/user-app/features/team-creators` | 可选 `query`（搜索姓名、邮箱或 ID）、`limit`（1–200）→ `{ items: { userId, displayName, email }[] }` (`200`) |
 | `GET /v1/public/user-app/features` | 无 → `UserAppFeatures` (`200`) |
 | `GET /v1/me/team-capabilities` | 无 → `TeamCapabilities` (`200`) |
 
 功能配置 schema 见 [`user-app.ts`](../../runtime-ts/packages/protocol/src/user-app.ts)，独立于 Agent 绑定的代数。后台仅由活跃 `admin` / `operator` 读写；PUT 是完整替换，匹配 `expectedGeneration` 才能保存，同操作者以同一 `requestId` 重试相同内容不重复修改。名单只允许选入活跃 Hoox 登录账号；`all` 保留名单但不校验创建者是否在名单中，`allowlist` 的空名单不允许创建。五项默认开启；默认每人可创建 3 个未解散团队（即使之后离队），成员数默认不限（`null`），有限额时包含负责人。降低上限不删除现有团队或成员。
 
+后台创建者选择器使用专用 `team-creators` 路由；只返回可选的活跃登录账号，活跃 `admin` / `operator` 均可查询。现有 `GET /v1/admin/control/users` 仅管理员可用，而且包含禁用账号和 API 映射身份，不是选择器的数据源。
+
 公开投影无缓存，只包含有效开关，不返回设置代数、策略、账号、邮件或 Agent 数据。团队能力按当前登录个人账号解析，不因 `X-Tenant-ID` 改变，不公开名单。`emailInvitesAvailable` 只决定是否可发起邮件邀请；已有有效邀请不因 SMTP 配置移除而失效。后台的 `mail.configured` 表示发件配置和可信邀请链接来源齐备，不表示健康检测通过，不依赖邮箱验证码开关，不返回 SMTP 参数。
+
+### 关闭后的作用范围
+
+关闭会同时隐藏入口并停用服务端能力，不删除既有数据；恢复不改变原有团队、配置或安装状态。
+
+| 开关 | 关闭后的效果 |
+| --- | --- |
+| `teams` | 不显示或访问团队、团队对话与邀请，拒绝创建、加入和团队业务；Worker 不接手新的团队工作。在途工作到达安全边界后停下受限动作。个人空间继续可用。 |
+| `personalization` | 拒绝用户/团队偏好的读写，不将这些偏好带入对话；不影响开发者配置的 Agent 指令。 |
+| `cloudDrive` | 禁止跨对话历史文件浏览、导入和 Agent 历史读取；当前对话附件、交付物和 `/workspace` 照常。 |
+| `scheduledTasks` | 已有定时任务暂停。重新开启时，错过的循环任务不补跑，错过的一次性任务补跑一次。 |
+| `skillCenter` | 停用用户/团队自己安装的技能；开发者给 Agent 配置的技能照常。 |
 
 ## 团队管理
 
@@ -25,7 +40,7 @@
 | `POST /v1/teams/:teamId/leave` | 无 → `{ left: true }` (`200`)；最后一位负责人不能退出 |
 | `GET /v1/teams/:teamId/members` | 无 → `{ items: TeamMemberDto[] }` (`200`) |
 
-成员契约见 [`team.ts`](../../runtime-ts/packages/protocol/src/team.ts)。成员资料只对活跃同队成员可见，`displayName`、`email`、`avatarRef` 缺失时返回 `null`；客户端也应接受尚未投影这些字段的兼容响应。`avatarRef` 为受控引用，不回传外部追踪地址；头像不可用时由客户端回退。改角色、移除和解散沿用已有接口。旧直加接口在前端切换之前保留，但不能绕过功能关停与成员限额。
+成员契约见 [`team.ts`](../../runtime-ts/packages/protocol/src/team.ts)。成员资料只对活跃同队成员可见，`displayName`、`email`、`avatarRef` 缺失时返回 `null`；客户端也应接受尚未投影这些字段的兼容响应。`avatarRef` 为受控引用，不回传外部追踪地址；头像不可用时由客户端回退。改角色、移除和解散沿用已有接口。已经部署的客户端也必须忽略未知的响应字段，否则新增成员资料字段会被旧的严格响应校验拒绝；这类客户端须在服务端开始返回资料前先升级。旧直加接口在前端切换之前保留，但不能绕过功能关停与成员限额。
 
 ## 团队邀请
 

@@ -61,6 +61,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [55, "user_app_settings"],
   [56, "user_app_feature_settings"],
   [57, "personalization_feature_gate"],
+  [58, "team_policy_and_members"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -284,6 +285,9 @@ export async function migrateDown(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
+        options.teamCoordinatorRole,
+      ]);
       await client.query("SELECT set_config('app.worker_coordinator_role', $1, true)", [
         options.workerCoordinatorRole,
       ]);

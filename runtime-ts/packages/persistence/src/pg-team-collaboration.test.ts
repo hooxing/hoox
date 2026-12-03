@@ -35,6 +35,22 @@ class ScriptedTeamCollaborationClient {
       return { rows: [], rowCount: 0 };
     }
     if (sql.includes("set_config('app.tenant_id'")) return { rows: [], rowCount: 1 };
+    if (sql.includes("FROM team_actor_policy")) {
+      return {
+        rows: [
+          {
+            enabled: true,
+            creation_mode: "all",
+            max_teams_per_creator: 3,
+            max_members_per_team: null,
+          },
+        ],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes("SELECT created_by_user_id FROM tenants")) {
+      return { rows: [{ created_by_user_id: scope.userId }], rowCount: 1 };
+    }
     if (sql.includes("SELECT role FROM memberships")) {
       if (
         sql.includes("FOR SHARE") &&
@@ -44,7 +60,10 @@ class ScriptedTeamCollaborationClient {
       }
       return { rows: [{ role: this.actor }], rowCount: 1 };
     }
-    if (sql.includes("SELECT id AS membership_id")) {
+    if (
+      sql.includes("SELECT id AS membership_id") ||
+      sql.includes("SELECT member.id AS membership_id")
+    ) {
       return {
         rows: [
           {

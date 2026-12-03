@@ -13,6 +13,7 @@ import type {
   WorkspaceRevisionCommitPort,
   WorkspaceWriteScope,
 } from "@hoox/domain";
+import type { TeamCapabilities } from "@hoox/protocol";
 import type { ResourceAttachmentReference } from "@hoox/resource";
 import type { ExplicitSkillInvocation } from "@hoox/skill";
 import type { StableBlobRef } from "./blob-store.js";
@@ -282,6 +283,9 @@ export interface TeamMemberView {
   readonly userId: UserId;
   readonly role: "owner" | "admin" | "member";
   readonly joinedAt: string;
+  readonly displayName?: string | null;
+  readonly email?: string | null;
+  readonly avatarRef?: string | null;
 }
 
 export interface PersonalPersonalizationView {
@@ -332,12 +336,18 @@ export type TeamMutationResult<T> =
         | "not_authorized"
         | "conflict"
         | "last_owner"
-        | "user_not_found";
+        | "user_not_found"
+        | "team_creation_forbidden"
+        | "team_creation_limit_reached"
+        | "team_member_limit_reached";
     };
 
 /** 团队目录可跨 Tenant 枚举；具体读写仍在目标团队 Membership 与 RLS 下二次授权。 */
 export interface TeamCollaborationPort {
   listForUser(input: { readonly scope: TenantScope }): Promise<readonly TeamSummaryView[]>;
+  capabilities(input: {
+    readonly actorUserId: UserId;
+  }): Promise<Omit<TeamCapabilities, "emailInvitesAvailable"> | undefined>;
   create(input: {
     readonly scope: TenantScope;
     readonly teamId: TenantId;
@@ -364,6 +374,11 @@ export interface TeamCollaborationPort {
     readonly scope: TenantScope;
     readonly targetUserId: UserId;
   }): Promise<TeamMutationResult<undefined>>;
+  rename(input: {
+    readonly scope: TenantScope;
+    readonly displayName: string;
+  }): Promise<TeamMutationResult<TeamSummaryView>>;
+  leave(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
   dissolve(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
 }
 

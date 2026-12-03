@@ -8,7 +8,11 @@ import {
   type CreateTeamRequest,
   CreateTeamRequestSchema,
   ErrorEnvelopeSchema,
+  type RenameTeamRequest,
+  RenameTeamRequestSchema,
+  TeamCapabilitiesSuccessEnvelopeSchema,
   TeamDissolveSuccessEnvelopeSchema,
+  TeamLeaveSuccessEnvelopeSchema,
   TeamListSuccessEnvelopeSchema,
   TeamMemberListSuccessEnvelopeSchema,
   type TeamMemberPath,
@@ -22,7 +26,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
 import { requireIdempotencyKey, requireJsonContentType, success } from "../http.js";
-import type { AuthenticateRequest } from "../request-auth.js";
+import type { AuthenticateRequest, IdentifyHumanRequest } from "../request-auth.js";
 import { requireTeamScope } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
 
@@ -30,6 +34,7 @@ export function registerTeamRoutes(
   app: FastifyInstance,
   dependencies: Pick<ApiDependencies, "clock" | "teamCollaboration">,
   authenticate: AuthenticateRequest,
+  identifyHuman: IdentifyHumanRequest,
 ): void {
   if (dependencies.teamCollaboration !== undefined) {
     const teams = dependencies.teamCollaboration;
@@ -41,6 +46,7 @@ export function registerTeamRoutes(
             200: TeamListSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
@@ -50,6 +56,29 @@ export function registerTeamRoutes(
       async (request) => {
         const auth = await authenticate(request);
         return success(request, { items: await teams.listForUser({ scope: auth.scope }) });
+      },
+    );
+
+    app.get(
+      "/v1/me/team-capabilities",
+      {
+        schema: {
+          response: {
+            200: TeamCapabilitiesSuccessEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+          },
+        },
+      },
+      async (request, reply) => {
+        reply.header("cache-control", "no-store");
+        const actorUserId = await identifyHuman(request);
+        const result = await teams.capabilities({ actorUserId });
+        if (result === undefined) throw new ApiFailure("not_found");
+        return success(request, { ...result, emailInvitesAvailable: false });
       },
     );
 
@@ -63,6 +92,7 @@ export function registerTeamRoutes(
             200: TeamSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,
@@ -73,6 +103,12 @@ export function registerTeamRoutes(
       },
       async (request) => {
         const auth = await authenticate(request);
+        if (
+          auth.principal.kind === "integration" ||
+          auth.principal.kind === "end_user" ||
+          auth.principal.adminAccessToken !== undefined
+        )
+          throw new ApiFailure("forbidden");
         if (auth.tenant.tenant.kind !== "personal") throw new ApiFailure("invalid_state");
         const displayName = request.body.displayName.trim();
         if (displayName.length === 0 || displayName.length > 200) {
@@ -92,14 +128,6 @@ export function registerTeamRoutes(
           createdAt: dependencies.clock.now(),
         });
         if (result.outcome === "succeeded") return success(request, result.value);
-        if (result.outcome === "conflict") {
-          const replay = (await teams.listForUser({ scope: auth.scope })).find(
-            (item) => item.id === targetTeamId,
-          );
-          if (replay !== undefined && replay.displayName === displayName) {
-            return success(request, replay);
-          }
-        }
         throw teamMutationFailure(result.outcome);
       },
     );
@@ -113,13 +141,15 @@ export function registerTeamRoutes(
             200: TeamMemberListSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
           },
         },
       },
-      async (request) => {
+      async (request, reply) => {
+        reply.header("cache-control", "no-store");
         const auth = await authenticate(request);
         requireTeamScope(auth, request.params.teamId);
         const items = await teams.listMembers({ scope: auth.scope });
@@ -139,6 +169,7 @@ export function registerTeamRoutes(
             200: TeamMembershipSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,
@@ -177,10 +208,10 @@ export function registerTeamRoutes(
             200: TeamMembershipSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,
-            422: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
           },
@@ -208,8 +239,9 @@ export function registerTeamRoutes(
             200: TeamMemberRemovalSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
-            422: ErrorEnvelopeSchema,
+            409: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
           },
@@ -227,6 +259,61 @@ export function registerTeamRoutes(
       },
     );
 
+    app.patch<{ Params: TeamPath; Body: RenameTeamRequest }>(
+      "/v1/teams/:teamId",
+      {
+        preValidation: async (request) => requireJsonContentType(request),
+        schema: {
+          params: TeamPathSchema,
+          body: RenameTeamRequestSchema,
+          response: {
+            200: TeamSuccessEnvelopeSchema,
+            400: ErrorEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+          },
+        },
+      },
+      async (request) => {
+        const auth = await authenticate(request);
+        requireTeamScope(auth, request.params.teamId);
+        const displayName = request.body.displayName.trim();
+        if (!displayName || displayName.length > 200) throw new ApiFailure("bad_request");
+        const result = await teams.rename({ scope: auth.scope, displayName });
+        if (result.outcome !== "succeeded") throw teamMutationFailure(result.outcome);
+        return success(request, result.value);
+      },
+    );
+
+    app.post<{ Params: TeamPath }>(
+      "/v1/teams/:teamId/leave",
+      {
+        schema: {
+          params: TeamPathSchema,
+          response: {
+            200: TeamLeaveSuccessEnvelopeSchema,
+            400: ErrorEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            409: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+          },
+        },
+      },
+      async (request) => {
+        const auth = await authenticate(request);
+        requireTeamScope(auth, request.params.teamId);
+        const result = await teams.leave({ scope: auth.scope });
+        if (result.outcome !== "succeeded") throw teamMutationFailure(result.outcome);
+        return success(request, { left: true as const });
+      },
+    );
     app.delete<{ Params: TeamPath }>(
       "/v1/teams/:teamId",
       {
@@ -236,6 +323,7 @@ export function registerTeamRoutes(
             200: TeamDissolveSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
@@ -254,9 +342,23 @@ export function registerTeamRoutes(
 }
 
 function teamMutationFailure(
-  outcome: "not_found" | "not_authorized" | "conflict" | "last_owner" | "user_not_found",
+  outcome:
+    | "not_found"
+    | "not_authorized"
+    | "conflict"
+    | "last_owner"
+    | "user_not_found"
+    | "team_creation_forbidden"
+    | "team_creation_limit_reached"
+    | "team_member_limit_reached",
 ): ApiFailure {
   if (outcome === "conflict") return new ApiFailure("conflict");
-  if (outcome === "last_owner") return new ApiFailure("invalid_state");
+  if (outcome === "last_owner") return new ApiFailure("team_last_owner");
+  if (
+    outcome === "team_creation_forbidden" ||
+    outcome === "team_creation_limit_reached" ||
+    outcome === "team_member_limit_reached"
+  )
+    return new ApiFailure(outcome);
   return new ApiFailure("not_found");
 }

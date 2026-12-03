@@ -7,6 +7,7 @@ import {
   createWorkspace,
   DomainError,
   type ApiKeyScope,
+  type UserId,
   resourceId,
   resourceVersionId,
   rehydrateThread,
@@ -73,6 +74,10 @@ export type ApiFailureKind =
   | "unauthorized"
   | "forbidden"
   | "feature_disabled"
+  | "team_creation_forbidden"
+  | "team_creation_limit_reached"
+  | "team_member_limit_reached"
+  | "team_last_owner"
   | "not_found"
   | "conflict"
   | "invalid_state"
@@ -138,6 +143,20 @@ function mapDomainFailure(error: unknown): never {
 
 export class ApiService {
   constructor(private readonly dependencies: ServiceDependencies) {}
+
+  async identifyHuman(authorization: string | undefined, requestId: string): Promise<UserId> {
+    if (authorization?.startsWith("Bearer hoox_sk_")) throw new ApiFailure("forbidden");
+    const principal = await this.dependencies.auth.resolve({ authorization, requestId });
+    if (principal === undefined) throw new ApiFailure("unauthorized");
+    if (
+      principal.apiKey !== undefined ||
+      principal.adminAccessToken !== undefined ||
+      principal.kind === "integration" ||
+      principal.kind === "end_user"
+    )
+      throw new ApiFailure("forbidden");
+    return principal.userId;
+  }
 
   async authenticate(
     authorization: string | undefined,

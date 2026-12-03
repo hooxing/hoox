@@ -1,7 +1,8 @@
 import { normalizeExternalToolSchema } from "@hoox/domain";
 import type { Pool, PoolClient } from "pg";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ExternalToolCredentialCipher } from "./external-tool-credential.js";
+import * as versionWrites from "./external-tool-version-write.js";
 import { PgExternalToolRegistry } from "./pg-external-tools.js";
 
 function poolFor(query: ReturnType<typeof vi.fn>): Pool {
@@ -77,6 +78,34 @@ describe("外部工具持久化适配器", () => {
     );
     expect(insert?.[1]).toContain("GET");
     expect(String(insert?.[0])).toContain("http_method");
+  });
+
+  it("单版本凭据写入失败时回滚版本，不提交半条发布记录", async () => {
+    const failure = new Error("测试凭据写入失败");
+    const query = vi.fn(async (statement: string) => {
+      if (statement.includes("INSERT INTO external_tool_credentials")) throw failure;
+      return { rows: [], rowCount: 1 };
+    });
+    const registry = new PgExternalToolRegistry(
+      poolFor(query),
+      new ExternalToolCredentialCipher("m".repeat(48)),
+    );
+    const write = vi.spyOn(versionWrites, "insertExternalToolVersion");
+    onTestFinished(() => {
+      write.mockRestore();
+    });
+    await expect(
+      registry.publish({ actorUserId: "admin-user", tool, credential: "test-placeholder" }),
+    ).rejects.toBe(failure);
+    expect(write.mock.calls.length).toBe(1);
+    const statements = query.mock.calls.map(([statement]) => statement);
+    expect(statements).toEqual([
+      expect.stringMatching(/^BEGIN\b/u),
+      "SELECT set_config('app.user_id',$1,true)",
+      expect.stringContaining("INSERT INTO external_tool_versions"),
+      expect.stringContaining("INSERT INTO external_tool_credentials"),
+      "ROLLBACK",
+    ]);
   });
 
   it("撤销追加不可变事实并绑定管理身份", async () => {

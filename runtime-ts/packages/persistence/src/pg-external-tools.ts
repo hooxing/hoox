@@ -2,7 +2,10 @@ import type { ExternalToolVersion } from "@hoox/domain";
 import { validateExternalToolVersion } from "@hoox/domain";
 import type { Pool, PoolClient } from "pg";
 import type { ExternalToolCredentialCipher } from "./external-tool-credential.js";
-import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js";
+import {
+  EXTERNAL_TOOL_REVOCATION_LOCK,
+  insertExternalToolVersion,
+} from "./external-tool-version-write.js";
 import { withTransaction } from "./postgres.js";
 
 export interface ExternalToolAdminProjection extends Omit<ExternalToolVersion, "credentialRef"> {
@@ -38,43 +41,9 @@ export class PgExternalToolRegistry {
     readonly credential?: string;
   }): Promise<void> {
     const tool = validateExternalToolVersion(input.tool);
-    await withAdminUser(this.pool, input.actorUserId, async (client) => {
-      await client.query(
-        `INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,remote_tool_name,http_method,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,credential_ref,credential_configured,published_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          tool.toolVersionId,
-          tool.source,
-          tool.endpoint,
-          tool.modelToolName,
-          tool.remoteToolName ?? null,
-          tool.httpMethod ?? null,
-          tool.description,
-          JSON.stringify(tool.inputSchema),
-          tool.inputSchemaDigest,
-          tool.timeoutMs,
-          tool.maxResponseBytes,
-          tool.sideEffect,
-          tool.idempotent,
-          tool.credentialRef,
-          input.credential !== undefined,
-          input.actorUserId,
-        ],
-      );
-      if (input.credential !== undefined) {
-        const encrypted = this.cipher.encrypt(tool.toolVersionId, input.credential);
-        await client.query(
-          `INSERT INTO external_tool_credentials(tool_version_id,cipher_version,nonce,ciphertext,auth_tag) VALUES($1,$2,$3,$4,$5)`,
-          [
-            tool.toolVersionId,
-            encrypted.version,
-            encrypted.nonce,
-            encrypted.ciphertext,
-            encrypted.authTag,
-          ],
-        );
-      }
-    });
+    await withAdminUser(this.pool, input.actorUserId, (client) =>
+      insertExternalToolVersion(client, input.actorUserId, tool, input.credential, this.cipher),
+    );
   }
 
   async revoke(input: {

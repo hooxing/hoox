@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WorkspaceApplicationError, WorkspaceDependencyError } from "./application-errors.js";
 import type {
   SandboxSessionIdentity,
@@ -349,6 +349,60 @@ function request(operationKey: string, target: WorkspaceManifest, previous?: Wor
 }
 
 describe("Workspace materializer 可靠边界", () => {
+  it.each([
+    ["known", "DEPENDENCY_FAILED"],
+    ["unknown", "RESULT_UNKNOWN"],
+  ] as const)("读取 Sandbox 身份失败（%s）时不开始或释放操作", async (result, code) => {
+    const state = setup([]);
+    vi.spyOn(state.sandbox, "currentSession").mockRejectedValue(
+      new WorkspaceDependencyError(result, "provider-internal-detail"),
+    );
+
+    await expect(
+      state.service.materialize(request("session-failure", manifest([]))),
+    ).rejects.toMatchObject({
+      code,
+      message: "读取 Sandbox 身份失败",
+    });
+    expect(state.journal.rows.size).toBe(0);
+    expect(state.sandbox.writeEffects).toBe(0);
+    expect(state.sandbox.releaseCalls).toBe(0);
+  });
+
+  it.each(["tenantId", "threadId", "workspaceId"] as const)(
+    "已完成结果的 %s 发生漂移时拒绝重入",
+    async (field) => {
+      const state = setup([]);
+      await state.service.materialize(request("completed-scope", manifest([])));
+      const row = state.journal.rows.get("completed-scope");
+      if (row?.result?.kind !== "materialized") throw new Error("fake result missing");
+      row.result = { ...row.result, scope: { ...row.result.scope, [field]: "scope-b" } };
+
+      await expect(
+        state.service.materialize(request("completed-scope", manifest([]))),
+      ).rejects.toMatchObject({
+        code: "OPERATION_CONFLICT",
+      });
+    },
+  );
+
+  it("保留无效 Sandbox 身份的输入错误，不转成远端故障", async () => {
+    const state = setup([]);
+    vi.spyOn(state.sandbox, "currentSession").mockResolvedValue({
+      sessionId: "sandbox-a",
+      generation: 0,
+    });
+
+    await expect(
+      state.service.materialize(request("session-failure", manifest([]))),
+    ).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      message: "Sandbox generation 格式无效",
+    });
+    expect(state.journal.rows.size).toBe(0);
+    expect(state.sandbox.releaseCalls).toBe(0);
+  });
+
   it("stable read 流拒绝协议 getter，捕获 data method 后不受 provider 切换影响", async () => {
     const value = item("file", "body");
     const accessor = setup([value]);

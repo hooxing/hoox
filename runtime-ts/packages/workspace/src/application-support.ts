@@ -6,6 +6,7 @@ import {
 } from "./application-errors.js";
 import type {
   SandboxSessionIdentity,
+  SandboxWorkspacePort,
   SandboxWorkspaceSnapshot,
   WorkspaceExecutionPolicy,
   WorkspaceKnownFailureDisposition,
@@ -14,8 +15,11 @@ import type {
   WorkspaceTrustedScope,
   WorkspaceUnknownFact,
 } from "./application-ports.js";
-import type { WorkspaceContentIdentity } from "./manifest.js";
-import type { WorkspaceStableObjectIdentity } from "./manifest.js";
+import type {
+  WorkspaceContentIdentity,
+  WorkspaceManifestPolicy,
+  WorkspaceStableObjectIdentity,
+} from "./manifest.js";
 
 const OPERATION_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/u;
 const SCOPED_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
@@ -48,6 +52,33 @@ export function validateTrustedScope(value: WorkspaceTrustedScope): WorkspaceTru
   });
 }
 
+export function sameWorkspaceScope(
+  left: WorkspaceTrustedScope,
+  right: WorkspaceTrustedScope,
+): boolean {
+  return (
+    left.tenantId === right.tenantId &&
+    left.threadId === right.threadId &&
+    left.workspaceId === right.workspaceId
+  );
+}
+
+export async function readCurrentSandboxSession(
+  sandbox: SandboxWorkspacePort,
+): Promise<SandboxSessionIdentity> {
+  try {
+    return parseSandboxSession(await sandbox.currentSession());
+  } catch (error) {
+    if (error instanceof WorkspaceApplicationError) throw error;
+    throw new WorkspaceApplicationError(
+      error instanceof WorkspaceDependencyError && error.result === "unknown"
+        ? "RESULT_UNKNOWN"
+        : "DEPENDENCY_FAILED",
+      "读取 Sandbox 身份失败",
+    );
+  }
+}
+
 export function parseSandboxSession(value: unknown): SandboxSessionIdentity {
   const input = plainDataRecord(value, "SandboxSessionIdentity");
   exactKeys(input, ["sessionId", "generation"], "SandboxSessionIdentity");
@@ -74,6 +105,15 @@ export function parseSandboxSnapshot(value: unknown): SandboxWorkspaceSnapshot {
     throw new WorkspaceApplicationError("INVALID_INPUT", "Sandbox snapshotToken 格式无效");
   }
   return Object.freeze({ ...session, snapshotToken: input.snapshotToken });
+}
+
+export function currentManifestPolicy(policy: WorkspaceExecutionPolicy): WorkspaceManifestPolicy {
+  return {
+    maxFiles: policy.maxFiles,
+    maxTotalBytes: policy.maxTotalBytes,
+    maxSingleFileBytes: policy.maxSingleFileBytes,
+    maxPathUtf8Bytes: policy.maxPathUtf8Bytes,
+  };
 }
 
 export function validatePolicy(policy: WorkspaceExecutionPolicy): WorkspaceExecutionPolicy {

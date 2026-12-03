@@ -5,5 +5,5 @@
 ## 第 1 批：地图与低风险闭环（2026-12-03）
 
 - 以 `main@4fd405a7` 为基线，核对 #172、#176 文件范围；完成架构地图、12 个审计维度、循环清单和任务池。
-- 正在进行 Workspace 包内 E01 和既有依赖门禁 E02；不改前端源码、CI workflow、测试配置、HTTP 契约或数据库。
-- 改动前 `corepack pnpm check` 通过格式、lint、构建及 `typecheck:built`，全量 Vitest 在此主机基线已有失败（9 文件、100 用例，涉及后台 Web、API 和 Pi PTC）。改动前窄范围行为基线 137/137 通过；PR 与复测结果待记录。下一轮优先复核 E03，必要时等待 #172/#176 后再碰重叠区域。
+- E01 将 Session 读取分类、当前 manifest 限额和完成结果的 Workspace Scope 比对归入既有包内支持模块，删除两边私有副本；实际 Worker 两条路径、历史限额和端口维持不变。不改前端源码、CI workflow、测试配置、HTTP 契约或数据库。
+- 改动前 `corepack pnpm check` 通过格式、lint、构建及 `typecheck:built`，全量 Vitest 在此主机基线已有失败（9 文件、100 用例，涉及后台 Web、API 和 Pi PTC）。改动前窄范围行为基线 143/143 通过；PR 与复测结果待记录。下一轮优先复核 E03，必要时等待 #172/#176 后再碰重叠区域。

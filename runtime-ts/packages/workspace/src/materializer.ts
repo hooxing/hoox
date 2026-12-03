@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  WorkspaceCoreApplicationError as WorkspaceApplicationError,
-  WorkspaceDependencyError,
-} from "./application-errors.js";
+import { WorkspaceCoreApplicationError as WorkspaceApplicationError } from "./application-errors.js";
 import type {
   SandboxSessionIdentity,
   SandboxWorkspacePort,
@@ -15,6 +12,7 @@ import type {
 } from "./application-ports.js";
 import {
   beginOperation,
+  currentManifestPolicy,
   digestStream,
   exactKeys,
   isWorkspaceJournalError,
@@ -24,7 +22,9 @@ import {
   parseSandboxSession,
   parseStableObjectIdentity,
   plainDataRecord,
+  readCurrentSandboxSession,
   recordKnownFailure,
+  sameWorkspaceScope,
   stopPoint,
   validateOperationKey,
   validatePolicy,
@@ -98,7 +98,7 @@ export class WorkspaceMaterializer {
       input.previous === undefined
         ? undefined
         : parseWorkspaceManifest(input.previous, scope.tenantId, this.policy.historicalManifest);
-    const sandbox = await this.currentSandbox();
+    const sandbox = await readCurrentSandboxSession(this.options.sandbox);
     try {
       const identity = materializeIdentity({
         operationKey,
@@ -308,20 +308,6 @@ export class WorkspaceMaterializer {
     }
   }
 
-  private async currentSandbox(): Promise<SandboxSessionIdentity> {
-    try {
-      return parseSandboxSession(await this.options.sandbox.currentSession());
-    } catch (error) {
-      if (error instanceof WorkspaceApplicationError) throw error;
-      throw new WorkspaceApplicationError(
-        error instanceof WorkspaceDependencyError && error.result === "unknown"
-          ? "RESULT_UNKNOWN"
-          : "DEPENDENCY_FAILED",
-        "读取 Sandbox 身份失败",
-      );
-    }
-  }
-
   private async authorizeAll(
     scope: WorkspaceTrustedScope,
     target: WorkspaceManifest,
@@ -432,7 +418,7 @@ function parseMaterializedResult(
   if (
     input.kind !== "materialized" ||
     input.operationKey !== identity.operationKey ||
-    !sameScope(scope, identity) ||
+    !sameWorkspaceScope(scope, identity) ||
     !sameSession(sandbox, identity.sandbox) ||
     typeof input.targetManifestDigest !== "string" ||
     !SHA256_PATTERN.test(input.targetManifestDigest) ||
@@ -471,15 +457,6 @@ function materializeChildKey(
     file.object.physicalObjectKey,
   ].join("\0");
   return `workspace-write:${createHash("sha256").update(payload).digest("hex")}`;
-}
-
-function currentManifestPolicy(policy: WorkspaceExecutionPolicy) {
-  return {
-    maxFiles: policy.maxFiles,
-    maxTotalBytes: policy.maxTotalBytes,
-    maxSingleFileBytes: policy.maxSingleFileBytes,
-    maxPathUtf8Bytes: policy.maxPathUtf8Bytes,
-  };
 }
 
 function assertReceipt(
@@ -522,14 +499,6 @@ function sameObject(
     left.purpose === right.purpose &&
     left.incarnationId === right.incarnationId &&
     left.physicalObjectKey === right.physicalObjectKey
-  );
-}
-
-function sameScope(left: WorkspaceTrustedScope, right: WorkspaceTrustedScope): boolean {
-  return (
-    left.tenantId === right.tenantId &&
-    left.threadId === right.threadId &&
-    left.workspaceId === right.workspaceId
   );
 }
 

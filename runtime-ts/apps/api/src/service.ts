@@ -103,6 +103,7 @@ interface AuthContext {
 }
 
 interface ServiceDependencies {
+  readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly publicUserApp?: ApiDependencies["publicUserApp"];
   readonly experience?: RunExperienceReadPort;
   readonly auth: AuthContextResolver;
@@ -248,6 +249,8 @@ export class ApiService {
       tenant = await this.dependencies.repositories.tenants.get(scope);
       if (tenant === undefined) throw new ApiFailure("not_found");
     }
+    if (tenant.tenant.kind === "team")
+      await this.dependencies.teamRuntimeAccess?.requireEnabled(scope.tenantId);
     return {
       principal,
       scope,

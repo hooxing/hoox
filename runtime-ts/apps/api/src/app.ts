@@ -159,6 +159,9 @@ export function createApiApp(
   ) {
     registerResourceFilesystemHttp(app, {
       ...normalizedDependencies.resourceFilesystem,
+      ...(normalizedDependencies.teamRuntimeAccess === undefined
+        ? {}
+        : { teamRuntimeAccess: normalizedDependencies.teamRuntimeAccess }),
       blobs: normalizedDependencies.blobs,
     });
   }

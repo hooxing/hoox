@@ -111,6 +111,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import {
   lockUserAppFeatures,
+  PgTeamRuntimeAccess,
   PgUserAppFeatureSettingsRepository,
   readSkillCenterGate,
   readUserAppFeatures,
@@ -10847,6 +10848,65 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         const { key: created } = key as Awaited<ReturnType<typeof createKey>>;
         await integrations.revokeKey(other.user.id, ownerScope.tenantId, created.id);
       }
+      const teamAccess = new PgTeamRuntimeAccess(appPool);
+      const teamOwner = await core.tenants.get(ownerScope);
+      if (!teamOwner) throw new Error("团队负责人上下文不可见");
+      const teamThread = createThread({
+        id: threadId("thread_team_gate_release"),
+        tenant: teamOwner.tenant,
+        user: teamOwner.user,
+        membership: teamOwner.membership,
+        title: "团队采购记录",
+        now: timestamp(5),
+      });
+      const teamWorkspace = createWorkspace({
+        id: workspaceId("workspace_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(6),
+      });
+      const threadCreation = new PgThreadCreation(appPool);
+      const createTeamThread = () =>
+        threadCreation.createThread({
+          scope: ownerScope,
+          ...teamOwner,
+          thread: teamThread,
+          workspace: teamWorkspace,
+          idempotency: { key: "team-gate-thread", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(createTeamThread()).resolves.toMatchObject({ outcome: "created" });
+      const teamRun = createRun({
+        id: runId("run_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(7),
+      });
+      const enqueueTeam = () =>
+        new PgRunDispatchCreation(appPool).createQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          run: teamRun,
+          inputText: "整理会议纪要",
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(enqueueTeam()).resolves.toMatchObject({ outcome: "created" });
+      const claimQueue = () =>
+        new PgRunDispatchOutbox(appPool).claim({
+          tenantId: accepted.teamId,
+          dispatcherId: "team-runtime-gate",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      const claimRun = () =>
+        new PgExecutionPersistence(appPool).claim({
+          scope: {
+            tenantId: accepted.teamId,
+            threadId: teamThread.id,
+            workspaceId: teamWorkspace.id,
+            runId: teamRun.id,
+            rootRunId: teamRun.id,
+          },
+          workerId: "team-runtime-worker",
+          leaseDurationMs: 30_000,
+        });
       await settings.save(other.user.id, {
         requestId: "team_policy_disable_02",
         expectedGeneration: 2,
@@ -10854,6 +10914,21 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         team: policy,
       });
       await expect(teams.listForUser({ scope: owner.scope })).resolves.toEqual([]);
+      await expect(teamAccess.requireEnabled(accepted.teamId)).rejects.toMatchObject({
+        feature: "teams",
+      });
+      await expect(teamAccess.requireEnabled(owner.scope.tenantId)).resolves.toBeUndefined();
+      await expect(createTeamThread()).rejects.toMatchObject({ feature: "teams" });
+      await expect(enqueueTeam()).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        new PgRunDispatchCreation(appPool).replayQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(claimQueue()).resolves.toEqual([]);
+      await expect(claimRun()).resolves.toEqual({ outcome: "busy" });
       await expect(teams.create(accepted)).rejects.toMatchObject({ feature: "teams" });
       await expect(teams.addMember(admitted)).rejects.toMatchObject({ feature: "teams" });
       await expect(teams.listMembers({ scope: ownerScope })).rejects.toMatchObject({
@@ -10871,6 +10946,9 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         features: current.features,
         team: { ...policy, maxMembersPerTeam: 1 },
       });
+      await expect(teamAccess.requireEnabled(accepted.teamId)).resolves.toBeUndefined();
+      await expect(claimQueue()).resolves.toHaveLength(1);
+      await expect(claimRun()).resolves.toMatchObject({ outcome: "claimed" });
       await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(2);
       await expect(
         teams.dissolve({

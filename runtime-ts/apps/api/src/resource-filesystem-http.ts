@@ -27,6 +27,7 @@ interface ResourceFilesystemHttpDependencies {
   readonly catalog: ResourceFilesystemCatalog;
   readonly blobs: BlobStore;
   readonly capabilities: ResourceFilesystemCapabilityCodec;
+  readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   /**
    * TODO: 历史目录吞吐或故障域需要独立治理时，可拆为 ResourceFS 子模块/服务；
    * 对外继续保持同一 Tenant Volume 与 /history、/thread-files 路径契约。
@@ -78,6 +79,7 @@ async function handlePropfind(
   dependencies: ResourceFilesystemHttpDependencies,
 ): Promise<void> {
   const capability = authorize(request, dependencies.capabilities);
+  await dependencies.teamRuntimeAccess?.requireEnabled(capability.tenantId);
   const depth = request.headers.depth ?? "infinity";
   if (depth !== "0" && depth !== "1") {
     void reply
@@ -164,6 +166,7 @@ async function handleRead(
   dependencies: ResourceFilesystemHttpDependencies,
 ): Promise<void> {
   const capability = authorize(request, dependencies.capabilities);
+  await dependencies.teamRuntimeAccess?.requireEnabled(capability.tenantId);
   if (request.method === "OPTIONS") {
     void reply.code(204).header("allow", "OPTIONS, PROPFIND, GET, HEAD").header("dav", "1").send();
     return;

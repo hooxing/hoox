@@ -46,6 +46,7 @@ import { PgSkillFilesystemCatalog } from "./pg-skill-filesystem.js";
 import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgTeamCollaborationRepository, PgThreadForkRepository } from "./pg-team-collaboration.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
+import { PgTeamRuntimeAccess } from "./pg-user-app-features.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
 import type {
   ArchiveThreadCommandPort,
@@ -121,6 +122,7 @@ export interface ApiPersistenceRuntime {
   readonly threadCreation: PgThreadCreation;
   readonly teamCollaboration?: PgTeamCollaborationRepository;
   readonly teamInvitations?: PgTeamLinkInvitationRepository;
+  readonly teamRuntimeAccess: PgTeamRuntimeAccess;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
@@ -162,6 +164,7 @@ export function createApiPersistenceRuntime(
     options.teamCoordinator === undefined ? undefined : createPostgresPool(options.teamCoordinator);
   return Object.freeze({
     repositories: new PgCoreRepositories(pool),
+    teamRuntimeAccess: new PgTeamRuntimeAccess(pool),
     clientToolResults: new PgClientToolResults(pool),
     evaluationCommand: new PgEvaluationCommand(pool),
     evaluationCommandWithAttachments(attachments: EvaluationProtectedAttachmentMaterializer) {

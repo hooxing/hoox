@@ -36,4 +36,4 @@ export * from "../runtime.js";
 export * from "../webhook-crypto.js";
 export { PgPublicUserAppRepository, UserAppSettingsError } from "../pg-user-app.js";
 
-export { UserAppFeatureDisabledError } from "../pg-user-app-features.js";
+export { PgTeamRuntimeAccess, UserAppFeatureDisabledError } from "../pg-user-app-features.js";

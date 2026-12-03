@@ -48,7 +48,7 @@ class ScriptedAssignmentClient {
         ? { rows: [], rowCount: 0 }
         : { rows: [{ "?column?": 1 }], rowCount: 1 };
     }
-    if (sql.includes("SELECT min(")) {
+    if (sql.includes("min(candidate.next_attempt_at)")) {
       return {
         rows: [
           {
@@ -173,6 +173,8 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
     expect(pending?.sql).toContain("FROM thread_title_generation_outbox title");
     expect(pending?.sql).toContain("title.tenant_id=$1");
     expect(pending?.sql).toContain("title.claim_expires_at");
+    expect(pending?.sql).toContain("tenant.kind='team' AND NOT feature.teams");
+    expect(pending?.sql).toContain("statement_timestamp()+interval '1 minute'");
     expect(update?.values?.slice(0, 5)).toEqual([
       assignment.tenantId,
       assignment.generation,

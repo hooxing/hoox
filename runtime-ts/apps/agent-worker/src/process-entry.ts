@@ -35,6 +35,7 @@ import {
 } from "@hoox/persistence/blob";
 import {
   createPostgresPool,
+  PgTeamRuntimeAccess,
   probePostgres,
   UserAppFeatureDisabledError,
 } from "@hoox/persistence/postgres";
@@ -1549,6 +1550,7 @@ async function assembleWorkerRuntime(
     );
     // 兼容固定 Tenant 部署的启动维护，同时所有新 dispatch 都会在同一事务动态唤醒其 Tenant。
     await tenantAssignments.wake(configuration.worker.tenantId);
+    const teamRuntimeAccess = new PgTeamRuntimeAccess(pool);
     const loop = new AgentWorkerPollingLoop(
       tenantAssignments,
       new PgRunDispatchOutbox(pool),
@@ -1567,8 +1569,14 @@ async function assembleWorkerRuntime(
           (await upstreamSandboxes.isConfigured()) &&
           ((await runtimeConfigurations.resolveActiveModelConfiguration()) !== undefined ||
             configuration.model.apiKey !== ""),
-        maintenance: (tenantId) =>
-          performWorkerMaintenance({
+        maintenance: async (tenantId) => {
+          try {
+            await teamRuntimeAccess.requireEnabled(tenantId);
+          } catch (error) {
+            if (error instanceof UserAppFeatureDisabledError) return;
+            throw error;
+          }
+          return performWorkerMaintenance({
             resourceBlobBatchLimit: 16,
             recoverResourceBlobs: () =>
               resourceBlobWriter.recoverPending({
@@ -1579,7 +1587,8 @@ async function assembleWorkerRuntime(
             drainMemory: () => memoryConsumer.drainTenant(tenantId),
             drainTitles: () => titleConsumer.drainTenant(tenantId),
             drainScheduledTasks: () => scheduledTaskConsumer.drainTenant(tenantId),
-          }),
+          });
+        },
       },
     );
     const probes = Object.freeze({

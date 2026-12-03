@@ -7,7 +7,11 @@ import {
   PersistenceError,
 } from "./errors.js";
 import { cancelThreadQueuedRun, lockThreadExecutionHead } from "./pg-thread-run-queue.js";
-import { lockUserAppFeatures, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import {
+  lockUserAppFeatures,
+  teamRuntimeEnabled,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { enqueueRunStatusWebhook } from "./pg-webhooks.js";
 import type {
   TeamCollaborationPort,
@@ -688,6 +692,8 @@ export class PgThreadForkRepository implements ThreadForkPort {
   async seed(input: Parameters<ThreadForkPort["seed"]>[0]) {
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        if (input.kind === "team_publish" && !(await teamRuntimeEnabled(client, false)))
+          throw new UserAppFeatureDisabledError("teams");
         const authorized = await client.query(
           `SELECT 1 FROM threads thread
                JOIN memberships membership ON membership.tenant_id=thread.tenant_id
@@ -750,6 +756,7 @@ export class PgThreadForkRepository implements ThreadForkPort {
         return "seeded" as const;
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (isPgErrorCode(error, "23503")) return "not_found";
       throw mapPersistenceError(error, "创建任务分支快照");
     }

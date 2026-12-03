@@ -1,0 +1,1 @@
+DROP VIEW user_app_teams_runtime_gate;

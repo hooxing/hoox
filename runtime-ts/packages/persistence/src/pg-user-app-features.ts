@@ -10,7 +10,7 @@ import type {
 } from "@hoox/protocol";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
-import { withTransaction } from "./postgres.js";
+import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 type Settings = Omit<AdminUserAppFeatureSettings, "mail">;
 
@@ -93,6 +93,57 @@ export async function readSkillCenterGate(client: PoolClient, writes: boolean): 
   );
   if (!gate) throw new PersistenceError("UNAVAILABLE", "技能中心功能策略缺失");
   return gate.enabled;
+}
+
+export async function teamRuntimeEnabled(client: PoolClient, writes: boolean): Promise<boolean> {
+  await lockUserAppFeatures(client, ["teams"], "shared");
+  const {
+    rows: [gate],
+  } = await client.query<{ enabled: boolean }>(
+    writes
+      ? "SELECT enabled FROM user_app_teams_runtime_gate"
+      : "SELECT teams AS enabled FROM public_user_app_features",
+  );
+  if (!gate) throw new PersistenceError("UNAVAILABLE", "团队功能策略缺失");
+  return gate.enabled;
+}
+
+export async function teamTenantRuntimeEnabled(
+  client: PoolClient,
+  tenantId: string,
+  writes: boolean,
+): Promise<boolean> {
+  const tenant = await client.query<{ kind: string }>("SELECT kind FROM tenants WHERE id=$1", [
+    tenantId,
+  ]);
+  return tenant.rows[0]?.kind !== "team" || (await teamRuntimeEnabled(client, writes));
+}
+
+export async function requireTeamTenantRuntime(
+  client: PoolClient,
+  tenantId: string,
+  writes: boolean,
+): Promise<void> {
+  if (!(await teamTenantRuntimeEnabled(client, tenantId, writes)))
+    throw new UserAppFeatureDisabledError("teams");
+}
+
+export class PgTeamRuntimeAccess {
+  constructor(private readonly pool: Pool) {}
+
+  async requireEnabled(tenantId: string): Promise<void> {
+    try {
+      await withTenantTransaction(
+        this.pool,
+        { tenantId },
+        (client) => requireTeamTenantRuntime(client, tenantId, false),
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "检查团队运行时访问策略");
+    }
+  }
 }
 
 export async function readScheduledTasksGate(client: PoolClient, writes: boolean) {

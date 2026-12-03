@@ -19,6 +19,7 @@ import {
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
+import { formatTimestamp } from "./format-time.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import {
   buildIdentityUpdateWithCustomOidc,
@@ -38,7 +39,6 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
-import { formatTimestamp } from "./format-time.js";
 
 export type UserAppSettingsTab = "binding" | "auth" | "branding";
 

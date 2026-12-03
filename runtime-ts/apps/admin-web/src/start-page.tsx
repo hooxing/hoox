@@ -8,8 +8,8 @@ import { Button, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
-import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
 import { formatTimestamp } from "./format-time.js";
+import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
 
 const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
 

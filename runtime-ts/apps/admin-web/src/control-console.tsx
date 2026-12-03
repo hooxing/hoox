@@ -1,4 +1,3 @@
-import { adminErrorMessage } from "./admin-error-message.js";
 import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
@@ -14,11 +13,12 @@ import type {
 import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminControlApi, type AdminControlApiContract } from "./control-api.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import {
-  ControlDataUnavailable,
   AgentMetricsDashboard,
+  ControlDataUnavailable,
   OperationsDashboard,
   UserManagementWorkspace,
 } from "./operations-console.js";

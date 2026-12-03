@@ -1,6 +1,6 @@
-import { adminErrorMessage } from "./admin-error-message.js";
 import { projectInternalTrajectory } from "@hoox/trajectory";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { adminErrorMessage } from "./admin-error-message.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   type AgentRevisionSummaryItem,

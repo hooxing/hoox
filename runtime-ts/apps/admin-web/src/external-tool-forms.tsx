@@ -1,8 +1,8 @@
-import { adminErrorMessage } from "./admin-error-message.js";
 import type { AdminHttpToolPreview, AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
 import type { ExternalToolApiContract } from "./control-api.js";
 

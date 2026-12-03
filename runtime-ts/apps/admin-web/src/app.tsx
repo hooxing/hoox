@@ -1,3 +1,4 @@
+import { ADMIN_OPERATION_FAILED_MESSAGE } from "./admin-error-message.js";
 import {
   AppstoreAddOutlined,
   AuditOutlined,
@@ -143,7 +144,7 @@ function prepareCreateMetadata(form: CreateFormState): CreateFormState {
 function presentError(reason: unknown): AdminApiError {
   return reason instanceof AdminApiError
     ? reason
-    : new AdminApiError("操作未完成，请刷新后重试。", 0, true);
+    : new AdminApiError(ADMIN_OPERATION_FAILED_MESSAGE, 0, true);
 }
 
 function formatDate(value: string): string {

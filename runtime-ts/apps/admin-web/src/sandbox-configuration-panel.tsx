@@ -1,10 +1,10 @@
+import { adminErrorMessage } from "./admin-error-message.js";
 import type {
   PublishSandboxRoutingRequest,
   SandboxControlDto,
   SaveSandboxProfileRequest,
 } from "@hoox/protocol";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { AdminApiError } from "./api.js";
 import { AdminControlApi } from "./control-api.js";
 
 type SandboxApi = Pick<
@@ -45,11 +45,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
     },
     [api],
   );
-  const fail = useCallback(
-    (reason: unknown) =>
-      setError(reason instanceof AdminApiError ? reason.message : "操作未完成，请刷新后重试。"),
-    [],
-  );
+  const fail = useCallback((reason: unknown) => setError(adminErrorMessage(reason)), []);
   useEffect(() => {
     let active = true;
     void api.sandboxOverview().then(

@@ -1,3 +1,4 @@
+import { adminErrorMessage } from "./admin-error-message.js";
 import type { AdminHttpToolPreview, AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
@@ -6,11 +7,10 @@ import { AdminApiError } from "./api.js";
 import type { ExternalToolApiContract } from "./control-api.js";
 
 function errorText(error: unknown) {
-  if (error instanceof AdminApiError) {
-    if (error.status === 400) return "提交内容不符合要求，请检查字段。";
-    return error.message;
+  if (error instanceof AdminApiError && error.status === 400) {
+    return "提交内容不符合要求，请检查字段。";
   }
-  return "操作未完成，请刷新后重试。";
+  return adminErrorMessage(error);
 }
 
 export function useToolAction() {

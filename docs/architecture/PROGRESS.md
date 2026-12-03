@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端分片：第 3 批（F10 死符号删除，2026-12-03）
+
+- 从 `main@b0679e08` 开工。依据 `65a21f2f` 的“下线发布门槛”决定，核对 `AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread` 在 `runtime-ts/apps` 全部源码与测试中无引用，并用 `git log -S` 确认各自最后一个调用方已移除。删除这 4 个符号（管理端 `agent-evaluation-gates.tsx`、`evaluation-redesign-session.tsx`，用户端 `workspace-view.tsx`），共 44 行；无样式、夹具或测试需同时删除。
+- 保留 `isGatesBlockedError` 与 `EvaluationGateDecision`：前者只被 API 测试引用，但对应的 `EVALUATION_GATES_BLOCKED` 仍在服务端错误映射与协议中，属于 F13 待决定范围；另 23 个仅因 `export` 被 knip 报告的内部辅助保持不变。
+- 验证：根目录 `format:check`、`lint`（仅既有警告，无错误）、`typecheck`（含递归构建）与 `git diff --check` 通过；admin-web 测试 29 个文件 298 个用例通过，web 测试 35 个文件 317 个用例通过，admin-web 生产构建通过。未改动测试断言。
+
 ## 第 3 批：Scheduler Sandbox 单飞轮询（2026-12-03）
 
 - 从 `main@75ec7195` 开工并更新至包含 #179 的 `main@1c6a7043`。E04 删除两个应用内轮询状态机，Cleanup 和 Thread Sandbox 生命周期共用 `SandboxPollingLoop`；保留各自诊断、持久栅栏和装配顺序。E03c 补两处 Provider 选择接点和 Scheduler 默认项未启用的原有诊断。

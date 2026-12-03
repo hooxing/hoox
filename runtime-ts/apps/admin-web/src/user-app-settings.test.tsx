@@ -27,6 +27,12 @@ import {
 } from "./user-app-api.js";
 import { UserAppSettingsPage } from "./user-app-settings.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
+import { settle } from "./testing/query-client-registry.js";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const { trackQueryClients } = await import("./testing/query-client-registry.js");
+  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
+});
 
 const roots: Root[] = [];
 const clients: QueryClient[] = [];
@@ -40,14 +46,6 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
   document.body.replaceChildren();
 });
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-}
 
 function mount(node: React.ReactNode): HTMLDivElement {
   const container = document.createElement("div");

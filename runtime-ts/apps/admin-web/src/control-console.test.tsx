@@ -14,6 +14,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError, SkillAdminApi } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
+import { settle } from "./testing/query-client-registry.js";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const { trackQueryClients } = await import("./testing/query-client-registry.js");
+  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
+});
 
 const overview = {
   generation: 3,
@@ -187,10 +193,6 @@ function modelRevision(
       ],
     },
   };
-}
-
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index += 1) await act(async () => Promise.resolve());
 }
 
 function changeControl(control: HTMLInputElement | HTMLTextAreaElement, value: string): void {

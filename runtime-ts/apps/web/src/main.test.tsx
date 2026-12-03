@@ -26,6 +26,7 @@ import {
   shouldContinueRunPolling,
   shouldFollowLatest,
 } from "./main.js";
+import { settle } from "./testing/dom-settle.js";
 
 type AppApi = NonNullable<ComponentProps<typeof App>["apiClient"]>;
 
@@ -125,12 +126,6 @@ function mount(
   return { container, root };
 }
 
-async function settleEffects(): Promise<void> {
-  for (let index = 0; index < 4; index += 1) {
-    await act(async () => Promise.resolve());
-  }
-}
-
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.localStorage.clear();
@@ -197,11 +192,11 @@ describe("Agent 工作台恢复接入", () => {
       }),
     });
     const { container } = mount(api);
-    await settleEffects();
+    await settle();
     const endButton = container.querySelector<HTMLButtonElement>(".run-failure-notice button");
     expect(endButton).not.toBeNull();
     act(() => endButton?.click());
-    await settleEffects();
+    await settle();
     expect(api.cancelRun).toHaveBeenCalledWith(activeThread.id, interrupted.id);
     expect(container.querySelector('[data-run-id="run_queued"]')).not.toBeNull();
   });
@@ -229,14 +224,14 @@ describe("Agent 工作台恢复接入", () => {
       forkThread: vi.fn(async () => thread("published_brand")),
     });
     const baseline = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(baseline.container.querySelector(".inline-artifact-delivery")).not.toBeNull();
     expect(baseline.container.textContent).toContain("发布到团队");
     const hidden = mount(apiClient, {
       ...DEFAULT_BRANDING,
       hiddenModules: ["team_spaces", "artifacts"],
     });
-    await settleEffects();
+    await settle();
     expect(hidden.container.querySelector(".inline-artifact-delivery")).toBeNull();
     expect(hidden.container.textContent).not.toContain("发布到团队");
     expect(hidden.container.textContent).not.toContain("品牌测试团队");
@@ -261,10 +256,10 @@ describe("Agent 工作台恢复接入", () => {
       downloadHistoryFile: vi.fn(async () => "https://example.invalid/history"),
     });
     const baseline = mount(apiClient);
-    await settleEffects();
+    await settle();
     const baselineHtml = baseline.container.querySelector(".brand")?.outerHTML;
     const defaults = mount(apiClient, DEFAULT_BRANDING);
-    await settleEffects();
+    await settle();
     expect(defaults.container.querySelector(".brand")?.outerHTML).toBe(baselineHtml);
     expect(defaults.container.querySelector(".skill-center-entry")).not.toBeNull();
     expect(defaults.container.querySelector(".automation-entry")).not.toBeNull();
@@ -276,7 +271,7 @@ describe("Agent 工作台恢复接入", () => {
       footerLinks: [{ text: "支持中心", url: "https://example.invalid/support" }],
       hiddenModules: ["team_spaces", "skills", "automations", "history_files", "artifacts"],
     });
-    await settleEffects();
+    await settle();
     expect(custom.container.textContent).toContain("定制工作台");
     expect(
       custom.container.querySelector('a[href="https://example.invalid/support"]'),
@@ -300,7 +295,7 @@ describe("Agent 工作台恢复接入", () => {
       deleteWebhook: vi.fn(),
     };
     const { container } = mount(legacyApi);
-    await settleEffects();
+    await settle();
     expect(container.querySelector("button.api-key-entry")).toBeNull();
     expect(container.textContent).not.toContain("API Key");
     expect(container.textContent).not.toContain("Webhook 管理");
@@ -334,14 +329,14 @@ describe("Agent 工作台恢复接入", () => {
     const { container } = mount(
       apiFixture({ listThreads: async () => [active], submitThreadInput }),
     );
-    await settleEffects();
+    await settle();
     expect(container.querySelector('[aria-label="待发送引用"]')?.textContent).toContain(
       "报告.docx",
     );
     const sendButton = container.querySelector<HTMLButtonElement>('[aria-label="发送任务"]');
     expect(sendButton?.disabled).toBe(false);
     await act(async () => sendButton?.click());
-    await settleEffects();
+    await settle();
     expect(submitThreadInput).toHaveBeenCalledWith(
       active.id,
       "请处理本轮提供的文件。",
@@ -382,7 +377,7 @@ describe("Agent 工作台恢复接入", () => {
         listArtifacts: calls,
       }),
     );
-    await settleEffects();
+    await settle();
     expect(container.textContent).toContain("success.txt");
     expect(container.textContent).not.toContain("transient.txt");
     await act(async () => vi.advanceTimersByTimeAsync(500));
@@ -422,7 +417,7 @@ describe("Agent 工作台恢复接入", () => {
         readArtifactContent,
       }),
     );
-    await settleEffects();
+    await settle();
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="引用的文件区域"] button')?.click(),
     );
@@ -438,7 +433,7 @@ describe("Agent 工作台恢复接入", () => {
     const selected = thread("draft_restore");
     const apiClient = apiFixture({ listThreads: async () => [selected] });
     const first = mount(apiClient);
-    await settleEffects();
+    await settle();
     const input = first.container.querySelector("textarea");
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
@@ -449,17 +444,17 @@ describe("Agent 工作台恢复接入", () => {
     });
     act(() => first.root.render(null));
     const restored = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(restored.container.querySelector("textarea")?.value).toBe("刷新保留");
     await act(async () =>
       restored.container
         .querySelector("form")
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    await settleEffects();
+    await settle();
     act(() => restored.root.render(null));
     const sent = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(sent.container.querySelector("textarea")?.value).toBe("");
   });
 
@@ -492,7 +487,7 @@ describe("Agent 工作台恢复接入", () => {
           : {}),
       });
       const first = mount(apiClient);
-      await settleEffects();
+      await settle();
       const input = first.container.querySelector("textarea");
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
@@ -506,11 +501,11 @@ describe("Agent 工作台恢复接入", () => {
           .querySelector("form")
           ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
       );
-      await settleEffects();
+      await settle();
       expect(first.container.querySelector("textarea")?.value).toBe("失败重试草稿");
       act(() => first.root.render(null));
       const restored = mount(apiClient);
-      await settleEffects();
+      await settle();
       expect(restored.container.querySelector("textarea")?.value).toBe("失败重试草稿");
     },
   );
@@ -537,7 +532,7 @@ describe("Agent 工作台恢复接入", () => {
           getRun: vi.fn(async () => active),
         }),
       );
-      await settleEffects();
+      await settle();
       const area = container.querySelector<HTMLElement>(".run-area");
       if (area === null) throw new Error("缺少滚动区域");
       let height = 400;
@@ -598,20 +593,20 @@ describe("Agent 工作台恢复接入", () => {
       }),
     });
     const { container, root } = mount(api);
-    await settleEffects();
+    await settle();
     expect(container.textContent).toContain("不等待附件的文字");
     expect(api.listEvents).not.toHaveBeenCalled();
     artifacts.resolve([]);
-    await settleEffects();
+    await settle();
     expect(api.listLatestRuns).toHaveBeenCalledOnce();
     act(() => root.render(<div />));
     expect(connectionSignal?.aborted).toBe(true);
-    await settleEffects();
+    await settle();
   });
   it("没有会话时使用透明横版品牌图作为欢迎标识", async () => {
     const { container } = mount(apiFixture());
 
-    await settleEffects();
+    await settle();
 
     expect(
       container
@@ -652,7 +647,7 @@ describe("Agent 工作台恢复接入", () => {
       }),
     );
 
-    await settleEffects();
+    await settle();
 
     const createEntry = container.querySelector(".thread-create");
     const skillCenterEntry = container.querySelector(".skill-center-entry");
@@ -696,19 +691,19 @@ describe("Agent 工作台恢复接入", () => {
       }),
     );
 
-    await settleEffects();
+    await settle();
 
     const previewButton = container.querySelector<HTMLButtonElement>(
       '[aria-label="预览 report.md"]',
     );
     await act(async () => previewButton?.click());
-    await settleEffects();
+    await settle();
     expect(container.querySelector(".file-preview-panel")).not.toBeNull();
 
     const cloudDriveEntry = container.querySelector<HTMLButtonElement>(".cloud-drive-entry");
     if (cloudDriveEntry === null) throw new Error("未渲染云盘入口按钮");
     await act(async () => cloudDriveEntry.click());
-    await settleEffects();
+    await settle();
 
     const dialog = container.querySelector<HTMLElement>(".cloud-drive-dialog");
     expect(dialog).not.toBeNull();
@@ -721,7 +716,7 @@ describe("Agent 工作台恢复接入", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       ),
     );
-    await settleEffects();
+    await settle();
 
     expect(container.querySelector(".cloud-drive-dialog")).toBeNull();
     expect(container.querySelector(".file-preview-panel")).not.toBeNull();
@@ -750,7 +745,7 @@ describe("Agent 工作台恢复接入", () => {
         dissolveTeam: vi.fn(),
       }),
     );
-    await settleEffects();
+    await settle();
     const publish = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (button) => button.textContent === "发布到团队",
     );
@@ -797,7 +792,7 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container } = mount(apiClient);
 
-    await settleEffects();
+    await settle();
 
     expect(container.querySelector(".conversation-header")?.textContent).not.toContain(
       "发布到团队",
@@ -839,7 +834,7 @@ describe("Agent 工作台恢复接入", () => {
       setTenantId,
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     expect(container.querySelector(".empty.primary .space-picker")).toBeNull();
     expect(container.querySelector(".empty.primary .agent-picker")).toBeNull();
@@ -852,19 +847,19 @@ describe("Agent 工作台恢复接入", () => {
     const newTeamButton = container.querySelector<HTMLButtonElement>(".team-new-thread-shortcut");
     if (newTeamButton === null) throw new Error("未找到侧栏团队新增对话按钮");
     await act(async () => newTeamButton.click());
-    await settleEffects();
+    await settle();
     expect(setTenantId).toHaveBeenLastCalledWith(team.id);
     expect(container.querySelector(".empty.primary > p")?.textContent).toContain(team.displayName);
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".new-thread-button")?.click(),
     );
-    await settleEffects();
+    await settle();
     expect(setTenantId).toHaveBeenLastCalledWith(undefined);
     expect(container.querySelector(".empty.primary > p")).toBeNull();
 
     await act(async () => newTeamButton.click());
-    await settleEffects();
+    await settle();
     const textarea = container.querySelector<HTMLTextAreaElement>(".composer textarea");
     if (textarea === null) throw new Error("未找到输入框");
     await act(async () => {
@@ -911,7 +906,7 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(async () => undefined),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     const personalNavigation = container.querySelector<HTMLElement>(
       'nav[aria-label="个人任务列表"]',
@@ -920,7 +915,7 @@ describe("Agent 工作台恢复接入", () => {
 
     const teamSummaryButton = container.querySelector<HTMLButtonElement>(".team-switcher-summary");
     await act(async () => teamSummaryButton?.click());
-    await settleEffects();
+    await settle();
     const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队任务列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
     expect(container.querySelectorAll(".thread-heading")[0]?.textContent).toContain("个人任务");
@@ -956,7 +951,7 @@ describe("Agent 工作台恢复接入", () => {
         archiveThreadForTenant,
       }),
     );
-    await settleEffects();
+    await settle();
 
     const navigation = container.querySelector<HTMLElement>('nav[aria-label="个人任务列表"]');
     expect(navigation?.querySelector('button[aria-label="会话 personal_manage"]')).not.toBeNull();
@@ -979,7 +974,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () =>
       document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
     );
-    await settleEffects();
+    await settle();
     expect(renamePersonalThreadForTenant).toHaveBeenCalledWith(
       personalThread.id,
       "新的个人任务名称",
@@ -991,7 +986,7 @@ describe("Agent 工作台恢复接入", () => {
       'button[aria-label^="删除个人任务"]',
     );
     await act(async () => deleteButton?.click());
-    await settleEffects();
+    await settle();
     expect(archiveThreadForTenant).not.toHaveBeenCalled();
     expect(document.querySelector(".action-dialog")?.textContent).toContain(
       "删除“新的个人任务名称”？任务将从个人任务列表移除。",
@@ -1004,7 +999,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () =>
       document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
     );
-    await settleEffects();
+    await settle();
     expect(archiveThreadForTenant).toHaveBeenCalledWith(personalThread.id, undefined);
     expect(navigation?.querySelector('button[aria-label="新的个人任务名称"]')).toBeNull();
   });
@@ -1024,7 +1019,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const { container } = mount(apiFixture());
-    await settleEffects();
+    await settle();
 
     const open = container.querySelector<HTMLButtonElement>('button[aria-label="打开会话导航"]');
     expect(open).not.toBeNull();
@@ -1065,20 +1060,20 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(async () => undefined),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".team-switcher-summary")?.click(),
     );
-    await settleEffects();
+    await settle();
     const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队任务列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
 
     const create = container.querySelector<HTMLButtonElement>(".team-new-thread-shortcut");
     await act(async () => create?.click());
-    await settleEffects();
+    await settle();
     await act(async () => create?.click());
-    await settleEffects();
+    await settle();
 
     expect(teamNavigation?.textContent).toContain("会话 team_task");
   });
@@ -1116,12 +1111,12 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(async () => undefined),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".team-switcher-summary")?.click(),
     );
-    await settleEffects();
+    await settle();
     await act(async () =>
       container
         .querySelector<HTMLElement>('nav[aria-label="团队任务列表"]')
@@ -1143,7 +1138,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".team-center-refresh")?.click(),
     );
-    await settleEffects();
+    await settle();
 
     expect(setTenantId).toHaveBeenLastCalledWith(undefined);
     expect(
@@ -1218,12 +1213,12 @@ describe("Agent 工作台恢复接入", () => {
       getRun,
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     expect(getRun).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("执行已中断");
     await act(async () => vi.advanceTimersByTimeAsync(12_000));
-    await settleEffects();
+    await settle();
     expect(getRun).toHaveBeenCalledTimes(1);
   });
 
@@ -1244,14 +1239,14 @@ describe("Agent 工作台恢复接入", () => {
       listThreadContext: vi.fn(async () => []),
     });
     mount(apiClient);
-    await settleEffects();
+    await settle();
 
     latestRun = scheduledRun;
     const discoveryRequests = listLatestRuns.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(14_999));
     expect(listLatestRuns).toHaveBeenCalledTimes(discoveryRequests);
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    await settleEffects();
+    await settle();
 
     expect(listLatestRuns).toHaveBeenCalledTimes(discoveryRequests + 1);
     expect(getRun).toHaveBeenCalledWith(selectedThread.id, scheduledRun.id);
@@ -1280,7 +1275,7 @@ describe("Agent 工作台恢复接入", () => {
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     const textarea = container.querySelector("textarea");
     const form = container.querySelector("form");
     if (textarea === null || form === null) throw new Error("未渲染任务输入区");
@@ -1296,7 +1291,7 @@ describe("Agent 工作台恢复接入", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    await settleEffects();
+    await settle();
 
     expect(apiClient.createThread).toHaveBeenCalledWith("生成一份周报");
     expect(apiClient.createThread).toHaveBeenCalledTimes(1);
@@ -1326,7 +1321,7 @@ describe("Agent 工作台恢复接入", () => {
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
     expect(listAvailableAgents).not.toHaveBeenCalled();
     expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
@@ -1341,7 +1336,7 @@ describe("Agent 工作台恢复接入", () => {
     const form = container.querySelector("form");
     if (form === null) throw new Error("任务输入区未显示");
     act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    await settleEffects();
+    await settle();
     expect(apiClient.createThread).toHaveBeenCalledWith("核查这份补充协议里的违约责任上限");
   });
 
@@ -1373,7 +1368,7 @@ describe("Agent 工作台恢复接入", () => {
       previewHistoryFile,
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
     const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
@@ -1391,7 +1386,7 @@ describe("Agent 工作台恢复接入", () => {
         .closest("form")
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    await settleEffects();
+    await settle();
 
     expect(apiClient.uploadResource).toHaveBeenCalledWith(image, expect.any(String));
     expect(submitThreadInput).toHaveBeenCalledWith(active.id, "这是啥东西", "auto", undefined, [
@@ -1408,7 +1403,7 @@ describe("Agent 工作台恢复接入", () => {
       setter?.call(textarea, "继续输入下一条消息");
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await settleEffects();
+    await settle();
 
     expect(previewHistoryFile).toHaveBeenCalledTimes(1);
     expect(container.querySelector<HTMLImageElement>(".user-request-attachment img")?.src).toBe(
@@ -1460,7 +1455,7 @@ describe("Agent 工作台恢复接入", () => {
       submitThreadInput,
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
     if (textarea === null) throw new Error("未渲染任务输入区");
@@ -1483,7 +1478,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () =>
       form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    await settleEffects();
+    await settle();
     expect(submitThreadInput).toHaveBeenCalledWith(
       active.id,
       "请处理本轮提供的文件。",
@@ -1509,7 +1504,7 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container } = mount(apiClient);
 
-    await settleEffects();
+    await settle();
 
     expect(apiClient.listLatestRuns).toHaveBeenCalledWith(active.id, 1);
     expect(apiClient.getRun).toHaveBeenCalledWith(active.id, latest.id);
@@ -1539,7 +1534,7 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container } = mount(apiClient);
 
-    await settleEffects();
+    await settle();
     expect(recoveries).toHaveLength(1);
     expect(recoveries[0]?.threadId).toBe(first.id);
 
@@ -1548,7 +1543,7 @@ describe("Agent 工作台恢复接入", () => {
     );
     if (secondButton === undefined) throw new Error("未找到第二个会话按钮");
     act(() => secondButton.click());
-    await settleEffects();
+    await settle();
     expect(recoveries).toHaveLength(2);
     expect(container.textContent).not.toContain("正在恢复最新运行");
     await act(async () => vi.advanceTimersByTimeAsync(200));
@@ -1569,7 +1564,7 @@ describe("Agent 工作台恢复接入", () => {
     );
     if (firstButton === undefined) throw new Error("未找到第一个会话按钮");
     act(() => firstButton.click());
-    await settleEffects();
+    await settle();
     expect(recoveries).toHaveLength(3);
     expect(recoveries[2]?.threadId).toBe(first.id);
     await act(async () => recoveries[2]?.request.resolve([]));
@@ -1609,7 +1604,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(container.textContent).toContain("正在生成文件");
     await act(async () => vi.advanceTimersByTimeAsync(1_200));
     expect(getRun).toHaveBeenCalledTimes(2);
@@ -1645,7 +1640,7 @@ describe("Agent 工作台恢复接入", () => {
         exchangeIdentitySession,
       }),
     );
-    await settleEffects();
+    await settle();
     expect(container.querySelector(".workspace")).not.toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
     expect(container.querySelector(".workspace")).toBeNull();
@@ -1668,7 +1663,7 @@ describe("Agent 工作台恢复接入", () => {
         setSessionInvalidationHandler: runtime.setSessionInvalidationHandler.bind(runtime),
       }),
     );
-    await settleEffects();
+    await settle();
     expect(container.querySelector(".workspace")).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -1684,7 +1679,7 @@ describe("Agent 工作台恢复接入", () => {
     const { container } = mount(
       apiFixture({ listThreads: vi.fn(async () => [selected]), listLatestRuns }),
     );
-    await settleEffects();
+    await settle();
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(listLatestRuns).toHaveBeenCalledTimes(2);
     expect(container.querySelector("h1")?.textContent).toBe(selected.title);
@@ -1706,7 +1701,7 @@ describe("Agent 工作台恢复接入", () => {
         getRun,
       }),
     );
-    await settleEffects();
+    await settle();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("运行读取失败");
     await act(async () => vi.advanceTimersByTimeAsync(2_399));
     expect(getRun).toHaveBeenCalledTimes(1);
@@ -1737,7 +1732,7 @@ describe("Agent 工作台恢复接入", () => {
       getThreadInputReceipt,
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     const textarea = container.querySelector<HTMLTextAreaElement>(".composer textarea");
     if (textarea === null) throw new Error("未找到输入框");
     await act(async () => {
@@ -1770,7 +1765,7 @@ describe("Agent 工作台恢复接入", () => {
       getRun: vi.fn(async () => newRun),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     expect(apiClient.listLatestRuns).toHaveBeenCalledWith(selectedThread.id, 1);
 
     const textarea = container.querySelector("textarea");
@@ -1785,14 +1780,14 @@ describe("Agent 工作台恢复接入", () => {
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    await settleEffects();
+    await settle();
     expect(apiClient.createRun).toHaveBeenCalledWith(selectedThread.id, "启动新的分析");
     expect(container.querySelector(".conversation-header")?.getAttribute("data-run-id")).toBe(
       "run_new",
     );
 
     await act(async () => pendingRecovery.resolve([]));
-    await settleEffects();
+    await settle();
     expect(container.querySelector(".conversation-header")?.getAttribute("data-run-id")).toBe(
       "run_new",
     );
@@ -1812,7 +1807,7 @@ describe("Agent 工作台恢复接入", () => {
       previewArtifact: vi.fn(async () => ({ kind: "text" as const, text: payload })),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
     const preview = container.querySelector<HTMLButtonElement>("[aria-label='预览 report.txt']");
     if (preview === null) throw new Error("未渲染纯文本预览按钮");
     await act(async () => preview.click());
@@ -1844,7 +1839,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const regular = mount(regularApi);
-    await settleEffects();
+    await settle();
     expect(regular.container.querySelector(".workbench-admin-bridge")).toBeNull();
     expect(regular.container.querySelector('a[href="/admin/start"]')).toBeNull();
 
@@ -1855,7 +1850,7 @@ describe("Agent 工作台恢复接入", () => {
       }),
     });
     const failed = mount(failedApi);
-    await settleEffects();
+    await settle();
     expect(failed.container.querySelector(".workbench-admin-bridge")).toBeNull();
 
     // 3. 服务端返回 canAccessAdmin: true 时，侧栏底部与头像菜单均展示 /admin/start 入口
@@ -1866,7 +1861,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const admin = mount(adminApi);
-    await settleEffects();
+    await settle();
     const bridge = admin.container.querySelector<HTMLAnchorElement>(
       '.workbench-admin-bridge[href="/admin/start"]',
     );
@@ -1922,7 +1917,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     // 已有消息和已完成运行的会话底部不应再渲染空状态
     expect(container.querySelector(".conversation-empty")).toBeNull();
@@ -1936,7 +1931,7 @@ describe("Agent 工作台恢复接入", () => {
     );
     if (emptyButton === undefined) throw new Error("未找到空会话按钮");
     act(() => emptyButton.click());
-    await settleEffects();
+    await settle();
 
     const suggestion = container.querySelector<HTMLButtonElement>(
       ".thread-empty-clean .suggested-question",
@@ -1992,7 +1987,7 @@ describe("Agent 工作台恢复接入", () => {
         })),
       });
       const { container } = mount(apiClient);
-      await settleEffects();
+      await settle();
 
       // URL 带 ?agent= 不再触发预选或拦截自动选中已有会话
       expect(container.querySelector(".thread.selected")).not.toBeNull();
@@ -2027,7 +2022,7 @@ describe("Agent 工作台恢复接入", () => {
       getPublicUserApp: vi.fn(async () => ({ status: "disabled" as const })),
     });
     const { container } = mount(apiClient);
-    await settleEffects();
+    await settle();
 
     expect(container.querySelector('[aria-label="用户端未开启"]')?.textContent).toContain("404");
     expect(container.textContent).toContain("自带用户端已关闭");
@@ -2050,7 +2045,7 @@ describe("Agent 工作台恢复接入", () => {
       listAvailableAgents,
     });
     const unavailable = mount(unavailableApi);
-    await settleEffects();
+    await settle();
 
     expect(listAvailableAgents).not.toHaveBeenCalled();
     expect(unavailable.container.querySelector(".empty.primary h1")?.textContent).toBe(
@@ -2073,12 +2068,12 @@ describe("Agent 工作台恢复接入", () => {
       listAvailableAgents,
     });
     const legacy = mount(legacyApi);
-    await settleEffects();
+    await settle();
 
     expect(listAvailableAgents).not.toHaveBeenCalled();
     expect(legacy.container.querySelector(".thread .thread-meta")).toBeNull();
     act(() => legacy.container.querySelector<HTMLButtonElement>(".new-thread-button")?.click());
-    await settleEffects();
+    await settle();
     expect(legacy.container.querySelector(".empty.primary h1")?.textContent).toBe(
       "准备好协作了吗？",
     );

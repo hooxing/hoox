@@ -16,6 +16,15 @@ const tablePrivileges = [
   "REFERENCES",
   "TRIGGER",
 ] as const;
+const teamLinkTables = [
+  "team_link_invitations",
+  "team_link_invitation_acceptances",
+  "team_invitation_rate_limits",
+] as const;
+const teamLinkViews = ["team_link_invitation_join_proof", "team_link_inviter_display"] as const;
+
+const teamLinkScopeViews = ["team_link_scope_proof", "team_link_member_totals"] as const;
+
 const runtimePublicReadOnlyViews = [
   ["platform_branding", "public_branding"],
   ["user_app_settings", "public_user_app_settings"],
@@ -1839,6 +1848,8 @@ export async function activeTablePolicy(
     policy.set("migration_0055_rollback_payload", new Set());
     policy.delete("agent_definition_tenants");
   }
+  if (await tableExists(client, schema, "team_link_invitations"))
+    for (const relation of teamLinkTables) policy.set(relation, new Set());
   if (await tableExists(client, schema, "user_app_feature_settings")) {
     policy.set("user_app_feature_settings", new Set());
     policy.set("user_app_feature_settings_audits", new Set());
@@ -2731,6 +2742,8 @@ async function activeTeamCoordinatorTablePolicy(
   if (await hasAgentEvaluationImportState(client, schema)) {
     policy.set("agent_evaluation_materialization_staging", new Set());
   }
+  if (await tableExists(client, schema, "team_link_invitations"))
+    for (const relation of teamLinkTables) policy.set(relation, new Set(["SELECT", "INSERT"]));
   return policy;
 }
 
@@ -2763,6 +2776,10 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
       new Set([...(policy.get("tenants") ?? []), "display_name", "team_dissolved_at"]),
     );
     policy.set("team_member_directory", new Set(["role", "status", "updated_at", "display_name"]));
+  }
+  if (await tableExists(client, schema, "team_link_invitations")) {
+    policy.set("team_link_invitations", new Set(["revoked_at"]));
+    policy.set("team_invitation_rate_limits", new Set(["bucket", "hits"]));
   }
   return policy;
 }
@@ -2802,6 +2819,55 @@ async function grantTeamCoordinatorAccess(
       ALTER VIEW ${schema}.team_active_member_profiles OWNER TO ${migrator};
       GRANT SELECT ON ${schema}.team_actor_policy,${schema}.team_actor_personal_tenant,${schema}.team_actor_creations,${schema}.team_active_member_profiles TO ${role}
     `);
+  }
+  if (await tableExists(client, context.schema, "team_link_invitations")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(
+      `ALTER POLICY team_link_invitation_view_proof ON ${schema}.team_link_invitations TO ${migrator}`,
+    );
+    for (const [table, policies] of [
+      [
+        "team_link_invitations",
+        [
+          "team_link_invitation_exact_read",
+          "team_link_invitation_exact_lock",
+          "team_link_invitation_manager_read",
+          "team_link_invitation_manager_insert",
+          "team_link_invitation_manager_revoke",
+        ],
+      ],
+      ["team_link_invitation_acceptances", ["team_link_invitation_own_acceptance"]],
+      ["team_invitation_rate_limits", ["team_invitation_own_rate_limits"]],
+      ["memberships", ["team_link_own_membership_insert", "team_link_own_membership_update"]],
+      [
+        "team_member_directory",
+        [
+          "team_link_directory_insert",
+          "team_link_directory_restore",
+          "team_link_directory_insert_guard",
+          "team_link_directory_update_guard",
+        ],
+      ],
+    ] as const)
+      for (const policy of policies)
+        await client.query(`ALTER POLICY ${policy} ON ${schema}.${table} TO ${role}`);
+    for (const view of teamLinkViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+  }
+  if (await tableExists(client, context.schema, "team_link_scope_proof")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`
+      ALTER POLICY team_link_tenant_read ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_link_tenant_mutation_guard ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_link_membership_read_guard ON ${schema}.memberships TO ${role};
+      ALTER POLICY team_link_directory_read_guard ON ${schema}.team_member_directory TO ${role};
+    `);
+    for (const view of teamLinkScopeViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
   }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
@@ -3856,6 +3922,12 @@ async function assertActiveRuntimeWhitelist(
     await assertFeatureViewPrivileges(client, context, "admin_integration_team_admission", [
       context.adminControlRole,
     ]);
+  if (await tableExists(client, context.schema, "team_link_invitations"))
+    for (const view of teamLinkViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_link_scope_proof"))
+    for (const view of teamLinkScopeViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(

@@ -43,6 +43,7 @@ import { PgExecutionPersistence, PgRunExecutionSetup } from "./pg-run-worker-sta
 import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "./pg-skill-filesystem.js";
+import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgTeamCollaborationRepository, PgThreadForkRepository } from "./pg-team-collaboration.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
@@ -119,6 +120,7 @@ export interface ApiPersistenceRuntime {
   readonly renamePersonalThread: RenamePersonalThreadCommandPort;
   readonly threadCreation: PgThreadCreation;
   readonly teamCollaboration?: PgTeamCollaborationRepository;
+  readonly teamInvitations?: PgTeamLinkInvitationRepository;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
@@ -179,7 +181,10 @@ export function createApiPersistenceRuntime(
     threadCreation: new PgThreadCreation(pool),
     ...(teamCoordinatorPool === undefined
       ? {}
-      : { teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool) }),
+      : {
+          teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool),
+          teamInvitations: new PgTeamLinkInvitationRepository(teamCoordinatorPool),
+        }),
     threadForks: new PgThreadForkRepository(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool, {
       serialQueueV2Enabled: options.serialQueueV2Enabled ?? false,

@@ -13,7 +13,16 @@ import type {
   WorkspaceRevisionCommitPort,
   WorkspaceWriteScope,
 } from "@hoox/domain";
-import type { TeamCapabilities } from "@hoox/protocol";
+import type {
+  AcceptTeamInvitationResult,
+  CreateTeamLinkInvitationResult,
+  TeamCapabilities,
+  TeamInvitationDto,
+  TeamInvitationListQuery,
+  TeamInvitationPreviewDto,
+  TeamInvitationProof,
+  TeamInviteRole,
+} from "@hoox/protocol";
 import type { ResourceAttachmentReference } from "@hoox/resource";
 import type { ExplicitSkillInvocation } from "@hoox/skill";
 import type { StableBlobRef } from "./blob-store.js";
@@ -380,6 +389,48 @@ export interface TeamCollaborationPort {
   }): Promise<TeamMutationResult<TeamSummaryView>>;
   leave(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
   dissolve(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
+}
+
+export type TeamInvitationResult<T> =
+  | { readonly outcome: "succeeded"; readonly value: T }
+  | {
+      readonly outcome:
+        | "not_found"
+        | "bad_request"
+        | "conflict"
+        | "rate_limited"
+        | "team_member_limit_reached"
+        | "team_invitation_revoked"
+        | "team_invitation_expired";
+    };
+
+export interface TeamInvitationPort {
+  createLink(input: {
+    readonly scope: TenantScope;
+    readonly role: TeamInviteRole;
+    readonly commandId: string;
+  }): Promise<
+    | TeamInvitationResult<CreateTeamLinkInvitationResult>
+    | { readonly outcome: "replayed"; readonly value: CreateTeamLinkInvitationResult }
+  >;
+  list(input: { readonly scope: TenantScope; readonly query: TeamInvitationListQuery }): Promise<
+    TeamInvitationResult<{
+      readonly items: readonly TeamInvitationDto[];
+      readonly nextCursor: string | null;
+    }>
+  >;
+  revoke(input: {
+    readonly scope: TenantScope;
+    readonly invitationId: string;
+  }): Promise<TeamInvitationResult<{ readonly revoked: true }>>;
+  preview(input: {
+    readonly actorUserId: UserId;
+    readonly proof: TeamInvitationProof;
+  }): Promise<TeamInvitationResult<TeamInvitationPreviewDto>>;
+  accept(input: {
+    readonly actorUserId: UserId;
+    readonly proof: TeamInvitationProof;
+  }): Promise<TeamInvitationResult<AcceptTeamInvitationResult>>;
 }
 
 export interface ForkedThreadMessage {

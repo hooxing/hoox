@@ -33,6 +33,7 @@ import {
 import { registerRunEventRoutes } from "./routes/run-events.js";
 import { registerRunFeedbackRoutes } from "./routes/run-feedback.js";
 import { registerSkillRoutes } from "./routes/skills.js";
+import { registerTeamInvitationRoutes } from "./routes/team-invitations.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerThreadAndRunRoutes } from "./routes/threads-and-runs.js";
 import { ApiFailure, ApiService } from "./service.js";
@@ -139,6 +140,12 @@ export function createApiApp(
     authenticateSelectedTenant,
   );
   registerTeamRoutes(app, normalizedDependencies, authenticate, identifyHuman);
+  registerTeamInvitationRoutes(
+    app,
+    normalizedDependencies.teamInvitations,
+    authenticateSelectedTenant,
+    identifyHuman,
+  );
   registerSkillRoutes(app, normalizedDependencies.skillCenter, authenticate);
   registerEvaluationCommandRoute(app, normalizedDependencies.evaluationCommand);
   registerEvaluationAttachmentCommandRoute(app, normalizedDependencies.evaluationAttachmentCommand);

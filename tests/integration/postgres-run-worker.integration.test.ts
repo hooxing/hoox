@@ -2646,6 +2646,110 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ]);
   });
 
+  it("隔离旧 ResourceFS generation，并在远端恢复期间策略变化时禁止交付旧 Session", async () => {
+    const f = await serialQueueFixture(`sandbox-policy-${suffix}`);
+    const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+    const run = createRun({
+      id: runId(`sandbox-policy-run-${suffix}`),
+      thread: f.thread,
+      now: isoTimestamp("2099-07-26T00:00:00.000Z"),
+    });
+    await creation.createQueuedRun({
+      scope: f.tenantScope,
+      run,
+      thread: f.thread,
+      inputText: "Sandbox policy",
+      idempotency: {
+        key: `sandbox-policy-key-${suffix}`,
+        requestHash: requestDigest("Sandbox policy"),
+      },
+    });
+    const [dispatch] = await runDispatchOutbox.claim({
+      tenantId: f.tenantScope.tenantId,
+      dispatcherId: "sandbox-policy-dispatcher",
+      limit: 1,
+      leaseMilliseconds: 30_000,
+    });
+    if (!dispatch) throw new Error("Sandbox policy dispatch 缺失");
+    const claimed = await persistence.claim({
+      scope: dispatch.scope as ExecutionScope,
+      workerId: "sandbox-policy-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("Sandbox policy claim 失败");
+    const gateway = new FakeSandboxGateway();
+    const fakeProvider = fakeThreadSandboxProvider(gateway);
+    const connect = vi.fn(fakeProvider.connect);
+    const lifecycle = new PgThreadSandboxSessionLifecycle(
+      runtime,
+      { ...fakeProvider, connect },
+      {
+        pausedRetentionSeconds: 600,
+        transitionWaitMs: 1_000,
+        historyFilesystemEnabled: true,
+      },
+    );
+    const input = {
+      scope: claimed.fence.scope,
+      attemptId: claimed.snapshot.attempt.attemptId,
+      owner: "sandbox-policy-worker",
+      leaseDurationMs: 30_000,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: true,
+    };
+    const acquire = async () => {
+      const result = await lifecycle.acquire(input);
+      if (result.outcome !== "ready") throw new Error(`Sandbox policy acquire ${result.outcome}`);
+      return result;
+    };
+    const first = await acquire();
+    await admin.query(
+      `UPDATE "${schema}".thread_sandbox_sessions SET resource_policy_key=NULL
+        WHERE tenant_id=$1 AND session_id=$2`,
+      [f.tenantScope.tenantId, first.lease.sessionId],
+    );
+    const second = await acquire();
+    expect(second.lease.generation).toBe(first.lease.generation + 1);
+    expect(connect).not.toHaveBeenCalled();
+    await expect(lifecycle.attestMaterialized({ ...input, lease: second.lease })).resolves.toBe(
+      "attested",
+    );
+    try {
+      connect.mockImplementationOnce(async (request) => {
+        // 即使开关在远端操作返回前恢复为原值，旧策略 generation 也不能恢复可用。
+        await admin.query(
+          `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false,sandbox_resource_generation=sandbox_resource_generation+1`,
+        );
+        await admin.query(
+          `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true,sandbox_resource_generation=sandbox_resource_generation+1`,
+        );
+        return fakeProvider.connect(request);
+      });
+      const third = await acquire();
+      expect(third.lease.generation).toBe(second.lease.generation + 1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      const facts = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT session.generation::text,session.state,effect.effect_kind,effect.state AS effect_state
+           FROM thread_sandbox_sessions session
+           LEFT JOIN sandbox_lifecycle_effects effect
+             ON (effect.tenant_id,effect.effect_id)=(session.tenant_id,session.current_effect_id)
+          WHERE session.tenant_id=$1 AND session.thread_id=$2 ORDER BY session.generation`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(facts.rows).toEqual([
+        { generation: "1", state: "unknown", effect_kind: "terminate", effect_state: "pending" },
+        { generation: "2", state: "unknown", effect_kind: "terminate", effect_state: "pending" },
+        { generation: "3", state: "running", effect_kind: null, effect_state: null },
+      ]);
+    } finally {
+      await admin.query(
+        `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true,sandbox_resource_generation=sandbox_resource_generation+1`,
+      );
+    }
+  });
+
   it.each(["pending", "expired", "submitted"] as const)(
     "关闭记忆将 %s 任务收尾为 skipped，释放租户租约并立即领取新 Run",
     async (initialState) => {
@@ -3577,17 +3681,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         },
       });
     }
-    const followUps = new PgThreadSandboxSessionLifecycle(
-      runtime,
-      fakeThreadSandboxProvider(new FakeSandboxGateway()),
-      { pausedRetentionSeconds: 600, transitionWaitMs: 1_000 },
-    );
-    const followUpScope = (id: string) =>
-      ({ tenantId: f.tenantScope.tenantId, threadId: f.thread.id, runId: id }) as ExecutionScope;
-    // 快照推迟提示只看未取消的 queued follow-up，不把当前 active Run 自身算入。
-    await expect(followUps.hasQueuedFollowUp({ scope: followUpScope(firstRun.id) })).resolves.toBe(
-      true,
-    );
     for (const run of [secondRun, firstRun]) {
       const current = await repositories.runs.get(f.tenantScope, run.id);
       if (current === undefined) throw new Error("待取消 Run 缺失");
@@ -3639,9 +3732,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       { queued_run_id: thirdRun.id, state: "consumed" },
     ]);
     expect(cancelled.head).toEqual({ active_run_id: thirdRun.id });
-    await expect(followUps.hasQueuedFollowUp({ scope: followUpScope(thirdRun.id) })).resolves.toBe(
-      false,
-    );
     expect(cancelled.inputs.map((item) => item.run_id).sort()).toEqual(
       [firstRun.id, thirdRun.id].sort(),
     );

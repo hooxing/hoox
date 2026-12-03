@@ -74,7 +74,7 @@ import {
   PgSkillRuntimeRepository,
   PgThreadContinuityMetrics,
   PgThreadTitleGenerationStore,
-  readUserAppFeatures,
+  readSandboxResourceAccess,
 } from "@hoox/persistence/thread";
 import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
@@ -102,13 +102,7 @@ import {
   urlEnvironmentField,
 } from "@hoox/process-runtime";
 import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
-import {
-  CubeTenantResourceVolume,
-  parseSandboxProviderSelection,
-  resolveCubeProxyRouting,
-  type SandboxProviderKey,
-  type TenantResourceVolumePort,
-} from "@hoox/sandbox";
+import { parseSandboxProviderSelection, resolveCubeProxyRouting, type SandboxProviderKey } from "@hoox/sandbox";
 import { SkillRuntimeService } from "@hoox/skill";
 import {
   OpenAiCompatibleThreadTitleGenerator,
@@ -393,7 +387,6 @@ export interface WorkerProcessConfiguration {
     proxyNodeIp?: string;
     proxyPort?: number;
     proxyScheme?: "http" | "https";
-    resourceVolumeDriver: string;
   }>;
   readonly externalToolsAllowPrivateAddresses: boolean;
   readonly externalToolIdentityRootKey?: string;
@@ -716,8 +709,6 @@ export function parseWorkerProcessEnvironment(
       ...(parsed.values.CUBESANDBOX_API_KEY === undefined
         ? {}
         : { apiKey: parsed.values.CUBESANDBOX_API_KEY }),
-      resourceVolumeDriver:
-        parsed.values.CUBESANDBOX_RESOURCE_VOLUME_DRIVER ?? "runtime-resourcefs",
       ...proxyRouting,
     }),
     externalToolsAllowPrivateAddresses:
@@ -1124,20 +1115,12 @@ async function assembleWorkerRuntime(
       threadContinuityMetrics,
     );
     const artifactAuthorization = createArtifactExecutionAuthorizationAuthority();
-    const resourceVolume =
-      configuration.sandbox.apiUrl === undefined
-        ? undefined
-        : new CubeTenantResourceVolume({
-            apiUrl: configuration.sandbox.apiUrl,
-            apiKey: configuration.sandbox.apiKey ?? null,
-            driver: configuration.sandbox.resourceVolumeDriver,
-            requestTimeoutMs: 5_000,
-          });
     const resourceFilesystemMaterializer = new ManagedResourceFilesystemSnapshotMaterializer({
       currentFiles: resourceFilesystem,
       readAccess: async () => {
-        const features = await readUserAppFeatures(pool);
+        const features = await readSandboxResourceAccess(pool);
         return {
+          generation: features.generation,
           cloudDrive: configuration.historyFilesystemEnabled && features.cloudDrive,
           skillCenter: features.skillCenter,
         };
@@ -1151,7 +1134,6 @@ async function assembleWorkerRuntime(
     });
     const upstreamSandboxes = createConfiguredSandboxRouter(
       configuration,
-      resourceVolume,
       resourceFilesystemMaterializer,
       new PgSandboxConfigurationResolver(
         pool,
@@ -1165,6 +1147,7 @@ async function assembleWorkerRuntime(
       {
         pausedRetentionSeconds: configuration.threadSandbox.pausedRetentionSeconds,
         transitionWaitMs: configuration.threadSandbox.lifecycleTimeoutMs,
+        historyFilesystemEnabled: configuration.historyFilesystemEnabled,
       },
       threadContinuityMetrics,
     );
@@ -1661,7 +1644,6 @@ async function assembleWorkerRuntime(
 
 function createConfiguredSandboxRouter(
   configuration: WorkerProcessConfiguration,
-  resourceVolume?: TenantResourceVolumePort,
   resourceFilesystemMaterializer?: ManagedResourceFilesystemSnapshotMaterializer,
   managedResolver?: PgSandboxConfigurationResolver,
 ): SandboxSessionRegistryRouter {
@@ -1688,7 +1670,7 @@ function createConfiguredSandboxRouter(
         configuration.sandbox.templateId,
         configuration.threadSandbox.sessionTtlSeconds,
         configuration.threadSandbox.lifecycleTimeoutMs,
-        resourceVolume,
+        resourceFilesystemMaterializer,
       ),
     );
   }
@@ -1732,11 +1714,7 @@ function createConfiguredSandboxRouter(
       : {
           resolver: managedResolver,
           createRegistry: (profile) =>
-            createManagedSandboxRegistry(
-              profile,
-              configuration.sandbox.resourceVolumeDriver,
-              resourceFilesystemMaterializer,
-            ),
+            createManagedSandboxRegistry(profile, resourceFilesystemMaterializer),
         },
   );
 }
@@ -1790,14 +1768,6 @@ export async function probeDevelopmentWorkerDependencies(
     } as const;
     const sandbox = createConfiguredSandboxRouter(
       configuration,
-      configuration.sandbox.apiUrl === undefined
-        ? undefined
-        : new CubeTenantResourceVolume({
-            apiUrl: configuration.sandbox.apiUrl,
-            apiKey: configuration.sandbox.apiKey ?? null,
-            driver: configuration.sandbox.resourceVolumeDriver,
-            requestTimeoutMs: 5_000,
-          }),
       undefined,
       new PgSandboxConfigurationResolver(
         pool,

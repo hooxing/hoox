@@ -1,5 +1,7 @@
 # Cube ResourceFS Volume Plugin 部署
 
+> 仅供迁移前的 Worker 和回退部署。新 Worker 使用 [ResourceFS 受控快照](../../docs/architecture/sandbox-providers.md#resourcefs)，不会使用此插件或 `CUBESANDBOX_RESOURCE_VOLUME_DRIVER`。
+
 该插件面向 CubeSandbox 0.6 及以上版本。Runtime 为每个 Tenant 创建一个长期 Cube Volume，创建
 Sandbox 时把它绑定到 `/resources`；Cubelet 在宿主机按需挂载只读 WebDAV ResourceFS，再由 Cube 的
 virtiofs 暴露给 microVM。Sandbox 模板不再安装 rclone/FUSE，也不需要 `/dev/fuse`、对象存储凭据或

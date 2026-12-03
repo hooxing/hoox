@@ -82,6 +82,22 @@ export async function readUserAppFeatures(
   return mapFeatures(row);
 }
 
+export async function readSandboxResourceAccess(client: Pick<PoolClient, "query">): Promise<{
+  readonly generation: string;
+  readonly cloudDrive: boolean;
+  readonly skillCenter: boolean;
+}> {
+  const {
+    rows: [row],
+  } = await client.query<{
+    generation: string;
+    cloud_drive: boolean;
+    skill_center: boolean;
+  }>(`SELECT generation::text,cloud_drive,skill_center FROM user_app_sandbox_resource_gate`);
+  if (!row) throw new PersistenceError("UNAVAILABLE", "Sandbox 文件策略缺失");
+  return { generation: row.generation, cloudDrive: row.cloud_drive, skillCenter: row.skill_center };
+}
+
 export async function readSkillCenterGate(client: PoolClient, writes: boolean): Promise<boolean> {
   await lockUserAppFeatures(client, ["skillCenter"], "shared");
   const {
@@ -240,6 +256,9 @@ export class PgUserAppFeatureSettingsRepository {
         `UPDATE user_app_feature_settings
             SET teams=$1,personalization=$2,cloud_drive=$3,scheduled_tasks=$4,skill_center=$5,
                 creation_mode=$6,max_teams_per_creator=$7,max_members_per_team=$8,
+                sandbox_resource_generation=sandbox_resource_generation + CASE
+                  WHEN cloud_drive IS DISTINCT FROM $3 OR skill_center IS DISTINCT FROM $5 THEN 1
+                  ELSE 0 END,
                 scheduled_tasks_resumed_at=CASE
                   WHEN $4 AND NOT scheduled_tasks THEN clock_timestamp()
                   ELSE scheduled_tasks_resumed_at END,

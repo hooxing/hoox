@@ -3291,6 +3291,9 @@ async function assertAdminControlBoundary(
         ...((await tableExists(client, context.schema, "user_app_scheduled_tasks_gate"))
           ? ["scheduled_tasks_resumed_at"]
           : []),
+        ...((await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+          ? ["sandbox_resource_generation"]
+          : []),
       ]),
     );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
@@ -4036,6 +4039,10 @@ async function assertActiveRuntimeWhitelist(
       ["base_revision_id", "context_through_sequence"],
     );
   }
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_sandbox_resource_gate", [
+      context.runtimeRole,
+    ]);
   if (await tableExists(client, context.schema, "user_app_cloud_drive_gate"))
     await assertFeatureViewPrivileges(client, context, "user_app_cloud_drive_gate", [
       context.runtimeRole,
@@ -6234,6 +6241,12 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
       GRANT UPDATE(dispatch_claim_id) ON ${schema}.scheduled_task_occurrences TO ${role};
       GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.user_app_sandbox_resource_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_sandbox_resource_gate TO ${role};
+      GRANT UPDATE(sandbox_resource_generation) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
   }
   if (await tableExists(client, context.schema, "user_app_cloud_drive_gate")) {
     await client.query(`ALTER VIEW ${schema}.user_app_cloud_drive_gate OWNER TO ${quoteIdentifier(context.migratorRole)};

@@ -1,5 +1,4 @@
 import type { ResolvedSandboxProfile } from "@hoox/admin-control";
-import { CubeTenantResourceVolume } from "@hoox/sandbox";
 import {
   CubeSandboxSessionRegistry,
   E2BSandboxSessionRegistry,
@@ -9,7 +8,6 @@ import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resour
 
 export function createManagedSandboxRegistry(
   profile: ResolvedSandboxProfile,
-  resourceVolumeDriver: string,
   materializer?: SandboxResourceFilesystemMaterializerPort,
 ) {
   const { providerKey, endpoint, policy } = profile.configuration;
@@ -26,12 +24,7 @@ export function createManagedSandboxRegistry(
       policy.templateId,
       policy.sessionTtlSeconds,
       policy.lifecycleTimeoutMs,
-      new CubeTenantResourceVolume({
-        apiUrl: endpoint,
-        apiKey: profile.apiKey ?? null,
-        driver: resourceVolumeDriver,
-        requestTimeoutMs: policy.operationTimeoutMs,
-      }),
+      materializer,
     );
   }
   if (!profile.apiKey) throw new Error("托管沙箱凭据缺失");

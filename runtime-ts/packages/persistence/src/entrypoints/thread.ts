@@ -2,7 +2,11 @@
 export * from "../model-wire-trace-read.js";
 export * from "../pg-local-account.js";
 export * from "../pg-personal-history.js";
-export { readCloudDriveGate, readUserAppFeatures } from "../pg-user-app-features.js";
+export {
+  readCloudDriveGate,
+  readSandboxResourceAccess,
+  readUserAppFeatures,
+} from "../pg-user-app-features.js";
 export * from "../pg-personalization-settings.js";
 export * from "../pg-resource-filesystem.js";
 export type {

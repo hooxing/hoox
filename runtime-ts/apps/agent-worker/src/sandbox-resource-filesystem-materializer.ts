@@ -61,6 +61,7 @@ interface SnapshotLimits {
 }
 
 interface SnapshotAccess {
+  readonly generation: string;
   readonly cloudDrive: boolean;
   readonly skillCenter: boolean;
 }
@@ -79,7 +80,7 @@ interface ManagedResourceFilesystemDependencies {
 }
 
 /**
- * E2B 没有部署侧 Cube Volume 时，由 Worker 在 Tenant RLS 内构造一次不可变来源快照，再通过
+ * Worker 在 Tenant RLS 内构造不可变来源快照，再通过
  * Provider 文件 API 写入 Sandbox。Sandbox 只得到业务字节，不得到 PostgreSQL、S3 或签名密钥；
  * 本地副本即使被 Sandbox 内 root 修改，也不会回写持久 Resource/Skill 来源。
  */
@@ -192,7 +193,11 @@ export class ManagedResourceFilesystemSnapshotMaterializer
 
   private async assertAccessUnchanged(expected: SnapshotAccess): Promise<void> {
     const current = await this.dependencies.readAccess();
-    if (current.cloudDrive !== expected.cloudDrive || current.skillCenter !== expected.skillCenter)
+    if (
+      current.generation !== expected.generation ||
+      current.cloudDrive !== expected.cloudDrive ||
+      current.skillCenter !== expected.skillCenter
+    )
       throw new Error("ResourceFS 物化期间功能策略已变化");
   }
 
@@ -267,7 +272,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         await this.removeChunks(sandbox, writes);
       }
     }
-    throw lastError ?? new Error("E2B ResourceFS 快照写入失败");
+    throw lastError ?? new Error("ResourceFS 快照写入失败");
   }
 
   private async mergeChunks(
@@ -283,7 +288,7 @@ cat ${quoted.join(" ")} > ${shellSingleQuote(path)}
 rm -f ${quoted.join(" ")}`,
       { signal, timeoutMs: this.commandTimeoutMs },
     );
-    if (assembled.exitCode !== 0) throw new Error("E2B ResourceFS 分块快照合并失败");
+    if (assembled.exitCode !== 0) throw new Error("ResourceFS 分块快照合并失败");
   }
 
   /** 失败档位留下的分块不能进入最终资源目录；清理是尽力而为，最终仍由 staging 兜底。 */
@@ -311,7 +316,7 @@ rm -f ${quoted.join(" ")}`,
         lastError = error;
       }
     }
-    throw lastError ?? new Error("E2B ResourceFS 快照写入失败");
+    throw lastError ?? new Error("ResourceFS 快照写入失败");
   }
 
   private async buildSnapshot(
@@ -329,19 +334,19 @@ rm -f ${quoted.join(" ")}`,
     const add = (file: SnapshotFile) => {
       assertSnapshotPath(file.path);
       if (file.body.byteLength > this.maxSingleFileBytes) {
-        throw new Error("E2B ResourceFS 快照单文件超过上限");
+        throw new Error("ResourceFS 快照单文件超过上限");
       }
-      if (sha256(file.body) !== file.digest) throw new Error("E2B ResourceFS 快照摘要不匹配");
+      if (sha256(file.body) !== file.digest) throw new Error("ResourceFS 快照摘要不匹配");
       const existing = files.get(file.path);
       if (existing !== undefined) {
         if (existing.digest !== file.digest || existing.body.byteLength !== file.body.byteLength) {
-          throw new Error("E2B ResourceFS 快照路径冲突");
+          throw new Error("ResourceFS 快照路径冲突");
         }
         return;
       }
-      if (files.size >= this.maxFiles) throw new Error("E2B ResourceFS 快照文件数量超过上限");
+      if (files.size >= this.maxFiles) throw new Error("ResourceFS 快照文件数量超过上限");
       if (totalBytes + file.body.byteLength > this.maxTotalBytes) {
-        throw new Error("E2B ResourceFS 快照总字节数超过上限");
+        throw new Error("ResourceFS 快照总字节数超过上限");
       }
       files.set(file.path, Object.freeze(file));
       totalBytes += file.body.byteLength;
@@ -464,7 +469,7 @@ function stableBlob(file: ResourceFilesystemFile): StableBlobRef {
 
 function snapshotDirectories(paths: readonly string[], threadId: string): readonly string[] {
   if (threadId.length === 0 || threadId.includes("/") || CONTROL_CHARACTER.test(threadId)) {
-    throw new Error("E2B ResourceFS Thread ID 无效");
+    throw new Error("ResourceFS Thread ID 无效");
   }
   const directories = new Set<string>([
     RESOURCE_ROOT,
@@ -533,7 +538,7 @@ async function verifyFiles(
       return `actual=$(sha256sum -- ${path} | cut -d ' ' -f 1); [ "$actual" = ${shellSingleQuote(file.digest)} ] || exit 78`;
     });
     const result = await sandbox.command(["set -eu", ...checks].join("\n"), { signal, timeoutMs });
-    if (result.exitCode !== 0) throw new Error("E2B ResourceFS 快照远端摘要校验失败");
+    if (result.exitCode !== 0) throw new Error("ResourceFS 快照远端摘要校验失败");
   }
 }
 
@@ -544,15 +549,18 @@ function hardenAndSwapCommand(staging: string, threadId: string): string {
   const historyTarget = `${RESOURCE_ROOT}/history`;
   const threadTarget = `${RESOURCE_ROOT}/.thread-files/${threadId}/files`;
   return `set -eu
-sudo rm -rf -- ${quotedPrevious}
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n -- "$@"; fi
+}
+as_root rm -rf -- ${quotedPrevious}
 if [ -e ${shellSingleQuote(RESOURCE_ROOT)} ] || [ -L ${shellSingleQuote(RESOURCE_ROOT)} ]; then
-  sudo mv -- ${shellSingleQuote(RESOURCE_ROOT)} ${quotedPrevious}
+  as_root mv -- ${shellSingleQuote(RESOURCE_ROOT)} ${quotedPrevious}
 fi
-sudo chown -R root:root -- ${quotedStaging}
-sudo find ${quotedStaging} -type d -exec chmod 0555 {} +
-sudo find ${quotedStaging} -type f -exec chmod 0444 {} +
-sudo mv -- ${quotedStaging} ${shellSingleQuote(RESOURCE_ROOT)}
-sudo rm -rf -- ${quotedPrevious}
+as_root chown -R root:root -- ${quotedStaging}
+as_root find ${quotedStaging} -type d -exec chmod 0555 {} +
+as_root find ${quotedStaging} -type f -exec chmod 0444 {} +
+as_root mv -- ${quotedStaging} ${shellSingleQuote(RESOURCE_ROOT)}
+as_root rm -rf -- ${quotedPrevious}
 ensure_root_link() {
   link="$1"
   target="$2"
@@ -560,12 +568,12 @@ ensure_root_link() {
     [ "$(readlink "$link")" = "$target" ] || exit 79
   elif [ -d "$link" ]; then
     [ -z "$(find "$link" -mindepth 1 -maxdepth 1 -print -quit)" ] || exit 79
-    sudo rmdir -- "$link"
-    sudo ln -s -- "$target" "$link"
+    as_root rmdir -- "$link"
+    as_root ln -s -- "$target" "$link"
   elif [ -e "$link" ]; then
     exit 79
   else
-    sudo ln -s -- "$target" "$link"
+    as_root ln -s -- "$target" "$link"
   fi
 }
 ensure_root_link /history ${shellSingleQuote(historyTarget)}
@@ -618,18 +626,17 @@ function assertSnapshotPath(path: string): void {
     Buffer.byteLength(path, "utf8") > 4_096 ||
     CONTROL_CHARACTER.test(path)
   ) {
-    throw new Error("E2B ResourceFS 快照路径无效");
+    throw new Error("ResourceFS 快照路径无效");
   }
   const segments = path.slice(1).split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error("E2B ResourceFS 快照路径无效");
+    throw new Error("ResourceFS 快照路径无效");
   }
 }
 
 function positiveLimit(value: number | undefined, fallback: number, name: string): number {
   const actual = value ?? fallback;
-  if (!Number.isSafeInteger(actual) || actual < 1)
-    throw new TypeError(`E2B ResourceFS ${name}无效`);
+  if (!Number.isSafeInteger(actual) || actual < 1) throw new TypeError(`ResourceFS ${name}无效`);
   return actual;
 }
 
@@ -649,5 +656,5 @@ function chunks<T>(values: readonly T[], size: number): readonly (readonly T[])[
 }
 
 function assertNotAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason ?? new Error("E2B ResourceFS 快照已取消");
+  if (signal.aborted) throw signal.reason ?? new Error("ResourceFS 快照已取消");
 }

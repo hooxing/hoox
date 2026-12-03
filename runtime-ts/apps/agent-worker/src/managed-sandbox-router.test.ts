@@ -40,7 +40,7 @@ function setup() {
     { apiUrl: "http://cube.example.test:8080" },
     "legacy-template",
   );
-  const registry = createManagedSandboxRegistry(profile, "example-driver");
+  const registry = createManagedSandboxRegistry(profile);
   const handle: SandboxHandle = {
     id: "managed-remote",
     command: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),

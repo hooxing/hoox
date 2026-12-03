@@ -559,12 +559,6 @@ export function summarizeAssertion(assertion: EvaluationRedesignAssertion): stri
   }
 }
 
-export function formatTimestamp(value: string | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString("zh-CN", { hour12: false });
-}
-
 export function isBatchActive(status: EvaluationBatchSummary["status"]): boolean {
   return status === "queued" || status === "running";
 }

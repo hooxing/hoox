@@ -1,6 +1,6 @@
 import { projectInternalTrajectory } from "@hoox/trajectory";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminApiError } from "./api.js";
+import { adminErrorMessage } from "./admin-error-message.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   type AgentRevisionSummaryItem,
@@ -208,10 +208,6 @@ const recordKindLabels: Readonly<Record<string, string>> = {
 };
 
 type TimePreset = "all" | "24h" | "7d" | "30d" | "custom";
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof AdminApiError ? reason.message : "操作未完成，请刷新后重试。";
-}
 
 function formatDate(value: string | undefined): string {
   if (value === undefined) return "—";
@@ -680,7 +676,7 @@ export function RunExplorerList({
             : result,
         );
       } catch (reason) {
-        setError(errorMessage(reason));
+        setError(adminErrorMessage(reason));
       } finally {
         setBusy(false);
       }
@@ -1067,7 +1063,7 @@ export function RunExplorerDetail({
       } catch (reason) {
         if (cancelled) return;
         setDetail(undefined);
-        setError(errorMessage(reason));
+        setError(adminErrorMessage(reason));
       }
     }
     void readOutline();

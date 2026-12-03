@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 第 3 批：Scheduler Sandbox 单飞轮询（2026-12-03）
+
+- 从 `main@75ec7195` 开工并更新至包含 #179 的 `main@1c6a7043`。E04 删除两个应用内轮询状态机，Cleanup 和 Thread Sandbox 生命周期共用 `SandboxPollingLoop`；保留各自诊断、持久栅栏和装配顺序。E03c 补两处 Provider 选择接点和 Scheduler 默认项未启用的原有诊断。
+- 原实现 Scheduler 专项 60 个通过（含 6 个新增契约）；修改后 Scheduler、Worker 入口与 Sandbox Provider 选择共 121 个通过。临时恢复双份 Provider 解析时两条接点测试失败；临时移除轮询关停等待时两个入口的排空测试失败。反例均已恢复。
+- 本地格式、lint、受影响应用构建、`typecheck:built` 与依赖检查通过。[PR #180](https://github.com/hooxing/hoox/pull/180) 的 Checks 记录完整 CI。E07 的两个实现文件均与 #176 叠栈相交，等合并后再审查。
+
 ## 第 2 批：部署 Sandbox Provider 选择（2026-12-03）
 
 - 从 #177 合并后的 `main@ad82019b` 开工。E03 将 Worker 和 Scheduler 的两份 Provider key、列表与默认选择校验迁到 `@hoox/sandbox`，删除应用内旧实现。各进程保留自身凭据与 TLS 要求；不改后台路由、持久身份、部署变量或脚本。

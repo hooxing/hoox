@@ -19,7 +19,7 @@
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
 | F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
-| F04 · 待做（前端分片） | 管理端 5 个 API 类各自做成功信封解析与“无法识别的数据”错误映射（`AdminControlApi`、`EvaluationRedesignApi`、`RunExplorerApi`、`IntegrationApi`、`api.ts`） | 各自保留／抽取共享解包函数 → 先补错误映射基线测试，再抽取，保留各类的错误子类与幂等逻辑；`AdminControlApi`/`EvaluationRedesignApi` 的幂等与重试路径不改 | 权限与幂等边界须等价；中/中 |
+| F04 · 价值不明（前端分片） | 管理端 5 个 API 类各自做成功信封解析与“无法识别的数据”错误映射（`AdminControlApi`、`EvaluationRedesignApi`、`RunExplorerApi`、`IntegrationApi`、`api.ts`） | 各自保留／抽取共享解包函数 → 先补错误映射基线测试，再抽取，保留各类的错误子类与幂等逻辑；`AdminControlApi`/`EvaluationRedesignApi` 的幂等与重试路径不改 | 权限与幂等边界须等价；中/中 |
 | F05 · 待评估（前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
 | F06 · 等 packages 任务 | 字节大小格式化：管理端 `formatBytes` 与用户端 `formatArtifactSize` 语义接近 | 两应用各自保留／共享包 → 跨应用共享涉及共享包，留给后端/包降熵任务 | 跨应用依赖；低/低 |
 | F07 · 待扫描（前端分片） | 用户端 `cloud-drive.tsx` 的 `formatDate`、`account-access.tsx` 的 `accountErrorMessage` 未与管理端对照；两应用未使用导出未系统扫描 | 逐项核对语义后决定 → 扫描后再排期 | 中/低 |
@@ -33,3 +33,13 @@
 | D02 · 待主人确认 | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
 | D03 · 待主人确认 | 删除持久旧格式、已有 SDK/嵌入入口、旧错误码或 Demo 契约会影响真实已部署消费者 | 直接删除／先证明无消费者或制定版本窗口 → 保留至有批准的兼容方案；不修改已执行迁移 | 数据不可逆或滚动升级失败；依证明／高 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |
+
+### F04 价值审查（开工前记录）
+
+1. 问题与受益方：维护者在五处 API 类中维护相同的三行信封守卫和同一条 502 文案；终端用户无可见收益，文案本身已经一致。
+2. 依据：未发现因信封解析不一致导致的缺陷或重复修改记录；`AdminControlApi` 与 `EvaluationRedesignApi` 的差异在幂等键回收、错误子类与重试语义上，不属于可抽取的重复。
+3. 代价：需要为五个类补错误映射基线并改动全部请求路径；幂等与权限边界须等价，风险中等。
+4. 更省的办法：不抽取，只保留 `UNRECOGNIZED_RESPONSE_MESSAGE` 常量与一条契约测试即可防止文案漂移。
+5. 不做的后果：仍有五份约三行的守卫代码，短期无可观测影响。
+
+结论：价值不明，留在任务池，本批不实施。

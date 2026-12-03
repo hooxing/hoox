@@ -1,7 +1,5 @@
-import type { PublicUserApp } from "@hoox/protocol";
 import type { ScheduledTaskManagementPort } from "@hoox/automation";
 import type { InstallationRepository } from "@hoox/identity";
-import type { BrandConfiguration } from "@hoox/protocol";
 import type { BlobStore } from "@hoox/persistence/blob";
 import type {
   AgentDefinitionRepositoryPort,
@@ -15,12 +13,14 @@ import type {
   PgRunFeedbackRepository,
   RunExperienceReadPort,
   TeamCollaborationPort,
+  TeamEmailInvitationPort,
   TeamInvitationPort,
   ThreadContextReadPort,
   ThreadContinuityReadPort,
   ThreadForkPort,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceReadPort } from "@hoox/persistence/thread";
+import type { BrandConfiguration, PublicUserApp } from "@hoox/protocol";
 import type {
   HistoryFileLibraryService,
   HistoryFilesystemCatalog,
@@ -83,6 +83,10 @@ export interface ApiDependencies {
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;
   readonly teamInvitations?: TeamInvitationPort;
+  readonly teamEmailInvitations?: Readonly<{
+    repository: TeamEmailInvitationPort;
+    configured(): Promise<boolean>;
+  }>;
   readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly personalizations?: PersonalizationSettingsPort;
   readonly scheduledTasks?: ScheduledTaskManagementPort;

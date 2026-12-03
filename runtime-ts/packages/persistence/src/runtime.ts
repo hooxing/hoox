@@ -43,11 +43,12 @@ import { PgExecutionPersistence, PgRunExecutionSetup } from "./pg-run-worker-sta
 import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "./pg-skill-filesystem.js";
-import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgTeamCollaborationRepository, PgThreadForkRepository } from "./pg-team-collaboration.js";
+import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js";
+import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
-import { PgTeamRuntimeAccess } from "./pg-user-app-features.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
+import { PgTeamRuntimeAccess } from "./pg-user-app-features.js";
 import type {
   ArchiveThreadCommandPort,
   CoreRepositories,
@@ -122,6 +123,7 @@ export interface ApiPersistenceRuntime {
   readonly threadCreation: PgThreadCreation;
   readonly teamCollaboration?: PgTeamCollaborationRepository;
   readonly teamInvitations?: PgTeamLinkInvitationRepository;
+  readonly teamInvitationMailOutbox?: PgTeamInvitationMailOutbox;
   readonly teamRuntimeAccess: PgTeamRuntimeAccess;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
@@ -187,6 +189,7 @@ export function createApiPersistenceRuntime(
       : {
           teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool),
           teamInvitations: new PgTeamLinkInvitationRepository(teamCoordinatorPool),
+          teamInvitationMailOutbox: new PgTeamInvitationMailOutbox(teamCoordinatorPool),
         }),
     threadForks: new PgThreadForkRepository(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool, {

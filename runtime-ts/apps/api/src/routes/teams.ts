@@ -32,7 +32,7 @@ import { ApiFailure } from "../service.js";
 
 export function registerTeamRoutes(
   app: FastifyInstance,
-  dependencies: Pick<ApiDependencies, "clock" | "teamCollaboration">,
+  dependencies: Pick<ApiDependencies, "clock" | "teamCollaboration" | "teamEmailInvitations">,
   authenticate: AuthenticateRequest,
   identifyHuman: IdentifyHumanRequest,
 ): void {
@@ -78,7 +78,11 @@ export function registerTeamRoutes(
         const actorUserId = await identifyHuman(request);
         const result = await teams.capabilities({ actorUserId });
         if (result === undefined) throw new ApiFailure("not_found");
-        return success(request, { ...result, emailInvitesAvailable: false });
+        const teamEnabled =
+          result.creation.canCreate || result.creation.reason !== "FEATURE_DISABLED";
+        const emailInvitesAvailable =
+          teamEnabled && (await dependencies.teamEmailInvitations?.configured()) === true;
+        return success(request, { ...result, emailInvitesAvailable });
       },
     );
 

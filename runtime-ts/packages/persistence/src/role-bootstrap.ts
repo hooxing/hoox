@@ -21,6 +21,10 @@ const teamLinkTables = [
   "team_link_invitation_acceptances",
   "team_invitation_rate_limits",
 ] as const;
+const teamDeliveryViews = [
+  "team_invitation_mail_delivery_scope",
+  "team_invitation_mail_delivery_queue",
+] as const;
 const teamEmailViews = [
   "team_invitation_actor_mailbox",
   "team_invitation_email_pending_count",
@@ -2808,6 +2812,13 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
     policy.set("team_link_invitations", new Set(["revoked_at", "accepted_user_id", "ignored_at"]));
     policy.set("team_invitation_mail_limits", new Set(["bucket", "hits"]));
   }
+  if (await tableExists(client, schema, "team_invitation_mail_delivery_scope")) {
+    policy.set(
+      "team_link_invitations",
+      new Set(["revoked_at", "accepted_user_id", "ignored_at", "token_digest"]),
+    );
+    policy.set("team_invitation_mail_outbox", new Set(["status", "lease_id", "lease_until"]));
+  }
   return policy;
 }
 
@@ -2914,6 +2925,18 @@ async function grantTeamCoordinatorAccess(
     await client.query(`ALTER POLICY team_invitation_outbox_read ON ${schema}.team_invitation_mail_outbox TO ${role};
       ALTER POLICY team_invitation_outbox_queue ON ${schema}.team_invitation_mail_outbox TO ${role};
       ALTER POLICY team_invitation_mail_quota ON ${schema}.team_invitation_mail_limits TO ${role}`);
+  }
+  if (await tableExists(client, context.schema, "team_invitation_mail_delivery_scope")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    for (const view of teamDeliveryViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+    await client.query(`ALTER POLICY team_mail_outbox_delivery_projection ON ${schema}.team_invitation_mail_outbox TO ${migrator};
+      ALTER POLICY team_mail_outbox_delivery_scan ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_mail_outbox_delivery_update ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_mail_invitation_delivery_read ON ${schema}.team_link_invitations TO ${role};
+      ALTER POLICY team_mail_invitation_delivery_digest ON ${schema}.team_link_invitations TO ${role}`);
   }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
@@ -3984,6 +4007,9 @@ async function assertActiveRuntimeWhitelist(
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   if (await tableExists(client, context.schema, "team_invitation_actor_mailbox"))
     for (const view of teamEmailViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_invitation_mail_delivery_scope"))
+    for (const view of teamDeliveryViews)
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
     await assertFeatureViewPrivileges(client, context, "user_app_skill_center_write_gate", [

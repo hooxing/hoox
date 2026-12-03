@@ -58,7 +58,7 @@
 | `POST /v1/team-invitations/accept` | `TeamInvitationProof` → `AcceptTeamInvitationResult` (`200`) |
 | `POST /v1/team-invitations/ignore` | `IgnoreTeamEmailInvitationRequest` → `{ ignored: true }` (`200`) |
 
-邀请 schema 见 [`team-invitation.ts`](../../runtime-ts/packages/protocol/src/team-invitation.ts)。列表的 `nextCursor` 为 `null` 时没有下一页。负责人可邀请管理员和成员、管理全队邀请；管理员只可以发出和管理自己发出的成员邀请。有效期自创建起 168 小时，不允许客户端设定；普通链接可供多人在期限内使用，不因一次接受变为失效。只有发起普通链接的首次响应含 `token`；幂等重放返回 `token: null`，无法恢复原链接，可作废后重建。邮件接口与管理列表不暴露目标邮箱是否注册或已验证，投递状态 `sent` 只表示 SMTP 已接受。站内待办要求可独立验证的邮箱所有权证明；无需验证码注册时写入的兼容 `email_verified` 不构成证明。没有证明的旧账号可从收到的邮件链接确认。 邮箱邀请同事务排队，投递表不保存地址或令牌。邮件令牌只允许对当前登录账号绑定的同一邮箱生效，且只可核销一次；它不会把该账号升级为已验证邮箱。
+邀请 schema 见 [`team-invitation.ts`](../../runtime-ts/packages/protocol/src/team-invitation.ts)。列表的 `nextCursor` 为 `null` 时没有下一页。负责人可邀请管理员和成员、管理全队邀请；管理员只可以发出和管理自己发出的成员邀请。有效期自创建起 168 小时，不允许客户端设定；普通链接可供多人在期限内使用，不因一次接受变为失效。只有发起普通链接的首次响应含 `token`；幂等重放返回 `token: null`，无法恢复原链接，可作废后重建。邮件接口与管理列表不暴露目标邮箱是否注册或已验证，投递状态 `sent` 只表示 SMTP 已接受。站内待办要求可独立验证的邮箱所有权证明；无需验证码注册时写入的兼容 `email_verified` 不构成证明。没有证明的旧账号可从收到的邮件链接确认。 邮箱邀请同事务排队，投递表不保存地址或令牌。邮件令牌只允许对当前登录账号绑定的同一邮箱生效，且只可核销一次；它不会把该账号升级为已验证邮箱。 SMTP 和受信 HTTPS 公共地址必须同时配置；关闭邮箱验证码不影响邀请发信。失联投递标记为 `unknown`，不自动重发；显式重发会在同一事务作废旧邀请并创建新邀请。SMTP 不可用不影响普通链接或仍有效的邮箱邀请接受。
 
 共享链接使用同源 `/join#invite=<token>`。浏览器从片段取出 token 后清理地址栏，若需登录只在同源 `sessionStorage` 短暂保留并回到固定邀请页；不放到 API URL、OAuth state、重定向查询或日志。邀请响应不缓存。预览、接受、待办和忽略要求已登录的个人账号，不使用当前团队选择。预览和接受只接受 token 或已验证收件人自己的待办 ID，不接受客户端传入 Team ID。接受成功才刷新团队状态；重复接受不会升级已有角色、占用额外名额或让此前退出/被移除的同一成员重新加入。作废不撤销已加入的成员资格。
 

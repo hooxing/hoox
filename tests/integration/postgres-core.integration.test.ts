@@ -107,6 +107,7 @@ import {
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
+import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
@@ -10773,12 +10774,38 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           },
         ),
       ).resolves.toMatchObject({ rows: [] });
-      const tokenBytes = randomBytes(32);
-      const token = tokenBytes.toString("base64url");
-      await administrativePool.query(
-        `UPDATE "${schema}".team_link_invitations SET token_digest=$2 WHERE id=$1`,
-        [id, createHash("sha256").update(tokenBytes).digest()],
-      );
+      const worker = new PgTeamInvitationMailOutbox(teamPool);
+      await expect(worker.deliverOne(async () => undefined)).resolves.toBe(false);
+      const sent: string[] = [];
+      const loadSender = async () => ({
+        send: async (message: { token: string; recipient: string }) => {
+          expect(message.recipient).toBe("recipient@example.invalid");
+          const delivery = await administrativePool.query(
+            `SELECT invite.token_digest,job.status FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id AND job.invitation_id=invite.id WHERE invite.id=$1`,
+            [id],
+          );
+          expect(delivery.rows[0]).toMatchObject({
+            status: "sending",
+            token_digest: createHash("sha256")
+              .update(Buffer.from(message.token, "base64url"))
+              .digest(),
+          });
+          sent.push(message.token);
+          return "sent" as const;
+        },
+      });
+      const deliveries = await Promise.all([
+        worker.deliverOne(loadSender),
+        worker.deliverOne(loadSender),
+      ]);
+      expect(deliveries.sort()).toEqual([false, true]);
+      const [token] = sent;
+      if (!token) throw new Error("SMTP 未获得已提交的邀请");
+      expect(sent).toHaveLength(1);
+      await expect(invitations.list({ scope: ownerScope, query: {} })).resolves.toMatchObject({
+        value: { items: [{ deliveryStatus: "sent" }] },
+      });
       await expect(
         invitations.accept({ actorUserId: outsider.user.id, proof: { token } }),
       ).resolves.toEqual({ outcome: "not_found" });
@@ -10849,6 +10876,23 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         "succeeded",
         "team_member_limit_reached",
       ]);
+      const mail = await invitations.createEmail({
+        ...command,
+        email: "unregistered@example.invalid",
+        commandId: "mail_unregistered",
+      });
+      if (mail.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mail.outcome}`);
+      const unknown = await invitations.createEmail({
+        ...command,
+        email: "timeout@example.invalid",
+        commandId: "mail_expired_lease",
+      });
+      if (unknown.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${unknown.outcome}`);
+      await administrativePool.query(
+        `UPDATE "${schema}".team_invitation_mail_outbox SET status='sending',
+        lease_id=gen_random_uuid(),lease_until=statement_timestamp()-interval '1 minute' WHERE invitation_id=$1`,
+        [unknown.value.id],
+      );
       await save(1, false);
       await expect(
         invitations.createEmail({ ...command, commandId: "mail_create_disabled" }),
@@ -10857,6 +10901,27 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(
         invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
       ).rejects.toMatchObject({ feature: "teams" });
+      const destinations: string[] = [];
+      const deliver = () =>
+        worker.deliverOne(async () => ({
+          send: async (message) => {
+            destinations.push(message.recipient);
+            return message.recipient === "unregistered@example.invalid" ? "unknown" : "sent";
+          },
+        }));
+      await expect(deliver()).resolves.toBe(false);
+      expect(destinations).toEqual([]);
+      await save(2, true);
+      for (let i = 0; i < 10 && (await deliver()); i++) {
+        /* 领取批次有界。 */
+      }
+      expect(destinations).toContain("unregistered@example.invalid");
+      expect(destinations).not.toContain("timeout@example.invalid");
+      const statuses = await administrativePool.query(
+        `SELECT invitation_id,status FROM "${schema}".team_invitation_mail_outbox WHERE invitation_id IN ($1,$2) ORDER BY invitation_id`,
+        [mail.value.id, unknown.value.id],
+      );
+      expect(statuses.rows.map(({ status }) => status)).toEqual(["unknown", "unknown"]);
       await expect(
         migrateDown(target.pool, {
           ...target.context,

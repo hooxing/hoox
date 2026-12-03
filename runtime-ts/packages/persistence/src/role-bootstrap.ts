@@ -3852,6 +3852,10 @@ async function assertActiveRuntimeWhitelist(
     ])
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission"))
+    await assertFeatureViewPrivileges(client, context, "admin_integration_team_admission", [
+      context.adminControlRole,
+    ]);
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -4714,6 +4718,10 @@ async function grantAdminControlAccess(
       GRANT UPDATE(${featureSettingsColumns.join(",")}) ON ${schema}.user_app_feature_settings TO ${control};
       GRANT SELECT,INSERT,DELETE ON ${schema}.team_creator_allowlist TO ${control};
       GRANT SELECT,INSERT ON ${schema}.user_app_feature_settings_audits TO ${control}`);
+  }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission")) {
+    await client.query(`ALTER VIEW ${schema}.admin_integration_team_admission OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.admin_integration_team_admission TO ${control}`);
   }
   if (await hasAgentDefinitionState(client, context.schema)) {
     const legacyScope = await tableExists(client, context.schema, "agent_definition_tenants");

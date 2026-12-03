@@ -13,6 +13,16 @@ BEGIN
   EXECUTE format('CREATE POLICY team_lifecycle_backfill_memberships ON memberships FOR SELECT TO %I USING (true)',current_user);
 END $$;
 LOCK TABLE memberships IN SHARE MODE;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM tenants team WHERE team.kind='team'
+      AND EXISTS (SELECT 1 FROM memberships m WHERE m.tenant_id=team.id AND m.status='active')
+      AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.tenant_id=team.id AND m.status='active' AND m.role='owner')
+  ) THEN
+    RAISE check_violation USING MESSAGE='存在有活跃成员却没有活跃负责人的旧团队；请核对并修复数据后重试';
+  END IF;
+END $$;
 UPDATE tenants team SET team_creation_name=display_name,
   team_dissolved_at=CASE WHEN NOT EXISTS (
    SELECT 1 FROM memberships active WHERE active.tenant_id=team.id AND active.status='active'
@@ -48,6 +58,20 @@ SELECT account.user_id,account.display_name,account.email
       AND actor.user_id=NULLIF(current_setting('app.user_id',true),'') AND actor.status='active'
  );
 
+-- 集成主体占用同一成员限额；控制面只能看到当前目标是否还有席位，不新增成员底表权限。
+CREATE VIEW admin_integration_team_admission WITH (security_barrier=true) AS
+SELECT tenant.kind,tenant.team_dissolved_at IS NOT NULL AS dissolved,settings.teams AS enabled,
+       CASE WHEN tenant.kind='team' AND settings.max_members_per_team IS NOT NULL THEN
+         (SELECT count(*) FROM memberships member WHERE member.tenant_id=tenant.id AND member.status='active')
+           < settings.max_members_per_team
+         ELSE true END AS has_slot
+  FROM tenants tenant CROSS JOIN user_app_feature_settings settings
+ WHERE tenant.id=NULLIF(current_setting('app.tenant_id',true),'')
+   AND EXISTS (SELECT 1 FROM platform_control_operators actor
+     WHERE actor.user_id=NULLIF(current_setting('app.integration_admin_user_id',true),'')
+       AND actor.user_id=NULLIF(current_setting('app.user_id',true),'')
+       AND actor.status='active' AND actor.role='admin');
+
 DO $$
 DECLARE coordinator text := current_setting('app.team_coordinator_role');
 BEGIN
@@ -76,6 +100,7 @@ BEGIN
       AND user_id=NULLIF(current_setting('app.user_id',true),'') AND status='active')
     WITH CHECK (team_id=NULLIF(current_setting('app.tenant_id',true),'')
       AND user_id=NULLIF(current_setting('app.user_id',true),'') AND status='revoked')$p$,coordinator);
+  EXECUTE format('GRANT SELECT ON admin_integration_team_admission TO %I',current_setting('app.admin_control_role'));
   EXECUTE format('GRANT SELECT ON team_actor_policy,team_actor_personal_tenant,team_actor_creations,team_active_member_profiles TO %I',coordinator);
   EXECUTE format('GRANT UPDATE(display_name,team_dissolved_at) ON tenants TO %I',coordinator);
   EXECUTE format('GRANT UPDATE(display_name) ON team_member_directory TO %I',coordinator);

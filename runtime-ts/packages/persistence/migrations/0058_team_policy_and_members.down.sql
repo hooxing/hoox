@@ -1,3 +1,4 @@
+DROP VIEW admin_integration_team_admission;
 DROP VIEW team_active_member_profiles;
 DROP VIEW team_actor_creations;
 DROP VIEW team_actor_policy;

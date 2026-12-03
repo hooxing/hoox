@@ -389,7 +389,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         );
         const current = target.rows[0];
         if (current === undefined) return { outcome: "not_found" } as const;
-        if (actor === "admin" && (current.role !== "member" || input.role === "owner")) {
+        if (actor === "admin" && (current.role !== "member" || input.role !== "member")) {
           return { outcome: "not_authorized" } as const;
         }
         if (current.role === "owner" && input.role !== "owner") {

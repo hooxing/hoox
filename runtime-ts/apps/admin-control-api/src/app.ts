@@ -1023,6 +1023,8 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (error instanceof IntegrationAdminError) {
     if (error.code === "NOT_AUTHORIZED") return "unauthorized";
     if (error.code === "NOT_FOUND") return "not_found";
+    if (error.code === "TEAMS_DISABLED") return "forbidden";
+    if (error.code === "TEAM_MEMBER_LIMIT_REACHED") return "conflict";
     return "dependency_unavailable";
   }
   if (error instanceof AdminControlApiFailure) return error.kind;

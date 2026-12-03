@@ -1499,5 +1499,3 @@ export function AgentPublishModal({
     </Modal>
   );
 }
-
-export { AgentPublishModal as AgentPublishGateModal };

@@ -33,9 +33,10 @@
 | F07 · 完成（扫描结论，前端分片） | 用户端 `formatDate` 与管理端时间格式语义不同（只显示月日、非法值抛错）；`accountErrorMessage` 只有用户端一处定义，无同语义副本；两应用 knip 扫描得 27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖，另有 2 个 knip 误报文件 | 逐项核对后不合并，无价值明确项，本批不改代码 → 候选分别记入 F09–F12 | 低/低，详见下方五问 |
 | F08 · 等 #176 合并（前端分片） | 团队、邀请、功能开关相关前端文件 | 本轮不碰 → 等 #176 合并后重建基线 | 高/中 |
 | F09 · 待决定（需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
-| F10 · 价值不明（前端分片） | 4 个定义后无引用的导出（`AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread`）及约 23 个仅因 `export` 而被 knip 报告的内部辅助 | 删除或去掉导出／保留 → 保留；`AgentPublishGateModal` 可能是在建界面，删除前需 owner 确认 | 删除可能丢失在建界面，去导出无收益；低/低 |
+| F10 · 完成（前端分片） | 管理端 `AgentPublishGateModal`（别名）、`formatBpsAsPercent`、`gateStateInfo` 与用户端 `canCreateThread` 在定义后无引用；其余约 23 个 knip 导出仍被本文件内部使用 | 删除或去掉导出／保留 → 删除 4 个死符号及其别名；23 个内部辅助保留原样（去导出无收益）；`AgentPublishModal` 本体仍被发布页引用，只删别名 | 外观与行为零变化，无测试或样式引用；低/低，详见下方五问 |
 | F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
 | F12 · 价值不明（前端分片） | 用户端 `formatDate` 对非法时间戳会抛 `RangeError`（管理端同类显示“—”）；`lastFileAt` 在服务端 DTO 受 IsoTimestampSchema 约束，客户端不做解析，未观察到故障 | 加兜底／不改 → 不改；若需防御，作为独立缺陷另开评估 | 仅在数据异常时崩溃，无已发生证据；低/低 |
+| F13 · 待决定（前端分片，需协议与 owner 确认） | 协议和客户端仍识别 `EVALUATION_GATES_BLOCKED`（409）并提示“发布未生效”，`isGatesBlockedError` 只被 API 测试引用；仓库中未找到服务端发出该码的位置（门槛已下线，见 `agent-definition.md`） | 保留／删除错误码映射与测试 → 保留；删除需同步协议 schema 与测试断言，不在前端单独改 | 不改外部契约前不删；低/中 |
 
 ## 待主人确认
 
@@ -85,3 +86,13 @@
 5. 不做的后果：仍有 4 个死符号和一批多余导出留在源码中，读者可能误以为有调用；未来若需要，恢复代价低。两应用当前的运行行为不受影响。
 
 结论：扫描后没有价值明确项。本批不改 `apps/web`、`apps/admin-web` 的源码、依赖或锁文件；可见文字差异（F09）与其余候选分别待决定或留存，不在 F07 内实施。
+
+### F10 价值审查（死符号删除）
+
+1. 受益者与问题：前端维护者在搜索评测发布流程时，会被已下线门槛的残留导出误导，以为仍有调用方或在建界面。
+2. 依据：`git grep` 确认四个符号在 `runtime-ts/apps` 全部源码与测试中均无引用。`formatBpsAsPercent` 与 `gateStateInfo` 的最后调用方随 `65a21f2f`（“下线发布门槛”）移除，二者只服务于门槛最低通过率和门槛状态展示；`AgentPublishGateModal` 只是 `AgentPublishModal` 的别名，发布页实际使用的是本体（`agent-definitions.tsx`），别名无人引用。`canCreateThread` 与门槛无关：它是用户端“新建会话”表单的标题非空判断，`c5c8b083` 把按钮改为仅在 `actionLoading` 时禁用后，它失去唯一调用方。
+3. 代价：删除 4 个符号共 44 行，无样式类、夹具或测试需同时删除（门槛状态的颜色只是 antd 语义字符串）。`canCreateThread` 的删除不改变行为：当前新建按钮本来就不依赖标题非空。
+4. 更省的办法：去掉 23 个内部辅助的 `export` 只会减少 knip 报告，不影响运行或维护，本批不做。`AgentPublishGateModal` 保留为别名也可以，但它名字仍指向门槛，继续保留没有收益。
+5. 不做的后果：源码继续暗示“门槛仍存在”，读者可能恢复已下线的展示；运行行为本身不受影响。
+
+结论：删除 4 个死符号；`EvaluationGateDecision` 类型及 `isGatesBlockedError` 保留。后者只被 `evaluation-redesign-api.test.ts` 引用，但它识别的 `EVALUATION_GATES_BLOCKED`（409）仍在 `admin-control-api`、协议和客户端错误文案中存在，属于服务端与协议的待决定范围（候选 F13，本批不改）。

@@ -33,3 +33,67 @@ export const SaveUserAppRequestSchema = Type.Object(
   strict,
 );
 export type SaveUserAppRequest = Static<typeof SaveUserAppRequestSchema>;
+
+export const UserAppFeaturesSchema = Type.Object(
+  {
+    teams: Type.Boolean(),
+    personalization: Type.Boolean(),
+    cloudDrive: Type.Boolean(),
+    scheduledTasks: Type.Boolean(),
+    skillCenter: Type.Boolean(),
+  },
+  strict,
+);
+export type UserAppFeatures = Static<typeof UserAppFeaturesSchema>;
+export type UserAppFeature = keyof UserAppFeatures;
+export const PublicUserAppFeaturesSuccessEnvelopeSchema =
+  successEnvelopeSchema(UserAppFeaturesSchema);
+
+export const TeamPolicyLimitsSchema = Type.Object(
+  {
+    maxTeamsPerCreator: Type.Integer({ minimum: 0, maximum: 100 }),
+    maxMembersPerTeam: Type.Union([Type.Integer({ minimum: 1, maximum: 10000 }), Type.Null()]),
+  },
+  strict,
+);
+export type TeamPolicyLimits = Static<typeof TeamPolicyLimitsSchema>;
+
+export const TeamPolicySchema = Type.Object(
+  {
+    ...TeamPolicyLimitsSchema.properties,
+    creationMode: Type.Union([Type.Literal("all"), Type.Literal("allowlist")]),
+    creatorUserIds: Type.Array(IdSchema, { uniqueItems: true, maxItems: 1000 }),
+  },
+  strict,
+);
+export type TeamPolicy = Static<typeof TeamPolicySchema>;
+
+export const AdminUserAppFeatureSettingsSchema = Type.Object(
+  {
+    generation: Type.Integer({ minimum: 0, maximum: 2147483647 }),
+    features: UserAppFeaturesSchema,
+    team: TeamPolicySchema,
+    mail: Type.Object(
+      { configured: Type.Boolean(), configurationPath: Type.Literal("/user-app?tab=auth") },
+      strict,
+    ),
+  },
+  strict,
+);
+export type AdminUserAppFeatureSettings = Static<typeof AdminUserAppFeatureSettingsSchema>;
+export const AdminUserAppFeatureSettingsSuccessEnvelopeSchema = successEnvelopeSchema(
+  AdminUserAppFeatureSettingsSchema,
+);
+
+export const SaveUserAppFeatureSettingsRequestSchema = Type.Object(
+  {
+    features: UserAppFeaturesSchema,
+    team: TeamPolicySchema,
+    expectedGeneration: SaveUserAppRequestSchema.properties.expectedGeneration,
+    requestId: SaveUserAppRequestSchema.properties.requestId,
+  },
+  strict,
+);
+export type SaveUserAppFeatureSettingsRequest = Static<
+  typeof SaveUserAppFeatureSettingsRequestSchema
+>;

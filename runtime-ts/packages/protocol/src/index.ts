@@ -22,6 +22,7 @@ export * from "./schemas.js";
 export * from "./skill.js";
 export * from "./skill-admin.js";
 export * from "./team.js";
+export * from "./team-invitation.js";
 export { evaluationRedesignFixtures } from "./testing/evaluation-redesign-fixtures.js";
 export * from "./tool-configuration.js";
 export * from "./webhook.js";

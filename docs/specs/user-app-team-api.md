@@ -1,0 +1,57 @@
+# 用户端功能与团队 API 契约
+
+**状态：已确认的联调契约。** 面向用户端、管理后台和 API 实现者。新路由尚未注册；现行团队机制见[团队协作](../architecture/team-collaboration.md)。请求和响应的字段以 [`@hoox/protocol`](../../runtime-ts/packages/protocol/src/index.ts) 为准，成功和失败均使用 `v1` 信封。客户端不得把新路由的 `404` 当作团队启用或升级成功。
+
+## 功能与团队策略
+
+| 方法和路径 | 请求 → 成功响应 data |
+| --- | --- |
+| `GET /v1/admin/control/user-app/features` | 无 → `AdminUserAppFeatureSettings` (`200`) |
+| `PUT /v1/admin/control/user-app/features` | `SaveUserAppFeatureSettingsRequest` → `AdminUserAppFeatureSettings` (`200`) |
+| `GET /v1/public/user-app/features` | 无 → `UserAppFeatures` (`200`) |
+| `GET /v1/me/team-capabilities` | 无 → `TeamCapabilities` (`200`) |
+
+功能配置 schema 见 [`user-app.ts`](../../runtime-ts/packages/protocol/src/user-app.ts)，独立于 Agent 绑定的代数。后台仅由活跃 `admin` / `operator` 读写；PUT 是完整替换，匹配 `expectedGeneration` 才能保存，同操作者以同一 `requestId` 重试相同内容不重复修改。名单只允许选入活跃 Hoox 登录账号；`all` 保留名单但不校验创建者是否在名单中，`allowlist` 的空名单不允许创建。五项默认开启；默认每人可创建 3 个未解散团队（即使之后离队），成员数默认不限（`null`），有限额时包含负责人。降低上限不删除现有团队或成员。
+
+公开投影无缓存，只包含有效开关，不返回设置代数、策略、账号、邮件或 Agent 数据。团队能力按当前登录个人账号解析，不因 `X-Tenant-ID` 改变，不公开名单。`emailInvitesAvailable` 只决定是否可发起邮件邀请；已有有效邀请不因 SMTP 配置移除而失效。后台的 `mail.configured` 表示发件配置和可信邀请链接来源齐备，不表示健康检测通过，不依赖邮箱验证码开关，不返回 SMTP 参数。
+
+## 团队管理
+
+| 方法和路径 | 请求 → 成功响应 data |
+| --- | --- |
+| `GET /v1/me/teams` | 无 → `{ items: TeamSummaryDto[] }` (`200`)，停用团队功能时为空 |
+| `POST /v1/teams` | `Idempotency-Key` 和 `CreateTeamRequest` → `TeamSummaryDto` (`200`) |
+| `PATCH /v1/teams/:teamId` | `RenameTeamRequest` → `TeamSummaryDto` (`200`)，仅负责人或管理员 |
+| `POST /v1/teams/:teamId/leave` | 无 → `{ left: true }` (`200`)；最后一位负责人不能退出 |
+| `GET /v1/teams/:teamId/members` | 无 → `{ items: TeamMemberDto[] }` (`200`) |
+
+成员契约见 [`team.ts`](../../runtime-ts/packages/protocol/src/team.ts)。成员资料只对活跃同队成员可见，`displayName`、`email`、`avatarRef` 缺失时返回 `null`；客户端也应接受尚未投影这些字段的兼容响应。`avatarRef` 为受控引用，不回传外部追踪地址；头像不可用时由客户端回退。改角色、移除和解散沿用已有接口。旧直加接口在前端切换之前保留，但不能绕过功能关停与成员限额。
+
+## 团队邀请
+
+| 方法和路径 | 请求 → 成功响应 data |
+| --- | --- |
+| `POST /v1/teams/:teamId/invitations` | `Idempotency-Key` 和 `CreateTeamLinkInvitationRequest` → `CreateTeamLinkInvitationResult` (`201`；幂等重放为 `200`) |
+| `GET /v1/teams/:teamId/invitations` | `TeamInvitationListQuery` → `{ items: TeamInvitationDto[], nextCursor }` (`200`) |
+| `DELETE /v1/teams/:teamId/invitations/:inviteId` | 无 → `{ revoked: true }` (`200`) |
+| `POST /v1/teams/:teamId/email-invitations` | `Idempotency-Key` 和 `CreateTeamEmailInvitationRequest` → `TeamEmailInvitationDto` (`202`) |
+| `POST /v1/teams/:teamId/email-invitations/:inviteId/resend` | `Idempotency-Key`，无正文 → 新的 `TeamEmailInvitationDto` (`202`)，原邀请同时作废 |
+| `GET /v1/me/team-invitations` | `TeamInvitationListQuery` → `{ items: PendingTeamEmailInvitationDto[], nextCursor }` (`200`) |
+| `POST /v1/team-invitations/preview` | `TeamInvitationProof` → `TeamInvitationPreviewDto` (`200`)，不执行加入 |
+| `POST /v1/team-invitations/accept` | `TeamInvitationProof` → `AcceptTeamInvitationResult` (`200`) |
+| `POST /v1/team-invitations/ignore` | `IgnoreTeamEmailInvitationRequest` → `{ ignored: true }` (`200`) |
+
+邀请 schema 见 [`team-invitation.ts`](../../runtime-ts/packages/protocol/src/team-invitation.ts)。列表的 `nextCursor` 为 `null` 时没有下一页。负责人可邀请管理员和成员、管理全队邀请；管理员只可以发出和管理自己发出的成员邀请。有效期自创建起 168 小时，不允许客户端设定；普通链接可供多人在期限内使用，不因一次接受变为失效。只有发起普通链接的首次响应含 `token`；幂等重放返回 `token: null`，无法恢复原链接，可作废后重建。邮件接口与管理列表不暴露目标邮箱是否注册或已验证，投递状态 `sent` 只表示 SMTP 已接受。
+
+共享链接使用同源 `/join#invite=<token>`。浏览器从片段取出 token 后清理地址栏，若需登录只在同源 `sessionStorage` 短暂保留并回到固定邀请页；不放到 API URL、OAuth state、重定向查询或日志。邀请响应不缓存。预览、接受、待办和忽略要求已登录的个人账号，不使用当前团队选择。预览和接受只接受 token 或已验证收件人自己的待办 ID，不接受客户端传入 Team ID。接受成功才刷新团队状态；重复接受不会升级已有角色、占用额外名额或让此前退出/被移除的同一成员重新加入。作废不撤销已加入的成员资格。
+
+## 稳定错误码
+
+页面根据错误 `code` 而非文案分支。未登录 `401 UNAUTHORIZED`；跨团队、未知 token、邮箱不匹配使用同形 `404 NOT_FOUND`。只对能证明有权查看的邀请报告 `410 TEAM_INVITATION_EXPIRED` / `TEAM_INVITATION_REVOKED`。
+
+| HTTP | `error.code` |
+| --- | --- |
+| `403` | `FEATURE_DISABLED`、`TEAM_CREATION_FORBIDDEN`，或通用的 `FORBIDDEN` |
+| `409` | `TEAM_CREATION_LIMIT_REACHED`、`TEAM_MEMBER_LIMIT_REACHED`、`TEAM_LAST_OWNER`、`USER_APP_FEATURE_SETTINGS_CONFLICT`，或通用的 `CONFLICT` |
+| `429` | `RATE_LIMITED` |
+| `503` | 邮件邀请未配置或暂不可用 `TEAM_EMAIL_INVITES_UNAVAILABLE`；其他依赖失败 `DEPENDENCY_UNAVAILABLE` |

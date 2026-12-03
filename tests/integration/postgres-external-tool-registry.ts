@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { normalizeExternalToolSchema } from "@hoox/domain";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ExternalToolAdminService,
   type McpProbePort,
@@ -10,12 +10,13 @@ import {
   ExternalToolCredentialCipher,
   ExternalToolDraftCredentialCipher,
 } from "../../runtime-ts/packages/persistence/src/external-tool-credential.js";
+import * as versionWrites from "../../runtime-ts/packages/persistence/src/external-tool-version-write.js";
+import {
+  type MigrationDownOptions,
+  migrateDown,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgExternalToolAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-external-tool-admin.js";
-import {
-  migrateDown,
-  type MigrationDownOptions,
-} from "../../runtime-ts/packages/persistence/src/migrations.js";
 import {
   type Pool,
   withTenantTransaction,
@@ -252,11 +253,28 @@ export function externalToolRegistryTests(
         service.setDraftCredential({ ...set, credential: "another-test-placeholder" }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
       const command = { ...publish, expectedGeneration: saved.generation };
+      const write = vi.spyOn(versionWrites, "insertExternalToolVersion");
+      onTestFinished(() => {
+        write.mockRestore();
+      });
       const batch = await service.publish(command);
+      expect(write.mock.calls.length).toBe(tools.length);
       const again = await service.publish(command);
+      expect(write.mock.calls.length).toBe(tools.length);
       expect(isDeepStrictEqual(again, batch)).toBe(true);
       expect(probeCredentials).toEqual([true]);
       expect(batch.tools.map((t) => t.credentialConfigured)).toEqual([true, true]);
+      const versions = await db.query(
+        `SELECT version.source,version.http_method,version.credential_configured
+         FROM external_tool_versions version
+         JOIN external_tool_publish_batch_versions member USING (tool_version_id)
+         WHERE member.batch_id=$1`,
+        [batch.batchId],
+      );
+      expect(versions.rows).toEqual([
+        { source: "mcp", http_method: null, credential_configured: true },
+        { source: "mcp", http_method: null, credential_configured: true },
+      ]);
       const revoke = {
         actorUserId: draft.actorUserId,
         batchId: batch.batchId,

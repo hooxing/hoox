@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 第 4 批：外部工具版本与凭据写入（2026-12-03）
+
+- 从 `main@c6ef8ac9` 开工，复审前同步包含 #183、#185 的 `main@f5adb853`。[PR #181](https://github.com/hooxing/hoox/pull/181) 将既有单版本适配器迁到生产 MCP 批量发布使用的 `insertExternalToolVersion`，删除该适配器内联的版本与凭据两条 INSERT；各入口仍拥有事务与授权，未改变 HTTP API、数据库、加密格式、环境变量和 Demo 部署。取舍见 [ADR 0004](adr/0004-external-tool-version-write.md)。
+- 开工时同一外部工具专项改动前后均为 22 个单测、27 个真实 PostgreSQL 用例通过。新增的两个接点断言分别在临时恢复对应内联写入时失败，反例已撤销。契约覆盖 HTTP 方法、MCP 空方法、凭据写入失败时回滚，以及幂等回执重放不再次写入。
+- 同步 main 后，根目录格式、lint（仅既有诊断）、Admin Control API 及依赖构建、Persistence 和 Admin Control API 类型检查、`git diff --check` 通过。Persistence、Admin Control、Admin Control API 共 583 个单测通过、2 个真实 MinIO 用例未启用；隔离 PostgreSQL 17 实例的外部工具注册、快照与密文专项 27 个通过（同文件其余 115 个不在此过滤范围）。PR Checks 记录整体 CI。
+
 ## 前端分片：第 3 批（F10 死符号删除，2026-12-03）
 
 - 从 `main@b0679e08` 开工。依据 `65a21f2f` 的“下线发布门槛”决定，核对 `AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread` 在 `runtime-ts/apps` 全部源码与测试中无引用，并用 `git log -S` 确认各自最后一个调用方已移除。删除这 4 个符号（管理端 `agent-evaluation-gates.tsx`、`evaluation-redesign-session.tsx`，用户端 `workspace-view.tsx`），共 44 行；无样式、夹具或测试需同时删除。

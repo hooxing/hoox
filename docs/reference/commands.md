@@ -127,7 +127,7 @@ Remove-Item Env:RUN_PG_RUN_WORKER_INTEGRATION
 
 ### PostgreSQL 集成套件清单
 
-`tests/integration/suites.json` 是 CI 选用 PostgreSQL 集成用例的唯一清单。每个 `*.integration.test.ts` 必须归属一个套件，或登记为延期（`nightly`，即定时任务）并写明原因；新增未归属的文件时 `corepack pnpm check:integration-suites` 失败。执行单个套件时，脚本会按 JSON 报告核对每个声明的文件或标题确实执行且通过，零执行、静默跳过或改名都会失败：
+`tests/integration/suites.json` 是 CI 选用 PostgreSQL 集成用例的唯一清单。每个 `*.integration.test.ts` 必须归属一个套件，或登记为延期并写明原因；新增未归属的文件时 `corepack pnpm check:integration-suites` 失败。按标题选择的文件，`check` 会用 `vitest list` 收集文件中的全部用例（不连接数据库），文件中出现清单之外的用例即失败。Job 名以 `nightly-` 开头的套件由定时工作流执行（`.github/workflows/nightly-integration.yml`），不进入 PR 门禁。执行单个套件时，脚本会按 JSON 报告核对每个声明的文件或标题确实执行且通过，零执行、静默跳过或改名都会失败：
 
 ```powershell
 node scripts/integration-suites.mjs check

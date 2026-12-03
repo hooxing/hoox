@@ -210,6 +210,100 @@ export function vitestArguments(suite, reportFile) {
   return args;
 }
 
+// 按标题选择的文件必须与清单完全一致：文件中新增的用例若未登记，会被静默跳过，因此在这里拦下。
+export function checkTitleSelections(manifest, collectedByFile) {
+  const problems = [];
+  const listed = new Map();
+  for (const suite of manifest.suites ?? []) {
+    for (const entry of suite.files ?? []) {
+      if (!Array.isArray(entry.tests)) continue;
+      if (!listed.has(entry.file)) listed.set(entry.file, new Set());
+      for (const title of entry.tests) listed.get(entry.file).add(title);
+    }
+  }
+  for (const [file, titles] of listed) {
+    const collected = collectedByFile.get(file);
+    if (collected === undefined) {
+      problems.push(`${file} 没有收集到用例标题，无法核对按标题选择的套件`);
+      continue;
+    }
+    const actual = new Set(collected);
+    for (const title of actual) {
+      if (!titles.has(title)) {
+        problems.push(`${file} 存在未登记的用例（不会被任何套件执行）：${title}`);
+      }
+    }
+    for (const title of titles) {
+      if (!actual.has(title)) problems.push(`${file} 的清单标题在文件中不存在（可能已改名）：${title}`);
+    }
+  }
+  return problems;
+}
+
+// Vitest 的用例全名形如 "describe > 子 describe > 标题"；按标题选择时 -t 匹配的是末段标题。
+export function leafTitles(listing) {
+  return listing.map((entry) => String(entry.name ?? "").split(" > ").at(-1));
+}
+
+// 收集标题只需要 Vitest 导入测试模块，不连接任何服务。占位值只存在于收集子进程中，且不是真实凭据。
+// 各连接串的用户名必须与对应角色变量一致（测试会校验），因此由角色名生成占位连接串。
+const collectionRoles = {
+  DATABASE_RUNTIME_ROLE: "collection_runtime",
+  DATABASE_MIGRATOR_ROLE: "collection_migrator",
+  DATABASE_ADMIN_CONTROL_ROLE: "collection_admin_control",
+  DATABASE_SKILL_PUBLISHER_ROLE: "collection_skill_publisher",
+  DATABASE_TEAM_COORDINATOR_ROLE: "collection_team_coordinator",
+  DATABASE_TRAJECTORY_DIRECTORY_ROLE: "collection_trajectory_directory",
+  DATABASE_WEBHOOK_DISPATCHER_ROLE: "collection_webhook_dispatcher",
+  DATABASE_WORKER_COORDINATOR_ROLE: "collection_worker_coordinator",
+};
+const collectionEnvironment = {
+  ...collectionRoles,
+  DATABASE_SCHEMA: "collection_schema",
+  DATABASE_URL: `postgresql://${collectionRoles.DATABASE_RUNTIME_ROLE}@127.0.0.1:1/collection`,
+  MIGRATION_DATABASE_URL: `postgresql://${collectionRoles.DATABASE_MIGRATOR_ROLE}@127.0.0.1:1/collection`,
+  DATABASE_BOOTSTRAP_URL: "postgresql://collection_bootstrap@127.0.0.1:1/collection",
+  DATABASE_WORKER_COORDINATOR_URL: `postgresql://${collectionRoles.DATABASE_WORKER_COORDINATOR_ROLE}@127.0.0.1:1/collection`,
+  S3_ENDPOINT: "http://127.0.0.1:1",
+  S3_PUBLIC_ENDPOINT: "http://127.0.0.1:1",
+  S3_BUCKET: "collection",
+  S3_REGION: "us-east-1",
+  S3_ACCESS_KEY_ID: "collection",
+  S3_SECRET_ACCESS_KEY: "collection",
+  S3_FORCE_PATH_STYLE: "true",
+};
+
+function collectLeafTitles(file) {
+  mkdirSync(reportDirectory, { recursive: true });
+  const outFile = join(reportDirectory, `collect-${file.replace(/\.ts$/u, "")}.json`);
+  const vitest = join(repositoryRoot, "node_modules", "vitest", "vitest.mjs");
+  const child = spawnSync(
+    process.execPath,
+    [
+      vitest,
+      "list",
+      "--config",
+      "vitest.integration.config.ts",
+      `--json=${outFile}`,
+      `${integrationDirectory}/${file}`,
+    ],
+    {
+      cwd: repositoryRoot,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, ...collectionEnvironment },
+    },
+  );
+  if (child.status !== 0) {
+    // 不输出 stderr：收集阶段的报错可能包含导入路径以外的环境信息。
+    return undefined;
+  }
+  try {
+    return leafTitles(JSON.parse(readFileSync(outFile, "utf8")));
+  } catch {
+    return undefined;
+  }
+}
+
 function loadManifest() {
   return JSON.parse(readFileSync(manifestPath, "utf8"));
 }
@@ -221,12 +315,23 @@ function presentIntegrationFiles() {
 }
 
 function runCheck() {
-  const problems = checkCoverage(loadManifest(), presentIntegrationFiles());
+  const manifest = loadManifest();
+  const problems = checkCoverage(manifest, presentIntegrationFiles());
+  const titleFiles = new Set(
+    manifest.suites.flatMap((suite) =>
+      suite.files.filter((entry) => Array.isArray(entry.tests)).map((entry) => entry.file),
+    ),
+  );
+  const collected = new Map();
+  for (const file of titleFiles) {
+    const titles = collectLeafTitles(file);
+    if (titles !== undefined) collected.set(file, titles);
+  }
+  problems.push(...checkTitleSelections(manifest, collected));
   if (problems.length > 0) {
     for (const problem of problems) console.error(`集成套件清单错误：${problem}`);
     return 1;
   }
-  const manifest = loadManifest();
   console.log(
     `集成套件清单通过：${manifest.suites.length} 个套件，${manifest.deferred?.length ?? 0} 条延期记录，` +
       `${presentIntegrationFiles().length} 个集成测试文件全部归属。`,

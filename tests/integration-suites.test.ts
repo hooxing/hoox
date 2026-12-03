@@ -239,3 +239,77 @@ describe("集成套件执行结果核对", () => {
     expect(titled).toContain("--outputFile.json=/tmp/report.json");
   });
 });
+
+describe("按标题选择的文件与清单一致", () => {
+  const titleManifest: IntegrationManifest = {
+    suites: [
+      {
+        id: "a",
+        job: "j",
+        files: [{ file: "postgres-core.integration.test.ts", tests: ["甲", "乙"] }],
+      },
+    ],
+  };
+  const typedRunner = runner as unknown as {
+    checkTitleSelections(
+      manifest: IntegrationManifest,
+      collected: Map<string, string[]>,
+    ): string[];
+    leafTitles(listing: { name: string }[]): string[];
+  };
+
+  it("文件中新增未登记的用例会失败，即使清单中的其他标题都存在", () => {
+    const problems = typedRunner.checkTitleSelections(
+      titleManifest,
+      new Map([["postgres-core.integration.test.ts", ["甲", "乙", "新增用例"]]]),
+    );
+    expect(problems.join("\n")).toContain("存在未登记的用例（不会被任何套件执行）：新增用例");
+  });
+
+  it("清单标题在文件中不存在（改名）会失败", () => {
+    const problems = typedRunner.checkTitleSelections(
+      titleManifest,
+      new Map([["postgres-core.integration.test.ts", ["甲", "丙"]]]),
+    );
+    expect(problems.join("\n")).toContain("清单标题在文件中不存在（可能已改名）：乙");
+    expect(problems.join("\n")).toContain("存在未登记的用例（不会被任何套件执行）：丙");
+  });
+
+  it("收集不到标题（例如导入失败）时必须失败，而不是视为没有用例", () => {
+    const problems = typedRunner.checkTitleSelections(titleManifest, new Map());
+    expect(problems.join("\n")).toContain("没有收集到用例标题");
+  });
+
+  it("完全一致时通过，并取用例全名的末段标题作为选择依据", () => {
+    expect(
+      typedRunner.checkTitleSelections(
+        titleManifest,
+        new Map([["postgres-core.integration.test.ts", ["甲", "乙"]]]),
+      ),
+    ).toEqual([]);
+    expect(
+      typedRunner.leafTitles([{ name: "PostgreSQL 核心 > 子分组 > 乙" }, { name: "甲" }]),
+    ).toEqual(["乙", "甲"]);
+  });
+});
+
+describe("夜间套件的执行入口", () => {
+  it("每个 nightly- 套件都由带 schedule 触发的工作流执行，且 PR 门禁不执行它", () => {
+    const workflows = readdirSync(new URL("../.github/workflows/", import.meta.url));
+    const read = (name: string) =>
+      readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    const nightlySuites = manifest.suites.filter((suite) => suite.job.startsWith("nightly-"));
+    expect(nightlySuites.length).toBeGreaterThan(0);
+    for (const suite of nightlySuites) {
+      const scheduled = workflows.filter((name) => {
+        const text = read(name);
+        return text.includes("schedule:") && text.includes(`integration-suites.mjs run ${suite.id}`);
+      });
+      expect(scheduled, `${suite.id} 没有定时工作流执行`).not.toEqual([]);
+      const gated = workflows.filter(
+        (name) => !scheduled.includes(name) && read(name).includes(suite.id),
+      );
+      expect(gated, `${suite.id} 不应出现在 PR 门禁中`).toEqual([]);
+    }
+  });
+});

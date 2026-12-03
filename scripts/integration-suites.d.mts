@@ -43,3 +43,8 @@ export declare function evaluateSuiteReport(
   report: VitestJsonReport,
 ): string[];
 export declare function vitestArguments(suite: IntegrationSuite, reportFile: string): string[];
+export declare function checkTitleSelections(
+  manifest: IntegrationManifest,
+  collectedByFile: ReadonlyMap<string, readonly string[]>,
+): string[];
+export declare function leafTitles(listing: readonly { readonly name: string }[]): string[];

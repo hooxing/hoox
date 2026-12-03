@@ -103,7 +103,9 @@
         },
         {
           "file": "postgres-demo-webhook.integration.test.ts",
-          "tests": ["Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递"]
+          "tests": [
+            "Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递"
+          ]
         }
       ]
     },
@@ -119,7 +121,9 @@
         },
         {
           "file": "postgres-evaluation-thread-import.integration.test.ts",
-          "allowSkipped": ["记录 10000 × 6 历史作业及结果的矩阵计划"]
+          "allowSkipped": [
+            "记录 10000 × 6 历史作业及结果的矩阵计划"
+          ]
         },
         {
           "file": "sdk-public-api.integration.test.ts"
@@ -307,13 +311,16 @@
           ]
         }
       ]
-    }
-  ],
-  "deferred": [
+    },
     {
-      "file": "postgres-blob-lifecycle.integration.test.ts",
-      "placement": "nightly",
-      "reason": "依赖真实 S3 兼容对象存储与较长的 Blob 生命周期用例，PR 门禁成本高；归入定时任务，定时工作流尚未落地。"
+      "id": "postgres-blob-lifecycle",
+      "job": "nightly-blob-lifecycle",
+      "files": [
+        {
+          "file": "postgres-blob-lifecycle.integration.test.ts",
+          "minPassed": 18
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,129 @@
+name: 夜间集成测试
+
+# 定时执行的 PostgreSQL + 真实 S3 用例。它们依赖较长的 Blob 生命周期与对象存储，不进入 PR 门禁；
+# 失败会以本工作流运行结果的形式可见，并可通过 workflow_dispatch 手动重跑。
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  blob-lifecycle:
+    name: 夜间 Blob 生命周期（真实 PostgreSQL 与 S3）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16.10-alpine
+        env:
+          POSTGRES_DB: agent_runtime_ci
+          POSTGRES_USER: hooxing
+          POSTGRES_PASSWORD: ci-placeholder-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hooxing -d agent_runtime_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+      DATABASE_RUNTIME_ROLE: m4_ci_runtime
+      DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        # pnpm/action-setup v4.1.0
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 准备 M4 受限数据库角色
+        env:
+          M4_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
+          M4_DATABASE_ADMIN_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_RUNTIME_ROLE: m4_ci_runtime
+          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+          DATABASE_SKILL_PUBLISHER_ROLE: m4_ci_skill_publisher
+          DATABASE_WORKER_COORDINATOR_ROLE: m4_ci_worker_coordinator
+          DATABASE_TRAJECTORY_DIRECTORY_ROLE: m4_ci_trajectory_directory
+          DATABASE_TEAM_COORDINATOR_ROLE: m4_ci_team_coordinator
+          DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control
+          DATABASE_WEBHOOK_DISPATCHER_ROLE: m4_ci_webhook_dispatcher
+          DATABASE_SCHEMA: m4_ci_runtime_schema
+          M4_DATABASE_RUNTIME_PASSWORD: ci-runtime-placeholder-password
+          M4_DATABASE_MIGRATOR_PASSWORD: ci-migrator-placeholder-password
+          M4_DATABASE_SKILL_PUBLISHER_PASSWORD: ci-skill-publisher-placeholder-password
+          M4_DATABASE_WORKER_COORDINATOR_PASSWORD: ci-worker-coordinator-placeholder-password
+          M4_DATABASE_TRAJECTORY_DIRECTORY_PASSWORD: ci-trajectory-directory-placeholder-password
+          M4_DATABASE_TEAM_COORDINATOR_PASSWORD: ci-team-coordinator-placeholder-password
+          M4_DATABASE_ADMIN_CONTROL_PASSWORD: ci-admin-control-placeholder-password
+          M4_DATABASE_WEBHOOK_DISPATCHER_PASSWORD: ci-webhook-dispatcher-placeholder-password
+        run: pnpm --filter @hoox/persistence prepare:ci:m4
+
+      - name: 构建 PostgreSQL 套件依赖
+        run: |
+          pnpm --filter "@hoox/persistence..." build
+          pnpm --filter "@hoox/api..." build
+          pnpm --filter "@hoox/admin-control-api^..." build
+
+      - name: 启动 Skill Center 对象存储
+        # MinIO 开源版已归档；使用与本地验证一致的 SeaweedFS 4.53（按镜像摘要固定）提供真实 S3 语义
+        # （条件写入、预签名过期、签名校验），凭据仅为 CI 占位值。
+        run: |
+          mkdir -p "$RUNNER_TEMP/seaweedfs"
+          cat > "$RUNNER_TEMP/seaweedfs/s3.json" <<'JSON'
+          {"identities":[{"name":"ci","credentials":[{"accessKey":"ci-s3-placeholder","secretKey":"ci-s3-placeholder-secret"}],"actions":["Admin","Read","List","Tagging","Write"]}]}
+          JSON
+          docker run -d --name ci-s3 -p 19000:8333 -v "$RUNNER_TEMP/seaweedfs:/etc/seaweedfs-ci:ro" \
+            chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0 \
+            server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs-ci/s3.json
+          for attempt in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19000/ || true)
+            [ "$code" != "000" ] && break
+            sleep 2
+          done
+          for attempt in $(seq 1 30); do
+            docker exec ci-s3 sh -c 'echo "s3.bucket.create -name agent-runtime-ci" | weed shell -master=localhost:9333' && break
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19000/agent-runtime-ci)" = "403"
+
+      - name: 验证 Blob 生命周期（真实 PostgreSQL 与 MinIO 协议 S3）
+        env:
+          S3_ENDPOINT: http://127.0.0.1:19000
+          S3_PUBLIC_ENDPOINT: http://127.0.0.1:19000
+          S3_REGION: us-east-1
+          S3_BUCKET: agent-runtime-ci
+          S3_ACCESS_KEY_ID: ci-s3-placeholder
+          S3_SECRET_ACCESS_KEY: ci-s3-placeholder-secret
+          S3_FORCE_PATH_STYLE: "true"
+          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_RUNTIME_ROLE: m4_ci_runtime
+          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+        run: node scripts/integration-suites.mjs run postgres-blob-lifecycle

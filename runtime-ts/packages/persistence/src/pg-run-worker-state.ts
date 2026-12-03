@@ -54,6 +54,7 @@ import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
+import { readScheduledTasksGate } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
@@ -903,7 +904,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             `SELECT ${aggregateColumns}, input.root_run_id, input.base_revision_id,
                     input.input_text, input.answer_text,
                     input.initial_projection, input.initial_projection_digest,
-                    input.context_through_sequence
+                    input.context_through_sequence,
+                    EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
+                      WHERE occurrence.tenant_id=r.tenant_id AND occurrence.run_id=r.id) AS scheduled
                FROM runs r ${aggregateJoins}
               WHERE r.tenant_id=$1 AND r.id=$2
               FOR UPDATE OF r, w, input`,
@@ -915,6 +918,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (["succeeded", "failed", "cancelled"].includes(row.run_status)) {
             return { outcome: "terminal" } as const;
           }
+          if (row.scheduled === true && !(await readScheduledTasksGate(client, true)).enabled)
+            return { outcome: "busy" } as const;
           // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
           if (
             row.run_status === "queued" &&

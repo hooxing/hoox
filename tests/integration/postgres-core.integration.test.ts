@@ -82,7 +82,10 @@ import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/sr
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
-import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import {
+  PgRunDispatchCreation,
+  PgRunDispatchOutbox,
+} from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
   PgRunExecutionSetup,
@@ -91,6 +94,10 @@ import {
   PgSandboxConfigurationResolver,
   PgSandboxControlRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-sandbox-configuration.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
@@ -10876,6 +10883,119 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       ).resolves.toEqual({ outcome: "team_member_limit_reached" });
     } finally {
       await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("定时任务关闭时拒绝操作、停止派发，恢复后跳过历史循环并只补跑一次性任务", async () => {
+    const target = await createIsolatedMigrationTarget("scheduled_gate");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const fixture = await createThreadFixture("scheduled_gate", core);
+      const workspace = createWorkspace({
+        id: workspaceId("workspace_scheduled_gate"),
+        thread: fixture.thread,
+        now: timestamp(4),
+      });
+      await core.workspaces.create(fixture.scope, workspace);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [fixture.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(fixture.user.id);
+      const toggle = (enabled: boolean, generation: number) =>
+        settings.save(fixture.user.id, {
+          requestId: `scheduled_gate_${generation}`,
+          expectedGeneration: generation,
+          features: { ...initial.features, scheduledTasks: enabled },
+          team: initial.team,
+        });
+      const repository = new PgScheduledTaskRepository(appPool);
+      const due = new PgScheduledTaskDueConsumer(appPool);
+      const runDispatch = new PgRunDispatchOutbox(appPool);
+      const createDue = (name: string, hoursAgo: number, recurring = false) => {
+        const mutation = {
+          action: "create",
+          sourceThreadId: fixture.thread.id,
+          targetThreadId: fixture.thread.id,
+          name,
+          instruction: "整理本期财务数据",
+          firstRunAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
+          timezone: "UTC",
+          ...(recurring ? { rrule: "FREQ=DAILY;INTERVAL=1" } : {}),
+        } satisfies Parameters<PgScheduledTaskRepository["mutate"]>[0]["mutation"];
+        return repository.mutate({
+          scope: fixture.scope,
+          commandId: `scheduled_${name}`,
+          requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+          mutation,
+        });
+      };
+      expect(await createDue("recurring", 48, true)).toMatchObject({ outcome: "applied" });
+      expect(await createDue("once", 2)).toMatchObject({ outcome: "applied" });
+      const count = () =>
+        withTenantTransaction(appPool, fixture.scope, (client) =>
+          client.query("SELECT state,run_id,receipt_id FROM scheduled_task_occurrences"),
+        );
+      const runClaims = () =>
+        runDispatch.claim({
+          tenantId: fixture.tenant.id,
+          dispatcherId: "scheduled-gate-test",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      await toggle(false, 0);
+      await expect(repository.list({ scope: fixture.scope })).rejects.toMatchObject({
+        feature: "scheduledTasks",
+      });
+      await expect(createDue("disabled", 1)).rejects.toMatchObject({ feature: "scheduledTasks" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(0);
+      await toggle(true, 1);
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      const [recurring] = (await repository.list({ scope: fixture.scope })).filter(
+        ({ name }) => name === "recurring",
+      );
+      expect(Date.parse(recurring?.nextRunAt ?? "")).toBeGreaterThan(Date.now());
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(1);
+      expect((await count()).rows).toMatchObject([
+        { state: "enqueued", run_id: expect.any(String), receipt_id: expect.any(String) },
+      ]);
+      await toggle(false, 2);
+      await expect(runClaims()).resolves.toEqual([]);
+      await toggle(true, 3);
+      const [dispatch] = await runClaims();
+      if (dispatch === undefined) throw new Error("一次性任务未恢复派发");
+      await toggle(false, 4);
+      const worker = new PgExecutionPersistence(appPool);
+      const claim = () =>
+        worker.claim({
+          scope: {
+            tenantId: fixture.tenant.id,
+            threadId: fixture.thread.id,
+            workspaceId: workspace.id,
+            runId: runId(dispatch.scope.runId),
+            rootRunId: runId(dispatch.scope.rootRunId),
+          },
+          workerId: "scheduled-feature-test-worker",
+          leaseDurationMs: 30_000,
+        });
+      await expect(claim()).resolves.toEqual({ outcome: "busy" });
+      await toggle(true, 5);
+      await expect(claim()).resolves.toMatchObject({ outcome: "claimed" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(1);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
       await target.close();
     }
   });

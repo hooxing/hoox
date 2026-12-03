@@ -1,0 +1,3 @@
+DROP INDEX scheduled_task_occurrences_run_idx;
+DROP VIEW user_app_scheduled_tasks_gate;
+ALTER TABLE user_app_feature_settings DROP COLUMN scheduled_tasks_resumed_at;

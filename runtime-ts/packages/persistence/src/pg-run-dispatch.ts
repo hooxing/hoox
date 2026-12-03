@@ -458,6 +458,9 @@ export class PgRunDispatchOutbox {
            LEFT JOIN thread_execution_heads head
              ON head.tenant_id=outbox.tenant_id AND head.thread_id=outbox.thread_id
           WHERE outbox.tenant_id=$1
+            AND ((SELECT scheduled_tasks FROM public_user_app_features)
+              OR NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
+                 WHERE occurrence.tenant_id=outbox.tenant_id AND occurrence.run_id=outbox.run_id))
             AND NOT EXISTS (
               SELECT 1 FROM client_tool_calls call JOIN runs waiting
                 ON waiting.tenant_id=call.tenant_id AND waiting.id=call.run_id AND waiting.status='waiting'

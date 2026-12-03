@@ -3217,7 +3217,15 @@ async function assertAdminControlBoundary(
       new Set(["enabled", "agent_definition_id", "generation", "updated_by", "updated_at"]),
     );
   if (featureSettingsEnabled)
-    updatePolicy.set("user_app_feature_settings", new Set(featureSettingsColumns));
+    updatePolicy.set(
+      "user_app_feature_settings",
+      new Set([
+        ...featureSettingsColumns,
+        ...((await tableExists(client, context.schema, "user_app_scheduled_tasks_gate"))
+          ? ["scheduled_tasks_resumed_at"]
+          : []),
+      ]),
+    );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
   if (boundEvaluationEvidence)
     updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
@@ -3941,6 +3949,11 @@ async function assertActiveRuntimeWhitelist(
     await assertFeatureViewPrivileges(client, context, "user_app_skill_center_write_gate", [
       context.runtimeRole,
       evaluationRoleName(context.runtimeRole),
+    ]);
+  }
+  if (await tableExists(client, context.schema, "user_app_scheduled_tasks_gate")) {
+    await assertFeatureViewPrivileges(client, context, "user_app_scheduled_tasks_gate", [
+      context.runtimeRole,
     ]);
   }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
@@ -6096,6 +6109,12 @@ export async function bootstrapRuntimeAccessOnClient(
     await client.query(`ALTER POLICY feature_settings_view_lock ON ${schema}.user_app_feature_settings TO ${migrator};
       ALTER VIEW ${schema}.user_app_skill_center_write_gate OWNER TO ${migrator};
       GRANT SELECT ON ${schema}.user_app_skill_center_write_gate TO ${role},${quoteIdentifier(evaluationRoleName(context.runtimeRole))}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_scheduled_tasks_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.user_app_scheduled_tasks_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
+      GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
   }
   await assertActiveRuntimeWhitelist(client, context);
   await assertWebhookBoundary(client, context, staleSchedulerRoles);

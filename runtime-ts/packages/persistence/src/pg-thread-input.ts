@@ -25,8 +25,9 @@ import {
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
-import { UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import { readScheduledTasksGate, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, targetsForeignAgent } from "./pg-user-app-run-handoff.js";
+import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type {
   ThreadInputReceiptView,
   ThreadInputRoutingPort,
@@ -157,6 +158,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
 
   async submit(
     input: Parameters<ThreadInputRoutingPort["submit"]>[0],
+    scheduledOccurrenceId?: string,
   ): Promise<ThreadInputSubmitResult> {
     if (
       input.scope.tenantId !== input.thread.tenantId ||
@@ -183,8 +185,40 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
             `${input.scope.tenantId}\u001f${input.thread.id}\u001finput\u001f${input.idempotency.key}`,
           ]);
+          if (scheduledOccurrenceId !== undefined) {
+            const gate = await readScheduledTasksGate(client, true);
+            if (!gate.enabled) throw new UserAppFeatureDisabledError("scheduledTasks");
+            const occurrence = await client.query(
+              `SELECT 1 FROM scheduled_task_occurrences occurrence
+                JOIN scheduled_tasks task ON task.tenant_id=occurrence.tenant_id AND task.id=occurrence.task_id
+                JOIN scheduled_task_revisions revision ON revision.tenant_id=occurrence.tenant_id
+                 AND revision.task_id=occurrence.task_id AND revision.revision=occurrence.task_revision
+               WHERE occurrence.tenant_id=$1 AND occurrence.id=$2
+                 AND occurrence.state IN ('dispatching','enqueued') AND task.current_revision=occurrence.task_revision
+                 AND task.owner_user_id=$3 AND task.target_thread_id=$4 AND task.status IN ('active','completed')
+                 AND (revision.rrule IS NULL OR $5::timestamptz IS NULL OR occurrence.scheduled_for >= $5)
+               FOR UPDATE OF occurrence FOR SHARE OF task`,
+              [
+                input.scope.tenantId,
+                scheduledOccurrenceId,
+                input.scope.userId,
+                input.thread.id,
+                gate.resumed_at,
+              ],
+            );
+            if (occurrence.rowCount !== 1) return { outcome: "not_authorized" } as const;
+          }
           const replay = await this.readByClientRequest(client, input);
-          if (replay !== undefined) return replay;
+          if (replay !== undefined) {
+            if (scheduledOccurrenceId !== undefined && replay.outcome === "replayed")
+              await this.recordScheduledReceipt(
+                client,
+                input.scope.tenantId,
+                scheduledOccurrenceId,
+                replay.receipt,
+              );
+            return replay;
+          }
 
           const thread = await client.query<{ readonly status: string }>(
             `SELECT status FROM threads WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
@@ -445,6 +479,13 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
               ],
             );
           }
+          if (scheduledOccurrenceId !== undefined)
+            await this.recordScheduledReceipt(
+              client,
+              input.scope.tenantId,
+              scheduledOccurrenceId,
+              receipt,
+            );
           return {
             outcome: "accepted",
             receipt,
@@ -483,6 +524,22 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
       if (error instanceof UserAppSettingsError) throw error;
       throw mapPersistenceError(error, "提交 Thread 统一输入");
     }
+  }
+
+  private async recordScheduledReceipt(
+    client: PoolClient,
+    tenantId: string,
+    occurrenceId: string,
+    receipt: ThreadInputReceiptView,
+  ): Promise<void> {
+    if (receipt.queuedRunId === undefined) throw new TypeError("定时任务必须排入 Run 队列");
+    const result = await client.query(
+      `UPDATE scheduled_task_occurrences SET state='enqueued',run_id=$3,receipt_id=$4,
+         failure_code=NULL,updated_at=clock_timestamp()
+       WHERE tenant_id=$1 AND id=$2 AND state='dispatching'`,
+      [tenantId, occurrenceId, receipt.queuedRunId, receipt.receiptId],
+    );
+    if (result.rowCount === 1) await wakeWorkerTenant(client, tenantId);
   }
 
   async get(

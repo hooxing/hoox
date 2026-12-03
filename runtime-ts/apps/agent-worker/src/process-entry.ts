@@ -33,7 +33,11 @@ import {
   RUNTIME_BLOB_OBJECT_PREFIX,
   type S3ConditionalWrite,
 } from "@hoox/persistence/blob";
-import { createPostgresPool, probePostgres } from "@hoox/persistence/postgres";
+import {
+  createPostgresPool,
+  probePostgres,
+  UserAppFeatureDisabledError,
+} from "@hoox/persistence/postgres";
 import {
   ExternalToolCredentialDecryptor,
   PgAgentControlRepository,
@@ -1336,7 +1340,11 @@ async function assembleWorkerRuntime(
       modelContext,
       internalTrajectoryDiagnostics,
       async (input) => {
-        const result = await scheduledTasks.mutateFromRun(input);
+        const result = await scheduledTasks.mutateFromRun(input).catch((error: unknown) => {
+          if (error instanceof UserAppFeatureDisabledError)
+            throw new Error("AUTOMATION_FEATURE_DISABLED");
+          throw error;
+        });
         if (result.outcome === "applied" || result.outcome === "replayed") return result.task;
         const code =
           result.outcome === "not_found"

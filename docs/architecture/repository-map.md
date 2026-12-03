@@ -110,6 +110,7 @@
 - 应用和包不能绕过 `tool-router` 直接执行宿主机命令或读写宿主机工作目录。
 - PostgreSQL、S3、Sandbox 和模型 SDK 都应位于适配器边界，不进入纯领域代码。
 - 跨包依赖使用 pnpm Workspace 声明，不使用越目录相对导入。
+- 应用和自维护共享包间的运行依赖必须无环；`deps:check` 以 `dependencies` 和 `optionalDependencies` 为边检查包清单，发现循环时打印闭合路径并失败。测试用 `devDependencies`、由宿主提供的 `peerDependencies`、Vendor 内部依赖和包内源码类型边不计入这项检查。
 - 契约层不得依赖实现层：`run-contracts` 不依赖 `pi-adapter`、`sandbox`、`persistence` 或 `tool-router`。Thread 历史格式从 `@hoox/run-contracts/thread-history` 导入；`@hoox/pi-adapter/thread-history` 与 `@hoox/sandbox` 的同名类型只是兼容重导出。
 - 工具实现只在 `tool-router`。`pi-adapter` 依赖 `tool-router` 选择和注册工具，运行时依赖中不得出现 `sandbox` 或 `persistence`；新增工具不能在模型适配器内直接调用 Sandbox。
 - 应用之间不互相依赖；唯一例外是 `admin-control-api` 装配 `skill-admin-api` 路由模块。多个进程共用的认证、传输解析等能力下沉到 `identity`、`process-runtime` 等共享包。

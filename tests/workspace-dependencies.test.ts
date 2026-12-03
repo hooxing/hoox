@@ -29,6 +29,52 @@ describe("Workspace 依赖契约", () => {
     expect(validateWorkspaceDependencyContract()).toEqual([]);
   });
 
+  it("拒绝绕过单条依赖规则的间接运行环，并给出闭合路径", () => {
+    const workspaces = [
+      workspace("@hoox/a", "package", { "@hoox/b": "workspace:*" }),
+      workspace("@hoox/b", "package", { "@hoox/c": "workspace:*" }),
+      workspace("@hoox/c", "package", { "@hoox/a": "workspace:*" }),
+    ];
+    const expected = ["Workspace 运行依赖形成循环：@hoox/a → @hoox/b → @hoox/c → @hoox/a"];
+
+    expect(validateWorkspaceDependencies({ rootManifest, workspaces })).toEqual(expected);
+    expect(
+      validateWorkspaceDependencies({ rootManifest, workspaces: workspaces.reverse() }),
+    ).toEqual(expected);
+  });
+
+  it("运行环包含 optionalDependencies 和包自依赖", () => {
+    const a = workspace("@hoox/a", "package", { "@hoox/b": "workspace:*" });
+    const b = workspace("@hoox/b", "package", {});
+    const optional = {
+      ...b,
+      manifest: { ...b.manifest, optionalDependencies: { "@hoox/a": "workspace:*" } },
+    };
+    const c = workspace("@hoox/c", "package", { "@hoox/c": "workspace:*" });
+
+    expect(validateWorkspaceDependencies({ rootManifest, workspaces: [a, optional, c] })).toEqual([
+      "Workspace 运行依赖形成循环：@hoox/a → @hoox/b → @hoox/a",
+      "Workspace 运行依赖形成循环：@hoox/c → @hoox/c",
+    ]);
+  });
+
+  it("共享下游和测试或宿主提供的反向依赖不构成运行环", () => {
+    const a = workspace("@hoox/a", "package", {
+      "@hoox/b": "workspace:*",
+      "@hoox/c": "workspace:*",
+    });
+    const b = workspace("@hoox/b", "package", { "@hoox/c": "workspace:*" });
+    const c = workspace("@hoox/c", "package", {}, [], { "@hoox/a": "workspace:*" });
+    const hostPeer = {
+      ...c,
+      manifest: { ...c.manifest, peerDependencies: { "@hoox/b": "workspace:*" } },
+    };
+
+    expect(validateWorkspaceDependencies({ rootManifest, workspaces: [a, b, hostPeer] })).toEqual(
+      [],
+    );
+  });
+
   it("识别静态、类型、重导出与动态导入", () => {
     expect(
       extractImportSpecifiers(`

@@ -93,7 +93,7 @@ PR 应包含：
 - 根 README 只保留项目定位、最短启动路径和导航。
 - 当前事实写入 `docs/architecture`、`docs/reference`、`docs/operations` 或 `docs/development.md`。
 - 实施计划写入 `docs/plans`，并明确它不是当前契约。
-- 设计约束与不变量写入 `docs/architecture` 的现状文档，不另建 ADR 或归档目录。
+- 设计约束与不变量写入 `docs/architecture` 的现状文档；架构治理的短决策记录按[文档约束](docs/AGENTS.md)维护，不另建归档目录。
 - 链接使用仓库相对路径；命令、端口和环境变量必须能从当前仓库验证。
 
 ## 行为准则

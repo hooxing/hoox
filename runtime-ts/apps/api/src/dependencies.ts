@@ -96,6 +96,7 @@ export interface ApiDependencies {
   readonly historyFiles?: HistoryFileLibraryService;
   readonly resourceFilesystem?: Readonly<{
     catalog: ResourceFilesystemCatalog;
+    resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
     threadAttachments?: ThreadAttachmentFilesystemCatalog;
     capabilities: ResourceFilesystemCapabilityCodec;
     history?: HistoryFilesystemCatalog;

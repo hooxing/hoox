@@ -32,7 +32,7 @@ export function registerResourceUploadRoutes(
   resourceUploads: ResourceUploadPort | undefined,
   authenticate: AuthenticateRequest,
   downloads?: Readonly<{
-    catalog: ResourceFilesystemCatalog;
+    resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
     threadAttachments?: ThreadAttachmentFilesystemCatalog;
     blobs: BlobStore;
   }>,
@@ -82,55 +82,19 @@ export function registerResourceUploadRoutes(
     );
   }
   if (downloads !== undefined) {
-    app.get<{ Params: ResourceDownloadPath }>(
-      "/v1/resources/:resourceId/versions/:versionId/download",
-      {
-        schema: {
-          params: ResourceDownloadPathSchema,
-          response: {
-            200: ResourceDownloadSuccessEnvelopeSchema,
-            400: ErrorEnvelopeSchema,
-            401: ErrorEnvelopeSchema,
-            403: ErrorEnvelopeSchema,
-            404: ErrorEnvelopeSchema,
-            500: ErrorEnvelopeSchema,
-            503: ErrorEnvelopeSchema,
-          },
-        },
-      },
-      async (request, reply) => {
-        void reply.header("cache-control", "private, no-store");
-        void reply.header("pragma", "no-cache");
-        void reply.header("x-content-type-options", "nosniff");
-        const auth = await authenticate(request, "runs:read");
-        const identity = {
-          tenantId: auth.scope.tenantId,
-          resourceId: resourceId(request.params.resourceId),
-          versionId: resourceVersionId(request.params.versionId),
-        };
-        const delivery = await resolveDelivery(
-          downloads.blobs,
-          identity.tenantId,
-          "artifact-download",
-          () => downloads.catalog.resolve(identity),
-        );
-        return success(request, delivery);
-      },
-    );
-    const threadAttachments = downloads.threadAttachments;
-    if (threadAttachments !== undefined) {
-      app.get<{ Params: ThreadAttachmentPreviewPath }>(
-        "/v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview",
+    const resolveCloudDownload = downloads.resolveCloudDownload;
+    if (resolveCloudDownload !== undefined)
+      app.get<{ Params: ResourceDownloadPath }>(
+        "/v1/resources/:resourceId/versions/:versionId/download",
         {
           schema: {
-            params: ThreadAttachmentPreviewPathSchema,
+            params: ResourceDownloadPathSchema,
             response: {
               200: ResourceDownloadSuccessEnvelopeSchema,
               400: ErrorEnvelopeSchema,
               401: ErrorEnvelopeSchema,
               403: ErrorEnvelopeSchema,
               404: ErrorEnvelopeSchema,
-              422: ErrorEnvelopeSchema,
               500: ErrorEnvelopeSchema,
               503: ErrorEnvelopeSchema,
             },
@@ -141,21 +105,64 @@ export function registerResourceUploadRoutes(
           void reply.header("pragma", "no-cache");
           void reply.header("x-content-type-options", "nosniff");
           const auth = await authenticate(request, "runs:read");
-          const lookup = {
-            context: auth.scope,
-            threadId: request.params.threadId,
+          const identity = {
+            tenantId: auth.scope.tenantId,
             resourceId: resourceId(request.params.resourceId),
             versionId: resourceVersionId(request.params.versionId),
           };
           const delivery = await resolveDelivery(
             downloads.blobs,
-            auth.scope.tenantId,
-            "inline-preview",
-            () => threadAttachments.resolveThreadAttachment(lookup),
+            identity.tenantId,
+            "artifact-download",
+            () => resolveCloudDownload(identity),
           );
           return success(request, delivery);
         },
       );
+    const threadAttachments = downloads.threadAttachments;
+    if (threadAttachments !== undefined) {
+      for (const [suffix, disposition] of [
+        ["preview", "inline-preview"],
+        ["download", "artifact-download"],
+      ] as const) {
+        app.get<{ Params: ThreadAttachmentPreviewPath }>(
+          `/v1/threads/:threadId/attachments/:resourceId/versions/:versionId/${suffix}`,
+          {
+            schema: {
+              params: ThreadAttachmentPreviewPathSchema,
+              response: {
+                200: ResourceDownloadSuccessEnvelopeSchema,
+                400: ErrorEnvelopeSchema,
+                401: ErrorEnvelopeSchema,
+                403: ErrorEnvelopeSchema,
+                404: ErrorEnvelopeSchema,
+                ...(suffix === "preview" ? { 422: ErrorEnvelopeSchema } : {}),
+                500: ErrorEnvelopeSchema,
+                503: ErrorEnvelopeSchema,
+              },
+            },
+          },
+          async (request, reply) => {
+            void reply.header("cache-control", "private, no-store");
+            void reply.header("pragma", "no-cache");
+            void reply.header("x-content-type-options", "nosniff");
+            const auth = await authenticate(request, "runs:read");
+            const lookup = {
+              context: auth.scope,
+              threadId: request.params.threadId,
+              resourceId: resourceId(request.params.resourceId),
+              versionId: resourceVersionId(request.params.versionId),
+            };
+            const delivery = await resolveDelivery(
+              downloads.blobs,
+              auth.scope.tenantId,
+              disposition,
+              () => threadAttachments.resolveThreadAttachment(lookup),
+            );
+            return success(request, delivery);
+          },
+        );
+      }
     }
   }
 }

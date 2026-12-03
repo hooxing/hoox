@@ -41,6 +41,7 @@ export function registerHistoryFileRoutes(
             200: HistoryFilePageSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
@@ -98,6 +99,7 @@ export function registerHistoryFileRoutes(
               200: HistoryFileDownloadSuccessEnvelopeSchema,
               400: ErrorEnvelopeSchema,
               401: ErrorEnvelopeSchema,
+              403: ErrorEnvelopeSchema,
               404: ErrorEnvelopeSchema,
               422: ErrorEnvelopeSchema,
               500: ErrorEnvelopeSchema,
@@ -159,6 +161,7 @@ export function registerHistoryFileRoutes(
             200: UploadedResourceSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,
@@ -185,8 +188,16 @@ export function registerHistoryFileRoutes(
           { kind: "stable", ...source.object },
         );
         if (body === undefined) throw new ApiFailure("not_found");
+        const confirmed = await dependencies.historyFiles?.resolve({
+          context: teamAuth.scope,
+          resourceId: request.body.resourceId,
+          versionId: request.body.versionId,
+        });
+        if (!confirmed || !sameHistoryFileAuthorization(source, confirmed))
+          throw new ApiFailure("not_found");
         const imported = await dependencies.resourceUploads?.upload({
           context: personalAuth.scope,
+          source: "cloud-drive",
           idempotencyKey: requireIdempotencyKey(request),
           name: source.name,
           mediaType: source.mediaType,

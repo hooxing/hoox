@@ -54,7 +54,11 @@ import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
-import { readScheduledTasksGate, teamRuntimeEnabled } from "./pg-user-app-features.js";
+import {
+  readCloudDriveGate,
+  readScheduledTasksGate,
+  teamRuntimeEnabled,
+} from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
@@ -2056,6 +2060,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       throw new RuntimeWriteAbort("protocol_invalid");
     }
+    const recordHistory =
+      command.workspaceChange !== undefined &&
+      this.options.historyFilesystemEnabled === true &&
+      (await readCloudDriveGate(client, true));
     const row = await this.lockFenceState(client, command.fence.scope);
     if (row === undefined) return { outcome: "fence_lost" };
     if (!scopeMatches(row, command.fence.scope)) return { outcome: "scope_mismatch" };
@@ -2344,7 +2352,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         rootRunId: change.rootRunId,
         revisionId: change.revisionId,
         databaseNow,
-        historyFilesystemEnabled: this.options.historyFilesystemEnabled ?? false,
+        historyFilesystemEnabled: recordHistory,
         runOrigin: row.run_origin,
         historyDirectoryTimeZone:
           this.options.historyDirectoryTimeZone ?? DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,

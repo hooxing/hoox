@@ -26,6 +26,7 @@ import {
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
 import {
+  readCloudDriveGate,
   readScheduledTasksGate,
   requireTeamTenantRuntime,
   UserAppFeatureDisabledError,
@@ -179,6 +180,8 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
         input.scope,
         async (client) => {
           await requireTeamTenantRuntime(client, input.scope.tenantId, true);
+          const recordHistory =
+            this.historyFilesystemEnabled && (await readCloudDriveGate(client, true));
           const membership = await client.query<{ readonly status: string }>(
             `SELECT status FROM memberships
               WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
@@ -429,7 +432,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             }
           }
           if (
-            this.historyFilesystemEnabled &&
+            recordHistory &&
             action !== "reject" &&
             (await isThreadTitleGenerationEnabled(client, this.historyTitleGenerationEnabled))
           ) {
@@ -440,11 +443,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             });
           }
 
-          if (
-            this.historyFilesystemEnabled &&
-            action !== "reject" &&
-            input.attachments.length > 0
-          ) {
+          if (recordHistory && action !== "reject" && input.attachments.length > 0) {
             await upsertHistoryFiles(client, {
               tenantId: input.scope.tenantId,
               threadId: input.thread.id,

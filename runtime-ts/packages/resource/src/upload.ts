@@ -54,6 +54,7 @@ export interface ResourceUploadRepository {
   commit(input: {
     readonly context: TrustedResourceContext;
     readonly idempotencyKey: string;
+    readonly source?: "cloud-drive";
     readonly requestDigest: string;
     readonly resourceId: ResourceId;
     readonly versionId: ResourceVersionId;
@@ -78,6 +79,7 @@ export interface ResourceUploadPort {
   upload(input: {
     readonly context: TrustedResourceContext;
     readonly idempotencyKey: string;
+    readonly source?: "cloud-drive";
     readonly name: string;
     readonly mediaType: string;
     readonly body: Uint8Array;
@@ -147,6 +149,7 @@ export class ResourceUploadService implements ResourceUploadPort {
   async upload(input: {
     readonly context: TrustedResourceContext;
     readonly idempotencyKey: string;
+    readonly source?: "cloud-drive";
     readonly name: string;
     readonly mediaType: string;
     readonly body: Uint8Array;
@@ -164,6 +167,7 @@ export class ResourceUploadService implements ResourceUploadPort {
         context: input.context,
         idempotencyKey: input.idempotencyKey,
         requestDigest: prepared.requestDigest,
+        ...(input.source === undefined ? {} : { source: input.source }),
         resourceId: prepared.targetResourceId,
         versionId: prepared.targetVersionId,
         name: prepared.name,

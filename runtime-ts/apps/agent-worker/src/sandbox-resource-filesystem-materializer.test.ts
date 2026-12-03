@@ -41,6 +41,9 @@ function resource(pathName: string, body: Uint8Array): ResourceFilesystemFile {
 function harness(
   input: {
     readonly maxFiles?: number;
+    readonly maxTotalBytes?: number;
+    readonly attachmentBytes?: Uint8Array;
+    readonly attachmentCount?: number;
     readonly chunkBytes?: number;
     readonly writeAttempts?: number;
     readonly writeConcurrency?: number;
@@ -48,7 +51,7 @@ function harness(
     readonly readAccess?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>;
   } = {},
 ) {
-  const resourceBody = new TextEncoder().encode("resource-body");
+  const resourceBody = input.attachmentBytes ?? new TextEncoder().encode("resource-body");
   const skillBody = new TextEncoder().encode("skill-body");
   const writes: { path: string; body: Uint8Array }[] = [];
   const commands: string[] = [];
@@ -56,7 +59,11 @@ function harness(
     {
       readAccess: input.readAccess ?? (async () => ({ cloudDrive: true, skillCenter: true })),
       currentFiles: {
-        listCurrentThreadFiles: async () => [resource("资料.txt", resourceBody)],
+        listCurrentThreadFiles: async () =>
+          Array.from({ length: input.attachmentCount ?? 1 }, (_, index) => {
+            const name = index === 0 ? "资料.txt" : `附件-${index}.txt`;
+            return resource(name, resourceBody);
+          }),
       },
       listAgentSkillPackages: async () => [["configured", "2.0.0"]],
       resources: {
@@ -151,9 +158,10 @@ describe("E2B ResourceFS 受控快照物化", () => {
     const paths = h.writes.map((item) => item.path);
     expect(paths.some((path) => path.endsWith("/resource-e2b/version-e2b/资料.txt"))).toBe(true);
     expect(paths.some((path) => path.endsWith("/history/2026-08-14_测试任务/资料.txt"))).toBe(true);
-    expect(
-      paths.some((path) => path.endsWith("/.thread-files/thread-e2b-resourcefs/files/资料.txt")),
-    ).toBe(true);
+    expect(paths.some((path) => path.includes("/.thread-files/"))).toBe(false);
+    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
+      "/.thread-files/thread-e2b-resourcefs/files/资料.txt",
+    );
     expect(paths.some((path) => path.endsWith("/skills/demo/SKILL.md"))).toBe(true);
     expect(h.commands.join("\n")).toContain("sha256sum");
     expect(h.commands.join("\n")).toContain("chown -R root:root");
@@ -177,11 +185,34 @@ describe("E2B ResourceFS 受控快照物化", () => {
     expect(paths).toEqual(
       expect.arrayContaining([
         "/resources/resource-e2b/version-e2b/资料.txt",
-        `/resources/.thread-files/${scope.threadId}/files/资料.txt`,
         "/resources/skills/configured/2.0.0/SKILL.md",
       ]),
     );
-    expect(paths).toHaveLength(3);
+    expect(paths).toHaveLength(2);
+    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
+      `/.thread-files/${scope.threadId}/files/资料.txt`,
+    );
+  });
+
+  it("历史关闭后五轮 16 MiB 附件只计 80 MiB，仍有对话别名", async () => {
+    const h = harness({
+      attachmentCount: 5,
+      attachmentBytes: Buffer.alloc(16 * 1024 * 1024),
+      chunkBytes: 16 * 1024 * 1024,
+      maxTotalBytes: 128 * 1024 * 1024,
+      readAccess: async () => ({ cloudDrive: false, skillCenter: false }),
+    });
+    await h.materializer.materialize({
+      scope,
+      sandbox: h.sandbox,
+      signal: new AbortController().signal,
+    });
+    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(5);
+    expect(
+      h.commands
+        .flatMap((command) => command.split("\n"))
+        .filter((line) => line.startsWith("ln -- ")),
+    ).toHaveLength(5);
   });
 
   it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {

@@ -44,6 +44,11 @@ interface SnapshotFile {
   readonly digest: string;
 }
 
+interface SnapshotAlias {
+  readonly path: string;
+  readonly target: string;
+}
+
 interface SnapshotLimits {
   readonly maxFiles?: number;
   readonly maxTotalBytes?: number;
@@ -135,7 +140,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     await this.assertAccessUnchanged(access);
     const staging = `/tmp/hoox-resourcefs-${randomUUID()}`;
     const directories = snapshotDirectories(
-      snapshot.files.map((file) => file.path),
+      [...snapshot.files, ...snapshot.aliases].map((file) => file.path),
       input.scope.threadId,
     );
     try {
@@ -155,6 +160,13 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         input.sandbox,
         staging,
         snapshot.files,
+        input.signal,
+        this.commandTimeoutMs,
+      );
+      await linkSnapshotAliases(
+        input.sandbox,
+        staging,
+        snapshot.aliases,
         input.signal,
         this.commandTimeoutMs,
       );
@@ -306,7 +318,11 @@ rm -f ${quoted.join(" ")}`,
     scope: ExecutionScope,
     access: SnapshotAccess,
     signal: AbortSignal,
-  ): Promise<{ readonly files: readonly SnapshotFile[] }> {
+  ): Promise<{
+    readonly files: readonly SnapshotFile[];
+    readonly aliases: readonly SnapshotAlias[];
+  }> {
+    const aliases = new Map<string, SnapshotAlias>();
     const files = new Map<string, SnapshotFile>();
     const resourceBytes = new Map<string, Promise<Uint8Array>>();
     let totalBytes = 0;
@@ -362,11 +378,11 @@ rm -f ${quoted.join(" ")}`,
       }
       const body = await resourceBody(file);
       add({ path: file.path, body, digest: file.object.sha256 });
-      add({
-        path: `${RESOURCE_ROOT}/.thread-files/${scope.threadId}/files/${name}`,
-        body,
-        digest: file.object.sha256,
-      });
+      const alias = `${RESOURCE_ROOT}/.thread-files/${scope.threadId}/files/${name}`;
+      assertSnapshotPath(alias);
+      if (aliases.has(alias) || files.has(alias))
+        throw new Error("ResourceFS 当前对话文件路径冲突");
+      aliases.set(alias, { path: alias, target: file.path });
     }
     if (access.cloudDrive) {
       for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
@@ -400,6 +416,7 @@ rm -f ${quoted.join(" ")}`,
       }
     }
     return Object.freeze({
+      aliases: Object.freeze([...aliases.values()]),
       files: Object.freeze(
         [...files.values()].sort((left, right) => left.path.localeCompare(right.path)),
       ),
@@ -481,6 +498,24 @@ async function createDirectories(
     assertNotAborted(signal);
     const targets = chunk.map((path) => shellSingleQuote(stagingPath(staging, path))).join(" ");
     await sandbox.command(`mkdir -p -- ${targets}`, { signal, timeoutMs });
+  }
+}
+
+async function linkSnapshotAliases(
+  sandbox: SandboxHandle,
+  staging: string,
+  aliases: readonly SnapshotAlias[],
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<void> {
+  for (const chunk of chunks(aliases, 24)) {
+    assertNotAborted(signal);
+    const links = chunk.map(
+      ({ path, target }) =>
+        `ln -- ${shellSingleQuote(stagingPath(staging, target))} ${shellSingleQuote(stagingPath(staging, path))}`,
+    );
+    const result = await sandbox.command(["set -eu", ...links].join("\n"), { signal, timeoutMs });
+    if (result.exitCode !== 0) throw new Error("ResourceFS 快照别名建立失败");
   }
 }
 

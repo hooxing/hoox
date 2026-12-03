@@ -432,7 +432,6 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             }
           }
           if (
-            recordHistory &&
             action !== "reject" &&
             (await isThreadTitleGenerationEnabled(client, this.historyTitleGenerationEnabled))
           ) {

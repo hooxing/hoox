@@ -125,6 +125,7 @@ import { PgSkillRuntimeRepository } from "../../runtime-ts/packages/persistence/
 import { PgThreadForkRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import { PgThreadSandboxLifecycleConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-thread-sandbox-lifecycle-consumer.js";
 import {
   PgWebhookOutboxStore,
@@ -6679,6 +6680,67 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       leaseDurationMs: 30_000,
     });
     expect(resumed).toMatchObject({ outcome: "claimed", snapshot: { answer: "只处理 Markdown" } });
+  });
+
+  it("关闭云盘时仍受理并结算普通对话的自动标题，不新建历史索引", async () => {
+    const f = await serialQueueFixture(`title-without-drive-${suffix}`);
+    const inputText = "给我一份下周的会议计划";
+    const run = createRun({
+      id: runId(`title-without-drive-${suffix}`),
+      thread: f.thread,
+      now: f.thread.createdAt,
+    });
+    const routing = new PgThreadInputRouting(runtime, {
+      historyFilesystemEnabled: true,
+      historyTitleGenerationEnabled: true,
+    });
+    const titles = new PgThreadTitleGenerationStore(runtime);
+    await admin.query(`UPDATE "${schema}".threads SET title_source='deterministic' WHERE id=$1`, [
+      f.thread.id,
+    ]);
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(
+        routing.submit({
+          scope: f.tenantScope,
+          thread: f.thread,
+          fallbackRun: run,
+          userApp: true,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: false,
+          idempotency: { key: run.id, requestHash: requestDigest(inputText) },
+        }),
+      ).resolves.toMatchObject({ outcome: "accepted" });
+      const title = await titles.claimNext({
+        tenantId: f.tenantScope.tenantId,
+        workerId: "title-without-drive",
+        leaseMs: 30_000,
+      });
+      expect(title).toMatchObject({ threadId: f.thread.id, sourceText: inputText });
+      if (!title) throw new Error("自动标题没有入队");
+      await expect(
+        titles.complete(title, {
+          title: "下周会议计划",
+          modelKey: requestDigest("title-model"),
+          durationMs: 1,
+        }),
+      ).resolves.toBe(true);
+      const state = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT title,title_source,EXISTS(SELECT 1 FROM thread_history_directories directory
+          WHERE directory.tenant_id=thread.tenant_id AND directory.thread_id=thread.id) AS recorded
+          FROM threads thread WHERE thread.tenant_id=$1 AND thread.id=$2`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(state.rows).toEqual([
+        { title: "下周会议计划", title_source: "model", recorded: false },
+      ]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+    }
   });
 
   it.each([

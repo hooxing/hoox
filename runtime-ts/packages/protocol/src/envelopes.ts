@@ -15,6 +15,15 @@ export const publicErrorCodes = [
   "INVALID_STATE",
   "RATE_LIMITED",
   "DEPENDENCY_UNAVAILABLE",
+  "FEATURE_DISABLED",
+  "TEAM_CREATION_FORBIDDEN",
+  "TEAM_CREATION_LIMIT_REACHED",
+  "TEAM_MEMBER_LIMIT_REACHED",
+  "TEAM_INVITATION_EXPIRED",
+  "TEAM_INVITATION_REVOKED",
+  "TEAM_EMAIL_INVITES_UNAVAILABLE",
+  "TEAM_LAST_OWNER",
+  "USER_APP_FEATURE_SETTINGS_CONFLICT",
   "INTERNAL",
 ] as const;
 
@@ -64,6 +73,15 @@ export type PublicFailure =
   | { readonly kind: "invalid_state" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "dependency_unavailable" }
+  | { readonly kind: "feature_disabled" }
+  | { readonly kind: "team_creation_forbidden" }
+  | { readonly kind: "team_creation_limit_reached" }
+  | { readonly kind: "team_member_limit_reached" }
+  | { readonly kind: "team_invitation_expired" }
+  | { readonly kind: "team_invitation_revoked" }
+  | { readonly kind: "team_email_invites_unavailable" }
+  | { readonly kind: "team_last_owner" }
+  | { readonly kind: "user_app_feature_settings_conflict" }
   | { readonly kind: "internal" };
 
 const fixedErrors: Readonly<Record<PublicFailure["kind"], ErrorEnvelope["error"]>> = Object.freeze({
@@ -106,6 +124,51 @@ const fixedErrors: Readonly<Record<PublicFailure["kind"], ErrorEnvelope["error"]
     code: "DEPENDENCY_UNAVAILABLE",
     message: "依赖服务暂时不可用",
     retryable: true,
+  }),
+  feature_disabled: Object.freeze({
+    code: "FEATURE_DISABLED",
+    message: "该功能已关闭",
+    retryable: false,
+  }),
+  team_creation_forbidden: Object.freeze({
+    code: "TEAM_CREATION_FORBIDDEN",
+    message: "当前账号未获创建团队的权限",
+    retryable: false,
+  }),
+  team_creation_limit_reached: Object.freeze({
+    code: "TEAM_CREATION_LIMIT_REACHED",
+    message: "已达到可创建团队数量上限",
+    retryable: false,
+  }),
+  team_member_limit_reached: Object.freeze({
+    code: "TEAM_MEMBER_LIMIT_REACHED",
+    message: "团队成员数已达上限",
+    retryable: false,
+  }),
+  team_invitation_expired: Object.freeze({
+    code: "TEAM_INVITATION_EXPIRED",
+    message: "团队邀请已过期",
+    retryable: false,
+  }),
+  team_invitation_revoked: Object.freeze({
+    code: "TEAM_INVITATION_REVOKED",
+    message: "团队邀请已作废",
+    retryable: false,
+  }),
+  team_email_invites_unavailable: Object.freeze({
+    code: "TEAM_EMAIL_INVITES_UNAVAILABLE",
+    message: "邮件邀请暂不可用",
+    retryable: true,
+  }),
+  team_last_owner: Object.freeze({
+    code: "TEAM_LAST_OWNER",
+    message: "团队必须保留至少一名负责人",
+    retryable: false,
+  }),
+  user_app_feature_settings_conflict: Object.freeze({
+    code: "USER_APP_FEATURE_SETTINGS_CONFLICT",
+    message: "功能设置已变更，请重新加载",
+    retryable: false,
   }),
   internal: Object.freeze({ code: "INTERNAL", message: "服务内部错误", retryable: false }),
 });

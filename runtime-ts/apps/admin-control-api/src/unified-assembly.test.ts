@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
     publisherConstructed: vi.fn(),
     publisherClose: vi.fn(),
     adminRepositoryConstructed: vi.fn(),
+    featureSettingsConstructed: vi.fn(),
     identityRepositoryConstructed: vi.fn(),
     authorizationConstructed: vi.fn(),
     publicationRepositoryConstructed: vi.fn(),
@@ -35,6 +36,11 @@ vi.mock("@hoox/tool-router", () => ({ probeMcpEndpoint: mocks.probeMcpEndpoint }
 vi.mock("@hoox/persistence/admin", () => ({
   PgBrandingRepository: class {},
   PgUserAppRepository: class {},
+  PgUserAppFeatureSettingsRepository: class {
+    constructor(pool: unknown) {
+      mocks.featureSettingsConstructed(pool);
+    }
+  },
   PgEvaluationDriver: class {},
   PgEvaluationRepository: class {},
   PgIntegrationAdminRepository: class {},
@@ -246,6 +252,7 @@ describe("统一后台 API 固定装配", () => {
         }),
       );
       expect(mocks.adminRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
+      expect(mocks.featureSettingsConstructed).toHaveBeenCalledWith(mocks.controlPool);
       expect(mocks.agentRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
       // Run 浏览器只使用 Admin Control 连接，不借用 Skill Publisher 角色。
       expect(mocks.runExplorerRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);

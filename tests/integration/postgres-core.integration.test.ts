@@ -309,10 +309,7 @@ async function createTenantFixture(
   return { scope, tenant: personal.tenant, user, membership: personal.ownerMembership };
 }
 
-async function createFixture(
-  suffix: string,
-  fixtureRepositories: CoreRepositories = repositories,
-): Promise<Fixture> {
+async function createThreadFixture(suffix: string, fixtureRepositories: CoreRepositories) {
   const { scope, tenant, user, membership } = await createTenantFixture(
     suffix,
     fixtureRepositories,
@@ -329,6 +326,17 @@ async function createFixture(
     outcome: "created",
     version: 0n,
   });
+  return { scope, tenant, user, membership, thread };
+}
+
+async function createFixture(
+  suffix: string,
+  fixtureRepositories: CoreRepositories = repositories,
+): Promise<Fixture> {
+  const { scope, tenant, user, membership, thread } = await createThreadFixture(
+    suffix,
+    fixtureRepositories,
+  );
   const queued = createRun({ id: runId(`run_${suffix}`), thread, now: timestamp(2) });
   const run = transitionRun(queued, "running", timestamp(3));
   expect(await fixtureRepositories.runs.create(scope, run)).toEqual({
@@ -3348,13 +3356,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await migrateUp(target.pool, { ...target.context, directory: migrationDir });
 
       const suffix = `client_history_backfill_${process.pid}_${Date.now()}`;
-      const source = await createFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
-      const child = await createFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
-      const grandchild = await createFixture(
+      const source = await createThreadFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
+      const child = await createThreadFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
+      const grandchild = await createThreadFixture(
         `${suffix}_grandchild`,
         new PgCoreRepositories(runtime),
       );
-      const unrelated = await createFixture(`${suffix}_unrelated`, new PgCoreRepositories(runtime));
+      const unrelated = await createThreadFixture(
+        `${suffix}_unrelated`,
+        new PgCoreRepositories(runtime),
+      );
       for (const [targetFixture, sourceFixture] of [
         [child, source],
         [grandchild, child],

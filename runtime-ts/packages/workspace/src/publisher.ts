@@ -19,6 +19,7 @@ import type {
 } from "./application-ports.js";
 import {
   beginOperation,
+  currentManifestPolicy,
   digestStream,
   exactKeys,
   isWorkspaceJournalError,
@@ -30,7 +31,9 @@ import {
   parseSandboxSnapshot,
   parseStableObjectIdentity,
   plainDataRecord,
+  readCurrentSandboxSession,
   recordKnownFailure,
+  sameWorkspaceScope,
   stopPoint,
   validateOperationKey,
   validatePolicy,
@@ -87,7 +90,7 @@ export class WorkspacePublisher {
         : parseWorkspaceManifest(input.base, scope.tenantId, this.policy.historicalManifest);
     const completed = await this.lookupCompleted(operationKey, scope, base, input.candidate);
     if (completed !== undefined) return completed;
-    const sandbox = await this.currentSandbox();
+    const sandbox = await readCurrentSandboxSession(this.options.sandbox);
     try {
       const snapshot = await this.captureSnapshot(operationKey, scope);
       if (snapshot.sessionId !== sandbox.sessionId || snapshot.generation !== sandbox.generation) {
@@ -217,20 +220,6 @@ export class WorkspacePublisher {
       }
     } finally {
       await this.options.sandbox.releaseSnapshots({ sandbox, operationKey });
-    }
-  }
-
-  private async currentSandbox() {
-    try {
-      return parseSandboxSession(await this.options.sandbox.currentSession());
-    } catch (error) {
-      if (error instanceof WorkspaceApplicationError) throw error;
-      throw new WorkspaceApplicationError(
-        error instanceof WorkspaceDependencyError && error.result === "unknown"
-          ? "RESULT_UNKNOWN"
-          : "DEPENDENCY_FAILED",
-        "读取 Sandbox 身份失败",
-      );
     }
   }
 
@@ -545,7 +534,7 @@ function parsePublishedResult(
   if (
     change.kind !== "validated_workspace_change" ||
     change.operationKey !== identity.operationKey ||
-    !sameScope(scope, identity) ||
+    !sameWorkspaceScope(scope, identity) ||
     !sameSnapshot(snapshot, identity) ||
     change.baseManifestDigest !== base?.digest ||
     typeof change.verifiedAt !== "string" ||
@@ -623,15 +612,6 @@ function assertDirectoryFileShape(entries: readonly SandboxWorkspaceEntry[]): vo
   }
 }
 
-function currentManifestPolicy(policy: WorkspaceExecutionPolicy): WorkspaceManifestPolicy {
-  return {
-    maxFiles: policy.maxFiles,
-    maxTotalBytes: policy.maxTotalBytes,
-    maxSingleFileBytes: policy.maxSingleFileBytes,
-    maxPathUtf8Bytes: policy.maxPathUtf8Bytes,
-  };
-}
-
 function manifestEntry(path: string, blob: WorkspaceCandidateBlob) {
   return { type: "file" as const, path, content: blob.content, object: blob.object };
 }
@@ -650,14 +630,6 @@ function sameCandidate(left: WorkspaceCandidateBlob, right: WorkspaceCandidateBl
     left.object.purpose === right.object.purpose &&
     left.object.incarnationId === right.object.incarnationId &&
     left.object.physicalObjectKey === right.object.physicalObjectKey
-  );
-}
-
-function sameScope(left: WorkspaceTrustedScope, right: WorkspaceTrustedScope): boolean {
-  return (
-    left.tenantId === right.tenantId &&
-    left.threadId === right.threadId &&
-    left.workspaceId === right.workspaceId
   );
 }
 

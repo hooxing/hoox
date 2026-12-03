@@ -1,12 +1,19 @@
 # 架构治理任务池
 
-状态：进行中。此页是实施顺序和候选清单，不是当前契约；当前事实见[地图](MAP.md)，证据见[熵审计](ENTROPY.md)。估算使用相对值，不承诺工期。
+状态：进行中。此页是实施顺序和候选清单，不是当前契约；当前事实见[地图](MAP.md)，证据见[熵审计](ENTROPY.md)。估算使用相对值，不承诺工期。每批开工前在对应条目回答以下五项；不能证明价值的条目标记「价值不明」，保留但不实施。
+
+1. 解决谁的什么问题？
+2. 有什么缺陷、重复修改或真实调用方作为依据？
+3. 改动量、风险和长期维护的代价是什么？
+4. 有没有更省的办法？
+5. 不做会怎样？
 
 | ID／状态 | 问题及真实调用方 | 备选 → 选定及理由 | 风险／价值与成本 |
 | --- | --- | --- | --- |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
-| E03 · 待做 | Worker 和 Scheduler 装配各解析 Sandbox 启用列表/Provider 名；生产 API、Worker 检查开发身份变量 | 在应用内保留／下沉解析／生成全部 schema → 先评估下沉到 `sandbox`、`process-runtime` 各自边界，不把生产解析变为通用元数据 | 无环境变量名与诊断变化；中／低 |
+| E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
+| E03b · 待做（等 #176 合并后） | 生产 API 和 Worker 各自检查开发身份环境变量 | 保持分开／归入 `process-runtime` → 待验证调用语义与实际价值，不随 Sandbox 选择合并 | 安全边界只接受行为等价整理；先建诊断和拒绝测试 |
 | E04 · 待做 | Scheduler 的两个 Sandbox 循环复制定时/在途/停止；Thread Title 有类似排空 | 引入通用基类／仅收敛 Scheduler 的单飞生命周期／保持分开 → 先比对失败与关闭合同，若等价优先窄模块，Thread Title 不预迁移 | 背景任务不能重入或漏排空；中／中 |
 | E05 · 待做 | Sandbox Cube、E2B Gateway 以及部分 Node 调用方重复 Promise delay | 继续自写／Node `timers/promises`／通用 retry → 先验证 Node Adapter 单纯 delay 的取消、测试 fake timer 与时间预算；不合并 provider 重试 | 禁止修改可观测时序和取消屏障；低／低 |
 | E06 · 待做 | API 与 Skill API 各自读取原始重复 header；HTTP 路由通过它判断认证/幂等 | 单独保留／放在已有 `process-runtime`／全包 HTTP 封装 → 优先验证适配器行为再决定是否仅归并原始 header 读取 | 重复头、代理和大小写是安全边界；中／中，先保障测试 |

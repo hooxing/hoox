@@ -185,7 +185,17 @@ describe("Agent Worker 进程入口", () => {
       )
         delete env[key];
     }
-    expect(parseWorkerProcessEnvironment(env).sandbox.enabledProviderKeys).toEqual([]);
+    expect(
+      parseWorkerProcessEnvironment({ ...productionEnvironment(), SANDBOX_ENABLED_PROVIDERS: "" })
+        .sandbox,
+    ).toMatchObject({
+      defaultProviderKey: "cube",
+      enabledProviderKeys: ["cube"],
+    });
+    expect(parseWorkerProcessEnvironment(env).sandbox).toMatchObject({
+      defaultProviderKey: "cube",
+      enabledProviderKeys: [],
+    });
     expect(() =>
       parseWorkerProcessEnvironment({ ...env, SANDBOX_ENABLED_PROVIDERS: "cube" }),
     ).toThrow("CUBESANDBOX_API_URL");
@@ -282,23 +292,36 @@ describe("Agent Worker 进程入口", () => {
     expect(JSON.stringify(projected)).not.toContain("api-only-secret-canary");
   });
 
+  it.each([
+    [" ", "环境配置无效：INVALID:SANDBOX_ENABLED_PROVIDERS"],
+    ["e2b", "SANDBOX_DEFAULT_PROVIDER 必须包含在 SANDBOX_ENABLED_PROVIDERS 中"],
+  ])("对非法部署 Provider 列表 %j 保留诊断", (enabled, message) => {
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        SANDBOX_ENABLED_PROVIDERS: enabled,
+      }),
+    ).toThrow(message);
+  });
+
   it("显式启用 E2B 时校验默认 Provider、API Key 与模板", () => {
     const configuration = parseWorkerProcessEnvironment({
       ...productionEnvironment(),
       SANDBOX_DEFAULT_PROVIDER: "e2b",
-      SANDBOX_ENABLED_PROVIDERS: "cube,e2b",
+      SANDBOX_ENABLED_PROVIDERS: "e2b, cube",
       E2B_API_KEY: "opaque-e2b-test-key",
       E2B_TEMPLATE_ID: "base",
     });
     expect(configuration.sandbox).toMatchObject({
       defaultProviderKey: "e2b",
-      enabledProviderKeys: ["cube", "e2b"],
+      enabledProviderKeys: ["e2b", "cube"],
       e2b: {
         apiKey: "opaque-e2b-test-key",
         templateId: "base",
         sessionTtlSeconds: 3_600,
       },
     });
+    expect(Object.isFrozen(configuration.sandbox.enabledProviderKeys)).toBe(true);
     expect(() =>
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),

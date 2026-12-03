@@ -86,4 +86,4 @@ graph TD
 | 外部执行 | Pi 接模型，工具支持直接/程序化调用；Sandbox 有 Cube、E2B、腾讯云 AGS | 工具授权及持久观察统一；Provider 各自的能力与故障语义保留 |
 | 构建与验证 | pnpm Workspace；TS、Vite；Vitest 单元/契约与服务集成、Playwright 浏览器测试、Compose Quickstart | 单元与真实外部服务验证职责不同；入口和覆盖范围见[命令参考](../reference/commands.md) |
 
-治理证据和候选优先级见[熵审计](ENTROPY.md)与[任务池](TASKS.md)；前端分片的详细盘点见 `docs/architecture/frontend-entropy.md`（由前端分片维护）。
+治理证据见[熵审计](ENTROPY.md)；候选优先级及标注「前端分片」的条目见[任务池](TASKS.md)。

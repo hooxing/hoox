@@ -11,7 +11,7 @@
 - [x] 建立架构、参考、开发、运维、维护者、计划和验证文档分层。
 - [x] 根 `package.json` 包含 description、license、repository、homepage、bugs 和 keywords。
 - [x] README 中明确 `0.x` 成熟度和未完成的生产验收。
-- [x] 设计约束统一维护在 `docs/architecture` 现状文档，不另建 ADR 目录。
+- [x] 设计约束统一维护在[架构现状文档](../architecture/README.md)；治理决定的背景和取舍按[文档约束](../AGENTS.md)记录，不另立第二份当前约束。
 - [x] 文档本地文件链接与锚点检查通过。
 - [x] development 与 production 配置契约校验通过。
 

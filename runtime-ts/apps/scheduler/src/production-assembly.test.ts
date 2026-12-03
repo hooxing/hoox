@@ -43,7 +43,9 @@ vi.mock("@hoox/persistence/postgres", () => ({
   WebhookSecretCipher: class {},
 }));
 
-vi.mock("@hoox/sandbox", () => ({
+vi.mock("@hoox/sandbox", async (importOriginal) => ({
+  parseSandboxProviderSelection: (await importOriginal<typeof import("@hoox/sandbox")>())
+    .parseSandboxProviderSelection,
   PgThreadTitleGenerationStore: class {},
   CubeSandboxGateway: class {
     constructor() {

@@ -17,7 +17,7 @@ import {
   createModels,
   type MutableModels,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeAgentEvent } from "./events.js";
 import {
   assertPiSessionCapabilityManifest,
@@ -1530,6 +1530,34 @@ describe("Pi 安全适配", () => {
     Object.defineProperty(unknownMetadata, "~unknown", { value: true });
     expect(() => digestCanonicalToolInputSchema(unknownMetadata)).toThrow(/非枚举/u);
   });
+});
+
+it("实际发送 Provider 请求前等待持久功能复核，拒绝后不调用供应商", async () => {
+  const faux = fauxProvider({ api: "feature-fence-test", provider: "feature-fence-test" });
+  const model = faux.getModel();
+  const modelRuntime = await registeredRuntime(faux);
+  const beforeProvider = vi.fn(async () => {
+    throw new Error("feature_disabled");
+  });
+  const invokeProvider = vi.fn();
+  const controller = await createSafePiSession({
+    model,
+    modelRuntime,
+    modelContext: bindTrustedPiModelContextCapability(modelRuntime, model),
+    operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+    sandbox: new FakeSandboxHandle("pi-feature-gate"),
+    authorizeToolEffect: async () => immediateAuthorization(),
+    createToolObservationRecorder: fakeObservationRecorder,
+    checkProviderFeaturePolicy: beforeProvider,
+    withProviderInvocation: invokeProvider,
+  });
+  disposers.push(() => controller.dispose());
+  await expect(controller.prompt("功能策略已变化")).rejects.toMatchObject({
+    code: "MODEL_CONTINUATION_REJECTED",
+    reason: "feature_policy_changed",
+  });
+  expect(beforeProvider).toHaveBeenCalledOnce();
+  expect(invokeProvider).not.toHaveBeenCalled();
 });
 
 async function registeredRuntime(faux: FauxProviderHandle): Promise<MutableModels> {

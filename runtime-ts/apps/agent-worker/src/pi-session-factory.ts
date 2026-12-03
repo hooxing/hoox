@@ -1114,6 +1114,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       ...(input.withPersonalizationInvocation === undefined
         ? {}
         : { withPersonalizationInvocation: input.withPersonalizationInvocation }),
+      ...(input.checkProviderFeaturePolicy === undefined
+        ? {}
+        : { checkProviderFeaturePolicy: input.checkProviderFeaturePolicy }),
       assertModelRequestAllowed: () => {
         if (observationRecoveryCode !== undefined) {
           throw new ModelContinuationRejectedError("tool_observation_incomplete");

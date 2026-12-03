@@ -312,6 +312,8 @@ export interface ClaimedExecutionSnapshot {
   readonly contextThroughSequence?: number;
   /** API 创建 Run 时冻结；Worker 不反查用户当前安装集合。 */
   readonly skills?: RunSkillSnapshot;
+  readonly explicitSkillDisabled?: true;
+  readonly personalizationEnabled?: boolean;
 }
 
 export type ThreadContextEntryKindV1 =
@@ -444,6 +446,8 @@ export type StableWorkerErrorCode =
   | "EXTERNAL_TOOL_RESULT_UNKNOWN"
   | "EXTERNAL_TOOL_REVOKED"
   | "EXTERNAL_TOOL_SNAPSHOT_INVALID"
+  | "FEATURE_POLICY_CHANGED"
+  | "EXPLICIT_SKILL_DISABLED"
   | "CANCELLED"
   | "CONTEXT_TOO_LARGE"
   | "TIMEOUT"
@@ -754,6 +758,16 @@ export interface ExecutionPersistencePort {
    * Thread steer、Artifact 修正轮次或主模型 length 终态后的单次续跑；tool_execution 必须引用
    * 本 Attempt 已登记且尚未签发过许可的 EffectInvocation。同一 effect+callId 的重复签发必须返回 conflict。
    */
+  /** Pi 自己的多轮调用也经过该栅栏；不代替外部副作用的一次性许可。 */
+  checkProviderFeaturePolicy?(input: { readonly fence: ExecutionFence }): Promise<{
+    readonly outcome:
+      | "active"
+      | "feature_disabled"
+      | "fence_lost"
+      | "cancelled"
+      | "scope_mismatch"
+      | "unavailable";
+  }>;
   issueExternalEffectPermit(input: {
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
@@ -766,6 +780,7 @@ export interface ExecutionPersistencePort {
         readonly outcome:
           | "cancelled"
           | "agent_revision_revoked"
+          | "feature_disabled"
           | "fence_lost"
           | "conflict"
           | "unavailable"
@@ -785,6 +800,7 @@ export interface ExecutionPersistencePort {
           | "expired"
           | "cancelled"
           | "agent_revision_revoked"
+          | "feature_disabled"
           | "external_tool_revoked"
           | "external_tool_snapshot_invalid"
           | "fence_lost"
@@ -1163,6 +1179,7 @@ export interface AgentSessionFactoryPort {
         readonly attachments?: readonly UserInputAttachmentReference[];
       }[];
     }>;
+    readonly checkProviderFeaturePolicy?: () => Promise<void>;
     readonly onExternalToolSnapshotFailure?: (code: ExternalToolSnapshotError["code"]) => void;
     /** 根、子 Session 共用根 Attempt 的待对账边界；返回前必须停止后续副作用并持久化恢复事实。 */
     readonly onExternalToolResultUnknown?: () => Promise<void>;

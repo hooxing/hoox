@@ -5321,6 +5321,124 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ).resolves.toEqual({ outcome: "conflict" });
   });
 
+  it("功能策略在许可签发后收窄时拒绝消费与 Provider 请求，已消费许可不复活", async () => {
+    const f = await fixture(`effect-feature-gate-${suffix}`);
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "feature-gated-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("功能许可 claim 失败");
+    const { fence } = claimed;
+    const attemptId = claimed.snapshot.attempt.attemptId;
+    const toolCall = {
+      toolName: "sandbox_write_file",
+      callId: `${attemptId}/tool`,
+      argsDigest: sha256Digest("3".repeat(64)),
+    };
+    const checkpoint = await persistence.mutate(
+      signed({
+        idempotencyKey: `${attemptId}/model-checkpoint`,
+        fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "running",
+        nextStage: "model_execution_started",
+        events: [
+          {
+            schemaVersion: 1,
+            kind: "agent_event",
+            sequence: 0,
+            payload: { type: "tool.started", callId: toolCall.callId, name: toolCall.toolName },
+          },
+        ],
+        effectInvocation: { callId: toolCall.callId, toolName: toolCall.toolName },
+        outbox: [],
+      }),
+    );
+    if (checkpoint.outcome !== "applied") throw new Error("模型 checkpoint 未提交");
+    const expectedAttemptVersion = checkpoint.attemptVersion;
+    const issue = () =>
+      persistence.issueExternalEffectPermit({
+        fence,
+        expectedAttemptVersion,
+        effect: "tool_execution",
+        permitDurationMs: 10_000,
+        call: toolCall,
+      });
+    const consumed = await persistence.issueExternalEffectPermit({
+      fence,
+      expectedAttemptVersion,
+      effect: "model_start",
+      permitDurationMs: 10_000,
+      call: {
+        toolName: "pi_model",
+        callId: `${attemptId}/model/start`,
+        argsDigest: sha256Digest("3".repeat(64)),
+      },
+    });
+    const pending = await issue();
+    if (consumed.outcome !== "authorized" || pending.outcome !== "authorized")
+      throw new Error("外部动作许可未签发");
+    const firstUse = { fence, expectedAttemptVersion, permit: consumed.permit };
+    const nextUse = { fence, expectedAttemptVersion, permit: pending.permit };
+    await expect(persistence.consumeExternalEffectPermit(firstUse)).resolves.toMatchObject({
+      outcome: "consumed",
+    });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+      const withoutPersonalization = await fixture(`effect-feature-disabled-at-claim-${suffix}`);
+      const nextClaim = await persistence.claim({
+        scope: withoutPersonalization.scope,
+        workerId: "feature-disabled-at-claim-worker",
+        leaseDurationMs: 30_000,
+      });
+      expect(nextClaim).toMatchObject({
+        outcome: "claimed",
+        snapshot: { personalizationEnabled: false },
+      });
+      if (nextClaim.outcome !== "claimed") throw new Error("未领取停用偏好的任务");
+      await expect(
+        persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
+      ).resolves.toEqual({
+        outcome: "active",
+      });
+      await expect(issue()).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(persistence.checkProviderFeaturePolicy({ fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(persistence.consumeExternalEffectPermit(nextUse)).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(persistence.consumeExternalEffectPermit(firstUse)).resolves.toEqual({
+        outcome: "already_consumed",
+      });
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      await expect(
+        persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
+      ).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true,
+        sandbox_resource_generation=sandbox_resource_generation+2`);
+      // 资源策略经过关闭再恢复，即使布尔值已与领取时相同，旧上下文也得重建。
+      await expect(persistence.checkProviderFeaturePolicy({ fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      const stored = await withTenantTransaction(
+        runtime,
+        { tenantId: f.scope.tenantId },
+        (client) =>
+          client.query(
+            `SELECT consumed_at FROM external_effect_permits WHERE tenant_id=$1 AND permit_id=$2`,
+            [f.scope.tenantId, pending.permit.permitId],
+          ),
+      );
+      expect(stored.rows).toEqual([{ consumed_at: null }]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+    }
+  });
+
   it("model_continue 只绑定已持久化的 Artifact 修正轮次与最新 Attempt version", async () => {
     const f = await fixture(`model-continue-${suffix}`);
     const claimed = await persistence.claim({
@@ -6923,6 +7041,16 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(await repositories.threads.create(f.tenantScope, other)).toMatchObject({
       outcome: "created",
     });
+    expect(
+      await repositories.workspaces.create(
+        f.tenantScope,
+        createWorkspace({
+          id: workspaceId(`other-workspace-${label}`),
+          thread: other,
+          now: other.createdAt,
+        }),
+      ),
+    ).toEqual({ outcome: "created" });
     const uploads = new PgResourceUploadRepository(runtime);
     const upload = async (kind: "history" | "direct") => {
       const id = `${kind}-${label}`;

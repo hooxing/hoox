@@ -52,13 +52,9 @@ import {
 } from "./pg-personal-history.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
-import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
+import { readRunSkillSnapshotForExecution } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
-import {
-  readCloudDriveGate,
-  readScheduledTasksGate,
-  teamRuntimeEnabled,
-} from "./pg-user-app-features.js";
+import { readCloudDriveGate } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
@@ -99,6 +95,78 @@ export interface PgRunWorkerStateOptions {
   readonly historyFilesystemEnabled?: boolean;
   readonly historyDirectoryTimeZone?: string;
   readonly memoryIngestionEnabled?: boolean;
+}
+
+interface RunFeatureScope {
+  readonly origin: "normal" | "api" | "playground" | "evaluation";
+  readonly kind: "personal" | "team";
+  readonly scheduled: boolean;
+}
+
+interface RunFeatureGate {
+  readonly blocked: boolean;
+  readonly generation: string;
+  readonly personalization: boolean;
+  readonly tenantSkills: boolean;
+}
+
+async function readRunFeatureScope(
+  client: PoolClient,
+  scope: ExecutionScope,
+): Promise<RunFeatureScope | undefined> {
+  const {
+    rows: [row],
+  } = await client.query<RunFeatureScope>(
+    `SELECT run.origin,tenant.kind,EXISTS (
+       SELECT 1 FROM scheduled_task_occurrences occurrence
+        WHERE occurrence.tenant_id=run.tenant_id AND occurrence.run_id=run.id
+     ) AS scheduled FROM tenants tenant JOIN runs run ON run.tenant_id=tenant.id
+     WHERE tenant.id=$1 AND run.id=$2 AND run.thread_id=$3`,
+    [scope.tenantId, scope.runId, scope.threadId],
+  );
+  return row;
+}
+
+async function lockRunFeatureGate(
+  client: PoolClient,
+  scope: RunFeatureScope | undefined,
+): Promise<RunFeatureGate | undefined> {
+  if (scope === undefined) return undefined;
+  if (
+    scope.kind === "personal" &&
+    !scope.scheduled &&
+    (scope.origin === "playground" || scope.origin === "evaluation")
+  )
+    return undefined;
+  const {
+    rows: [row],
+  } = await client.query<{
+    teams: boolean;
+    personalization: boolean;
+    scheduled_tasks: boolean;
+    skill_center: boolean;
+    generation: string;
+  }>(`SELECT teams,personalization,scheduled_tasks,skill_center,sandbox_resource_generation::text AS generation
+        FROM user_app_run_effect_gate`);
+  if (row === undefined) throw new Error("Run 功能策略缺失");
+  return {
+    blocked: (scope.kind === "team" && !row.teams) || (scope.scheduled && !row.scheduled_tasks),
+    generation: row.generation,
+    personalization: row.personalization,
+    tenantSkills: row.skill_center,
+  };
+}
+
+function runFeatureGateRejects(
+  gate: RunFeatureGate | undefined,
+  attempt: QueryResultRow | undefined,
+): boolean {
+  if (gate === undefined) return false;
+  return (
+    gate.blocked ||
+    attempt?.feature_resource_generation !== gate.generation ||
+    attempt.feature_personalization !== gate.personalization
+  );
 }
 
 const mutationSerializableRetryDelaysMs = Object.freeze([5, 15, 45]);
@@ -880,24 +948,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.scope.tenantId },
         async (client) => {
-          const scopeFeatures = await client.query<{
-            readonly kind: "personal" | "team";
-            readonly scheduled: boolean;
-          }>(
-            `SELECT tenant.kind, EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
-               WHERE occurrence.tenant_id=tenant.id AND occurrence.run_id=$2) AS scheduled
-               FROM tenants tenant WHERE tenant.id=$1`,
-            [input.scope.tenantId, input.scope.runId],
-          );
-          const featureScope = scopeFeatures.rows[0];
-          // 先拿功能锁，再拿 Thread、Run 和 Workspace 锁，避免策略变更排队时形成锁环。
-          if (featureScope?.kind === "team" && !(await teamRuntimeEnabled(client, true)))
-            return { outcome: "busy" } as const;
-          if (
-            featureScope?.scheduled === true &&
-            !(await readScheduledTasksGate(client, true)).enabled
-          )
-            return { outcome: "busy" } as const;
+          // 先锁策略，再拿 Thread、Run 和 Workspace 锁；诊断 Run 不使用生产 Session 代数。
+          const featureScope = await readRunFeatureScope(client, input.scope);
+          const featureGate = await lockRunFeatureGate(client, featureScope);
+          if (featureGate?.blocked) return { outcome: "busy" } as const;
           const threadHead = await lockThreadExecutionHead(
             client,
             input.scope.tenantId,
@@ -1065,8 +1119,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           await client.query(
             `INSERT INTO execution_attempts(
                tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id,
-               base_revision_id, current_revision_id, status, stage, projection_version
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'claimed','claimed',$9)`,
+               base_revision_id,current_revision_id,status,stage,projection_version,
+               feature_resource_generation,feature_personalization
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'claimed','claimed',$9,$10,$11)`,
             [
               input.scope.tenantId,
               attemptId,
@@ -1077,6 +1132,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               input.scope.baseRevisionId ?? null,
               row.current_revision_id ?? null,
               projectionVersion,
+              featureGate?.generation ?? null,
+              featureGate?.personalization ?? null,
             ],
           );
           await client.query(
@@ -1245,10 +1302,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               : {};
           const agentRevoked =
             agent !== undefined && (await isRunAgentRevoked(client, input.scope));
-          const skills = await readRunSkillSnapshot(
+          const { skills, explicitSkillDisabled } = await readRunSkillSnapshotForExecution(
             client,
             input.scope.tenantId,
             input.scope.runId,
+            featureGate?.tenantSkills,
           );
           const requestUser = await client.query<{ readonly user_id: string }>(
             `SELECT user_id FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
@@ -1278,6 +1336,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               ...(row.answer_text === null ? {} : { answer: String(row.answer_text) }),
               rolloutProjection: projection,
               skills,
+              ...(featureGate === undefined
+                ? {}
+                : { personalizationEnabled: featureGate.personalization }),
+              ...(explicitSkillDisabled ? { explicitSkillDisabled: true as const } : {}),
               ...(clientResume ? { clientToolResume: true as const } : {}),
               ...(contextThroughSequence === null
                 ? {}
@@ -1445,6 +1507,29 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     }
   }
 
+  async checkProviderFeaturePolicy(input: {
+    readonly fence: ExecutionFence;
+  }): ReturnType<NonNullable<ExecutionPersistencePort["checkProviderFeaturePolicy"]>> {
+    try {
+      return await withRetriedSerializableTenantTransaction(
+        this.pool,
+        input.fence.scope,
+        async (client) => {
+          const gate = await lockRunFeatureGate(
+            client,
+            await readRunFeatureScope(client, input.fence.scope),
+          );
+          const row = await this.lockFenceState(client, input.fence.scope, gate !== undefined);
+          const outcome = await this.validateLockedFence(client, row, input.fence);
+          if (outcome !== "active") return { outcome };
+          return { outcome: runFeatureGateRejects(gate, row) ? "feature_disabled" : "active" };
+        },
+      );
+    } catch {
+      return { outcome: "unavailable" };
+    }
+  }
+
   async issueExternalEffectPermit(input: {
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
@@ -1469,9 +1554,14 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          const row = await this.lockFenceState(client, input.fence.scope);
+          const gate = await lockRunFeatureGate(
+            client,
+            await readRunFeatureScope(client, input.fence.scope),
+          );
+          const row = await this.lockFenceState(client, input.fence.scope, gate !== undefined);
           const fenceOutcome = await this.validateLockedFence(client, row, input.fence);
           if (fenceOutcome !== "active") return { outcome: fenceOutcome } as const;
+          if (runFeatureGateRejects(gate, row)) return { outcome: "feature_disabled" } as const;
           if (await isRunAgentRevoked(client, input.fence.scope))
             return { outcome: "agent_revision_revoked" } as const;
           if (Number(row?.attempt_version) !== input.expectedAttemptVersion) {
@@ -1726,6 +1816,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           this.pool,
           { tenantId: input.fence.scope.tenantId },
           async (client) => {
+            const featureGate = await lockRunFeatureGate(
+              client,
+              await readRunFeatureScope(client, input.fence.scope),
+            );
             if (input.permit.toolVersionId !== undefined) {
               // 撤销插入的外键检查必须拿同一版本的 KEY SHARE。先取得冲突行锁，再用
               // READ COMMITTED 的新语句快照观察撤销；不能复用等待前的 SERIALIZABLE 快照。
@@ -1745,7 +1839,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 return { outcome: "external_tool_snapshot_invalid" } as const;
               if (status.rows[0]?.revoked) return { outcome: "external_tool_revoked" } as const;
             }
-            const row = await this.lockFenceState(client, input.fence.scope);
+            const row = await this.lockFenceState(
+              client,
+              input.fence.scope,
+              featureGate !== undefined,
+            );
             const fenceOutcome = await this.validateLockedFence(client, row, input.fence);
             if (fenceOutcome !== "active") return { outcome: fenceOutcome } as const;
             if (await isRunAgentRevoked(client, input.fence.scope))
@@ -1764,11 +1862,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               return { outcome: "conflict" } as const;
             }
             if (permitRow.consumed_at !== null) {
+              if (commitOutcomeUnknown && runFeatureGateRejects(featureGate, row))
+                return { outcome: "feature_disabled" } as const;
               return {
                 outcome: "already_consumed",
                 databaseNow: dbTimestamp(permitRow.consumed_at),
               } as const;
             }
+            if (runFeatureGateRejects(featureGate, row))
+              return { outcome: "feature_disabled" } as const;
             const nowResult = await client.query<{ database_now: Date }>(
               "SELECT clock_timestamp() AS database_now",
             );
@@ -3075,6 +3177,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   private async lockFenceState(
     client: PoolClient,
     scope: ExecutionScope,
+    includeFeaturePolicy = false,
   ): Promise<QueryResultRow | undefined> {
     await lockThreadExecutionHead(client, scope.tenantId, scope.threadId);
     await client.query(
@@ -3090,6 +3193,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               attempt.version AS attempt_version,
               attempt.next_event_sequence,attempt.projection_version,
               attempt.model_execution_started,
+              ${includeFeaturePolicy ? "attempt.feature_resource_generation::text AS feature_resource_generation,attempt.feature_personalization," : ""}
               claim.worker_id,claim.claim_token,claim.claim_epoch,claim.expires_at AS claim_expires_at,
               claim.workspace_lease_epoch AS claim_workspace_lease_epoch,
               claim.released_at AS claim_released_at,

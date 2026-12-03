@@ -40,6 +40,7 @@ export interface ExecutionContext {
   todo?: TodoSnapshot;
   readonly sandboxIdleAction: "pause" | "kill";
   stopped?:
+    | "feature_disabled"
     | "agent_revision_revoked"
     | "external_tool_revoked"
     | "external_tool_snapshot_invalid"

@@ -732,6 +732,7 @@ export type RuntimeMutationResult =
     }
   | {
       readonly outcome:
+        | "feature_disabled"
         | "feature_pause_unsafe"
         | "fence_lost"
         | "conflict"
@@ -847,7 +848,13 @@ export interface ExecutionPersistencePort {
         }[];
       }
     | {
-        readonly outcome: "none" | "fence_lost" | "cancelled" | "unavailable" | "scope_mismatch";
+        readonly outcome:
+          | "none"
+          | "fence_lost"
+          | "cancelled"
+          | "unavailable"
+          | "scope_mismatch"
+          | "feature_disabled";
       }
   >;
   mutate(command: RuntimeMutation): Promise<RuntimeMutationResult>;

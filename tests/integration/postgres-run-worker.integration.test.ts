@@ -5472,6 +5472,31 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           }),
         ),
       ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/blocked-todo`,
+            fence,
+            expectedAttemptVersion,
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 1,
+                payload: {
+                  type: "todo.updated",
+                  snapshot: { schemaVersion: 1, version: 1, todos: [] },
+                },
+              },
+            ],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toEqual({ outcome: "feature_disabled" });
+      const steerAware = new PgExecutionPersistence(runtime, { threadInputRoutingV2Enabled: true });
+      await expect(steerAware.readPendingThreadSteers({ fence })).resolves.toEqual({
+        outcome: "none",
+      });
       await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
       await expect(
         persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),

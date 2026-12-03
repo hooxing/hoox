@@ -19,6 +19,7 @@ import {
   RunExplorerService,
 } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
+import { readTeamInvitationPublicOrigin } from "@hoox/identity";
 import { type AuthContextResolver, createProductionJwtAuthResolver } from "@hoox/identity/auth";
 import {
   ModelProviderCredentialCipher,
@@ -200,13 +201,22 @@ async function assembleRealService(
       controlPool,
       evaluationAttachmentProxyClient(configuration.identityApiUrl ?? "http://127.0.0.1:3001"),
     );
+    const userAppFeatures = new PgUserAppFeatureSettingsRepository(controlPool);
+    const hasInvitationOrigin =
+      readTeamInvitationPublicOrigin(configuration.invitationPublicOrigin) !== undefined;
     const dependencies = {
       ...(configuration.demoReleaseId === undefined
         ? {}
         : { demoReleaseId: configuration.demoReleaseId }),
       branding: new PgBrandingRepository(controlPool),
       userApp: new PgUserAppRepository(controlPool),
-      teamCreatorDirectory: new PgUserAppFeatureSettingsRepository(controlPool),
+      teamCreatorDirectory: userAppFeatures,
+      userAppFeatures: {
+        read: userAppFeatures.read.bind(userAppFeatures),
+        save: userAppFeatures.save.bind(userAppFeatures),
+        mailConfigured: async (userId: string) =>
+          hasInvitationOrigin && (await userAppFeatures.isInvitationMailConfigured(userId)),
+      },
       integrations: new PgIntegrationAdminRepository(
         controlPool,
         configuration.providerSecrets.webhookSecretEncryptionKey === undefined

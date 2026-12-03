@@ -10310,14 +10310,15 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     try {
       await migrateUp(target.pool, target.context);
       const core = new PgCoreRepositories(appPool);
-      const [owner, manager, first, second] = await Promise.all([
+      const [owner, manager, first, second, third] = await Promise.all([
         createFixture("invite_owner", core),
         createFixture("invite_manager", core),
         createFixture("invite_first", core),
         createFixture("invite_second", core),
+        createFixture("invite_third", core),
       ]);
       await target.pool.query(
-        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
         [owner.user.id],
       );
       const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
@@ -10394,28 +10395,62 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(teamPool.query("SELECT * FROM team_link_invitations")).resolves.toMatchObject({
         rows: [],
       });
-      // 精确摘要不授权另一个 Tenant，也不能枚举受邀团队的其他成员。
-      const proofScope = (otherTenant: typeof teamId) =>
+      await administrativePool.query(
+        `INSERT INTO "${schema}".threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
+           VALUES ($1,'thread_invite_private',$2,'团队私有对话','active',now(),now())`,
+        [teamId, owner.user.id],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at)
+           VALUES ($1,'run_invite_private','thread_invite_private','queued',now(),now())`,
+        [teamId],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".resources(tenant_id,id,name,normalized_name,origin,visibility)
+           VALUES ($1,'resource_invite_private','private','private','upload','pending_explicit_commit')`,
+        [teamId],
+      );
+      const readBusiness = async (client: PoolClient) => ({
+        threads: (await client.query("SELECT id FROM threads")).rows,
+        runs: (await client.query("SELECT id FROM runs")).rows,
+        resources: (await client.query("SELECT id FROM resources")).rows,
+      });
+      await expect(withTenantTransaction(teamPool, ownerScope, readBusiness)).resolves.toEqual({
+        threads: [{ id: "thread_invite_private" }],
+        runs: [{ id: "run_invite_private" }],
+        resources: [{ id: "resource_invite_private" }],
+      });
+      // 有效摘要仍只授权邀请，不授权受邀团队的业务数据或其他成员资料。
+      const proofScope = (otherTenant: typeof teamId, mode: "preview" | "accept") =>
         withTenantTransaction(
           teamPool,
           { tenantId: otherTenant, userId: first.user.id },
           async (client) => {
             await client.query(
-              "SELECT set_config('app.team_link_mode','preview',true),set_config('app.team_link_digest',$1,true)",
-              [stored.rows[0]?.token_digest.toString("hex")],
+              "SELECT set_config('app.team_link_mode',$1,true),set_config('app.team_link_digest',$2,true)",
+              [mode, stored.rows[0]?.token_digest.toString("hex")],
             );
             return {
               teams: (await client.query("SELECT id FROM tenants")).rows,
               members: (await client.query("SELECT user_id FROM memberships ORDER BY user_id"))
                 .rows,
+              ...(await readBusiness(client)),
             };
           },
         );
-      await expect(proofScope(manager.scope.tenantId)).resolves.toEqual({ teams: [], members: [] });
-      await expect(proofScope(teamId)).resolves.toEqual({
-        teams: [{ id: teamId }],
-        members: [{ user_id: owner.user.id }],
+      const noBusiness = { threads: [], runs: [], resources: [] };
+      await expect(proofScope(manager.scope.tenantId, "preview")).resolves.toEqual({
+        teams: [],
+        members: [],
+        ...noBusiness,
       });
+      for (const mode of ["preview", "accept"] as const) {
+        await expect(proofScope(teamId, mode)).resolves.toEqual({
+          teams: [{ id: teamId }],
+          members: [{ user_id: owner.user.id }],
+          ...noBusiness,
+        });
+      }
       await expect(
         invitations.preview({ actorUserId: first.user.id, proof: { token } }),
       ).resolves.toMatchObject({
@@ -10497,6 +10532,20 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await save(1, 4, false);
       await expect(invitations.accept(otherProof)).rejects.toMatchObject({ feature: "teams" });
       await save(2, 4);
+      const integrations = new PgIntegrationAdminRepository(operatorPool);
+      const [invited, key] = await Promise.all([
+        invitations.accept({ actorUserId: third.user.id, proof: otherProof.proof }),
+        integrations
+          .createKey(owner.user.id, teamId, { name: "争夺团队最后席位", scopes: ["threads:read"] })
+          .then(() => ({ outcome: "succeeded" as const }))
+          .catch((error: unknown) => error),
+      ]);
+      expect(invited.outcome).toBe(
+        key instanceof Error ? "succeeded" : "team_member_limit_reached",
+      );
+      if (key instanceof Error) expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
+      else expect(key).toEqual({ outcome: "succeeded" });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(4);
       const revoked = await invitations.revoke({
         scope: ownerScope,
         invitationId: otherLink.value.invitation.id,

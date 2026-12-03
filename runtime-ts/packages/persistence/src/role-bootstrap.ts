@@ -2864,6 +2864,15 @@ async function grantTeamCoordinatorAccess(
       ALTER POLICY team_link_membership_read_guard ON ${schema}.memberships TO ${role};
       ALTER POLICY team_link_directory_read_guard ON ${schema}.team_member_directory TO ${role};
     `);
+    const scoped = await client.query<{ tablename: string }>(
+      `SELECT tablename FROM pg_policies WHERE schemaname=$1 AND policyname='team_link_business_scope_guard'
+        AND roles IS DISTINCT FROM ARRAY[$2::name]`,
+      [context.schema, context.teamCoordinatorRole],
+    );
+    for (const { tablename } of scoped.rows)
+      await client.query(
+        `ALTER POLICY team_link_business_scope_guard ON ${schema}.${quoteIdentifier(tablename)} TO ${role}`,
+      );
     for (const view of teamLinkScopeViews)
       await client.query(
         `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
@@ -5276,10 +5285,11 @@ async function assertWebhookBoundary(
           );
     }
     const bindings = await client.query<{
+      readonly relation_name: string;
       readonly policy_name: string;
       readonly roles: string[];
     }>(
-      `SELECT policy.polname AS policy_name,
+      `SELECT relation.relname AS relation_name,policy.polname AS policy_name,
               ARRAY(SELECT CASE WHEN member=0 THEN 'PUBLIC' ELSE pg_get_userbyid(member)::text END
                       FROM unnest(policy.polroles) AS member ORDER BY 1) AS roles
          FROM pg_policy policy JOIN pg_class relation ON relation.oid=policy.polrelid
@@ -5300,13 +5310,24 @@ async function assertWebhookBoundary(
     ]);
     if (integrationsEnabled)
       expectedBindings.set("integration_admin_manage", context.adminControlRole);
+    if (await tableExists(client, context.schema, "team_link_scope_proof")) {
+      for (const table of webhookTables)
+        expectedBindings.set(
+          `${table}:team_link_business_scope_guard`,
+          context.teamCoordinatorRole,
+        );
+    }
     if (bindings.rows.length !== expectedBindings.size)
       throw new PersistenceError("CONSTRAINT_VIOLATION", "Webhook RLS 策略集合偏离白名单");
     for (const row of bindings.rows) {
+      const key =
+        row.policy_name === "team_link_business_scope_guard"
+          ? `${row.relation_name}:${row.policy_name}`
+          : row.policy_name;
       if (
         row.roles.length !== 1 ||
-        !expectedBindings.has(row.policy_name) ||
-        row.roles[0] !== expectedBindings.get(row.policy_name)
+        !expectedBindings.has(key) ||
+        row.roles[0] !== expectedBindings.get(key)
       )
         throw new PersistenceError(
           "CONSTRAINT_VIOLATION",

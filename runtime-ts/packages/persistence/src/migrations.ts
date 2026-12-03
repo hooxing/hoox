@@ -202,6 +202,9 @@ export async function migrateUpWithReport(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
       await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
         options.teamCoordinatorRole,
       ]);
@@ -290,6 +293,9 @@ export async function migrateDown(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
       await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
         options.teamCoordinatorRole,
       ]);

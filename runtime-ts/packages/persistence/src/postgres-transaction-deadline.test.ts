@@ -169,7 +169,7 @@ describe("PostgreSQL 客户端事务截止时间", () => {
   it("领取、发送前复核和结算都使用客户端截止时间", async () => {
     vi.useFakeTimers();
     try {
-      for (const method of ["claim", "permitSend", "settle"] as const) {
+      for (const method of ["claim", "startSend", "settle"] as const) {
         const { pool, release } = fixture("BEGIN");
         const store = new PgWebhookOutboxStore(pool);
         const delivery = {
@@ -185,8 +185,8 @@ describe("PostgreSQL 客户端事务截止时间", () => {
         const operation =
           method === "claim"
             ? store.claim({ owner: "owner" })
-            : method === "permitSend"
-              ? store.permitSend(delivery, 1000)
+            : method === "startSend"
+              ? store.startSend(delivery, 1000, (secret) => secret)
               : store.settle(delivery, { kind: "delivered" });
         const rejected = expect(operation).rejects.toThrow(
           "POSTGRES_TRANSACTION_DEADLINE_EXCEEDED",

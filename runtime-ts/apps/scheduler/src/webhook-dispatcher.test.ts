@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   verifyWebhookSignature,
   type ClaimedWebhookDelivery,
-  type WebhookSendPermit,
+  type WebhookSendStart,
   type WebhookSettlement,
 } from "@hoox/persistence/postgres";
 import {
@@ -128,7 +128,7 @@ class FakeStore implements WebhookOutboxPort {
   readonly maxAttempts = 12;
   readonly settlements: Array<{ id: string; settlement: WebhookSettlement }> = [];
   readonly claims: Array<readonly string[]> = [];
-  permit: WebhookSendPermit = { outcome: "send", secretCiphertext: ciphertext };
+  permit: WebhookSendStart<typeof ciphertext> = { outcome: "started", value: ciphertext };
   constructor(readonly queue: ClaimedWebhookDelivery[] = []) {}
   async claim(input: { readonly excludedTenantIds?: readonly string[] }) {
     const excluded = input.excludedTenantIds ?? [];
@@ -136,8 +136,14 @@ class FakeStore implements WebhookOutboxPort {
     const index = this.queue.findIndex((item) => !excluded.includes(item.tenantId));
     return index < 0 ? undefined : this.queue.splice(index, 1)[0];
   }
-  async permitSend(): Promise<WebhookSendPermit> {
-    return this.permit;
+  async startSend<T>(
+    _item: ClaimedWebhookDelivery,
+    _budget: number,
+    start: (secret: typeof ciphertext) => T,
+  ): Promise<WebhookSendStart<T>> {
+    return this.permit.outcome === "skip"
+      ? this.permit
+      : { outcome: "started", value: start(this.permit.value) };
   }
   async settle(item: ClaimedWebhookDelivery, settlement: WebhookSettlement) {
     this.settlements.push({ id: item.id, settlement });

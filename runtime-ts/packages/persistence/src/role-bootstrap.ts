@@ -5174,7 +5174,7 @@ async function findStaleSchedulerRoles(
       ORDER BY 1`,
     [
       context.schema,
-      [...webhookTables, "run_trajectory_cleanup_tenants"],
+      [...webhookTables, "run_trajectory_cleanup_tenants", "webhook_paused_team_tenants"],
       [...databaseRoles(context)],
     ],
   );
@@ -5257,6 +5257,15 @@ async function assertWebhookBoundary(
   const present = await hasWebhookState(client, context.schema);
   const teamEnabled = present && (await hasTeamCollaborationState(client, context.schema));
   const integrationsEnabled = present && (await hasIntegrationAdminState(client, context.schema));
+  const featureGatePresent =
+    present && (await tableExists(client, context.schema, "webhook_paused_team_tenants"));
+  if (featureGatePresent)
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "webhook_paused_team_tenants",
+      context.webhookDispatcherRole ? [context.webhookDispatcherRole] : [],
+    );
   const dispatcherColumns =
     present && context.webhookDispatcherRole !== undefined
       ? await resolveWebhookDispatcherColumns(client, context.schema)
@@ -5347,6 +5356,9 @@ async function assertWebhookBoundary(
     );
     const expectedBindings = new Map([
       ...webhookTenantPolicies.map((name) => [name, context.runtimeRole] as const),
+      ...(featureGatePresent
+        ? [["webhook_feature_subscription_projection", context.migratorRole] as const]
+        : []),
       ...["webhook_team_subscriptions", "webhook_team_keys", "webhook_team_enqueue"].map(
         (name) => [name, context.teamCoordinatorRole] as const,
       ),
@@ -6150,6 +6162,14 @@ export async function bootstrapRuntimeAccessOnClient(
   if (await tableExists(client, context.schema, "user_app_teams_runtime_gate")) {
     await client.query(`ALTER VIEW ${schema}.user_app_teams_runtime_gate OWNER TO ${quoteIdentifier(context.migratorRole)};
       GRANT SELECT ON ${schema}.user_app_teams_runtime_gate TO ${role}`);
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.webhook_paused_team_tenants OWNER TO ${migrator};
+      ALTER POLICY webhook_feature_team_projection ON ${schema}.tenants TO ${migrator};
+      ALTER POLICY webhook_feature_subscription_projection ON ${schema}.tenant_webhooks TO ${migrator}`);
+    if (context.webhookDispatcherRole)
+      await client.query(
+        `GRANT SELECT ON ${schema}.webhook_paused_team_tenants TO ${quoteIdentifier(context.webhookDispatcherRole)}`,
+      );
   }
   await assertActiveRuntimeWhitelist(client, context);
   await assertWebhookBoundary(client, context, staleSchedulerRoles);

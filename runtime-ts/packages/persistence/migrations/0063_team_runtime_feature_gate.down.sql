@@ -1,1 +1,4 @@
+DROP VIEW webhook_paused_team_tenants;
+DROP POLICY webhook_feature_subscription_projection ON tenant_webhooks;
+DROP POLICY webhook_feature_team_projection ON tenants;
 DROP VIEW user_app_teams_runtime_gate;

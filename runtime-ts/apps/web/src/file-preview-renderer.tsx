@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -13,6 +14,14 @@ export type PreviewRenderer = {
 export const previewFrameHtml = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>
 *{box-sizing:border-box}html,body{margin:0;background:var(--surface-sunken,#f2f0ed);color:var(--text-primary,#292827);font:16px/1.65 system-ui,sans-serif}body{padding:24px 16px}#page{position:relative;background:white;min-height:100px;margin:0 auto;width:fit-content;min-width:100%;overflow:hidden;border-radius:3px;box-shadow:0 1px 4px #0000000d}::selection{background:var(--preview-selection,#bdd5c9)}pre{margin:0;padding:24px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace}.markdown{padding:24px;max-width:850px}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px}.textLayer{position:absolute;inset:0;overflow:clip;opacity:1;line-height:1;text-align:initial;transform-origin:0 0;caret-color:CanvasText;z-index:2}.textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}.textLayer span.markedContent{top:0;height:0}.textLayer ::selection{background:var(--preview-selection,#bdd5c9)}#selection-box{position:absolute;pointer-events:none;border:2px solid var(--action-primary,#345447);background:color-mix(in srgb,var(--action-primary,#345447) 12%,transparent);z-index:10000}mark{background:#ffe697;color:inherit}.docx-wrapper{padding:0!important;background:white!important}.docx-wrapper>section.docx{margin:0!important;box-shadow:none!important}a{pointer-events:none;color:inherit}.preview-code{counter-reset:line}.preview-code>span{display:block;counter-increment:line}.preview-code>span:before{content:counter(line);display:inline-block;width:3em;color:#8a94a6;user-select:none}.preview-code .keyword{color:#8052b8}
 </style></head><body><div id="page"></div></body></html>`;
+
+// 渲染在 DOM 提交后同步调用一次，用于通知 renderPreview 内容已经就绪；不输出任何 DOM。
+function CommitSignal({ onCommit }: { onCommit: () => void }) {
+  useLayoutEffect(() => {
+    onCommit();
+  }, [onCommit]);
+  return null;
+}
 
 export async function renderPreview(
   data: ArrayBuffer,
@@ -154,20 +163,28 @@ export async function renderPreview(
     if (kind === "markdown") {
       root.className = "markdown";
       const reactRoot = createRoot(root);
-      reactRoot.render(
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          skipHtml
-          components={{
-            img: ({ alt }) => <span>[图片：{alt}]</span>,
-            a: ({ children }) => <span>{children}</span>,
-          }}
-        >
-          {text}
-        </ReactMarkdown>,
-      );
+      // 等待 React 真正提交后再返回：布局阶段 effect 在 DOM 更新之后同步执行。调用方会在返回后追加框选框，
+      // 若提前返回，React 随后的首次提交会清空容器并吞掉框选框。中止时也要结束等待，避免悬挂。
+      const committed = new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+        reactRoot.render(
+          <>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              skipHtml
+              components={{
+                img: ({ alt }) => <span>[图片：{alt}]</span>,
+                a: ({ children }) => <span>{children}</span>,
+              }}
+            >
+              {text}
+            </ReactMarkdown>
+            <CommitSignal onCommit={() => resolve()} />
+          </>,
+        );
+      });
       dispose = () => reactRoot.unmount();
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await committed;
     } else {
       const pre = doc.createElement("pre");
       if (kind === "code") {

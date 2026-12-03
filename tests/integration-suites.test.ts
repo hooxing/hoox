@@ -251,10 +251,7 @@ describe("按标题选择的文件与清单一致", () => {
     ],
   };
   const typedRunner = runner as unknown as {
-    checkTitleSelections(
-      manifest: IntegrationManifest,
-      collected: Map<string, string[]>,
-    ): string[];
+    checkTitleSelections(manifest: IntegrationManifest, collected: Map<string, string[]>): string[];
     leafTitles(listing: { name: string }[]): string[];
   };
 
@@ -303,7 +300,9 @@ describe("夜间套件的执行入口", () => {
     for (const suite of nightlySuites) {
       const scheduled = workflows.filter((name) => {
         const text = read(name);
-        return text.includes("schedule:") && text.includes(`integration-suites.mjs run ${suite.id}`);
+        return (
+          text.includes("schedule:") && text.includes(`integration-suites.mjs run ${suite.id}`)
+        );
       });
       expect(scheduled, `${suite.id} 没有定时工作流执行`).not.toEqual([]);
       const gated = workflows.filter(

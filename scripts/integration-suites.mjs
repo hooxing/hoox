@@ -234,7 +234,8 @@ export function checkTitleSelections(manifest, collectedByFile) {
       }
     }
     for (const title of titles) {
-      if (!actual.has(title)) problems.push(`${file} 的清单标题在文件中不存在（可能已改名）：${title}`);
+      if (!actual.has(title))
+        problems.push(`${file} 的清单标题在文件中不存在（可能已改名）：${title}`);
     }
   }
   return problems;
@@ -242,7 +243,11 @@ export function checkTitleSelections(manifest, collectedByFile) {
 
 // Vitest 的用例全名形如 "describe > 子 describe > 标题"；按标题选择时 -t 匹配的是末段标题。
 export function leafTitles(listing) {
-  return listing.map((entry) => String(entry.name ?? "").split(" > ").at(-1));
+  return listing.map((entry) =>
+    String(entry.name ?? "")
+      .split(" > ")
+      .at(-1),
+  );
 }
 
 // 收集标题只需要 Vitest 导入测试模块，不连接任何服务。占位值只存在于收集子进程中，且不是真实凭据。

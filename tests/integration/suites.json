@@ -103,9 +103,7 @@
         },
         {
           "file": "postgres-demo-webhook.integration.test.ts",
-          "tests": [
-            "Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递"
-          ]
+          "tests": ["Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递"]
         }
       ]
     },
@@ -121,9 +119,7 @@
         },
         {
           "file": "postgres-evaluation-thread-import.integration.test.ts",
-          "allowSkipped": [
-            "记录 10000 × 6 历史作业及结果的矩阵计划"
-          ]
+          "allowSkipped": ["记录 10000 × 6 历史作业及结果的矩阵计划"]
         },
         {
           "file": "sdk-public-api.integration.test.ts"

@@ -97,7 +97,14 @@ for (const extension of ["docx", "pptx", "pdf", "png", "txt", "md", "xlsx", "csv
     } else {
       await expect(pane.locator(".preview-selection-hint")).toBeVisible();
       if (extension !== "png") await pane.getByRole("button", { name: "更多预览操作" }).click();
-      await pane.getByRole("button", { name: "框选区域", exact: true }).click();
+      // 无可选文字时预览提示条也有同名按钮；此处明确使用刚打开的更多菜单，避免严格模式下的二义定位。
+      const regionButton =
+        extension === "png"
+          ? pane.getByRole("button", { name: "框选区域", exact: true })
+          : pane
+              .locator(".preview-more-menu")
+              .getByRole("button", { name: "框选区域", exact: true });
+      await regionButton.click();
       const frame = page.frames().find((candidate) => candidate.url() === "about:srcdoc");
       if (!frame) throw new Error("预览 iframe 未创建");
       const content = frame.locator(extension === "docx" ? "section.docx:visible" : "#page");

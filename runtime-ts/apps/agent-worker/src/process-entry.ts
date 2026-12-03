@@ -74,6 +74,7 @@ import {
   PgSkillRuntimeRepository,
   PgThreadContinuityMetrics,
   PgThreadTitleGenerationStore,
+  readUserAppFeatures,
 } from "@hoox/persistence/thread";
 import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
@@ -1133,6 +1134,15 @@ async function assembleWorkerRuntime(
             requestTimeoutMs: 5_000,
           });
     const resourceFilesystemMaterializer = new ManagedResourceFilesystemSnapshotMaterializer({
+      currentFiles: resourceFilesystem,
+      readAccess: async () => {
+        const features = await readUserAppFeatures(pool);
+        return {
+          cloudDrive: configuration.historyFilesystemEnabled && features.cloudDrive,
+          skillCenter: features.skillCenter,
+        };
+      },
+      listAgentSkillPackages: (scope) => skillFilesystem.listAgentPackages(scope),
       resources: resourceFilesystem,
       history: resourceFilesystem,
       blobs,

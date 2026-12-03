@@ -456,6 +456,9 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
         kill: async () => undefined,
       };
       const materializer = new ManagedResourceFilesystemSnapshotMaterializer({
+        readAccess: async () => ({ cloudDrive: true, skillCenter: true }),
+        currentFiles: { listCurrentThreadFiles: async () => [] },
+        listAgentSkillPackages: async () => [],
         resources: catalogFor(files),
         blobs,
         history: {

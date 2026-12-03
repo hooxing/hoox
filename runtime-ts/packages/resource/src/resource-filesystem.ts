@@ -89,7 +89,15 @@ export interface ResourceFilesystemCatalog {
 }
 
 /** Agent 的当前对话资源不能回退到同租户全量资源查询。 */
+export interface CurrentThreadResourceFile extends ResourceFilesystemFile {
+  readonly historyEntryName?: string;
+}
+
 export interface CurrentThreadResourceFilesystemCatalog {
+  listCurrentThreadFiles(input: {
+    readonly tenantId: TenantId;
+    readonly threadId: string;
+  }): Promise<readonly CurrentThreadResourceFile[]>;
   resolveCurrentThreadFile(
     input: ResourceAttachmentReference & {
       readonly tenantId: TenantId;

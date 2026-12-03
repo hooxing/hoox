@@ -45,6 +45,7 @@ function harness(
     readonly writeAttempts?: number;
     readonly writeConcurrency?: number;
     readonly writeAttemptTimeoutMs?: number;
+    readonly readAccess?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>;
   } = {},
 ) {
   const resourceBody = new TextEncoder().encode("resource-body");
@@ -53,8 +54,16 @@ function harness(
   const commands: string[] = [];
   const materializer = new ManagedResourceFilesystemSnapshotMaterializer(
     {
+      readAccess: input.readAccess ?? (async () => ({ cloudDrive: true, skillCenter: true })),
+      currentFiles: {
+        listCurrentThreadFiles: async () => [resource("资料.txt", resourceBody)],
+      },
+      listAgentSkillPackages: async () => [["configured", "2.0.0"]],
       resources: {
-        list: async () => [resource("资料.txt", resourceBody)],
+        list: async () => [
+          resource("资料.txt", resourceBody),
+          resource("其他对话.txt", resourceBody),
+        ],
         resolve: async () => undefined,
       },
       history: {
@@ -86,7 +95,7 @@ function harness(
       skills: {
         listDirectory: async ({ segments }) => {
           if (segments.length === 0) return [{ kind: "directory" as const, name: "demo" }];
-          if (segments.join("/") === "demo") {
+          if (["demo", "configured/2.0.0"].includes(segments.join("/"))) {
             return [
               {
                 kind: "file" as const,
@@ -153,6 +162,50 @@ describe("E2B ResourceFS 受控快照物化", () => {
       "ensure_root_link /thread-files '/resources/.thread-files/thread-e2b-resourcefs/files'",
     );
     expect(JSON.stringify({ paths, commands: h.commands })).not.toContain("opaque-e2b-key");
+  });
+
+  it("禁用历史和市场时只物化当前对话文件及 Agent 精确版本", async () => {
+    const h = harness({ readAccess: async () => ({ cloudDrive: false, skillCenter: false }) });
+    await h.materializer.materialize({
+      scope,
+      sandbox: h.sandbox,
+      signal: new AbortController().signal,
+    });
+    const paths = h.writes.map(({ path }) =>
+      path.replace(/^\/tmp\/hoox-resourcefs-[^/]+/u, "/resources"),
+    );
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/resources/resource-e2b/version-e2b/资料.txt",
+        `/resources/.thread-files/${scope.threadId}/files/资料.txt`,
+        "/resources/skills/configured/2.0.0/SKILL.md",
+      ]),
+    );
+    expect(paths).toHaveLength(3);
+  });
+
+  it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {
+    const changed = harness({
+      readAccess: vi
+        .fn()
+        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ cloudDrive: false, skillCenter: false }),
+    });
+    const signal = new AbortController().signal;
+    await expect(
+      changed.materializer.materialize({ scope, sandbox: changed.sandbox, signal }),
+    ).rejects.toThrow("功能策略已变化");
+    expect(changed.commands.join("\n")).not.toContain("ensure_root_link");
+    const failure = harness();
+    failure.sandbox.command.mockImplementation(async (command) => ({
+      stdout: "",
+      stderr: "",
+      exitCode: command.includes("ensure_root_link") ? 1 : 0,
+    }));
+    await expect(
+      failure.materializer.materialize({ scope, sandbox: failure.sandbox, signal }),
+    ).rejects.toThrow("快照发布失败");
   });
 
   it("大文件拆成有界分块写入，再在远端合并为最终路径", async () => {

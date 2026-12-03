@@ -103,6 +103,45 @@ describe("Resource WebDAV HTTP 边界", () => {
     await fixture.app.close();
   });
 
+  it("旧 Tenant 挂载逐次复核，不能靠直达路径读取停用的云盘或技能", async () => {
+    let policy = { cloudDrive: true, skillCenter: true };
+    const fixture = await appFixture(undefined, async () => policy);
+    const headers = { authorization: `Bearer ${fixture.hostToken}`, depth: "1" };
+    const resourcePath =
+      "/v1/resource-filesystem/resource-http-test/version-http-test/" +
+      encodeURIComponent(file.name);
+    const skillPath = "/v1/resource-filesystem/skills/code-review/1.2.3/SKILL.md";
+    expect(
+      (await fixture.app.inject({ method: "HEAD", url: resourcePath, headers })).statusCode,
+    ).toBe(200);
+    policy = { cloudDrive: false, skillCenter: false };
+    const root = await fixture.app.inject({
+      method: "PROPFIND" as "GET",
+      url: "/v1/resource-filesystem/",
+      headers,
+    });
+    expect(root.statusCode).toBe(207);
+    expect(root.body).not.toContain("resource-http-test");
+    expect(root.body).not.toContain("/skills/");
+    for (const method of ["GET", "HEAD", "PROPFIND" as "GET"] as const) {
+      for (const url of [
+        resourcePath,
+        skillPath,
+        "/v1/resource-filesystem/history",
+        "/v1/resource-filesystem/.thread-files/thread-history-test/files",
+      ]) {
+        expect((await fixture.app.inject({ method, url, headers })).statusCode).toBe(403);
+      }
+    }
+    expect(fixture.getBytes).not.toHaveBeenCalled();
+    expect(fixture.readSkill).not.toHaveBeenCalled();
+    policy = { cloudDrive: false, skillCenter: true };
+    expect((await fixture.app.inject({ method: "HEAD", url: skillPath, headers })).statusCode).toBe(
+      200,
+    );
+    await fixture.app.close();
+  });
+
   it("向所有 Tenant 投影公开 Skill 市场，并按精确版本延迟读取包文件", async () => {
     const fixture = await appFixture();
     const directory = await fixture.app.inject({
@@ -302,7 +341,10 @@ describe("Resource WebDAV HTTP 边界", () => {
   });
 });
 
-async function appFixture(history?: HistoryFilesystemCatalog) {
+async function appFixture(
+  history?: HistoryFilesystemCatalog,
+  readFeaturePolicy?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>,
+) {
   const capabilities = createResourceFilesystemCapabilityCodec({
     secret: "resource-filesystem-http-test-key-32-bytes",
     now: () => 1_000,
@@ -389,12 +431,13 @@ async function appFixture(history?: HistoryFilesystemCatalog) {
     catalog,
     blobs,
     capabilities,
+    ...(readFeaturePolicy === undefined ? {} : { readFeaturePolicy }),
     ...(history === undefined ? {} : { history }),
     skills: { catalog: skillCatalog, contents: skillContents },
   });
   app.setErrorHandler((error, _request, reply) => {
     const status = (error as { readonly statusCode?: number }).statusCode;
-    void reply.status(status === 401 ? 401 : 500).send();
+    void reply.status(status === 401 || status === 403 ? status : 500).send();
   });
   await app.ready();
   return {

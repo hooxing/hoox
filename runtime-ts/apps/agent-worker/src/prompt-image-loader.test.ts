@@ -50,7 +50,7 @@ describe("BlobPromptImageLoader", () => {
       mediaType: "application/pdf",
       size: 100,
     });
-    const catalog: CurrentThreadResourceFilesystemCatalog = {
+    const catalog: Pick<CurrentThreadResourceFilesystemCatalog, "resolveCurrentThreadFile"> = {
       resolveCurrentThreadFile: vi.fn(async ({ resourceId: requested }) =>
         requested === image.resourceId ? image : document,
       ),
@@ -84,7 +84,7 @@ describe("BlobPromptImageLoader", () => {
       mediaType: "image/webp",
       size: 4,
     });
-    const catalog: CurrentThreadResourceFilesystemCatalog = {
+    const catalog: Pick<CurrentThreadResourceFilesystemCatalog, "resolveCurrentThreadFile"> = {
       resolveCurrentThreadFile: vi.fn(async () => image),
     };
     const getBytes = vi.fn();

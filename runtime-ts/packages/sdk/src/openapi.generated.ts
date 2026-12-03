@@ -16,6 +16,15 @@ export type ErrorEnvelope = {
       | "INVALID_STATE"
       | "RATE_LIMITED"
       | "DEPENDENCY_UNAVAILABLE"
+      | "FEATURE_DISABLED"
+      | "TEAM_CREATION_FORBIDDEN"
+      | "TEAM_CREATION_LIMIT_REACHED"
+      | "TEAM_MEMBER_LIMIT_REACHED"
+      | "TEAM_INVITATION_EXPIRED"
+      | "TEAM_INVITATION_REVOKED"
+      | "TEAM_EMAIL_INVITES_UNAVAILABLE"
+      | "TEAM_LAST_OWNER"
+      | "USER_APP_FEATURE_SETTINGS_CONFLICT"
       | "INTERNAL";
     message: string;
     retryable: boolean;

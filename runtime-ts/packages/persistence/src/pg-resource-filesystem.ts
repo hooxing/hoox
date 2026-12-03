@@ -10,9 +10,11 @@ import {
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
   resourceFilesystemPath,
+  type ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { withTenantTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 
@@ -45,7 +47,11 @@ interface HistoryFileRow extends ResourceFileRow {
 
 /** 宿主 ResourceFS 只读取 searchable 的不可变版本；Resource 与正式交付物复用原 Blob，不向 Sandbox 暴露对象键。 */
 export class PgResourceFilesystemCatalog
-  implements ResourceFilesystemCatalog, HistoryFilesystemCatalog, HistoryFileLibraryCatalog
+  implements
+    ResourceFilesystemCatalog,
+    ThreadAttachmentFilesystemCatalog,
+    HistoryFilesystemCatalog,
+    HistoryFileLibraryCatalog
 {
   constructor(private readonly pool: Pool) {}
 
@@ -92,6 +98,43 @@ export class PgResourceFilesystemCatalog
       );
     } catch (error) {
       throw mapPersistenceError(error, "解析 Resource 文件系统路径");
+    }
+  }
+
+  async resolveThreadAttachment(
+    input: Parameters<ThreadAttachmentFilesystemCatalog["resolveThreadAttachment"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input.context,
+        async (client) => {
+          const { tenantId, userId } = input.context;
+          await requireTeamTenantRuntime(client, tenantId, false);
+          // 消息附件以受理凭据为准，不依赖可关停的跨对话索引或目录命名。
+          const attachment = await client.query(
+            `SELECT 1 FROM thread_input_receipts receipt
+               JOIN threads thread ON thread.tenant_id=receipt.tenant_id AND thread.id=receipt.thread_id
+               JOIN memberships member ON member.tenant_id=receipt.tenant_id AND member.user_id=$5
+              WHERE receipt.tenant_id=$1 AND receipt.thread_id=$2 AND NOT thread.is_playground
+                AND NOT thread.is_evaluation AND member.status='active' AND receipt.state <> 'rejected'
+                AND jsonb_typeof(receipt.input_attachments -> ($3::text) -> ($4::text))='number'
+              LIMIT 1`,
+            [tenantId, input.threadId, input.resourceId, input.versionId, userId],
+          );
+          return attachment.rowCount === 1
+            ? findFile(client, {
+                tenantId,
+                resourceId: input.resourceId,
+                versionId: input.versionId,
+              })
+            : undefined;
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析当前对话消息附件");
     }
   }
 

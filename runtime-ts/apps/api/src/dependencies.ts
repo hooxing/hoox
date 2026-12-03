@@ -28,6 +28,7 @@ import type {
   ResourceFilesystemCapabilityCodec,
   ResourceFilesystemCatalog,
   ResourceUploadPort,
+  ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
 import type { SkillCenterService, SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
 import type { ApiCreateCapability } from "./capabilities.js";
@@ -91,6 +92,7 @@ export interface ApiDependencies {
   readonly historyFiles?: HistoryFileLibraryService;
   readonly resourceFilesystem?: Readonly<{
     catalog: ResourceFilesystemCatalog;
+    threadAttachments?: ThreadAttachmentFilesystemCatalog;
     capabilities: ResourceFilesystemCapabilityCodec;
     history?: HistoryFilesystemCatalog;
     skills?: Readonly<{

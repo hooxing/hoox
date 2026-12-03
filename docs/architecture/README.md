@@ -30,3 +30,4 @@
 - [0001：Workspace 运行依赖环检查](adr/0001-workspace-runtime-dependency-dag.md)
 - [0002：统一部署 Sandbox Provider 选择](adr/0002-sandbox-provider-selection.md)
 - [0003：统一 Scheduler Sandbox 轮询生命周期](adr/0003-scheduler-sandbox-polling.md)
+- [0004：外部工具版本与凭据共用写入边界](adr/0004-external-tool-version-write.md)

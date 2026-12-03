@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [架构总览](overview.md) | 第一次理解 Hoox 或评估跨模块改动时 | 系统上下文、领域关系、运行链路和可靠性原则是什么 |
 | [仓库导览](repository-map.md) | 准备修改代码或新增模块时 | 应修改哪个应用或共享包，依赖边界是什么 |
+| [架构地图](MAP.md) | 评估横跨多个模块的改动时 | 依赖与循环在哪，写入者、事实源和派生状态分别是谁 |
 | [Run 执行与恢复](run-execution-and-recovery.md) | 修改 Worker、Attempt、外部副作用许可、取消或恢复路径时 | Run 与 Attempt 如何分层，双栅栏、重试、UNKNOWN 和恢复规则是什么 |
 | [持久化与数据库边界](persistence-and-database.md) | 新增表、Repository、迁移或数据库角色时 | PostgreSQL 与对象存储如何分工，RLS、角色、幂等与 Outbox 约束是什么 |
 | [Workspace、Resource 与交付物](workspace-and-files.md) | 修改文件工具、Workspace 发布、附件、云盘或交付物时 | 三类文件事实归谁所有，如何原子发布、引用和下载 |
@@ -21,3 +22,5 @@
 | [Sandbox Provider](sandbox-providers.md) | 配置、扩展或排查 CubeSandbox/E2B 时 | Provider 如何选择、路由和标识，ResourceFS 与失败边界是什么 |
 | [Skill Runtime](skill-runtime.md) | 修改 Skill Center、Run 快照、Prompt 注入或市场资源时 | Skill 属于谁，如何固定版本、加载指令并保持权限边界 |
 | [团队协作](team-collaboration.md) | 修改团队、成员、团队任务、文件或 Tenant Skill 时 | 空间如何授权，成员退出、分支发布和跨空间复制如何处理 |
+
+治理工作按[熵审计](ENTROPY.md)、[活动任务池](TASKS.md)和[批次验证记录](PROGRESS.md)组织；这些记录不替代上表的当前设计约束。

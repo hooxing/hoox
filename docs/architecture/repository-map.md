@@ -78,6 +78,16 @@
 | `@hoox/process-runtime` | 严格配置、生产 HTTP/TLS 传输解析、开发回环监听约束、健康状态、信号、排空和进程关闭 |
 | `@hoox/identity` | 身份供应商配置；`@hoox/identity/auth` 提供认证端口与生产 JWT 校验，不加载 better-auth 与数据库驱动 |
 
+### 管理面与客户端
+
+| 包 | 职责 |
+| --- | --- |
+| `@hoox/admin-control` | 控制面配置、Agent 定义与外部工具管理的领域服务 |
+| `@hoox/sdk` | 公开 HTTP、可恢复 SSE 和客户端工具协议，发布生成的公开类型 |
+| `@hoox/chat-ui` | 嵌入式 React 组件、挂载入口及共享对话渲染 |
+| `@hoox/ui-theme` | 基础主题、品牌与归属入口 |
+| `@hoox/cli` | 面向集成者的命令行入口 |
+
 ## 常见改动落点
 
 | 改动 | 首选位置 | 同步检查 |

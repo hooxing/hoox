@@ -90,6 +90,42 @@
                     "type": "string"
                   },
                   {
+                    "const": "FEATURE_DISABLED",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_CREATION_FORBIDDEN",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_CREATION_LIMIT_REACHED",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_MEMBER_LIMIT_REACHED",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_INVITATION_EXPIRED",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_INVITATION_REVOKED",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_EMAIL_INVITES_UNAVAILABLE",
+                    "type": "string"
+                  },
+                  {
+                    "const": "TEAM_LAST_OWNER",
+                    "type": "string"
+                  },
+                  {
+                    "const": "USER_APP_FEATURE_SETTINGS_CONFLICT",
+                    "type": "string"
+                  },
+                  {
                     "const": "INTERNAL",
                     "type": "string"
                   }

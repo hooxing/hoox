@@ -1,5 +1,5 @@
 import { BlobStoreError } from "@hoox/persistence/blob";
-import { PersistenceError } from "@hoox/persistence/postgres";
+import { PersistenceError, UserAppFeatureDisabledError } from "@hoox/persistence/postgres";
 import { createErrorEnvelope, type ErrorEnvelope } from "@hoox/protocol";
 import { ResourceServiceError } from "@hoox/resource";
 import { SkillServiceError } from "@hoox/skill";
@@ -52,6 +52,8 @@ export function registerHttpMiddleware(app: FastifyInstance): void {
       kind = resourceFailure(error);
     } else if (error instanceof SkillServiceError) {
       kind = skillFailure(error);
+    } else if (error instanceof UserAppFeatureDisabledError) {
+      kind = "feature_disabled";
     } else if (error instanceof ApiFailure) {
       kind = error.kind;
     } else if (error instanceof PersistenceError) {
@@ -89,6 +91,7 @@ const statusByFailure: Readonly<Record<ApiFailureKind, number>> = {
   idempotency_conflict: 409,
   unauthorized: 401,
   forbidden: 403,
+  feature_disabled: 403,
   not_found: 404,
   conflict: 409,
   invalid_state: 422,

@@ -72,6 +72,7 @@ export type ApiFailureKind =
   | "idempotency_conflict"
   | "unauthorized"
   | "forbidden"
+  | "feature_disabled"
   | "not_found"
   | "conflict"
   | "invalid_state"

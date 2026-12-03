@@ -10,6 +10,12 @@ import type { AdminControlAccess, AdminControlApiContract } from "./control-api.
 import { App, browserRouterBasename } from "./app.js";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
+import { settle } from "./testing/query-client-registry.js";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const { trackQueryClients } = await import("./testing/query-client-registry.js");
+  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
+});
 
 const digest = "b".repeat(64);
 const roots: Root[] = [];
@@ -101,12 +107,6 @@ function mount(api: SkillAdminApiContract, controlApi = controlApiFixture()): HT
   roots.push(root);
   act(() => root.render(<App apiClient={api} controlApi={controlApi} initialPath="/skills" />));
   return container;
-}
-
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index += 1) {
-    await act(async () => Promise.resolve());
-  }
 }
 
 function button(container: HTMLElement, text: string): HTMLButtonElement {

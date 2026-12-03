@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { AdminStartPage } from "./start-page.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,14 +24,6 @@ afterEach(() => {
   }
   document.body.innerHTML = "";
 });
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-}
 
 function makeOverview(withModel: boolean): AdminControlOverviewDto {
   return {
@@ -194,7 +187,7 @@ describe("AdminStartPage 开始使用引导页", () => {
       suites: [],
       onNavigate,
     });
-    await settle();
+    await waitForAssertion(() => expect(container.textContent).toContain("核心步骤 2 / 3"));
 
     expect(container.textContent).toContain("核心步骤 2 / 3");
     expect(container.textContent).toContain("3. 验证与评测");
@@ -219,7 +212,7 @@ describe("AdminStartPage 开始使用引导页", () => {
       suites: [],
       onNavigate,
     });
-    await settle();
+    await waitForAssertion(() => expect(container.textContent).toContain("核心步骤 3 / 3"));
 
     expect(container.textContent).toContain("核心步骤 3 / 3");
     expect(container.textContent).toContain("已上线（评测可选）");
@@ -250,7 +243,7 @@ describe("AdminStartPage 开始使用引导页", () => {
       agents: makeAgentList("published"),
       suites: [makeSuite(true)],
     });
-    await settle();
+    await waitForAssertion(() => expect(container.textContent).toContain("核心步骤 3 / 3"));
 
     expect(container.textContent).toContain("核心步骤 3 / 3");
     expect(container.textContent).toContain("已完成推荐评测");

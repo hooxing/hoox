@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryFile, HistoryFilePage } from "./api.js";
 import { CloudDriveDialog, CloudDrivePanel, type CloudDriveApi } from "./cloud-drive.js";
+import { settle } from "./testing/dom-settle.js";
 
 const file: HistoryFile = {
   threadId: "thread_contract",
@@ -36,13 +37,6 @@ function page(overrides: Partial<HistoryFilePage> = {}): HistoryFilePage {
     hasOlder: true,
     ...overrides,
   };
-}
-
-async function settle(): Promise<void> {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
 }
 
 describe("云盘历史文件面板", () => {

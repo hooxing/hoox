@@ -17,7 +17,7 @@ import {
 } from "./evaluation-redesign-api.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
-import { button, enter, render, settle } from "./testing/admin-component.js";
+import { button, enter, render, settle, trackQueryClient } from "./testing/admin-component.js";
 
 const timestamp = "2026-11-29T18:00:00.000Z";
 
@@ -687,7 +687,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       const pending = Promise.withResolvers<typeof successfulLaunch>();
       vi.mocked(api.launchBatches).mockClear().mockReturnValue(pending.promise);
       const onLaunched = vi.fn();
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const client = trackQueryClient(
+        new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      );
       const originalToken = "hoox_session_launch_admin_fixture";
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       act(() => storeAdminSession({ accessToken: originalToken, expiresAt }));
@@ -775,7 +777,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       const api = createRedesignApiFixture({
         listBatches: vi.fn(async () => ({ items: [running] })),
       });
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const client = trackQueryClient(
+        new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      );
       const originalToken = "hoox_session_inline_admin_fixture";
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       act(() => storeAdminSession({ accessToken: originalToken, expiresAt }));

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
+import { trackQueryClient } from "./query-client-registry.js";
 
 const roots: Root[] = [];
 export function render(element: ReactElement) {
@@ -9,15 +10,14 @@ export function render(element: ReactElement) {
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = trackQueryClient(
+    new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   act(() => root.render(<QueryClientProvider client={client}>{element}</QueryClientProvider>));
   return container;
 }
 
-export async function settle() {
-  for (let index = 0; index < 5; index++)
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-}
+export { settle, trackQueryClient } from "./query-client-registry.js";
 
 export function button(root: ParentNode, name: string) {
   const result = Array.from(root.querySelectorAll("button")).find(

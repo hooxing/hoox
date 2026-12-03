@@ -653,19 +653,38 @@ describe("后台控制 API", () => {
         .statusCode,
     ).toBe(200);
     expect(sandbox.probeProfile).toHaveBeenCalledWith("user_admin", "tencent-ags", 1);
-    sandbox.probeProfile.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      return { healthy: true, durationMs: 150 };
-    });
-    const address = await app.listen({ host: "127.0.0.1", port: 0 });
-    app.server.setTimeout(50);
-    const slowProbe = await fetch(`${address}${path}/profiles/tencent-ags/1/probe`, {
-      method: "POST",
-      headers,
-    });
-    expect(slowProbe.status).toBe(200);
-    expect(await slowProbe.json()).toMatchObject({ data: { healthy: true, durationMs: 150 } });
     await app.close();
+  });
+
+  it("回环 HTTP 探测慢于 socket 超时时仍返回成功，任何失败路径都关闭监听", async () => {
+    const sandbox = {
+      overview: vi.fn(async () => ({ generation: 1, routing: undefined, profiles: [] })),
+      saveProfile: vi.fn(async () => ({})),
+      publishRouting: vi.fn(async () => undefined),
+      probeProfile: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return { healthy: true, durationMs: 150 };
+      }),
+    };
+    const { app } = fixture(sandbox as unknown as AdminControlApiDependencies["sandbox"]);
+    // 只有真实 socket 才能覆盖 Node 的连接超时语义，其余路由仍用 inject 验证。
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      app.server.setTimeout(50);
+      // 客户端设置有界等待，避免服务端挂起时测试无限期占用 CI。
+      const slowProbe = await fetch(
+        `${address}/v1/admin/control/sandbox/profiles/tencent-ags/1/probe`,
+        {
+          method: "POST",
+          headers: { authorization: "Bearer admin" },
+          signal: AbortSignal.timeout(5_000),
+        },
+      );
+      expect(slowProbe.status).toBe(200);
+      expect(await slowProbe.json()).toMatchObject({ data: { healthy: true, durationMs: 150 } });
+    } finally {
+      await app.close();
+    }
   });
   it("在同一管理 API 实例提供 Skill 发布路由并复用管理身份", async () => {
     const { app, publications } = fixture();

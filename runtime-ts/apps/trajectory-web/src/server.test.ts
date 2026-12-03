@@ -1,5 +1,5 @@
 import { createContext, runInContext } from "node:vm";
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -186,8 +186,9 @@ describe("trajectory diagnostics filesystem", () => {
     expect(JSON.stringify(attempt.internalTrajectory.records)).toContain("先核对工具结果");
     expect(JSON.stringify(attempt.internalTrajectory.records)).toContain("工具结果已核验");
     for (const name of requestFiles) {
+      // macOS 的 tmpdir 位于 /var（指向 /private/var），实现返回规范路径，因此期望值也需 realpath 后比较。
       await expect(internalTesting.safeTraceFile(root, "run_1", "attempt-1", name)).resolves.toBe(
-        join(attemptPath, name),
+        await realpath(join(attemptPath, name)),
       );
     }
     for (const name of responseFiles) {
@@ -487,7 +488,7 @@ describe("trajectory diagnostics filesystem", () => {
     await writeFile(join(attempt, "secret.txt"), "secret");
 
     await expect(internalTesting.safeTraceFile(root, "run_1", "attempt-1", allowed)).resolves.toBe(
-      join(attempt, allowed),
+      await realpath(join(attempt, allowed)),
     );
     await expect(
       internalTesting.safeTraceFile(root, "run_1", "attempt-1", "../secret.txt"),

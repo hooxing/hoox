@@ -90,7 +90,10 @@ for (const extension of ["docx", "pptx", "pdf", "png", "txt", "md", "xlsx", "csv
     await page.getByRole("button", { name: `预览 sample.${extension}`, exact: true }).click();
     const pane = page.locator(".file-preview-panel");
     if (extension === "xlsx" || extension === "csv") {
-      await expect(pane.getByRole("button", { name: "A1", exact: true })).toBeVisible();
+      // 表格在 Worker 中解析，组件的解析预算为 20 秒；CI 冷启动时 5 秒默认等待不足以覆盖该预算。
+      await expect(pane.getByRole("button", { name: "A1", exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
       await pane.getByRole("textbox", { name: "单元格范围" }).fill("A1:B2");
       await pane.getByRole("button", { name: "选择范围", exact: true }).click();
       if (extension === "xlsx") await expect(pane.getByText("合并区域说明")).toBeVisible();

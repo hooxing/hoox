@@ -197,6 +197,15 @@ export class PgWorkerTenantAssignments {
                     ))
                     AND outbox.state IN ('ready','claimed')
                  UNION ALL
+                 SELECT statement_timestamp() + CASE WHEN feature.scheduled_tasks
+                          THEN interval '0' ELSE interval '1 minute' END AS next_attempt_at
+                   FROM thread_execution_heads head CROSS JOIN public_user_app_features feature
+                  WHERE head.tenant_id=$1 AND head.active_run_id IS NULL AND EXISTS (
+                    SELECT 1 FROM thread_follow_up_queue queue
+                    JOIN runs run ON run.tenant_id=queue.tenant_id AND run.id=queue.run_id AND run.status='queued'
+                    WHERE queue.tenant_id=head.tenant_id AND queue.thread_id=head.thread_id AND queue.state='queued'
+                  )
+                 UNION ALL
                  SELECT CASE
                           WHEN memory.state IN ('pending','submitted') THEN greatest(
                             memory.next_attempt_at,statement_timestamp()

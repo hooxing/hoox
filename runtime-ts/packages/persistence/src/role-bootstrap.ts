@@ -1863,6 +1863,11 @@ export async function activeColumnUpdatePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeColumnUpdatePolicy);
+  if (await tableExists(client, schema, "user_app_scheduled_tasks_gate"))
+    policy.set(
+      "scheduled_task_occurrences",
+      new Set([...(policy.get("scheduled_task_occurrences") ?? []), "dispatch_claim_id"]),
+    );
   if (await hasRunFeedback(client, schema))
     policy.set("run_feedback", new Set(["rating", "comment", "updated_at"]));
   if (await hasClientTools(client, schema)) {
@@ -2753,6 +2758,11 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   if (!(await hasTeamCollaborationState(client, schema))) return new Map();
   const policy = new Map(await activeColumnUpdatePolicy(client, schema));
+  if (policy.has("scheduled_task_occurrences")) {
+    const occurrenceColumns = new Set(policy.get("scheduled_task_occurrences"));
+    occurrenceColumns.delete("dispatch_claim_id");
+    policy.set("scheduled_task_occurrences", occurrenceColumns);
+  }
   // 显式移除 Webhook 表：Team Coordinator 不得改写订阅密文、停用状态或任何 Outbox 列。
   policy.delete("tenant_webhooks");
   policy.delete("webhook_outbox");
@@ -3955,6 +3965,13 @@ async function assertActiveRuntimeWhitelist(
     await assertFeatureViewPrivileges(client, context, "user_app_scheduled_tasks_gate", [
       context.runtimeRole,
     ]);
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "parked_scheduled_run_input",
+      [context.runtimeRole],
+      ["base_revision_id", "context_through_sequence"],
+    );
   }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
@@ -3998,13 +4015,17 @@ async function assertFeatureViewPrivileges(
   context: MigrationSecurityContext,
   view: string,
   readers: readonly string[],
+  runtimeUpdateColumns: readonly string[] = [],
 ): Promise<void> {
   const privileges = await client.query<{ valid: boolean }>(
     `SELECT bool_and(
       has_table_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
       AND has_any_column_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
       AND NOT has_table_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-      AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,REFERENCES')
+      AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE WITH GRANT OPTION,REFERENCES')
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute col WHERE col.attrelid=relation.oid AND col.attnum>0 AND NOT col.attisdropped
+        AND has_column_privilege(role_name,relation.oid,col.attnum,'UPDATE')
+          <> (role_name=$5::text AND col.attname=ANY($6::text[])))
     ) AS valid
     FROM unnest($3::text[]) role_name
     JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
@@ -4023,6 +4044,8 @@ async function assertFeatureViewPrivileges(
         context.webhookDispatcherRole,
       ].filter((role) => role !== undefined),
       view,
+      context.runtimeRole,
+      runtimeUpdateColumns,
     ],
   );
   if (!privileges.rows[0]?.valid) {
@@ -6113,7 +6136,10 @@ export async function bootstrapRuntimeAccessOnClient(
   if (await tableExists(client, context.schema, "user_app_scheduled_tasks_gate")) {
     const migrator = quoteIdentifier(context.migratorRole);
     await client.query(`ALTER VIEW ${schema}.user_app_scheduled_tasks_gate OWNER TO ${migrator};
+      ALTER VIEW ${schema}.parked_scheduled_run_input OWNER TO ${migrator};
+      GRANT SELECT, UPDATE(base_revision_id,context_through_sequence) ON ${schema}.parked_scheduled_run_input TO ${role};
       GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
+      GRANT UPDATE(dispatch_claim_id) ON ${schema}.scheduled_task_occurrences TO ${role};
       GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
   }
   await assertActiveRuntimeWhitelist(client, context);

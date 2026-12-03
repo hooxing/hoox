@@ -15,6 +15,7 @@ import {
   LegacyRunDrainRequiredError,
   legacyInitialProjection,
   lockThreadExecutionHead,
+  reconcileScheduledThreadQueues,
 } from "./pg-thread-run-queue.js";
 import {
   enqueueThreadTitleGeneration,
@@ -408,6 +409,7 @@ export class PgRunDispatchOutbox {
         `${input.tenantId}\u001frun-dispatch-scheduling`,
       ]);
       await expireClientToolCalls(client, input.tenantId, input.limit);
+      await reconcileScheduledThreadQueues(client, input.tenantId, input.limit);
       const rows = await client.query<QueryResultRow>(
         `WITH active_user_runs AS (
            SELECT DISTINCT active.user_id,active.run_id

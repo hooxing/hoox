@@ -10,6 +10,7 @@ import {
   SandboxRuntimeError,
 } from "@hoox/sandbox";
 import type { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
+import { SandboxPollingLoop } from "./sandbox-polling.js";
 
 export interface ThreadSandboxLifecycleStore {
   claimNext(input: {
@@ -165,44 +166,8 @@ export class ThreadSandboxLifecycleConsumer {
   }
 }
 
-export class ThreadSandboxLifecyclePollingLoop {
-  private stopping = false;
-  private timer: NodeJS.Timeout | undefined;
-  private inFlight: Promise<void> | undefined;
-
-  constructor(
-    private readonly consumer: ThreadSandboxLifecycleConsumer,
-    private readonly tenantId: string,
-    private readonly intervalMs: number,
-  ) {
-    if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
-      throw new TypeError("Thread Sandbox lifecycle 轮询间隔无效");
-    }
-  }
-
-  start(): void {
-    if (this.timer !== undefined || this.stopping) return;
-    const tick = () => {
-      if (this.stopping || this.inFlight !== undefined) return;
-      this.inFlight = this.consumer
-        .drainTenant(this.tenantId)
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          this.inFlight = undefined;
-        });
-    };
-    tick();
-    this.timer = setInterval(tick, this.intervalMs);
-    this.timer.unref();
-  }
-
-  async close(): Promise<void> {
-    this.stopping = true;
-    if (this.timer !== undefined) clearInterval(this.timer);
-    await this.consumer.close();
-    await this.inFlight;
+export class ThreadSandboxLifecyclePollingLoop extends SandboxPollingLoop {
+  constructor(consumer: ThreadSandboxLifecycleConsumer, tenantId: string, intervalMs: number) {
+    super(consumer, tenantId, intervalMs, "Thread Sandbox lifecycle 轮询间隔无效");
   }
 }

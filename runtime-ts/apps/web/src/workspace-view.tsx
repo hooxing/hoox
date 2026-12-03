@@ -203,10 +203,6 @@ export function shouldInitiallyCollapseUserRequest(text: string): boolean {
   return text.length > userRequestCollapseCharacterThreshold || visualLines > 11;
 }
 
-export function canCreateThread(title: string, actionLoading: boolean): boolean {
-  return title.trim().length > 0 && !actionLoading;
-}
-
 const statusLabel: Record<RunStatus, string> = {
   queued: "排队中",
   running: "执行中",

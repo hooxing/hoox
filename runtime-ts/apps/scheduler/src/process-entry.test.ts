@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import * as sandbox from "@hoox/sandbox";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   parseSchedulerProcessEnvironment,
@@ -278,9 +279,26 @@ describe("Scheduler 进程入口", () => {
     ).toThrow("角色必须与");
   });
 
+  it("部署 Provider 选择由共享 Sandbox 边界决定", () => {
+    using select = vi.spyOn(sandbox, "parseSandboxProviderSelection").mockReturnValueOnce({
+      defaultProviderKey: "tencent-ags",
+      enabledProviderKeys: [],
+    });
+    const env = productionEnvironment();
+
+    expect(parseSchedulerProcessEnvironment(env).sandbox).toMatchObject({
+      defaultProviderKey: "tencent-ags",
+      enabledProviderKeys: [],
+    });
+    expect(select).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ CUBESANDBOX_API_URL: env.CUBESANDBOX_API_URL }),
+    );
+  });
+
   it.each([
     [" ", "环境配置无效：INVALID:SANDBOX_ENABLED_PROVIDERS"],
     ["cube, cube", "SANDBOX_ENABLED_PROVIDERS 必须是非空且不重复的 Provider 列表"],
+    ["e2b", "SANDBOX_DEFAULT_PROVIDER 必须包含在 SANDBOX_ENABLED_PROVIDERS 中"],
   ])("对非法部署 Provider 列表 %j 保留诊断", (enabled, message) => {
     expect(() =>
       parseSchedulerProcessEnvironment({

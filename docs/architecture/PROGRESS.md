@@ -2,6 +2,18 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端分片：第 3 批（F10 死符号删除，2026-12-03）
+
+- 从 `main@b0679e08` 开工。依据 `65a21f2f` 的“下线发布门槛”决定，核对 `AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread` 在 `runtime-ts/apps` 全部源码与测试中无引用，并用 `git log -S` 确认各自最后一个调用方已移除。删除这 4 个符号（管理端 `agent-evaluation-gates.tsx`、`evaluation-redesign-session.tsx`，用户端 `workspace-view.tsx`），共 44 行；无样式、夹具或测试需同时删除。
+- 保留 `isGatesBlockedError` 与 `EvaluationGateDecision`：前者只被 API 测试引用，但对应的 `EVALUATION_GATES_BLOCKED` 仍在服务端错误映射与协议中，属于 F13 待决定范围；另 23 个仅因 `export` 被 knip 报告的内部辅助保持不变。
+- 验证：根目录 `format:check`、`lint`（仅既有警告，无错误）、`typecheck`（含递归构建）与 `git diff --check` 通过；admin-web 测试 29 个文件 298 个用例通过，web 测试 35 个文件 317 个用例通过，admin-web 生产构建通过。未改动测试断言。
+
+## 第 3 批：Scheduler Sandbox 单飞轮询（2026-12-03）
+
+- 从 `main@75ec7195` 开工并更新至包含 #179 的 `main@1c6a7043`。E04 删除两个应用内轮询状态机，Cleanup 和 Thread Sandbox 生命周期共用 `SandboxPollingLoop`；保留各自诊断、持久栅栏和装配顺序。E03c 补两处 Provider 选择接点和 Scheduler 默认项未启用的原有诊断。
+- 原实现 Scheduler 专项 60 个通过（含 6 个新增契约）；修改后 Scheduler、Worker 入口与 Sandbox Provider 选择共 121 个通过。临时恢复双份 Provider 解析时两条接点测试失败；临时移除轮询关停等待时两个入口的排空测试失败。反例均已恢复。
+- 本地格式、lint、受影响应用构建、`typecheck:built` 与依赖检查通过。[PR #180](https://github.com/hooxing/hoox/pull/180) 的 Checks 记录完整 CI。E07 的两个实现文件均与 #176 叠栈相交，等合并后再审查。
+
 ## 第 2 批：部署 Sandbox Provider 选择（2026-12-03）
 
 - 从 #177 合并后的 `main@ad82019b` 开工。E03 将 Worker 和 Scheduler 的两份 Provider key、列表与默认选择校验迁到 `@hoox/sandbox`，删除应用内旧实现。各进程保留自身凭据与 TLS 要求；不改后台路由、持久身份、部署变量或脚本。
@@ -18,6 +30,13 @@
 - 改动前 `corepack pnpm check` 通过格式、lint、构建及 `typecheck:built`，全量 Vitest 在此主机基线已有失败（9 文件、100 用例，涉及后台 Web、API 和 Pi PTC）。改动前窄范围行为基线 143/143 通过。
 - 重构后 Workspace / Worker 等 178 个用例通过；依赖契约 12 个用例通过，旧检查上新增的间接环及可选依赖/自环测试按预期失败。
 - [PR #177](https://github.com/hooxing/hoox/pull/177) 的 Checks 是 CI 状态入口；不会将本地基线失败算作通过。下一轮从合并后的 `main` 复核 E03；CI 与团队/功能开关的重叠区域等 #172/#176 合并后处理。
+
+## 前端分片：第 2 批（F07 扫描结论，2026-12-03）
+
+- 以 `main@e31288e9` 为基线。核对用户端 `formatDate` 与管理端 `formatTimestamp`、用户端 `accountErrorMessage` 与管理端失败回退，结论为语义不同或无同语义副本，不合并。
+- 临时运行 `knip@5`（未加入依赖）扫描两个应用：27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖；`user-app-gate.d.mts` 与 `browser-tests/harness.tsx` 为误报。逐项判定后，无价值明确项，本批未改源码、依赖或锁文件。
+- 新增 F09（管理端与用户端同一运行状态的可见文字不一致，待设计确认）、F10–F12（价值不明的死符号、类型导出、未用依赖声明与 `formatDate` 非法时间的防御性问题）；F07 标记为完成。
+- 验证：根目录 `format:check`、`lint`（仅既有警告，无错误）与 `git diff --check` 通过；未改动源码，故未执行 typecheck、应用测试与生产构建，本批不构成运行行为的验证。
 
 ## 前端分片：第 1 批（管理端时间戳与错误文案，2026-12-03）
 

@@ -53,7 +53,7 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
         }
         const existing = await findUpload(client, input.context.tenantId, input.resourceId);
         if (existing !== undefined) return replay(input, existing);
-        return await commitUploadOnClient(client, {
+        const committed = await commitUploadOnClient(client, {
           tenantId: input.context.tenantId,
           resourceId: input.resourceId,
           versionId: input.versionId,
@@ -62,6 +62,14 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
           persisted: input.persisted,
           now: input.now,
         });
+        if (committed.outcome === "committed" && input.source !== "cloud-drive") {
+          await client.query(
+            `INSERT INTO thread_attachment_uploads(tenant_id,resource_id,version_id,uploaded_by)
+             VALUES ($1,$2,$3,$4)`,
+            [input.context.tenantId, input.resourceId, input.versionId, input.context.userId],
+          );
+        }
+        return committed;
       });
     } catch (error) {
       if (error instanceof UserAppFeatureDisabledError) throw error;

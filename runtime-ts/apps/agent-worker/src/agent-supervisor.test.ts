@@ -148,6 +148,44 @@ function completedSession(
 const authorization = {} as ConsumedExternalEffectAuthorization;
 
 describe("AgentSupervisor", () => {
+  it("关停后既不派生子 Agent，也不提交已有子 Agent 的新轮次", async () => {
+    const control = persistence();
+    const start = vi.spyOn(control, "startTurn");
+    let enabled = true;
+    const supervisor = new AgentSupervisor({
+      persistence: control,
+      rootAgentThreadId: agentThreadId("root_agent_feature"),
+      attemptId: "attempt_agent_feature",
+      fence,
+      createSession: async () => completedSession("已完成"),
+      authorizeModelStart: async () => authorization,
+      onToolEvent: async () => undefined,
+      checkProviderFeaturePolicy: async () => {
+        if (!enabled) throw new Error("功能已关闭");
+      },
+    });
+    await supervisor.initialize();
+    const spawn = {
+      callId: "spawn-feature",
+      task: "查找答案",
+      tools: [],
+      forkTurns: "none",
+    } as const;
+    const child = await supervisor.spawn(spawn);
+    await supervisor.drain();
+    enabled = false;
+    await expect(supervisor.spawn({ ...spawn, callId: "spawn-blocked" })).rejects.toThrow(
+      "功能已关闭",
+    );
+    await expect(
+      supervisor.followUp({
+        callId: "follow-blocked",
+        target: child.agentThreadId,
+        task: "再检查",
+      }),
+    ).rejects.toThrow("功能已关闭");
+    expect(start).toHaveBeenCalledOnce();
+  });
   it("子 Agent UNKNOWN 上提到根恢复边界，不降级为 SUBAGENT_FAILED", async () => {
     const control = persistence();
     const settled = vi.spyOn(control, "settleTurn");

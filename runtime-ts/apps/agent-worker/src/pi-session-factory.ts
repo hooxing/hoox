@@ -407,14 +407,17 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       availableHistoryTokens: number,
       additionalVisibleTokens = 0,
     ) => {
-      const invoke = () =>
-        this.prepareRuntimeCompaction?.(
+      const invoke = async () => {
+        if (targetInput.checkProviderFeaturePolicy !== undefined)
+          await targetInput.checkProviderFeaturePolicy();
+        return this.prepareRuntimeCompaction?.(
           targetInput,
           compatibility,
           history,
           availableHistoryTokens,
           additionalVisibleTokens,
         );
+      };
       const result =
         attemptWireTraces === undefined
           ? await invoke()
@@ -1105,6 +1108,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               modelText: explicitSkillInstruction.modelText,
             },
           }),
+      ...(input.withPersonalizationInvocation === undefined
+        ? {}
+        : { withPersonalizationInvocation: input.withPersonalizationInvocation }),
       assertModelRequestAllowed: () => {
         if (observationRecoveryCode !== undefined) {
           throw new ModelContinuationRejectedError("tool_observation_incomplete");

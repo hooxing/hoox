@@ -10329,6 +10329,9 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(worker.resolveForRun(personal)).resolves.toEqual({
         user: { content: personal.content, version: 1 },
       });
+      let providerStarts = 0;
+      const invoke = () => ({ started: ++providerStarts });
+      await expect(worker.withRunPersonalizationFeature(invoke)).resolves.toEqual({ started: 1 });
       const initial = await settings.read(fixture.user.id);
       await settings.save(fixture.user.id, {
         requestId: "disable_personalization",
@@ -10345,6 +10348,10 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(preferences.updateTeam(personal)).rejects.toMatchObject({
         feature: "personalization",
       });
+      await expect(worker.withRunPersonalizationFeature(invoke)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      expect(providerStarts).toBe(1);
       await expect(worker.resolveForRun(personal)).resolves.toEqual({});
       await settings.save(fixture.user.id, {
         requestId: "enable_personalization",

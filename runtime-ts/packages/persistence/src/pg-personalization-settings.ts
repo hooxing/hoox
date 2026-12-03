@@ -14,7 +14,7 @@ import type {
   TeamPersonalizationView,
   TenantScope,
 } from "./ports.js";
-import { withTenantTransaction } from "./postgres.js";
+import { withTenantTransaction, withTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 
 async function personalizationEnabled(client: PoolClient): Promise<boolean> {
@@ -237,6 +237,17 @@ export class PgPersonalizationSettingsRepository
       if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "更新团队个性化设置");
     }
+  }
+
+  withRunPersonalizationFeature<T>(invoke: () => T): Promise<T> {
+    return withTransaction(
+      this.runtimePool,
+      async (client) => {
+        await requirePersonalization(client);
+        return invoke();
+      },
+      { readOnly: true },
+    );
   }
 
   async resolveForRun(input: { readonly scope: TenantScope }): Promise<RunPersonalizationSnapshot> {

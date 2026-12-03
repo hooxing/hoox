@@ -91,6 +91,7 @@ function harness(
     resolveForRun(input: {
       readonly scope: { readonly tenantId: TenantId; readonly userId: UserId };
     }): Promise<RunPersonalizationSnapshot>;
+    withRunPersonalizationFeature<T>(invoke: () => T): Promise<T>;
   }>,
   startupTimingDiagnostics?: RunStartupTimingDiagnosticsPort,
   phaseTimingDiagnostics?: RunPhaseTimingDiagnosticsPort,
@@ -306,6 +307,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     });
     const personalizations = {
       resolveForRun: vi.fn(async () => snapshot),
+      withRunPersonalizationFeature: async <T>(invoke: () => T) => invoke(),
     };
     const h = harness(
       [new ScriptedAgentSession(successfulEvents)],

@@ -188,6 +188,7 @@ interface WorkerDependencies {
         readonly userId: ReturnType<typeof userId>;
       };
     }): Promise<RunPersonalizationSnapshot>;
+    withRunPersonalizationFeature<T>(invoke: () => T): Promise<T>;
   }>;
 }
 
@@ -585,6 +586,16 @@ export class RunWorker {
                 },
               }) as Promise<RunPersonalizationSnapshot>,
           );
+    const personalizations = this.dependencies.personalizations;
+    const withPersonalizationInvocation =
+      personalizations !== undefined &&
+      (personalizationSnapshot?.user !== undefined || personalizationSnapshot?.team !== undefined)
+        ? <T>(invoke: () => T) => personalizations.withRunPersonalizationFeature(invoke)
+        : undefined;
+    const checkProviderFeaturePolicy =
+      withPersonalizationInvocation === undefined
+        ? undefined
+        : () => withPersonalizationInvocation(() => undefined);
     const preSession = await run.timings.measureStartup("pre_session_stop_point", () =>
       this.stopPoint(context, cancellation),
     );
@@ -601,6 +612,8 @@ export class RunWorker {
       run,
       sandboxes.ensureReady,
       personalizationSnapshot,
+      checkProviderFeaturePolicy,
+      withPersonalizationInvocation,
     );
     if (agentSupervisor !== undefined) {
       await run.timings.measureStartup("agent_supervisor_initialize", () =>
@@ -612,6 +625,8 @@ export class RunWorker {
         ensureSandboxReady: sandboxes.ensureReady,
         initialInputText: promptInput.text,
         personalizationSnapshot,
+        checkProviderFeaturePolicy,
+        withPersonalizationInvocation,
         agentSupervisor,
       }),
     );
@@ -641,7 +656,13 @@ export class RunWorker {
     );
     if (!isApplied(modelCheckpoint)) return await this.handleMutationFailure(modelCheckpoint);
 
-    const settled = await this.#runModelLoop(run, session, agentSupervisor, promptInput);
+    const settled = await this.#runModelLoop(
+      run,
+      session,
+      agentSupervisor,
+      promptInput,
+      checkProviderFeaturePolicy,
+    );
     if (settled.kind === "result") return settled.result;
     return await this.#finishSucceeded(run, settled.workspaceChange);
   }
@@ -691,6 +712,8 @@ export class RunWorker {
     run: ActiveRun,
     ensureSandboxReady: EnsureSandboxReady,
     personalizationSnapshot: RunPersonalizationSnapshot | undefined,
+    checkProviderFeaturePolicy: (() => Promise<void>) | undefined,
+    withPersonalizationInvocation: (<T>(invoke: () => T) => Promise<T>) | undefined,
   ): AgentSupervisor | undefined {
     if (this.options.subagentsEnabled !== true || this.dependencies.agentControl === undefined) {
       return undefined;
@@ -707,6 +730,7 @@ export class RunWorker {
         agentSnapshot.content.tools.mode === "configured"
           ? agentSnapshot.content.tools.externalTools.map((tool) => tool.versionId)
           : [],
+      ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
       onExternalToolResultUnknown: () => this.#requireExternalToolReconciliation(run),
       createSession: async (child) =>
         await this.dependencies.sessions.create({
@@ -727,6 +751,8 @@ export class RunWorker {
           playgroundMocks: snapshot.playgroundMocks,
           ...(snapshot.skills === undefined ? {} : { skillSnapshot: snapshot.skills }),
           ...(personalizationSnapshot === undefined ? {} : { personalizationSnapshot }),
+          ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
+          ...(withPersonalizationInvocation === undefined ? {} : { withPersonalizationInvocation }),
           ...(child.history === undefined ? {} : { threadActiveHistory: child.history }),
           onExternalToolSnapshotFailure: (code) => this.#stopForSnapshotFailure(run, code),
           onExternalToolResultUnknown: () => this.#requireExternalToolReconciliation(run),
@@ -752,11 +778,18 @@ export class RunWorker {
       readonly ensureSandboxReady: EnsureSandboxReady;
       readonly initialInputText: string;
       readonly personalizationSnapshot: RunPersonalizationSnapshot | undefined;
+      readonly checkProviderFeaturePolicy: (() => Promise<void>) | undefined;
+      readonly withPersonalizationInvocation: (<T>(invoke: () => T) => Promise<T>) | undefined;
       readonly agentSupervisor: AgentSupervisor | undefined;
     },
   ): Promise<WorkerAgentSessionPort> {
     const { context, scope, snapshot, cancellation, timings } = run;
-    const { personalizationSnapshot, agentSupervisor } = input;
+    const {
+      personalizationSnapshot,
+      checkProviderFeaturePolicy,
+      withPersonalizationInvocation,
+      agentSupervisor,
+    } = input;
     if (typeof snapshot.agent === "string") throw new Error(snapshot.agent);
     return this.dependencies.sessions.create({
       scope,
@@ -770,6 +803,8 @@ export class RunWorker {
       playgroundMocks: snapshot.playgroundMocks,
       ...(snapshot.skills === undefined ? {} : { skillSnapshot: snapshot.skills }),
       ...(personalizationSnapshot === undefined ? {} : { personalizationSnapshot }),
+      ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
+      ...(withPersonalizationInvocation === undefined ? {} : { withPersonalizationInvocation }),
       ...(timings.startupObserver === undefined ? {} : { startupTiming: timings.startupObserver }),
       ...(timings.phase === undefined ? {} : { phaseTiming: timings.phase }),
       ...(snapshot.contextThroughSequence === undefined
@@ -799,6 +834,7 @@ export class RunWorker {
     session: WorkerAgentSessionPort,
     agentSupervisor: AgentSupervisor | undefined,
     initialPrompt: AgentUserInput,
+    checkProviderFeaturePolicy: (() => Promise<void>) | undefined,
   ): Promise<
     | { readonly kind: "result"; readonly result: RunWorkerResult }
     | { readonly kind: "completed"; readonly workspaceChange?: ValidatedWorkspaceChange }
@@ -827,6 +863,7 @@ export class RunWorker {
       const preparedInput = await run.timings.measureStartup("prepare_input", () =>
         session.prepareInput(currentPrompt),
       );
+      await checkProviderFeaturePolicy?.();
       const modelAuthorization = await run.timings.measureStartup("model_authorization", () =>
         this.authorizeEffect(context, cancellation, modelEffect, {
           callId: modelCallId,

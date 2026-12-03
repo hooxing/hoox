@@ -146,7 +146,12 @@ class ProviderBindingDriftError extends Error {
 export class ModelContinuationRejectedError extends Error {
   readonly code = "MODEL_CONTINUATION_REJECTED" as const;
 
-  constructor(readonly reason: "tool_observation_incomplete" | "tool_effect_rejected") {
+  constructor(
+    readonly reason:
+      | "tool_observation_incomplete"
+      | "tool_effect_rejected"
+      | "feature_policy_changed",
+  ) {
     super("MODEL_CONTINUATION_REJECTED");
     this.name = "ModelContinuationRejectedError";
   }
@@ -512,6 +517,7 @@ export interface CreateSafePiSessionOptions {
   createToolObservationRecorder: Parameters<typeof createObservedSandboxTools>[2];
   /** durable Tool 配对失败后，在 Pi 发起下一次 Provider 请求前同步失败关闭。 */
   assertModelRequestAllowed?: () => void;
+  withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;
   suspendAfterTurn?: () => boolean;
   /** Runtime 独占的 turn_end 安全点；Pi 自带 compaction 仍保持关闭。 */
   prepareNextTurnHistory?: (
@@ -1233,11 +1239,27 @@ function providerGatedStream(
             : { headers: freezeProtocolRecord(binding.auth.headers) }),
           ...(binding.auth.env === undefined ? {} : { env: binding.auth.env }),
         });
-        const invoke = () =>
-          binding.streamSimple.call(binding.provider, binding.model, context, preparedOptions);
-        return options.withProviderInvocation === undefined
-          ? invoke()
-          : options.withProviderInvocation(invoke);
+        const invoke = () => {
+          assertInternalModelRequestAllowed();
+          options.assertModelRequestAllowed?.();
+          const stream = () =>
+            binding.streamSimple.call(binding.provider, binding.model, context, preparedOptions);
+          return options.withProviderInvocation === undefined
+            ? stream()
+            : options.withProviderInvocation(stream);
+        };
+        if (options.withPersonalizationInvocation === undefined) return invoke();
+        let started = false;
+        try {
+          // 快照非空时，共享锁覆盖同步的 Provider 启动入口，不持锁等待模型输出。
+          return await options.withPersonalizationInvocation(() => {
+            started = true;
+            return invoke();
+          });
+        } catch (error) {
+          if (started) throw error;
+          throw new ModelContinuationRejectedError("feature_policy_changed");
+        }
       } catch (error) {
         if (
           error instanceof ContextBudgetAdmissionError ||

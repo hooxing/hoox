@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { emailOTP, genericOAuth, type GenericOAuthConfig, phoneNumber } from "better-auth/plugins";
@@ -17,6 +18,10 @@ export interface IdentityProviderConfiguration {
 }
 
 export const customIdentityProviderId = "custom";
+const customOidcCallback = `/api/auth/callback/${customIdentityProviderId}`;
+const oidcMailboxProof = new AsyncLocalStorage<{
+  evidence?: { readonly accountId: string; readonly email: string };
+}>();
 export interface CustomIdentityProvider {
   readonly enabled: boolean;
   readonly displayName: string;
@@ -625,6 +630,9 @@ function customGenericOAuth(
         emailPattern.test(raw.email)
           ? raw.email
           : undefined;
+      const attempt = oidcMailboxProof.getStore();
+      const normalized = verifiedEmail && normalizeTeamInvitationEmail(verifiedEmail);
+      if (attempt && normalized) attempt.evidence = { accountId: key, email: normalized };
       return {
         ...(isOidc ? { sub: id } : { id }),
         name: typeof raw.name === "string" && raw.name.trim() ? raw.name : provider.displayName,
@@ -804,6 +812,26 @@ export function createEmbeddedBetterAuthOptions(input: {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          async after(session) {
+            const proof = oidcMailboxProof.getStore()?.evidence;
+            if (proof === undefined) return;
+            // 只消费本次已验签的邮箱声明；登录主体还必须绑定同一提供者账号及当前邮箱。
+            await input.database.query(
+              `INSERT INTO better_auth_mailbox_proofs(better_auth_user_id,verified_email)
+                SELECT identity.id,identity.email FROM better_auth_users identity
+                 JOIN better_auth_accounts account ON account.user_id=identity.id
+                  AND account.provider_id=$3 AND account.account_id=$4
+                 WHERE identity.id=$1 AND lower(identity.email)=$2 AND identity.email_verified
+                 FOR SHARE OF identity,account
+               ON CONFLICT(better_auth_user_id) DO UPDATE
+                 SET verified_email=EXCLUDED.verified_email,verified_at=EXCLUDED.verified_at`,
+              [session.userId, proof.email, customIdentityProviderId, proof.accountId],
+            );
+          },
+        },
+      },
       user: {
         create: {
           before: async (user) =>
@@ -874,7 +902,19 @@ export function createEmbeddedBetterAuthOptions(input: {
 export function createEmbeddedBetterAuth(
   input: Parameters<typeof createEmbeddedBetterAuthOptions>[0],
 ) {
-  return betterAuth(createEmbeddedBetterAuthOptions(input));
+  const auth = betterAuth(createEmbeddedBetterAuthOptions(input));
+  const handle = auth.handler;
+  auth.handler = auth.fetch = (request) => {
+    if (
+      request.method !== "GET" ||
+      new URL(request.url).pathname !== customOidcCallback ||
+      !input.configuration.customOidc?.enabled ||
+      input.configuration.customOidc.protocol !== "oidc"
+    )
+      return handle(request);
+    return oidcMailboxProof.run({}, () => handle(request));
+  };
+  return auth;
 }
 
 export type EmbeddedBetterAuth = ReturnType<typeof createEmbeddedBetterAuth>;

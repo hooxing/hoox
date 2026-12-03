@@ -10795,6 +10795,44 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           return "sent" as const;
         },
       });
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, enabled: boolean) =>
+        settings.save(owner.user.id, {
+          requestId: `mail_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam: 2 },
+          features: { ...initial.features, teams: enabled },
+        });
+      const expectUnpublished = async () => {
+        const state = await administrativePool.query(
+          `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+             AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+          [teamId, id],
+        );
+        expect(state.rows).toEqual([{ token_digest: null, status: "queued", lease_id: null }]);
+        expect(sent).toEqual([]);
+      };
+      let loads = 0;
+      await expect(
+        worker.deliverOne(async () => (++loads === 1 ? loadSender() : undefined)),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) await save(0, false);
+          return loadSender();
+        }),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      await expect(worker.deliverOne(loadSender)).resolves.toBe(false);
+      await save(1, true);
       const deliveries = await Promise.all([
         worker.deliverOne(loadSender),
         worker.deliverOne(loadSender),
@@ -10852,20 +10890,6 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
       const last = await invitations.createEmail({ ...command, commandId: "mail_create_three" });
       if (last.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${last.outcome}`);
-      await target.pool.query(
-        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
-        [owner.user.id],
-      );
-      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
-      const initial = await settings.read(owner.user.id);
-      const save = (generation: number, enabled: boolean) =>
-        settings.save(owner.user.id, {
-          requestId: `mail_settings_${generation}`,
-          expectedGeneration: generation,
-          team: { ...initial.team, maxMembersPerTeam: 2 },
-          features: { ...initial.features, teams: enabled },
-        });
-      await save(0, true);
       const shared = await invitations.createLink({ ...command, commandId: "mail_create_link" });
       if (shared.outcome !== "succeeded" || !shared.value.token) throw new Error("共享链接未创建");
       const joins = await Promise.all([
@@ -10893,7 +10917,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         lease_id=gen_random_uuid(),lease_until=statement_timestamp()-interval '1 minute' WHERE invitation_id=$1`,
         [unknown.value.id],
       );
-      await save(1, false);
+      await save(2, false);
       await expect(
         invitations.createEmail({ ...command, commandId: "mail_create_disabled" }),
       ).rejects.toMatchObject({ feature: "teams" });
@@ -10911,7 +10935,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         }));
       await expect(deliver()).resolves.toBe(false);
       expect(destinations).toEqual([]);
-      await save(2, true);
+      await save(3, true);
       for (let i = 0; i < 10 && (await deliver()); i++) {
         /* 领取批次有界。 */
       }

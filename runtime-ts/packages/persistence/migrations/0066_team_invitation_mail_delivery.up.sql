@@ -16,6 +16,14 @@ SELECT encode(invite.email_scope_digest,'hex') AS proof_digest
    AND job.status='sending' AND job.lease_until>statement_timestamp()
    AND job.lease_id::text=NULLIF(current_setting('app.team_mail_lease_id',true),'');
 
+CREATE VIEW team_invitation_mail_live_lease WITH (security_barrier=true) AS
+SELECT job.tenant_id,job.invitation_id FROM team_invitation_mail_outbox job
+ WHERE current_setting('app.team_link_mode',true)='mail_send'
+   AND job.tenant_id=NULLIF(current_setting('app.tenant_id',true),'')
+   AND job.invitation_id=NULLIF(current_setting('app.team_mail_delivery_id',true),'')
+   AND job.status='sending' AND job.lease_until>statement_timestamp()
+   AND job.lease_id::text=NULLIF(current_setting('app.team_mail_lease_id',true),'');
+
 DO $$
 DECLARE coordinator text := current_setting('app.team_coordinator_role');
         target text := $p$current_setting('app.team_link_mode',true)='mail_send'
@@ -33,16 +41,27 @@ BEGIN
   EXECUTE format($p$CREATE POLICY team_mail_outbox_delivery_scan ON team_invitation_mail_outbox FOR SELECT TO %I
     USING ((%s) AND ((%s) OR status NOT IN ('queued','sending')))$p$,coordinator,target,writable);
   EXECUTE format($p$CREATE POLICY team_mail_outbox_delivery_update ON team_invitation_mail_outbox FOR UPDATE TO %I
-    USING ((%s) AND (%s)) WITH CHECK ((%s) AND status<>'queued'
+    USING ((%s) AND (%s) AND (NULLIF(current_setting('app.team_mail_unpublished_digest',true),'') IS NULL
+      OR (status='sending' AND lease_until>statement_timestamp()
+          AND lease_id::text=NULLIF(current_setting('app.team_mail_lease_id',true),''))))
+    WITH CHECK ((%s) AND (status<>'queued' OR NULLIF(current_setting('app.team_mail_unpublished_digest',true),'') IS NOT NULL)
       AND (status<>'sending' OR lease_id::text=NULLIF(current_setting('app.team_mail_lease_id',true),'')))$p$,coordinator,target,writable,target);
   EXECUTE format('CREATE POLICY team_mail_invitation_delivery_read ON team_link_invitations FOR SELECT TO %I USING (%s)',coordinator,invitation);
   EXECUTE format($p$CREATE POLICY team_mail_invitation_delivery_digest ON team_link_invitations FOR UPDATE TO %I
-    USING ((%s) AND token_digest IS NULL AND num_nonnulls(revoked_at,accepted_user_id,ignored_at)=0
-      AND expires_at>statement_timestamp())
-    WITH CHECK ((%s) AND token_digest IS NOT NULL AND num_nonnulls(revoked_at,accepted_user_id,ignored_at)=0)$p$,coordinator,invitation,invitation);
+    USING ((%s) AND num_nonnulls(revoked_at,accepted_user_id,ignored_at)=0
+      AND expires_at>statement_timestamp() AND (
+        token_digest IS NULL OR (
+          token_digest=decode(NULLIF(current_setting('app.team_mail_unpublished_digest',true),''),'hex')
+          AND EXISTS (SELECT 1 FROM team_invitation_mail_live_lease lease
+            WHERE lease.tenant_id=team_link_invitations.tenant_id AND lease.invitation_id=team_link_invitations.id)
+        )))
+    WITH CHECK ((%s) AND num_nonnulls(revoked_at,accepted_user_id,ignored_at)=0 AND (
+      (token_digest IS NOT NULL AND NULLIF(current_setting('app.team_mail_unpublished_digest',true),'') IS NULL)
+      OR (token_digest IS NULL AND NULLIF(current_setting('app.team_mail_unpublished_digest',true),'') IS NOT NULL)
+    ))$p$,coordinator,invitation,invitation);
   EXECUTE format('GRANT UPDATE(status,lease_id,lease_until) ON team_invitation_mail_outbox TO %I',coordinator);
   EXECUTE format('GRANT UPDATE(token_digest) ON team_link_invitations TO %I',coordinator);
-  EXECUTE format('GRANT SELECT ON team_invitation_mail_delivery_scope,team_invitation_mail_delivery_queue TO %I',coordinator);
+  EXECUTE format('GRANT SELECT ON team_invitation_mail_delivery_scope,team_invitation_mail_delivery_queue,team_invitation_mail_live_lease TO %I',coordinator);
 END $$;
 
 ALTER POLICY team_link_invitation_view_proof ON team_link_invitations USING (

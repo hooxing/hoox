@@ -66,11 +66,18 @@ export class PgTeamInvitationMailOutbox {
       const delivery = await this.prepare();
       if (delivery === undefined) return false;
       if (delivery === "settled") return true;
+      const sender = await loadSender();
+      if (!sender) {
+        await this.deferUnpublished(delivery);
+        return false;
+      }
       let acceptedEffect: { readonly completion: Promise<IdentityMailDelivery> } | undefined;
       try {
-        acceptedEffect = await this.beginSend(delivery, loadSender);
+        acceptedEffect = await this.beginSend(delivery, sender);
       } catch (error) {
         if (!(error instanceof UserAppFeatureDisabledError)) throw error;
+        await this.deferUnpublished(delivery);
+        return false;
       }
       const status = (await acceptedEffect?.completion) ?? "failed";
       await this.settle(delivery, status);
@@ -145,10 +152,7 @@ export class PgTeamInvitationMailOutbox {
     });
   }
 
-  private beginSend(
-    delivery: PreparedMail,
-    loadSender: () => Promise<TeamInvitationMailSender | undefined>,
-  ) {
+  private beginSend(delivery: PreparedMail, sender: TeamInvitationMailSender) {
     return withTransaction(this.pool, async (client) => {
       await requireTeamPolicy(client);
       await lockTeamMembership(client, delivery.tenant_id);
@@ -162,8 +166,6 @@ export class PgTeamInvitationMailOutbox {
       const row = await deliveryDetails(client, delivery);
       const digest = createHash("sha256").update(Buffer.from(delivery.token, "base64url")).digest();
       if (row?.token_digest?.equals(digest) !== true) return undefined;
-      const sender = await loadSender();
-      if (!sender) return undefined;
       // 提交摘要后，仍在团队和功能栅栏内开始不可逆动作，不持数据库事务等待 SMTP 结果。
       const completion = sender
         .send({
@@ -174,6 +176,46 @@ export class PgTeamInvitationMailOutbox {
         })
         .catch(() => "unknown" as const);
       return { completion };
+    });
+  }
+
+  private async deferUnpublished(delivery: PreparedMail): Promise<void> {
+    await withTransaction(this.pool, async (client) => {
+      await lockTeamMembership(client, delivery.tenant_id);
+      await selectDeliveryScope(client, delivery, delivery.leaseId);
+      const key = [delivery.tenant_id, delivery.invitation_id, delivery.leaseId];
+      const lease = await client.query(
+        `SELECT 1 FROM team_invitation_mail_outbox WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3
+          AND status='sending' AND lease_until>statement_timestamp() FOR UPDATE`,
+        key,
+      );
+      if (lease.rowCount !== 1) return;
+      const row = await deliveryDetails(client, delivery);
+      const digest = createHash("sha256").update(Buffer.from(delivery.token, "base64url")).digest();
+      if (row?.token_digest?.equals(digest) === true) {
+        // 只有仍持有未发布明文与本轮租约的执行者可以抹掉摘要并回队。
+        await client.query("SELECT set_config('app.team_mail_unpublished_digest',$1,true)", [
+          digest.toString("hex"),
+        ]);
+        const cleared = await client.query(
+          "UPDATE team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2 AND token_digest=$3",
+          [delivery.tenant_id, delivery.invitation_id, digest],
+        );
+        if (cleared.rowCount === 1) {
+          const requeued = await client.query(
+            `UPDATE team_invitation_mail_outbox SET status='queued',lease_id=NULL,lease_until=NULL
+              WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3 AND status='sending'`,
+            key,
+          );
+          if (requeued.rowCount !== 1) throw new Error("团队邀请投递回队丢失租约");
+          return;
+        }
+      }
+      await client.query(
+        `UPDATE team_invitation_mail_outbox SET status='failed',lease_id=NULL,lease_until=NULL
+          WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3 AND status='sending'`,
+        key,
+      );
     });
   }
 

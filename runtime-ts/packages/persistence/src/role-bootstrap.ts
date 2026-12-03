@@ -24,6 +24,7 @@ const teamLinkTables = [
 const teamDeliveryViews = [
   "team_invitation_mail_delivery_scope",
   "team_invitation_mail_delivery_queue",
+  "team_invitation_mail_live_lease",
 ] as const;
 const teamEmailViews = [
   "team_invitation_actor_mailbox",

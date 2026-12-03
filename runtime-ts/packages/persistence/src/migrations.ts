@@ -59,6 +59,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [53, "admin_published_skill_count"],
   [54, "admin_statistics_skill_rls"],
   [55, "user_app_settings"],
+  [56, "user_app_feature_settings"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

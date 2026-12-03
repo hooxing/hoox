@@ -20,4 +20,8 @@ export * from "../pg-integration-admin.js";
 export * from "../pg-sandbox-configuration.js";
 export * from "../pg-skill-publication.js";
 export * from "../skill-publication-object-store.js";
+export {
+  PgUserAppFeatureSettingsRepository,
+  UserAppFeatureSettingsError,
+} from "../pg-user-app-features.js";
 export { PgUserAppRepository, UserAppSettingsError } from "../pg-user-app.js";

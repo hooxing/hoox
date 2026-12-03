@@ -29,6 +29,7 @@ import {
   PgAdminAccessTokenRepository,
   PgBrandingRepository,
   PgUserAppRepository,
+  PgUserAppFeatureSettingsRepository,
   PgIntegrationAdminRepository,
   PgAdminRunExplorerRepository,
   PgAgentDefinitionRepository,
@@ -205,6 +206,7 @@ async function assembleRealService(
         : { demoReleaseId: configuration.demoReleaseId }),
       branding: new PgBrandingRepository(controlPool),
       userApp: new PgUserAppRepository(controlPool),
+      teamCreatorDirectory: new PgUserAppFeatureSettingsRepository(controlPool),
       integrations: new PgIntegrationAdminRepository(
         controlPool,
         configuration.providerSecrets.webhookSecretEncryptionKey === undefined

@@ -3937,6 +3937,12 @@ async function assertActiveRuntimeWhitelist(
   if (await tableExists(client, context.schema, "team_link_scope_proof"))
     for (const view of teamLinkScopeViews)
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
+    await assertFeatureViewPrivileges(client, context, "user_app_skill_center_write_gate", [
+      context.runtimeRole,
+      evaluationRoleName(context.runtimeRole),
+    ]);
+  }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -3996,6 +4002,7 @@ async function assertFeatureViewPrivileges(
       [
         context.adminControlRole,
         context.runtimeRole,
+        evaluationRoleName(context.runtimeRole),
         context.skillPublisherRole,
         context.workerCoordinatorRole,
         context.teamCoordinatorRole,
@@ -6084,6 +6091,12 @@ export async function bootstrapRuntimeAccessOnClient(
   await grantSkillPublisherAccess(client, context);
   await grantTeamCoordinatorAccess(client, context);
   await grantAdminControlAccess(client, context);
+  if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER POLICY feature_settings_view_lock ON ${schema}.user_app_feature_settings TO ${migrator};
+      ALTER VIEW ${schema}.user_app_skill_center_write_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_skill_center_write_gate TO ${role},${quoteIdentifier(evaluationRoleName(context.runtimeRole))}`);
+  }
   await assertActiveRuntimeWhitelist(client, context);
   await assertWebhookBoundary(client, context, staleSchedulerRoles);
   await assertEvaluationRoleSafe(client, context.runtimeRole);

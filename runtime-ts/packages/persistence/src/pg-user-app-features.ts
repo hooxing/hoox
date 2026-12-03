@@ -82,6 +82,19 @@ export async function readUserAppFeatures(
   return mapFeatures(row);
 }
 
+export async function readSkillCenterGate(client: PoolClient, writes: boolean): Promise<boolean> {
+  await lockUserAppFeatures(client, ["skillCenter"], "shared");
+  const {
+    rows: [gate],
+  } = await client.query<{ enabled: boolean }>(
+    writes
+      ? "SELECT enabled FROM user_app_skill_center_write_gate"
+      : "SELECT skill_center AS enabled FROM public_user_app_features",
+  );
+  if (!gate) throw new PersistenceError("UNAVAILABLE", "技能中心功能策略缺失");
+  return gate.enabled;
+}
+
 export class PgUserAppFeatureSettingsRepository {
   constructor(private readonly pool: Pool) {}
 

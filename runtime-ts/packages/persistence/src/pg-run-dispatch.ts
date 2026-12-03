@@ -21,6 +21,7 @@ import {
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
+import { UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
@@ -249,6 +250,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
     } catch (error) {
       if (error instanceof RunAgentUnavailableError)
         return { outcome: "agent_revision_unavailable" };
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof SkillSnapshotUnavailableError) {
         return { outcome: "skill_not_available" };
       }

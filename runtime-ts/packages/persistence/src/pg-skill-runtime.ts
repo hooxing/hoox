@@ -13,6 +13,7 @@ import { assertRunSkillSnapshot, digestRunSkillSnapshot, SkillRuntimeError } fro
 import type { Pool, PoolClient } from "pg";
 import { assertBlobRef, type BlobStore, type StableBlobRef } from "./blob-store.js";
 import { PersistenceError } from "./errors.js";
+import { readSkillCenterGate, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { withTenantTransaction } from "./postgres.js";
 
 interface SnapshotRow {
@@ -51,7 +52,7 @@ export async function readRunSkillSnapshot(
   tenantId: string,
   runId: string,
 ): Promise<RunSkillSnapshot> {
-  const snapshot = await client.query<{
+  const snapshotResult = await client.query<{
     readonly snapshot_digest: string;
     readonly explicit_invocation_name: string | null;
     readonly explicit_args: string | null;
@@ -60,7 +61,7 @@ export async function readRunSkillSnapshot(
        FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
     [tenantId, runId],
   );
-  const row = snapshot.rows[0];
+  const row = snapshotResult.rows[0];
   if (row === undefined) {
     // 迁移前 Run 没有发起用户快照，只能保持固定空目录，不能反查当前安装。
     return Object.freeze({
@@ -83,7 +84,7 @@ export async function readRunSkillSnapshot(
       WHERE tenant_id=$1 AND run_id=$2 ORDER BY ordinal`,
     [tenantId, runId],
   );
-  return Object.freeze({
+  const snapshot: RunSkillSnapshot = Object.freeze({
     schemaVersion: 1,
     digest: row.snapshot_digest,
     items: Object.freeze(
@@ -108,6 +109,22 @@ export async function readRunSkillSnapshot(
           }),
         }),
   });
+  if (
+    !snapshot.items.some(({ source }) => source === "tenant") ||
+    (await readSkillCenterGate(client, true))
+  )
+    return snapshot;
+  assertRunSkillSnapshot(snapshot);
+  const agentOnly = Object.freeze(snapshot.items.filter(({ source }) => source === "agent"));
+  const explicit = snapshot.explicitInvocation;
+  const active = {
+    items: agentOnly,
+    ...(explicit !== undefined &&
+    agentOnly.some(({ invocationName }) => invocationName === explicit.invocationName)
+      ? { explicitInvocation: explicit }
+      : {}),
+  };
+  return Object.freeze({ schemaVersion: 1, digest: digestRunSkillSnapshot(active), ...active });
 }
 
 /** 调用方必须在创建 Run（或预留 fallback Run 身份）的同一个事务中调用。 */
@@ -123,6 +140,8 @@ export async function createRunSkillSnapshot(
   },
 ): Promise<void> {
   const agentVersions = input.agentSkillVersions ?? [];
+  const wantsTenantSkills = input.includeTenantSkills !== false;
+  const tenantSkillsEnabled = wantsTenantSkills && (await readSkillCenterGate(client, true));
   // 在同一个读视图按调用名排除被覆盖的安装，再校验实际生效的目录。
   const { rows } = await client.query<SnapshotRow>(
     `WITH agent_skills AS (
@@ -160,7 +179,7 @@ export async function createRunSkillSnapshot(
       input.tenantId,
       agentVersions.map((ref) => ref.skillId),
       agentVersions.map((ref) => ref.version),
-      input.includeTenantSkills !== false,
+      tenantSkillsEnabled,
     ],
   );
   const agentRows = rows.filter((row) => row.source === "agent");
@@ -175,6 +194,15 @@ export async function createRunSkillSnapshot(
       throw new AgentSkillSnapshotUnavailableError();
     throw error;
   }
+  if (
+    wantsTenantSkills &&
+    !tenantSkillsEnabled &&
+    input.explicitInvocation &&
+    !rows.some(
+      ({ invocation_name }) => invocation_name === input.explicitInvocation?.invocationName,
+    )
+  )
+    throw new UserAppFeatureDisabledError("skillCenter");
   const snapshotDigest = snapshotDigestFor(rows, input.explicitInvocation);
   const inserted = await client.query(
     `INSERT INTO run_skill_snapshots(
@@ -298,7 +326,13 @@ export class PgSkillRuntimeRepository implements SkillRuntimeRepository {
       { tenantId: input.binding.tenantId },
       async (client) => {
         await requireActiveFence(client, input.binding);
-        const target = await readTarget(client, input.binding, input.invocationName);
+        const tenantSkillsEnabled = await readSkillCenterGate(client, false);
+        const target = await readTarget(
+          client,
+          input.binding,
+          input.invocationName,
+          tenantSkillsEnabled,
+        );
         const invocationId =
           input.source === "explicit" ? "explicit" : `tool:${String(input.callId)}`;
         const existing = await client.query<{
@@ -367,6 +401,21 @@ export class PgSkillRuntimeRepository implements SkillRuntimeRepository {
   ): Promise<void> {
     await withTenantTransaction(this.pool, { tenantId: input.binding.tenantId }, async (client) => {
       await requireActiveFence(client, input.binding);
+      if (input.status === "loaded" && !(await readSkillCenterGate(client, false))) {
+        const owner = await client.query<{ source: string }>(
+          `SELECT item.source FROM skill_invocations invocation
+            JOIN run_skill_snapshot_items item ON item.tenant_id=invocation.tenant_id
+             AND item.run_id=invocation.run_id AND item.invocation_name=invocation.invocation_name
+           WHERE invocation.tenant_id=$1 AND invocation.run_id=$2 AND invocation.attempt_id=$3 AND invocation.invocation_id=$4`,
+          [
+            input.binding.tenantId,
+            input.binding.runId,
+            input.binding.attemptId,
+            input.invocationId,
+          ],
+        );
+        if (owner.rows[0]?.source !== "agent") throw new SkillRuntimeError("SKILL_REVOKED");
+      }
       const result = await client.query<{
         readonly status: string;
         readonly instruction_digest: string | null;
@@ -418,16 +467,20 @@ export class PgSkillRuntimeRepository implements SkillRuntimeRepository {
       { tenantId: input.binding.tenantId },
       async (client) => {
         await requireActiveFence(client, input.binding);
+        const tenantSkillsEnabled = await readSkillCenterGate(client, false);
         const names = await client.query<{ readonly invocation_name: string }>(
-          `SELECT invocation_name FROM skill_invocations
-            WHERE tenant_id=$1 AND run_id=$2 AND status='loaded'
-            GROUP BY invocation_name
-            ORDER BY invocation_name COLLATE "C"`,
-          [input.binding.tenantId, input.binding.runId],
+          `SELECT invocation.invocation_name FROM skill_invocations invocation
+            JOIN run_skill_snapshot_items item ON item.tenant_id=invocation.tenant_id
+             AND item.run_id=invocation.run_id AND item.invocation_name=invocation.invocation_name
+            WHERE invocation.tenant_id=$1 AND invocation.run_id=$2 AND invocation.status='loaded'
+              AND (item.source='agent' OR $3::boolean)
+            GROUP BY invocation.invocation_name
+            ORDER BY invocation.invocation_name COLLATE "C"`,
+          [input.binding.tenantId, input.binding.runId, tenantSkillsEnabled],
         );
         return await Promise.all(
           names.rows.map(async (row) => ({
-            ...(await readTarget(client, input.binding, row.invocation_name)),
+            ...(await readTarget(client, input.binding, row.invocation_name, tenantSkillsEnabled)),
             invocationId: `materialize:${row.invocation_name}`,
           })),
         );
@@ -461,6 +514,7 @@ async function readTarget(
   client: PoolClient,
   binding: SkillExecutionBinding,
   invocationName: string,
+  tenantSkillsEnabled: boolean,
 ): Promise<Omit<SkillInvocationTarget, "invocationId">> {
   const item = await client.query<{
     readonly invocation_name: string;
@@ -478,8 +532,9 @@ async function readTarget(
        JOIN skills skill ON skill.id=item.skill_id
        JOIN skill_versions version
          ON version.skill_id=item.skill_id AND version.version=item.skill_version
-      WHERE item.tenant_id=$1 AND item.run_id=$2 AND item.invocation_name=$3`,
-    [binding.tenantId, binding.runId, invocationName],
+      WHERE item.tenant_id=$1 AND item.run_id=$2 AND item.invocation_name=$3
+        AND (item.source='agent' OR $4::boolean)`,
+    [binding.tenantId, binding.runId, invocationName, tenantSkillsEnabled],
   );
   const row = item.rows[0];
   if (row === undefined) throw new SkillRuntimeError("SKILL_NOT_INSTALLED");

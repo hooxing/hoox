@@ -111,7 +111,18 @@ export async function grantEvaluationAccess(
         [context.schema],
       )
     ).rows[0]?.present === true;
-  const schemaReads = hasLegacyAvailability ? [...reads, "agent_definition_tenants"] : reads;
+  const hasSkillGate =
+    (
+      await client.query<{ present: boolean }>(
+        `SELECT to_regclass(format('%I.user_app_skill_center_write_gate',$1::text)) IS NOT NULL AS present`,
+        [context.schema],
+      )
+    ).rows[0]?.present === true;
+  const schemaReads = [
+    ...reads,
+    ...(hasLegacyAvailability ? ["agent_definition_tenants"] : []),
+    ...(hasSkillGate ? ["user_app_skill_center_write_gate"] : []),
+  ];
   const activeReads = hasAttachmentProxy
     ? ([
         ...schemaReads,

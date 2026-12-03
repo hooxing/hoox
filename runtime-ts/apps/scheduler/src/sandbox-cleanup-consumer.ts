@@ -5,6 +5,7 @@ import {
   SandboxRuntimeError,
 } from "@hoox/sandbox";
 import type { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
+import { SandboxPollingLoop } from "./sandbox-polling.js";
 
 export interface SandboxCleanupResolver {
   settle(
@@ -129,44 +130,8 @@ export class SandboxCleanupConsumer {
  * 可关闭轮询器只在单一、显式租户内消费。跨租户扫描属于后续 dispatch/调度编排，
  * 不能借由绕过 RLS 的数据库查询混入此消费者。
  */
-export class SandboxCleanupPollingLoop {
-  private stopping = false;
-  private timer: NodeJS.Timeout | undefined;
-  private inFlight: Promise<void> | undefined;
-
-  constructor(
-    private readonly consumer: SandboxCleanupConsumer,
-    private readonly tenantId: string,
-    private readonly intervalMs: number,
-  ) {
-    if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
-      throw new TypeError("cleanup 轮询间隔无效");
-    }
-  }
-
-  start(): void {
-    if (this.timer !== undefined || this.stopping) return;
-    const tick = () => {
-      if (this.stopping || this.inFlight !== undefined) return;
-      this.inFlight = this.consumer
-        .drainTenant(this.tenantId)
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          this.inFlight = undefined;
-        });
-    };
-    tick();
-    this.timer = setInterval(tick, this.intervalMs);
-    this.timer.unref();
-  }
-
-  async close(): Promise<void> {
-    this.stopping = true;
-    if (this.timer !== undefined) clearInterval(this.timer);
-    await this.consumer.close();
-    await this.inFlight;
+export class SandboxCleanupPollingLoop extends SandboxPollingLoop {
+  constructor(consumer: SandboxCleanupConsumer, tenantId: string, intervalMs: number) {
+    super(consumer, tenantId, intervalMs, "cleanup 轮询间隔无效");
   }
 }

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import * as sandbox from "@hoox/sandbox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assembleModelWireTraceIfEnabled,
@@ -290,6 +291,22 @@ describe("Agent Worker 进程入口", () => {
     });
     expect(projected.API_JWT_SIGNING_KEYS).toBeUndefined();
     expect(JSON.stringify(projected)).not.toContain("api-only-secret-canary");
+  });
+
+  it("部署 Provider 选择由共享 Sandbox 边界决定", () => {
+    using select = vi.spyOn(sandbox, "parseSandboxProviderSelection").mockReturnValueOnce({
+      defaultProviderKey: "tencent-ags",
+      enabledProviderKeys: [],
+    });
+    const env = productionEnvironment();
+
+    expect(parseWorkerProcessEnvironment(env).sandbox).toMatchObject({
+      defaultProviderKey: "tencent-ags",
+      enabledProviderKeys: [],
+    });
+    expect(select).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ CUBESANDBOX_API_URL: env.CUBESANDBOX_API_URL }),
+    );
   });
 
   it.each([

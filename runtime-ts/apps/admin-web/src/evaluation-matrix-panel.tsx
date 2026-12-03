@@ -14,7 +14,6 @@ import {
   formatLatencyMs,
   formatPassRate,
   formatPassRateDelta,
-  formatTimestamp,
   formatUsageCosts,
   formatUsageTokens,
   isAuthDenied,
@@ -23,12 +22,13 @@ import {
 } from "./evaluation-redesign-session.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import {
-  RevisionLabel,
   formatRevisionLabel,
   formatRevisionTooltip,
   lookupRevisionLabel,
+  RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 
 const MAX_MATRIX_COLUMNS = 6;
 

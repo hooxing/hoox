@@ -20,6 +20,12 @@ import {
   type RunSummaryDto,
   type RunTrajectoryPageDto,
 } from "./run-explorer-api.js";
+import { settle } from "./testing/query-client-registry.js";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const { trackQueryClients } = await import("./testing/query-client-registry.js");
+  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
+});
 
 const roots: Root[] = [];
 const secret = "SECRET-模型正文";
@@ -142,10 +148,6 @@ function render(element: React.ReactElement): HTMLDivElement {
   roots.push(root);
   act(() => root.render(element));
   return container;
-}
-
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index += 1) await act(async () => Promise.resolve());
 }
 
 function button(container: HTMLElement, text: string): HTMLButtonElement {
@@ -758,7 +760,7 @@ describe("运行详情", () => {
     const container = render(
       <RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" live />,
     );
-    await settle();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(container.textContent).toContain("排队中");
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(container.textContent).toContain("等待回答");
@@ -779,7 +781,7 @@ describe("运行详情", () => {
     const container = render(
       <RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" live />,
     );
-    await settle();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(container.textContent).toContain("模型回复");
     expect(container.textContent).not.toContain(secret);

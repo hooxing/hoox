@@ -22,7 +22,6 @@ import {
   evidenceStatusInfo,
   formatCoverageBadge,
   formatLatencyMs,
-  formatTimestamp,
   formatUsageCosts,
   formatUsageTokens,
   isAuthDenied,
@@ -32,6 +31,7 @@ import {
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import { RevisionLabel, type RevisionLabelEntry } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 
 type TrajectoryData = EvaluationRedesignResponse<"getCaseTrajectory">["data"];
 type TrajectoryEvent = TrajectoryData["events"][number];

@@ -9,6 +9,7 @@ export * from "./e2b-gateway.js";
 export * from "./errors.js";
 export type * from "./lifecycle.js";
 export * from "./provider-registry.js";
+export { parseSandboxProviderSelection } from "./provider-selection.js";
 export * from "./tencent-ags-config.js";
 export * from "./tencent-ags-gateway.js";
 export type * from "./types.js";

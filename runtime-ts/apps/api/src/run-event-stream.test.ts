@@ -86,21 +86,48 @@ describe("Run SSE 生命周期", () => {
   });
 
   it("通知缺失也会定时补读，定期续连保留已发送游标", async () => {
-    const read = vi.fn(async () => readValue([0]));
-    const unwatch = vi.fn();
-    const stream = await openRunEventStream({
-      cursor: { after: -1 },
-      signal: new AbortController().signal,
-      read,
-      watch: () => unwatch,
-      publicType: (kind) => kind,
-      retryMs: 5,
-      lifetimeMs: 1,
-    });
-    let text = "";
-    for await (const chunk of stream) text += chunk;
-    expect(frames(text).at(-1)).toEqual({ reason: "renew" });
-    expect(unwatch).toHaveBeenCalledOnce();
+    // 假时钟：补读由 retryMs 驱动，续连由 lifetimeMs 驱动，不依赖真实墙钟的快慢。
+    vi.useFakeTimers();
+    try {
+      const events = [0];
+      const read = vi.fn(async (after: number) =>
+        readValue(
+          events.filter((sequence) => sequence > after),
+          "running",
+        ),
+      );
+      const unwatch = vi.fn();
+      const stream = await openRunEventStream({
+        cursor: { after: -1 },
+        signal: new AbortController().signal,
+        read,
+        watch: () => unwatch,
+        publicType: (kind) => kind,
+        retryMs: 5,
+        lifetimeMs: 50,
+      });
+      let text = "";
+      const consumed = (async () => {
+        for await (const chunk of stream) text += chunk;
+      })();
+      // 没有任何唤醒，仅靠定时器补读：读取游标应从 -1 前进到 0，并看到新事件 1。
+      await vi.advanceTimersByTimeAsync(5);
+      expect(read.mock.calls.map(([after]) => after)).toEqual([-1, 0]);
+      events.push(1);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(read.mock.calls.at(-1)?.[0]).toBe(0);
+      await vi.advanceTimersByTimeAsync(50);
+      await consumed;
+
+      expect(frames(text).at(-1)).toEqual({ reason: "renew" });
+      expect(text).toContain("id: attempt_1-0\nevent: run-events");
+      expect(text).toContain("id: attempt_1-1\nevent: run-events");
+      // 续连结束前最后一次补读使用的游标必须是已发送的最后序号 1，不回退到 -1 或 0。
+      expect(read.mock.calls.at(-1)?.[0]).toBe(1);
+      expect(unwatch).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("无事件时只发送初始与变更快照，空闲发送不占游标的心跳", async () => {

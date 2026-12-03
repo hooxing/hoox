@@ -24,6 +24,7 @@ import {
   ToolOutlined,
 } from "@ant-design/icons";
 import type { SkillPublicationStatus } from "@hoox/protocol";
+import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
@@ -40,7 +41,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
-import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
+import { ADMIN_OPERATION_FAILED_MESSAGE } from "./admin-error-message.js";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import {
@@ -55,8 +56,8 @@ import {
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
-  AdminControlApi,
   type AdminControlAccess,
+  AdminControlApi,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
   resolveAdminActorDisplayName,
@@ -73,10 +74,10 @@ import { ExternalToolsPage } from "./external-tools.js";
 import { InstallationProgress } from "./installation-progress.js";
 import { IntegrationApiKeysPage } from "./integration-api-keys.js";
 import { IntegrationWebhooksPage } from "./integration-webhooks.js";
+import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
 import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
-import { PlatformBuildInfo } from "./platform-build-info.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
 import { extractSkillMetadataPrefill, SkillMetadataError } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
@@ -143,7 +144,7 @@ function prepareCreateMetadata(form: CreateFormState): CreateFormState {
 function presentError(reason: unknown): AdminApiError {
   return reason instanceof AdminApiError
     ? reason
-    : new AdminApiError("操作未完成，请刷新后重试。", 0, true);
+    : new AdminApiError(ADMIN_OPERATION_FAILED_MESSAGE, 0, true);
 }
 
 function formatDate(value: string): string {

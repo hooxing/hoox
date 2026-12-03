@@ -23,7 +23,7 @@ export const workspaceDependencyRules = Object.freeze({
     "@hoox/admin-control-api": Object.freeze(["@hoox/skill-admin-api"]),
   }),
   /**
-   * 运行时依赖（dependencies）的禁止边：契约与纯领域包不得依赖模型内核、Sandbox Provider
+   * 运行时依赖（dependencies、optionalDependencies）的禁止边：契约与纯领域包不得依赖模型内核、Sandbox Provider
    * 或持久化实现；模型内核适配器只经 Tool Router 获得工具，不直接持有 Sandbox Provider。
    * devDependencies 只服务测试装配，不计入运行时方向。
    */
@@ -148,25 +148,55 @@ function declaredNames(manifest, fields) {
   return new Set(fields.flatMap((field) => Object.keys(manifest[field] ?? {})));
 }
 
+function findRuntimeDependencyCycles(graph) {
+  const issues = [];
+  const visited = new Set();
+  const active = new Map();
+  const path = [];
+
+  function visit(name) {
+    const position = active.get(name);
+    if (position !== undefined) {
+      const cycle = [...path.slice(position), name];
+      issues.push(`Workspace 运行依赖形成循环：${cycle.join(" → ")}`);
+      return;
+    }
+    if (visited.has(name)) return;
+    visited.add(name);
+    active.set(name, path.length);
+    path.push(name);
+    for (const dependency of graph.get(name)) visit(dependency);
+    path.pop();
+    active.delete(name);
+  }
+
+  for (const name of [...graph.keys()].sort()) visit(name);
+  return issues;
+}
+
 export function validateWorkspaceDependencies(input, rules = workspaceDependencyRules) {
   const issues = [];
   const workspaceKinds = new Map(
     input.workspaces.map((workspace) => [workspace.name, workspace.kind]),
   );
+  const runtimeGraph = new Map();
   const rootDevelopmentNames = declaredNames(input.rootManifest, [
     "dependencies",
     "devDependencies",
   ]);
 
   for (const workspace of input.workspaces) {
-    const runtimeNames = declaredNames(workspace.manifest, [
+    const runtimeDependencyNames = declaredNames(workspace.manifest, [
       "dependencies",
-      "peerDependencies",
       "optionalDependencies",
+    ]);
+    const runtimeNames = new Set([
+      ...runtimeDependencyNames,
+      ...declaredNames(workspace.manifest, ["peerDependencies"]),
     ]);
     const developmentNames = declaredNames(workspace.manifest, ["devDependencies"]);
 
-    // 1. 未声明依赖：生产源码只能使用本包 dependencies；测试源码额外允许 devDependencies 与根工具链。
+    // 1. 未声明依赖：生产源码只能使用本包运行依赖；测试源码额外允许 devDependencies 与根工具链。
     for (const file of workspace.files) {
       const testSource = isTestSource(file.path);
       for (const specifier of file.specifiers) {
@@ -186,11 +216,12 @@ export function validateWorkspaceDependencies(input, rules = workspaceDependency
       }
     }
 
-    const runtimeDependencyNames = declaredNames(workspace.manifest, ["dependencies"]);
+    runtimeGraph.set(
+      workspace.name,
+      [...runtimeDependencyNames].filter((name) => workspaceKinds.has(name)).sort(),
+    );
     // 2. 依赖方向：以 package.json 声明为准，避免只靠导入扫描漏掉“声明但暂未使用”的反向边。
-    const internalDependencies = [
-      ...declaredNames(workspace.manifest, ["dependencies", "devDependencies"]),
-    ]
+    const internalDependencies = [...new Set([...runtimeDependencyNames, ...developmentNames])]
       .filter((name) => workspaceKinds.has(name))
       .sort();
     for (const dependency of internalDependencies) {
@@ -213,6 +244,7 @@ export function validateWorkspaceDependencies(input, rules = workspaceDependency
     }
   }
 
+  issues.push(...findRuntimeDependencyCycles(runtimeGraph));
   return [...new Set(issues)].sort();
 }
 
@@ -223,5 +255,5 @@ export function validateWorkspaceDependencyContract() {
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const issues = validateWorkspaceDependencyContract();
   if (issues.length > 0) throw new Error(issues.join("\n"));
-  console.info("Workspace 依赖声明与依赖方向验证通过");
+  console.info("Workspace 依赖声明、依赖方向与运行依赖无环验证通过");
 }

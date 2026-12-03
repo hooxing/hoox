@@ -3478,22 +3478,23 @@ describe("Fastify API 契约", () => {
       headers: { authorization: "Bearer token-a" },
       signal: controller.signal,
     });
-    const reader = response.body?.getReader();
-    if (reader === undefined) throw new Error("缺少实时响应正文");
+    if (response.body === null) throw new Error("缺少实时响应正文");
+    const frames = createSseFrameReader(response.body);
     try {
-      expect(new TextDecoder().decode((await reader.read()).value)).toContain("实时文字0");
+      expect(await frames.nextFrame()).toContain("实时文字0");
       lastSequence = 1;
       wake?.();
-      expect(new TextDecoder().decode((await reader.read()).value)).toContain("实时文字1");
+      expect(await frames.nextFrame()).toContain("实时文字1");
       base.state.principals.delete("Bearer token-a");
       lastSequence = 2;
       wake?.();
-      const ending = await reader.read().catch(() => ({ done: true, value: undefined }));
-      expect(ending.done).toBe(true);
+      // 撤权后流必须干净结束，且不得再推送撤权之后产生的事件。
+      const tail = await frames.drainUntilEnd();
+      expect(tail).not.toContain("实时文字2");
       expect(unwatch).toHaveBeenCalledOnce();
     } finally {
       controller.abort();
-      await reader.cancel().catch(() => undefined);
+      await frames.cancel();
     }
   });
 
@@ -5288,3 +5289,61 @@ describe("Thread 游标签名密钥轮换", () => {
     await app.close();
   });
 });
+
+// 按完整 SSE 事件（以空行结束）读取：网络 chunk 可能在帧中间或多字节字符中间切开，
+// 因此先按字节流式解码并累积缓冲，只把完整帧交给断言；每次读取都有截止时间，避免无限挂起。
+function createSseFrameReader(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  const append = (chunk: Uint8Array) => {
+    pending = `${pending}${decoder.decode(chunk, { stream: true })}`.replace(/\r\n/gu, "\n");
+  };
+  return {
+    async nextFrame(timeoutMs = 3_000): Promise<string> {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const boundary = pending.indexOf("\n\n");
+        if (boundary >= 0) {
+          const frame = pending.slice(0, boundary);
+          pending = pending.slice(boundary + 2);
+          return frame;
+        }
+        const chunk = await readWithin(reader, deadline - Date.now());
+        if (chunk.done) throw new Error("SSE 流在完整事件到达前结束");
+        append(chunk.value);
+      }
+    },
+    // 撤权后的预期结束：只接受干净的 EOF，或连接被服务端正常终止；其他读取错误直接失败。
+    async drainUntilEnd(timeoutMs = 3_000): Promise<string> {
+      const deadline = Date.now() + timeoutMs;
+      let text = pending;
+      for (;;) {
+        let chunk: SseChunkResult;
+        try {
+          chunk = await readWithin(reader, deadline - Date.now());
+        } catch (error) {
+          if (error instanceof TypeError && /terminated/u.test(error.message)) return text;
+          throw error;
+        }
+        if (chunk.done) return text + decoder.decode();
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    },
+    cancel: () => reader.cancel().catch(() => undefined),
+  };
+}
+
+type SseChunkResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+
+function readWithin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  remainingMs: number,
+): Promise<SseChunkResult> {
+  if (remainingMs <= 0) return Promise.reject(new Error("等待 SSE 数据超时"));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("等待 SSE 数据超时")), remainingMs);
+  });
+  return Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
+}

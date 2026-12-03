@@ -24,7 +24,6 @@ import {
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
   formatPassRate,
-  formatTimestamp,
   isAuthDenied,
   isContentVersionConflict,
   reviewerModelKey,
@@ -32,10 +31,11 @@ import {
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
 import {
-  RevisionLabel,
   lookupRevisionLabel,
+  RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 
 export interface EvaluationAgentContext {
   readonly definitionId: string;

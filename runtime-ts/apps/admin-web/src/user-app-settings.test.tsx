@@ -26,6 +26,13 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { UserAppSettingsPage } from "./user-app-settings.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
+import { settle } from "./testing/query-client-registry.js";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const { trackQueryClients } = await import("./testing/query-client-registry.js");
+  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
+});
 
 const roots: Root[] = [];
 const clients: QueryClient[] = [];
@@ -39,14 +46,6 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
   document.body.replaceChildren();
 });
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 8; i += 1) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-}
 
 function mount(node: React.ReactNode): HTMLDivElement {
   const container = document.createElement("div");
@@ -486,19 +485,40 @@ describe("P3 后台用户端设置与导航收敛", () => {
         onBack={vi.fn()}
       />,
     );
-    await settle();
-
-    expect(container.textContent).toContain("用户端使用中");
-    expect(container.textContent).toContain("交付状态");
+    // 就绪信号：详情卡片「交付状态」已渲染，且「停用 Agent」入口可用。
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("用户端使用中");
+      expect(container.textContent).toContain("交付状态");
+      findButton(container, "停用 Agent");
+    });
     act(() => findButton(container, "停用 Agent").click());
-    await settle();
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    if (!dialog) throw new Error("未打开停用确认弹窗");
-    expect(dialog.textContent).toContain("该 Agent 正被自带用户端使用");
-    act(() => findButton(dialog, "确认停用").click());
-    await settle();
-    expect(dialog.textContent).toContain("请先在「用户端设置」更换绑定或关闭用户端");
-    act(() => findButton(dialog, "前往用户端设置").click());
+
+    // 提交前的预警（warning）本就包含同样的文字，因此只能用 error 级别的提示证明 409 已返回。
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) throw new Error("未打开停用确认弹窗");
+      expect(dialog.querySelector(".ant-alert-warning")?.textContent).toContain(
+        "该 Agent 正被自带用户端使用",
+      );
+      expect(dialog.querySelector(".ant-alert-error")).toBeNull();
+      findButton(dialog, "确认停用");
+    });
+    const confirmDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!confirmDialog) throw new Error("未打开停用确认弹窗");
+    act(() => findButton(confirmDialog, "确认停用").click());
+
+    await waitForAssertion(() => {
+      expect(api.deactivateAgentDefinition).toHaveBeenCalledTimes(1);
+      expect(api.deactivateAgentDefinition).toHaveBeenCalledWith(legalDefinition.id, {
+        expectedGeneration: legalDefinition.generation,
+      });
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      const error = dialog?.querySelector(".ant-alert-error");
+      expect(error?.textContent).toContain("请先在「用户端设置」更换绑定或关闭用户端。");
+    });
+    const errorAlert = document.querySelector<HTMLElement>('[role="dialog"] .ant-alert-error');
+    if (!errorAlert) throw new Error("409 之后应展示错误提示");
+    act(() => findButton(errorAlert, "前往用户端设置").click());
     expect(onOpenUserAppSettings).toHaveBeenCalledOnce();
   });
 

@@ -13,13 +13,13 @@ import type {
 import { useBranding } from "@hoox/ui-theme/branding";
 import { Alert, Button, Card, Input, Spin, Tag } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { formatAgentTimestamp } from "./agent-harness.js";
 import { BrandingSettings } from "./branding-settings.js";
 import {
   AdminControlApi,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
+import { formatTimestamp } from "./format-time.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import {
   buildIdentityUpdateWithCustomOidc,
@@ -890,7 +890,7 @@ export function UserAppSettingsPage({
                               {revision?.versionNotes?.trim()
                                 ? `${revision.versionNotes.trim()} · `
                                 : ""}
-                              更新于 {formatAgentTimestamp(definition.updatedAt)}
+                              更新于 {formatTimestamp(definition.updatedAt)}
                             </div>
                           </div>
                         </div>

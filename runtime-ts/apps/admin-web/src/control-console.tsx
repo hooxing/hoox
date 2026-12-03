@@ -13,12 +13,12 @@ import type {
 import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminApiError } from "./api.js";
+import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminControlApi, type AdminControlApiContract } from "./control-api.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import {
-  ControlDataUnavailable,
   AgentMetricsDashboard,
+  ControlDataUnavailable,
   OperationsDashboard,
   UserManagementWorkspace,
 } from "./operations-console.js";
@@ -45,10 +45,6 @@ function value(form: FormData, key: string): string {
 
 function secretValue(form: FormData, key: string): string {
   return String(form.get(key) ?? "");
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof AdminApiError ? reason.message : "操作未完成，请刷新后重试。";
 }
 
 const secretLikeProviderKeyPattern =
@@ -1482,7 +1478,7 @@ export function AdminControlConsole({
       setError(undefined);
     } catch (reason) {
       if (sequence !== refreshSequence.current) return;
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
     }
   }, [api, queryClient, userQuery, view]);
 
@@ -1500,7 +1496,7 @@ export function AdminControlConsole({
       return true;
     } catch (reason) {
       // 失败时保留输入与原并发检查值；用户显式刷新后才能基于新配置继续编辑。
-      setError(errorMessage(reason));
+      setError(adminErrorMessage(reason));
       return false;
     } finally {
       setBusy(false);

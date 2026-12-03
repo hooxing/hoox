@@ -483,9 +483,3 @@ export function computeBoundedLineDiff(
     fallbackUsed,
   };
 }
-
-export function formatAgentTimestamp(value: string | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString("zh-CN", { hour12: false });
-}

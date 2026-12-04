@@ -102,6 +102,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/src/pg-memory-ingestion.js";
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
+import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
 import {
@@ -324,6 +325,57 @@ async function serialQueueFixture(
 
 function requestDigest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function seedStableResourceBlob(tenant: ExecutionScope["tenantId"], label: string) {
+  const lifecycleId = randomUUID();
+  const incarnationId = randomUUID();
+  const physicalObjectKey = `integration/${label}`;
+  const referenceId = `${label}-ref`;
+  const blob = {
+    kind: "stable",
+    tenantId: tenant,
+    purpose: "resource",
+    sha256: requestDigest(label),
+    size: 1,
+    mediaType: "text/plain",
+    incarnationId,
+    physicalObjectKey,
+  } as const;
+  await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
+    await client.query(
+      `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
+     VALUES($1,$2,'resource',$3,1,'active',$4)`,
+      [tenant, lifecycleId, blob.sha256, incarnationId],
+    );
+    await client.query(
+      `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
+     VALUES($1,$2,'resource',$3,1,$4,$5,'active')`,
+      [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
+    );
+    await client.query(
+      `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
+     VALUES($1,$2,'completed',1,'{}'::jsonb)`,
+      [tenant, label],
+    );
+    await client.query(
+      `INSERT INTO blob_references(
+       tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
+       staging_upload_id,lifecycle_id,incarnation_id,physical_object_key
+     ) VALUES($1,$2,$3,'stable','resource',$4,1,$5,$3,$6,$7,$8)`,
+      [
+        tenant,
+        referenceId,
+        label,
+        blob.sha256,
+        blob.mediaType,
+        lifecycleId,
+        incarnationId,
+        physicalObjectKey,
+      ],
+    );
+  });
+  return { referenceId, blob };
 }
 
 let fakeThreadSandboxProviderSequence = 0;
@@ -6743,6 +6795,109 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
   });
 
+  it("云盘停用拒绝跨对话版本引用；同一直接上传并发只归属一个对话", async () => {
+    const label = `scoped-files-${suffix}`;
+    const f = await serialQueueFixture(label, 30_000);
+    const other = rehydrateThread(
+      { ...f.thread, id: threadId(`other-${label}`), title: "同租户另一对话" },
+      f.tenant,
+      f.user,
+      f.membership,
+    );
+    expect(await repositories.threads.create(f.tenantScope, other)).toMatchObject({
+      outcome: "created",
+    });
+    const uploads = new PgResourceUploadRepository(runtime);
+    const upload = async (kind: "history" | "direct") => {
+      const id = `${kind}-${label}`;
+      const { referenceId, blob } = await seedStableResourceBlob(f.tenant.id, id);
+      const attachment = {
+        resourceId: resourceId(`${id}-resource`),
+        versionId: resourceVersionId(`${id}-version`),
+      };
+      await expect(
+        uploads.commit({
+          context: f.tenantScope,
+          resourceId: attachment.resourceId,
+          versionId: attachment.versionId,
+          idempotencyKey: id,
+          requestDigest: requestDigest(id),
+          now: f.thread.createdAt,
+          name: `${kind}.txt`,
+          mediaType: blob.mediaType,
+          persisted: { referenceId, object: blob },
+          ...(kind === "history" ? { source: "cloud-drive" as const } : {}),
+        }),
+      ).resolves.toMatchObject({ outcome: "committed" });
+      return attachment;
+    };
+    const routing = new PgThreadInputRouting(runtime);
+    const submit = (
+      target: typeof f.thread,
+      attachment: Awaited<ReturnType<typeof upload>>,
+      key: string,
+    ) =>
+      routing.submit({
+        scope: f.tenantScope,
+        thread: target,
+        fallbackRun: createRun({ id: runId(key), thread: target, now: target.createdAt }),
+        inputText: "请读取这份附件",
+        attachments: [attachment],
+        mode: "follow_up",
+        fallbackToFollowUp: false,
+        idempotency: { key, requestHash: requestDigest(key) },
+      });
+    const history = await upload("history");
+    await expect(submit(f.thread, history, `history-use-${label}`)).resolves.toMatchObject({
+      outcome: "accepted",
+    });
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(submit(other, history, `history-other-${label}`)).rejects.toMatchObject({
+        feature: "cloudDrive",
+      });
+      await expect(submit(f.thread, history, `history-same-${label}`)).resolves.toMatchObject({
+        outcome: "accepted",
+      });
+      const direct = await upload("direct");
+      const targets = [f.thread, other] as const;
+      const results = await Promise.allSettled(
+        targets.map((target, i) => submit(target, direct, `direct-use-${i}-${label}`)),
+      );
+      expect(results.filter((result) => result.status === "fulfilled")).toMatchObject([
+        { value: { outcome: "accepted" } },
+      ]);
+      expect(results.filter((result) => result.status === "rejected")).toMatchObject([
+        { reason: { feature: "cloudDrive" } },
+      ]);
+      const catalog = new PgResourceFilesystemCatalog(runtime);
+      for (const [i, target] of targets.entries()) {
+        const resolved = await catalog.resolveCurrentThreadFile({
+          tenantId: f.tenant.id,
+          threadId: target.id,
+          ...direct,
+        });
+        if (results[i]?.status === "fulfilled") expect(resolved).toMatchObject(direct);
+        else expect(resolved).toBeUndefined();
+      }
+      await expect(
+        withTenantTransaction(
+          runtime,
+          { tenantId: tenantId(`foreign-${label}`) },
+          async (client) => {
+            return (
+              await client.query(`SELECT * FROM thread_attachment_uploads WHERE resource_id=$1`, [
+                direct.resourceId,
+              ])
+            ).rows;
+          },
+        ),
+      ).resolves.toEqual([]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+    }
+  });
+
   it.each([
     { deployment: true, cloudDrive: true, recorded: true },
     { deployment: false, cloudDrive: true, recorded: false },
@@ -6812,53 +6967,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
 
       const { tenantId: tenant } = f.scope;
-      const lifecycleId = randomUUID();
-      const incarnationId = randomUUID();
-      const physicalObjectKey = `integration/${label}`;
-      const referenceId = `${label}-ref`;
-      const blob = {
-        kind: "stable",
-        tenantId: tenant,
-        purpose: "resource",
-        sha256: requestDigest(name),
-        size: 1,
-        mediaType: "text/plain",
-        incarnationId,
-        physicalObjectKey,
-      } as const;
-      await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
-        await client.query(
-          `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
-         VALUES($1,$2,'resource',$3,1,'active',$4)`,
-          [tenant, lifecycleId, blob.sha256, incarnationId],
-        );
-        await client.query(
-          `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
-         VALUES($1,$2,'resource',$3,1,$4,$5,'active')`,
-          [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
-        );
-        await client.query(
-          `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
-         VALUES($1,$2,'completed',1,'{}'::jsonb)`,
-          [tenant, label],
-        );
-        await client.query(
-          `INSERT INTO blob_references(
-           tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
-           staging_upload_id,lifecycle_id,incarnation_id,physical_object_key
-         ) VALUES($1,$2,$3,'stable','resource',$4,1,$5,$3,$6,$7,$8)`,
-          [
-            tenant,
-            referenceId,
-            label,
-            blob.sha256,
-            blob.mediaType,
-            lifecycleId,
-            incarnationId,
-            physicalObjectKey,
-          ],
-        );
-      });
+      const { referenceId, blob } = await seedStableResourceBlob(tenant, label);
 
       const command = {
         authorization,
@@ -6885,6 +6994,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
       });
       expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
+      const files = new PgResourceFilesystemCatalog(runtime);
+      await expect(
+        files.resolveCurrentThreadFile({
+          tenantId: f.scope.tenantId,
+          threadId: f.scope.threadId,
+          resourceId: resourceId(command.ids.resourceId),
+          versionId: command.ids.resourceVersionId,
+        }),
+      ).resolves.toMatchObject({ name });
       const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
       const context = { tenantId: tenant, userId: f.user.id };
       const recent = await library.list({ context });

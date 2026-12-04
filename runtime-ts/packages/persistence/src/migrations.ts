@@ -71,6 +71,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [65, "team_email_invitations"],
   [66, "team_invitation_mail_delivery"],
   [67, "cloud_drive_feature_gate"],
+  [68, "thread_attachment_uploads"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

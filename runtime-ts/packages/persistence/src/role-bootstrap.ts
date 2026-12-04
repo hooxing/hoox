@@ -1648,6 +1648,8 @@ export async function activeTablePolicy(
   if (!(await hasThreadInputRoutingState(client, schema))) {
     for (const table of threadInputRoutingTables) policy.delete(table);
   }
+  if (await tableExists(client, schema, "thread_attachment_uploads"))
+    policy.set("thread_attachment_uploads", new Set(["SELECT", "INSERT"]));
   if (!(await hasHistoryFilesystemState(client, schema))) {
     for (const table of historyFilesystemTables) policy.delete(table);
   }
@@ -1883,6 +1885,8 @@ export async function activeColumnUpdatePolicy(
       "scheduled_task_occurrences",
       new Set([...(policy.get("scheduled_task_occurrences") ?? []), "dispatch_claim_id"]),
     );
+  if (await tableExists(client, schema, "thread_attachment_uploads"))
+    policy.set("thread_attachment_uploads", new Set(["first_thread_id"]));
   if (await hasRunFeedback(client, schema))
     policy.set("run_feedback", new Set(["rating", "comment", "updated_at"]));
   if (await hasClientTools(client, schema)) {
@@ -2753,6 +2757,7 @@ async function activeTeamCoordinatorTablePolicy(
   // Team Coordinator 只为解散时的批量取消入队：订阅表仅有列级 SELECT（见 grantWebhookAccess），
   // Outbox 只保留继承自 Runtime 的 INSERT。
   policy.delete("tenant_webhooks");
+  policy.delete("thread_attachment_uploads");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   policy.delete("better_auth_mailbox_proofs");
@@ -2783,6 +2788,7 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
   }
   // 显式移除 Webhook 表：Team Coordinator 不得改写订阅密文、停用状态或任何 Outbox 列。
   policy.delete("tenant_webhooks");
+  policy.delete("thread_attachment_uploads");
   policy.delete("webhook_outbox");
   if (await hasAgentEvaluationImportState(client, schema)) {
     policy.set("agent_evaluation_materialization_staging", new Set());
@@ -5903,6 +5909,10 @@ export async function bootstrapRuntimeAccessOnClient(
          ${schema}.thread_continuity_profiles,
          ${schema}.thread_continuity_metric_observations TO ${role}`,
     );
+  }
+  if (await tableExists(client, context.schema, "thread_attachment_uploads")) {
+    await client.query(`GRANT SELECT, INSERT ON TABLE ${schema}.thread_attachment_uploads TO ${role};
+      GRANT UPDATE (first_thread_id) ON TABLE ${schema}.thread_attachment_uploads TO ${role}`);
   }
   if (await hasResourceLibraryState(client, context.schema)) {
     await client.query(

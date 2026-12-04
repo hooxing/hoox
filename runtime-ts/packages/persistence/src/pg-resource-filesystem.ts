@@ -1,5 +1,6 @@
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import {
+  type CurrentThreadResourceFilesystemCatalog,
   type HistoryFileLibraryCatalog,
   type HistoryFileLibraryFile,
   type HistoryFileLibraryPage,
@@ -14,6 +15,7 @@ import {
 } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { currentThreadFileRefsSql } from "./pg-thread-file-scope.js";
 import {
   requireCloudDrive,
   requireTeamTenantRuntime,
@@ -53,6 +55,7 @@ interface HistoryFileRow extends ResourceFileRow {
 export class PgResourceFilesystemCatalog
   implements
     ResourceFilesystemCatalog,
+    CurrentThreadResourceFilesystemCatalog,
     ThreadAttachmentFilesystemCatalog,
     HistoryFilesystemCatalog,
     HistoryFileLibraryCatalog
@@ -122,6 +125,37 @@ export class PgResourceFilesystemCatalog
     } catch (error) {
       if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "解析无对话范围的文件下载");
+    }
+  }
+
+  async resolveCurrentThreadFile(
+    input: Parameters<CurrentThreadResourceFilesystemCatalog["resolveCurrentThreadFile"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          const {
+            rows: [row],
+          } = await client.query<ResourceFileRow>(
+            `WITH current_files AS (${currentThreadFileRefsSql})
+           ${baseQuery}
+            WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
+              AND resource.id=$3 AND version.id=$4 AND EXISTS (
+                SELECT 1 FROM current_files
+                 WHERE current_files.resource_id=resource.id AND current_files.version_id=version.id
+              )`,
+            [input.tenantId, input.threadId, input.resourceId, input.versionId],
+          );
+          return row === undefined ? undefined : mapFile(input.tenantId, row);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析 Worker 当前对话文件");
     }
   }
 

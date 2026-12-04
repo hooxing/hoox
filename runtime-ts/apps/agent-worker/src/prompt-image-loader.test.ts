@@ -1,6 +1,9 @@
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import type { BlobStore } from "@hoox/persistence/blob";
-import type { ResourceFilesystemCatalog, ResourceFilesystemFile } from "@hoox/resource";
+import type {
+  CurrentThreadResourceFilesystemCatalog,
+  ResourceFilesystemFile,
+} from "@hoox/resource";
 import { describe, expect, it, vi } from "vitest";
 import { BlobPromptImageLoader } from "./prompt-image-loader.js";
 
@@ -47,9 +50,8 @@ describe("BlobPromptImageLoader", () => {
       mediaType: "application/pdf",
       size: 100,
     });
-    const catalog: ResourceFilesystemCatalog = {
-      list: vi.fn(),
-      resolve: vi.fn(async ({ resourceId: requested }) =>
+    const catalog: CurrentThreadResourceFilesystemCatalog = {
+      resolveCurrentThreadFile: vi.fn(async ({ resourceId: requested }) =>
         requested === image.resourceId ? image : document,
       ),
     };
@@ -59,6 +61,7 @@ describe("BlobPromptImageLoader", () => {
     await expect(
       loader.load({
         tenantId: tenant,
+        threadId: "thread-image-test",
         attachments: [
           { resourceId: image.resourceId, versionId: image.versionId },
           { resourceId: document.resourceId, versionId: document.versionId },
@@ -66,6 +69,12 @@ describe("BlobPromptImageLoader", () => {
       }),
     ).resolves.toEqual([{ type: "image", data: "AQID", mimeType: "image/png" }]);
     expect(getBytes).toHaveBeenCalledOnce();
+    expect(catalog.resolveCurrentThreadFile).toHaveBeenCalledWith({
+      tenantId: tenant,
+      threadId: "thread-image-test",
+      resourceId: image.resourceId,
+      versionId: image.versionId,
+    });
   });
 
   it("在读取 Blob 前拒绝超过当前轮总上限的视觉输入", async () => {
@@ -75,9 +84,8 @@ describe("BlobPromptImageLoader", () => {
       mediaType: "image/webp",
       size: 4,
     });
-    const catalog: ResourceFilesystemCatalog = {
-      list: vi.fn(),
-      resolve: vi.fn(async () => image),
+    const catalog: CurrentThreadResourceFilesystemCatalog = {
+      resolveCurrentThreadFile: vi.fn(async () => image),
     };
     const getBytes = vi.fn();
     const loader = new BlobPromptImageLoader(catalog, { getBytes } as unknown as BlobStore, 3);
@@ -85,6 +93,7 @@ describe("BlobPromptImageLoader", () => {
     await expect(
       loader.load({
         tenantId: tenant,
+        threadId: "thread-image-test",
         attachments: [{ resourceId: image.resourceId, versionId: image.versionId }],
       }),
     ).rejects.toThrow("图片总大小超过视觉输入上限");

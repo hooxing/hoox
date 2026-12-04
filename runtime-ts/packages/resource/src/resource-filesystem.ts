@@ -93,6 +93,16 @@ export interface ResourceFilesystemCatalog {
   }): Promise<ResourceFilesystemFile | undefined>;
 }
 
+/** Agent 的当前对话资源不能回退到同租户全量资源查询。 */
+export interface CurrentThreadResourceFilesystemCatalog {
+  resolveCurrentThreadFile(
+    input: ResourceAttachmentReference & {
+      readonly tenantId: TenantId;
+      readonly threadId: string;
+    },
+  ): Promise<ResourceFilesystemFile | undefined>;
+}
+
 export interface ThreadAttachmentFilesystemCatalog {
   resolveThreadAttachment(input: {
     readonly context: TrustedResourceContext;

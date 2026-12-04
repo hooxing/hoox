@@ -83,7 +83,7 @@ export function createTeamInvitationMailSender(input: {
   readonly secrets: IdentityConfigurationSecrets;
   readonly publicOrigin: string | undefined;
 }): TeamInvitationMailSender | undefined {
-  const origin = readPublicOrigin(input.publicOrigin);
+  const origin = readTeamInvitationPublicOrigin(input.publicOrigin);
   if (origin === undefined) return undefined;
   const send = createIdentitySmtpSender(input.configuration, input.secrets);
   if (send === undefined) return undefined;
@@ -106,7 +106,7 @@ function singleLine(value: string): string {
   return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 }
 
-function readPublicOrigin(value: string | undefined): string | undefined {
+export function readTeamInvitationPublicOrigin(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   try {
     const url = new URL(value);

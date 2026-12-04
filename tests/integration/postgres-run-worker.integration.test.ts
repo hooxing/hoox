@@ -5472,6 +5472,31 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           }),
         ),
       ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/blocked-todo`,
+            fence,
+            expectedAttemptVersion,
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 1,
+                payload: {
+                  type: "todo.updated",
+                  snapshot: { schemaVersion: 1, version: 1, todos: [] },
+                },
+              },
+            ],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toEqual({ outcome: "feature_disabled" });
+      const steerAware = new PgExecutionPersistence(runtime, { threadInputRoutingV2Enabled: true });
+      await expect(steerAware.readPendingThreadSteers({ fence })).resolves.toEqual({
+        outcome: "none",
+      });
       await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
       await expect(
         persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
@@ -5915,6 +5940,110 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         release.resolve();
         await remote;
         await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "关停后已知模型终态可结算，只有实际待注入的 steer 被挡住（%s）",
+    async (steer) => {
+      const f = await serialQueueFixture(`settle-feature-${steer}-${suffix}`);
+      const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+      const scopeRun = (which: string) =>
+        createRun({
+          id: runId(`${which}-${steer}-${suffix}`),
+          thread: f.thread,
+          now: f.thread.createdAt,
+        });
+      const run = scopeRun("settle-feature-run");
+      await creation.createQueuedRun({
+        scope: f.tenantScope,
+        run,
+        thread: f.thread,
+        inputText: "完成后正常结算",
+        idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+      });
+      const [dispatch] = await runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "settle-after-feature",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      if (!dispatch) throw new Error("未派发测试 Run");
+      const execution = new PgExecutionPersistence(runtime, {
+        threadContextWriteEnabled: true,
+        threadInputRoutingV2Enabled: true,
+      });
+      const model = new ScriptedAgentSession([
+        { type: "agent.started" },
+        { type: "message.delta", delta: "结果已确定" },
+        { type: "message.completed", stopReason: "stop" },
+        { type: "agent.settled" },
+      ]);
+      const originalPrompt = model.runPrompt.bind(model);
+      const followUp = scopeRun("settle-feature-steer");
+      const prompt = vi.spyOn(model, "runPrompt").mockImplementation(async (input, permit) => {
+        if (steer) {
+          await expect(
+            new PgThreadInputRouting(runtime).submit({
+              scope: f.tenantScope,
+              thread: f.thread,
+              fallbackRun: followUp,
+              inputText: "不要注入旧参数",
+              attachments: [],
+              mode: "auto",
+              expectedRunId: run.id,
+              fallbackToFollowUp: false,
+              idempotency: { key: followUp.id, requestHash: requestDigest(followUp.id) },
+            }),
+          ).resolves.toMatchObject({ receipt: { disposition: "pending_steer" } });
+        }
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false,
+        sandbox_resource_generation=sandbox_resource_generation+1`);
+        return await originalPrompt(input, permit);
+      });
+      const sandboxes = new FakeSandboxRegistry();
+      const worker = new RunWorker(
+        {
+          persistence: execution,
+          revisions: new FakeRevisionVerifier(),
+          sandboxes,
+          orphanSandboxes: sandboxes,
+          sessions: new FakeSessionFactory([model]),
+          cancellation: new FakeCancellationPort(),
+          clock: new FakeClock(),
+          metrics: new FakeRecoveryMetrics(),
+          threadContextBodies: new FakeThreadContextBodies(),
+        },
+        {
+          workerId: "settle-after-feature",
+          leaseDurationMs: 30_000,
+          heartbeatMs: 10_000,
+          threadContextWriteEnabled: true,
+          threadInputRoutingV2Enabled: true,
+        },
+      );
+      try {
+        await expect(worker.execute(dispatch.scope as ExecutionScope)).resolves.toEqual(
+          steer
+            ? { outcome: "recovery_required", code: "FEATURE_POLICY_CHANGED" }
+            : { outcome: "succeeded" },
+        );
+        expect(prompt).toHaveBeenCalledOnce();
+        expect(model.steers).toHaveLength(0);
+        const persisted = await admin.query(
+          `SELECT disposition,state,applied_context_sequence
+        FROM "${schema}".thread_input_receipts WHERE tenant_id=$1 AND target_run_id=$2
+          AND disposition IN ('pending_steer','steered')`,
+          [f.tenantScope.tenantId, run.id],
+        );
+        expect(persisted.rows).toEqual(
+          steer
+            ? [{ disposition: "pending_steer", state: "pending", applied_context_sequence: null }]
+            : [],
+        );
+      } finally {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
       }
     },
   );

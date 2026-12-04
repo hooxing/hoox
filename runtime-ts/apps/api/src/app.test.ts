@@ -566,6 +566,7 @@ function fixture(
     readonly demoAdminUserId?: string;
     readonly agentDefinitions?: ApiDependencies["agentDefinitions"];
     readonly publicUserApp?: ApiDependencies["publicUserApp"];
+    readonly readUserAppFeaturePolicy?: ApiDependencies["readUserAppFeaturePolicy"];
     readonly playground?: ApiDependencies["playground"];
     readonly evaluationCommand?: ApiDependencies["evaluationCommand"];
     readonly evaluationAttachmentCommand?: ApiDependencies["evaluationAttachmentCommand"];
@@ -716,6 +717,9 @@ function fixture(
     ...(options.skillCenter === undefined ? {} : { skillCenter: options.skillCenter }),
     ...(options.historyFiles === undefined ? {} : { historyFiles: options.historyFiles }),
     ...(options.historyBlobs === undefined ? {} : { blobs: options.historyBlobs }),
+    ...(options.readUserAppFeaturePolicy === undefined
+      ? {}
+      : { readUserAppFeaturePolicy: options.readUserAppFeaturePolicy }),
     ...(options.teamCollaboration === undefined
       ? {}
       : { teamCollaboration: options.teamCollaboration }),
@@ -1987,6 +1991,68 @@ describe("API Key 路由授权", () => {
 });
 
 describe("Fastify API 契约", () => {
+  it("匿名读取功能开关只返回实际部署可用的业务能力，且不缓存", async () => {
+    const { app } = fixture({
+      readUserAppFeaturePolicy: async () => ({
+        teams: true,
+        cloudDrive: true,
+        skillCenter: false,
+        personalization: true,
+        scheduledTasks: true,
+      }),
+      personalizations: {} as NonNullable<ApiDependencies["personalizations"]>,
+      scheduledTasks: {} as NonNullable<ApiDependencies["scheduledTasks"]>,
+    });
+    try {
+      const response = await app.inject({ url: "/v1/public/user-app/features" });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json().data).toEqual({
+        teams: false,
+        cloudDrive: false,
+        skillCenter: false,
+        personalization: true,
+        scheduledTasks: true,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("公开品牌从实际功能开关派生兼容字段，只保留原有交付物设置", async () => {
+    const base = fixture({
+      readUserAppFeaturePolicy: async () => ({
+        teams: true,
+        cloudDrive: false,
+        skillCenter: true,
+        personalization: false,
+        scheduledTasks: false,
+      }),
+      teamCollaboration: {} as NonNullable<ApiDependencies["teamCollaboration"]>,
+      skillCenter: {} as NonNullable<ApiDependencies["skillCenter"]>,
+    });
+    const app = createApiApp(
+      {
+        ...base.dependencies,
+        publicBranding: {
+          read: async () => ({
+            ...DEFAULT_BRANDING,
+            hiddenModules: ["artifacts", "team_spaces", "skills"],
+          }),
+        },
+      },
+      { logger: false },
+    );
+    openApps.push(base.app, app);
+    const response = await app.inject({ url: "/v1/public/branding" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.hiddenModules).toEqual([
+      "artifacts",
+      "history_files",
+      "automations",
+    ]);
+  });
+
   it("匿名与普通身份只读取品牌公开投影，端点不提供写操作", async () => {
     const base = fixture();
     const publicBranding = {

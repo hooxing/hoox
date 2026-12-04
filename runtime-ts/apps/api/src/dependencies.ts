@@ -20,7 +20,7 @@ import type {
   ThreadForkPort,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceReadPort } from "@hoox/persistence/thread";
-import type { BrandConfiguration, PublicUserApp } from "@hoox/protocol";
+import type { BrandConfiguration, PublicUserApp, UserAppFeatures } from "@hoox/protocol";
 import type {
   CurrentThreadResourceFilesystemCatalog,
   ScopedResourceVolumeAccess,
@@ -48,6 +48,7 @@ import type {
 
 export interface ApiDependencies {
   readonly publicUserApp?: { read(): Promise<PublicUserApp | undefined> };
+  readonly readUserAppFeaturePolicy?: () => Promise<UserAppFeatures>;
   readonly publicBranding?: { read(): Promise<BrandConfiguration> };
   readonly auth: AuthContextResolver;
   readonly clientToolResults?: Pick<PgClientToolResults, "submit">;

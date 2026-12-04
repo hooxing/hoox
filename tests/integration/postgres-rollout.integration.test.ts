@@ -328,12 +328,15 @@ async function seedExecution(): Promise<void> {
        ) VALUES ($1,$2,$3,$4,$2,'test','{}'::jsonb,$5)`,
       [scope.tenantId, scope.runId, scope.threadId, workspaceId, hash("d")],
     );
-    await client.query(
+    const attempt = await client.query(
       `INSERT INTO execution_attempts(
-         tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage
-       ) VALUES ($1,$2,$3,$4,$5,$3,'running','model_execution_started')`,
+         tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,
+         feature_resource_generation,feature_personalization
+       ) SELECT $1,$2,$3,$4,$5,$3,'running','model_execution_started',
+                sandbox_resource_generation,personalization FROM user_app_run_effect_gate`,
       [scope.tenantId, scope.attemptId, scope.runId, scope.threadId, workspaceId],
     );
+    if (attempt.rowCount !== 1) throw new Error("测试 Attempt 缺少功能策略快照");
     await client.query(
       `INSERT INTO workspace_write_leases(
          tenant_id,workspace_id,thread_id,root_run_id,epoch,expires_at)
@@ -764,6 +767,7 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
     const controls = new PgAgentControlRepository(runtime);
     const childId = agentThreadId(`rollout_child_${unique}`);
     const childTurnId = `rollout_child_turn_${unique}`;
+    const nextTurnId = `rollout_child_turn_2_${unique}`;
     const childContext = {
       ...context,
       scope: { ...scope, agentThreadId: childId },
@@ -883,7 +887,7 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
           commandId: `follow_child_${unique}`,
           argsDigest: hash("6"),
           agentThreadId: childId,
-          turnId: `rollout_child_turn_2_${unique}`,
+          turnId: nextTurnId,
           turnOrdinal: 2,
           task: "继续验证",
           maxActiveSubagents: 3,
@@ -903,6 +907,73 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
       expect(await controls.recordCommand({ ...command, result: { right: 2, left: 1 } })).toBe(
         "replayed",
       );
+
+      const activeTurn = {
+        fence,
+        attemptId: scope.attemptId,
+        agentThreadId: childId,
+        turnId: nextTurnId,
+      };
+      await expect(controls.startTurn(activeTurn)).resolves.toBe("started");
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+      try {
+        const newChildId = agentThreadId(`rollout_blocked_child_${unique}`);
+        await expect(
+          controls.spawn({
+            fence,
+            attemptId: scope.attemptId,
+            commandId: `spawn_blocked_${unique}`,
+            argsDigest: hash("5"),
+            snapshot: {
+              agentThreadId: newChildId,
+              parentAgentThreadId: scope.agentThreadId,
+              canonicalPath: `/root/blocked_${unique}`,
+              task: "不得启动",
+              tools: ["read"],
+              toolManifestDigest: digestCanonical({ tools: ["read"] }),
+              forkTurns: "none",
+              turnId: `rollout_blocked_turn_${unique}`,
+              turnOrdinal: 1,
+            },
+            maxThreads: 16,
+            maxActiveSubagents: 3,
+          }),
+        ).resolves.toEqual({ outcome: "not_authorized" });
+        await expect(
+          controls.queueFollowUp({
+            ...activeTurn,
+            callerAgentThreadId: scope.agentThreadId,
+            commandId: `follow_blocked_${unique}`,
+            argsDigest: hash("6"),
+            turnId: `rollout_child_turn_3_${unique}`,
+            turnOrdinal: 3,
+            task: "不得续跑",
+            maxActiveSubagents: 3,
+          }),
+        ).resolves.toBe("not_authorized");
+        await expect(controls.startTurn(activeTurn)).resolves.toBe("not_authorized");
+        await expect(
+          controls.appendMailbox({
+            fence,
+            attemptId: scope.attemptId,
+            commandId: `mailbox_blocked_${unique}`,
+            recipientAgentThreadId: childId,
+            senderAgentThreadId: scope.agentThreadId,
+            kind: "message",
+            payload: "不得发送",
+          }),
+        ).resolves.toEqual({ outcome: "not_authorized" });
+        await expect(
+          controls.settleTurn({
+            ...activeTurn,
+            status: "completed",
+            finalAnswer: "已确定结果",
+            history: reusableSubagentHistory,
+          }),
+        ).resolves.toBe("settled");
+      } finally {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      }
     } finally {
       await withTenantTransaction(migrator, databaseContext, async (client) => {
         for (const table of [

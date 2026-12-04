@@ -4,7 +4,12 @@ import {
   type BrandingAdminPort,
   type PublicBrandingPort,
 } from "@hoox/admin-control";
-import { normalizeBranding, type AdminBranding, type SaveBrandingRequest } from "@hoox/protocol";
+import {
+  normalizeBranding,
+  type AdminBranding,
+  type BrandConfiguration,
+  type SaveBrandingRequest,
+} from "@hoox/protocol";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "./postgres.js";
 
@@ -24,7 +29,8 @@ export class PgBrandingRepository implements BrandingAdminPort {
     });
   }
   async save(userId: string, input: SaveBrandingRequest): Promise<AdminBranding> {
-    const configuration = normalizeBranding(input.configuration);
+    const submitted = normalizeBranding(input.configuration);
+    const configuration = withoutRetiredModuleFlags(submitted);
     if (
       !Number.isInteger(input.expectedGeneration) ||
       input.expectedGeneration < 0 ||
@@ -33,7 +39,9 @@ export class PgBrandingRepository implements BrandingAdminPort {
     )
       throw new TypeError("品牌保存请求无效");
     const digest = createHash("sha256")
-      .update(JSON.stringify({ expectedGeneration: input.expectedGeneration, configuration }))
+      .update(
+        JSON.stringify({ expectedGeneration: input.expectedGeneration, configuration: submitted }),
+      )
       .digest("hex");
     return withTransaction(this.pool, async (client) => {
       await authorize(client, userId);
@@ -74,6 +82,13 @@ async function read(client: PoolClient): Promise<AdminBranding> {
   if (!result.rows[0]) throw new Error("BRANDING_STATE_MISSING");
   return {
     generation: result.rows[0].generation as number,
-    configuration: normalizeBranding(result.rows[0].configuration),
+    configuration: withoutRetiredModuleFlags(normalizeBranding(result.rows[0].configuration)),
+  };
+}
+
+function withoutRetiredModuleFlags(configuration: BrandConfiguration): BrandConfiguration {
+  return {
+    ...configuration,
+    hiddenModules: configuration.hiddenModules.filter((name) => name === "artifacts"),
   };
 }

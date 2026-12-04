@@ -200,6 +200,21 @@ export class PgUserAppFeatureSettingsRepository {
     return this.asOperator(userId, readSettings, true);
   }
 
+  async isInvitationMailConfigured(userId: string): Promise<boolean> {
+    return this.asOperator(
+      userId,
+      async (client) => {
+        const {
+          rows: [row],
+        } = await client.query<{ readonly configured: boolean }>(
+          "SELECT configured FROM feature_team_invitation_mail_configuration",
+        );
+        return row?.configured === true;
+      },
+      true,
+    );
+  }
+
   async listTeamCreators(
     userId: string,
     query: TeamCreatorSearchQuery,

@@ -96,46 +96,40 @@ describe("API 进程入口", () => {
       }),
     ).toThrow("UNKNOWN:WEBHOOK_SECRET_ENCRYPTION_KEY");
   });
-  it("Thread 串行队列开关缺省开启且允许显式关闭", () => {
+  it("Thread V2 串行队列、读取和统一输入接受缺省与显式 true", () => {
     const defaultEnvironment = developmentEnvironment();
     delete defaultEnvironment.THREAD_SERIAL_QUEUE_V2_ENABLED;
-    expect(parseApiProcessEnvironment(defaultEnvironment).serialQueueV2Enabled).toBe(true);
-    expect(
-      parseApiProcessEnvironment(
-        developmentEnvironment({
-          THREAD_SERIAL_QUEUE_V2_ENABLED: "false",
-          THREAD_CONTEXT_V2_WRITE_ENABLED: "false",
-          THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "false",
-          THREAD_CONTEXT_V2_READ_ENABLED: "false",
-          THREAD_INPUT_ROUTING_V2_ENABLED: "false",
-        }),
-      ).serialQueueV2Enabled,
-    ).toBe(false);
+    const enabledEnvironment = developmentEnvironment({
+      THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
+      THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
+      THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
+      THREAD_CONTEXT_V2_READ_ENABLED: "true",
+      THREAD_INPUT_ROUTING_V2_ENABLED: "true",
+    });
+    for (const env of [defaultEnvironment, enabledEnvironment]) {
+      expect(parseApiProcessEnvironment(env)).toMatchObject({
+        serialQueueV2Enabled: true,
+        threadContextV2ReadEnabled: true,
+        threadInputRoutingV2Enabled: true,
+      });
+    }
   });
 
-  it("统一输入开关默认开启并强制依赖完整 Thread Context read 链", () => {
-    expect(parseApiProcessEnvironment(developmentEnvironment()).threadInputRoutingV2Enabled).toBe(
-      true,
-    );
-    expect(() =>
-      parseApiProcessEnvironment(
-        developmentEnvironment({
-          THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-          THREAD_CONTEXT_V2_READ_ENABLED: "false",
-        }),
-      ),
-    ).toThrow("依赖串行队列与 V2 Context read");
-    expect(
-      parseApiProcessEnvironment(
-        developmentEnvironment({
-          THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
-          THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
-          THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
-          THREAD_CONTEXT_V2_READ_ENABLED: "true",
-          THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-        }),
-      ).threadInputRoutingV2Enabled,
-    ).toBe(true);
+  it.each([
+    "THREAD_SERIAL_QUEUE_V2_ENABLED",
+    "THREAD_CONTEXT_V2_WRITE_ENABLED",
+    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+    "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
+  ])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
+    const assembler = { assemble: vi.fn() };
+    await expect(
+      startApiProcess({
+        environment: { ...productionEnvironment(), [key]: "false" },
+        assembler,
+      }),
+    ).rejects.toThrow(`Thread V2 不再支持设为 false：${key}；请设为 true 或移除这些配置`);
+    expect(assembler.assemble).not.toHaveBeenCalled();
   });
 
   it("production 在解析最早边界拒绝继承的 Node TLS/代理覆盖", () => {

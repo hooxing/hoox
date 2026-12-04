@@ -9,8 +9,8 @@ import {
 } from "@hoox/domain";
 import type { TenantBundle, TenantRepository } from "@hoox/persistence/postgres";
 import {
+  assertProductionHasNoDevelopmentIdentity,
   booleanEnvironmentField,
-  EnvironmentConfigurationError,
   parseStrictEnvironment,
   type RuntimeEnvironment,
   readRequiredEnvironmentValue,
@@ -94,24 +94,6 @@ export function parseDevelopmentIdentityEnvironment(
     databaseSchema: readRequiredEnvironmentValue(parsed, "DATABASE_SCHEMA"),
     ...(principals === undefined ? {} : { principals }),
   });
-}
-
-function assertProductionHasNoDevelopmentIdentity(
-  source: Readonly<Record<string, string | undefined>>,
-): void {
-  const keys = [
-    "DEV_AUTH_ENABLED",
-    "DEV_AUTH_USER_A_ID",
-    "DEV_AUTH_USER_A_TENANT_ID",
-    "DEV_AUTH_USER_B_ID",
-    "DEV_AUTH_USER_B_TENANT_ID",
-  ] as const;
-  const configured = keys.filter((key) => source[key] !== undefined);
-  if (configured.length > 0) {
-    throw new EnvironmentConfigurationError(
-      configured.map((key) => ({ code: "FORBIDDEN_IN_PRODUCTION" as const, key })),
-    );
-  }
 }
 
 export interface DevelopmentIdentityProvisioningResult {

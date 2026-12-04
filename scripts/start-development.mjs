@@ -3,7 +3,22 @@ import { mkdir, readFile, writeFile, open } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEnv } from "node:util";
+
+function parseDotEnv(source) {
+  return Object.fromEntries(
+    source.split(/\r?\n/u).flatMap((line) => {
+      const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/u);
+      if (!match) return [];
+      let value = match[2];
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      )
+        value = value.slice(1, -1);
+      return [[match[1], value]];
+    }),
+  );
+}
 
 export function parseArgs(args) {
   const options = { skipBuild: false, coreOnly: false, includeSkill: false, noBrowser: false };
@@ -60,7 +75,8 @@ async function main() {
   const envPath = resolve(repo, ".env");
   let env;
   try {
-    env = parseEnv(await readFile(envPath, "utf8"));
+    const fileContents = await readFile(envPath, "utf8");
+    env = parseDotEnv(fileContents.replace(/^\uFEFF/u, ""));
   } catch {
     throw new Error("缺少 .env。请先复制 .env.example 并完成首次配置。");
   }

@@ -31,14 +31,22 @@ describe("跨平台开发环境启动入口", () => {
       value: "key=#tag",
     },
     {
-      name: "行内注释、export 与多行引号",
+      name: "带 UTF-8 BOM 的首个端口键",
       contents: [
-        "API_LISTEN_PORT=3010 # comment",
-        "export ADMIN_CONTROL_LISTEN_PORT=3011",
-        'FIXTURE_VALUE="first=#',
-        'second"',
+        "\uFEFFAPI_LISTEN_PORT=3010",
+        "ADMIN_CONTROL_LISTEN_PORT=3011",
+        "FIXTURE_VALUE=ok",
       ],
-      value: "first=#\nsecond",
+      value: "ok",
+    },
+    {
+      name: "无引号值中的 # 按字面保留",
+      contents: [
+        "API_LISTEN_PORT=3010",
+        "ADMIN_CONTROL_LISTEN_PORT=3011",
+        "FIXTURE_VALUE=key=#tag",
+      ],
+      value: "key=#tag",
     },
   ])("启动器按 .env 解析并把结果交给预检：$name", async ({ contents, value }) => {
     const repo = await mkdtemp(join(await realpath(tmpdir()), "hoox-dev-up-"));
@@ -83,10 +91,8 @@ describe("跨平台开发环境启动入口", () => {
     }
   });
 
-  it("使用 Node 内置解析而不维护启动器自己的 dotenv 语法", async () => {
-    const script = await readFile(launcherUrl, "utf8");
-    expect(script).toContain('import { parseEnv } from "node:util";');
-    expect(script).toContain('parseEnv(await readFile(envPath, "utf8"))');
+  it("不向模块调用方公开启动器私有 dotenv 解析器", async () => {
+    expect(await import("../scripts/start-development.mjs")).not.toHaveProperty("parseDotEnv");
   });
 
   it("按顺序构建、预检并覆盖完整核心与默认管理拓扑", async () => {

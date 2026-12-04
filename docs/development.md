@@ -152,8 +152,6 @@ Scheduler 是完整开发拓扑的必需进程，负责 Sandbox cleanup、生命
 corepack pnpm dev:up -- --core-only
 ```
 
-启动器和常驻开发进程均按 Node.js 的 `.env` 语法读取配置：支持 `export`、行内注释和带引号的多行值；值中需要保留 `#` 时必须加引号。文件中定义的值覆盖同名终端环境变量。
-
 Windows PowerShell 也可运行 `./scripts/start-development.ps1`。启动器支持 `--skip-build`、`--core-only`、`--include-skill`、`--no-browser`；只复用健康服务并启动缺失进程，不会启动或修改数据库、对象存储、Sandbox、模型或代理。
 
 其他参数：

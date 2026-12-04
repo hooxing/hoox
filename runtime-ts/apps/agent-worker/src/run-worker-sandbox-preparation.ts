@@ -30,6 +30,7 @@ type ThreadSandboxAcquisition = Awaited<ReturnType<ThreadSandboxSessionLifecycle
 /** RunWorker 提供的执行期操作；都已绑定当前 ExecutionContext 与取消信号。 */
 export interface SandboxPreparationOperations<Result> {
   stopPoint(): Promise<ExecutionContext["stopped"]>;
+  checkFeaturePolicy(): Promise<void>;
   applyMutation(
     input: Omit<
       RuntimeMutation,
@@ -137,6 +138,7 @@ export class RunSandboxPreparation<Result> {
     const { context, operations } = this.input;
     const preAcquire = await operations.stopPoint();
     if (preAcquire) throw new Error("Sandbox acquire 前运行已停止");
+    await operations.checkFeaturePolicy();
 
     const requiresMaterialization = this.input.threadSandboxSessionReuseEnabled
       ? await this.#acquireThreadSandbox(timing)
@@ -152,7 +154,8 @@ export class RunSandboxPreparation<Result> {
       postAcquire !== undefined &&
       postAcquire !== "cancelled" &&
       postAcquire !== "timeout" &&
-      postAcquire !== "agent_revision_revoked"
+      postAcquire !== "agent_revision_revoked" &&
+      postAcquire !== "feature_disabled"
     ) {
       await this.#discardAcquired(acquired, postAcquire);
       throw new Error("Sandbox acquire 后运行已停止");

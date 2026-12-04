@@ -4042,6 +4042,10 @@ async function assertActiveRuntimeWhitelist(
       ["base_revision_id", "context_through_sequence"],
     );
   }
+  if (await tableExists(client, context.schema, "user_app_run_effect_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_run_effect_gate", [
+      context.runtimeRole,
+    ]);
   if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
     await assertFeatureViewPrivileges(client, context, "user_app_sandbox_resource_gate", [
       context.runtimeRole,
@@ -6244,6 +6248,10 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
       GRANT UPDATE(dispatch_claim_id) ON ${schema}.scheduled_task_occurrences TO ${role};
       GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_run_effect_gate")) {
+    await client.query(`ALTER VIEW ${schema}.user_app_run_effect_gate OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.user_app_run_effect_gate TO ${role}`);
   }
   if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate")) {
     const migrator = quoteIdentifier(context.migratorRole);

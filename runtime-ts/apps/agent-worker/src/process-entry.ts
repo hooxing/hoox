@@ -1331,6 +1331,9 @@ async function assembleWorkerRuntime(
           history,
           availableHistoryTokens,
           additionalVisibleTokens,
+          ...(input.startCompactionRequest === undefined
+            ? {}
+            : { startRequest: input.startCompactionRequest }),
         }),
       new BlobPromptImageLoader(resourceFilesystem, blobs),
       skillRuntime,
@@ -1461,6 +1464,9 @@ async function assembleWorkerRuntime(
               history,
               availableHistoryTokens,
               additionalVisibleTokens,
+              ...(input.startCompactionRequest === undefined
+                ? {}
+                : { startRequest: input.startCompactionRequest }),
             }),
         });
       },

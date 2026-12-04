@@ -73,6 +73,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [67, "cloud_drive_feature_gate"],
   [68, "thread_attachment_uploads"],
   [69, "thread_sandbox_resource_access"],
+  [70, "run_effect_feature_fence"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

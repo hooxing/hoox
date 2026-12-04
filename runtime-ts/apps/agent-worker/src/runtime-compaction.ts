@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Sha256Digest } from "@hoox/domain";
 import type { Models } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
 import {
@@ -16,6 +17,27 @@ import type {
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
 import { digestCanonical } from "./mutation-protocol.js";
+
+type StartCompactionRequest = <T>(digest: Sha256Digest, invoke: () => T) => Promise<T>;
+
+class CompactionRequestRejected extends Error {
+  constructor(cause: unknown) {
+    super("Runtime compaction 外部动作未获许可", { cause });
+  }
+}
+
+async function startCompaction<T>(
+  start: StartCompactionRequest | undefined,
+  digest: Sha256Digest,
+  invoke: () => T,
+): Promise<T> {
+  if (!start) return invoke();
+  try {
+    return await start(digest, invoke);
+  } catch (error) {
+    throw new CompactionRequestRejected(error);
+  }
+}
 
 export interface RuntimeCompactionConfiguration {
   readonly enabled: boolean;
@@ -74,6 +96,7 @@ export class RuntimeCompactionCoordinator {
     readonly availableHistoryTokens?: number;
     /** 即将追加到 history 后的首轮或 steer user 输入，仅参与触发与目标余量计算。 */
     readonly additionalVisibleTokens?: number;
+    readonly startRequest?: StartCompactionRequest;
   }): Promise<ThreadActiveHistoryV1> {
     if (!this.configuration.enabled && input.history.agentHandoff !== true) return input.history;
     const visibleTokens = providerVisibleThreadHistoryTokens(
@@ -142,12 +165,15 @@ export class RuntimeCompactionCoordinator {
     let summary: string;
     try {
       const source = serializeRuntimeCompactionSource(decision.source);
-      const summarize =
-        this.path === "remote" ? this.compactRemote.bind(this) : this.compactLocal.bind(this);
+      const summarize = (text: string, signal?: AbortSignal, maxTokens?: number) =>
+        this.path === "remote"
+          ? this.compactRemote(text, signal, maxTokens, input.startRequest)
+          : this.compactLocal(text, signal, maxTokens, input.startRequest);
       summary = forceHandoff
         ? await this.compactHandoff(source, summarize)
         : await summarize(source);
     } catch (error) {
+      if (error instanceof CompactionRequestRejected) throw error;
       await this.recordCompaction(
         input.fence,
         checkpointId,
@@ -368,34 +394,40 @@ export class RuntimeCompactionCoordinator {
     source: string,
     signal = AbortSignal.timeout(this.configuration.timeoutMs),
     maxOutputTokens = this.configuration.maxOutputTokens,
+    start?: StartCompactionRequest,
   ): Promise<string> {
     let truncatedCandidate: string | undefined;
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       signal.throwIfAborted();
       try {
-        const stream = this.modelRuntime.stream(
-          this.model,
-          {
-            systemPrompt:
-              attempt === 0
-                ? HANDOFF_SYSTEM_PROMPT
-                : `${HANDOFF_SYSTEM_PROMPT}\n${HANDOFF_RETRY_INSTRUCTION}`,
-            messages: [
+        const stream = await startCompaction(
+          start,
+          digestCanonical({ path: "local", source, attempt, maxOutputTokens }),
+          () =>
+            this.modelRuntime.stream(
+              this.model,
               {
-                role: "user",
-                content: `${HANDOFF_SOURCE_PREFIX}${source}`,
-                timestamp: Date.now(),
+                systemPrompt:
+                  attempt === 0
+                    ? HANDOFF_SYSTEM_PROMPT
+                    : `${HANDOFF_SYSTEM_PROMPT}\n${HANDOFF_RETRY_INSTRUCTION}`,
+                messages: [
+                  {
+                    role: "user",
+                    content: `${HANDOFF_SOURCE_PREFIX}${source}`,
+                    timestamp: Date.now(),
+                  },
+                ],
+                tools: [],
               },
-            ],
-            tools: [],
-          },
-          {
-            // Codex 压缩沿用正常模型输出预算；这里也只受模型自身上限和显式配置约束。
-            maxTokens: maxOutputTokens,
-            maxRetries: 0,
-            signal,
-          },
+              {
+                // Codex 压缩沿用正常模型输出预算；这里也只受模型自身上限和显式配置约束。
+                maxTokens: maxOutputTokens,
+                maxRetries: 0,
+                signal,
+              },
+            ),
         );
         for await (const _event of stream) {
           // drain 全部 stream 后只读取最终 assistant 终态。
@@ -412,6 +444,7 @@ export class RuntimeCompactionCoordinator {
         }
         throw new Error(`Runtime compactor 未正常停止：${result.stopReason}`);
       } catch (error) {
+        if (error instanceof CompactionRequestRejected) throw error;
         lastError = error;
       }
     }
@@ -423,13 +456,25 @@ export class RuntimeCompactionCoordinator {
     source: string,
     signal: AbortSignal = AbortSignal.timeout(this.configuration.timeoutMs),
     maxOutputTokens = this.configuration.maxOutputTokens,
+    start?: StartCompactionRequest,
   ): Promise<string> {
-    const text = await this.remote?.compact({
-      systemPrompt: HANDOFF_SYSTEM_PROMPT,
-      lowTrustSource: source,
-      maxOutputTokens,
-      signal,
-    });
+    if (!this.remote) throw new Error("缺少 Remote compactor");
+    const remote = this.remote;
+    const request = await startCompaction(
+      start,
+      digestCanonical({ path: "remote", source, maxOutputTokens }),
+      () => {
+        const completion = remote.compact({
+          systemPrompt: HANDOFF_SYSTEM_PROMPT,
+          lowTrustSource: source,
+          maxOutputTokens,
+          signal,
+        });
+        void completion.catch(() => undefined);
+        return { completion };
+      },
+    );
+    const text = await request.completion;
     if (typeof text !== "string" || !text.trim()) throw new Error("Remote compactor 输出无效");
     return text.trim();
   }

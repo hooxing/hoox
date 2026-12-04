@@ -53,6 +53,10 @@ export function terminalFailureMessage(
     PROVIDER: "模型服务调用失败，本次任务未能完成，请稍后重试。",
     PROTOCOL: "模型响应未形成有效终态，本次任务未能完成。",
     EVENT_REJECTED: "运行事件无法可靠保存，本次任务已中断。",
+    EXPLICIT_SKILL_DISABLED:
+      "本次明确指定的技能已停用。请移除该技能后重新提交，或在功能重新启用后重试。",
+    FEATURE_POLICY_CHANGED:
+      "此任务依赖的功能策略已变化。本次执行已停止，不会自动重放未确认的动作。",
     WORKER_SHUTDOWN: "执行 Worker 已停止，本次任务已中断。",
     PERSISTENCE_UNAVAILABLE: "运行状态暂时无法可靠保存，本次任务已中断。",
     FENCE_LOST: "运行执行权已转移，本次任务已中断，未确认的工作不视为成功。",

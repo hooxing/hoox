@@ -5,7 +5,10 @@ import {
   providerVisibleThreadHistoryTokens,
   serializeRuntimeCompactionSource,
 } from "./runtime-compaction.js";
-import { type ThreadActiveHistoryV1, threadActiveHistoryDigest } from "./thread-history.js";
+import {
+  type ThreadActiveHistoryV1,
+  threadActiveHistoryDigest,
+} from "@hoox/run-contracts/thread-history";
 
 const tokenizer = {
   identity: "test-byte-v1",

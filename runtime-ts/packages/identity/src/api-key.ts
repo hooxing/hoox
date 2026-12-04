@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type ApiKeyScope, bytesEqualConstantTime, type TenantId, type UserId } from "@hoox/domain";
+import type { ApiKeyScope, TenantId, UserId } from "@hoox/domain";
 
 export type AuthPrincipalKind = "human" | "integration" | "end_user";
 
@@ -41,8 +41,4 @@ export function isApiKeyToken(value: string): boolean {
 export function hashApiKey(token: string): Buffer {
   if (!isApiKeyToken(token)) throw new TypeError("API Key 格式无效");
   return createHash("sha256").update(token, "utf8").digest();
-}
-
-export function apiKeyHashesMatch(left: Uint8Array, right: Uint8Array): boolean {
-  return bytesEqualConstantTime(left, right);
 }

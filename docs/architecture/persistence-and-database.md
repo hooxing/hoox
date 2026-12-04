@@ -105,7 +105,7 @@ Webhook 管理删除只写入不可恢复的停用墓碑，不物理删除订阅
 | `run-execution` | Worker 执行事实：调度领取、执行状态、Rollout、恢复、协作、定时任务与 Workspace 提交 |
 | `maintenance` | Scheduler 的 Sandbox 清理与 Thread Sandbox 生命周期消费 |
 
-根入口只是聚合全部子入口的兼容层。其他包的生产源码必须从子入口导入，使进程只加载与自身职责相关的 Repository 和 SDK；`pnpm deps:check` 拒绝生产源码导入根入口，测试不受此限制。新增模块时在 `src/entrypoints/` 中选择唯一归属；一个进程需要多个领域时分别导入对应子入口，不为单个进程新建聚合入口。
+`@hoox/persistence` 不提供聚合根入口。应用与测试必须按职责从子入口导入，使进程只加载与自身职责相关的 Repository 和 SDK。新增模块时在 `src/entrypoints/` 中选择唯一归属；一个进程需要多个领域时分别导入对应子入口，不为单个进程新建聚合入口。
 
 ## 新增数据库事实检查清单
 

@@ -16,7 +16,7 @@ import {
   type StagedBlobRef,
   sha256Hex,
   transitionBlobCommit,
-} from "./index.js";
+} from "./entrypoints/blob.js";
 
 const integration = process.env.RUN_MINIO_INTEGRATION === "true" ? describe : describe.skip;
 

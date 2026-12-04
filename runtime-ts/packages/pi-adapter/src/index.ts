@@ -23,7 +23,7 @@ export type { ToolCallingMode } from "./ptc-tools.js";
 export { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 export * from "./rollout-recovery.js";
 export * from "./runtime-compaction.js";
-export * from "./thread-history.js";
+export { threadActiveHistoryDigest } from "@hoox/run-contracts/thread-history";
 export * from "./external-tool-factory.js";
 
 export * from "./external-tool-factory.js";

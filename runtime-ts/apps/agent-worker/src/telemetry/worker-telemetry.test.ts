@@ -7,11 +7,11 @@ import {
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { agentThreadId, transitionRun } from "@hoox/domain";
+import { bindTrustedPiModelContextCapability } from "@hoox/pi-adapter";
 import {
-  bindTrustedPiModelContextCapability,
   type ThreadActiveHistoryV1,
   threadActiveHistoryDigest,
-} from "@hoox/pi-adapter";
+} from "@hoox/run-contracts/thread-history";
 import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
 import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";

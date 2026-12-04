@@ -20,7 +20,7 @@ import {
   type StagedBlobRef,
   type TenantBlobScope,
   transitionBlobCommit,
-} from "./index.js";
+} from "./entrypoints/blob.js";
 import {
   createS3BlobStore,
   encodeRfc5987Value,

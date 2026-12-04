@@ -1,26 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  assertThreadActiveHistory as assertFromRoot,
-  threadActiveHistoryDigest as digestFromRoot,
-} from "@hoox/pi-adapter";
-import {
-  assertThreadActiveHistory,
-  threadActiveHistoryDigest,
-  type ThreadActiveHistoryV1,
-} from "@hoox/pi-adapter/thread-history";
-import {
   assertThreadActiveHistory as assertFromContracts,
   threadActiveHistoryDigest as digestFromContracts,
 } from "@hoox/run-contracts";
+import {
+  assertThreadActiveHistory,
+  type ThreadActiveHistoryV1,
+  threadActiveHistoryDigest,
+} from "@hoox/run-contracts/thread-history";
 import { describe, expect, it } from "vitest";
 
 describe("Run 契约的历史入口", () => {
-  it("保留根入口兼容性及历史校验语义", () => {
+  it("保留契约根入口和历史子入口的校验语义", () => {
     expect(assertFromContracts).toBe(assertThreadActiveHistory);
-    expect(assertFromRoot).toBe(assertThreadActiveHistory);
     expect(digestFromContracts).toBe(threadActiveHistoryDigest);
-    expect(digestFromRoot).toBe(threadActiveHistoryDigest);
 
     const unsigned: Omit<ThreadActiveHistoryV1, "digest"> = {
       schemaVersion: 1,
@@ -71,7 +65,7 @@ describe("Run 契约的历史入口", () => {
                 specifier.startsWith("@cubesandbox/") ||
                 specifier === "e2b" ||
                 path.includes("/sandbox/src/") ||
-                (path.includes("/pi-adapter/src/") && !path.endsWith("/thread-history.ts"))
+                path.includes("/pi-adapter/src/")
               ) {
                 throw new Error("禁止加载模型运行时: " + specifier);
               }
@@ -81,14 +75,15 @@ describe("Run 契约的历史入口", () => {
           });
 
           const contracts = await import("@hoox/run-contracts");
-          // run-contracts 自身不得触达 pi-adapter；兼容入口只在显式导入时加载。
+          // run-contracts 不得触达 pi-adapter。
           assert(![...loaded].some(path => path.includes("/pi-adapter/")));
           assert([...loaded].some(path => path.endsWith("/run-contracts/src/thread-history.ts")));
-          const history = await import("@hoox/pi-adapter/thread-history");
+          const history = await import("@hoox/run-contracts/thread-history");
           assert.equal(contracts.assertThreadActiveHistory, history.assertThreadActiveHistory);
           assert.equal(contracts.threadActiveHistoryDigest, history.threadActiveHistoryDigest);
           assert([...loaded].some(path => path.endsWith("/run-contracts/src/index.ts")));
-          assert([...loaded].some(path => path.endsWith("/pi-adapter/src/thread-history.ts")));
+          await assert.rejects(import("@hoox/pi-adapter/thread-history"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+          await assert.rejects(import("@hoox/persistence"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 
           // 负对照必须实际被拦截，证明隔离进程中的模块守卫确实生效。
           await assert.rejects(import("@hoox/pi-adapter"), /禁止加载模型运行时/u);

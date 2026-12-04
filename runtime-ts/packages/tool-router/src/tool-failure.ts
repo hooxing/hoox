@@ -54,7 +54,6 @@ const FAILURE_MESSAGES = new Map<string, string>([
   ["SKILL_ARGUMENTS_INVALID", "Skill 参数无效，请检查参数"],
   ["SKILL_NOT_INSTALLED", "Skill 未安装，请检查可用 Skill"],
   ["SKILL_REVOKED", "Skill 已被撤销，请检查可用 Skill"],
-  ["SKILL_INCOMPATIBLE", "Skill 不兼容，请检查可用 Skill"],
   ["SKILL_CONTENT_UNAVAILABLE", "Skill 内容不可用，请检查任务状态"],
   ["SKILL_CONTEXT_LIMIT", "Skill 内容超过上下文限制，请调整输入"],
   ["SKILL_PROTOCOL", "Skill 调用状态异常，请检查任务状态"],

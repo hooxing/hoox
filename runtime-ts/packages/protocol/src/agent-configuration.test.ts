@@ -63,26 +63,16 @@ describe("Agent YAML 配置文件", () => {
     ).toThrow(AgentConfigurationError);
   });
 
-  it("只在导入时忽略旧版可用范围，不放宽其他字段校验", () => {
+  it("导入拒绝旧版 Definition 可用范围，现行格式仍可往返", () => {
     const yaml = serializeAgentConfiguration(configuration);
     const legacy = yaml.replace(
       "  id: agent_example",
       "  id: agent_example\n  availability:\n    mode: selected_tenants\n    tenantIds: [tenant_warehouse]",
     );
-    expect(parseAgentConfiguration(legacy)).toEqual(parseAgentConfiguration(yaml));
-    expect(serializeAgentConfiguration(parseAgentConfiguration(legacy))).not.toContain(
-      "availability",
+    expect(errors(legacy)).toContainEqual(
+      expect.objectContaining({ path: "/definition/availability", code: "UNKNOWN_FIELD" }),
     );
-    expect(
-      errors(
-        legacy.replace(
-          "    tenantIds: [tenant_warehouse]",
-          "    tenantIds: [tenant_warehouse]\n  unsupported: value",
-        ),
-      ),
-    ).toContainEqual(
-      expect.objectContaining({ path: "/definition/unsupported", code: "UNKNOWN_FIELD" }),
-    );
+    expect(serializeAgentConfiguration(parseAgentConfiguration(yaml))).toBe(yaml);
   });
 
   it("只导出引用和配置，不会夹带秘密字段或值", () => {

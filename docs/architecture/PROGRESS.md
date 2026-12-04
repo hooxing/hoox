@@ -57,6 +57,12 @@
 - 同一 `localStorage` 的测试确认：后台能读取工作台令牌；工作台清空后两端都读不到持久会话。仅令牌与过期时间的后台写入会覆盖原记录，工作台下次读取时因缺 `profile` 判为无会话（不代表已打开标签页即时退出）。实际安装登录和初始化返回含 `profile` 的完整会话，后台序列化整个响应对象，正常写入会替换令牌但不会丢掉 `profile`。
 - 后台使用共享令牌请求 `/v1/auth/admin-principal`；准入前不显示管理内容，服务端拒绝时清除共享记录，工作台下次读不到原会话。默认 Demo 后台 API 还经过 Nginx 的 Demo 管理员会话关卡。未改这些行为，是否调整载荷或清理语义留待决定。
 
+## D03 第 3 批：旧导入字段与 Skill 错误码（2026-12-04）
+
+- Agent YAML 不再过滤 `definition.availability`。共享解析器和后台导入返回 `/definition/availability` 的 `UNKNOWN_FIELD`；CLI 在发送请求前拒绝并按原有规则隐藏未知字段路径。现行 YAML 字节往返不变。
+- 工具安全投影将无 Runtime 写入方的 `SKILL_INCOMPATIBLE` 当作未知码，使用 `TOOL_FAILED`；其他 Skill 错误码和固定提示不变。未改旧记录、已执行迁移或 `replyLanguage` 持久读取。#176 交叉仅限获准更新的后台导入测试。
+- 移除前，三个新增回归均因仍接受旧字段或旧错误码而失败；移除后 Protocol、CLI、Skill、Tool Router 和 Worker 的 6 个定向测试文件共 194 个用例通过。后台控制 API 的 43 个用例覆盖现行文件导入成功，以及旧文件 dry-run、实际导入失败的错误路径。
+
 ## 协议清理：E09 隔离评测测试夹具（2026-12-03）
 
 - 沿用 Sandbox 的 `/testing` 子入口约定。`evaluationRedesignFixtures` 仅从 `@hoox/protocol/testing` 导出；迁移协议契约测试与管理端 API、页面、安全三个测试文件。构建后用原生 Node 验证两个入口的导出边界。

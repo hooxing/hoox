@@ -29,6 +29,8 @@
 | E15 · 不实施（兼容边界） | `pnpm dev:up` 和进程入口对同一开发 `.env` 使用不同语法 | 保留启动器旧规则；Node 解析会截断未加引号值中的 `#`，兼容层又需识别旧语法 | 不要求修改已有 `.env`；补首键 BOM 与字面 `#` 回归测试 |
 | E16 · 完成（#176 交叉处待复核） | Persistence 和 Artifact 仓储重复读取 PG 错误码，Persistence 查询重复格式化时间 | 复用持久层现有模块；不碰 #176 或合并不同错误语义 | 保持冲突分支、时间戳和脱敏不变 |
 | E17 · 完成（媒体类型保留差异） | Resource 三处 ID 校验相同，上传和外部结果的媒体类型规则分叉 | 合并 ID；先验证媒体类型长度与失败语义，对外行为不一致则保留 | 不改变已有上传和资源结果契约 |
+| E21 · 部分完成（剩余等 #176 合并后） | API、Worker、Scheduler 与 Admin Control API 分别声明 S3 环境字段 | 仅加一致性检查／共享字段工厂 → `@hoox/process-runtime` 管理共用字段，进程保留独有字段和装配 | 保持必填性、错误及默认行为；#176 交叉处先保留 |
+| E22 · 部分完成（剩余等 #176 合并后） | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 安全路径只做等价整理；#176 交叉处先保留 |
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
 | F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
@@ -53,8 +55,32 @@
 | D02 · 待主人确认 | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
 | D03 · 待主人确认 | 删除持久旧格式、已有 SDK/嵌入入口、旧错误码或 Demo 契约会影响真实已部署消费者 | 直接删除／先证明无消费者或制定版本窗口 → 保留至有批准的兼容方案；不修改已执行迁移 | 数据不可逆或滚动升级失败；依证明／高 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |
+| D05 · 待主人确认 | 规范 JSON 黄金测试锁定现状；键序、非法值与数组规则不等价，摘要已被保存或用于恢复比对 | 保留现状；如要统一，先批准分契约版本化与迁移方案，不原地切换 | 旧幂等回执、Revision/Snapshot、Tool Permit 和历史恢复可能失配；高／高，见下方五问 |
 
 ## 开工前价值审查
+
+### D05 规范 JSON 摘要兼容性价值审查
+
+1. **谁的问题**：维护幂等重放、外部工具版本、Agent Revision 和 Run/Thread 恢复的维护者。审计 I 节标题记为 9 份，但逐项数有 11 个实现；下表以列出的真实入口为界。黄金测试是现状证据，不把这些编码定义成统一契约。
+2. **实际差异与消费者**：在本批黄金向量的 `Z`、`a`、`Å` 三个键上，码元顺序为 `Z, a, Å`，ICU `en` 为 `a, Å, Z`，`sv` 为 `a, Z, Å`。直接拼接字符串的实现按排序结果输出 `"10"`、`"2"`；重建对象再 `JSON.stringify` 的实现先输出整数索引 `"2"`、`"10"`。对带 `undefined` 和非有限数值的探针，行为如下；上游校验可能已拒绝探针，不能据此断言数据库已有非法 JSON 或已发生故障。
+
+   | 实现和入口 | 现有编码／摘要行为 | 持久化或比较位置 |
+   | --- | --- | --- |
+   | `domain/external-tool`：规范化、校验工具 Schema | 码元序，先规范化 Schema 的 `required` 和枚举；原语不滤 `undefined`，但受控 Schema 先去除缺省字段、拒绝非法枚举 | [0005](../../runtime-ts/packages/persistence/migrations/0005_external_tools.up.sql) 的 `external_tool_versions.input_schema_digest`；读取版本时按 Schema 重算。发布仓储写入的是领域生成的摘要，不是下一行的命令摘要 |
+   | `persistence/pg-external-tool-admin`：管理命令及发布租约 | 码元序、直接拼接；省略对象 `undefined`、数组显式 `undefined` 留空、非有限数字编码为 `null` | [0012](../../runtime-ts/packages/persistence/migrations/0012_external_tool_admin.up.sql) 的 `external_tool_admin_commands.request_digest`、`external_tool_admin_publish_claims.request_digest`；幂等重放、租约竞争与接管都比较 |
+   | `persistence/pg-agent-definition`：命令重放及 Revision 读写 | 默认 ICU locale、直接拼接；对象 `undefined` 输出字面 `undefined`、数组显式 `undefined` 留空、非有限数字编码为 `null` | [0004](../../runtime-ts/packages/persistence/migrations/0004_agent_definitions.up.sql) 的 `agent_definition_commands.request_digest`、`agent_revisions.content_digest`（含固定种子）；[0007](../../runtime-ts/packages/persistence/migrations/0007_run_agent_snapshots.up.sql) 的 `run_agent_snapshots.revision_digest` 复制 Revision 身份，插入策略还比较正文和摘要 |
+   | `context-policy/model-aware-budget`：`policyHash` | 默认 ICU locale；对象或数组中的显式 `undefined` 抛错，数值分支未检查有限性，最终 `JSON.stringify` 把非有限数字写为 `null` | 无同名独立列；Pi 将其纳入 `promptPolicyHash`，[0001](../../runtime-ts/packages/persistence/migrations/0001_baseline.up.sql) 的 `runtime_rollout_streams.prompt_policy_hash` 是派生值，恢复时比较 |
+   | `pi-adapter/ptc-tools`：SDK 工具描述和参数 Schema | 工具名及 Schema 键用 ICU `en`，`required` 数组另用码元序，其余数组保序；由 `JSON.stringify` 处理 `undefined` 和非有限值 | 不单独存 SDK 摘要；SDK 是模型可见工具定义，序列化后的完整工具定义参与预算 `toolSchemaDigest`，间接影响上行的 Rollout 兼容身份，也会改变模型请求字节 |
+   | `run-contracts/mutation-protocol`：mutation、Outbox、Workspace、投影及通用协议摘要 | 码元序重建对象；跳过对象 `undefined`，拒绝数组显式 `undefined`、拒绝非有限数值 | 见 [0001](../../runtime-ts/packages/persistence/migrations/0001_baseline.up.sql)：`mutation_receipts.command_digest` 和 `receipt` JSONB 内的 Workspace `changeDigest`，`cleanup_outbox.identity_digest/payload_digest`、`runtime_alert_outbox.payload_digest`、`sandbox_lifecycle_unknown.payload_digest`、`run_execution_inputs.initial_projection_digest`、`runtime_rollout_checkpoints.projection_digest`。通用 `digestCanonical` 另覆盖保留的证据和幂等事实，如 `runtime_rollout_entries.body_digest`、`thread_context_compaction_replacement_items.message_digest`、`thread_context_compaction_checkpoints.policy_digest` |
+   | `run-contracts/thread-history`：历史生成和验证 | 默认 ICU locale 重建对象；跳过对象 `undefined`，拒绝数组显式 `undefined`、拒绝非有限数值 | [0001](../../runtime-ts/packages/persistence/migrations/0001_baseline.up.sql) 的 `runtime_subagent_conversations.history_digest` 及 `history` JSONB 内 `digest`、`thread_context_history_audits.history_digest`、`thread_context_compaction_checkpoints.source_history_digest/replacement_history_digest`；读取替换历史时重算后比对 |
+   | `tool-router/tools`：Sandbox 准备及许可消费参数 | 码元序重建对象；`JSON.stringify` 省略对象 `undefined`，把数组 `undefined` 和非有限数字写为 `null` | [0001](../../runtime-ts/packages/persistence/migrations/0001_baseline.up.sql) 的 `external_effect_permits.args_digest`、发布意图中的 `workspace_artifact_publication_intents.tool_args_digest`；签发、消费和 Workspace 发布栅栏使用 |
+   | `tool-router/external-tools`：真实参数与 Playground Mock | 码元序、直接拼接，拒绝显式 `undefined`、非有限数字和非普通对象（允许 null 原型） | 真实参数的 SHA-256 写入 [0001](../../runtime-ts/packages/persistence/migrations/0001_baseline.up.sql) 的 `external_effect_permits.args_digest`，也用于已对账重试；Mock 输出文本而非摘要 |
+   | `tool-router/client-tools`：Playground 客户端 Mock | 与外部工具编码相同，但无对象原型检查 | Mock 规范文本不单独存摘要；改变输出会改变模型可见文本（按字节截断），不是 Playground 输入的请求摘要 |
+   | `agent-worker/project-model-wire-trace`：诊断文件 | 码元序重建对象并省略对象 `undefined`，数组 `undefined` 和非有限数字变成 `null`；两空格缩进、调用处补末行换行 | Run 事件、启动/阶段耗时及内部轨迹落本地文件；同名文件按字节去重/拒绝覆盖，不是 PostgreSQL 摘要列。模型原始报文走另一条写入路径 |
+
+3. **迁移代价**：统一是数据契约变化。原地切换会让旧命令和外部调用的同键重放误报冲突，正在签发或消费的许可可能失配；旧 Revision/Run 快照或迁移种子可能不再通过校验，旧 Thread 压缩检查点、子 Agent 历史和 Rollout 恢复可能被拒绝；已有诊断文件的重试可能冲突。只存摘要而没有原始载荷的行不能可靠回填，JSONB 也无法还原显式 `undefined` 等非 JSON 值或旧节点的 locale。
+4. **更省的办法**：保留旧输出并用黄金向量警示漂移。本条不授权统一。若主人批准，再按契约选择不依赖 ICU 的排序并明确数组、数字和缺省规则；新写入标注算法版本，旧读与幂等重放按版本验证，保留不可重建的旧记录（或经过批准后到期退役）。先盘点存量及历史 locale，再制定升级/回滚、双版本灰度、待处理许可和恢复窗口；需要迁移时只能追加，不改已执行迁移或历史证据。
+5. **不做会怎样**：暂未发现线上失败；默认 ICU locale 仍可能跨部署漂移，显式 `en` 也不是跨 ICU 版本的字节规范。保留差异和现有测试，不为减少代码数量承诺有损迁移。
 
 ### E10 开工前价值审查
 
@@ -243,3 +269,23 @@
 5. 不做的后果：详情可能继续为预填和服务端不接受的旧值生成外链；修改安全阈值要同时维护两份实现。
 
 结论：两入口复用同一判定。含凭据及超长来源在详情保留文字但不生成链接；预填、正常链接目标及服务端接口不变。与 #191 的交叉限于 `app.tsx` 的导入与旧判定删除。
+
+### E21 对象存储环境字段价值审查
+
+1. 问题与受益者：部署维护者修改 S3 字段时需要同步四个进程入口；单个入口的差异只在该进程启动时才会暴露。
+2. 依据：`157a4540` 在四处同步引入 `S3_CONDITIONAL_WRITE`；核对主干后，四处共有字段的解析和必填范围一致。只有 API 读取 `S3_PUBLIC_ENDPOINT`；`S3_DOCKER_ENDPOINT` 属于开发装配，不是进程 schema 字段。
+3. 代价：迁移三个未与 #176 交叉的入口到 `objectStorageEnvironmentFields`，不新增包或运行依赖；要验证缺失、类型、长度、秘密标记、错误诊断与省略条件写入的行为。
+4. 更省的办法：只测四处一致会保留多份 schema；共享字段表且将 API 独有字段留给 API，避免按进程名称分支或上提装配。
+5. 不做的后果：目前无已知漂移，后续修改仍需同步每个副本并分别验证。
+
+待办（等 #176 合并后）：迁移 `runtime-ts/apps/admin-control-api/src/process-entry.ts` 的共用 `S3_*` 字段到 `objectStorageEnvironmentFields`，保留独立的 `SKILL_PUBLISHER_S3_*` 字段，然后删除 `tests/env-contract.test.ts` 的临时例外。现有守卫只扫描 `process-entry.ts`；迁移时将共享字段声明的检查扩展到其他运行时源码，防止副本移到入口以外。
+
+### E22 等长字节比较价值审查
+
+1. 问题与受益者：安全复核者必须逐处复查鉴权及签名验证使用的长度保护，以及调用方的编码和错误处理。
+2. 依据：API Key、安装令牌、管理访问令牌、Webhook、两个 Cursor、ResourceFS、外部工具和 PostgreSQL API Key 的生产路径采用同一长度短路模式。
+3. 代价：复用现有共同依赖 `@hoox/domain`，保持 `apiKeyHashesMatch` 导出和调用方现有的解码、失败分支；不同长度仍直接拒绝，不声称隐藏长度。
+4. 更省的办法：只复用 API Key 专用函数无法覆盖 Resource 和 Tool Router，且会将新依赖方向引向 Identity；保留固定长度口令比较与 JWT 补零比较，不强行统一不同失败语义。
+5. 不做的后果：目前无已知行为差异，未来新副本可漏掉长度检查，Node 会在长度不匹配时抛错。
+
+待办（等 #176 合并后）：迁移 `runtime-ts/apps/admin-control-api/src/production-assembly.ts` 中 `developmentAuth` 的后台令牌比较到 `bytesEqualConstantTime`，验证 UTF-8 输入与原拒绝结果，然后删除 `tests/domain/byte-comparison-contract.test.ts` 的临时例外。现有守卫按文件豁免，无法拦截豁免文件内新增的 `timingSafeEqual` 调用；迁移时将仍需保留的豁免收窄到既有调用点。

@@ -15,7 +15,7 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPromotionCapabilityRegistry } from "./capability.js";
 import type {
   AuthorizedAgentResourceContext,
@@ -28,7 +28,9 @@ import type {
 } from "./contracts.js";
 import { createResourceCursorCodec } from "./cursor.js";
 import { ResourceServiceError } from "./errors.js";
+import { HistoryFileLibraryService } from "./history-library.js";
 import { ResourceLibraryService } from "./service.js";
+import { ResourceUploadService } from "./upload.js";
 
 const scopeA: TrustedResourceContext = {
   tenantId: tenantId("tenant-a-test"),
@@ -251,6 +253,115 @@ function setup(
     capability,
   };
 }
+
+describe("Resource ID 校验的边界", () => {
+  it.each([
+    { id: "a_1", valid: true },
+    { id: `a${"-".repeat(127)}`, valid: true },
+    { id: "a1", valid: false },
+    { id: "a".repeat(129), valid: false },
+    { id: "_a1", valid: false },
+    { id: "a.b", valid: false },
+    { id: 123, valid: false },
+  ])("在三个入口校验 ID 格式（$id）", async ({ id, valid }) => {
+    const context = { ...agentContext, tenantId: id as TrustedResourceContext["tenantId"] };
+    const capability = createPromotionCapabilityRegistry();
+    const history = new HistoryFileLibraryService({
+      listTaskPage: vi.fn(async () => ({ items: [], range: {}, hasMore: false, hasOlder: false })),
+      resolveLibraryFile: vi.fn(async () => undefined),
+    });
+    const { service, catalog } = setup();
+    if (valid) {
+      const grant = capability.issuer.issue(context);
+      expect(capability.verifier.verify(grant)).toEqual(context);
+      await expect(history.list({ context })).resolves.toMatchObject({ items: [] });
+      await expect(service.search({ context })).resolves.toMatchObject({ items: [] });
+      expect(catalog.searches).toHaveLength(1);
+    } else {
+      expect(() => capability.issuer.issue(context)).toThrow(
+        expect.objectContaining({ code: "NOT_AUTHORIZED" }),
+      );
+      await expect(history.list({ context })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+      await expect(service.search({ context })).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+      expect(catalog.searches).toHaveLength(0);
+    }
+  });
+
+  it("分别保留命令参数和目录结果的无效 ID 错误", async () => {
+    const id = "x!" as ResourceVersion["id"];
+    const seed = setup();
+    await expect(
+      seed.service.preview({ context: scopeA, resourceId: resourceAId, versionId: id }),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    const item = seed.catalog.searchItems[0] as ResourceCatalogItem;
+    await expect(
+      setup([{ ...item, versionId: id }]).service.search({ context: scopeA }),
+    ).rejects.toMatchObject({ code: "CONTENT_INTEGRITY_ERROR" });
+  });
+});
+
+describe("Resource 媒体类型的上传与读取边界", () => {
+  const media255 = `application/${"x".repeat(243)}`;
+  const media256 = `${media255}x`;
+
+  it.each([
+    { input: " TEXT/PLAIN ; charset=utf-8 ", read: "text/plain", upload: "text/plain" },
+    { input: `${media255}; charset=utf-8`, read: media255, upload: media255 },
+    { input: media256, read: media256, upload: undefined },
+    { input: "application//pdf", read: undefined, upload: undefined },
+    { input: " ; charset=utf-8", read: undefined, upload: undefined },
+  ])("按入口规范化或拒绝媒体类型（$input）", async ({ input, read, upload }) => {
+    const seed = setup();
+    const catalogItem = seed.catalog.searchItems[0] as ResourceCatalogItem;
+    const readResult = setup([{ ...catalogItem, mediaType: input }]).service.search({
+      context: scopeA,
+    });
+    if (read === undefined) {
+      await expect(readResult).rejects.toMatchObject({ code: "CONTENT_INTEGRITY_ERROR" });
+    } else {
+      await expect(readResult).resolves.toMatchObject({ items: [{ mediaType: read }] });
+    }
+
+    const persisted = {
+      referenceId: "fixture-reference",
+      object: {
+        tenantId: scopeA.tenantId,
+        purpose: "resource" as const,
+        sha256: digestTwo,
+        size: 1,
+        mediaType: upload ?? "text/plain",
+        incarnationId: "00000000-0000-4000-8000-000000000001",
+        physicalObjectKey: "fixtures/resource",
+      },
+    };
+    const persist = vi.fn(async () => persisted);
+    const commit = vi.fn(async () => ({
+      outcome: "committed" as const,
+      resource: seed.data.resource,
+      version: { ...seed.data.versionTwo, mediaType: upload ?? "text/plain" } as ResourceVersion,
+    }));
+    const uploadResult = new ResourceUploadService(
+      { persist },
+      { commit },
+      { maxBytes: 1, now: () => seed.data.resource.updatedAt },
+    ).upload({
+      context: scopeA,
+      idempotencyKey: "upload-test",
+      name: "test.txt",
+      mediaType: input,
+      body: new Uint8Array(1),
+    });
+    if (upload === undefined) {
+      await expect(uploadResult).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+      expect(persist).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+    } else {
+      await expect(uploadResult).resolves.toMatchObject({ mediaType: upload });
+      expect(persist).toHaveBeenCalledWith(expect.objectContaining({ mediaType: upload }));
+      expect(commit).toHaveBeenCalledWith(expect.objectContaining({ mediaType: upload }));
+    }
+  });
+});
 
 describe("Resource Library 发现", () => {
   it("规范化查询、限制页大小并只返回受限元数据", async () => {

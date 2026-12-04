@@ -10,6 +10,7 @@ class PersonalizationClient {
     private readonly kind: "personal" | "team",
     private readonly applyToTeamTasks: boolean,
     private readonly hasPersonalSetting = true,
+    private readonly updatedAt: Date | string = "2026-08-12T00:00:00.000Z",
   ) {}
 
   async query(sql: string) {
@@ -31,7 +32,7 @@ class PersonalizationClient {
             content: "回答尽量简洁",
             apply_to_team_tasks: this.applyToTeamTasks,
             version: "7",
-            updated_at: "2026-08-12T00:00:00.000Z",
+            updated_at: this.updatedAt,
           },
         ],
         rowCount: 1,
@@ -63,8 +64,9 @@ function repository(
   kind: "personal" | "team",
   applyToTeamTasks: boolean,
   hasPersonalSetting = true,
+  updatedAt?: Date | string,
 ) {
-  const client = new PersonalizationClient(kind, applyToTeamTasks, hasPersonalSetting);
+  const client = new PersonalizationClient(kind, applyToTeamTasks, hasPersonalSetting, updatedAt);
   const pool = { connect: async () => client } as unknown as Pool;
   return new PgPersonalizationSettingsRepository(pool);
 }
@@ -75,6 +77,26 @@ const teamScope = Object.freeze({
 });
 
 describe("PostgreSQL Run 个性化快照", () => {
+  const personalScope = { tenantId: tenantId("tenant-personal"), userId: userId("user-member") };
+
+  it.each([new Date("2026-08-12T08:00:00+08:00"), "2026-08-12T08:00:00+08:00"])(
+    "Date 与带偏移字符串都映射为同一 UTC ISO 时间：%s",
+    async (updatedAt) => {
+      await expect(
+        repository("personal", true, true, updatedAt).getPersonal({ scope: personalScope }),
+      ).resolves.toMatchObject({ updatedAt: "2026-08-12T00:00:00.000Z" });
+    },
+  );
+
+  it.each([new Date(Number.NaN), "invalid date"])(
+    "无效时间映射为脱敏错误：%s",
+    async (updatedAt) => {
+      await expect(
+        repository("personal", true, true, updatedAt).getPersonal({ scope: personalScope }),
+      ).rejects.toMatchObject({ code: "UNEXPECTED", message: "读取个人个性化设置失败" });
+    },
+  );
+
   it("未保存个人设置时返回默认开启而不是把 LEFT JOIN 空值当作脏数据", async () => {
     await expect(
       repository("personal", true, false).getPersonal({

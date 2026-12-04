@@ -23,6 +23,7 @@ import {
   withRetriedSerializableTenantTransaction,
   withTenantTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 const HASH = /^[0-9a-f]{64}$/u;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u;
@@ -534,11 +535,7 @@ function mapEntry(row: EntryRow): RuntimeRolloutEntry {
             size,
           }),
         }),
-    occurredAt: isoTimestamp(
-      row.occurred_at instanceof Date
-        ? row.occurred_at.toISOString()
-        : new Date(row.occurred_at).toISOString(),
-    ),
+    occurredAt: isoTimestamp(pgTimestamp(row.occurred_at)),
   });
 }
 

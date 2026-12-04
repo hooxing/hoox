@@ -47,6 +47,25 @@ function postgresSqlState(error: unknown): string | undefined {
   return undefined;
 }
 
+export const pgUniqueViolationCode = "23505";
+
+export function hasPgErrorCode(error: unknown): error is { readonly code: unknown } {
+  return typeof error === "object" && error !== null && "code" in error;
+}
+
+export function isPgErrorCode(error: unknown, code: string): boolean {
+  return hasPgErrorCode(error) && error.code === code;
+}
+
+export function isPgUniqueViolation(error: unknown): boolean {
+  return isPgErrorCode(error, pgUniqueViolationCode);
+}
+
+// 事务提交诊断和外部工具仓储保留既有的字符串转换；唯一冲突判定不做转换。
+export function coercedPgErrorCode(error: unknown): string | undefined {
+  return hasPgErrorCode(error) ? String(error.code) : undefined;
+}
+
 function pgCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   const code = (error as PgLikeError).code;
@@ -81,7 +100,7 @@ export function mapPersistenceError(error: unknown, operation: string): Persiste
     return withSqlState(new PersistenceError("UNAVAILABLE", `${operation}暂时不可用`), error);
   }
   const code = pgCode(error);
-  if (code === "23505") {
+  if (code === pgUniqueViolationCode) {
     return withSqlState(new PersistenceError("CONFLICT", `${operation}发生并发冲突`), error);
   }
   if (code?.startsWith("23") === true) {

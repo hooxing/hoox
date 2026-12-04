@@ -14,6 +14,7 @@ import type {
   TenantScope,
 } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface PersonalRow extends QueryResultRow {
   readonly content: string;
@@ -36,10 +37,6 @@ function safeVersion(value: string): number {
   return version;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function mapPersonal(row: PersonalRow | undefined): PersonalPersonalizationView {
   if (row === undefined) {
     return Object.freeze({ content: "", applyToTeamTasks: true, version: 0 });
@@ -48,7 +45,7 @@ function mapPersonal(row: PersonalRow | undefined): PersonalPersonalizationView 
     content: normalizePersonalizationContent(row.content),
     applyToTeamTasks: row.apply_to_team_tasks,
     version: safeVersion(row.version),
-    updatedAt: timestamp(row.updated_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -67,7 +64,7 @@ function mapTeam(row: TeamRow): TeamPersonalizationView {
     content: normalizePersonalizationContent(row.content),
     version: safeVersion(row.version),
     canEdit,
-    updatedAt: timestamp(row.updated_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 

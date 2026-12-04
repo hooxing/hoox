@@ -17,6 +17,7 @@ import type {
 } from "./contracts.js";
 import { type ResourceErrorCode, ResourceServiceError, resourceInvariant } from "./errors.js";
 import { assertResourceName, normalizeWorkspaceRelativePath } from "./path.js";
+import { validResourceId } from "./resource-id.js";
 
 export interface ResourceLibraryConfig {
   readonly defaultPageSize?: number;
@@ -635,8 +636,8 @@ function assertTrustedContext(context: TrustedResourceContext): void {
   resourceInvariant(
     typeof context === "object" &&
       context !== null &&
-      validId(context.tenantId) &&
-      validId(context.userId),
+      validResourceId(context.tenantId) &&
+      validResourceId(context.userId),
     "NOT_AUTHORIZED",
     "缺少有效的 Resource 认证上下文",
   );
@@ -677,16 +678,16 @@ export type ResourceLibraryIdentifiers = {
   readonly revisionId: WorkspaceRevisionId;
 };
 
-function validId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u.test(value);
-}
-
 function assertId(value: unknown): asserts value is string {
-  resourceInvariant(validId(value), "INVALID_REQUEST", "Resource 命令 ID 格式无效");
+  resourceInvariant(validResourceId(value), "INVALID_REQUEST", "Resource 命令 ID 格式无效");
 }
 
 function assertReturnedId(value: unknown): asserts value is string {
-  externalResultInvariant(validId(value), "CONTENT_INTEGRITY_ERROR", "Resource 目录 ID 格式无效");
+  externalResultInvariant(
+    validResourceId(value),
+    "CONTENT_INTEGRITY_ERROR",
+    "Resource 目录 ID 格式无效",
+  );
 }
 
 function isStrictlyAfterPosition(

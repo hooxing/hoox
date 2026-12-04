@@ -14,6 +14,7 @@ import {
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface ResourceFileRow {
   readonly resource_id: string;
@@ -276,7 +277,7 @@ export class PgResourceFilesystemCatalog
             ...(hasMore && tail !== undefined
               ? {
                   next: Object.freeze({
-                    lastFileAt: timestamp(tail.last_file_at),
+                    lastFileAt: pgTimestamp(tail.last_file_at),
                     threadId: tail.thread_id,
                   }),
                 }
@@ -571,8 +572,8 @@ function mapDirectory(row: HistoryDirectoryRow): HistoryFilesystemDirectory {
   return Object.freeze({
     threadId: row.thread_id,
     name: row.directory_name,
-    createdAt: timestamp(row.directory_timestamp),
-    lastFileAt: timestamp(row.last_file_at),
+    createdAt: pgTimestamp(row.directory_timestamp),
+    lastFileAt: pgTimestamp(row.last_file_at),
     fileCount,
   });
 }
@@ -581,7 +582,7 @@ function mapHistoryLibraryFile(rawTenantId: string, row: HistoryFileRow): Histor
   return Object.freeze({
     ...mapHistoryFile(rawTenantId, row),
     taskName: row.directory_name,
-    attachedAt: timestamp(row.last_attached_at),
+    attachedAt: pgTimestamp(row.last_attached_at),
   });
 }
 
@@ -617,8 +618,4 @@ function mapFile(rawTenantId: string, row: ResourceFileRow): ResourceFilesystemF
       physicalObjectKey: row.physical_object_key,
     }),
   });
-}
-
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }

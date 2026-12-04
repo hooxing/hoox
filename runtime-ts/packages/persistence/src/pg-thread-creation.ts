@@ -9,10 +9,10 @@ import {
   TransactionCommitUnknownError,
   withTenantTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 function storedTimestamp(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") return new Date(value).toISOString();
+  if (value instanceof Date || typeof value === "string") return pgTimestamp(value);
   throw new TypeError("数据库未返回 Thread 时间");
 }
 

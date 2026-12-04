@@ -48,6 +48,7 @@ building → prepared → committed
 ## 用户附件与 ResourceFS
 
 - 上传形成 ResourceVersion；对象存储是权威来源，Sandbox 缓存可丢弃且不能反向修改 Resource。上传名称在持久化前规范化。
+- Resource 上传与目录读取都会规范化媒体类型：去除参数和首尾空白后转为小写，再校验 `type/subtype`。上传在写入 Blob 前拒绝超过 255 字符的规范化值；目录读取不套用上传上限，仍可返回语法有效的历史或其他来源元数据。
 - Agent 通过 `/resources`、`/history`、`/thread-files` 等稳定只读路径访问文件，只有打开时才把内容传入 Sandbox。Agent 可见路径不依赖 Thread、Resource、Version ID，Sandbox 不持有对象存储凭据或物理对象键。
 - 当前轮附件只以文件名和 `/resources/...` 路径写入最新 user turn；system、developer/harness prompt 与工具 Schema 不注入文件名、路径或目录内容。
 - 视觉模型在首轮、follow-up 和 steer 中解析当前 user turn 的图片附件，由 Worker 从 stable Blob 校验读取后直接交给模型；Base64 只存在于 Worker 内存和 Provider 请求，不写入数据库。纯文本模型只接收路径事实。

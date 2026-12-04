@@ -80,6 +80,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [73, "unify_canonical_json"],
   [74, "canonical_command_digests"],
   [75, "canonical_remaining_receipts"],
+  [76, "retire_thread_legacy_anchor_access"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

@@ -257,6 +257,14 @@
 
 结论：实施团队／邀请错误映射的小范围收口。后续候选仅限 `pg-personalization-settings`、`pg-skill-center` 和 `pg-resource-filesystem` 内多次出现的同一异常透传；须先证明各 catch 的其它返回、条件与异常优先级等价。品牌旧导航投影仍是公开 HTTP 契约；本批不删除 wire 字段，也不修改已执行迁移或团队前端。
 
+### D03 第 8 批：Thread 历史 anchor 表权限（C6，收窄）
+
+1. 受益者：数据库与 Thread 连续性维护者不再为已下线回填器保持 Runtime 读写能力；历史事实继续可供 DBA 对账。
+2. 依据：`35446e06` 删除唯一 anchor 回填实现与 CLI。两个表名在迁移之外仅用于 Runtime ACL 清单和 bootstrap；`legacy_v2_anchor` 在运行代码中只剩 append 类型。历史 `legacy_history_gap` 仍由读取路径投影，`legacy_gap` 仍是当前失败关闭边界。
+3. 代价：追加 `0076` 撤回 Runtime 对两个历史表的既存授权，bootstrap 不再授权；历史表、外键、RLS、写入约束和 Context 事实均保留。继续保留其他连续性表的 ACL，以及历史 gap 读取和当前运行契约。
+4. 更省的办法：仅删 bootstrap 授权不能覆盖只校验 ACL 的现行升级路径；只追加 SQL 又会被全量 bootstrap 重新授权。配套收窄两个路径，不做历史数据迁移或 DROP。
+5. 不做：已下线回填器仍留有两张表的生产 Runtime 写入能力。没有安全删除历史 anchor/gap 数据的证据，关闭该子项，只收窄权限和内部 append 类型。
+
 ### E16 价值审查
 
 1. 问题与受益者：仓储维护者不应重复实现驱动错误码读取和相同的时间格式化。

@@ -105,7 +105,7 @@ function createRedesignApiFixture(
     contentVersion: evaluationRedesignFixtures.suiteVisible.data.contentVersion,
     status: evaluationRedesignFixtures.suiteVisible.data.status,
     caseCount: evaluationRedesignFixtures.suiteVisible.data.caseCount,
-    gateDefinitionIds: [...evaluationRedesignFixtures.suiteVisible.data.gateDefinitionIds],
+    usedDefinitionIds: [...evaluationRedesignFixtures.suiteVisible.data.usedDefinitionIds],
     updatedAt: evaluationRedesignFixtures.suiteVisible.data.updatedAt,
     recentBatch: {
       batchId: "batch_current",
@@ -268,43 +268,20 @@ function createRedesignApiFixture(
         },
       ],
     })),
-    getGates: vi.fn(async () => ({
-      definitionId: "agent_refund",
-      generation: 3,
-      canManageGates: true,
-      rules: [{ suiteId: "suite_refund", minimumPassRateBps: 9500, mode: "block" as const }],
-    })),
-    replaceGates: vi.fn(async (_id, body) => ({
-      definitionId: "agent_refund",
-      generation: body.expectedGeneration + 1,
-      canManageGates: true,
-      rules: body.rules,
-    })),
-    precheckGates: vi.fn(async () => ({
-      definitionId: "agent_refund",
-      revisionId: "rev_draft",
-      generation: 3,
-      decision: "allow_with_warnings" as const,
-      rules: [
-        {
-          suiteId: "suite_refund",
-          mode: "warn" as const,
-          minimumPassRateBps: 9500,
-          suiteVersion: 7,
-          state: "below_threshold" as const,
-          batchId: "batch_warning",
-          passRate: 0.8,
-        },
-      ],
-    })),
-    publishRevision: vi.fn(async () => evaluationRedesignFixtures.publishWithWarnings.data),
+    publishRevision: vi.fn(async () => evaluationRedesignFixtures.publishedAgent.data),
     ...overrides,
   };
 }
 
 describe("评测改版前端页面（同版启用与真实接口形状验证）", () => {
   it("新界面默认启用：从评测集列表打开详情默认落在结果矩阵，支持基线切换、变化筛选与历史批次浏览", async () => {
+    const suite = {
+      ...evaluationRedesignFixtures.suiteVisible.data,
+      usedDefinitionIds: ["agent_refund", "agent_other_target"],
+    };
     const api = createRedesignApiFixture({
+      listSuites: vi.fn(async () => ({ canCreate: true, items: [suite] })),
+      getSuite: vi.fn(async () => suite),
       getMatrix: vi.fn(async (_suiteId, query) => ({
         ...evaluationRedesignFixtures.matrix.data,
         baselineBatchId:
@@ -332,6 +309,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.querySelector(".ant-menu-item-selected")?.textContent).toContain("评测");
     expect(root.textContent).toContain("退款回归");
     expect(root.textContent).toContain("v7");
+    expect(root.textContent).toContain("agent_other_target");
 
     // 打开评测集默认落在结果矩阵标签页
     act(() => button(root, "退款回归").click());
@@ -339,6 +317,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
     expect(root.querySelector(".ant-menu-item-selected")?.textContent).toContain("评测");
     expect(root.textContent).toContain("结果矩阵");
+    expect(root.textContent).toContain("2 个 Agent 共用");
     expect(root.textContent).toContain("[已脱敏导入用例]");
     expect(root.textContent).toContain("评分退步");
     expect(root.textContent).toContain("0.77");
@@ -905,7 +884,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(page.textContent).toContain("[已脱敏导入用例]");
   });
 
-  it("Agent 发布确认仅展示最近评测结果作参考，无论通过率或历史版本均可一次确认发布且不调用门槛预检", async () => {
+  it("Agent 发布确认仅展示最近评测结果作参考，无论通过率或历史版本均可一次确认发布", async () => {
     const agents = createAgentFixture();
     const api = createRedesignApiFixture({
       listBatches: vi.fn(async () => ({
@@ -939,7 +918,6 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(document.body.textContent).toContain("确认发布第 2 版草稿");
     expect(document.body.textContent).toContain("评测参考：");
-    expect(api.precheckGates).not.toHaveBeenCalled();
     act(() => button(document.body, "确认发布").click());
     await settle();
 

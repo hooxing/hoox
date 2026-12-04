@@ -152,9 +152,6 @@ function baseApi(
       evidenceStatus: "available" as const,
       events: [],
     })),
-    getGates: vi.fn(),
-    replaceGates: vi.fn(),
-    precheckGates: vi.fn(),
     publishRevision: vi.fn(),
     ...overrides,
   };
@@ -635,7 +632,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       contentVersion: 7,
       status: "active" as const,
       caseCount: 1,
-      gateDefinitionIds: [],
+      usedDefinitionIds: [],
       updatedAt: timestamp,
     };
     const api = baseApi({

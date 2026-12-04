@@ -63,7 +63,7 @@ describe("评测改版客户端 API", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockRejectedValueOnce(new TypeError("network down"))
-      .mockResolvedValueOnce(jsonResponse(evaluationRedesignFixtures.publishWithWarnings))
+      .mockResolvedValueOnce(jsonResponse(evaluationRedesignFixtures.publishedAgent))
       .mockResolvedValueOnce(
         jsonResponse({
           version: "v1",
@@ -90,7 +90,7 @@ describe("评测改版客户端 API", () => {
     const published = await api.publishRevision("agent_refund", "rev_draft", {
       expectedGeneration: 3,
     });
-    expect(published.evaluationGateWarnings).toHaveLength(1);
+    expect(published).toEqual(evaluationRedesignFixtures.publishedAgent.data);
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe(
       "eval-idem-key-1",
     );
@@ -263,12 +263,6 @@ describe("评测改版客户端 API", () => {
     await api.getMatrix("suite_1", { batchIds: "b1,b2", baselineBatchId: "b1", change: "changed" });
     await api.getBatchCase("suite_1", "batch_1", "case_1");
     await api.getCaseTrajectory("suite_1", "batch_1", "case_1", { attemptId: "att_1", limit: 50 });
-    await api.getGates("agent_1");
-    await api.replaceGates("agent_1", {
-      expectedGeneration: 1,
-      rules: [{ suiteId: "suite_1", minimumPassRateBps: 9500, mode: "block" }],
-    });
-    await api.precheckGates("agent_1", "rev_1");
 
     const calls = fetcher.mock.calls.map(([url, init]) => ({
       url: String(url),
@@ -319,15 +313,6 @@ describe("评测改版客户端 API", () => {
     expect(calls[18]).toMatchObject({
       method: "GET",
       url: "/v1/admin/control/evaluation-suites/suite_1/batches/batch_1/cases/case_1/trajectory?attemptId=att_1&limit=50",
-    });
-    expect(calls[20]).toMatchObject({
-      method: "PUT",
-      url: "/v1/admin/control/agent-definitions/agent_1/evaluation-gates",
-      idem: "real-idem-key-2",
-    });
-    expect(calls[21]).toMatchObject({
-      method: "GET",
-      url: "/v1/admin/control/agent-definitions/agent_1/revisions/rev_1/evaluation-gates",
     });
   });
 });

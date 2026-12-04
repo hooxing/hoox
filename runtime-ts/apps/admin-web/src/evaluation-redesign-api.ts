@@ -49,10 +49,6 @@ export interface EvaluationTrajectoryP2Page {
   readonly omittedDeltaCount?: number | undefined;
 }
 
-export interface EvaluationSuiteP2Summary {
-  readonly usedDefinitionIds?: readonly string[] | undefined;
-}
-
 export interface EvaluationCaseExportResult {
   readonly content: string;
   readonly contentType: string;
@@ -161,15 +157,6 @@ export interface EvaluationRedesignApiContract {
     query?: EvaluationRedesignRequest<"getCaseTrajectory">["query"],
     signal?: AbortSignal,
   ): Promise<EvaluationRedesignResponse<"getCaseTrajectory">["data"]>;
-  getGates(definitionId: string): Promise<EvaluationRedesignResponse<"getGates">["data"]>;
-  replaceGates(
-    definitionId: string,
-    body: EvaluationRedesignRequest<"replaceGates">["body"],
-  ): Promise<EvaluationRedesignResponse<"replaceGates">["data"]>;
-  precheckGates(
-    definitionId: string,
-    revisionId: string,
-  ): Promise<EvaluationRedesignResponse<"precheckGates">["data"]>;
   publishRevision(
     definitionId: string,
     revisionId: string,
@@ -610,25 +597,6 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
     return this.requestJson<EvaluationRedesignResponse<"getCaseTrajectory">["data"]>(
       `/evaluation-suites/${encodeURIComponent(suiteId)}/batches/${encodeURIComponent(batchId)}/cases/${encodeURIComponent(caseId)}/trajectory${buildQuery(query)}`,
       { ...(signal === undefined ? {} : { signal }) },
-    );
-  }
-
-  getGates(definitionId: string) {
-    return this.requestJson<EvaluationRedesignResponse<"getGates">["data"]>(
-      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluation-gates`,
-    );
-  }
-
-  replaceGates(definitionId: string, body: EvaluationRedesignRequest<"replaceGates">["body"]) {
-    return this.requestJson<EvaluationRedesignResponse<"replaceGates">["data"]>(
-      `/agent-definitions/${encodeURIComponent(definitionId)}/evaluation-gates`,
-      { method: "PUT", body: JSON.stringify(body), idempotent: true },
-    );
-  }
-
-  precheckGates(definitionId: string, revisionId: string) {
-    return this.requestJson<EvaluationRedesignResponse<"precheckGates">["data"]>(
-      `/agent-definitions/${encodeURIComponent(definitionId)}/revisions/${encodeURIComponent(revisionId)}/evaluation-gates`,
     );
   }
 

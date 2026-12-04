@@ -2184,6 +2184,10 @@ export class RunWorker {
     }
     if (stopped === "feature_disabled") {
       const outbox = recoveryCleanupOutbox(context, sandbox);
+      // 一次性 Sandbox 在 create 返回前没有可证明的远端标识，不能重投原 Run。
+      if (context.sandboxPreparation !== undefined) {
+        return await this.requireRecovery(context, "FEATURE_POLICY_CHANGED", outbox);
+      }
       const paused = await this.applyMutation(context, {
         idempotencyKey: `${context.attemptId}/feature-pause`,
         pauseForFeaturePolicy: true,

@@ -2330,6 +2330,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           input.answer_text IS NOT NULL OR
           EXISTS (SELECT 1 FROM thread_sandbox_leases lease WHERE lease.tenant_id=$1 AND lease.attempt_id=$3
             AND lease.released_at IS NULL AND lease.lease_id IS DISTINCT FROM $5::text) OR
+          EXISTS (SELECT 1 FROM sandbox_lifecycle_effects effect
+            WHERE effect.tenant_id=$1 AND effect.attempt_id=$3
+              AND effect.effect_kind IN ('create','resume') AND effect.state IN ('started','unknown')) OR
           EXISTS (SELECT 1 FROM sandbox_registry registry WHERE registry.tenant_id=$1 AND registry.attempt_id=$3
             AND registry.state<> 'closed' AND NOT (registry.registry_id=ANY($6::text[]))) OR
           EXISTS (SELECT 1 FROM runtime_agent_turns turn WHERE turn.tenant_id=$1 AND turn.attempt_id=$3) OR

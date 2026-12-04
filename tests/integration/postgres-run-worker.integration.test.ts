@@ -5642,6 +5642,146 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
   });
 
+  it.each(["compaction", "sandbox"] as const)(
+    "%s 已着手远端调用且没有本地结果时不能安全回队",
+    async (effect) => {
+      const f = await serialQueueFixture(`pending-${effect}-${suffix}`);
+      const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+      const worker = new PgExecutionPersistence(runtime, {
+        threadContextWriteEnabled: true,
+        threadSandboxSessionReuseEnabled: true,
+      });
+      const run = createRun({
+        id: runId(`pending-${effect}-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      });
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          run,
+          thread: f.thread,
+          inputText: "外部动作待确定",
+          idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+      const claimDispatch = () =>
+        runDispatchOutbox.claim({
+          tenantId: f.tenantScope.tenantId,
+          dispatcherId: `pending-${effect}`,
+          limit: 1,
+          leaseMilliseconds: 30_000,
+        });
+      const [dispatch] = await claimDispatch();
+      if (!dispatch) throw new Error("测试投递缺失");
+      const claimed = await worker.claim({
+        scope: dispatch.scope as ExecutionScope,
+        workerId: `pending-${effect}`,
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("测试领取失败");
+      await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
+      const { fence } = claimed;
+      const { attemptId } = claimed.snapshot.attempt;
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let remote: Promise<unknown> | undefined;
+      try {
+        if (effect === "sandbox") {
+          const provider = fakeThreadSandboxProvider(new FakeSandboxGateway());
+          const lifecycle = new PgThreadSandboxSessionLifecycle(
+            runtime,
+            {
+              ...provider,
+              create: async () => {
+                entered.resolve();
+                await release.promise;
+                return {
+                  outcome: "unknown",
+                  event: {
+                    providerKey: "cube",
+                    requestId: `pending-${effect}-${suffix}`,
+                    kind: "sandbox_create_outcome_unknown",
+                    stage: "create_response",
+                    actualTtlSeconds: 60,
+                    occurredAt: new Date().toISOString(),
+                  },
+                };
+              },
+            },
+            { pausedRetentionSeconds: 600, transitionWaitMs: 1_000 },
+          );
+          remote = lifecycle.acquire({
+            scope: fence.scope,
+            attemptId,
+            owner: "pause-test",
+            leaseDurationMs: 30_000,
+            signal: new AbortController().signal,
+            requiresResourceFilesystem: true,
+          });
+        } else {
+          const issued = await worker.issueExternalEffectPermit({
+            fence,
+            expectedAttemptVersion: 0,
+            effect: "context_compaction",
+            permitDurationMs: 10_000,
+            call: {
+              callId: "pending-compaction",
+              toolName: "thread_context_compaction",
+              argsDigest: sha256Digest("3".repeat(64)),
+            },
+          });
+          if (issued.outcome !== "authorized") throw new Error("压缩许可未签发");
+          await expect(
+            worker.consumeExternalEffectPermit({
+              fence,
+              expectedAttemptVersion: 0,
+              permit: issued.permit,
+            }),
+          ).resolves.toMatchObject({ outcome: "consumed" });
+          const started = await worker.invokeCompactionIfAllowed(
+            { fence, permit: issued.permit },
+            () => {
+              entered.resolve();
+              return { completion: release.promise };
+            },
+          );
+          if (started.outcome !== "started") throw new Error("压缩未开始");
+          remote = started.value.completion;
+        }
+        await entered.promise;
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+        await expect(
+          worker.mutate(
+            signed({
+              idempotencyKey: `${attemptId}/unsafe-pause`,
+              fence,
+              expectedAttemptVersion: 0,
+              pauseForFeaturePolicy: true,
+              nextRunStatus: "queued",
+              nextAttemptStatus: "abandoned",
+              nextStage: "finished",
+              releaseFences: true,
+              events: [],
+              outbox: [],
+            }),
+          ),
+        ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
+        await expect(claimDispatch()).resolves.toEqual([]);
+        const checkpoints = await admin.query(
+          `SELECT 1 FROM "${schema}".thread_context_entries
+          WHERE tenant_id=$1 AND attempt_id=$2 AND kind='compaction_checkpoint'`,
+          [f.tenantScope.tenantId, attemptId],
+        );
+        expect(checkpoints.rowCount).toBe(0);
+      } finally {
+        release.resolve();
+        await remote;
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      }
+    },
+  );
+
   it("model_continue 只绑定已持久化的 Artifact 修正轮次与最新 Attempt version", async () => {
     const f = await fixture(`model-continue-${suffix}`);
     const claimed = await persistence.claim({

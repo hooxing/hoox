@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { bytesEqualConstantTime } from "@hoox/domain";
 import type { Pool, QueryResultRow } from "pg";
 import { withTransaction } from "./postgres.js";
 
@@ -203,7 +204,7 @@ export class PgAdminAccessTokenRepository {
         [token.slice(0, 16)],
       );
       const row = result.rows.find((candidate) =>
-        safeEqual(candidate.token_hash, hashToken(candidate.token_salt, token)),
+        bytesEqualConstantTime(candidate.token_hash, hashToken(candidate.token_salt, token)),
       );
       if (!row) return undefined;
       const now = this.now();
@@ -257,10 +258,6 @@ export function isAdminAccessToken(value: string): boolean {
 
 function hashToken(salt: Uint8Array, token: string): Buffer {
   return createHash("sha256").update(salt).update(token, "utf8").digest();
-}
-
-function safeEqual(left: Uint8Array, right: Uint8Array): boolean {
-  return left.byteLength === right.byteLength && timingSafeEqual(left, right);
 }
 
 function summarize(row: TokenRow): AdminAccessTokenSummary {

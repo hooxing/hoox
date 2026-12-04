@@ -35,6 +35,16 @@ describe("首次安装访问边界", () => {
       }),
     ).toBe(true);
   });
+  it("按 UTF-8 比较安装令牌，不做 Unicode 规范化", () => {
+    const configuredToken = "安装-é";
+    for (const [suppliedToken, allowed] of [
+      [configuredToken, true],
+      ["安装-ö", false],
+      ["安装-e\u0301", false],
+    ] as const) {
+      expect(installationAccessAllowed({ ...local, configuredToken, suppliedToken })).toBe(allowed);
+    }
+  });
   it("限制重复尝试且在窗口结束后恢复", () => {
     const limiter = new InstallationAttemptLimiter();
     for (let index = 0; index < 10; index += 1) expect(limiter.accept("local", 0)).toBe(true);

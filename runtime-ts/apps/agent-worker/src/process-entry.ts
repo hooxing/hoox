@@ -858,9 +858,6 @@ export async function createOpenAiCompatibleModelContextCapability(
   return bindTrustedPiModelContextCapability(modelRuntime, model, tokenizer);
 }
 
-/** 向后兼容本地开发测试的导出名；生产路径与固定开发身份无关。 */
-export const createDevelopmentOpenAiCompatibleModel = createOpenAiCompatibleModel;
-
 /**
  * 仅本地 development 使用的真实装配：PG dispatch、CubeSandbox、S3 durable observation 和
  * OpenAI-compatible provider 均为外部事实源；这里没有内存队列或 Sandbox 替身。

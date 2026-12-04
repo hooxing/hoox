@@ -172,11 +172,6 @@ export function parseAgentConfiguration(source: string): AgentConfiguration {
     fail("/", "INVALID_YAML", "YAML 无法安全解析");
   }
   ensureJsonValues(parsed);
-  if (typeof parsed === "object" && parsed !== null && "definition" in parsed) {
-    const { definition } = parsed;
-    if (typeof definition === "object" && definition !== null && !Array.isArray(definition))
-      delete (definition as Record<string, unknown>).availability;
-  }
   return validate(parsed);
 }
 

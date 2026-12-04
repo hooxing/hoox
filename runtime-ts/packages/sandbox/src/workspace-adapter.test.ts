@@ -7,8 +7,8 @@ import type { WorkspaceDependencyError } from "@hoox/workspace";
 import { describe, expect, it } from "vitest";
 import type { CubeSdkSandbox } from "./cube-gateway.js";
 import {
-  CubeSandboxWorkspacePort,
   resolveTrustedSandboxWorkspaceBinding,
+  SandboxWorkspacePort,
   type TrustedSandboxWorkspaceBinding,
 } from "./workspace-adapter.js";
 
@@ -439,12 +439,12 @@ async function open(fake: ReturnType<typeof fakeWorkspaceSandbox>) {
 }
 
 async function openWorkspaceAdapterForTesting(
-  input: Parameters<typeof CubeSandboxWorkspacePort.open>[0],
+  input: Parameters<typeof SandboxWorkspacePort.open>[0],
 ) {
   const original = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
   try {
-    return await CubeSandboxWorkspacePort.open(input);
+    return await SandboxWorkspacePort.open(input);
   } finally {
     if (original !== undefined) Object.defineProperty(process, "platform", original);
   }

@@ -8,7 +8,7 @@ import {
   type StableBlobRef,
   type StagedBlobRef,
   transitionBlobCommit,
-} from "./index.js";
+} from "./entrypoints/blob.js";
 
 describe("Blob 补偿状态协议", () => {
   it("upload_pending 不得直接 abandon，避免在途 PUT 于删除后复活", () => {

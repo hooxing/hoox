@@ -3,7 +3,7 @@ import * as sandbox from "@hoox/sandbox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assembleModelWireTraceIfEnabled,
-  createDevelopmentOpenAiCompatibleModel,
+  createOpenAiCompatibleModel,
   createOpenAiCompatibleModelContextCapability,
   createOpenAiCompatibleProvider,
   parseWorkerProcessEnvironment,
@@ -868,7 +868,7 @@ describe("Agent Worker 进程入口", () => {
       MODEL_SUPPORTS_IMAGES: "true",
     });
 
-    const { model } = await createDevelopmentOpenAiCompatibleModel(configuration.model);
+    const { model } = await createOpenAiCompatibleModel(configuration.model);
 
     expect(model).toMatchObject({
       api: "openai-completions",

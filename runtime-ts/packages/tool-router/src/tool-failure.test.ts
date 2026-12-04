@@ -66,7 +66,6 @@ const knownCodes = [
   "SKILL_ARGUMENTS_INVALID",
   "SKILL_NOT_INSTALLED",
   "SKILL_REVOKED",
-  "SKILL_INCOMPATIBLE",
   "SKILL_CONTENT_UNAVAILABLE",
   "SKILL_CONTEXT_LIMIT",
   "SKILL_PROTOCOL",
@@ -92,6 +91,13 @@ describe("工具失败安全投影", () => {
       code: "PTC_TOOL_INVALID_ARGUMENTS",
       message: "PTC 工具参数无效，请检查参数",
     });
+  });
+
+  it("已停用的 Skill 错误码只投影为通用失败", () => {
+    const code = "SKILL_INCOMPATIBLE";
+    expect(projectToolFailure(encodedError(code))).toEqual(unknownFailure);
+    const wrapped = new PtcToolCallError("skill", { code, message: "宿主诊断占位" });
+    expect(readPtcToolCallError(wrapped)).toEqual({ toolName: "skill", failure: unknownFailure });
   });
 
   it.each([

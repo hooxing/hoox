@@ -6,7 +6,7 @@ import {
   type ThreadActiveHistoryV1,
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
-} from "./thread-history.js";
+} from "@hoox/run-contracts/thread-history";
 
 export interface RuntimeCompactionPolicyV1 {
   readonly schemaVersion: 1;

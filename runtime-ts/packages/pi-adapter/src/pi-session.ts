@@ -72,7 +72,7 @@ import {
   assertThreadActiveHistory,
   providerVisibleThreadHistoryMessages,
   type ThreadActiveHistoryV1,
-} from "./thread-history.js";
+} from "@hoox/run-contracts/thread-history";
 import { publicToolParameters, runtimeToolParameters } from "@hoox/tool-router";
 import { createTodoWritePiTool, type TodoWritePiToolExecutorPort } from "@hoox/tool-router";
 import {

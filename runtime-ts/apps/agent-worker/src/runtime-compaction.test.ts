@@ -1,13 +1,13 @@
 import { sha256Digest } from "@hoox/domain";
-import {
-  type ThreadActiveHistoryV1,
-  type TrustedPiModelContextCapability,
-  threadActiveHistoryDigest,
-} from "@hoox/pi-adapter";
+import type { TrustedPiModelContextCapability } from "@hoox/pi-adapter";
 import type {
   ThreadContextCompactionCommitPort,
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
+import {
+  type ThreadActiveHistoryV1,
+  threadActiveHistoryDigest,
+} from "@hoox/run-contracts/thread-history";
 import { describe, expect, it, vi } from "vitest";
 import { RuntimeCompactionCoordinator } from "./runtime-compaction.js";
 

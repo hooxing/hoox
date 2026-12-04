@@ -569,7 +569,7 @@ describe("后台控制 API", () => {
     } as unknown as NonNullable<AdminControlApiDependencies["agents"]>;
     const { app } = fixture(undefined, agents);
     const url = "/v1/admin/control/agent-definitions";
-    const yaml = `schemaVersion: 1\ndefinition:\n  id: agent_transfer\n  availability:\n    mode: all_tenants\nrevision:\n  content:\n    displayName: 导入示例\n    description: 测试\n    suggestedQuestions: []\n    operatorInstructions: 使用中文回答。\n    harnessPrompt: |-\n      先核对事实。\n      缺少信息时询问用户。\n    model:\n      mode: platform_default\n    tools:\n      mode: platform_default\n    skillVersions: []\n    includeTenantSkills: false\n    sandboxIdleAction: pause\n    memory:\n      mode: platform_default\n`;
+    const yaml = `schemaVersion: 1\ndefinition:\n  id: agent_transfer\nrevision:\n  content:\n    displayName: 导入示例\n    description: 测试\n    suggestedQuestions: []\n    operatorInstructions: 使用中文回答。\n    harnessPrompt: |-\n      先核对事实。\n      缺少信息时询问用户。\n    model:\n      mode: platform_default\n    tools:\n      mode: platform_default\n    skillVersions: []\n    includeTenantSkills: false\n    sandboxIdleAction: pause\n    memory:\n      mode: platform_default\n`;
     expect(
       (
         await app.inject({
@@ -588,6 +588,7 @@ describe("后台控制 API", () => {
     expect(exported.body).toContain("schemaVersion: 1");
     expect(exported.body).toContain("harnessPrompt: |-");
     expect(exported.body).not.toContain("replyLanguage");
+    expect(exported.body).not.toContain("availability");
     expect(exported.body).not.toContain(credentialSecret);
     expect(agents.readRevisionForExport).toHaveBeenCalledWith(
       "user_admin",
@@ -610,8 +611,35 @@ describe("后台控制 API", () => {
     });
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json()).toMatchObject({
-      validationErrors: [{ code: "UNKNOWN_FIELD" }],
+      validationErrors: [{ path: "/unknownField", code: "UNKNOWN_FIELD" }],
     });
+    const legacyYaml = yaml.replace(
+      "  id: agent_transfer\n",
+      "  id: agent_transfer\n  availability:\n    mode: all_tenants\n",
+    );
+    const legacyError = { path: "/definition/availability", code: "UNKNOWN_FIELD" };
+    const legacyDryRun = await app.inject({
+      method: "POST",
+      url: `${url}/import`,
+      headers: { authorization: "Bearer admin", "content-type": "application/json" },
+      payload: { yaml: legacyYaml, dryRun: true },
+    });
+    expect(legacyDryRun.statusCode).toBe(200);
+    expect(legacyDryRun.json()).toMatchObject({ data: { valid: false, errors: [legacyError] } });
+    const legacyImport = await app.inject({
+      method: "POST",
+      url: `${url}/import`,
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "agent-config-import-legacy",
+      },
+      payload: { yaml: legacyYaml, dryRun: false },
+    });
+    expect(legacyImport.statusCode).toBe(400);
+    expect(legacyImport.json()).toMatchObject({ validationErrors: [legacyError] });
+    expect(agents.validateImport).not.toHaveBeenCalled();
+    expect(agents.createDraft).not.toHaveBeenCalled();
     const imported = await app.inject({
       method: "POST",
       url: `${url}/import`,

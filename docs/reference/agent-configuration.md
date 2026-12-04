@@ -91,4 +91,6 @@ revision:
 }
 ```
 
-`expectedGeneration` 对新 Definition 可省略或为 `0`；向已有 Definition 追加时必填。文件中的 Definition ID 必须和目标一致；导入忽略旧文件的 `definition.availability`，导出不包含该字段。`dryRun: true` 校验格式、管理权限、Agent ID/目标状态、模型凭据引用和外部工具版本，不创建草稿、不写导入审计。校验成功返回 `data.valid: true`；失败返回 `data.valid: false` 和带 `path`、`code`、`message` 的 `errors`。实际导入将 `dryRun` 设为 `false`，成功响应包含新草稿；已发布 Revision 不变，导入不会自动发布。实际失败以 `400` 和 `validationErrors` 返回结构化字段错误。
+`expectedGeneration` 对新 Definition 可省略或为 `0`；向已有 Definition 追加时必填。文件中的 Definition ID 必须和目标一致。`dryRun: true` 校验格式、管理权限、Agent ID/目标状态、模型凭据引用和外部工具版本，不创建草稿、不写导入审计。校验成功返回 `data.valid: true`；失败返回 `data.valid: false` 和带 `path`、`code`、`message` 的 `errors`。实际导入将 `dryRun` 设为 `false`，成功响应包含新草稿；已发布 Revision 不变，导入不会自动发布。实际失败以 `400` 和 `validationErrors` 返回结构化字段错误。
+
+导入旧 YAML 前须删去 `definition.availability`。后台导入在 `/definition/availability` 返回 `UNKNOWN_FIELD`；CLI 在发送请求前拒绝该文件，并以通用校验失败报告未知字段，不回显字段路径。导出不包含该字段。

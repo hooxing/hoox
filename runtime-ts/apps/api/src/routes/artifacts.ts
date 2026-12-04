@@ -1,3 +1,4 @@
+import { safeDownloadName } from "@hoox/artifact";
 import { runId } from "@hoox/domain";
 import type { RunExperienceArtifact } from "@hoox/persistence/postgres";
 import {
@@ -11,11 +12,7 @@ import {
 } from "@hoox/protocol";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
-import {
-  isInlineBinaryPreviewMediaType,
-  safeDownloadName,
-  validateFileDeliveryUrl,
-} from "../file-delivery.js";
+import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure, type ApiService } from "../service.js";
@@ -23,7 +20,7 @@ import { ApiFailure, type ApiService } from "../service.js";
 export function registerArtifactRoutes(
   app: FastifyInstance,
   dependencies: Pick<ApiDependencies, "experience" | "blobs">,
-  service: ApiService,
+  service: Pick<ApiService, "getRun">,
   authenticate: AuthenticateRequest,
 ): void {
   if (dependencies.experience !== undefined) {

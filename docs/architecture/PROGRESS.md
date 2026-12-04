@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 附件下载名：H 复用 Artifact 规则（2026-12-04）
+
+- 在 `main@a9c96948` 上先验证 API 与 Artifact 服务两份基线：Windows 设备名前加 `_`，超长名称不再截断 emoji 的代理对，遇到 `Cc`／`Cf` 不再替换下划线而是拒绝签名；空名回退及路径分隔符替换一致。上限仍为 180 个 UTF-16 码元，不是 180 个码点。
+- 删除 API 副本，三条 HTTP 下载路由与 Artifact 服务共用一个实现。HTTP 对含控制或格式字符的持久名称返回 503，不签发 URL；不改内联预览和 `Content-Disposition` 编码。现状见[下载与预览](workspace-and-files.md#下载与预览)。
+- 改前行为基线 42 个用例通过；改后 API、Artifact 与源码契约共 276 个用例通过，覆盖三条路由的签名参数及失败语义。恢复已删除的 API 副本时，源码契约按预期失败。隔离 MinIO 的对象存储集成测试 16 个用例通过。未改 #176 文件。
+
 ## 安全等价整理：E22 共享字节比较（2026-12-03）
 
 - 9 处等长保护迁至 `@hoox/domain` 的 `bytesEqualConstantTime`，保留 Identity 的 API Key 兼容导出。安装令牌和 Webhook 仍比较 UTF-8 字节；API／Resource 游标和 ResourceFS 仍以 base64url 解码后比较 HMAC；外部工具继续以 hex 解码，持久层 API Key 和后台令牌继续比较二进制 SHA-256 哈希。

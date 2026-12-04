@@ -1375,31 +1375,44 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
     );
   });
 
-  it("下载拒绝持久快照中的 Cc/Cf，并防御 Windows 保留设备名", async () => {
-    for (const character of ["\u0000", "\u202E", "\u2066", "\u2069", "\u200B"]) {
-      repository.download = {
-        ...repository.download,
-        publication: publication({ name: `报告${character}.txt`, status: "published" }),
-      };
-      await expect(service.createDownload({ request, artifactId: artifactOne })).rejects.toSatisfy(
-        (error) => expectCode(error, "ARTIFACT_DEPENDENCY_UNAVAILABLE"),
-      );
-    }
-    expect(blobs.presignDownload).not.toHaveBeenCalled();
-
+  it.each([
+    ["Windows 保留名", "CON.txt", "_CON.txt"],
+    ["NFKC 后的 Windows 保留名", "ＮＵＬ.txt", "_NUL.txt"],
+    ["emoji 与截断边界相交", `${"a".repeat(179)}😀`, "a".repeat(179)],
+    ["完整 emoji 恰好到截断边界", `${"a".repeat(178)}😀x`, `${"a".repeat(178)}😀`],
+    ["空名", "", `artifact-${artifactOne}`],
+    ["清理后为空", " .. ", `artifact-${artifactOne}`],
+    ["路径分隔符", "dir/子\\报告.txt", "dir_子_报告.txt"],
+    ["NFKC 后的路径分隔符", "dir／子＼报告.txt", "dir_子_报告.txt"],
+  ])("下载名：%s", async (_case, name, fileName) => {
     repository.download = {
       ...repository.download,
-      publication: publication({ name: "CON.txt", status: "published" }),
+      publication: publication({ name, status: "published" }),
     };
     await expect(
       service.createDownload({ request, artifactId: artifactOne }),
     ).resolves.toMatchObject({
-      fileName: "_CON.txt",
+      fileName,
     });
-    expect(blobs.presignDownload).toHaveBeenLastCalledWith(
-      expect.objectContaining({ downloadName: "_CON.txt" }),
+    expect(blobs.presignDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ downloadName: fileName }),
     );
   });
+
+  it.each(["\u0000", "\u0085", "\u202E", "\u2066", "\u2069", "\u200B"])(
+    "下载拒绝持久快照中的 Cc/Cf：%j",
+    async (character) => {
+      const name = `报告${character}.txt`;
+      repository.download = {
+        ...repository.download,
+        publication: publication({ name, status: "published" }),
+      };
+      await expect(service.createDownload({ request, artifactId: artifactOne })).rejects.toSatisfy(
+        (error) => expectCode(error, "ARTIFACT_DEPENDENCY_UNAVAILABLE"),
+      );
+      expect(blobs.presignDownload).not.toHaveBeenCalled();
+    },
+  );
 
   it("猜 ID、跨 Tenant、用户错配都返回同一不泄漏存在性的错误", async () => {
     repository.downloadOutcome = "not_found";

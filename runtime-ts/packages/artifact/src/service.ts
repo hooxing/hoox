@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  artifactId,
   type ArtifactId,
-  resourceVersionId,
+  artifactId,
   type ResourceVersionId,
   type RunId,
+  resourceVersionId,
   type Sha256Digest,
 } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
@@ -663,7 +663,7 @@ function validateMediaType(mediaType: string): string {
   return mediaType;
 }
 
-function safeDownloadName(name: string, artifactId: ArtifactId): string {
+export function safeDownloadName(name: string, fallbackId: string): string {
   if (containsUnicodeControlOrFormat(name)) throw dependencyUnavailable();
   const normalized = Array.from(name.normalize("NFKC"))
     .map((character) =>
@@ -672,7 +672,7 @@ function safeDownloadName(name: string, artifactId: ArtifactId): string {
     .join("")
     .replace(/[. ]+$/gu, "")
     .trim();
-  const fallback = `artifact-${artifactId}`;
+  const fallback = `artifact-${fallbackId}`;
   const candidate = protectWindowsDeviceName(normalized.length === 0 ? fallback : normalized);
   let safe = "";
   for (const character of candidate) {

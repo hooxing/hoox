@@ -29,13 +29,14 @@ graph TD
   Mapper --> Protocol
   Mapper --> Domain[domain]
   API --> Persistence[persistence]
+  API --> Artifact[artifact]
   AdminAPI --> Persistence
   Scheduler[scheduler] --> Persistence
   Worker[agent-worker] --> Persistence
   Worker --> Pi[pi-adapter]
   Pi --> Tool[tool-router]
   Tool --> Sandbox[sandbox]
-  Tool --> Artifact[artifact]
+  Tool --> Artifact
   Artifact --> Persistence
   Persistence --> Contracts[run-contracts]
   Tool --> Contracts

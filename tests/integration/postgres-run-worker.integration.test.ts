@@ -56,7 +56,10 @@ import {
   FakeClock,
   FakeRecoveryMetrics,
   FakeRevisionVerifier,
+  FakeSandboxRegistry,
+  FakeSessionFactory,
   FakeThreadContextBodies,
+  ScriptedAgentSession,
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
 import { performWorkerMaintenance } from "../../runtime-ts/apps/agent-worker/src/worker-maintenance.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";

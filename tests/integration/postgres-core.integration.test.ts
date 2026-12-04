@@ -66,8 +66,6 @@ import {
   PgAdminControlRepository,
   PgRuntimeControlConfigurationRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
-import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
-import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
 import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -82,13 +80,8 @@ import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg
 import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/src/pg-external-tools.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
-import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
-import {
-  lockUserAppFeatures,
-  PgUserAppFeatureSettingsRepository,
-  readUserAppFeatures,
-} from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
+import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
@@ -98,13 +91,22 @@ import {
   PgSandboxConfigurationResolver,
   PgSandboxControlRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-sandbox-configuration.js";
+import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
+import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
+import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import {
   PgPublicUserAppRepository,
   PgUserAppRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
-import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
-import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import {
+  lockUserAppFeatures,
+  PgUserAppFeatureSettingsRepository,
+  readSkillCenterGate,
+  readUserAppFeatures,
+} from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
@@ -285,10 +287,10 @@ function timestamp(second: number): ReturnType<typeof isoTimestamp> {
   return isoTimestamp(`2099-07-26T08:00:${second.toString().padStart(2, "0")}.000Z`);
 }
 
-async function createFixture(
+async function createTenantFixture(
   suffix: string,
-  fixtureRepositories: CoreRepositories = repositories,
-): Promise<Fixture> {
+  fixtureRepositories: CoreRepositories,
+): Promise<Pick<Fixture, "scope" | "tenant" | "user" | "membership">> {
   const user = createUser(userId(`user_${suffix}`), timestamp(0));
   const personal = createPersonalTenant({
     id: tenantId(`tenant_${suffix}`),
@@ -304,11 +306,19 @@ async function createFixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  return { scope, tenant: personal.tenant, user, membership: personal.ownerMembership };
+}
+
+async function createThreadFixture(suffix: string, fixtureRepositories: CoreRepositories) {
+  const { scope, tenant, user, membership } = await createTenantFixture(
+    suffix,
+    fixtureRepositories,
+  );
   const thread = createThread({
     id: threadId(`thread_${suffix}`),
-    tenant: personal.tenant,
+    tenant,
     user,
-    membership: personal.ownerMembership,
+    membership,
     title: `任务 ${suffix}`,
     now: timestamp(1),
   });
@@ -316,6 +326,17 @@ async function createFixture(
     outcome: "created",
     version: 0n,
   });
+  return { scope, tenant, user, membership, thread };
+}
+
+async function createFixture(
+  suffix: string,
+  fixtureRepositories: CoreRepositories = repositories,
+): Promise<Fixture> {
+  const { scope, tenant, user, membership, thread } = await createThreadFixture(
+    suffix,
+    fixtureRepositories,
+  );
   const queued = createRun({ id: runId(`run_${suffix}`), thread, now: timestamp(2) });
   const run = transitionRun(queued, "running", timestamp(3));
   expect(await fixtureRepositories.runs.create(scope, run)).toEqual({
@@ -333,9 +354,9 @@ async function createFixture(
   return {
     scope,
     writeScope: { tenantId: scope.tenantId, rootRunId: run.id },
-    tenant: personal.tenant,
+    tenant,
     user,
-    membership: personal.ownerMembership,
+    membership,
     thread,
     run,
     workspace,
@@ -3335,13 +3356,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await migrateUp(target.pool, { ...target.context, directory: migrationDir });
 
       const suffix = `client_history_backfill_${process.pid}_${Date.now()}`;
-      const source = await createFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
-      const child = await createFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
-      const grandchild = await createFixture(
+      const source = await createThreadFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
+      const child = await createThreadFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
+      const grandchild = await createThreadFixture(
         `${suffix}_grandchild`,
         new PgCoreRepositories(runtime),
       );
-      const unrelated = await createFixture(`${suffix}_unrelated`, new PgCoreRepositories(runtime));
+      const unrelated = await createThreadFixture(
+        `${suffix}_unrelated`,
+        new PgCoreRepositories(runtime),
+      );
       for (const [targetFixture, sourceFixture] of [
         [child, source],
         [grandchild, child],
@@ -5003,8 +5027,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await migrateUp(target.pool, target.context);
       await down();
       const tenants = new PgCoreRepositories(runtimePool);
-      const warehouse = await createFixture("scope_warehouse", tenants);
-      const service = await createFixture("scope_service", tenants);
+      const warehouse = await createTenantFixture("scope_warehouse", tenants);
+      const service = await createTenantFixture("scope_service", tenants);
       await administrativePool.query(
         `UPDATE "${schema}".agent_definitions SET availability_mode='selected_tenants' WHERE id='agent_default'`,
       );
@@ -6038,6 +6062,51 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ],
       explicitInvocation: skillInvocation,
     });
+    const settings = new PgUserAppFeatureSettingsRepository(adminControlPool);
+    const initial = await settings.read(manager.user.id);
+    const setSkillCenter = (enabled: boolean, generation: number) =>
+      settings.save(manager.user.id, {
+        requestId: `snapshot_skill_center_${generation}`,
+        expectedGeneration: generation,
+        features: { ...initial.features, skillCenter: enabled },
+        team: initial.team,
+      });
+    const skillCenter = new PgSkillCenterRepository(runtimePool);
+    await expect(
+      withTenantTransaction(
+        runtimePool,
+        manager.scope,
+        async (client) => {
+          expect(await readUserAppFeatures(client)).toMatchObject({ skillCenter: true });
+          await setSkillCenter(false, initial.generation);
+          await readSkillCenterGate(client, true);
+        },
+        { isolationLevel: "SERIALIZABLE" },
+      ),
+    ).rejects.toMatchObject({ code: "40001" });
+    try {
+      await expect(skillCenter.listInstallations({ context: manager.scope })).rejects.toMatchObject(
+        {
+          feature: "skillCenter",
+        },
+      );
+      await expect(
+        enqueue("run_disabled_tenant_skill", { invocationName: "notes", args: "" }),
+      ).rejects.toMatchObject({ feature: "skillCenter" });
+      const visible = await readSkills(scope.runId);
+      expect(visible).toMatchObject({
+        items: skills.items.filter(({ source }) => source === "agent"),
+        explicitInvocation: skillInvocation,
+      });
+      expect(() => assertRunSkillSnapshot(visible)).not.toThrow();
+      await expect(enqueue("run_disabled_agent_skill", skillInvocation)).resolves.toMatchObject({
+        outcome: "created",
+      });
+      expect(await readSkills("run_disabled_agent_skill")).toEqual(visible);
+    } finally {
+      await setSkillCenter(true, initial.generation + 1);
+    }
+    expect(await readSkills(scope.runId)).toEqual(skills);
     expect(snap).toEqual({
       definitionId: draft.definition.id,
       revisionId: revision.id,
@@ -6124,14 +6193,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await expect(enqueue(first.entity.id)).resolves.toMatchObject({ outcome: "replayed" });
 
     const worker = new PgExecutionPersistence(runtimePool);
-    const claim = await worker.claim({
-      scope,
-      workerId: "snapshot-worker-first",
-      leaseDurationMs: 30_000,
-    });
+    await setSkillCenter(false, initial.generation + 2);
+    const claim = await worker
+      .claim({ scope, workerId: "snapshot-worker-first", leaseDurationMs: 30_000 })
+      .finally(() => setSkillCenter(true, initial.generation + 3));
     if (claim.outcome !== "claimed") throw new Error(`领取失败：${claim.outcome}`);
     expect(claim.snapshot.agent).toEqual(snap);
-    expect(claim.snapshot.skills).toEqual(skills);
+    expect(claim.snapshot.skills?.items).toEqual(
+      skills.items.filter(({ source }) => source === "agent"),
+    );
+    expect(claim.snapshot.skills?.explicitInvocation).toEqual(skillInvocation);
     const mutate = (
       claimFence: typeof claim.fence,
       input: Omit<
@@ -10585,10 +10656,10 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       });
       const core = new PgCoreRepositories(appPool);
       const [owner, other, candidateA, candidateB] = await Promise.all([
-        createFixture("policy_owner", core),
-        createFixture("policy_other", core),
-        createFixture("policy_candidate_a", core),
-        createFixture("policy_candidate_b", core),
+        createTenantFixture("policy_owner", core),
+        createTenantFixture("policy_other", core),
+        createTenantFixture("policy_candidate_a", core),
+        createTenantFixture("policy_candidate_b", core),
       ]);
       // 旧团队的创建者已离队不等于解散，回填需要查看整个团队的活跃成员。
       await administrativePool.query(`

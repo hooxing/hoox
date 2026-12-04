@@ -11,6 +11,7 @@ import type {
 } from "@hoox/skill";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { readSkillCenterGate, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { withTenantTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 
@@ -84,6 +85,8 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         this.pool,
         command.context,
         async (client) => {
+          if (!(await readSkillCenterGate(client, false)))
+            throw new UserAppFeatureDisabledError("skillCenter");
           const result = await client.query<CatalogRow>(
             `SELECT skill.canonical_key, skill.display_name, skill.publisher,
                     version.description, skill.recommended_version,
@@ -114,6 +117,7 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TypeError) throw error;
       throw mapPersistenceError(error, "查询 Skill Center 目录");
     }
@@ -126,6 +130,8 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         this.pool,
         context,
         async (client) => {
+          if (!(await readSkillCenterGate(client, false)))
+            throw new UserAppFeatureDisabledError("skillCenter");
           const result = await client.query<InstallationRow>(
             `SELECT ${installationProjection}
                FROM tenant_skill_installations installation
@@ -143,6 +149,7 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TypeError) throw error;
       throw mapPersistenceError(error, "查询用户 Skill 安装");
     }
@@ -155,6 +162,8 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         this.pool,
         command.context,
         async (client) => {
+          if (!(await readSkillCenterGate(client, true)))
+            throw new UserAppFeatureDisabledError("skillCenter");
           if (!(await isSkillManager(client, command.context))) return { outcome: "not_found" };
           await lockScopeCommands(client, command.context.tenantId, command.idempotencyKey);
           const replay = await readCommand(
@@ -245,6 +254,7 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TypeError) throw error;
       throw mapPersistenceError(error, "安装 Skill");
     }
@@ -259,6 +269,8 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         this.pool,
         command.context,
         async (client) => {
+          if (!(await readSkillCenterGate(client, true)))
+            throw new UserAppFeatureDisabledError("skillCenter");
           if (!(await isSkillManager(client, command.context))) return { outcome: "not_found" };
           await lockScopeCommands(client, command.context.tenantId, command.idempotencyKey);
           const replay = await readCommand(
@@ -365,6 +377,7 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TypeError) throw error;
       throw mapPersistenceError(error, "配置 Skill 安装");
     }
@@ -379,6 +392,8 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         this.pool,
         command.context,
         async (client) => {
+          if (!(await readSkillCenterGate(client, true)))
+            throw new UserAppFeatureDisabledError("skillCenter");
           if (!(await isSkillManager(client, command.context))) return { outcome: "not_found" };
           await lockScopeCommands(client, command.context.tenantId, command.idempotencyKey);
           const replay = await readCommand(
@@ -442,6 +457,7 @@ export class PgSkillCenterRepository implements SkillCenterPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TypeError) throw error;
       throw mapPersistenceError(error, "卸载 Skill");
     }

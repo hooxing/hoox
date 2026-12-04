@@ -25,6 +25,7 @@ import {
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
+import { UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, targetsForeignAgent } from "./pg-user-app-run-handoff.js";
 import type {
   ThreadInputReceiptView,
@@ -454,6 +455,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
     } catch (error) {
       if (error instanceof RunAgentUnavailableError)
         return { outcome: "agent_revision_unavailable" };
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof SkillSnapshotUnavailableError) {
         return { outcome: "skill_not_available" };
       }

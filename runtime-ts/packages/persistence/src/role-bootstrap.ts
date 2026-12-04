@@ -100,8 +100,6 @@ const threadSandboxSessionTables = new Set([
 ]);
 const threadContinuityRolloutTables = new Set([
   "tenant_thread_continuity_policies",
-  "thread_context_legacy_anchors",
-  "thread_context_legacy_backfill_items",
   "thread_continuity_profiles",
   "thread_continuity_metric_observations",
 ]);
@@ -337,8 +335,9 @@ const runtimeTablePolicy = new Map<string, ReadonlySet<string>>([
   ["thread_sandbox_leases", new Set(["SELECT", "INSERT"])],
   ["sandbox_lifecycle_effects", new Set(["SELECT", "INSERT"])],
   ["tenant_thread_continuity_policies", new Set(["SELECT"])],
-  ["thread_context_legacy_anchors", new Set(["SELECT", "INSERT"])],
-  ["thread_context_legacy_backfill_items", new Set(["SELECT", "INSERT"])],
+  // 保留历史表于 Schema 清单，Runtime 不读写。
+  ["thread_context_legacy_anchors", new Set()],
+  ["thread_context_legacy_backfill_items", new Set()],
   ["thread_continuity_profiles", new Set(["SELECT", "INSERT"])],
   ["thread_continuity_metric_observations", new Set(["SELECT", "INSERT"])],
   ["resources", new Set(["SELECT", "INSERT"])],
@@ -1134,8 +1133,6 @@ async function hasThreadContinuityRolloutState(
 ): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', $1::text)) IS NOT NULL
-            AND to_regclass(format('%I.thread_context_legacy_anchors', $1::text)) IS NOT NULL
-            AND to_regclass(format('%I.thread_context_legacy_backfill_items', $1::text)) IS NOT NULL
             AND to_regclass(format('%I.thread_continuity_profiles', $1::text)) IS NOT NULL
             AND to_regclass(format('%I.thread_continuity_metric_observations', $1::text)) IS NOT NULL
             AS present`,
@@ -5942,12 +5939,10 @@ export async function bootstrapRuntimeAccessOnClient(
     );
   }
   if (await hasThreadContinuityRolloutState(client, context.schema)) {
-    // Tenant rollout 策略只由运维/Migrator 修改；Runtime 只读策略并追加档案、审计和指标。
+    // Tenant rollout 策略只由运维/Migrator 修改；不授予已下线回填表权限。
     await client.query(
       `GRANT SELECT ON TABLE ${schema}.tenant_thread_continuity_policies TO ${role};
        GRANT SELECT, INSERT ON TABLE
-         ${schema}.thread_context_legacy_anchors,
-         ${schema}.thread_context_legacy_backfill_items,
          ${schema}.thread_continuity_profiles,
          ${schema}.thread_continuity_metric_observations TO ${role}`,
     );

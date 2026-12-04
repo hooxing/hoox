@@ -167,6 +167,22 @@
 - 下线 `/agent-definitions/:definitionId/evaluations` 路由族。历史套件、批次、评分仍由独立接口读取；来源授权与附件审计不依赖旧 Agent 标签。
 - 取消统一由独立套件路径按套件和批次校验归属。保留迁移验证所需的历史夹具，不改已执行迁移或评分双写。
 
+### D03 第 8 批：Agent Revision 持久格式（C1，保留）
+
+1. 受益者：Agent 配置和快照维护者可少维护一种历史形状；现行 YAML 和新 Revision 已不再接受 `replyLanguage`。
+2. 依据：已执行的 `0004_agent_definitions` 在空库写入含该字段的默认 Revision；`postgres-core` 校验其原始摘要并验证对外投影不暴露字段。Revision、Run 快照和评测导入仍读取这类正文，先校验原始摘要，再剥离旧字段。
+3. 代价：只删解码分支会改变默认 Agent 或历史配置投影；若用新增迁移消除旧格式，须改写正文、摘要和快照引用并验证恢复。`0073_unify_canonical_json` 统一的是摘要算法，保留了正文，不会消除该 seed。
+4. 更省的办法：保留集中在 `decodeStoredAgentRevisionContent` 的一次字段剥离，不改已执行迁移，不改数据或现行公开契约。
+5. 不做：读取端仍保留一个明确且已有集成回归的投影边界。没有证据表明将它换成重写存量身份的迁移会降低总维护成本，关闭本批删除候选。
+
+### D03 第 8 批：Run 压缩设置选源（C3，保留）
+
+1. 受益者：Worker 与运行设置维护者可少维护一次配置关联，但不能以同一 Run 选到不同配置代为代价。
+2. 依据：`pg-admin-control.ts` 仍写 `run_runtime_config_snapshots.runtime_settings_revision`；`runtime-configured-providers.ts` 先固化运行配置，再固化压缩设置。`pg-run-compaction-settings.test.ts` 覆盖已固定 Revision 优先于活动／部署配置。
+3. 代价：删除固定 Revision 优先级会在两次快照之间保存新设置或发生恢复时改变配置代；排空历史 Run 也不能消除当前写入的竞态。
+4. 更省的办法：保持选源顺序与并发写入胜者不变；本批不重构两次快照。
+5. 不做：保留现有查询和优先级，换取同一 Run 内的代际一致。该分支有现行 writer，关闭本批删除候选。
+
 ### E12 价值审查
 
 1. 问题与受益者：维护 `admin-web` 与用户端本地开发、preview 代理的人。问题是 `/api/internal` 放行门控与 `x-forwarded-for` 安装来源标记在两份 `vite.config.ts` 中各一份。

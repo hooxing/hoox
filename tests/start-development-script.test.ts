@@ -1,6 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { parseArgs, parseDotEnv } from "../scripts/start-development.mjs";
+import { parseArgs } from "../scripts/start-development.mjs";
 const launcherUrl = new URL("../scripts/start-development.mjs", import.meta.url);
 
 const scriptUrl = new URL("../scripts/start-development.ps1", import.meta.url);
@@ -15,12 +19,74 @@ describe("跨平台开发环境启动入口", () => {
     expect(() => parseArgs(["--unknown"])).toThrow("未知启动参数");
   });
 
-  it("读取简单 dotenv 值并保留等号", () => {
-    expect(parseDotEnv("# ignored\nA=one\nB='two=2'\nC=\"three\"")).toEqual({
-      A: "one",
-      B: "two=2",
-      C: "three",
-    });
+  it.each([
+    {
+      name: "模板语法及文件优先级",
+      contents: [
+        "# comment",
+        "API_LISTEN_PORT=3010",
+        "ADMIN_CONTROL_LISTEN_PORT=3011",
+        "FIXTURE_VALUE='key=#tag'",
+      ],
+      value: "key=#tag",
+    },
+    {
+      name: "行内注释、export 与多行引号",
+      contents: [
+        "API_LISTEN_PORT=3010 # comment",
+        "export ADMIN_CONTROL_LISTEN_PORT=3011",
+        'FIXTURE_VALUE="first=#',
+        'second"',
+      ],
+      value: "first=#\nsecond",
+    },
+  ])("启动器按 .env 解析并把结果交给预检：$name", async ({ contents, value }) => {
+    const repo = await mkdtemp(join(await realpath(tmpdir()), "hoox-dev-up-"));
+    const launcher = join(repo, "scripts", "start-development.mjs");
+    const preflight = join(repo, "runtime-ts", "apps", "agent-worker", "dist");
+    try {
+      await mkdir(join(repo, "scripts"));
+      await mkdir(preflight, { recursive: true });
+      await copyFile(launcherUrl, launcher);
+      await writeFile(join(repo, ".env"), `${contents.join("\n")}\n`);
+      // 预检只记录合成字段，随后停止启动器，不启动服务或连接外部依赖。
+      await writeFile(
+        join(preflight, "development-preflight-main.js"),
+        `
+        console.log(JSON.stringify([
+          process.env.API_LISTEN_PORT,
+          process.env.ADMIN_CONTROL_LISTEN_PORT,
+          process.env.FIXTURE_VALUE,
+          process.env.FIXTURE_INHERITED,
+        ]));
+        process.exitCode = 1;
+      `,
+      );
+      await expect(
+        promisify(execFile)(process.execPath, [launcher, "--skip-build", "--no-browser"], {
+          timeout: 5_000,
+          env: {
+            ...process.env,
+            API_LISTEN_PORT: "4010",
+            ADMIN_CONTROL_LISTEN_PORT: "4011",
+            FIXTURE_VALUE: "inherited",
+            FIXTURE_INHERITED: "kept",
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stdout: expect.stringContaining(JSON.stringify(["3010", "3011", value, "kept"])),
+        stderr: expect.stringContaining("node 执行失败"),
+      });
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("使用 Node 内置解析而不维护启动器自己的 dotenv 语法", async () => {
+    const script = await readFile(launcherUrl, "utf8");
+    expect(script).toContain('import { parseEnv } from "node:util";');
+    expect(script).toContain('parseEnv(await readFile(envPath, "utf8"))');
   });
 
   it("按顺序构建、预检并覆盖完整核心与默认管理拓扑", async () => {

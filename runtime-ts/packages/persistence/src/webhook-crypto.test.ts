@@ -20,6 +20,12 @@ describe("Webhook secret and request signatures", () => {
     const timestamp = "1795000000000";
     const signature = signWebhook(secret, timestamp, "evt_1", body);
     expect(verifyWebhookSignature(secret, timestamp, "evt_1", body, signature)).toBe(true);
+    expect(verifyWebhookSignature(secret, timestamp, "evt_1", body, signature.slice(0, -1))).toBe(
+      false,
+    );
+    expect(verifyWebhookSignature(secret, timestamp, "evt_1", body, signature.toUpperCase())).toBe(
+      false,
+    );
     expect(verifyWebhookSignature(secret, timestamp, "evt_2", body, signature)).toBe(false);
     expect(verifyWebhookSignature(secret, timestamp, "evt_1", Buffer.from("{}"), signature)).toBe(
       false,

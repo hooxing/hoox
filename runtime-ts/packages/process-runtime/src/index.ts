@@ -6,3 +6,4 @@ export * from "./production-http-transport.js";
 export * from "./production-inherited-environment.js";
 export * from "./production-postgres-transport.js";
 export * from "./service-process.js";
+export * from "./object-storage-environment.js";

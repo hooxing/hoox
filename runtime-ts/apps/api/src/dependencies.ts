@@ -96,6 +96,7 @@ export interface ApiDependencies {
   readonly historyFiles?: HistoryFileLibraryService;
   readonly resourceFilesystem?: Readonly<{
     catalog: ResourceFilesystemCatalog;
+    readFeaturePolicy?: () => Promise<Readonly<{ cloudDrive: boolean; skillCenter: boolean }>>;
     resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
     threadAttachments?: ThreadAttachmentFilesystemCatalog;
     capabilities: ResourceFilesystemCapabilityCodec;

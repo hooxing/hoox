@@ -41,20 +41,36 @@ function resource(pathName: string, body: Uint8Array): ResourceFilesystemFile {
 function harness(
   input: {
     readonly maxFiles?: number;
+    readonly maxTotalBytes?: number;
+    readonly attachmentBytes?: Uint8Array;
+    readonly attachmentCount?: number;
     readonly chunkBytes?: number;
     readonly writeAttempts?: number;
     readonly writeConcurrency?: number;
     readonly writeAttemptTimeoutMs?: number;
+    readonly readAccess?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>;
   } = {},
 ) {
-  const resourceBody = new TextEncoder().encode("resource-body");
+  const resourceBody = input.attachmentBytes ?? new TextEncoder().encode("resource-body");
   const skillBody = new TextEncoder().encode("skill-body");
   const writes: { path: string; body: Uint8Array }[] = [];
   const commands: string[] = [];
   const materializer = new ManagedResourceFilesystemSnapshotMaterializer(
     {
+      readAccess: input.readAccess ?? (async () => ({ cloudDrive: true, skillCenter: true })),
+      currentFiles: {
+        listCurrentThreadFiles: async () =>
+          Array.from({ length: input.attachmentCount ?? 1 }, (_, index) => {
+            const name = index === 0 ? "资料.txt" : `附件-${index}.txt`;
+            return resource(name, resourceBody);
+          }),
+      },
+      listAgentSkillPackages: async () => [["configured", "2.0.0"]],
       resources: {
-        list: async () => [resource("资料.txt", resourceBody)],
+        list: async () => [
+          resource("资料.txt", resourceBody),
+          resource("其他对话.txt", resourceBody),
+        ],
         resolve: async () => undefined,
       },
       history: {
@@ -86,7 +102,7 @@ function harness(
       skills: {
         listDirectory: async ({ segments }) => {
           if (segments.length === 0) return [{ kind: "directory" as const, name: "demo" }];
-          if (segments.join("/") === "demo") {
+          if (["demo", "configured/2.0.0"].includes(segments.join("/"))) {
             return [
               {
                 kind: "file" as const,
@@ -142,9 +158,10 @@ describe("E2B ResourceFS 受控快照物化", () => {
     const paths = h.writes.map((item) => item.path);
     expect(paths.some((path) => path.endsWith("/resource-e2b/version-e2b/资料.txt"))).toBe(true);
     expect(paths.some((path) => path.endsWith("/history/2026-08-14_测试任务/资料.txt"))).toBe(true);
-    expect(
-      paths.some((path) => path.endsWith("/.thread-files/thread-e2b-resourcefs/files/资料.txt")),
-    ).toBe(true);
+    expect(paths.some((path) => path.includes("/.thread-files/"))).toBe(false);
+    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
+      "/.thread-files/thread-e2b-resourcefs/files/资料.txt",
+    );
     expect(paths.some((path) => path.endsWith("/skills/demo/SKILL.md"))).toBe(true);
     expect(h.commands.join("\n")).toContain("sha256sum");
     expect(h.commands.join("\n")).toContain("chown -R root:root");
@@ -153,6 +170,73 @@ describe("E2B ResourceFS 受控快照物化", () => {
       "ensure_root_link /thread-files '/resources/.thread-files/thread-e2b-resourcefs/files'",
     );
     expect(JSON.stringify({ paths, commands: h.commands })).not.toContain("opaque-e2b-key");
+  });
+
+  it("禁用历史和市场时只物化当前对话文件及 Agent 精确版本", async () => {
+    const h = harness({ readAccess: async () => ({ cloudDrive: false, skillCenter: false }) });
+    await h.materializer.materialize({
+      scope,
+      sandbox: h.sandbox,
+      signal: new AbortController().signal,
+    });
+    const paths = h.writes.map(({ path }) =>
+      path.replace(/^\/tmp\/hoox-resourcefs-[^/]+/u, "/resources"),
+    );
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/resources/resource-e2b/version-e2b/资料.txt",
+        "/resources/skills/configured/2.0.0/SKILL.md",
+      ]),
+    );
+    expect(paths).toHaveLength(2);
+    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
+      `/.thread-files/${scope.threadId}/files/资料.txt`,
+    );
+  });
+
+  it("历史关闭后五轮 16 MiB 附件只计 80 MiB，仍有对话别名", async () => {
+    const h = harness({
+      attachmentCount: 5,
+      attachmentBytes: Buffer.alloc(16 * 1024 * 1024),
+      chunkBytes: 16 * 1024 * 1024,
+      maxTotalBytes: 128 * 1024 * 1024,
+      readAccess: async () => ({ cloudDrive: false, skillCenter: false }),
+    });
+    await h.materializer.materialize({
+      scope,
+      sandbox: h.sandbox,
+      signal: new AbortController().signal,
+    });
+    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(5);
+    expect(
+      h.commands
+        .flatMap((command) => command.split("\n"))
+        .filter((line) => line.startsWith("ln -- ")),
+    ).toHaveLength(5);
+  });
+
+  it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {
+    const changed = harness({
+      readAccess: vi
+        .fn()
+        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ cloudDrive: false, skillCenter: false }),
+    });
+    const signal = new AbortController().signal;
+    await expect(
+      changed.materializer.materialize({ scope, sandbox: changed.sandbox, signal }),
+    ).rejects.toThrow("功能策略已变化");
+    expect(changed.commands.join("\n")).not.toContain("ensure_root_link");
+    const failure = harness();
+    failure.sandbox.command.mockImplementation(async (command) => ({
+      stdout: "",
+      stderr: "",
+      exitCode: command.includes("ensure_root_link") ? 1 : 0,
+    }));
+    await expect(
+      failure.materializer.materialize({ scope, sandbox: failure.sandbox, signal }),
+    ).rejects.toThrow("快照发布失败");
   });
 
   it("大文件拆成有界分块写入，再在远端合并为最终路径", async () => {

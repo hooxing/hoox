@@ -307,6 +307,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           skillCenter: new SkillCenterService(persistence.skillCenter),
           resourceFilesystem: {
             catalog: persistence.resourceFilesystem,
+            readFeaturePolicy: persistence.userAppFeatures,
             resolveCloudDownload: (input) =>
               persistence.resourceFilesystem.resolveCloudDownload(input),
             threadAttachments: persistence.resourceFilesystem,

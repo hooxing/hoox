@@ -104,6 +104,7 @@ import {
   PgScheduledTaskRepository,
   scheduledTaskInputText,
 } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
@@ -6114,6 +6115,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await expect(
         enqueue("run_disabled_tenant_skill", { invocationName: "notes", args: "" }),
       ).rejects.toMatchObject({ feature: "skillCenter" });
+      const filesystem = new PgSkillFilesystemCatalog(runtimePool);
+      await expect(filesystem.listAgentPackages(scope)).resolves.toEqual([["review", "1.0.0"]]);
+      await expect(
+        filesystem.listAgentPackages({ ...scope, threadId: "another-thread" }),
+      ).resolves.toEqual([]);
       const visible = await readSkills(scope.runId);
       expect(visible).toMatchObject({
         items: skills.items.filter(({ source }) => source === "agent"),

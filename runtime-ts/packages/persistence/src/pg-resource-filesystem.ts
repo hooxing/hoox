@@ -1,5 +1,6 @@
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import {
+  type CurrentThreadResourceFile,
   type CurrentThreadResourceFilesystemCatalog,
   type HistoryFileLibraryCatalog,
   type HistoryFileLibraryFile,
@@ -125,6 +126,51 @@ export class PgResourceFilesystemCatalog
     } catch (error) {
       if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "解析无对话范围的文件下载");
+    }
+  }
+
+  async listCurrentThreadFiles(
+    input: Parameters<CurrentThreadResourceFilesystemCatalog["listCurrentThreadFiles"]>[0],
+  ): Promise<readonly CurrentThreadResourceFile[]> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          const result = await client.query<
+            ResourceFileRow & { readonly history_entry_name: string | null }
+          >(
+            `WITH current_files AS (${currentThreadFileRefsSql})
+           SELECT ${resourceSelectColumns},alias.history_entry_name ${resourceSources}
+           JOIN current_files file ON file.resource_id=resource.id AND file.version_id=version.id
+           LEFT JOIN LATERAL (
+             SELECT entry.directory_entry_name AS history_entry_name
+               FROM thread_history_file_entries entry
+              WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.resource_id=resource.id
+                AND entry.resource_version_id=version.id
+              ORDER BY entry.directory_entry_name COLLATE "C" LIMIT 1
+           ) alias ON true
+           WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
+           ORDER BY resource.id,version.version_number,version.id`,
+            [input.tenantId, input.threadId],
+          );
+          return Object.freeze(
+            result.rows.map((row) =>
+              Object.freeze({
+                ...mapFile(input.tenantId, row),
+                ...(row.history_entry_name === null
+                  ? {}
+                  : { historyEntryName: row.history_entry_name }),
+              }),
+            ),
+          );
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "列出 Worker 当前对话文件");
     }
   }
 
@@ -566,10 +612,10 @@ export class PgResourceFilesystemCatalog
   }
 }
 
-const baseQuery = `SELECT resource.id AS resource_id,version.id AS version_id,resource.name,
+const resourceSelectColumns = `resource.id AS resource_id,version.id AS version_id,resource.name,
                           version.media_type,version.size::text,version.digest,version.blob_purpose,
-                          version.blob_incarnation_id::text,version.physical_object_key
-                     FROM resources resource
+                          version.blob_incarnation_id::text,version.physical_object_key`;
+const resourceSources = `FROM resources resource
                      JOIN resource_versions version
                        ON version.tenant_id=resource.tenant_id
                       AND version.resource_id=resource.id
@@ -580,6 +626,7 @@ const baseQuery = `SELECT resource.id AS resource_id,version.id AS version_id,re
                       AND reference.sha256=version.digest AND reference.size=version.size
                       AND reference.incarnation_id=version.blob_incarnation_id
                       AND reference.physical_object_key=version.physical_object_key`;
+const baseQuery = `SELECT ${resourceSelectColumns} ${resourceSources}`;
 
 const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
                                  entry.directory_entry_name,entry.last_attached_at,

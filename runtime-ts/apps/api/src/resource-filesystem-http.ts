@@ -23,7 +23,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, HTTPMethods } from 
 
 const HTTP_ROOT = "/v1/resource-filesystem";
 
+interface ResourceFilesystemPolicy {
+  readonly cloudDrive: boolean;
+  readonly skillCenter: boolean;
+}
+
 interface ResourceFilesystemHttpDependencies {
+  readonly readFeaturePolicy?: () => Promise<ResourceFilesystemPolicy>;
   readonly catalog: ResourceFilesystemCatalog;
   readonly blobs: BlobStore;
   readonly capabilities: ResourceFilesystemCapabilityCodec;
@@ -91,18 +97,21 @@ async function handlePropfind(
     return;
   }
   const segments = requestSegments(request.url);
+  const policy = await readAccess(dependencies, segments);
   let target: FilesystemNode | undefined;
   let children: readonly FilesystemNode[] = [];
   if (segments.length === 0) {
     target = directoryNode([]);
     if (depth === "1") {
       const [files, history] = await Promise.all([
-        dependencies.catalog.list({ tenantId: capability.tenantId }),
-        dependencies.history?.listRecentDirectories({ tenantId: capability.tenantId }),
+        policy.cloudDrive ? dependencies.catalog.list({ tenantId: capability.tenantId }) : [],
+        policy.cloudDrive
+          ? dependencies.history?.listRecentDirectories({ tenantId: capability.tenantId })
+          : undefined,
       ]);
       children = [
         ...resourceRootChildren(files),
-        ...(dependencies.skills === undefined
+        ...(!policy.skillCenter || dependencies.skills === undefined
           ? []
           : [directoryNode([SKILL_FILESYSTEM_ROOT_SEGMENT])]),
         ...(history === undefined
@@ -172,6 +181,7 @@ async function handleRead(
     return;
   }
   const segments = requestSegments(request.url);
+  await readAccess(dependencies, segments);
   if (segments[0] === SKILL_FILESYSTEM_ROOT_SEGMENT) {
     await handleSkillRead(request, reply, dependencies.skills, capability.tenantId, segments);
     return;
@@ -206,6 +216,25 @@ async function handleRead(
     return;
   }
   await sendResourceFile(request, reply, dependencies.blobs, capability.tenantId, file);
+}
+
+async function readAccess(
+  dependencies: ResourceFilesystemHttpDependencies,
+  segments: readonly string[],
+): Promise<ResourceFilesystemPolicy> {
+  const policy = (await dependencies.readFeaturePolicy?.()) ?? {
+    cloudDrive: true,
+    skillCenter: true,
+  };
+  const root = segments[0];
+  // 旧 Tenant 凭据不包含 Thread/Agent，不能用请求路径自行声明更窄权限。
+  if (
+    root === SKILL_FILESYSTEM_ROOT_SEGMENT
+      ? !policy.skillCenter
+      : root !== undefined && !policy.cloudDrive
+  )
+    throw new ResourceFilesystemHttpError(403);
+  return policy;
 }
 
 async function handleHistoryRead(
@@ -356,7 +385,7 @@ function authorize(request: FastifyRequest, codec: ResourceFilesystemCapabilityC
 }
 
 export class ResourceFilesystemHttpError extends Error {
-  constructor(readonly statusCode: 401 | 404) {
+  constructor(readonly statusCode: 401 | 403 | 404) {
     super("RESOURCE_FILESYSTEM_HTTP_ERROR");
     this.name = "ResourceFilesystemHttpError";
   }

@@ -6877,8 +6877,19 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           threadId: target.id,
           ...direct,
         });
-        if (results[i]?.status === "fulfilled") expect(resolved).toMatchObject(direct);
-        else expect(resolved).toBeUndefined();
+        const listed = await catalog.listCurrentThreadFiles({
+          tenantId: f.tenant.id,
+          threadId: target.id,
+        });
+        if (results[i]?.status === "fulfilled") {
+          expect(resolved).toMatchObject(direct);
+          expect(listed).toEqual(expect.arrayContaining([expect.objectContaining(direct)]));
+        } else {
+          expect(resolved).toBeUndefined();
+          expect(listed).not.toEqual(expect.arrayContaining([expect.objectContaining(direct)]));
+        }
+        if (target.id === other.id)
+          expect(listed).not.toEqual(expect.arrayContaining([expect.objectContaining(history)]));
       }
       await expect(
         withTenantTransaction(

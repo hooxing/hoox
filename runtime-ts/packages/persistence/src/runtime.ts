@@ -48,7 +48,7 @@ import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js"
 import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
-import { PgTeamRuntimeAccess } from "./pg-user-app-features.js";
+import { PgTeamRuntimeAccess, readUserAppFeatures } from "./pg-user-app-features.js";
 import type {
   ArchiveThreadCommandPort,
   CoreRepositories,
@@ -125,6 +125,7 @@ export interface ApiPersistenceRuntime {
   readonly teamInvitations?: PgTeamLinkInvitationRepository;
   readonly teamInvitationMailOutbox?: PgTeamInvitationMailOutbox;
   readonly teamRuntimeAccess: PgTeamRuntimeAccess;
+  userAppFeatures(): ReturnType<typeof readUserAppFeatures>;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
@@ -167,6 +168,7 @@ export function createApiPersistenceRuntime(
   return Object.freeze({
     repositories: new PgCoreRepositories(pool),
     teamRuntimeAccess: new PgTeamRuntimeAccess(pool),
+    userAppFeatures: () => readUserAppFeatures(pool),
     clientToolResults: new PgClientToolResults(pool),
     evaluationCommand: new PgEvaluationCommand(pool),
     evaluationCommandWithAttachments(attachments: EvaluationProtectedAttachmentMaterializer) {

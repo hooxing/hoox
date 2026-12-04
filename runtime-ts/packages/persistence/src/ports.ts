@@ -347,10 +347,8 @@ export type TeamMutationResult<T> =
         | "not_authorized"
         | "conflict"
         | "last_owner"
-        | "user_not_found"
         | "team_creation_forbidden"
-        | "team_creation_limit_reached"
-        | "team_member_limit_reached";
+        | "team_creation_limit_reached";
     };
 
 /** 团队目录可跨 Tenant 枚举；具体读写仍在目标团队 Membership 与 RLS 下二次授权。 */
@@ -369,13 +367,6 @@ export interface TeamCollaborationPort {
   listMembers(input: {
     readonly scope: TenantScope;
   }): Promise<readonly TeamMemberView[] | undefined>;
-  addMember(input: {
-    readonly scope: TenantScope;
-    readonly targetUserId: UserId;
-    readonly membershipId: Membership["id"];
-    readonly role: "admin" | "member";
-    readonly createdAt: string;
-  }): Promise<TeamMutationResult<TeamMemberView>>;
   changeRole(input: {
     readonly scope: TenantScope;
     readonly targetUserId: UserId;

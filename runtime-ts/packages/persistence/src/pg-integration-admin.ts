@@ -130,7 +130,7 @@ export class PgIntegrationAdminRepository {
       tenant,
       "api_key.create",
       async ({ keys, scope }, client) => {
-        // 与直加/邀请使用同一栅栏；取得锁后以新快照检查解散和容量。
+        // 与接受团队邀请使用同一栅栏；取得锁后以新快照检查解散和容量。
         await lockUserAppFeatures(client, ["teams"], "shared");
         await lockTeamMembership(client, tenant);
         const {

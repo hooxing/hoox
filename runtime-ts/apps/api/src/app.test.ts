@@ -2549,7 +2549,7 @@ describe("Fastify API 契约", () => {
     expect((await list(team.id)).statusCode).toBe(200);
   });
 
-  it("团队入口支持单一切换目录、成员读取与 Owner 解散", async () => {
+  it("旧直加返回 404，团队目录、成员读取与管理路由仍可用", async () => {
     let dissolved = false;
     const teamCollaboration: NonNullable<ApiDependencies["teamCollaboration"]> = {
       listForUser: async () => [
@@ -2581,9 +2581,16 @@ describe("Fastify API 契约", () => {
           joinedAt: baseTime,
         },
       ],
-      addMember: async () => ({ outcome: "team_member_limit_reached" }),
-      changeRole: async () => ({ outcome: "not_found" }),
-      removeMember: async () => ({ outcome: "not_found" }),
+      changeRole: async ({ targetUserId, role }) => ({
+        outcome: "succeeded",
+        value: {
+          membershipId: "membership_product_member",
+          userId: targetUserId,
+          role,
+          joinedAt: baseTime,
+        },
+      }),
+      removeMember: async () => ({ outcome: "succeeded", value: undefined }),
       rename: async ({ scope, displayName }) => ({
         outcome: "succeeded",
         value: { id: scope.tenantId, displayName, role: "owner", joinedAt: baseTime },
@@ -2645,8 +2652,7 @@ describe("Fastify API 契约", () => {
       headers,
       payload: { userId: "user_candidate", role: "member" },
     });
-    expect(directAdd.statusCode).toBe(409);
-    expect(directAdd.json().error.code).toBe("TEAM_MEMBER_LIMIT_REACHED");
+    expect(directAdd.statusCode).toBe(404);
 
     const directory = await app.inject({
       method: "GET",
@@ -2657,9 +2663,24 @@ describe("Fastify API 契约", () => {
     const members = await app.inject({
       method: "GET",
       url: `/v1/teams/${team.id}/members`,
-      headers: { authorization: "Bearer token-a", "x-tenant-id": team.id },
+      headers,
     });
+    expect(members.statusCode).toBe(200);
     expect(members.json().data.items[0].role).toBe("owner");
+
+    const memberUrl = `/v1/teams/${team.id}/members/user_candidate`;
+    const changed = await app.inject({
+      method: "PATCH",
+      url: memberUrl,
+      headers,
+      payload: { role: "admin" },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().data).toMatchObject({ userId: "user_candidate", role: "admin" });
+    const removed = await app.inject({ method: "DELETE", url: memberUrl, headers });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json().data).toEqual({ removed: true });
+
     const dissolve = await app.inject({
       method: "DELETE",
       url: `/v1/teams/${team.id}`,

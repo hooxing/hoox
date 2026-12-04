@@ -15,6 +15,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   isoTimestamp,
   membershipId,
   rehydrateThread,
@@ -40,11 +41,7 @@ import type {
   ThreadSandboxProviderPort,
 } from "@hoox/run-contracts";
 import { assertProtocolSize, threadActiveHistoryDigest } from "@hoox/run-contracts";
-import {
-  digestCanonical,
-  outboxPayloadDigest,
-  runtimeMutationDigest,
-} from "@hoox/run-contracts/mutation-protocol";
+import { outboxPayloadDigest, runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
@@ -71,10 +68,7 @@ import {
   CubeSandboxCleanupResolver,
   SandboxCleanupConsumer,
 } from "../../runtime-ts/apps/scheduler/src/sandbox-cleanup-consumer.js";
-import {
-  AdminControlService,
-  digestControlRequest,
-} from "../../runtime-ts/packages/admin-control/src/index.js";
+import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import {
   createArtifactExecutionAuthorizationAuthority,
   PgSimpleDeliveredFileRepository,
@@ -986,19 +980,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const task = await repository.mutate({
       scope: { tenantId: f.scope.tenantId, userId: f.user.id },
       commandId: `normal-task-${suffix}`,
-      requestDigest: createHash("sha256")
-        .update(
-          JSON.stringify({
-            action: "create",
-            sourceThreadId: f.thread.id,
-            targetThreadId: f.thread.id,
-            name: "正式任务",
-            instruction: "保持正式任务不变",
-            firstRunAt: "2099-07-27T00:00:00.000Z",
-            timezone: "UTC",
-          }),
-        )
-        .digest("hex"),
+      requestDigest: digestCanonical({
+        action: "create",
+        sourceThreadId: f.thread.id,
+        targetThreadId: f.thread.id,
+        name: "正式任务",
+        instruction: "保持正式任务不变",
+        firstRunAt: "2099-07-27T00:00:00.000Z",
+        timezone: "UTC",
+      }),
       mutation: {
         action: "create",
         sourceThreadId: f.thread.id,
@@ -1030,7 +1020,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       await repository.mutate({
         scope: { tenantId: f.scope.tenantId, userId: f.user.id },
         commandId: `direct-playground-pause-${suffix}`,
-        requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+        requestDigest: digestCanonical(mutation),
         mutation,
         createdByRunId: f.scope.runId,
       }),
@@ -1326,7 +1316,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         await client.query(insertRevisionSql, [
           1,
           JSON.stringify(historicalConfiguration),
-          digestControlRequest(historicalConfiguration),
+          digestCanonical(historicalConfiguration),
           actorUserId,
         ]);
       });
@@ -1398,7 +1388,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
               client.query(insertRevisionSql, [
                 100,
                 JSON.stringify(configuration),
-                digestControlRequest(configuration),
+                digestCanonical(configuration),
                 actorUserId,
               ]),
             ).rejects.toMatchObject({
@@ -1768,6 +1758,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       runDispatchCreation.createQueuedRun(command),
     ]);
     expect(created.map((value) => value.outcome).sort()).toEqual(["created", "replayed"]);
+    const storedRun = await repositories.runs.get(scope, run.id);
+    expect(storedRun?.entity).toBeDefined();
+    for (const result of created) {
+      expect(result).toMatchObject({ entity: storedRun?.entity });
+    }
     await expect(
       runDispatchCreation.createQueuedRun({
         ...command,
@@ -1825,6 +1820,16 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         rolloutProjection: { schemaVersion: 2, checkpointId: "initial", items: [] },
       },
     });
+    if (execution.outcome !== "claimed") throw new Error("Run 未领取");
+    const lease = await withTenantTransaction(runtime, scope, (client) =>
+      client.query<{ expires_at: Date }>(
+        "SELECT expires_at FROM run_claims WHERE tenant_id=$1 AND run_id=$2",
+        [scope.tenantId, run.id],
+      ),
+    );
+    expect(lease.rows[0]?.expires_at).toBeInstanceOf(Date);
+    expect(execution.fence.runClaim.expiresAt).toBe(lease.rows[0]?.expires_at.toISOString());
+    expect(execution.fence.workspaceLease.expiresAt).toBe(execution.fence.runClaim.expiresAt);
     await runDispatchOutbox.acknowledge({ claim, outcome: "dispatched" });
     await expect(
       runDispatchOutbox.claim({
@@ -1834,6 +1839,61 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseMilliseconds: 30_000,
       }),
     ).resolves.toEqual([]);
+  });
+
+  it("输入回执和 dispatch 重放从同一 PG Run 行恢复领域值与 UTC 时间", async () => {
+    const f = await serialQueueFixture(`row-roundtrip-${suffix}`);
+    const submitted = {
+      scope: f.tenantScope,
+      thread: f.thread,
+      fallbackRun: createRun({
+        id: runId(`row-roundtrip-run-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+      inputText: "Run 行往返",
+      attachments: [],
+      mode: "follow_up",
+      fallbackToFollowUp: false,
+      idempotency: { key: "row-roundtrip", requestHash: requestDigest("Run 行往返") },
+    } as const;
+    const routing = new PgThreadInputRouting(runtime);
+    const first = await routing.submit(submitted);
+    if (first.outcome !== "accepted" || first.queuedRun === undefined) {
+      throw new Error("未创建 follow-up Run");
+    }
+    const id = first.queuedRun.id;
+    const before = await repositories.runs.get(f.tenantScope, id);
+    expect(first.queuedRun).toEqual(before?.entity);
+    expect(first.receipt).not.toHaveProperty("targetRunId");
+    expect(first.receipt).not.toHaveProperty("targetTurnId");
+    expect(first.receipt.events[0]).toMatchObject({ kind: "accepted", queuedRunId: id });
+
+    await admin.query(
+      `UPDATE "${schema}".runs SET created_at=$3::timestamptz,updated_at=$4::timestamptz
+        WHERE tenant_id=$1 AND id=$2`,
+      [
+        f.tenantScope.tenantId,
+        id,
+        "2026-01-02 10:00:00.123456+08",
+        "2026-01-02 10:00:01.987654+08",
+      ],
+    );
+    const expected = {
+      ...first.queuedRun,
+      createdAt: "2026-01-02T02:00:00.123Z",
+      updatedAt: "2026-01-02T02:00:01.987Z",
+    };
+    expect((await repositories.runs.get(f.tenantScope, id))?.entity).toEqual(expected);
+    await expect(routing.submit(submitted)).resolves.toEqual({
+      outcome: "replayed",
+      receipt: first.receipt,
+      queuedRun: expected,
+    });
+    await expect(new PgRunDispatchCreation(runtime).replayQueuedRun(submitted)).resolves.toEqual({
+      outcome: "replayed",
+      entity: expected,
+    });
   });
 
   it("V2 并发 100 次 follow-up 只激活一个 Run，重试不复制 receipt、Run 或 dispatch", async () => {
@@ -5601,7 +5661,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           new PgScheduledTaskRepository(runtime).mutate({
             scope: f.tenantScope,
             commandId: f.thread.id,
-            requestDigest: requestDigest(JSON.stringify(mutation)),
+            requestDigest: digestCanonical(mutation),
             mutation,
           }),
         ).resolves.toMatchObject({ outcome: "applied" });
@@ -8109,6 +8169,17 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         permit: permit.permit,
       }),
     ).resolves.toMatchObject({ outcome: "consumed" });
+    await admin.query(
+      `UPDATE "${schema}".external_effect_permits SET legacy_args_digest=true WHERE permit_id=$1`,
+      [permit.permit.permitId],
+    );
+    await expect(
+      persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        permit: permit.permit,
+      }),
+    ).resolves.toEqual({ outcome: "conflict" });
     await expect(
       persistence.issueExternalEffectPermit({
         fence: claimed.fence,

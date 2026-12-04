@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT } from "@hoox/admin-control";
-import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
+import type { Run } from "@hoox/domain";
 import { rolloutProjectionDigest } from "@hoox/run-contracts/mutation-protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
@@ -27,17 +27,12 @@ import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
 import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
+import { mapRun } from "./row-mappers.js";
 
 const maxInputBytes = 1_048_576;
 const legacyInitialProjectionDigest = rolloutProjectionDigest(legacyInitialProjection);
 const maxOutboxLeaseMilliseconds = 300_000;
 const maxOutboxRetryMilliseconds = 86_400_000;
-
-function timestamp(value: unknown) {
-  if (value instanceof Date) return isoTimestamp(value.toISOString());
-  if (typeof value === "string") return isoTimestamp(new Date(value).toISOString());
-  throw new TypeError("数据库未返回 Run 时间");
-}
 
 export function inputDigest(value: string): string {
   if (
@@ -56,20 +51,6 @@ function dispatcherIdentity(value: string): string {
     throw new TypeError("dispatcherId 的 UTF-8 字节长度必须在 1 到 200 之间");
   }
   return normalized;
-}
-
-function restoreRun(row: QueryResultRow, thread: Parameters<typeof rehydrateRun>[1]): Run {
-  return rehydrateRun(
-    {
-      id: String(row.run_id),
-      tenantId: String(row.tenant_id),
-      threadId: String(row.thread_id),
-      status: String(row.run_status),
-      createdAt: timestamp(row.run_created_at),
-      updatedAt: timestamp(row.run_updated_at),
-    },
-    thread,
-  );
 }
 
 export interface PgRunDispatchCreationOptions {
@@ -244,7 +225,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
             input.run.id,
           ],
         );
-        return { outcome: "created", entity: restoreRun(runRow, input.thread) } as const;
+        return { outcome: "created", entity: mapRun(runRow, input.thread) } as const;
       });
       committed = true;
       await this.options.afterCommit?.("create_run");
@@ -320,7 +301,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         readonly queued_run_id: string;
       }>(
         `SELECT request_digest,queued_run_id FROM thread_input_receipts
-          WHERE tenant_id=$1 AND thread_id=$2 AND client_request_id=$3`,
+          WHERE tenant_id=$1 AND thread_id=$2 AND client_request_id=$3 AND NOT legacy_request_digest`,
         [input.scope.tenantId, input.thread.id, input.idempotency.key],
       );
       const receiptRow = receipt.rows[0];
@@ -336,7 +317,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
       );
       const runRow = run.rows[0];
       if (runRow === undefined) throw new TypeError("输入 receipt 缺少 Run");
-      return { outcome: "replayed", entity: restoreRun(runRow, input.thread) };
+      return { outcome: "replayed", entity: mapRun(runRow, input.thread) };
     }
     if (row.request_hash !== input.idempotency.requestHash) return { outcome: "key_conflict" };
     const run = await client.query<QueryResultRow>(
@@ -347,7 +328,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
     );
     const runRow = run.rows[0];
     if (runRow === undefined) throw new TypeError("幂等记录缺少 Run");
-    return { outcome: "replayed", entity: restoreRun(runRow, input.thread) };
+    return { outcome: "replayed", entity: mapRun(runRow, input.thread) };
   }
 
   private async readReplay(

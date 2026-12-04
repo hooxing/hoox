@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   type ArtifactId,
   artifactId,
+  digestCanonical,
   type ResourceVersionId,
   type RunId,
   resourceVersionId,
@@ -9,7 +10,7 @@ import {
 } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import type { ArtifactPublicationPort, ExecutionScope } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type {
   ArtifactExecutionAuthorization,
   ArtifactExecutionAuthorizationVerifierPort,

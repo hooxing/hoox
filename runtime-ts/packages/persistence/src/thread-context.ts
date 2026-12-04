@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
-import { sha256Digest } from "@hoox/domain";
+import { digestCanonical, sha256Digest } from "@hoox/domain";
 import type {
   ExecutionScope,
   ThreadContextAppendCommandV1,
@@ -15,7 +15,7 @@ import {
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
 } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type { Pool, PoolClient } from "pg";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import type { ThreadContextMessageView, ThreadContextReadPort } from "./ports.js";
@@ -266,6 +266,7 @@ export class ThreadContextBodyPersistence implements ThreadContextBodyPersistenc
         size: encoded.byteLength,
       };
     }
+    // 外置正文的哈希验证 Blob 实际字节；内联 jsonb 才采用规范摘要。
     const sha256 = createHash("sha256").update(encoded).digest("hex");
     const result = await this.traces.persistTrace({
       tenantId: input.tenantId,

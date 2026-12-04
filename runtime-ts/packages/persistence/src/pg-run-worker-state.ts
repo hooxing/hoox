@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  digestCanonical,
   isoTimestamp,
   type Run,
   resourceId,
@@ -31,7 +32,6 @@ import type {
 } from "@hoox/run-contracts";
 import {
   assertControlledRolloutProjection,
-  digestCanonical,
   isExternalCancellationFinalizationMutation,
   outboxPayloadDigest,
   rolloutProjectionDigest,
@@ -41,7 +41,12 @@ import {
 } from "@hoox/run-contracts/mutation-protocol";
 import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { PersistenceError } from "./errors.js";
+import {
+  coercedPgErrorCode,
+  isPgErrorCode,
+  isPgUniqueViolation,
+  PersistenceError,
+} from "./errors.js";
 import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
 import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
@@ -68,7 +73,7 @@ import {
   withRetriedSerializableTenantTransaction,
   withTenantTransaction,
 } from "./postgres.js";
-import { mapRun, mapTenant, mapThread, mapWorkspace } from "./row-mappers.js";
+import { mapRun, mapTenant, mapThread, mapWorkspace, pgTimestamp } from "./row-mappers.js";
 import { appendThreadContext } from "./thread-context.js";
 import { applyThreadSandboxTerminal } from "./thread-sandbox-session.js";
 import { workspaceArtifactMediaType } from "./workspace-artifact-media.js";
@@ -168,14 +173,10 @@ function validWorkspaceManifest(value: unknown, tenantId: string): boolean {
   }
 }
 
-function isPgCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
-
 function isRetryablePersistenceFailure(error: unknown): boolean {
   if (error instanceof PersistenceError) return error.code === "UNAVAILABLE";
-  if (typeof error !== "object" || error === null || !("code" in error)) return false;
-  const code = String(error.code);
+  const code = coercedPgErrorCode(error);
+  if (code === undefined) return false;
   return (
     code.startsWith("08") ||
     code === "57P01" ||
@@ -194,8 +195,7 @@ function isRetryablePersistenceFailure(error: unknown): boolean {
 }
 
 function dbTimestamp(value: unknown): ReturnType<typeof isoTimestamp> {
-  if (value instanceof Date) return isoTimestamp(value.toISOString());
-  if (typeof value === "string") return isoTimestamp(new Date(value).toISOString());
+  if (value instanceof Date || typeof value === "string") return isoTimestamp(pgTimestamp(value));
   throw new TypeError("PostgreSQL 时间字段无效");
 }
 
@@ -1511,6 +1511,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 AND c.claim_token=$4 AND c.claim_epoch=$5
                 AND p.workspace_lease_epoch=$6 AND p.effect='context_compaction'
                 AND p.call_id=$7 AND p.args_digest=$8 AND p.consumed_at IS NOT NULL
+                AND NOT p.legacy_args_digest
                 AND p.expires_at>clock_timestamp()`,
             [
               fence.scope.tenantId,
@@ -1729,7 +1730,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         },
       );
     } catch (error) {
-      if (isPgCode(error, "23505") || isPgCode(error, "23503") || isPgCode(error, "23514")) {
+      if (
+        isPgUniqueViolation(error) ||
+        isPgErrorCode(error, "23503") ||
+        isPgErrorCode(error, "23514")
+      ) {
         return { outcome: "conflict" };
       }
       return { outcome: "unavailable" };
@@ -1913,7 +1918,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         }
         return result;
       } catch (error) {
-        if (isPgCode(error, "23505") || isPgCode(error, "23503") || isPgCode(error, "23514")) {
+        if (
+          isPgUniqueViolation(error) ||
+          isPgErrorCode(error, "23503") ||
+          isPgErrorCode(error, "23514")
+        ) {
           return { outcome: "conflict" };
         }
         if (error instanceof TransactionCommitUnknownError) {
@@ -1946,12 +1955,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       } catch (error) {
         if (error instanceof TransactionCommitUnknownError) return { outcome: "response_unknown" };
         if (error instanceof RuntimeWriteAbort) return { outcome: error.outcome };
-        if (isPgCode(error, "23514")) return { outcome: "protocol_invalid" };
-        if (isPgCode(error, "23505") || isPgCode(error, "23503")) {
+        if (isPgErrorCode(error, "23514")) return { outcome: "protocol_invalid" };
+        if (isPgUniqueViolation(error) || isPgErrorCode(error, "23503")) {
           return { outcome: "idempotency_conflict" };
         }
         const retryDelay = mutationSerializableRetryDelaysMs[retry];
-        if ((isPgCode(error, "40001") || isPgCode(error, "40P01")) && retryDelay !== undefined) {
+        if (
+          (isPgErrorCode(error, "40001") || isPgErrorCode(error, "40P01")) &&
+          retryDelay !== undefined
+        ) {
           // PostgreSQL 已明确回滚 SERIALIZABLE/deadlock 事务，原幂等命令可安全重放；
           // COMMIT 结果未知仍由上面的独立分支禁止重试。
           await delay(retryDelay);
@@ -3785,6 +3797,7 @@ function storedPermitMatches(
     permitRow.call_id === permit.callId &&
     permitRow.tool_name === permit.toolName &&
     (permitRow.tool_version_id ?? undefined) === permit.toolVersionId &&
+    permitRow.legacy_args_digest === false &&
     permitRow.args_digest === permit.argsDigest &&
     Number(permitRow.attempt_version) === input.expectedAttemptVersion &&
     permit.attemptVersion === input.expectedAttemptVersion &&

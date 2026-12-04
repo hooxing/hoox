@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import type { UserId } from "@hoox/domain";
 import { SkillServiceError, skillInvariant } from "./errors.js";
 import type {
@@ -125,7 +125,7 @@ export class SkillPublicationService {
         // 自动版本绑定请求身份，网络重试和不同接入进程不会生成另一个不可变包。
         version:
           input.metadata.version ??
-          `upload-${digest("version", [input.userId, input.idempotencyKey]).slice(0, 32)}`,
+          `upload-${commandDigest("version", [input.userId, input.idempotencyKey]).slice(0, 32)}`,
       },
       files: input.files,
     });
@@ -136,7 +136,7 @@ export class SkillPublicationService {
         package: packageInput,
         idempotencyKey: input.idempotencyKey,
         // submissionId 由接入层生成，网络重试可能得到新值；幂等身份只绑定调用方请求的规范包。
-        requestDigest: digest("create", [packageInput.packageDigest]),
+        requestDigest: commandDigest("create", [packageInput.packageDigest]),
       }),
     );
     if (result.outcome === "created" || result.outcome === "replayed") {
@@ -206,7 +206,7 @@ export class SkillPublicationService {
   private async transition(
     input: TransitionRequest,
     operation: string,
-    digestFields: readonly unknown[],
+    digestFields: readonly (string | boolean | null)[],
     execute: (
       request: Parameters<SkillPublicationPort["submit"]>[0],
     ) => Promise<SkillPublicationCommandResult>,
@@ -220,7 +220,7 @@ export class SkillPublicationService {
         submissionId: input.submissionId,
         expectedVersionToken: input.expectedVersionToken,
         idempotencyKey: input.idempotencyKey,
-        requestDigest: digest(operation, [
+        requestDigest: commandDigest(operation, [
           input.submissionId,
           input.expectedVersionToken,
           ...digestFields,
@@ -302,10 +302,11 @@ function hasControl(value: string): boolean {
   });
 }
 
-function digest(operation: string, fields: readonly unknown[]): string {
-  return createHash("sha256")
-    .update(JSON.stringify([operation, ...fields]))
-    .digest("hex");
+function commandDigest(
+  operation: string,
+  fields: readonly (string | number | boolean | null)[],
+): string {
+  return digestCanonical([operation, ...fields]);
 }
 
 function namespaceFromCanonicalKey(canonicalKey: string, namespaces: ReadonlySet<string>): boolean {

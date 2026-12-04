@@ -6,6 +6,7 @@ import {
   parseEvaluationCaseFile,
   renderEvaluationCaseFile,
 } from "@hoox/admin-control";
+import { digestCanonical } from "@hoox/domain";
 import {
   type EvaluationCase,
   type EvaluationPortableCase,
@@ -75,18 +76,6 @@ export async function lockEvaluationSuite(
   return version;
 }
 
-export function evaluationFingerprint(value: unknown): string {
-  const canonical = (node: unknown): string => {
-    if (Array.isArray(node)) return `[${node.map(canonical).join(",")}]`;
-    if (typeof node !== "object" || node === null) return JSON.stringify(node);
-    return `{${Object.keys(node)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(Reflect.get(node, key))}`)
-      .join(",")}}`;
-  };
-  return createHash("sha256").update(canonical(value)).digest("hex");
-}
-
 export async function evaluationCommand<T>(
   client: PoolClient,
   actor: string,
@@ -118,7 +107,7 @@ export async function evaluationCommand<T>(
 }
 
 export function evaluationPage(cursor: string | undefined, scope: unknown) {
-  const digest = evaluationFingerprint(scope);
+  const digest = digestCanonical(scope);
   const encode = (id: string) => Buffer.from(JSON.stringify([digest, id])).toString("base64url");
   let after: string | null = null;
   if (cursor !== undefined) {
@@ -635,9 +624,14 @@ export class PgIndependentEvaluationSuites {
         return { mode: "validate", report: parseEvaluationCaseFile(query.format, bytes).report };
       }
       if (!key) throw new EvaluationRedesignError("INVALID_REQUEST");
-      const digest = evaluationFingerprint([
+      const digest = digestCanonical([
         suiteId,
-        query,
+        // Fastify 的查询参数对象使用自定义原型；摘要只绑定校验后的字段。
+        {
+          format: query.format,
+          mode: query.mode,
+          expectedContentVersion: query.expectedContentVersion,
+        },
         createHash("sha256").update(bytes).digest("hex"),
       ]);
       return evaluationCommand(client, actor, "import_case_file", key, digest, async () => {

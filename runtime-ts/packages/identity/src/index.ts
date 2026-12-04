@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { emailOTP, genericOAuth, type GenericOAuthConfig, phoneNumber } from "better-auth/plugins";
 import { isIP } from "node:net";
@@ -572,9 +573,7 @@ function customGenericOAuth(
     const id = isOidc ? profile.sub : profile.id;
     return (typeof id === "string" && id.length > 0 && Buffer.byteLength(id) <= 2048) ||
       (typeof id === "number" && Number.isSafeInteger(id))
-      ? createHash("sha256")
-          .update(JSON.stringify([customIdentityNamespace(provider), id]))
-          .digest("hex")
+      ? digestCanonical([customIdentityNamespace(provider), id])
       : "";
   };
   return {

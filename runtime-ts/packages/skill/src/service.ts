@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import type {
   SkillCatalogItem,
   SkillCatalogPage,
@@ -81,7 +81,7 @@ export class SkillCenterService {
         versionSelector: input.version,
         invocationName: input.invocationName,
         idempotencyKey: input.idempotencyKey,
-        requestDigest: requestDigest("install", [
+        requestDigest: commandDigest("install", [
           input.canonicalKey,
           input.version,
           input.invocationName,
@@ -125,7 +125,7 @@ export class SkillCenterService {
         ...(input.invocationName === undefined ? {} : { invocationName: input.invocationName }),
         ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
         idempotencyKey: input.idempotencyKey,
-        requestDigest: requestDigest("configure", [
+        requestDigest: commandDigest("configure", [
           input.canonicalKey,
           input.expectedVersionToken,
           input.version ?? null,
@@ -156,7 +156,7 @@ export class SkillCenterService {
         canonicalKey: input.canonicalKey,
         expectedVersionToken: input.expectedVersionToken,
         idempotencyKey: input.idempotencyKey,
-        requestDigest: requestDigest("uninstall", [input.canonicalKey, input.expectedVersionToken]),
+        requestDigest: commandDigest("uninstall", [input.canonicalKey, input.expectedVersionToken]),
       }),
     );
     if (result.outcome === "uninstalled" || result.outcome === "replayed") return;
@@ -164,10 +164,11 @@ export class SkillCenterService {
   }
 }
 
-function requestDigest(operation: string, fields: readonly unknown[]): string {
-  return createHash("sha256")
-    .update(JSON.stringify([operation, ...fields]))
-    .digest("hex");
+function commandDigest(
+  operation: string,
+  fields: readonly (string | number | boolean | null)[],
+): string {
+  return digestCanonical([operation, ...fields]);
 }
 
 function resultFailure(outcome: string): SkillServiceError {

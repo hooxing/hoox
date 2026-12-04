@@ -1,14 +1,18 @@
-import { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 import { createHash } from "node:crypto";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  InMemoryCredentialStore,
+} from "@earendil-works/pi-ai";
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
+import { digestCanonical, type RuntimeRolloutEntry, sha256Digest } from "@hoox/domain";
+import { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 import {
   assertControlledRolloutProjection,
   rolloutProjectionDigest,
 } from "@hoox/run-contracts/mutation-protocol";
-import { type RuntimeRolloutEntry, sha256Digest } from "@hoox/domain";
 import { FakeSandboxHandle } from "@hoox/sandbox/testing";
-import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import {
   assessSafePiSessionContext,
@@ -24,24 +28,6 @@ import {
 
 const HASH_A = sha256Digest("a".repeat(64));
 
-function digest(value: unknown) {
-  return sha256Digest(
-    createHash("sha256")
-      .update(JSON.stringify(canonical(value)), "utf8")
-      .digest("hex"),
-  );
-}
-
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(canonical);
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, child]) => [key, canonical(child)]),
-  );
-}
-
 function entry(
   sequence: number,
   kind: RuntimeRolloutEntry["kind"],
@@ -52,7 +38,7 @@ function entry(
     sequence,
     kind,
     body,
-    bodyDigest: digest(body),
+    bodyDigest: digestCanonical(body),
     isTruncated: false,
     occurredAt: "2026-07-28T00:00:00.000Z" as RuntimeRolloutEntry["occurredAt"],
     ...(toolCallId === undefined ? {} : { toolCallId }),
@@ -114,6 +100,10 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
         loaded([entry(1, "assistant", { text: "后" }), entry(0, "user", { text: "前" })]),
       ),
     ).toThrow(new RuntimeRecoveryError("MALFORMED_FACTS"));
+    const unencodable = { ...entry(0, "user", { text: "原文" }), body: { text: [undefined] } };
+    expect(() => projectLoadedRuntimeRecovery(loaded([unencodable]))).toThrow(
+      new RuntimeRecoveryError("MALFORMED_FACTS"),
+    );
     const tampered = { ...entry(0, "user", { text: "原文" }), body: { text: "篡改" } };
     expect(() => projectLoadedRuntimeRecovery(loaded([tampered]))).toThrow(
       new RuntimeRecoveryError("MALFORMED_FACTS"),
@@ -149,7 +139,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
         truncation: { isTruncated: false, modelVisibleBytes: 1 },
       },
     ]) {
-      const tampered = { ...valid, body, bodyDigest: digest(body) };
+      const tampered = { ...valid, body, bodyDigest: digestCanonical(body) };
       expect(() => projectLoadedRuntimeRecovery(loaded([call, tampered]))).toThrow(
         new RuntimeRecoveryError("MALFORMED_FACTS"),
       );
@@ -157,7 +147,10 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
     const extraCallBody = { toolName: "sandbox_read_file", injected: "forged" };
     expect(() =>
       projectLoadedRuntimeRecovery(
-        loaded([{ ...call, body: extraCallBody, bodyDigest: digest(extraCallBody) }, valid]),
+        loaded([
+          { ...call, body: extraCallBody, bodyDigest: digestCanonical(extraCallBody) },
+          valid,
+        ]),
       ),
     ).toThrow(new RuntimeRecoveryError("MALFORMED_FACTS"));
     const extraReceipt = {
@@ -167,7 +160,10 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
     const extraReceiptBody = { ...valid.body, receipt: extraReceipt };
     expect(() =>
       projectLoadedRuntimeRecovery(
-        loaded([call, { ...valid, body: extraReceiptBody, bodyDigest: digest(extraReceiptBody) }]),
+        loaded([
+          call,
+          { ...valid, body: extraReceiptBody, bodyDigest: digestCanonical(extraReceiptBody) },
+        ]),
       ),
     ).toThrow(new RuntimeRecoveryError("MALFORMED_FACTS"));
     const forgedBlobBody = { ...valid.body, receiptSha256: HASH_A };
@@ -176,7 +172,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
       ...valid,
       blob: { ...valid.blob, sha256: HASH_A },
       body: forgedBlobBody,
-      bodyDigest: digest(forgedBlobBody),
+      bodyDigest: digestCanonical(forgedBlobBody),
     };
     expect(() => projectLoadedRuntimeRecovery(loaded([call, forgedBlob]))).toThrow(
       new RuntimeRecoveryError("MALFORMED_FACTS"),
@@ -197,7 +193,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
           {
             ...valid,
             body: visibleBytesAsString,
-            bodyDigest: digest(visibleBytesAsString),
+            bodyDigest: digestCanonical(visibleBytesAsString),
           },
         ]),
       ),
@@ -218,7 +214,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
             ...valid,
             isTruncated: true,
             body: fullReceiptMarkedTruncated,
-            bodyDigest: digest(fullReceiptMarkedTruncated),
+            bodyDigest: digestCanonical(fullReceiptMarkedTruncated),
           },
         ]),
       ),
@@ -264,7 +260,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
       projectLoadedRuntimeRecovery(
         loaded([
           entry(0, "tool_call", { toolName: "sandbox_read_file" }, "mock-call"),
-          { ...valid, body, bodyDigest: digest(body) },
+          { ...valid, body, bodyDigest: digestCanonical(body) },
         ]),
       ),
     ).toThrow(new RuntimeRecoveryError("MALFORMED_FACTS"));
@@ -314,7 +310,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
         windowStartSequence: 0,
         throughSequence: 3,
         projection,
-        projectionDigest: digest(projection),
+        projectionDigest: digestCanonical(projection),
         replacementHistory: [{ from: 0, through: 3 }],
         createdAt: "2026-07-28T00:00:00.000Z" as RuntimeRolloutEntry["occurredAt"],
       },

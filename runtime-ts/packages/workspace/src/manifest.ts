@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import { types as utilTypes } from "node:util";
+import { digestCanonical } from "@hoox/domain";
 import { manifestError, WorkspaceManifestError } from "./errors.js";
 import {
   containsForbiddenCodePoint,
@@ -409,28 +409,11 @@ function validateEntries(
   return Object.freeze(entries);
 }
 
-function canonicalEntry(entry: WorkspaceFileEntry): string {
-  return `{"content":{"sha256":${JSON.stringify(entry.content.sha256)},"size":${entry.content.size}},"object":{"incarnationId":${JSON.stringify(entry.object.incarnationId)},"physicalObjectKey":${JSON.stringify(entry.object.physicalObjectKey)},"purpose":"workspace","tenantId":${JSON.stringify(entry.object.tenantId)}},"path":${JSON.stringify(entry.path)},"type":"file"}`;
-}
-
-/** schemaVersion 1 的 canonical bytes：固定字段序，entry 按 UTF-8 字节序排列。 */
-function canonicalWorkspaceManifestBytes(
-  tenantId: string,
-  entries: readonly WorkspaceFileEntry[],
-): Uint8Array {
-  return Buffer.from(
-    `{"entries":[${entries.map(canonicalEntry).join(",")}],"schemaVersion":1,"tenantId":${JSON.stringify(tenantId)}}`,
-    "utf8",
-  );
-}
-
 function digestWorkspaceManifestEntries(
   tenantId: string,
   entries: readonly WorkspaceFileEntry[],
 ): string {
-  return createHash("sha256")
-    .update(canonicalWorkspaceManifestBytes(tenantId, entries))
-    .digest("hex");
+  return digestCanonical({ schemaVersion: WORKSPACE_MANIFEST_SCHEMA_VERSION, tenantId, entries });
 }
 
 /** 构造不可变、排序后的 WorkspaceManifest；产品配额必须由调用方显式传入。 */

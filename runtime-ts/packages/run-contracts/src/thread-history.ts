@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 
 export interface ThreadActiveHistoryV1 {
   readonly schemaVersion: 1;
@@ -83,9 +83,7 @@ export function providerVisibleThreadHistoryMessages(
 }
 
 export function threadActiveHistoryDigest(history: Omit<ThreadActiveHistoryV1, "digest">): string {
-  return createHash("sha256")
-    .update(JSON.stringify(canonical(history)), "utf8")
-    .digest("hex");
+  return digestCanonical(history);
 }
 
 export function assertThreadActiveHistory(history: ThreadActiveHistoryV1): void {
@@ -187,22 +185,4 @@ function assertOpaqueSignature(value: string): void {
   if (!value.trim() || Buffer.byteLength(value, "utf8") > 2 * 1_048_576) {
     throw new TypeError("Thread history 推理签名无效");
   }
-}
-
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("Thread history 含非法数值");
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, canonical(item)]),
-    );
-  }
-  throw new TypeError("Thread history 只接受 JSON 值");
 }

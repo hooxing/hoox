@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+import { digestCanonical } from "@hoox/domain";
+
 import {
   createEvaluationConfigurationSnapshots,
   createPlaygroundConfigurationSnapshots,

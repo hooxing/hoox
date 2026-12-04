@@ -204,6 +204,7 @@
           "file": "postgres-core.integration.test.ts",
           "tests": [
             "并发迁移串行化且 D1 与 A1 均落入受限 Schema",
+            "规范摘要升级保留 Agent、工具和历史正文，清除旧回执并撤销旧许可",
             "checksum 同时绑定 down SQL，并拒绝孤立和重复版本",
             "Runtime 角色不安全时在任何迁移 DDL 之前失败",
             "up/down 在 Runtime 有 Schema CREATE 或数据库 TEMP 时不产生任何 DDL",

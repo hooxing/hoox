@@ -947,6 +947,7 @@ async function readExecutionBoundary(
   const result = await client.query<{ run_status: string; run_origin: string; valid: boolean }>(
     `SELECT run.status AS run_status,run.origin AS run_origin,
             run.origin IN ('normal','evaluation','api')
+            AND NOT permit.legacy_args_digest
             AND permit.consumed_at IS NOT NULL
             AND permit.expires_at>clock_timestamp()
             AND permit.consumed_at<=permit.expires_at

@@ -16,6 +16,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   isoTimestamp,
   membershipId,
   rehydrateThread,
@@ -2837,47 +2838,44 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const suiteId = `suite_review_${tag}_${suffix}`;
     const definitionId = "agent_default";
     const providerKey = `review_import_${suffix}`;
+    const modelId = "review-model";
+    const configuration = {
+      providerKey,
+      displayName: "导入评审测试",
+      protocol: "openai-compatible",
+      baseUrl: "https://review.example.invalid/v1",
+      defaultModelId: modelId,
+      models: [
+        {
+          id: modelId,
+          name: "测试评审模型",
+          enabled: true,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 8192,
+          maxTokens: 256,
+        },
+      ],
+      credential: {
+        version: 1,
+        nonce: "A".repeat(16),
+        ciphertext: "placeholder",
+        authTag: "A".repeat(22),
+      },
+    };
     const reviewerModel = {
       mode: "pinned" as const,
       providerKey,
       providerRevision: 1,
-      providerDigest: "a".repeat(64),
-      modelId: "review-model",
+      providerDigest: digestCanonical(configuration),
+      modelId,
     };
     const reviewerRubric = "判断回复是否符合核对要求";
     await administrator.query(
       `INSERT INTO "${schema}".admin_control_config_revisions
        (object_kind,object_key,revision,configuration,configuration_digest,created_by)
        VALUES('model_provider',$1,1,$2::jsonb,$3,$4) ON CONFLICT DO NOTHING`,
-      [
-        providerKey,
-        JSON.stringify({
-          providerKey,
-          displayName: "导入评审测试",
-          protocol: "openai-compatible",
-          baseUrl: "https://review.example.invalid/v1",
-          defaultModelId: reviewerModel.modelId,
-          models: [
-            {
-              id: reviewerModel.modelId,
-              name: "测试评审模型",
-              enabled: true,
-              reasoning: false,
-              input: ["text"],
-              contextWindow: 8192,
-              maxTokens: 256,
-            },
-          ],
-          credential: {
-            version: 1,
-            nonce: "A".repeat(16),
-            ciphertext: "placeholder",
-            authTag: "A".repeat(22),
-          },
-        }),
-        reviewerModel.providerDigest,
-        admin1UserId,
-      ],
+      [providerKey, JSON.stringify(configuration), reviewerModel.providerDigest, admin1UserId],
     );
     await administrator.query(
       `INSERT INTO "${schema}".admin_control_active_configs

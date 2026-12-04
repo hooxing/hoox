@@ -387,18 +387,18 @@ jobs:
           M4_DATABASE_WEBHOOK_DISPATCHER_PASSWORD: ci-webhook-dispatcher-placeholder-password
         run: pnpm --filter @hoox/persistence prepare:ci:m4
 
+      - name: 构建 PostgreSQL 套件依赖
+        run: |
+          pnpm --filter "@hoox/persistence..." build
+          pnpm --filter "@hoox/api..." build
+          pnpm --filter "@hoox/admin-control-api^..." build
+
       - name: 准备安装 CI 空数据库（hoox_setup_ci）
         env:
           SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
           SETUP_CI_DATABASE_PASSWORD: ci-setup-placeholder-password
         # 只创建 setup_ci_* 角色与 hoox_setup_ci 数据库，迁移到空状态；首个管理员由测试自己初始化。
         run: pnpm --filter @hoox/persistence prepare:ci:setup
-
-      - name: 构建 PostgreSQL 套件依赖
-        run: |
-          pnpm --filter "@hoox/persistence..." build
-          pnpm --filter "@hoox/api..." build
-          pnpm --filter "@hoox/admin-control-api^..." build
 
       - name: 验证首次管理员初始化、并发与旧身份不可接管
         env:

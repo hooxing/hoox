@@ -294,6 +294,7 @@ async function lockExecutionBoundary(
 ): Promise<string | undefined> {
   const result = await client.query<{ valid: boolean; origin: string }>(
     `SELECT run.origin, run.status='running'
+            AND NOT permit.legacy_args_digest
             AND permit.consumed_at IS NOT NULL
             AND permit.effect='tool_execution' AND permit.call_id=$16
             AND permit.tool_name='deliver_file' AND permit.args_digest=$17

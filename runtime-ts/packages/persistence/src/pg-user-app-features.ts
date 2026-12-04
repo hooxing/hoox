@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import type {
   AdminUserAppFeatureSettings,
   SaveUserAppFeatureSettingsRequest,
@@ -247,18 +247,17 @@ export class PgUserAppFeatureSettingsRepository {
       creatorUserIds: [...input.team.creatorUserIds].sort(),
     };
     const values = orderedFeatures.map((feature) => input.features[feature]);
-    const requestDigest = createHash("sha256")
-      .update(
-        JSON.stringify([
-          input.expectedGeneration,
-          values,
-          team.creationMode,
-          team.maxTeamsPerCreator,
-          team.maxMembersPerTeam,
-          team.creatorUserIds,
-        ]),
-      )
-      .digest();
+    const requestDigest = Buffer.from(
+      digestCanonical([
+        input.expectedGeneration,
+        values,
+        team.creationMode,
+        team.maxTeamsPerCreator,
+        team.maxMembersPerTeam,
+        team.creatorUserIds,
+      ]),
+      "hex",
+    );
     return this.asOperator(userId, async (client) => {
       await lockUserAppFeatures(client, orderedFeatures, "exclusive");
       const {

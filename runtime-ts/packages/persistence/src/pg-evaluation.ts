@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AdminControlServiceError, EvaluationRedesignError } from "@hoox/admin-control";
+import { digestCanonical } from "@hoox/domain";
 import type {
   AgentRevisionContentDto,
   EvaluationBatchSummary,
@@ -39,7 +40,6 @@ import { approvedReviewerModel } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
   evaluationCommand,
-  evaluationFingerprint,
   evaluationPage,
   lockEvaluationSuite,
   PgIndependentEvaluationSuites,
@@ -926,7 +926,7 @@ export class PgEvaluationRepository {
         actor,
         "launch_batches",
         key,
-        evaluationFingerprint([suiteId, input]),
+        digestCanonical([suiteId, input]),
         async () => {
           const { missingTools } = await this.inspectLaunch(client, actor, suiteId, input);
           const batches: EvaluationBatchSummary[] = [];

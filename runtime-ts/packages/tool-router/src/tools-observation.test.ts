@@ -385,7 +385,7 @@ it("准备 Sandbox 和消费副作用许可使用同一个参数黄金摘要", a
   const args = {
     cmd: "true",
     Å: null,
-    z: [undefined, null, -0, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE, 1e21, NaN, Infinity],
+    z: [null, -0, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE, 1e21],
     Z: { b: 2, A: 1, missing: undefined },
     a: undefined,
   };
@@ -395,7 +395,7 @@ it("准备 Sandbox 和消费副作用许可使用同一个参数黄金摘要", a
     expect(port).toHaveBeenCalledExactlyOnceWith({
       callId: "golden",
       toolName: "exec_command",
-      argsDigest: "917521768d3dc2e441609d6307829ac32c8ea29019f86a8e916419927dc15819",
+      argsDigest: "be901c93698b5b30732998617bd3b7d1ffcc0178b596205455f24b1be2e96347",
     });
   }
 });

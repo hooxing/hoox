@@ -238,6 +238,32 @@ describe("统一后台 API 固定装配", () => {
     mocks.probePublisher.mockResolvedValue(undefined);
   });
 
+  it("开发后台令牌按 UTF-8 字节比较，拒绝缺失、异长及等长不同内容", async () => {
+    const config = {
+      ...configuration(),
+      developmentAuth: { userId: "user_admin", token: "example-例" },
+    };
+    const running = await startDevelopmentAdminControlApiProcess(config);
+    try {
+      const [dependencies] = mocks.createApp.mock.calls[0] as unknown as [
+        AdminControlApiDependencies,
+      ];
+      for (const [authorization, principal] of [
+        ["Bearer example-例", { userId: "user_admin" }],
+        [undefined, undefined],
+        ["Bearer example-é", undefined],
+        ["Bearer example-测", undefined],
+        ["bearer example-例", undefined],
+      ] as const) {
+        await expect(
+          dependencies.auth.resolve({ authorization, requestId: "test" }),
+        ).resolves.toEqual(principal);
+      }
+    } finally {
+      await running.close();
+    }
+  });
+
   it("单 listener 同时装配控制面与 Skill 发布资源，并保持两个 PG 角色", async () => {
     const running = await startDevelopmentAdminControlApiProcess(configuration());
     try {

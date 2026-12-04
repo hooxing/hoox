@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
+import { digestCanonical } from "@hoox/domain";
 import type { Pool } from "pg";
 import type { BlobStore, StableBlobGcPort, StableBlobRef } from "./blob-store.js";
 import { PersistenceError } from "./errors.js";
@@ -151,6 +152,7 @@ export class PgRunTrajectoryStore {
     if (options?.signal?.aborted) return;
     const { context, event } = input;
     const body = Buffer.from(JSON.stringify(event), "utf8");
+    // Blob 摘要供读回校验，覆盖实际存储的轨迹字节。
     const sha256 = createHash("sha256").update(body).digest("hex");
     if (this.traceBlobs === undefined)
       throw new PersistenceError("UNAVAILABLE", "轨迹写入端口未装配");
@@ -159,12 +161,12 @@ export class PgRunTrajectoryStore {
     }
     const agentThreadId = context.agentThreadId ?? "";
     const agentTurnId = context.agentTurnId ?? "";
-    const sessionEventDigest = createHash("sha256")
-      .update(
-        JSON.stringify([context.attemptId, agentThreadId, agentTurnId, event.sequence]),
-        "utf8",
-      )
-      .digest("hex");
+    const sessionEventDigest = digestCanonical([
+      context.attemptId,
+      agentThreadId,
+      agentTurnId,
+      event.sequence,
+    ]);
     const idempotencyKey = `run-trajectory:${sessionEventDigest}`;
     const blobOperationId = `trace-${createHash("sha256").update(idempotencyKey).digest("hex")}`;
     await withTenantTransaction(this.pool, { tenantId: context.tenantId }, async (client) => {

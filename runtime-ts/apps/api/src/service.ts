@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
 import {
   type ApiKeyScope,
   createRun,
   createThread,
   createWorkspace,
   DEFAULT_AGENT_DEFINITION_ID,
+  digestCanonical,
   DomainError,
   rehydrateThread,
   resourceId,
@@ -124,9 +124,7 @@ interface ServiceDependencies {
 }
 
 function commandHash(operation: string, value: unknown): string {
-  return createHash("sha256")
-    .update(JSON.stringify([operation, value]))
-    .digest("hex");
+  return digestCanonical([operation, value]);
 }
 
 function mapDomainFailure(error: unknown): never {

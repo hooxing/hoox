@@ -54,8 +54,8 @@
 ## D03 第 3 批：旧导入字段与 Skill 错误码（2026-12-04）
 
 - Agent YAML 不再过滤 `definition.availability`。共享解析器和后台导入返回 `/definition/availability` 的 `UNKNOWN_FIELD`；CLI 在发送请求前拒绝并按原有规则隐藏未知字段路径。现行 YAML 字节往返不变。
-- 工具安全投影将无 Runtime 写入方的 `SKILL_INCOMPATIBLE` 当作未知码，使用 `TOOL_FAILED`；其他 Skill 错误码和固定提示不变。未改旧记录、已执行迁移、`replyLanguage` 持久读取或 #176 文件。
-- 移除前，三个新增回归均因仍接受旧字段或旧错误码而失败；移除后 Protocol、CLI、Skill、Tool Router 和 Worker 的 6 个定向测试文件共 194 个用例通过。
+- 工具安全投影将无 Runtime 写入方的 `SKILL_INCOMPATIBLE` 当作未知码，使用 `TOOL_FAILED`；其他 Skill 错误码和固定提示不变。未改旧记录、已执行迁移或 `replyLanguage` 持久读取。#176 交叉仅限获准更新的后台导入测试。
+- 移除前，三个新增回归均因仍接受旧字段或旧错误码而失败；移除后 Protocol、CLI、Skill、Tool Router 和 Worker 的 6 个定向测试文件共 194 个用例通过。后台控制 API 的 43 个用例覆盖现行文件导入成功，以及旧文件 dry-run、实际导入失败的错误路径。
 
 ## 协议清理：E09 隔离评测测试夹具（2026-12-03）
 

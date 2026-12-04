@@ -1,5 +1,10 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import type { ResourceId, ResourceVersionId, TenantId } from "@hoox/domain";
+import { createHmac } from "node:crypto";
+import {
+  bytesEqualConstantTime,
+  type ResourceId,
+  type ResourceVersionId,
+  type TenantId,
+} from "@hoox/domain";
 import type { ResourceCatalog, TrustedResourceContext } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
 
@@ -422,7 +427,7 @@ export function createResourceFilesystemCapabilityCodec(input: {
         return undefined;
       }
       const expected = sign(body);
-      if (signature.byteLength !== expected.byteLength || !timingSafeEqual(signature, expected)) {
+      if (!bytesEqualConstantTime(signature, expected)) {
         return undefined;
       }
       if (isCapabilityPayload(payload)) {

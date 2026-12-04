@@ -170,7 +170,12 @@ export class PgWorkerTenantAssignments {
           // 租约过期后可能已被新 Worker 接管；迟到 settle 不能覆盖新 generation。
           if (locked.rowCount !== 1) return false;
           const pending = await client.query<{ readonly next_attempt_at: Date | string | null }>(
-            `SELECT min(candidate.next_attempt_at) AS next_attempt_at
+            `SELECT CASE WHEN (SELECT tenant.kind='team' AND NOT feature.teams
+                                   FROM tenants tenant CROSS JOIN public_user_app_features feature
+                                  WHERE tenant.id=$1)
+                     AND count(candidate.next_attempt_at)>0
+                     THEN greatest(min(candidate.next_attempt_at),statement_timestamp()+interval '1 minute')
+                     ELSE min(candidate.next_attempt_at) END AS next_attempt_at
                FROM (
                  SELECT CASE
                           WHEN outbox.state='ready' THEN greatest(
@@ -180,8 +185,12 @@ export class PgWorkerTenantAssignments {
                             outbox.lease_expires_at + interval '1 millisecond',
                             statement_timestamp()
                           )
-                        END AS next_attempt_at
-                   FROM run_dispatch_outbox outbox
+                        END
+                          + CASE WHEN NOT feature.scheduled_tasks AND EXISTS (
+                              SELECT 1 FROM scheduled_task_occurrences occurrence
+                               WHERE occurrence.tenant_id=outbox.tenant_id AND occurrence.run_id=outbox.run_id
+                            ) THEN interval '1 minute' ELSE interval '0' END AS next_attempt_at
+                   FROM run_dispatch_outbox outbox CROSS JOIN public_user_app_features feature
                    LEFT JOIN thread_follow_up_queue queue
                      ON queue.tenant_id=outbox.tenant_id AND queue.thread_id=outbox.thread_id
                     AND queue.run_id=outbox.run_id
@@ -192,6 +201,15 @@ export class PgWorkerTenantAssignments {
                       queue.state='active' AND head.active_run_id=outbox.run_id
                     ))
                     AND outbox.state IN ('ready','claimed')
+                 UNION ALL
+                 SELECT statement_timestamp() + CASE WHEN feature.scheduled_tasks
+                          THEN interval '0' ELSE interval '1 minute' END AS next_attempt_at
+                   FROM thread_execution_heads head CROSS JOIN public_user_app_features feature
+                  WHERE head.tenant_id=$1 AND head.active_run_id IS NULL AND EXISTS (
+                    SELECT 1 FROM thread_follow_up_queue queue
+                    JOIN runs run ON run.tenant_id=queue.tenant_id AND run.id=queue.run_id AND run.status='queued'
+                    WHERE queue.tenant_id=head.tenant_id AND queue.thread_id=head.thread_id AND queue.state='queued'
+                  )
                  UNION ALL
                  SELECT CASE
                           WHEN memory.state IN ('pending','submitted') THEN greatest(
@@ -215,11 +233,14 @@ export class PgWorkerTenantAssignments {
                    JOIN tenants title_tenant ON title_tenant.id=title.tenant_id AND title_tenant.kind='personal'
                   WHERE title.tenant_id=$1 AND title.state IN ('pending','claimed')
                  UNION ALL
-                 SELECT greatest(task.next_run_at,statement_timestamp()) AS next_attempt_at
-                   FROM scheduled_tasks task
+                 SELECT greatest(task.next_run_at,statement_timestamp())
+                          + CASE WHEN feature.scheduled_tasks THEN interval '0' ELSE interval '1 minute' END
+                          AS next_attempt_at
+                   FROM scheduled_tasks task CROSS JOIN public_user_app_features feature
                   WHERE task.tenant_id=$1 AND task.status='active' AND task.next_run_at IS NOT NULL
                  UNION ALL
                  SELECT CASE
+                          WHEN NOT feature.scheduled_tasks THEN statement_timestamp()+interval '1 minute'
                           WHEN occurrence.state='failed' THEN greatest(
                             occurrence.next_attempt_at,statement_timestamp()
                           )
@@ -228,7 +249,10 @@ export class PgWorkerTenantAssignments {
                           )
                         END AS next_attempt_at
                    FROM scheduled_task_occurrences occurrence
+                   JOIN scheduled_tasks task ON task.tenant_id=occurrence.tenant_id AND task.id=occurrence.task_id
+                   CROSS JOIN public_user_app_features feature
                   WHERE occurrence.tenant_id=$1 AND occurrence.state IN ('dispatching','failed')
+                    AND task.status IN ('active','completed') AND task.current_revision=occurrence.task_revision
                ) candidate`,
             [assignment.tenantId],
           );

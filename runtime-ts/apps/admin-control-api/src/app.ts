@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { Value } from "@sinclair/typebox/value";
 import {
   BrandingError,
   type BrandingAdminPort,
   EvaluationRedesignError,
 } from "@hoox/admin-control";
-import { SaveBrandingRequestSchema, type SaveBrandingRequest } from "@hoox/protocol";
+import {
+  AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
+  SaveUserAppFeatureSettingsRequestSchema,
+  type SaveUserAppFeatureSettingsRequest,
+  SaveBrandingRequestSchema,
+  type SaveBrandingRequest,
+} from "@hoox/protocol";
 import { DomainError } from "@hoox/domain";
 import {
   type AdminControlService,
@@ -62,6 +69,9 @@ import {
   RuntimeSettingsRevisionSuccessEnvelopeSchema,
   SandboxControlSuccessSchema,
   SandboxProbeSuccessSchema,
+  type TeamCreatorSearchQuery,
+  TeamCreatorSearchQuerySchema,
+  TeamCreatorSearchSuccessEnvelopeSchema,
   type SandboxProfilePath,
   SandboxProfilePathSchema,
   SandboxProfileSuccessSchema,
@@ -93,6 +103,8 @@ import {
   AdminAccessTokenQuotaError,
   UserAppSettingsError,
   type PgUserAppRepository,
+  type PgUserAppFeatureSettingsRepository,
+  UserAppFeatureSettingsError,
   type AdminAccessTokenScope,
   type PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
@@ -150,6 +162,10 @@ type ControlServiceContract = Pick<
 
 export interface AdminControlApiDependencies {
   readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
+  readonly userAppFeatures?: Pick<PgUserAppFeatureSettingsRepository, "read" | "save"> & {
+    mailConfigured(userId: string): Promise<boolean>;
+  };
+  readonly teamCreatorDirectory?: Pick<PgUserAppFeatureSettingsRepository, "listTeamCreators">;
   readonly branding?: BrandingAdminPort;
   readonly integrations?: IntegrationAdminPort;
   readonly sandbox?: SandboxControlServicePort;
@@ -376,6 +392,55 @@ export function createAdminControlApiApp(
         },
       },
       async (request) => success(request, await userApp.save(await actor(request), request.body)),
+    );
+  }
+  if (dependencies.userAppFeatures) {
+    const features = dependencies.userAppFeatures;
+    const path = "/v1/admin/control/user-app/features";
+    const mail = async (userId: string) => ({
+      configured: await features.mailConfigured(userId).catch(() => false),
+      configurationPath: "/user-app?tab=auth" as const,
+    });
+    const response = responseSchemas(AdminUserAppFeatureSettingsSuccessEnvelopeSchema);
+    app.get(path, { schema: { response } }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const userId = await actor(request);
+      const settings = await features.read(userId);
+      return success(request, { ...settings, mail: await mail(userId) });
+    });
+    app.put<{ Body: SaveUserAppFeatureSettingsRequest }>(
+      path,
+      {
+        preValidation: async (request) => {
+          requireJson(request);
+          if (!Value.Check(SaveUserAppFeatureSettingsRequestSchema, request.body)) {
+            throw new AdminControlApiFailure("bad_request");
+          }
+        },
+        schema: { body: SaveUserAppFeatureSettingsRequestSchema, response },
+      },
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const userId = await actor(request);
+        const settings = await features.save(userId, request.body);
+        return success(request, { ...settings, mail: await mail(userId) });
+      },
+    );
+  }
+  if (dependencies.teamCreatorDirectory) {
+    const directory = dependencies.teamCreatorDirectory;
+    app.get<{ Querystring: TeamCreatorSearchQuery }>(
+      "/v1/admin/control/user-app/features/team-creators",
+      {
+        schema: {
+          querystring: TeamCreatorSearchQuerySchema,
+          response: responseSchemas(TeamCreatorSearchSuccessEnvelopeSchema),
+        },
+      },
+      async (request) =>
+        success(request, {
+          items: await directory.listTeamCreators(await actor(request), request.query),
+        }),
     );
   }
   if (dependencies.branding) {
@@ -980,6 +1045,11 @@ class AdminControlApiFailure extends Error {
 }
 
 function failureKind(error: unknown, request: FastifyRequest): FailureKind {
+  if (error instanceof UserAppFeatureSettingsError) {
+    if (error.kind === "forbidden") return "forbidden";
+    if (error.kind === "invalid_creator") return "bad_request";
+    return "conflict";
+  }
   if (error instanceof UserAppSettingsError) {
     if (error.kind === "bound") return "agent_bound_to_user_app";
     if (error.kind === "forbidden") return "forbidden";
@@ -996,6 +1066,8 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (error instanceof IntegrationAdminError) {
     if (error.code === "NOT_AUTHORIZED") return "unauthorized";
     if (error.code === "NOT_FOUND") return "not_found";
+    if (error.code === "TEAMS_DISABLED") return "forbidden";
+    if (error.code === "TEAM_MEMBER_LIMIT_REACHED") return "conflict";
     return "dependency_unavailable";
   }
   if (error instanceof AdminControlApiFailure) return error.kind;
@@ -1025,6 +1097,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (
     error instanceof PersistenceError &&
     (request.routeOptions.url === "/v1/admin/control/user-app" ||
+      request.routeOptions.url?.startsWith("/v1/admin/control/user-app/features") ||
       request.url.startsWith("/v1/admin/control/agent-definitions") ||
       request.routeOptions.url?.startsWith("/v1/admin/control/agent-metrics") ||
       request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX) ||

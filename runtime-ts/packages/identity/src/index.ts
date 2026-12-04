@@ -1,10 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { emailOTP, genericOAuth, type GenericOAuthConfig, phoneNumber } from "better-auth/plugins";
 import { isIP } from "node:net";
 import type { OAuth2Tokens } from "better-auth/oauth2";
-import { createTransport } from "nodemailer";
 import type { Pool } from "pg";
+import { createIdentitySmtpSender, normalizeTeamInvitationEmail } from "./mail-delivery.js";
 
 export const identityProviderKeys = ["google", "github", "wechat", "qq"] as const;
 export type IdentityProviderKey = (typeof identityProviderKeys)[number];
@@ -17,6 +18,10 @@ export interface IdentityProviderConfiguration {
 }
 
 export const customIdentityProviderId = "custom";
+const customOidcCallback = `/api/auth/callback/${customIdentityProviderId}`;
+const oidcMailboxProof = new AsyncLocalStorage<{
+  evidence?: { readonly accountId: string; readonly email: string };
+}>();
 export interface CustomIdentityProvider {
   readonly enabled: boolean;
   readonly displayName: string;
@@ -530,26 +535,8 @@ function createEmailOtpSender(
   secrets: IdentityConfigurationSecrets,
 ) {
   if (!configuration.emailVerificationEnabled) return undefined;
-  const smtpPassword = secrets.smtpPassword;
-  if (
-    configuration.emailFromAddress === undefined ||
-    configuration.smtpHost === undefined ||
-    configuration.smtpUsername === undefined ||
-    smtpPassword === undefined
-  ) {
-    throw new TypeError("IDENTITY_EMAIL_DELIVERY_SECRET_MISSING");
-  }
-  const transport = createTransport({
-    host: configuration.smtpHost,
-    port: configuration.smtpPort,
-    secure: configuration.smtpSecure,
-    requireTLS: !configuration.smtpSecure,
-    auth: { user: configuration.smtpUsername, pass: smtpPassword },
-    connectionTimeout: 15_000,
-    greetingTimeout: 15_000,
-    socketTimeout: 20_000,
-    tls: { minVersion: "TLSv1.2", rejectUnauthorized: true },
-  });
+  const send = createIdentitySmtpSender(configuration, secrets);
+  if (send === undefined) throw new TypeError("IDENTITY_EMAIL_DELIVERY_SECRET_MISSING");
   return async (input: {
     readonly email: string;
     readonly otp: string;
@@ -558,16 +545,13 @@ function createEmailOtpSender(
     if (input.type !== "email-verification") {
       throw new Error("EMAIL_OTP_PURPOSE_UNSUPPORTED");
     }
-    await transport.sendMail({
-      from: {
-        address: configuration.emailFromAddress as string,
-        name: configuration.emailFromName ?? "Hoox",
-      },
+    const result = await send({
       to: input.email,
       subject: "Hoox 邮箱验证码",
       text: `你的 Hoox 邮箱验证码是 ${input.otp}，10 分钟内有效。若非本人操作，请忽略此邮件。`,
       html: `<p>你的 Hoox 邮箱验证码是：</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">${input.otp}</p><p>验证码 10 分钟内有效。若非本人操作，请忽略此邮件。</p>`,
     });
+    if (result !== "sent") throw new Error("IDENTITY_EMAIL_DELIVERY_FAILED");
   };
 }
 
@@ -646,6 +630,9 @@ function customGenericOAuth(
         emailPattern.test(raw.email)
           ? raw.email
           : undefined;
+      const attempt = oidcMailboxProof.getStore();
+      const normalized = verifiedEmail && normalizeTeamInvitationEmail(verifiedEmail);
+      if (attempt && normalized) attempt.evidence = { accountId: key, email: normalized };
       return {
         ...(isOidc ? { sub: id } : { id }),
         name: typeof raw.name === "string" && raw.name.trim() ? raw.name : provider.displayName,
@@ -801,8 +788,50 @@ export function createEmbeddedBetterAuthOptions(input: {
       minPasswordLength: 8,
       maxPasswordLength: 128,
     },
-    emailVerification: { autoSignInAfterVerification: true, sendOnSignIn: false },
+    emailVerification: {
+      autoSignInAfterVerification: true,
+      sendOnSignIn: false,
+      async afterEmailVerification(user, request) {
+        if (
+          sendVerificationOTP === undefined ||
+          user.emailVerified !== true ||
+          request?.method !== "POST" ||
+          new URL(request.url).pathname !== "/api/auth/email-otp/verify-email"
+        )
+          return;
+        const email = normalizeTeamInvitationEmail(user.email);
+        if (!email) return;
+        await input.database.query(
+          `INSERT INTO better_auth_mailbox_proofs(better_auth_user_id,verified_email)
+            SELECT id,email FROM better_auth_users
+             WHERE id=$1 AND lower(email)=$2 AND email_verified AND updated_at=$3 FOR SHARE
+           ON CONFLICT(better_auth_user_id) DO UPDATE
+             SET verified_email=EXCLUDED.verified_email,verified_at=EXCLUDED.verified_at`,
+          [user.id, email, user.updatedAt],
+        );
+      },
+    },
     databaseHooks: {
+      session: {
+        create: {
+          async after(session) {
+            const proof = oidcMailboxProof.getStore()?.evidence;
+            if (proof === undefined) return;
+            // 只消费本次已验签的邮箱声明；登录主体还必须绑定同一提供者账号及当前邮箱。
+            await input.database.query(
+              `INSERT INTO better_auth_mailbox_proofs(better_auth_user_id,verified_email)
+                SELECT identity.id,identity.email FROM better_auth_users identity
+                 JOIN better_auth_accounts account ON account.user_id=identity.id
+                  AND account.provider_id=$3 AND account.account_id=$4
+                 WHERE identity.id=$1 AND lower(identity.email)=$2 AND identity.email_verified
+                 FOR SHARE OF identity,account
+               ON CONFLICT(better_auth_user_id) DO UPDATE
+                 SET verified_email=EXCLUDED.verified_email,verified_at=EXCLUDED.verified_at`,
+              [session.userId, proof.email, customIdentityProviderId, proof.accountId],
+            );
+          },
+        },
+      },
       user: {
         create: {
           before: async (user) =>
@@ -873,10 +902,30 @@ export function createEmbeddedBetterAuthOptions(input: {
 export function createEmbeddedBetterAuth(
   input: Parameters<typeof createEmbeddedBetterAuthOptions>[0],
 ) {
-  return betterAuth(createEmbeddedBetterAuthOptions(input));
+  const auth = betterAuth(createEmbeddedBetterAuthOptions(input));
+  const handle = auth.handler;
+  auth.handler = auth.fetch = (request) => {
+    if (
+      request.method !== "GET" ||
+      new URL(request.url).pathname !== customOidcCallback ||
+      !input.configuration.customOidc?.enabled ||
+      input.configuration.customOidc.protocol !== "oidc"
+    )
+      return handle(request);
+    return oidcMailboxProof.run({}, () => handle(request));
+  };
+  return auth;
 }
 
 export type EmbeddedBetterAuth = ReturnType<typeof createEmbeddedBetterAuth>;
 
 export * from "./installation.js";
 export * from "./api-key.js";
+
+export {
+  createTeamInvitationMailSender,
+  type IdentityMailDelivery,
+  normalizeTeamInvitationEmail,
+  readTeamInvitationPublicOrigin,
+  type TeamInvitationMailSender,
+} from "./mail-delivery.js";

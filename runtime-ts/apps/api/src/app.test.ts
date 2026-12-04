@@ -28,6 +28,7 @@ import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
   PersistenceError,
+  UserAppFeatureDisabledError,
   type RenamePersonalThreadCommandPort,
   type RunReadSnapshot,
   type RunExperienceReadPort,
@@ -565,10 +566,12 @@ function fixture(
     readonly demoAdminUserId?: string;
     readonly agentDefinitions?: ApiDependencies["agentDefinitions"];
     readonly publicUserApp?: ApiDependencies["publicUserApp"];
+    readonly readUserAppFeaturePolicy?: ApiDependencies["readUserAppFeaturePolicy"];
     readonly playground?: ApiDependencies["playground"];
     readonly evaluationCommand?: ApiDependencies["evaluationCommand"];
     readonly evaluationAttachmentCommand?: ApiDependencies["evaluationAttachmentCommand"];
     readonly scheduledTasks?: ApiDependencies["scheduledTasks"];
+    readonly teamRuntimeAccess?: ApiDependencies["teamRuntimeAccess"];
   } = {},
 ) {
   const state = new FakeApiState();
@@ -714,6 +717,9 @@ function fixture(
     ...(options.skillCenter === undefined ? {} : { skillCenter: options.skillCenter }),
     ...(options.historyFiles === undefined ? {} : { historyFiles: options.historyFiles }),
     ...(options.historyBlobs === undefined ? {} : { blobs: options.historyBlobs }),
+    ...(options.readUserAppFeaturePolicy === undefined
+      ? {}
+      : { readUserAppFeaturePolicy: options.readUserAppFeaturePolicy }),
     ...(options.teamCollaboration === undefined
       ? {}
       : { teamCollaboration: options.teamCollaboration }),
@@ -721,6 +727,9 @@ function fixture(
       ? {}
       : { personalizations: options.personalizations }),
     ...(options.scheduledTasks === undefined ? {} : { scheduledTasks: options.scheduledTasks }),
+    ...(options.teamRuntimeAccess === undefined
+      ? {}
+      : { teamRuntimeAccess: options.teamRuntimeAccess }),
     ...(options.threadForks === undefined ? {} : { threadForks: options.threadForks }),
     ...(options.enableThreadContext === true
       ? {
@@ -1523,6 +1532,7 @@ describe("API Key 路由授权", () => {
       },
     };
     let driftOnConfirmation = false;
+    let cloudEnabled = true;
     let resolveCount = 0;
     const resolve = vi.fn(async ({ tenantId }: { tenantId: string }) => {
       resolveCount += 1;
@@ -1555,6 +1565,14 @@ describe("API Key 路由授权", () => {
       resourceUploads: { upload },
       resourceFilesystem: {
         catalog: { list: async () => [], resolve },
+        resolveCloudDownload: async (input) => {
+          if (!cloudEnabled) throw new UserAppFeatureDisabledError("cloudDrive");
+          return resolve(input);
+        },
+        threadAttachments: {
+          resolveThreadAttachment: async (input) =>
+            input.threadId === "thread_own" ? resolve(input.context) : undefined,
+        },
         capabilities: {} as NonNullable<ApiDependencies["resourceFilesystem"]>["capabilities"],
       },
       historyBlobs: blobs,
@@ -1594,6 +1612,28 @@ describe("API Key 路由授权", () => {
         })
       ).statusCode,
     ).toBe(404);
+    cloudEnabled = false;
+    driftOnConfirmation = false;
+    const gated = await app.inject({
+      method: "GET",
+      url,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(gated.statusCode).toBe(403);
+    expect(gated.json().error.code).toBe("FEATURE_DISABLED");
+    const attachment = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_own/attachments/resource_public_1/versions/resource_version_public_1/download",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(attachment.statusCode).toBe(200);
+    const unrelated = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_other/attachments/resource_public_1/versions/resource_version_public_1/download",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(unrelated.statusCode).toBe(404);
+    cloudEnabled = true;
     grantedScopes = ["runs:create"];
     const uploadRequest = {
       method: "POST" as const,
@@ -1951,6 +1991,68 @@ describe("API Key 路由授权", () => {
 });
 
 describe("Fastify API 契约", () => {
+  it("匿名读取功能开关只返回实际部署可用的业务能力，且不缓存", async () => {
+    const { app } = fixture({
+      readUserAppFeaturePolicy: async () => ({
+        teams: true,
+        cloudDrive: true,
+        skillCenter: false,
+        personalization: true,
+        scheduledTasks: true,
+      }),
+      personalizations: {} as NonNullable<ApiDependencies["personalizations"]>,
+      scheduledTasks: {} as NonNullable<ApiDependencies["scheduledTasks"]>,
+    });
+    try {
+      const response = await app.inject({ url: "/v1/public/user-app/features" });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json().data).toEqual({
+        teams: false,
+        cloudDrive: false,
+        skillCenter: false,
+        personalization: true,
+        scheduledTasks: true,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("公开品牌从实际功能开关派生兼容字段，只保留原有交付物设置", async () => {
+    const base = fixture({
+      readUserAppFeaturePolicy: async () => ({
+        teams: true,
+        cloudDrive: false,
+        skillCenter: true,
+        personalization: false,
+        scheduledTasks: false,
+      }),
+      teamCollaboration: {} as NonNullable<ApiDependencies["teamCollaboration"]>,
+      skillCenter: {} as NonNullable<ApiDependencies["skillCenter"]>,
+    });
+    const app = createApiApp(
+      {
+        ...base.dependencies,
+        publicBranding: {
+          read: async () => ({
+            ...DEFAULT_BRANDING,
+            hiddenModules: ["artifacts", "team_spaces", "skills"],
+          }),
+        },
+      },
+      { logger: false },
+    );
+    openApps.push(base.app, app);
+    const response = await app.inject({ url: "/v1/public/branding" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.hiddenModules).toEqual([
+      "artifacts",
+      "history_files",
+      "automations",
+    ]);
+  });
+
   it("匿名与普通身份只读取品牌公开投影，端点不提供写操作", async () => {
     const base = fixture();
     const publicBranding = {
@@ -2286,6 +2388,29 @@ describe("Fastify API 契约", () => {
     expect(exchange.json().data).toEqual(session);
   });
 
+  it("用户端个性化关闭时已认证请求获得稳定拒绝，未登录仍返回 401", async () => {
+    const disabled = async () => {
+      throw new UserAppFeatureDisabledError("personalization");
+    };
+    const { app } = fixture({
+      personalizations: {
+        getPersonal: disabled,
+        updatePersonal: disabled,
+        getTeam: disabled,
+        updateTeam: disabled,
+      },
+    });
+    const url = "/v1/me/personalization";
+    try {
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      const response = await app.inject({ url, headers: { authorization: "Bearer token-a" } });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error.code).toBe("FEATURE_DISABLED");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("个人与团队个性化执行版本冲突、作用域和可编辑权限契约", async () => {
     let personal: Awaited<
       ReturnType<NonNullable<ApiDependencies["personalizations"]>["getPersonal"]>
@@ -2386,6 +2511,44 @@ describe("Fastify API 契约", () => {
     });
   });
 
+  it("团队关闭时通用对话路由拒绝团队作用域，个人对话仍可读取", async () => {
+    let enabled = false;
+    const requireEnabled = vi.fn(async () => {
+      if (!enabled) throw new UserAppFeatureDisabledError("teams");
+    });
+    const { app, ownerA, state } = fixture({ teamRuntimeAccess: { requireEnabled } });
+    openApps.push(app);
+    const team = rehydrateTenant(
+      {
+        id: "tenant_runtime_gate_team",
+        kind: "team",
+        displayName: "采购协作",
+        createdByUserId: ownerA.user.id,
+        createdAt: baseTime,
+      },
+      ownerA.user,
+    );
+    state.tenants.set(
+      key({ tenantId: team.id, userId: ownerA.user.id }, ownerA.user.id),
+      teamBundle({ suffix: "runtime_gate_team", tenant: team, user: ownerA.user, role: "owner" }),
+    );
+    const list = (selectedTenant?: string) =>
+      app.inject({
+        url: "/v1/threads",
+        headers: {
+          authorization: "Bearer token-a",
+          ...(selectedTenant === undefined ? {} : { "x-tenant-id": selectedTenant }),
+        },
+      });
+    const closed = await list(team.id);
+    expect(closed.statusCode).toBe(403);
+    expect(closed.json().error.code).toBe("FEATURE_DISABLED");
+    expect((await list()).statusCode).toBe(200);
+    expect(requireEnabled).toHaveBeenCalledTimes(1);
+    enabled = true;
+    expect((await list(team.id)).statusCode).toBe(200);
+  });
+
   it("团队入口支持单一切换目录、成员读取与 Owner 解散", async () => {
     let dissolved = false;
     const teamCollaboration: NonNullable<ApiDependencies["teamCollaboration"]> = {
@@ -2397,6 +2560,10 @@ describe("Fastify API 契约", () => {
           joinedAt: baseTime,
         },
       ],
+      capabilities: async () => ({
+        creation: { canCreate: true },
+        limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+      }),
       create: async (input) => ({
         outcome: "succeeded",
         value: {
@@ -2414,9 +2581,14 @@ describe("Fastify API 契约", () => {
           joinedAt: baseTime,
         },
       ],
-      addMember: async () => ({ outcome: "not_found" }),
+      addMember: async () => ({ outcome: "team_member_limit_reached" }),
       changeRole: async () => ({ outcome: "not_found" }),
       removeMember: async () => ({ outcome: "not_found" }),
+      rename: async ({ scope, displayName }) => ({
+        outcome: "succeeded",
+        value: { id: scope.tenantId, displayName, role: "owner", joinedAt: baseTime },
+      }),
+      leave: async () => ({ outcome: "last_owner" }),
       dissolve: async () => {
         dissolved = true;
         return { outcome: "succeeded", value: undefined };
@@ -2444,6 +2616,37 @@ describe("Fastify API 契约", () => {
       key({ tenantId: team.id, userId: ownerA.user.id }, ownerA.user.id),
       teamOwner,
     );
+    const capabilities = await app.inject({
+      method: "GET",
+      url: "/v1/me/team-capabilities",
+      headers: { authorization: "Bearer token-a", "x-tenant-id": "tanent_stale_selection" },
+    });
+    expect(capabilities.statusCode).toBe(200);
+    expect(capabilities.headers["cache-control"]).toBe("no-store");
+    expect(capabilities.json().data).toEqual({
+      creation: { canCreate: true },
+      limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+      emailInvitesAvailable: false,
+    });
+    const headers = { authorization: "Bearer token-a", "x-tenant-id": team.id };
+    const rename = await app.inject({
+      method: "PATCH",
+      url: `/v1/teams/${team.id}`,
+      headers,
+      payload: { displayName: " 产品与设计 " },
+    });
+    expect(rename.json().data).toMatchObject({ displayName: "产品与设计" });
+    const leave = await app.inject({ method: "POST", url: `/v1/teams/${team.id}/leave`, headers });
+    expect(leave.statusCode).toBe(409);
+    expect(leave.json().error.code).toBe("TEAM_LAST_OWNER");
+    const directAdd = await app.inject({
+      method: "POST",
+      url: `/v1/teams/${team.id}/members`,
+      headers,
+      payload: { userId: "user_candidate", role: "member" },
+    });
+    expect(directAdd.statusCode).toBe(409);
+    expect(directAdd.json().error.code).toBe("TEAM_MEMBER_LIMIT_REACHED");
 
     const directory = await app.inject({
       method: "GET",
@@ -2735,6 +2938,84 @@ describe("Fastify API 契约", () => {
     });
     expect(crossTenant.statusCode).toBe(404);
     expect(presignDownload).toHaveBeenCalledTimes(2);
+  });
+
+  it("仅给已受理的当前对话图片签发内联地址，且不依赖云盘路由", async () => {
+    const tenant = personalBundle("owner_a").tenant.id;
+    const file = {
+      resourceId: resourceId("resource_attachment"),
+      versionId: resourceVersionId("version_attachment"),
+      name: "采购单.png",
+      path: "/resources/resource_attachment/version_attachment/采购单.png",
+      sizeBytes: 4,
+      object: {
+        tenantId: tenant,
+        purpose: "resource" as const,
+        sha256: "a".repeat(64),
+        size: 4,
+        mediaType: "image/png",
+        incarnationId: "incarnation_attachment",
+        physicalObjectKey: "resources/attachment",
+      },
+    };
+    let mediaType = "image/png";
+    let visible = true;
+    const catalog = {
+      resolveThreadAttachment: vi.fn<
+        NonNullable<
+          NonNullable<ApiDependencies["resourceFilesystem"]>["threadAttachments"]
+        >["resolveThreadAttachment"]
+      >(async (input) =>
+        visible &&
+        input.context.tenantId === tenant &&
+        input.threadId === "thread_attachment" &&
+        input.resourceId === file.resourceId &&
+        input.versionId === file.versionId
+          ? { ...file, mediaType }
+          : undefined,
+      ),
+    };
+    const presignDownload = vi.fn(async () => "https://objects.example.test/attachment");
+    const { app } = fixture({
+      resourceFilesystem: {
+        catalog: { list: async () => [], resolve: async () => undefined },
+        capabilities: {} as NonNullable<ApiDependencies["resourceFilesystem"]>["capabilities"],
+        threadAttachments: catalog,
+      },
+      historyBlobs: { presignDownload } as unknown as BlobStore,
+    });
+    openApps.push(app);
+    const preview = (thread: string, token = "token-a") =>
+      app.inject({
+        method: "GET",
+        url: `/v1/threads/${thread}/attachments/resource_attachment/versions/version_attachment/preview`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const response = await preview("thread_attachment");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.json().data).toMatchObject({
+      resourceId: file.resourceId,
+      versionId: file.versionId,
+      url: "https://objects.example.test/attachment",
+      expiresInSeconds: 300,
+    });
+    expect(presignDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ delivery: "inline-preview", scope: { tenantId: tenant } }),
+    );
+    expect((await preview("thread_other")).statusCode).toBe(404);
+    expect((await preview("thread_attachment", "token-b")).statusCode).toBe(404);
+    mediaType = "image/svg+xml";
+    expect((await preview("thread_attachment")).statusCode).toBe(422);
+    expect(presignDownload).toHaveBeenCalledTimes(1);
+    mediaType = "image/png";
+    presignDownload.mockImplementationOnce(async () => {
+      visible = false;
+      return "https://objects.example.test/no-longer-authorized";
+    });
+    const denied = await preview("thread_attachment");
+    expect(denied.statusCode).toBe(404);
+    expect(denied.body).not.toContain("no-longer-authorized");
   });
 
   it("团队文件先复制为个人快照；退出后旧副本保留但不能再次读取团队源文件", async () => {

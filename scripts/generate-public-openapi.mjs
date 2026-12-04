@@ -20,6 +20,7 @@ import {
   RunSuccessEnvelopeSchema,
   PutRunFeedbackRequestSchema,
   RunFeedbackSuccessEnvelopeSchema,
+  ThreadAttachmentPreviewPathSchema,
   ThreadListQuerySchema,
   ThreadPageSuccessEnvelopeSchema,
   ThreadPathSchema,
@@ -167,9 +168,27 @@ const operations = [
     method: "get",
     path: "/v1/resources/{resourceId}/versions/{versionId}/download",
     id: "downloadResource",
-    summary: "下载已上传文件",
+    summary: "通过云盘下载文件",
     scope: "runs:read",
     params: ResourceDownloadPathSchema,
+    response: ResourceDownloadSuccessEnvelopeSchema,
+  },
+  {
+    method: "get",
+    path: "/v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/preview",
+    id: "previewThreadAttachment",
+    summary: "预览当前对话中已发送的附件图片",
+    scope: "runs:read",
+    params: ThreadAttachmentPreviewPathSchema,
+    response: ResourceDownloadSuccessEnvelopeSchema,
+  },
+  {
+    method: "get",
+    path: "/v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/download",
+    id: "downloadThreadAttachment",
+    summary: "下载当前对话中已发送的附件",
+    scope: "runs:read",
+    params: ThreadAttachmentPreviewPathSchema,
     response: ResourceDownloadSuccessEnvelopeSchema,
   },
   {
@@ -331,7 +350,11 @@ function operation(item) {
   ) {
     responses[415] = { description: "不支持的媒体类型", content: json(ErrorEnvelopeSchema) };
   }
-  if (["cancelRun", "previewArtifact", "downloadArtifact"].includes(item.id)) {
+  if (
+    ["cancelRun", "previewArtifact", "downloadArtifact", "previewThreadAttachment"].includes(
+      item.id,
+    )
+  ) {
     responses[422] = { description: "当前状态不支持该操作", content: json(ErrorEnvelopeSchema) };
   }
   return {

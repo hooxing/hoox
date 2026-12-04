@@ -39,6 +39,7 @@ import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js"
 import { requireAgentNotBoundToUserApp, UserAppSettingsError } from "./pg-user-app.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface DefinitionRow extends QueryResultRow {
   id: string;
@@ -60,9 +61,6 @@ interface RevisionRow extends QueryResultRow {
   created_by_display_name?: string;
   created_at: Date | string;
 }
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
 function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -80,8 +78,8 @@ function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
     status: row.status,
     generation: Number(row.generation),
     ...(row.current_revision_id === null ? {} : { currentRevisionId: row.current_revision_id }),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
+    createdAt: pgTimestamp(row.created_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 function decodeRevisionContent(row: RevisionRow): AgentRevisionContent {
@@ -109,7 +107,7 @@ function mapRevision(row: RevisionRow, revoked: boolean): StoredAgentRevision {
     content,
     ...(row.version_notes == null ? {} : { versionNotes: row.version_notes }),
     digest: row.content_digest,
-    createdAt: timestamp(row.created_at),
+    createdAt: pgTimestamp(row.created_at),
     createdBy: row.created_by,
     createdByDisplayName: row.created_by_display_name ?? "",
   });
@@ -494,7 +492,7 @@ function mapRevisionSummary(row: RevisionSummaryRow): StoredAgentRevisionSummary
     digest: row.content_digest,
     createdBy: row.created_by,
     createdByDisplayName: row.created_by_display_name ?? "",
-    createdAt: timestamp(row.created_at),
+    createdAt: pgTimestamp(row.created_at),
   };
 }
 

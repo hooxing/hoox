@@ -11,6 +11,7 @@ import {
   artifactId,
   createPersonalTenant,
   createRun,
+  createTeamTenant,
   createThread,
   createUser,
   createWorkspace,
@@ -55,7 +56,10 @@ import {
   FakeClock,
   FakeRecoveryMetrics,
   FakeRevisionVerifier,
+  FakeSandboxRegistry,
+  FakeSessionFactory,
   FakeThreadContextBodies,
+  ScriptedAgentSession,
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
 import { performWorkerMaintenance } from "../../runtime-ts/apps/agent-worker/src/worker-maintenance.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
@@ -104,6 +108,7 @@ import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/sr
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
+import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import {
   PgRunDispatchCreation,
   PgRunDispatchOutbox,
@@ -120,12 +125,17 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import { PgSandboxCleanupConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-sandbox-cleanup-consumer.js";
-import { PgScheduledTaskRepository } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgSandboxResourceVolumes } from "../../runtime-ts/packages/persistence/src/pg-sandbox-resource-volumes.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillRuntimeRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgThreadForkRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import { PgThreadSandboxLifecycleConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-thread-sandbox-lifecycle-consumer.js";
+import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import {
   PgWebhookOutboxStore,
   PgWebhookRepository,
@@ -226,7 +236,7 @@ interface SerialQueueFixture {
     readonly userId: ReturnType<typeof userId>;
   };
   readonly user: ReturnType<typeof createUser>;
-  readonly tenant: ReturnType<typeof createPersonalTenant>["tenant"];
+  readonly tenant: ReturnType<typeof createPersonalTenant | typeof createTeamTenant>["tenant"];
   readonly membership: ReturnType<typeof createPersonalTenant>["ownerMembership"];
   readonly thread: ReturnType<typeof createThread>;
   readonly workspace: ReturnType<typeof createWorkspace>;
@@ -235,6 +245,7 @@ interface SerialQueueFixture {
 async function serialQueueFixture(
   label: string,
   clientTimeoutMs?: number,
+  kind: "personal" | "team" = "personal",
 ): Promise<SerialQueueFixture> {
   const now = isoTimestamp("2099-07-26T00:00:00.000Z");
   const user = createUser(userId(`serial-user-${label}`), now);
@@ -244,7 +255,6 @@ async function serialQueueFixture(
     owner: user,
     createdAt: now,
   });
-  const tenantScope = { tenantId: personal.tenant.id, userId: user.id } as const;
   expect(
     await repositories.tenants.createPersonal({
       user,
@@ -252,11 +262,13 @@ async function serialQueueFixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  const target = await executionTenant(kind, label, user, now, personal);
+  const tenantScope = { tenantId: target.tenant.id, userId: user.id } as const;
   let thread = createThread({
     id: threadId(`serial-thread-${label}`),
-    tenant: personal.tenant,
+    tenant: target.tenant,
     user,
-    membership: personal.ownerMembership,
+    membership: target.ownerMembership,
     title: "Thread 串行队列集成测试",
     now,
   });
@@ -295,9 +307,9 @@ async function serialQueueFixture(
     });
     thread = rehydrateThread(
       { ...thread, agentDefinitionId: id },
-      personal.tenant,
+      target.tenant,
       user,
-      personal.ownerMembership,
+      target.ownerMembership,
     );
   }
   expect(await repositories.threads.create(tenantScope, thread)).toMatchObject({
@@ -314,8 +326,8 @@ async function serialQueueFixture(
   return {
     tenantScope,
     user,
-    tenant: personal.tenant,
-    membership: personal.ownerMembership,
+    tenant: target.tenant,
+    membership: target.ownerMembership,
     thread,
     workspace,
   };
@@ -323,6 +335,57 @@ async function serialQueueFixture(
 
 function requestDigest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function seedStableResourceBlob(tenant: ExecutionScope["tenantId"], label: string) {
+  const lifecycleId = randomUUID();
+  const incarnationId = randomUUID();
+  const physicalObjectKey = `integration/${label}`;
+  const referenceId = `${label}-ref`;
+  const blob = {
+    kind: "stable",
+    tenantId: tenant,
+    purpose: "resource",
+    sha256: requestDigest(label),
+    size: 1,
+    mediaType: "text/plain",
+    incarnationId,
+    physicalObjectKey,
+  } as const;
+  await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
+    await client.query(
+      `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
+     VALUES($1,$2,'resource',$3,1,'active',$4)`,
+      [tenant, lifecycleId, blob.sha256, incarnationId],
+    );
+    await client.query(
+      `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
+     VALUES($1,$2,'resource',$3,1,$4,$5,'active')`,
+      [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
+    );
+    await client.query(
+      `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
+     VALUES($1,$2,'completed',1,'{}'::jsonb)`,
+      [tenant, label],
+    );
+    await client.query(
+      `INSERT INTO blob_references(
+       tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
+       staging_upload_id,lifecycle_id,incarnation_id,physical_object_key
+     ) VALUES($1,$2,$3,'stable','resource',$4,1,$5,$3,$6,$7,$8)`,
+      [
+        tenant,
+        referenceId,
+        label,
+        blob.sha256,
+        blob.mediaType,
+        lifecycleId,
+        incarnationId,
+        physicalObjectKey,
+      ],
+    );
+  });
+  return { referenceId, blob };
 }
 
 let fakeThreadSandboxProviderSequence = 0;
@@ -387,6 +450,39 @@ function fakeThreadSandboxProvider(
   };
 }
 
+async function executionTenant(
+  kind: "personal" | "team",
+  label: string,
+  user: ReturnType<typeof createUser>,
+  now: ReturnType<typeof isoTimestamp>,
+  personal: ReturnType<typeof createPersonalTenant>,
+) {
+  const target =
+    kind === "personal"
+      ? personal
+      : createTeamTenant({
+          id: tenantId(`rw-team-${label}`),
+          owner: user,
+          ownerMembershipId: membershipId(`rw-team-member-${label}`),
+          displayName: "运行功能开关测试团队",
+          createdAt: now,
+        });
+  if (target.tenant.kind === "team") {
+    await admin.query(
+      `INSERT INTO "${schema}".tenants
+      (id,kind,display_name,created_by_user_id,created_at,team_creation_name)
+      VALUES ($1,'team',$2,$3,$4,$2)`,
+      [target.tenant.id, target.tenant.displayName, user.id, now],
+    );
+    await admin.query(
+      `INSERT INTO "${schema}".memberships
+      (tenant_id,id,user_id,role,status,created_at) VALUES ($1,$2,$3,'owner','active',$4)`,
+      [target.tenant.id, target.ownerMembership.id, user.id, now],
+    );
+  }
+  return target;
+}
+
 async function fixture(
   label: string,
   rolloutProjection: ControlledRolloutProjection = {
@@ -394,6 +490,7 @@ async function fixture(
     checkpointId: `cp-${label}`,
     items: [],
   },
+  kind: "personal" | "team" = "personal",
 ): Promise<Fixture> {
   const now = isoTimestamp("2099-07-26T00:00:00.000Z");
   const user = createUser(userId(`rw-user-${label}`), now);
@@ -403,7 +500,6 @@ async function fixture(
     owner: user,
     createdAt: now,
   });
-  const tenantScope = { tenantId: personal.tenant.id, userId: user.id };
   expect(
     await repositories.tenants.createPersonal({
       user,
@@ -411,11 +507,13 @@ async function fixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  const target = await executionTenant(kind, label, user, now, personal);
+  const tenantScope = { tenantId: target.tenant.id, userId: user.id };
   const thread = createThread({
     id: threadId(`rw-thread-${label}`),
-    tenant: personal.tenant,
+    tenant: target.tenant,
     user,
-    membership: personal.ownerMembership,
+    membership: target.ownerMembership,
     title: "PG Run Worker 集成测试",
     now,
   });
@@ -425,7 +523,7 @@ async function fixture(
   const workspace = createWorkspace({ id: workspaceId(`rw-workspace-${label}`), thread, now });
   await repositories.workspaces.create(tenantScope, workspace);
   const scope: ExecutionScope = {
-    tenantId: personal.tenant.id,
+    tenantId: target.tenant.id,
     threadId: thread.id,
     runId: run.id,
     rootRunId: run.id,
@@ -974,6 +1072,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
     const webhookStorePool = createPostgresPool({ connectionString: adminUrl, schema });
     const store = new PgWebhookOutboxStore(webhookStorePool);
+    const startSend = vi.fn();
     await admin.query(
       `INSERT INTO "${schema}".webhook_outbox(
          tenant_id,id,webhook_id,event_id,event_type,payload,source_run_origin
@@ -1022,7 +1121,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ],
     );
     expect(
-      await store.permitSend(
+      await store.startSend(
         {
           tenantId: f.scope.tenantId,
           id: unknownPermitId,
@@ -1034,6 +1133,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           claimToken: unknownToken,
         },
         100,
+        startSend,
       ),
     ).toEqual({ outcome: "skip" });
     const unresolvedPermit = await admin.query<{
@@ -1067,7 +1167,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ],
     );
     expect(
-      await store.permitSend(
+      await store.startSend(
         {
           tenantId: f.scope.tenantId,
           id: permitId,
@@ -1079,8 +1179,10 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           claimToken: token,
         },
         100,
+        startSend,
       ),
     ).toEqual({ outcome: "skip" });
+    expect(startSend).not.toHaveBeenCalled();
     const result = await admin.query<{ readonly state: string; readonly last_error_code: string }>(
       `SELECT state,last_error_code FROM "${schema}".webhook_outbox
         WHERE tenant_id=$1 AND id=$2`,
@@ -2589,6 +2691,135 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ]);
   });
 
+  it("隔离旧 ResourceFS generation，并在远端恢复期间策略变化时禁止交付旧 Session", async () => {
+    const f = await serialQueueFixture(`sandbox-policy-${suffix}`);
+    const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+    const run = createRun({
+      id: runId(`sandbox-policy-run-${suffix}`),
+      thread: f.thread,
+      now: isoTimestamp("2099-07-26T00:00:00.000Z"),
+    });
+    await creation.createQueuedRun({
+      scope: f.tenantScope,
+      run,
+      thread: f.thread,
+      inputText: "Sandbox policy",
+      idempotency: {
+        key: `sandbox-policy-key-${suffix}`,
+        requestHash: requestDigest("Sandbox policy"),
+      },
+    });
+    const [dispatch] = await runDispatchOutbox.claim({
+      tenantId: f.tenantScope.tenantId,
+      dispatcherId: "sandbox-policy-dispatcher",
+      limit: 1,
+      leaseMilliseconds: 30_000,
+    });
+    if (!dispatch) throw new Error("Sandbox policy dispatch 缺失");
+    const claimed = await persistence.claim({
+      scope: dispatch.scope as ExecutionScope,
+      workerId: "sandbox-policy-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("Sandbox policy claim 失败");
+    const gateway = new FakeSandboxGateway();
+    const fakeProvider = fakeThreadSandboxProvider(gateway);
+    const connect = vi.fn(fakeProvider.connect);
+    const lifecycle = new PgThreadSandboxSessionLifecycle(
+      runtime,
+      { ...fakeProvider, connect },
+      {
+        pausedRetentionSeconds: 600,
+        transitionWaitMs: 1_000,
+        historyFilesystemEnabled: true,
+      },
+    );
+    const input = {
+      scope: claimed.fence.scope,
+      attemptId: claimed.snapshot.attempt.attemptId,
+      owner: "sandbox-policy-worker",
+      leaseDurationMs: 30_000,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: true,
+    };
+    const acquire = async () => {
+      const result = await lifecycle.acquire(input);
+      if (result.outcome !== "ready") throw new Error(`Sandbox policy acquire ${result.outcome}`);
+      return result;
+    };
+    const volumes = new PgSandboxResourceVolumes(runtime);
+    const firstVolume = await volumes.register(input.scope, true);
+    await expect(volumes.resolve(firstVolume)).resolves.toEqual({
+      tenantId: input.scope.tenantId,
+      threadId: input.scope.threadId,
+      cloudDrive: true,
+      historyEnabled: true,
+    });
+    await expect(
+      volumes.register({ ...input.scope, threadId: threadId("different-thread") }, true),
+    ).rejects.toThrow("Run 范围无效");
+    const otherTenant = await serialQueueFixture(`scope-other-${suffix}`);
+    await withTenantTransaction(runtime, otherTenant.tenantScope, async (client) => {
+      await client.query("SELECT set_config('app.resource_volume_name',$1,true)", [firstVolume]);
+      const denied = await client.query("SELECT 1 FROM sandbox_resource_volumes WHERE name=$1", [
+        firstVolume,
+      ]);
+      expect(denied.rowCount).toBe(0);
+    });
+    const first = await acquire();
+    await admin.query(
+      `UPDATE "${schema}".thread_sandbox_sessions SET resource_policy_key=NULL
+        WHERE tenant_id=$1 AND session_id=$2`,
+      [f.tenantScope.tenantId, first.lease.sessionId],
+    );
+    const second = await acquire();
+    expect(second.lease.generation).toBe(first.lease.generation + 1);
+    expect(connect).not.toHaveBeenCalled();
+    await expect(lifecycle.attestMaterialized({ ...input, lease: second.lease })).resolves.toBe(
+      "attested",
+    );
+    try {
+      connect.mockImplementationOnce(async (request) => {
+        // 即使开关在远端操作返回前恢复为原值，旧策略 generation 也不能恢复可用。
+        await admin.query(
+          `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false,sandbox_resource_generation=sandbox_resource_generation+1`,
+        );
+        await admin.query(
+          `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true,sandbox_resource_generation=sandbox_resource_generation+1`,
+        );
+        return fakeProvider.connect(request);
+      });
+      const third = await acquire();
+      await expect(volumes.resolve(firstVolume)).resolves.toBeUndefined();
+      const replacement = await volumes.register(input.scope, true);
+      expect(replacement).not.toBe(firstVolume);
+      await expect(volumes.resolve(replacement)).resolves.toMatchObject({
+        threadId: input.scope.threadId,
+      });
+      expect(third.lease.generation).toBe(second.lease.generation + 1);
+      expect(connect).toHaveBeenCalledTimes(1);
+      const facts = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT session.generation::text,session.state,effect.effect_kind,effect.state AS effect_state
+           FROM thread_sandbox_sessions session
+           LEFT JOIN sandbox_lifecycle_effects effect
+             ON (effect.tenant_id,effect.effect_id)=(session.tenant_id,session.current_effect_id)
+          WHERE session.tenant_id=$1 AND session.thread_id=$2 ORDER BY session.generation`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(facts.rows).toEqual([
+        { generation: "1", state: "unknown", effect_kind: "terminate", effect_state: "pending" },
+        { generation: "2", state: "unknown", effect_kind: "terminate", effect_state: "pending" },
+        { generation: "3", state: "running", effect_kind: null, effect_state: null },
+      ]);
+    } finally {
+      await admin.query(
+        `UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true,sandbox_resource_generation=sandbox_resource_generation+1`,
+      );
+    }
+  });
+
   it.each(["pending", "expired", "submitted"] as const)(
     "关闭记忆将 %s 任务收尾为 skipped，释放租户租约并立即领取新 Run",
     async (initialState) => {
@@ -3520,17 +3751,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         },
       });
     }
-    const followUps = new PgThreadSandboxSessionLifecycle(
-      runtime,
-      fakeThreadSandboxProvider(new FakeSandboxGateway()),
-      { pausedRetentionSeconds: 600, transitionWaitMs: 1_000 },
-    );
-    const followUpScope = (id: string) =>
-      ({ tenantId: f.tenantScope.tenantId, threadId: f.thread.id, runId: id }) as ExecutionScope;
-    // 快照推迟提示只看未取消的 queued follow-up，不把当前 active Run 自身算入。
-    await expect(followUps.hasQueuedFollowUp({ scope: followUpScope(firstRun.id) })).resolves.toBe(
-      true,
-    );
     for (const run of [secondRun, firstRun]) {
       const current = await repositories.runs.get(f.tenantScope, run.id);
       if (current === undefined) throw new Error("待取消 Run 缺失");
@@ -3582,9 +3802,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       { queued_run_id: thirdRun.id, state: "consumed" },
     ]);
     expect(cancelled.head).toEqual({ active_run_id: thirdRun.id });
-    await expect(followUps.hasQueuedFollowUp({ scope: followUpScope(thirdRun.id) })).resolves.toBe(
-      false,
-    );
     expect(cancelled.inputs.map((item) => item.run_id).sort()).toEqual(
       [firstRun.id, thirdRun.id].sort(),
     );
@@ -5148,6 +5365,689 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ).resolves.toEqual({ outcome: "conflict" });
   });
 
+  it("功能策略在许可签发后收窄时拒绝消费与 Provider 请求，已消费许可不复活", async () => {
+    const f = await fixture(`effect-feature-gate-${suffix}`);
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "feature-gated-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("功能许可 claim 失败");
+    const { fence } = claimed;
+    const attemptId = claimed.snapshot.attempt.attemptId;
+    const toolCall = {
+      toolName: "sandbox_write_file",
+      callId: `${attemptId}/tool`,
+      argsDigest: sha256Digest("3".repeat(64)),
+    };
+    const checkpoint = await persistence.mutate(
+      signed({
+        idempotencyKey: `${attemptId}/model-checkpoint`,
+        fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "running",
+        nextStage: "model_execution_started",
+        events: [
+          {
+            schemaVersion: 1,
+            kind: "agent_event",
+            sequence: 0,
+            payload: { type: "tool.started", callId: toolCall.callId, name: toolCall.toolName },
+          },
+        ],
+        effectInvocation: { callId: toolCall.callId, toolName: toolCall.toolName },
+        outbox: [],
+      }),
+    );
+    if (checkpoint.outcome !== "applied") throw new Error("模型 checkpoint 未提交");
+    const expectedAttemptVersion = checkpoint.attemptVersion;
+    const issue = () =>
+      persistence.issueExternalEffectPermit({
+        fence,
+        expectedAttemptVersion,
+        effect: "tool_execution",
+        permitDurationMs: 10_000,
+        call: toolCall,
+      });
+    const consumed = await persistence.issueExternalEffectPermit({
+      fence,
+      expectedAttemptVersion,
+      effect: "model_start",
+      permitDurationMs: 10_000,
+      call: {
+        toolName: "pi_model",
+        callId: `${attemptId}/model/start`,
+        argsDigest: sha256Digest("3".repeat(64)),
+      },
+    });
+    const pending = await issue();
+    if (consumed.outcome !== "authorized" || pending.outcome !== "authorized")
+      throw new Error("外部动作许可未签发");
+    const firstUse = { fence, expectedAttemptVersion, permit: consumed.permit };
+    const nextUse = { fence, expectedAttemptVersion, permit: pending.permit };
+    await expect(persistence.consumeExternalEffectPermit(firstUse)).resolves.toMatchObject({
+      outcome: "consumed",
+    });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+      const withoutPersonalization = await fixture(`effect-feature-disabled-at-claim-${suffix}`);
+      const nextClaim = await persistence.claim({
+        scope: withoutPersonalization.scope,
+        workerId: "feature-disabled-at-claim-worker",
+        leaseDurationMs: 30_000,
+      });
+      expect(nextClaim).toMatchObject({
+        outcome: "claimed",
+        snapshot: { personalizationEnabled: false },
+      });
+      if (nextClaim.outcome !== "claimed") throw new Error("未领取停用偏好的任务");
+      await expect(
+        persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
+      ).resolves.toEqual({
+        outcome: "active",
+      });
+      await expect(issue()).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(persistence.checkProviderFeaturePolicy({ fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(persistence.consumeExternalEffectPermit(nextUse)).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(persistence.consumeExternalEffectPermit(firstUse)).resolves.toEqual({
+        outcome: "already_consumed",
+      });
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/unsafe-feature-pause`,
+            fence,
+            expectedAttemptVersion,
+            pauseForFeaturePolicy: true,
+            nextRunStatus: "queued",
+            nextAttemptStatus: "abandoned",
+            nextStage: "finished",
+            releaseFences: true,
+            events: [],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/blocked-todo`,
+            fence,
+            expectedAttemptVersion,
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 1,
+                payload: {
+                  type: "todo.updated",
+                  snapshot: { schemaVersion: 1, version: 1, todos: [] },
+                },
+              },
+            ],
+            outbox: [],
+          }),
+        ),
+      ).resolves.toEqual({ outcome: "feature_disabled" });
+      const steerAware = new PgExecutionPersistence(runtime, { threadInputRoutingV2Enabled: true });
+      await expect(steerAware.readPendingThreadSteers({ fence })).resolves.toEqual({
+        outcome: "none",
+      });
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      await expect(
+        persistence.checkProviderFeaturePolicy({ fence: nextClaim.fence }),
+      ).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true,
+        sandbox_resource_generation=sandbox_resource_generation+2`);
+      // 资源策略经过关闭再恢复，即使布尔值已与领取时相同，旧上下文也得重建。
+      await expect(persistence.checkProviderFeaturePolicy({ fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      const stored = await withTenantTransaction(
+        runtime,
+        { tenantId: f.scope.tenantId },
+        (client) =>
+          client.query(
+            `SELECT consumed_at FROM external_effect_permits WHERE tenant_id=$1 AND permit_id=$2`,
+            [f.scope.tenantId, pending.permit.permitId],
+          ),
+      );
+      expect(stored.rows).toEqual([{ consumed_at: null }]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+    }
+  });
+
+  it("团队关停在压缩准备与请求之间生效，只有消费本轮许可才启动", async () => {
+    const f = await fixture(`compaction-gate-${suffix}`, undefined, "team");
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "compaction-gate-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("压缩测试未领取");
+    const issue = (callId: string) =>
+      persistence.issueExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 0,
+        effect: "context_compaction",
+        permitDurationMs: 10_000,
+        call: {
+          callId,
+          toolName: "thread_context_compaction",
+          argsDigest: sha256Digest("3".repeat(64)),
+        },
+      });
+    const pending = await issue("compaction-pending");
+    const approved = await issue("compaction-approved");
+    if (pending.outcome !== "authorized" || approved.outcome !== "authorized")
+      throw new Error("压缩许可未签发");
+    const invoke = vi.fn(() => "started");
+    const consume = (permit: typeof pending.permit) =>
+      persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 0,
+        permit,
+      });
+    const start = (permit: typeof pending.permit) =>
+      persistence.invokeCompactionIfAllowed(
+        {
+          fence: claimed.fence,
+          permit,
+        },
+        invoke,
+      );
+    await expect(start(pending.permit)).resolves.toEqual({ outcome: "fence_lost" });
+    await expect(consume(approved.permit)).resolves.toMatchObject({ outcome: "consumed" });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET teams=false`);
+      await expect(issue("compaction-closed")).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(consume(pending.permit)).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(start(approved.permit)).resolves.toEqual({ outcome: "feature_disabled" });
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET teams=true`);
+    }
+    await expect(start(approved.permit)).resolves.toEqual({ outcome: "started", value: "started" });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it.each(["teams", "scheduled_tasks"] as const)(
+    "已领取的 Run 在实际模型请求前遇到关停，恢复同一个 Run（%s）",
+    async (column) => {
+      const scheduled = column === "scheduled_tasks";
+      const f = await serialQueueFixture(
+        `active-gate-${column}-${suffix}`,
+        undefined,
+        scheduled ? "personal" : "team",
+      );
+      if (scheduled) {
+        const mutation = {
+          action: "create",
+          sourceThreadId: f.thread.id,
+          targetThreadId: f.thread.id,
+          name: "关停回归",
+          instruction: "仅发起一次",
+          firstRunAt: new Date(Date.now() - 60_000).toISOString(),
+          timezone: "UTC",
+        } as const;
+        await expect(
+          new PgScheduledTaskRepository(runtime).mutate({
+            scope: f.tenantScope,
+            commandId: f.thread.id,
+            requestDigest: requestDigest(JSON.stringify(mutation)),
+            mutation,
+          }),
+        ).resolves.toMatchObject({ outcome: "applied" });
+        await expect(
+          new PgScheduledTaskDueConsumer(runtime).drainTenant(f.tenant.id),
+        ).resolves.toBe(1);
+      } else {
+        const run = createRun({
+          id: runId(`active-gate-${suffix}`),
+          thread: f.thread,
+          now: f.thread.createdAt,
+        });
+        await expect(
+          new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true }).createQueuedRun({
+            scope: f.tenantScope,
+            run,
+            thread: f.thread,
+            inputText: "受控团队 Run",
+            idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+          }),
+        ).resolves.toMatchObject({ outcome: "created" });
+      }
+      const claimDispatch = () =>
+        runDispatchOutbox.claim({
+          tenantId: f.tenantScope.tenantId,
+          dispatcherId: "active-gate-dispatch",
+          limit: 1,
+          leaseMilliseconds: 30_000,
+        });
+      const [first] = await claimDispatch();
+      if (!first) throw new Error("未派发受控 Run");
+      const execution = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+      const successful = () =>
+        new ScriptedAgentSession([
+          { type: "agent.started" },
+          { type: "message.delta", delta: "完成" },
+          { type: "message.completed", stopReason: "stop" },
+          { type: "agent.settled" },
+        ]);
+      const interrupted = successful();
+      const resumed = successful();
+      const forbiddenPrompt = vi.spyOn(interrupted, "runPrompt");
+      const restoredPrompt = vi.spyOn(resumed, "runPrompt");
+      const prepare = interrupted.prepareInput.bind(interrupted);
+      vi.spyOn(interrupted, "prepareInput").mockImplementation(async (input) => {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=false`);
+        return await prepare(input);
+      });
+      const sandboxes = new FakeSandboxRegistry();
+      const worker = new RunWorker(
+        {
+          persistence: execution,
+          revisions: new FakeRevisionVerifier(),
+          sandboxes,
+          orphanSandboxes: sandboxes,
+          sessions: new FakeSessionFactory([interrupted, resumed]),
+          cancellation: new FakeCancellationPort(),
+          clock: new FakeClock(),
+          metrics: new FakeRecoveryMetrics(),
+          threadContextBodies: new FakeThreadContextBodies(),
+        },
+        {
+          workerId: "active-feature-worker",
+          leaseDurationMs: 30_000,
+          heartbeatMs: 10_000,
+          threadContextWriteEnabled: true,
+        },
+      );
+      try {
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "feature_paused",
+        });
+        expect(forbiddenPrompt).not.toHaveBeenCalled();
+        await runDispatchOutbox.acknowledge({ claim: first, outcome: "dispatched" });
+        await expect(claimDispatch()).resolves.toEqual([]);
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "ignored",
+          reason: "busy",
+        });
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=true`);
+        const deliveries = (await Promise.all([claimDispatch(), claimDispatch()])).flat();
+        expect(deliveries).toMatchObject([
+          { outboxId: first.outboxId, scope: first.scope, generation: first.generation + 1 },
+        ]);
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "succeeded",
+        });
+        expect(restoredPrompt).toHaveBeenCalledOnce();
+      } finally {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=true`);
+      }
+    },
+  );
+
+  it("功能策略变化时可安全回队，保持 FIFO、释放双栅栏且不重复写入用户上下文", async () => {
+    const f = await serialQueueFixture(`feature-pause-${suffix}`);
+    const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+    const worker = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+    const runs = [0, 1].map((i) =>
+      createRun({
+        id: runId(`feature-pause-${i}-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+    );
+    for (const run of runs) {
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          run,
+          thread: f.thread,
+          inputText: run.id,
+          idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+    }
+    const claimDispatch = () =>
+      runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "feature-pause-dispatch",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+    const [dispatch] = await claimDispatch();
+    if (!dispatch) throw new Error("未领取第一个 Run 的投递");
+    const scope = dispatch.scope as ExecutionScope;
+    const claimed = await worker.claim({
+      scope,
+      workerId: "feature-pause-first",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("未领取暂停前的 Run");
+    const command = signed({
+      idempotencyKey: `${claimed.snapshot.attempt.attemptId}/feature-pause`,
+      fence: claimed.fence,
+      expectedAttemptVersion: 0,
+      pauseForFeaturePolicy: true,
+      nextRunStatus: "queued",
+      nextAttemptStatus: "abandoned",
+      nextStage: "finished",
+      releaseFences: true,
+      events: [],
+      outbox: [],
+    });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+      await expect(worker.checkProviderFeaturePolicy({ fence: claimed.fence })).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(worker.mutate(command)).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "queued" },
+      });
+      await expect(
+        worker.readMutation({ scope, idempotencyKey: command.idempotencyKey }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      await expect(worker.checkProviderFeaturePolicy({ fence: claimed.fence })).resolves.toEqual({
+        outcome: "fence_lost",
+      });
+      // 迟到的投递确认不得覆盖事务重唤醒或跳过当前 FIFO 首项。
+      await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
+      const [resumeDispatch] = await claimDispatch();
+      expect(resumeDispatch).toMatchObject({
+        scope: { runId: scope.runId },
+        generation: dispatch.generation + 1,
+      });
+      if (!resumeDispatch) throw new Error("没有重唤醒");
+      const resumed = await worker.claim({
+        scope,
+        workerId: "feature-pause-second",
+        leaseDurationMs: 30_000,
+      });
+      expect(resumed).toMatchObject({
+        outcome: "claimed",
+        snapshot: { input: scope.runId, personalizationEnabled: false },
+      });
+      if (resumed.outcome !== "claimed") throw new Error("无法恢复未开始的 Run");
+      expect(resumed.fence.workspaceLease.epoch).toBeGreaterThan(
+        claimed.fence.workspaceLease.epoch,
+      );
+      const history = await withTenantTransaction(runtime, f.tenantScope, async (client) => {
+        const context = await client.query(
+          `SELECT kind FROM thread_context_entries
+          WHERE tenant_id=$1 AND run_id=$2 ORDER BY sequence`,
+          [scope.tenantId, scope.runId],
+        );
+        const paused = await client.query(
+          `SELECT feature_pause_reason FROM execution_attempts
+          WHERE tenant_id=$1 AND attempt_id=$2`,
+          [scope.tenantId, claimed.snapshot.attempt.attemptId],
+        );
+        return { context: context.rows, paused: paused.rows };
+      });
+      expect(history).toEqual({
+        context: [{ kind: "run_started" }, { kind: "user_message" }, { kind: "run_started" }],
+        paused: [{ feature_pause_reason: "context_policy_changed" }],
+      });
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+    }
+  });
+
+  it.each(["compaction", "sandbox"] as const)(
+    "%s 已着手远端调用且没有本地结果时不能安全回队",
+    async (effect) => {
+      const f = await serialQueueFixture(`pending-${effect}-${suffix}`);
+      const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+      const worker = new PgExecutionPersistence(runtime, {
+        threadContextWriteEnabled: true,
+        threadSandboxSessionReuseEnabled: true,
+      });
+      const run = createRun({
+        id: runId(`pending-${effect}-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      });
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          run,
+          thread: f.thread,
+          inputText: "外部动作待确定",
+          idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+      const claimDispatch = () =>
+        runDispatchOutbox.claim({
+          tenantId: f.tenantScope.tenantId,
+          dispatcherId: `pending-${effect}`,
+          limit: 1,
+          leaseMilliseconds: 30_000,
+        });
+      const [dispatch] = await claimDispatch();
+      if (!dispatch) throw new Error("测试投递缺失");
+      const claimed = await worker.claim({
+        scope: dispatch.scope as ExecutionScope,
+        workerId: `pending-${effect}`,
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("测试领取失败");
+      await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
+      const { fence } = claimed;
+      const { attemptId } = claimed.snapshot.attempt;
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let remote: Promise<unknown> | undefined;
+      try {
+        if (effect === "sandbox") {
+          const provider = fakeThreadSandboxProvider(new FakeSandboxGateway());
+          const lifecycle = new PgThreadSandboxSessionLifecycle(
+            runtime,
+            {
+              ...provider,
+              create: async () => {
+                entered.resolve();
+                await release.promise;
+                return {
+                  outcome: "unknown",
+                  event: {
+                    providerKey: "cube",
+                    requestId: `pending-${effect}-${suffix}`,
+                    kind: "sandbox_create_outcome_unknown",
+                    stage: "create_response",
+                    actualTtlSeconds: 60,
+                    occurredAt: new Date().toISOString(),
+                  },
+                };
+              },
+            },
+            { pausedRetentionSeconds: 600, transitionWaitMs: 1_000 },
+          );
+          remote = lifecycle.acquire({
+            scope: fence.scope,
+            attemptId,
+            owner: "pause-test",
+            leaseDurationMs: 30_000,
+            signal: new AbortController().signal,
+            requiresResourceFilesystem: true,
+          });
+        } else {
+          const issued = await worker.issueExternalEffectPermit({
+            fence,
+            expectedAttemptVersion: 0,
+            effect: "context_compaction",
+            permitDurationMs: 10_000,
+            call: {
+              callId: "pending-compaction",
+              toolName: "thread_context_compaction",
+              argsDigest: sha256Digest("3".repeat(64)),
+            },
+          });
+          if (issued.outcome !== "authorized") throw new Error("压缩许可未签发");
+          await expect(
+            worker.consumeExternalEffectPermit({
+              fence,
+              expectedAttemptVersion: 0,
+              permit: issued.permit,
+            }),
+          ).resolves.toMatchObject({ outcome: "consumed" });
+          const started = await worker.invokeCompactionIfAllowed(
+            { fence, permit: issued.permit },
+            () => {
+              entered.resolve();
+              return { completion: release.promise };
+            },
+          );
+          if (started.outcome !== "started") throw new Error("压缩未开始");
+          remote = started.value.completion;
+        }
+        await entered.promise;
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+        await expect(
+          worker.mutate(
+            signed({
+              idempotencyKey: `${attemptId}/unsafe-pause`,
+              fence,
+              expectedAttemptVersion: 0,
+              pauseForFeaturePolicy: true,
+              nextRunStatus: "queued",
+              nextAttemptStatus: "abandoned",
+              nextStage: "finished",
+              releaseFences: true,
+              events: [],
+              outbox: [],
+            }),
+          ),
+        ).resolves.toEqual({ outcome: "feature_pause_unsafe" });
+        await expect(claimDispatch()).resolves.toEqual([]);
+        const checkpoints = await admin.query(
+          `SELECT 1 FROM "${schema}".thread_context_entries
+          WHERE tenant_id=$1 AND attempt_id=$2 AND kind='compaction_checkpoint'`,
+          [f.tenantScope.tenantId, attemptId],
+        );
+        expect(checkpoints.rowCount).toBe(0);
+      } finally {
+        release.resolve();
+        await remote;
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "关停后已知模型终态可结算，只有实际待注入的 steer 被挡住（%s）",
+    async (steer) => {
+      const f = await serialQueueFixture(`settle-feature-${steer}-${suffix}`);
+      const creation = new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true });
+      const scopeRun = (which: string) =>
+        createRun({
+          id: runId(`${which}-${steer}-${suffix}`),
+          thread: f.thread,
+          now: f.thread.createdAt,
+        });
+      const run = scopeRun("settle-feature-run");
+      await creation.createQueuedRun({
+        scope: f.tenantScope,
+        run,
+        thread: f.thread,
+        inputText: "完成后正常结算",
+        idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+      });
+      const [dispatch] = await runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "settle-after-feature",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      if (!dispatch) throw new Error("未派发测试 Run");
+      const execution = new PgExecutionPersistence(runtime, {
+        threadContextWriteEnabled: true,
+        threadInputRoutingV2Enabled: true,
+      });
+      const model = new ScriptedAgentSession([
+        { type: "agent.started" },
+        { type: "message.delta", delta: "结果已确定" },
+        { type: "message.completed", stopReason: "stop" },
+        { type: "agent.settled" },
+      ]);
+      const originalPrompt = model.runPrompt.bind(model);
+      const followUp = scopeRun("settle-feature-steer");
+      const prompt = vi.spyOn(model, "runPrompt").mockImplementation(async (input, permit) => {
+        if (steer) {
+          await expect(
+            new PgThreadInputRouting(runtime).submit({
+              scope: f.tenantScope,
+              thread: f.thread,
+              fallbackRun: followUp,
+              inputText: "不要注入旧参数",
+              attachments: [],
+              mode: "auto",
+              expectedRunId: run.id,
+              fallbackToFollowUp: false,
+              idempotency: { key: followUp.id, requestHash: requestDigest(followUp.id) },
+            }),
+          ).resolves.toMatchObject({ receipt: { disposition: "pending_steer" } });
+        }
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false,
+        sandbox_resource_generation=sandbox_resource_generation+1`);
+        return await originalPrompt(input, permit);
+      });
+      const sandboxes = new FakeSandboxRegistry();
+      const worker = new RunWorker(
+        {
+          persistence: execution,
+          revisions: new FakeRevisionVerifier(),
+          sandboxes,
+          orphanSandboxes: sandboxes,
+          sessions: new FakeSessionFactory([model]),
+          cancellation: new FakeCancellationPort(),
+          clock: new FakeClock(),
+          metrics: new FakeRecoveryMetrics(),
+          threadContextBodies: new FakeThreadContextBodies(),
+        },
+        {
+          workerId: "settle-after-feature",
+          leaseDurationMs: 30_000,
+          heartbeatMs: 10_000,
+          threadContextWriteEnabled: true,
+          threadInputRoutingV2Enabled: true,
+        },
+      );
+      try {
+        await expect(worker.execute(dispatch.scope as ExecutionScope)).resolves.toEqual(
+          steer
+            ? { outcome: "recovery_required", code: "FEATURE_POLICY_CHANGED" }
+            : { outcome: "succeeded" },
+        );
+        expect(prompt).toHaveBeenCalledOnce();
+        expect(model.steers).toHaveLength(0);
+        const persisted = await admin.query(
+          `SELECT disposition,state,applied_context_sequence
+        FROM "${schema}".thread_input_receipts WHERE tenant_id=$1 AND target_run_id=$2
+          AND disposition IN ('pending_steer','steered')`,
+          [f.tenantScope.tenantId, run.id],
+        );
+        expect(persisted.rows).toEqual(
+          steer
+            ? [{ disposition: "pending_steer", state: "pending", applied_context_sequence: null }]
+            : [],
+        );
+      } finally {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+      }
+    },
+  );
+
   it("model_continue 只绑定已持久化的 Artifact 修正轮次与最新 Attempt version", async () => {
     const f = await fixture(`model-continue-${suffix}`);
     const claimed = await persistence.claim({
@@ -6677,172 +7577,336 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(resumed).toMatchObject({ outcome: "claimed", snapshot: { answer: "只处理 Markdown" } });
   });
 
-  it.each([true, false])("deliver_file 按历史开关登记云盘且重放不补录（%s）", async (enabled) => {
-    const label = `delivery-history-${enabled}-${suffix}`;
-    const f = await fixture(label);
-    const claimed = await persistence.claim({
-      scope: f.scope,
-      workerId: "delivery-history-worker",
-      leaseDurationMs: 30_000,
+  it("关闭云盘时仍受理并结算普通对话的自动标题，不新建历史索引", async () => {
+    const f = await serialQueueFixture(`title-without-drive-${suffix}`);
+    const inputText = "给我一份下周的会议计划";
+    const run = createRun({
+      id: runId(`title-without-drive-${suffix}`),
+      thread: f.thread,
+      now: f.thread.createdAt,
     });
-    if (claimed.outcome !== "claimed") throw new Error("claim 失败");
-    const name = "执行报告.txt";
-    const call = {
-      callId: "history-delivery",
-      toolName: "deliver_file",
-      argsDigest: sha256Digest(requestDigest(label)),
-    };
-    await expect(
-      persistence.mutate(
-        signed({
-          idempotencyKey: `${label}/event`,
-          fence: claimed.fence,
-          expectedAttemptVersion: 0,
-          nextAttemptStatus: "running",
-          nextStage: "model_execution_started",
-          events: [
-            {
-              schemaVersion: 1,
-              kind: "agent_event",
-              sequence: 0,
-              payload: { type: "tool.started", callId: call.callId, name: call.toolName },
-            },
-          ],
-          outbox: [],
-          effectInvocation: { callId: call.callId, toolName: call.toolName },
+    const routing = new PgThreadInputRouting(runtime, {
+      historyFilesystemEnabled: true,
+      historyTitleGenerationEnabled: true,
+    });
+    const titles = new PgThreadTitleGenerationStore(runtime);
+    await admin.query(`UPDATE "${schema}".threads SET title_source='deterministic' WHERE id=$1`, [
+      f.thread.id,
+    ]);
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(
+        routing.submit({
+          scope: f.tenantScope,
+          thread: f.thread,
+          fallbackRun: run,
+          userApp: true,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: false,
+          idempotency: { key: run.id, requestHash: requestDigest(inputText) },
+        }),
+      ).resolves.toMatchObject({ outcome: "accepted" });
+      const title = await titles.claimNext({
+        tenantId: f.tenantScope.tenantId,
+        workerId: "title-without-drive",
+        leaseMs: 30_000,
+      });
+      expect(title).toMatchObject({ threadId: f.thread.id, sourceText: inputText });
+      if (!title) throw new Error("自动标题没有入队");
+      await expect(
+        titles.complete(title, {
+          title: "下周会议计划",
+          modelKey: requestDigest("title-model"),
+          durationMs: 1,
+        }),
+      ).resolves.toBe(true);
+      const state = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT title,title_source,EXISTS(SELECT 1 FROM thread_history_directories directory
+          WHERE directory.tenant_id=thread.tenant_id AND directory.thread_id=thread.id) AS recorded
+          FROM threads thread WHERE thread.tenant_id=$1 AND thread.id=$2`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(state.rows).toEqual([
+        { title: "下周会议计划", title_source: "model", recorded: false },
+      ]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+    }
+  });
+
+  it("云盘停用拒绝跨对话版本引用；同一直接上传并发只归属一个对话", async () => {
+    const label = `scoped-files-${suffix}`;
+    const f = await serialQueueFixture(label, 30_000);
+    const other = rehydrateThread(
+      { ...f.thread, id: threadId(`other-${label}`), title: "同租户另一对话" },
+      f.tenant,
+      f.user,
+      f.membership,
+    );
+    expect(await repositories.threads.create(f.tenantScope, other)).toMatchObject({
+      outcome: "created",
+    });
+    expect(
+      await repositories.workspaces.create(
+        f.tenantScope,
+        createWorkspace({
+          id: workspaceId(`other-workspace-${label}`),
+          thread: other,
+          now: other.createdAt,
         }),
       ),
-    ).resolves.toMatchObject({ outcome: "applied" });
-    const issued = await persistence.issueExternalEffectPermit({
-      fence: claimed.fence,
-      expectedAttemptVersion: 1,
-      effect: "tool_execution",
-      call,
-      permitDurationMs: 5_000,
-    });
-    if (issued.outcome !== "authorized") throw new Error("交付许可未签发");
-    const consumed = await persistence.consumeExternalEffectPermit({
-      fence: claimed.fence,
-      expectedAttemptVersion: 1,
-      permit: issued.permit,
-    });
-    if (consumed.outcome !== "consumed") throw new Error("交付许可未消费");
-    const authorization = createArtifactExecutionAuthorizationAuthority({
-      now: () => 0,
-    }).issuer.issue({
-      attemptId: claimed.snapshot.attempt.attemptId,
-      consumed: {
-        permit: issued.permit,
-        consumedAt: consumed.databaseNow,
-        consumedAtMonotonicMs: 0,
-        maxContinuationDelayMs: 250,
-      },
-    });
-
-    const { tenantId: tenant } = f.scope;
-    const lifecycleId = randomUUID();
-    const incarnationId = randomUUID();
-    const physicalObjectKey = `integration/${label}`;
-    const referenceId = `${label}-ref`;
-    const blob = {
-      kind: "stable",
-      tenantId: tenant,
-      purpose: "resource",
-      sha256: requestDigest(name),
-      size: 1,
-      mediaType: "text/plain",
-      incarnationId,
-      physicalObjectKey,
-    } as const;
-    await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
-      await client.query(
-        `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
-         VALUES($1,$2,'resource',$3,1,'active',$4)`,
-        [tenant, lifecycleId, blob.sha256, incarnationId],
-      );
-      await client.query(
-        `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
-         VALUES($1,$2,'resource',$3,1,$4,$5,'active')`,
-        [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
-      );
-      await client.query(
-        `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
-         VALUES($1,$2,'completed',1,'{}'::jsonb)`,
-        [tenant, label],
-      );
-      await client.query(
-        `INSERT INTO blob_references(
-           tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
-           staging_upload_id,lifecycle_id,incarnation_id,physical_object_key
-         ) VALUES($1,$2,$3,'stable','resource',$4,1,$5,$3,$6,$7,$8)`,
-        [
-          tenant,
-          referenceId,
-          label,
-          blob.sha256,
-          blob.mediaType,
-          lifecycleId,
-          incarnationId,
-          physicalObjectKey,
-        ],
-      );
-    });
-
-    const command = {
-      authorization,
-      idempotencyKey: call.callId,
-      commandDigest: call.argsDigest,
-      ids: {
-        artifactId: artifactId(`${label}-artifact`),
-        resourceId: `${label}-resource`,
-        resourceVersionId: resourceVersionId(`${label}-version`),
-        deliverableKey: `${label}-deliverable`,
-      },
-      name,
-      sourcePath: name,
-      mediaType: blob.mediaType,
-      persisted: { referenceId, blob },
-    };
-    const repository = new PgSimpleDeliveredFileRepository(runtime, {
-      historyFilesystemEnabled: enabled,
-    });
-    const delivery = await repository.commit(command);
-    expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
-    const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
-    const context = { tenantId: tenant, userId: f.user.id };
-    const recent = await library.list({ context });
-    if (enabled) {
-      expect(recent.items).toMatchObject([
-        {
-          threadId: f.scope.threadId,
-          fileCount: 1,
-          files: [
-            {
-              resourceId: command.ids.resourceId,
-              versionId: delivery.resourceVersionId,
-              entryName: name,
-            },
-          ],
-        },
-      ]);
-      const foreign = await fixture(`${label}-foreign`);
-      const foreignContext = { tenantId: foreign.scope.tenantId, userId: foreign.user.id };
-      await expect(library.list({ context: foreignContext })).resolves.toMatchObject({ items: [] });
+    ).toEqual({ outcome: "created" });
+    const uploads = new PgResourceUploadRepository(runtime);
+    const upload = async (kind: "history" | "direct") => {
+      const id = `${kind}-${label}`;
+      const { referenceId, blob } = await seedStableResourceBlob(f.tenant.id, id);
+      const attachment = {
+        resourceId: resourceId(`${id}-resource`),
+        versionId: resourceVersionId(`${id}-version`),
+      };
       await expect(
-        library.resolve({
-          context: foreignContext,
-          resourceId: command.ids.resourceId,
-          versionId: delivery.resourceVersionId,
+        uploads.commit({
+          context: f.tenantScope,
+          resourceId: attachment.resourceId,
+          versionId: attachment.versionId,
+          idempotencyKey: id,
+          requestDigest: requestDigest(id),
+          now: f.thread.createdAt,
+          name: `${kind}.txt`,
+          mediaType: blob.mediaType,
+          persisted: { referenceId, object: blob },
+          ...(kind === "history" ? { source: "cloud-drive" as const } : {}),
         }),
-      ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    } else {
-      expect(recent.items).toEqual([]);
+      ).resolves.toMatchObject({ outcome: "committed" });
+      return attachment;
+    };
+    const routing = new PgThreadInputRouting(runtime);
+    const submit = (
+      target: typeof f.thread,
+      attachment: Awaited<ReturnType<typeof upload>>,
+      key: string,
+    ) =>
+      routing.submit({
+        scope: f.tenantScope,
+        thread: target,
+        fallbackRun: createRun({ id: runId(key), thread: target, now: target.createdAt }),
+        inputText: "请读取这份附件",
+        attachments: [attachment],
+        mode: "follow_up",
+        fallbackToFollowUp: false,
+        idempotency: { key, requestHash: requestDigest(key) },
+      });
+    const history = await upload("history");
+    await expect(submit(f.thread, history, `history-use-${label}`)).resolves.toMatchObject({
+      outcome: "accepted",
+    });
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(submit(other, history, `history-other-${label}`)).rejects.toMatchObject({
+        feature: "cloudDrive",
+      });
+      await expect(submit(f.thread, history, `history-same-${label}`)).resolves.toMatchObject({
+        outcome: "accepted",
+      });
+      const direct = await upload("direct");
+      const targets = [f.thread, other] as const;
+      const results = await Promise.allSettled(
+        targets.map((target, i) => submit(target, direct, `direct-use-${i}-${label}`)),
+      );
+      expect(results.filter((result) => result.status === "fulfilled")).toMatchObject([
+        { value: { outcome: "accepted" } },
+      ]);
+      expect(results.filter((result) => result.status === "rejected")).toMatchObject([
+        { reason: { feature: "cloudDrive" } },
+      ]);
+      const catalog = new PgResourceFilesystemCatalog(runtime);
+      for (const [i, target] of targets.entries()) {
+        const resolved = await catalog.resolveCurrentThreadFile({
+          tenantId: f.tenant.id,
+          threadId: target.id,
+          ...direct,
+        });
+        const listed = await catalog.listCurrentThreadFiles({
+          tenantId: f.tenant.id,
+          threadId: target.id,
+        });
+        if (results[i]?.status === "fulfilled") {
+          expect(resolved).toMatchObject(direct);
+          expect(listed).toEqual(expect.arrayContaining([expect.objectContaining(direct)]));
+        } else {
+          expect(resolved).toBeUndefined();
+          expect(listed).not.toEqual(expect.arrayContaining([expect.objectContaining(direct)]));
+        }
+        if (target.id === other.id)
+          expect(listed).not.toEqual(expect.arrayContaining([expect.objectContaining(history)]));
+      }
+      await expect(
+        withTenantTransaction(
+          runtime,
+          { tenantId: tenantId(`foreign-${label}`) },
+          async (client) => {
+            return (
+              await client.query(`SELECT * FROM thread_attachment_uploads WHERE resource_id=$1`, [
+                direct.resourceId,
+              ])
+            ).rows;
+          },
+        ),
+      ).resolves.toEqual([]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
     }
-    // 关闭时已发布的旧交付物，在启用后按原调用重放也不补录。
-    const replay = new PgSimpleDeliveredFileRepository(runtime, { historyFilesystemEnabled: true });
-    await expect(replay.commit(command)).resolves.toEqual(delivery);
-    expect((await library.list({ context })).items).toEqual(recent.items);
   });
+
+  it.each([
+    { deployment: true, cloudDrive: true, recorded: true },
+    { deployment: false, cloudDrive: true, recorded: false },
+    { deployment: true, cloudDrive: false, recorded: false },
+  ])(
+    "deliver_file 按历史部署和功能开关登记云盘且重放不补录（$deployment / $cloudDrive）",
+    async ({ deployment, cloudDrive, recorded }) => {
+      const label = `delivery-history-${deployment}-${cloudDrive}-${suffix}`;
+      const f = await fixture(label);
+      const claimed = await persistence.claim({
+        scope: f.scope,
+        workerId: "delivery-history-worker",
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("claim 失败");
+      const name = "执行报告.txt";
+      const call = {
+        callId: "history-delivery",
+        toolName: "deliver_file",
+        argsDigest: sha256Digest(requestDigest(label)),
+      };
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${label}/event`,
+            fence: claimed.fence,
+            expectedAttemptVersion: 0,
+            nextAttemptStatus: "running",
+            nextStage: "model_execution_started",
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 0,
+                payload: { type: "tool.started", callId: call.callId, name: call.toolName },
+              },
+            ],
+            outbox: [],
+            effectInvocation: { callId: call.callId, toolName: call.toolName },
+          }),
+        ),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      const issued = await persistence.issueExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        effect: "tool_execution",
+        call,
+        permitDurationMs: 5_000,
+      });
+      if (issued.outcome !== "authorized") throw new Error("交付许可未签发");
+      const consumed = await persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        permit: issued.permit,
+      });
+      if (consumed.outcome !== "consumed") throw new Error("交付许可未消费");
+      const authorization = createArtifactExecutionAuthorizationAuthority({
+        now: () => 0,
+      }).issuer.issue({
+        attemptId: claimed.snapshot.attempt.attemptId,
+        consumed: {
+          permit: issued.permit,
+          consumedAt: consumed.databaseNow,
+          consumedAtMonotonicMs: 0,
+          maxContinuationDelayMs: 250,
+        },
+      });
+
+      const { tenantId: tenant } = f.scope;
+      const { referenceId, blob } = await seedStableResourceBlob(tenant, label);
+
+      const command = {
+        authorization,
+        idempotencyKey: call.callId,
+        commandDigest: call.argsDigest,
+        ids: {
+          artifactId: artifactId(`${label}-artifact`),
+          resourceId: `${label}-resource`,
+          resourceVersionId: resourceVersionId(`${label}-version`),
+          deliverableKey: `${label}-deliverable`,
+        },
+        name,
+        sourcePath: name,
+        mediaType: blob.mediaType,
+        persisted: { referenceId, blob },
+      };
+      const repository = new PgSimpleDeliveredFileRepository(runtime, {
+        historyFilesystemEnabled: deployment,
+      });
+      if (!cloudDrive)
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+      const delivery = await repository.commit(command).finally(async () => {
+        if (!cloudDrive)
+          await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+      });
+      expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
+      const files = new PgResourceFilesystemCatalog(runtime);
+      await expect(
+        files.resolveCurrentThreadFile({
+          tenantId: f.scope.tenantId,
+          threadId: f.scope.threadId,
+          resourceId: resourceId(command.ids.resourceId),
+          versionId: command.ids.resourceVersionId,
+        }),
+      ).resolves.toMatchObject({ name });
+      const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
+      const context = { tenantId: tenant, userId: f.user.id };
+      const recent = await library.list({ context });
+      if (recorded) {
+        expect(recent.items).toMatchObject([
+          {
+            threadId: f.scope.threadId,
+            fileCount: 1,
+            files: [
+              {
+                resourceId: command.ids.resourceId,
+                versionId: delivery.resourceVersionId,
+                entryName: name,
+              },
+            ],
+          },
+        ]);
+        const foreign = await fixture(`${label}-foreign`);
+        const foreignContext = { tenantId: foreign.scope.tenantId, userId: foreign.user.id };
+        await expect(library.list({ context: foreignContext })).resolves.toMatchObject({
+          items: [],
+        });
+        await expect(
+          library.resolve({
+            context: foreignContext,
+            resourceId: command.ids.resourceId,
+            versionId: delivery.resourceVersionId,
+          }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      } else {
+        expect(recent.items).toEqual([]);
+      }
+      // 关闭时已发布的旧交付物，在启用后按原调用重放也不补录。
+      const replay = new PgSimpleDeliveredFileRepository(runtime, {
+        historyFilesystemEnabled: true,
+      });
+      await expect(replay.commit(command)).resolves.toEqual(delivery);
+      expect((await library.list({ context })).items).toEqual(recent.items);
+    },
+  );
 
   it("评测工具只有消费真实许可才留取受限参数；普通 Run、拒绝、重放和超限不扩权", async () => {
     const f = await fixture(`eval-argument-${suffix}`);

@@ -7,7 +7,7 @@ import {
   signWebhook,
   type ClaimedWebhookDelivery,
   type EncryptedWebhookSecret,
-  type WebhookSendPermit,
+  type WebhookSendStart,
   type WebhookSettlement,
 } from "@hoox/persistence/postgres";
 
@@ -22,8 +22,16 @@ export interface WebhookOutboxPort {
     readonly owner: string;
     readonly excludedTenantIds?: readonly string[];
   }): Promise<ClaimedWebhookDelivery | undefined>;
-  permitSend(delivery: ClaimedWebhookDelivery, sendBudgetMs: number): Promise<WebhookSendPermit>;
-  settle(delivery: ClaimedWebhookDelivery, settlement: WebhookSettlement): Promise<void>;
+  startSend<T>(
+    delivery: ClaimedWebhookDelivery,
+    sendBudgetMs: number,
+    start: (secret: EncryptedWebhookSecret) => T,
+  ): Promise<WebhookSendStart<T>>;
+  settle(
+    delivery: ClaimedWebhookDelivery,
+    settlement: WebhookSettlement,
+    mayHaveSent: boolean,
+  ): Promise<void>;
 }
 
 export interface WebhookDispatcherOptions {
@@ -131,6 +139,7 @@ export class WebhookDispatcher {
   async deliver(delivery: ClaimedWebhookDelivery): Promise<void> {
     const deadlineAt = Date.now() + this.#deadlineMs;
     let settlement: WebhookSettlement;
+    let completion: Promise<void> | undefined;
     try {
       const dnsAbort = new AbortController();
       const target = await withDeadline(
@@ -141,37 +150,47 @@ export class WebhookDispatcher {
         () => dnsAbort.abort(),
       );
       if (isIP(target.address) === 0) throw new WebhookDeliveryError("target_rejected");
-      const permit = await this.#store.permitSend(
-        delivery,
-        Math.max(0, deadlineAt - Date.now()) + settleMarginMs,
-      );
-      // 订阅已停用（复核时已结算）或领取已被租约恢复替换：本次不发送。
-      if (permit.outcome === "skip") return;
-      let secret: string;
-      try {
-        secret = this.#options.cipher.decrypt(
-          delivery.tenantId,
-          delivery.webhookId,
-          permit.secretCiphertext,
-        );
-      } catch {
-        throw new WebhookDeliveryError("secret_unavailable");
-      }
       const body = Buffer.from(JSON.stringify(delivery.payload));
-      const timestamp = String(Date.now());
-      await sendWebhookRequest({
-        target,
-        body,
-        headers: {
-          "content-type": "application/json",
-          "content-length": String(body.byteLength),
-          "x-hoox-event-id": delivery.eventId,
-          "x-hoox-timestamp": timestamp,
-          "x-hoox-signature": signWebhook(secret, timestamp, delivery.eventId, body),
-        },
-        deadlineAt,
-        ...(this.#options.ca === undefined ? {} : { ca: this.#options.ca }),
-      });
+      const started = await this.#store
+        .startSend(
+          delivery,
+          Math.max(0, deadlineAt - Date.now()) + settleMarginMs,
+          (ciphertext) => {
+            let secret: string;
+            try {
+              secret = this.#options.cipher.decrypt(
+                delivery.tenantId,
+                delivery.webhookId,
+                ciphertext,
+              );
+            } catch {
+              throw new WebhookDeliveryError("secret_unavailable");
+            }
+            const timestamp = String(Date.now());
+            completion = sendWebhookRequest({
+              target,
+              body,
+              headers: {
+                "content-type": "application/json",
+                "content-length": String(body.byteLength),
+                "x-hoox-event-id": delivery.eventId,
+                "x-hoox-timestamp": timestamp,
+                "x-hoox-signature": signWebhook(secret, timestamp, delivery.eventId, body),
+              },
+              deadlineAt,
+              ...(this.#options.ca === undefined ? {} : { ca: this.#options.ca }),
+            });
+            void completion.catch(() => undefined);
+            return completion;
+          },
+        )
+        .catch((error: unknown) => {
+          // 数据库复核返回失败不代表尚未启动 HTTPS；已启动时仍以该请求结果结算。
+          if (!completion) throw error;
+          return { outcome: "started", value: completion } as const;
+        });
+      if (started.outcome === "skip") return;
+      await started.value;
       settlement = { kind: "delivered" };
     } catch (error) {
       const code = error instanceof WebhookDeliveryError ? error.code : "delivery_failed";
@@ -184,7 +203,7 @@ export class WebhookDispatcher {
               delayMs: Math.min(3_600_000, 2_000 * 2 ** Math.min(delivery.attempts - 1, 10)),
             };
     }
-    await this.#store.settle(delivery, settlement).catch(() => undefined);
+    await this.#store.settle(delivery, settlement, completion !== undefined).catch(() => undefined);
   }
 }
 

@@ -37,7 +37,10 @@ class ScriptedResourceFilesystemClient {
 class ScriptedHistoryLibraryClient {
   readonly statements: Statement[] = [];
 
-  constructor(private readonly blobPurpose: "resource" | "workspace" = "resource") {}
+  constructor(
+    private readonly blobPurpose: "resource" | "workspace" = "resource",
+    private readonly enabled = true,
+  ) {}
 
   async query(sql: string, values?: readonly unknown[]) {
     this.statements.push({ sql, ...(values === undefined ? {} : { values }) });
@@ -48,6 +51,8 @@ class ScriptedHistoryLibraryClient {
     if (sql.includes("SELECT kind FROM tenants")) {
       return { rows: [{ kind: "personal" }], rowCount: 1 };
     }
+    if (sql.includes("cloud_drive AS enabled"))
+      return { rows: [{ enabled: this.enabled }], rowCount: 1 };
     if (sql.includes("LIMIT $7")) {
       return {
         rows: [

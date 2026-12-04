@@ -1,4 +1,4 @@
-import type { ApiKeyScope } from "@hoox/domain";
+import type { ApiKeyScope, UserId } from "@hoox/domain";
 import { isExternalEndUserId } from "@hoox/identity";
 import type { FastifyRequest } from "fastify";
 import { headerValues, requestId } from "./http.js";
@@ -15,8 +15,13 @@ export type AuthenticateSelectedTenant = (
   requiredScope?: ApiKeyScope,
 ) => Promise<AuthContext>;
 
-export function createRequestAuthentication(service: Pick<ApiService, "authenticate">): {
+export type IdentifyHumanRequest = (request: FastifyRequest) => Promise<UserId>;
+
+export function createRequestAuthentication(
+  service: Pick<ApiService, "authenticate" | "identifyHuman">,
+): {
   authenticate: AuthenticateRequest;
+  identifyHuman: IdentifyHumanRequest;
   authenticateSelectedTenant: AuthenticateSelectedTenant;
 } {
   const enforceCredentialBoundary = (
@@ -55,7 +60,9 @@ export function createRequestAuthentication(service: Pick<ApiService, "authentic
       ),
       requiredScope,
     );
-  return { authenticate, authenticateSelectedTenant };
+  const identifyHuman: IdentifyHumanRequest = (request) =>
+    service.identifyHuman(authorization(request), requestId(request));
+  return { authenticate, authenticateSelectedTenant, identifyHuman };
 }
 
 function endUserId(request: FastifyRequest): string | undefined {

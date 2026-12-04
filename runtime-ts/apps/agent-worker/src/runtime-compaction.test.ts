@@ -100,6 +100,63 @@ describe("RuntimeCompactionCoordinator", () => {
     );
   });
 
+  it.each(["local", "remote"] as const)(
+    "%s 压缩获拒后不出网、写 checkpoint 或软回退",
+    async (path) => {
+      const stream = vi.fn();
+      const compact = vi.fn();
+      const commit = vi.fn();
+      const coordinator = new RuntimeCompactionCoordinator(
+        {
+          enabled: true,
+          path,
+          softLimitPercent: 20,
+          targetPercent: 10,
+          recentUserTokens: 1,
+          maxOutputTokens: 100,
+          timeoutMs: 1_000,
+        },
+        model,
+        { stream } as never,
+        modelContext,
+        { commit },
+        { compact },
+      );
+      const history = active(
+        [
+          { sequence: 1, role: "user", text: "目标", timestamp: 1 },
+          {
+            sequence: 2,
+            role: "assistant",
+            content: [{ type: "text", text: "x".repeat(2_500) }],
+            api: "openai-completions",
+            provider: "test",
+            model: "test-model",
+            stopReason: "stop",
+            timestamp: 2,
+          },
+        ],
+        2,
+      );
+      const startRequest = vi.fn(async () => {
+        throw new Error("关停");
+      });
+      await expect(
+        coordinator.prepare({
+          fence,
+          attemptId: "denied",
+          compatibilityDigest: "a".repeat(64),
+          history,
+          startRequest,
+        }),
+      ).rejects.toThrow("compaction 外部动作未获许可");
+      expect(startRequest).toHaveBeenCalledOnce();
+      expect(stream).not.toHaveBeenCalled();
+      expect(compact).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+    },
+  );
+
   it("首轮输入会占用目标余量，并在旧历史单独未达阈值时提前压缩", async () => {
     const commit = vi.fn(async (input) => ({
       outcome: "applied" as const,
@@ -454,14 +511,21 @@ describe("RuntimeCompactionCoordinator", () => {
       2,
     );
 
+    const requests: string[] = [];
     const prepared = await coordinator.prepare({
       fence,
       attemptId: "attempt-length-retry",
       compatibilityDigest: "f".repeat(64),
       history: old,
+      startRequest: async (digest, invoke) => {
+        expect(streamCall).toHaveBeenCalledTimes(requests.length);
+        requests.push(digest);
+        return invoke();
+      },
     });
 
     expect(streamCall).toHaveBeenCalledTimes(2);
+    expect(new Set(requests).size).toBe(2);
     expect(streamCall.mock.calls[1]?.[1]).toMatchObject({
       systemPrompt: expect.stringContaining("立即输出更短的最终交接摘要"),
     });

@@ -1,8 +1,9 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   type ApiKeyRecord,
   type ApiKeyScope,
   apiKeyScope,
+  bytesEqualConstantTime,
   isoTimestamp,
   tenantId,
   userId,
@@ -232,11 +233,7 @@ export class PgApiKeyRepository implements ApiKeyAuthenticationPort {
         [keyHash],
       );
       const row = result.rows[0];
-      if (
-        row === undefined ||
-        row.key_hash.length !== keyHash.byteLength ||
-        !timingSafeEqual(row.key_hash, keyHash)
-      ) {
+      if (row === undefined || !bytesEqualConstantTime(row.key_hash, keyHash)) {
         return undefined;
       }
       return mapKey(row);
@@ -324,12 +321,7 @@ export class PgApiKeyRepository implements ApiKeyAuthenticationPort {
         [keyHash],
       );
       const row = result.rows[0];
-      if (
-        row === undefined ||
-        row.key_hash.length !== keyHash.length ||
-        !timingSafeEqual(row.key_hash, keyHash)
-      )
-        return undefined;
+      if (row === undefined || !bytesEqualConstantTime(row.key_hash, keyHash)) return undefined;
       await client.query(
         "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
         [row.tenant_id, row.integration_user_id],

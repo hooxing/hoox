@@ -8,7 +8,11 @@
 
 云盘和消息附件引用使用 Resource/ResourceVersion 身份，不复制同一 Tenant 内尚未使用的文件；列表和下载都会重新验证当前 Tenant 与 Membership。个人任务需要使用团队文件时，必须通过跨空间导入创建个人 ResourceVersion 副本，不能长期复用团队权限。
 
-发送消息后，Thread 对话投影会保留附件的 Resource/ResourceVersion 身份、规范名称、媒体类型和大小，同时继续隐藏模型侧文件路径事实。Web 使用当前 Tenant 的历史文件 inline 预览授权为图片取得短期地址并在用户消息中预览；其他类型显示文件卡片。图片预览生命周期以不可变的 ResourceVersion 身份为准，输入状态更新和内容相同的 Run 轮询不得清空图片或重复签发地址；切换版本或组件重新进入时重新解析。附件已删除或不再可见时只省略该附件，消息正文仍可读取。
+发送消息后，Thread 对话投影会保留附件的 Resource/ResourceVersion 身份、规范名称、媒体类型和大小，同时继续隐藏模型侧文件路径事实。当前对话图片使用 `GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview` 签发内联地址；接口验证当前 Tenant 的活跃 Membership 和指定对话已受理的附件关系，不使用云盘的跨对话索引，也不接受只有文件 ID 的请求。成功响应的 `data` 含 `resourceId`、`versionId`、`name`、`mediaType`、`sizeBytes`、`url` 和 `expiresInSeconds`（300）。其他类型显示文件卡片。图片预览生命周期以不可变的 ResourceVersion 身份为准，输入状态更新和内容相同的 Run 轮询不得清空图片或重复签发地址；切换版本或组件重新进入时重新解析。附件已删除或不再可见时只省略该附件，消息正文仍可读取。
+
+云盘功能关闭时，历史文件浏览、预览、下载、团队文件导入和无对话范围的 Resource 下载返回 `403 FEATURE_DISABLED`。旧目录关系保留，关闭期间新收的附件和新生成的交付物不登记到云盘；重新开启不补录。普通对话的自动标题仍由运行设置控制，不受云盘开关影响。当前对话已发送附件可通过带对话 ID 的 `GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/download` 下载，图片使用同路径的 `/preview`；两者都用该对话的输入凭据核对目标版本，不使用历史索引。正式交付物继续使用 Artifact 下载接口。关停前签发的链接最长仍可用 300 秒。
+
+云盘关闭时不能把其他对话的 ResourceVersion 直接提交为新附件。发送人仍可提交自己尚未关联到对话的新直传文件，或复用当前对话已受理的附件和正式交付物；新直传文件首次受理时只绑定一个对话。升级前未发送的旧上传没有此凭据，关闭期间需要重新直传。
 
 ## Sandbox 目录
 
@@ -29,7 +33,7 @@
 
 ## 数据与 Provider
 
-PostgreSQL 保存目录、所有权和不可变版本事实，S3 兼容存储保存 Blob。CubeSandbox 通过受控 Volume 读取 ResourceFS；E2B 由 Worker 物化同一能力范围的固定快照。Sandbox 不是文件事实源，丢失或重建后必须从持久事实恢复。
+PostgreSQL 保存目录、所有权和不可变版本事实，S3 兼容存储保存 Blob。CubeSandbox 通过受控 Volume 读取 ResourceFS；没有对话身份的旧 Tenant Volume 在云盘或技能中心关闭时，会拒绝对应类别的目录和文件读取请求。E2B 与腾讯云 AGS 由 Worker 物化固定快照：云盘不开放时仅物化当前对话附件和交付物；技能中心关闭时只物化 Agent 快照中的精确技能版本，不物化市场目录。Sandbox 不是文件事实源，丢失或重建后必须从持久事实恢复。
 
 ## 跨空间规则
 

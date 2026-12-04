@@ -36,7 +36,11 @@ Thread Sandbox Session 持久保存 Provider key、远端身份、generation、�
 
 ## ResourceFS
 
-CubeSandbox 通过受控只读 Volume 暴露 ResourceFS。E2B 不具备相同 Volume 能力，Worker 在安全边界内物化固定 ResourceFS 快照。两条路径都必须保持 `/history`、`/thread-files` 和 `/resources` 的模型可见契约，不向 Sandbox 暴露对象存储键、数据库身份或宿主机任意路径。
+CubeSandbox 新会话用 [Cubelet 只读 ResourceFS 卷](../../deploy/cube-resource-volume/README.md) 按需打开文件，不在启动时下载全租户正文。卷限定 Tenant、Thread 和策略代数；云盘关闭后只允许当前对话附件和正式交付物，技能中心关闭后只允许 Agent 快照中的精确技能包版本。旧代的卷身份不能读取新代，即使开关已经恢复原值。
+
+E2B 和腾讯云 AGS 通过供应商文件 API 物化受控快照；当前附件不占历史文件和市场文件的总量预算，正文由有界写入池逐文件读取。写入或发布失败不把部分物化的会话交给 Agent。各 Provider 保持 `/history`、`/thread-files` 和 `/resources` 的路径约定。Sandbox 不得到数据库身份、对象存储键、签名密钥、WebDAV bearer 或宿主机路径。
+
+模板须有标准文件工具，以及 root 或可非交互使用 sudo 的执行用户。启用设置写入前须升级 Worker，并等待旧进程停止领取和执行。切换策略时，未记录受控策略或策略代数不匹配的 Thread Session 先隔离、登记持久清理意图，再从 Workspace Revision 冷建。不能仅替换资源目录，因为旧 Sandbox 可以在其他路径缓存文件。
 
 ## 腾讯云 AGS
 

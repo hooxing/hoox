@@ -33,7 +33,12 @@ import {
   RUNTIME_BLOB_OBJECT_PREFIX,
   type S3ConditionalWrite,
 } from "@hoox/persistence/blob";
-import { createPostgresPool, probePostgres } from "@hoox/persistence/postgres";
+import {
+  createPostgresPool,
+  PgTeamRuntimeAccess,
+  probePostgres,
+  UserAppFeatureDisabledError,
+} from "@hoox/persistence/postgres";
 import {
   ExternalToolCredentialDecryptor,
   PgAgentControlRepository,
@@ -65,10 +70,12 @@ import {
   DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
   PgPersonalizationSettingsRepository,
   PgResourceFilesystemCatalog,
+  PgSandboxResourceVolumes,
   PgSkillFilesystemCatalog,
   PgSkillRuntimeRepository,
   PgThreadContinuityMetrics,
   PgThreadTitleGenerationStore,
+  readSandboxResourceAccess,
 } from "@hoox/persistence/thread";
 import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
@@ -83,6 +90,7 @@ import {
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
+  objectStorageEnvironmentFields,
   type ProcessSignalSource,
   parseProductionPostgresTransport,
   parseStrictEnvironment,
@@ -101,7 +109,6 @@ import {
   parseSandboxProviderSelection,
   resolveCubeProxyRouting,
   type SandboxProviderKey,
-  type TenantResourceVolumePort,
 } from "@hoox/sandbox";
 import { SkillRuntimeService } from "@hoox/skill";
 import {
@@ -117,6 +124,7 @@ import { createPgDurableObservationSession } from "./pg-observation-assembly.js"
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
 import {
   AgentWorkerPollingLoop,
+  type ScopedCubeVolumePort,
   CubeSandboxSessionRegistry,
   DatabaseRunCancellation,
   E2BSandboxSessionRegistry,
@@ -174,16 +182,7 @@ const workerEnvironmentSchema = Object.freeze({
     maxLength: 8_192,
   }),
   DATABASE_WORKER_COORDINATOR_ROLE: stringEnvironmentField({ maxLength: 63 }),
-  S3_ENDPOINT: urlEnvironmentField(),
-  S3_BUCKET: stringEnvironmentField({ maxLength: 255 }),
-  S3_REGION: stringEnvironmentField({ maxLength: 128 }),
-  S3_ACCESS_KEY_ID: stringEnvironmentField({ secret: true, maxLength: 1_024 }),
-  S3_SECRET_ACCESS_KEY: stringEnvironmentField({ secret: true, maxLength: 4_096 }),
-  S3_FORCE_PATH_STYLE: booleanEnvironmentField(),
-  S3_CONDITIONAL_WRITE: {
-    ...stringEnvironmentField({ requiredIn: [] }),
-    parse: parseS3ConditionalWrite,
-  },
+  ...objectStorageEnvironmentFields(parseS3ConditionalWrite),
   SANDBOX_DEFAULT_PROVIDER: stringEnvironmentField({ maxLength: 16, requiredIn: [] }),
   SANDBOX_ENABLED_PROVIDERS: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
   E2B_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
@@ -369,6 +368,7 @@ export interface WorkerProcessConfiguration {
   readonly sandbox: Readonly<{
     defaultProviderKey: SandboxProviderKey;
     enabledProviderKeys: readonly SandboxProviderKey[];
+    resourceVolumeDriver: string;
     e2b?: Readonly<{
       apiKey: string;
       templateId: string;
@@ -387,7 +387,6 @@ export interface WorkerProcessConfiguration {
     proxyNodeIp?: string;
     proxyPort?: number;
     proxyScheme?: "http" | "https";
-    resourceVolumeDriver: string;
   }>;
   readonly externalToolsAllowPrivateAddresses: boolean;
   readonly externalToolIdentityRootKey?: string;
@@ -701,6 +700,8 @@ export function parseWorkerProcessEnvironment(
     sandbox: Object.freeze({
       defaultProviderKey,
       enabledProviderKeys,
+      resourceVolumeDriver:
+        parsed.values.CUBESANDBOX_RESOURCE_VOLUME_DRIVER ?? "runtime-resourcefs",
       ...(e2b === undefined ? {} : { e2b }),
       ...(tencentAgs === undefined ? {} : { tencentAgs }),
       ...(sandboxApiUrl === undefined ? {} : { apiUrl: sandboxApiUrl }),
@@ -710,8 +711,6 @@ export function parseWorkerProcessEnvironment(
       ...(parsed.values.CUBESANDBOX_API_KEY === undefined
         ? {}
         : { apiKey: parsed.values.CUBESANDBOX_API_KEY }),
-      resourceVolumeDriver:
-        parsed.values.CUBESANDBOX_RESOURCE_VOLUME_DRIVER ?? "runtime-resourcefs",
       ...proxyRouting,
     }),
     externalToolsAllowPrivateAddresses:
@@ -1118,16 +1117,17 @@ async function assembleWorkerRuntime(
       threadContinuityMetrics,
     );
     const artifactAuthorization = createArtifactExecutionAuthorizationAuthority();
-    const resourceVolume =
-      configuration.sandbox.apiUrl === undefined
-        ? undefined
-        : new CubeTenantResourceVolume({
-            apiUrl: configuration.sandbox.apiUrl,
-            apiKey: configuration.sandbox.apiKey ?? null,
-            driver: configuration.sandbox.resourceVolumeDriver,
-            requestTimeoutMs: 5_000,
-          });
     const resourceFilesystemMaterializer = new ManagedResourceFilesystemSnapshotMaterializer({
+      currentFiles: resourceFilesystem,
+      readAccess: async () => {
+        const features = await readSandboxResourceAccess(pool);
+        return {
+          generation: features.generation,
+          cloudDrive: configuration.historyFilesystemEnabled && features.cloudDrive,
+          skillCenter: features.skillCenter,
+        };
+      },
+      listAgentSkillPackages: (scope) => skillFilesystem.listAgentPackages(scope),
       resources: resourceFilesystem,
       history: resourceFilesystem,
       blobs,
@@ -1136,12 +1136,12 @@ async function assembleWorkerRuntime(
     });
     const upstreamSandboxes = createConfiguredSandboxRouter(
       configuration,
-      resourceVolume,
       resourceFilesystemMaterializer,
       new PgSandboxConfigurationResolver(
         pool,
         new ModelProviderCredentialCipher(configuration.model.credentialEncryptionKey),
       ),
+      new PgSandboxResourceVolumes(pool),
     );
     const sandboxes = new PgBackedSandboxSessionRegistry(pool, upstreamSandboxes);
     const threadSandboxes = new PgThreadSandboxSessionLifecycle(
@@ -1150,6 +1150,7 @@ async function assembleWorkerRuntime(
       {
         pausedRetentionSeconds: configuration.threadSandbox.pausedRetentionSeconds,
         transitionWaitMs: configuration.threadSandbox.lifecycleTimeoutMs,
+        historyFilesystemEnabled: configuration.historyFilesystemEnabled,
       },
       threadContinuityMetrics,
     );
@@ -1330,13 +1331,20 @@ async function assembleWorkerRuntime(
           history,
           availableHistoryTokens,
           additionalVisibleTokens,
+          ...(input.startCompactionRequest === undefined
+            ? {}
+            : { startRequest: input.startCompactionRequest }),
         }),
       new BlobPromptImageLoader(resourceFilesystem, blobs),
       skillRuntime,
       modelContext,
       internalTrajectoryDiagnostics,
       async (input) => {
-        const result = await scheduledTasks.mutateFromRun(input);
+        const result = await scheduledTasks.mutateFromRun(input).catch((error: unknown) => {
+          if (error instanceof UserAppFeatureDisabledError)
+            throw new Error("AUTOMATION_FEATURE_DISABLED");
+          throw error;
+        });
         if (result.outcome === "applied" || result.outcome === "replayed") return result.task;
         const code =
           result.outcome === "not_found"
@@ -1456,6 +1464,9 @@ async function assembleWorkerRuntime(
               history,
               availableHistoryTokens,
               additionalVisibleTokens,
+              ...(input.startCompactionRequest === undefined
+                ? {}
+                : { startRequest: input.startCompactionRequest }),
             }),
         });
       },
@@ -1541,6 +1552,7 @@ async function assembleWorkerRuntime(
     );
     // 兼容固定 Tenant 部署的启动维护，同时所有新 dispatch 都会在同一事务动态唤醒其 Tenant。
     await tenantAssignments.wake(configuration.worker.tenantId);
+    const teamRuntimeAccess = new PgTeamRuntimeAccess(pool);
     const loop = new AgentWorkerPollingLoop(
       tenantAssignments,
       new PgRunDispatchOutbox(pool),
@@ -1559,8 +1571,14 @@ async function assembleWorkerRuntime(
           (await upstreamSandboxes.isConfigured()) &&
           ((await runtimeConfigurations.resolveActiveModelConfiguration()) !== undefined ||
             configuration.model.apiKey !== ""),
-        maintenance: (tenantId) =>
-          performWorkerMaintenance({
+        maintenance: async (tenantId) => {
+          try {
+            await teamRuntimeAccess.requireEnabled(tenantId);
+          } catch (error) {
+            if (error instanceof UserAppFeatureDisabledError) return;
+            throw error;
+          }
+          return performWorkerMaintenance({
             resourceBlobBatchLimit: 16,
             recoverResourceBlobs: () =>
               resourceBlobWriter.recoverPending({
@@ -1571,7 +1589,8 @@ async function assembleWorkerRuntime(
             drainMemory: () => memoryConsumer.drainTenant(tenantId),
             drainTitles: () => titleConsumer.drainTenant(tenantId),
             drainScheduledTasks: () => scheduledTaskConsumer.drainTenant(tenantId),
-          }),
+          });
+        },
       },
     );
     const probes = Object.freeze({
@@ -1634,11 +1653,29 @@ async function assembleWorkerRuntime(
 
 function createConfiguredSandboxRouter(
   configuration: WorkerProcessConfiguration,
-  resourceVolume?: TenantResourceVolumePort,
   resourceFilesystemMaterializer?: ManagedResourceFilesystemSnapshotMaterializer,
   managedResolver?: PgSandboxConfigurationResolver,
+  scopedVolumes?: PgSandboxResourceVolumes,
 ): SandboxSessionRegistryRouter {
   const registries = [];
+  const createCubeVolume =
+    scopedVolumes === undefined
+      ? undefined
+      : (options: { apiUrl: string; apiKey: string | null }): ScopedCubeVolumePort => {
+          const volume = new CubeTenantResourceVolume({
+            ...options,
+            driver: configuration.sandbox.resourceVolumeDriver,
+            requestTimeoutMs: 5_000,
+          });
+          return {
+            ensure: async (scope, signal) =>
+              volume.ensureScoped(
+                await scopedVolumes.register(scope, configuration.historyFilesystemEnabled),
+                signal,
+              ),
+            probe: () => volume.probe(),
+          };
+        };
   if (configuration.sandbox.enabledProviderKeys.includes("cube")) {
     if (!configuration.sandbox.apiUrl || !configuration.sandbox.templateId)
       throw new Error("SANDBOX_CONFIGURATION_REQUIRED");
@@ -1661,7 +1698,11 @@ function createConfiguredSandboxRouter(
         configuration.sandbox.templateId,
         configuration.threadSandbox.sessionTtlSeconds,
         configuration.threadSandbox.lifecycleTimeoutMs,
-        resourceVolume,
+        resourceFilesystemMaterializer,
+        createCubeVolume?.({
+          apiUrl: configuration.sandbox.apiUrl,
+          apiKey: configuration.sandbox.apiKey ?? null,
+        }),
       ),
     );
   }
@@ -1705,11 +1746,7 @@ function createConfiguredSandboxRouter(
       : {
           resolver: managedResolver,
           createRegistry: (profile) =>
-            createManagedSandboxRegistry(
-              profile,
-              configuration.sandbox.resourceVolumeDriver,
-              resourceFilesystemMaterializer,
-            ),
+            createManagedSandboxRegistry(profile, resourceFilesystemMaterializer, createCubeVolume),
         },
   );
 }
@@ -1763,14 +1800,6 @@ export async function probeDevelopmentWorkerDependencies(
     } as const;
     const sandbox = createConfiguredSandboxRouter(
       configuration,
-      configuration.sandbox.apiUrl === undefined
-        ? undefined
-        : new CubeTenantResourceVolume({
-            apiUrl: configuration.sandbox.apiUrl,
-            apiKey: configuration.sandbox.apiKey ?? null,
-            driver: configuration.sandbox.resourceVolumeDriver,
-            requestTimeoutMs: 5_000,
-          }),
       undefined,
       new PgSandboxConfigurationResolver(
         pool,

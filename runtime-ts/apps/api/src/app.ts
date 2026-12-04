@@ -1,25 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { MAX_RUN_INPUT_UTF8_BYTES } from "@hoox/protocol";
 import {
   DEFAULT_BRANDING,
+  MAX_RUN_INPUT_UTF8_BYTES,
   normalizeBranding,
+  PublicUserAppFeaturesSuccessEnvelopeSchema,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
-import { success } from "./http.js";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
 import type { ApiDependencies } from "./dependencies.js";
+import { success } from "./http.js";
 import { registerHttpMiddleware } from "./http-middleware.js";
 import { beijingPinoTimestamp } from "./logging.js";
 import { createRequestAuthentication } from "./request-auth.js";
 import { registerResourceFilesystemHttp } from "./resource-filesystem-http.js";
-import { registerArtifactRoutes } from "./routes/artifacts.js";
-import {
-  registerEvaluationAttachmentCommandRoute,
-  registerEvaluationCommandRoute,
-  registerPlaygroundRoutes,
-} from "./routes/playground.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerArtifactRoutes } from "./routes/artifacts.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
 import { registerHealthRoutes } from "./routes/health.js";
@@ -27,12 +23,18 @@ import { registerHistoryFileRoutes } from "./routes/history-files.js";
 import { registerModelWireTraceRoutes } from "./routes/model-wire-traces.js";
 import { registerPersonalizationRoutes } from "./routes/personalization.js";
 import {
+  registerEvaluationAttachmentCommandRoute,
+  registerEvaluationCommandRoute,
+  registerPlaygroundRoutes,
+} from "./routes/playground.js";
+import {
   MAX_RESOURCE_UPLOAD_BYTES,
   registerResourceUploadRoutes,
 } from "./routes/resource-uploads.js";
 import { registerRunEventRoutes } from "./routes/run-events.js";
 import { registerRunFeedbackRoutes } from "./routes/run-feedback.js";
 import { registerSkillRoutes } from "./routes/skills.js";
+import { registerTeamInvitationRoutes } from "./routes/team-invitations.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerThreadAndRunRoutes } from "./routes/threads-and-runs.js";
 import { ApiFailure, ApiService } from "./service.js";
@@ -110,14 +112,47 @@ export function createApiApp(
       return success(request, settings);
     },
   );
+  const readEffectiveUserAppFeatures = async () => {
+    const policy = await normalizedDependencies.readUserAppFeaturePolicy?.();
+    if (policy === undefined) return undefined;
+    return {
+      teams: policy.teams && normalizedDependencies.teamCollaboration !== undefined,
+      personalization:
+        policy.personalization && normalizedDependencies.personalizations !== undefined,
+      cloudDrive: policy.cloudDrive && normalizedDependencies.historyFiles !== undefined,
+      scheduledTasks: policy.scheduledTasks && normalizedDependencies.scheduledTasks !== undefined,
+      skillCenter: policy.skillCenter && normalizedDependencies.skillCenter !== undefined,
+    };
+  };
+  app.get(
+    "/v1/public/user-app/features",
+    { schema: { response: { 200: PublicUserAppFeaturesSuccessEnvelopeSchema } } },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const features = await readEffectiveUserAppFeatures();
+      if (features === undefined) throw new ApiFailure("not_found");
+      return success(request, features);
+    },
+  );
   app.get("/v1/public/branding", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    return success(
-      request,
-      normalizeBranding((await normalizedDependencies.publicBranding?.read()) ?? DEFAULT_BRANDING),
+    const branding = normalizeBranding(
+      (await normalizedDependencies.publicBranding?.read()) ?? DEFAULT_BRANDING,
     );
+    const features = await readEffectiveUserAppFeatures();
+    if (features === undefined) return success(request, branding);
+    // 旧客户端仍从品牌入口读取导航显隐；旧品牌值不得成为第二套业务策略。
+    const hiddenModules: typeof branding.hiddenModules = branding.hiddenModules.filter(
+      (name) => name === "artifacts",
+    );
+    if (!features.teams) hiddenModules.push("team_spaces");
+    if (!features.cloudDrive) hiddenModules.push("history_files");
+    if (!features.skillCenter) hiddenModules.push("skills");
+    if (!features.scheduledTasks) hiddenModules.push("automations");
+    return success(request, { ...branding, hiddenModules });
   });
-  const { authenticate, authenticateSelectedTenant } = createRequestAuthentication(service);
+  const { authenticate, authenticateSelectedTenant, identifyHuman } =
+    createRequestAuthentication(service);
 
   if (normalizedDependencies.resourceUploads !== undefined) {
     app.addContentTypeParser(
@@ -137,7 +172,14 @@ export function createApiApp(
     authenticate,
     authenticateSelectedTenant,
   );
-  registerTeamRoutes(app, normalizedDependencies, authenticate);
+  registerTeamRoutes(app, normalizedDependencies, authenticate, identifyHuman);
+  registerTeamInvitationRoutes(
+    app,
+    normalizedDependencies.teamInvitations,
+    authenticateSelectedTenant,
+    identifyHuman,
+    normalizedDependencies.teamEmailInvitations,
+  );
   registerSkillRoutes(app, normalizedDependencies.skillCenter, authenticate);
   registerEvaluationCommandRoute(app, normalizedDependencies.evaluationCommand);
   registerEvaluationAttachmentCommandRoute(app, normalizedDependencies.evaluationAttachmentCommand);
@@ -151,6 +193,9 @@ export function createApiApp(
   ) {
     registerResourceFilesystemHttp(app, {
       ...normalizedDependencies.resourceFilesystem,
+      ...(normalizedDependencies.teamRuntimeAccess === undefined
+        ? {}
+        : { teamRuntimeAccess: normalizedDependencies.teamRuntimeAccess }),
       blobs: normalizedDependencies.blobs,
     });
   }
@@ -162,7 +207,15 @@ export function createApiApp(
       normalizedDependencies.blobs === undefined
       ? undefined
       : {
-          catalog: normalizedDependencies.resourceFilesystem.catalog,
+          ...(normalizedDependencies.resourceFilesystem.resolveCloudDownload === undefined
+            ? {}
+            : {
+                resolveCloudDownload:
+                  normalizedDependencies.resourceFilesystem.resolveCloudDownload,
+              }),
+          ...(normalizedDependencies.resourceFilesystem.threadAttachments === undefined
+            ? {}
+            : { threadAttachments: normalizedDependencies.resourceFilesystem.threadAttachments }),
           blobs: normalizedDependencies.blobs,
         },
   );

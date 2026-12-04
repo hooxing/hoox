@@ -13,6 +13,18 @@ import type {
   WorkspaceRevisionCommitPort,
   WorkspaceWriteScope,
 } from "@hoox/domain";
+import type {
+  AcceptTeamInvitationResult,
+  CreateTeamEmailInvitationRequest,
+  CreateTeamLinkInvitationResult,
+  PendingTeamEmailInvitationDto,
+  TeamCapabilities,
+  TeamInvitationDto,
+  TeamInvitationListQuery,
+  TeamInvitationPreviewDto,
+  TeamInvitationProof,
+  TeamInviteRole,
+} from "@hoox/protocol";
 import type { ResourceAttachmentReference } from "@hoox/resource";
 import type { ExplicitSkillInvocation } from "@hoox/skill";
 import type { StableBlobRef } from "./blob-store.js";
@@ -282,6 +294,9 @@ export interface TeamMemberView {
   readonly userId: UserId;
   readonly role: "owner" | "admin" | "member";
   readonly joinedAt: string;
+  readonly displayName?: string | null;
+  readonly email?: string | null;
+  readonly avatarRef?: string | null;
 }
 
 export interface PersonalPersonalizationView {
@@ -332,12 +347,18 @@ export type TeamMutationResult<T> =
         | "not_authorized"
         | "conflict"
         | "last_owner"
-        | "user_not_found";
+        | "user_not_found"
+        | "team_creation_forbidden"
+        | "team_creation_limit_reached"
+        | "team_member_limit_reached";
     };
 
 /** 团队目录可跨 Tenant 枚举；具体读写仍在目标团队 Membership 与 RLS 下二次授权。 */
 export interface TeamCollaborationPort {
   listForUser(input: { readonly scope: TenantScope }): Promise<readonly TeamSummaryView[]>;
+  capabilities(input: {
+    readonly actorUserId: UserId;
+  }): Promise<Omit<TeamCapabilities, "emailInvitesAvailable"> | undefined>;
   create(input: {
     readonly scope: TenantScope;
     readonly teamId: TenantId;
@@ -364,7 +385,81 @@ export interface TeamCollaborationPort {
     readonly scope: TenantScope;
     readonly targetUserId: UserId;
   }): Promise<TeamMutationResult<undefined>>;
+  rename(input: {
+    readonly scope: TenantScope;
+    readonly displayName: string;
+  }): Promise<TeamMutationResult<TeamSummaryView>>;
+  leave(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
   dissolve(input: { readonly scope: TenantScope }): Promise<TeamMutationResult<undefined>>;
+}
+
+export type TeamInvitationResult<T> =
+  | { readonly outcome: "succeeded"; readonly value: T }
+  | {
+      readonly outcome:
+        | "not_found"
+        | "bad_request"
+        | "conflict"
+        | "rate_limited"
+        | "team_member_limit_reached"
+        | "team_invitation_revoked"
+        | "team_invitation_expired";
+    };
+
+export interface TeamInvitationPort {
+  createLink(input: {
+    readonly scope: TenantScope;
+    readonly role: TeamInviteRole;
+    readonly commandId: string;
+  }): Promise<
+    | TeamInvitationResult<CreateTeamLinkInvitationResult>
+    | { readonly outcome: "replayed"; readonly value: CreateTeamLinkInvitationResult }
+  >;
+  list(input: { readonly scope: TenantScope; readonly query: TeamInvitationListQuery }): Promise<
+    TeamInvitationResult<{
+      readonly items: readonly TeamInvitationDto[];
+      readonly nextCursor: string | null;
+    }>
+  >;
+  revoke(input: {
+    readonly scope: TenantScope;
+    readonly invitationId: string;
+  }): Promise<TeamInvitationResult<{ readonly revoked: true }>>;
+  preview(input: {
+    readonly actorUserId: UserId;
+    readonly proof: TeamInvitationProof;
+  }): Promise<TeamInvitationResult<TeamInvitationPreviewDto>>;
+  accept(input: {
+    readonly actorUserId: UserId;
+    readonly proof: TeamInvitationProof;
+  }): Promise<TeamInvitationResult<AcceptTeamInvitationResult>>;
+}
+
+export interface TeamEmailInvitationPort {
+  createEmail(input: {
+    readonly scope: TenantScope;
+    readonly email: string;
+    readonly role: CreateTeamEmailInvitationRequest["role"];
+    readonly commandId: string;
+  }): Promise<TeamInvitationResult<Extract<TeamInvitationDto, { kind: "email" }>>>;
+  resendEmail(input: {
+    readonly scope: TenantScope;
+    readonly invitationId: string;
+    readonly commandId: string;
+  }): Promise<TeamInvitationResult<Extract<TeamInvitationDto, { kind: "email" }>>>;
+  listPendingEmail(input: {
+    readonly actorUserId: UserId;
+    readonly query: TeamInvitationListQuery;
+  }): Promise<
+    TeamInvitationResult<{
+      readonly items: readonly PendingTeamEmailInvitationDto[];
+      readonly nextCursor: string | null;
+    }>
+  >;
+  ignoreEmail(input: {
+    readonly actorUserId: UserId;
+    readonly invitationId: string;
+  }): Promise<TeamInvitationResult<{ readonly ignored: true }>>;
 }
 
 export interface ForkedThreadMessage {

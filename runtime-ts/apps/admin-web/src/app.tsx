@@ -79,7 +79,11 @@ import { PlaygroundPage } from "./playground.js";
 import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
-import { extractSkillMetadataPrefill, SkillMetadataError } from "./skill-metadata.js";
+import {
+  extractSkillMetadataPrefill,
+  safeSourceUrl,
+  SkillMetadataError,
+} from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
 import { AdminStartPage } from "./start-page.js";
 import {
@@ -160,15 +164,6 @@ export function formatBytes(value: number): string {
 
 function displayDigest(value: string): string {
   return value.length > 20 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value;
-}
-
-function safeSourceUrl(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export function mergeSelectedFiles(

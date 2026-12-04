@@ -121,6 +121,7 @@ export function projectAgentControlError(error: unknown): Readonly<{
   });
 }
 const AUTOMATION_STATE_ERROR_MESSAGES = Object.freeze({
+  AUTOMATION_FEATURE_DISABLED: "定时任务当前未启用，无法执行此操作。",
   AUTOMATION_NOT_FOUND: "定时任务不存在，请检查 task_id 后重试。",
   AUTOMATION_INVALID_STATE: "当前定时任务状态不允许该操作，请刷新状态后重试。",
   AUTOMATION_KEY_CONFLICT: "同一工具调用已绑定不同请求，请重新发起一次操作。",
@@ -178,6 +179,7 @@ export function projectAutomationUpdateError(error: unknown): Readonly<{
 export interface PromptImageLoaderPort {
   load(input: {
     readonly tenantId: TenantId;
+    readonly threadId: string;
     readonly attachments: readonly UserInputAttachmentReference[];
   }): Promise<PreparedAgentUserInput["images"]>;
 }
@@ -390,6 +392,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         }
         images = await this.promptImages.load({
           tenantId: input.scope.tenantId,
+          threadId: input.scope.threadId,
           attachments: userInput.attachments,
         });
       }
@@ -407,14 +410,17 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       availableHistoryTokens: number,
       additionalVisibleTokens = 0,
     ) => {
-      const invoke = () =>
-        this.prepareRuntimeCompaction?.(
+      const invoke = async () => {
+        if (targetInput.checkProviderFeaturePolicy !== undefined)
+          await targetInput.checkProviderFeaturePolicy();
+        return this.prepareRuntimeCompaction?.(
           targetInput,
           compatibility,
           history,
           availableHistoryTokens,
           additionalVisibleTokens,
         );
+      };
       const result =
         attemptWireTraces === undefined
           ? await invoke()
@@ -1105,6 +1111,12 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               modelText: explicitSkillInstruction.modelText,
             },
           }),
+      ...(input.withPersonalizationInvocation === undefined
+        ? {}
+        : { withPersonalizationInvocation: input.withPersonalizationInvocation }),
+      ...(input.checkProviderFeaturePolicy === undefined
+        ? {}
+        : { checkProviderFeaturePolicy: input.checkProviderFeaturePolicy }),
       assertModelRequestAllowed: () => {
         if (observationRecoveryCode !== undefined) {
           throw new ModelContinuationRejectedError("tool_observation_incomplete");

@@ -2,7 +2,13 @@
 
 export type { AgentDefinitionRepositoryPort } from "../agent-definition-port.js";
 export * from "../cancel-run.js";
-export * from "../errors.js";
+export {
+  isPgUniqueViolation,
+  mapPersistenceError,
+  PersistenceError,
+  type PersistenceErrorCode,
+  PersistenceUnavailableCause,
+} from "../errors.js";
 export { PgAgentDefinitionRepository } from "../pg-agent-definition.js";
 export { PgApiKeyRepository } from "../pg-api-keys.js";
 export type { PgClientToolResults } from "../pg-client-tool-calls.js";
@@ -29,3 +35,5 @@ export {
 export * from "../runtime.js";
 export * from "../webhook-crypto.js";
 export { PgPublicUserAppRepository, UserAppSettingsError } from "../pg-user-app.js";
+
+export { PgTeamRuntimeAccess, UserAppFeatureDisabledError } from "../pg-user-app-features.js";

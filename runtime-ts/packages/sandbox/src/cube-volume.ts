@@ -71,12 +71,20 @@ export class CubeTenantResourceVolume implements TenantResourceVolumePort {
     readonly tenantId: TenantId;
     readonly signal?: AbortSignal;
   }): Promise<CubeVolumeMount> {
-    const name = volumeName(input.tenantId);
+    return this.ensureName(volumeName(input.tenantId), input.signal);
+  }
+
+  async ensureScoped(name: string, signal?: AbortSignal): Promise<CubeVolumeMount> {
+    if (!/^rfs3-[0-9a-f]{64}$/u.test(name)) {
+      throw new SandboxRuntimeError("INVALID_ARGUMENT", "受限 Cube Resource Volume 名称无效");
+    }
+    return this.ensureName(name, signal);
+  }
+
+  private ensureName(name: string, signal?: AbortSignal): Promise<CubeVolumeMount> {
     const existing = this.pending.get(name);
     if (existing !== undefined) return existing;
-    const operation = this.ensureRemote(name, input.signal).finally(() =>
-      this.pending.delete(name),
-    );
+    const operation = this.ensureRemote(name, signal).finally(() => this.pending.delete(name));
     this.pending.set(name, operation);
     return operation;
   }

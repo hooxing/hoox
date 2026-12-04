@@ -23,8 +23,15 @@ import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { PgCoreRepositories } from "./pg-core-repositories.js";
 import { PgThreadInputRouting, type PgThreadInputRoutingOptions } from "./pg-thread-input.js";
+import {
+  readScheduledTasksGate,
+  requireTeamTenantRuntime,
+  teamTenantRuntimeEnabled,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { scheduleWorkerTenantAt, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface ScheduledTaskRow extends QueryResultRow {
   readonly id: string;
@@ -45,10 +52,6 @@ interface ScheduledTaskRow extends QueryResultRow {
   readonly updated_at: Date | string;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
   return Object.freeze({
     id: row.id,
@@ -62,11 +65,11 @@ function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
     ...(row.rrule === null ? {} : { rrule: row.rrule }),
     status: row.status,
     overlapPolicy: row.overlap_policy,
-    ...(row.next_run_at === null ? {} : { nextRunAt: timestamp(row.next_run_at) }),
-    ...(row.last_run_at === null ? {} : { lastRunAt: timestamp(row.last_run_at) }),
+    ...(row.next_run_at === null ? {} : { nextRunAt: pgTimestamp(row.next_run_at) }),
+    ...(row.last_run_at === null ? {} : { lastRunAt: pgTimestamp(row.last_run_at) }),
     currentRevision: Number(row.current_revision),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
+    createdAt: pgTimestamp(row.created_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -117,6 +120,9 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
         this.pool,
         input.scope,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.scope.tenantId, false);
+          if (!(await readScheduledTasksGate(client, false)).enabled)
+            throw new UserAppFeatureDisabledError("scheduledTasks");
           const rows = await client.query<ScheduledTaskRow>(
             `SELECT * FROM scheduled_tasks
             WHERE tenant_id=$1 AND owner_user_id=$2 AND status<>'deleted'
@@ -128,6 +134,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "读取定时任务");
     }
   }
@@ -140,6 +147,9 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
       throw new TypeError("定时任务请求摘要不匹配");
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        await requireTeamTenantRuntime(client, input.scope.tenantId, false);
+        if (!(await readScheduledTasksGate(client, false)).enabled)
+          throw new UserAppFeatureDisabledError("scheduledTasks");
         if (input.createdByRunId !== undefined) {
           const source = await client.query<{ readonly origin: string }>(
             `SELECT origin FROM runs WHERE tenant_id=$1 AND id=$2 FOR SHARE`,
@@ -190,6 +200,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
         return result;
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "更新定时任务");
     }
   }
@@ -355,7 +366,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
             : normalizeRrule(input.mutation.rrule);
       const nextRunAt =
         input.mutation.firstRunAt === undefined
-          ? timestamp(currentRow.next_run_at ?? new Date())
+          ? pgTimestamp(currentRow.next_run_at ?? new Date())
           : normalizeRunAt(input.mutation.firstRunAt);
       const overlapPolicy = input.mutation.overlapPolicy ?? currentRow.overlap_policy;
       const revision = Number(currentRow.current_revision) + 1;
@@ -418,6 +429,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
 interface ClaimedOccurrence {
   readonly tenantId: string;
   readonly occurrenceId: string;
+  readonly claimId: string;
   readonly taskId: string;
   readonly revision: number;
   readonly ownerUserId: string;
@@ -476,36 +488,29 @@ export class PgScheduledTaskDueConsumer {
       const requestHash = createHash("sha256")
         .update(JSON.stringify([claim.taskId, claim.occurrenceId, inputText]))
         .digest("hex");
-      const result = await this.routing.submit({
-        scope,
-        thread: thread.entity,
-        fallbackRun,
-        inputText,
-        attachments: [],
-        mode: "follow_up",
-        fallbackToFollowUp: true,
-        idempotency: { key: `automation.${claim.occurrenceId}`, requestHash },
-      });
+      const result = await this.routing.submit(
+        {
+          scope,
+          thread: thread.entity,
+          fallbackRun,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: true,
+          idempotency: { key: `automation.${claim.occurrenceId}`, requestHash },
+        },
+        { occurrenceId: claim.occurrenceId, claimId: claim.claimId },
+      );
       if (result.outcome !== "accepted" && result.outcome !== "replayed") {
         await this.fail(claim, result.outcome, result.outcome === "key_conflict");
         return 1;
       }
-      await withTenantTransaction(this.pool, { tenantId: claim.tenantId }, async (client) => {
-        await client.query(
-          `UPDATE scheduled_task_occurrences SET state='enqueued',run_id=$3,receipt_id=$4,
-             failure_code=NULL,updated_at=clock_timestamp()
-           WHERE tenant_id=$1 AND id=$2 AND state IN ('dispatching','failed')`,
-          [
-            claim.tenantId,
-            claim.occurrenceId,
-            result.receipt.queuedRunId ?? result.receipt.targetRunId ?? null,
-            result.receipt.receiptId,
-          ],
-        );
-        await wakeWorkerTenant(client, claim.tenantId);
-      });
       return 1;
-    } catch {
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) {
+        await this.deferUnsubmitted(claim);
+        return 0;
+      }
       await this.fail(claim, "DEPENDENCY_UNAVAILABLE", false);
       return 1;
     }
@@ -513,6 +518,10 @@ export class PgScheduledTaskDueConsumer {
 
   private async claimDue(tenantId: string): Promise<ClaimedOccurrence | undefined> {
     return withTenantTransaction(this.pool, { tenantId }, async (client) => {
+      if (!(await teamTenantRuntimeEnabled(client, tenantId, false))) return undefined;
+      const { enabled, resumed_at: resumedAt } = await readScheduledTasksGate(client, true);
+      if (!enabled) return undefined;
+      const claimId = randomUUID();
       const retry = await client.query<{
         readonly occurrence_id: string;
         readonly task_id: string;
@@ -523,10 +532,12 @@ export class PgScheduledTaskDueConsumer {
         readonly target_thread_id: string;
         readonly name: string;
         readonly instruction: string;
+        readonly recurring: boolean;
       }>(
         `SELECT occurrence.id AS occurrence_id,occurrence.task_id,occurrence.task_revision,
                 occurrence.scheduled_for,occurrence.dispatch_attempts,task.owner_user_id,
-                task.target_thread_id,revision.name,revision.instruction
+                task.target_thread_id,revision.name,revision.instruction,
+                revision.rrule IS NOT NULL AS recurring
            FROM scheduled_task_occurrences occurrence
            JOIN scheduled_tasks task ON task.tenant_id=occurrence.tenant_id AND task.id=occurrence.task_id
            JOIN scheduled_task_revisions revision
@@ -536,18 +547,31 @@ export class PgScheduledTaskDueConsumer {
             AND (
               (occurrence.state='failed' AND occurrence.next_attempt_at<=clock_timestamp())
               OR (occurrence.state='dispatching' AND occurrence.updated_at<=clock_timestamp()-interval '5 minutes')
+              OR (occurrence.state IN ('dispatching','failed') AND occurrence.updated_at<$2)
             )
-            AND task.status<>'deleted'
+            AND task.status IN ('active','completed') AND task.current_revision=occurrence.task_revision
           ORDER BY occurrence.next_attempt_at,occurrence.created_at
           LIMIT 1 FOR UPDATE OF occurrence SKIP LOCKED`,
-        [tenantId],
+        [tenantId, resumedAt],
       );
       const retryRow = retry.rows[0];
       if (retryRow !== undefined) {
+        if (
+          retryRow.recurring &&
+          resumedAt !== null &&
+          Date.parse(pgTimestamp(retryRow.scheduled_for)) < resumedAt.getTime()
+        ) {
+          await client.query(
+            `UPDATE scheduled_task_occurrences SET state='skipped',dispatch_claim_id=NULL,failure_code='FEATURE_PAUSED',updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND id=$2`,
+            [tenantId, retryRow.occurrence_id],
+          );
+          return undefined;
+        }
         const attempts = Number(retryRow.dispatch_attempts) + 1;
         if (attempts > 5) {
           await client.query(
-            `UPDATE scheduled_task_occurrences SET state='skipped',failure_code='RETRY_EXHAUSTED',updated_at=clock_timestamp()
+            `UPDATE scheduled_task_occurrences SET state='skipped',dispatch_claim_id=NULL,failure_code='RETRY_EXHAUSTED',updated_at=clock_timestamp()
               WHERE tenant_id=$1 AND id=$2`,
             [tenantId, retryRow.occurrence_id],
           );
@@ -559,20 +583,21 @@ export class PgScheduledTaskDueConsumer {
           return undefined;
         }
         await client.query(
-          `UPDATE scheduled_task_occurrences SET state='dispatching',dispatch_attempts=$3,updated_at=clock_timestamp()
+          `UPDATE scheduled_task_occurrences SET state='dispatching',dispatch_attempts=$3,dispatch_claim_id=$4,updated_at=clock_timestamp()
             WHERE tenant_id=$1 AND id=$2`,
-          [tenantId, retryRow.occurrence_id, attempts],
+          [tenantId, retryRow.occurrence_id, attempts, claimId],
         );
         return Object.freeze({
           tenantId,
           occurrenceId: retryRow.occurrence_id,
+          claimId,
           taskId: retryRow.task_id,
           revision: Number(retryRow.task_revision),
           ownerUserId: retryRow.owner_user_id,
           targetThreadId: retryRow.target_thread_id,
           name: retryRow.name,
           instruction: retryRow.instruction,
-          scheduledFor: timestamp(retryRow.scheduled_for),
+          scheduledFor: pgTimestamp(retryRow.scheduled_for),
         });
       }
       const pending = await client.query<ScheduledTaskRow>(
@@ -583,15 +608,30 @@ export class PgScheduledTaskDueConsumer {
       );
       const task = pending.rows[0];
       if (task === undefined) return undefined;
-      const scheduledFor = timestamp(task.next_run_at ?? new Date());
+      const scheduledFor = pgTimestamp(task.next_run_at ?? new Date());
+      if (
+        task.rrule !== null &&
+        resumedAt !== null &&
+        Date.parse(scheduledFor) < resumedAt.getTime()
+      ) {
+        const next = nextScheduledRunAt(scheduledFor, task.rrule, resumedAt.toISOString());
+        if (next === undefined) throw new TypeError("周期任务缺少下次执行时间");
+        await client.query(
+          `UPDATE scheduled_tasks SET next_run_at=$3,updated_at=clock_timestamp()
+            WHERE tenant_id=$1 AND id=$2`,
+          [tenantId, task.id, next],
+        );
+        await scheduleWorkerTenantAt(client, tenantId, new Date(next));
+        return undefined;
+      }
       const occurrenceId = `occurrence-${randomUUID()}`;
       const inserted = await client.query<{ readonly id: string }>(
         `INSERT INTO scheduled_task_occurrences(
-           tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts
-         ) VALUES ($1,$2,$3,$4,$5,'dispatching',1)
+           tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts,dispatch_claim_id
+         ) VALUES ($1,$2,$3,$4,$5,'dispatching',1,$6)
          ON CONFLICT (tenant_id,task_id,scheduled_for) DO NOTHING
          RETURNING id`,
-        [tenantId, occurrenceId, task.id, Number(task.current_revision), scheduledFor],
+        [tenantId, occurrenceId, task.id, Number(task.current_revision), scheduledFor, claimId],
       );
       const nextRunAt = nextScheduledRunAt(scheduledFor, task.rrule ?? undefined);
       await client.query(
@@ -611,6 +651,7 @@ export class PgScheduledTaskDueConsumer {
       return Object.freeze({
         tenantId,
         occurrenceId,
+        claimId,
         taskId: task.id,
         revision: Number(task.current_revision),
         ownerUserId: task.owner_user_id,
@@ -622,14 +663,30 @@ export class PgScheduledTaskDueConsumer {
     });
   }
 
+  private async deferUnsubmitted(claim: ClaimedOccurrence): Promise<void> {
+    await withTenantTransaction(this.pool, { tenantId: claim.tenantId }, async (client) => {
+      const deferred = await client.query(
+        `UPDATE scheduled_task_occurrences SET state='failed',dispatch_claim_id=NULL,
+           dispatch_attempts=dispatch_attempts-1,next_attempt_at=clock_timestamp(),
+           failure_code='FEATURE_PAUSED',updated_at=clock_timestamp()
+         WHERE tenant_id=$1 AND id=$2 AND state='dispatching' AND dispatch_claim_id=$3 AND run_id IS NULL`,
+        [claim.tenantId, claim.occurrenceId, claim.claimId],
+      );
+      if (deferred.rowCount === 1) await wakeWorkerTenant(client, claim.tenantId);
+    });
+  }
+
   private async fail(claim: ClaimedOccurrence, code: string, terminal: boolean): Promise<void> {
     await withTenantTransaction(this.pool, { tenantId: claim.tenantId }, async (client) => {
-      await client.query(
-        `UPDATE scheduled_task_occurrences SET state='failed',failure_code=$3,
+      if (!(await teamTenantRuntimeEnabled(client, claim.tenantId, false))) return;
+      if (!(await readScheduledTasksGate(client, false)).enabled) return;
+      const failed = await client.query(
+        `UPDATE scheduled_task_occurrences SET state='failed',failure_code=$3,dispatch_claim_id=NULL,
            next_attempt_at=clock_timestamp()+interval '1 minute',updated_at=clock_timestamp()
-         WHERE tenant_id=$1 AND id=$2`,
-        [claim.tenantId, claim.occurrenceId, code],
+         WHERE tenant_id=$1 AND id=$2 AND state='dispatching' AND dispatch_claim_id=$4`,
+        [claim.tenantId, claim.occurrenceId, code, claim.claimId],
       );
+      if (failed.rowCount !== 1) return;
       if (terminal) {
         await client.query(
           `UPDATE scheduled_tasks SET status='paused',updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`,

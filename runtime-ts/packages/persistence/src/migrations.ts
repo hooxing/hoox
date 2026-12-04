@@ -59,6 +59,23 @@ const verifyOnlyMigrations = new Map<number, string>([
   [53, "admin_published_skill_count"],
   [54, "admin_statistics_skill_rls"],
   [55, "user_app_settings"],
+  [56, "user_app_feature_settings"],
+  [57, "personalization_feature_gate"],
+  [58, "team_policy_and_members"],
+  [59, "team_link_invitations"],
+  [60, "team_link_read_scope"],
+  [61, "skill_center_feature_gate"],
+  [62, "scheduled_task_feature_gate"],
+  [63, "team_runtime_feature_gate"],
+  [64, "team_mailbox_proof"],
+  [65, "team_email_invitations"],
+  [66, "team_invitation_mail_delivery"],
+  [67, "cloud_drive_feature_gate"],
+  [68, "thread_attachment_uploads"],
+  [69, "thread_sandbox_resource_access"],
+  [70, "run_effect_feature_fence"],
+  [71, "run_feature_policy_pause"],
+  [72, "team_invitation_mail_configuration_projection"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -194,6 +211,12 @@ export async function migrateUpWithReport(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
+      await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
+        options.teamCoordinatorRole,
+      ]);
       await client.query("SELECT set_config('app.worker_coordinator_role', $1, true)", [
         options.workerCoordinatorRole,
       ]);
@@ -279,6 +302,12 @@ export async function migrateDown(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
+      await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
+        options.teamCoordinatorRole,
+      ]);
       await client.query("SELECT set_config('app.worker_coordinator_role', $1, true)", [
         options.workerCoordinatorRole,
       ]);

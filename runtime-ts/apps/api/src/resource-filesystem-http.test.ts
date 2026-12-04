@@ -7,6 +7,7 @@ import {
   type HistoryFilesystemFile,
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
+  type ScopedResourceVolumeAccess,
 } from "@hoox/resource";
 import type {
   SkillContentStore,
@@ -100,6 +101,85 @@ describe("Resource WebDAV HTTP 边界", () => {
     expect(response.statusCode).toBe(207);
     expect(response.body).toContain("resource-http-test");
     expect(response.body).toContain("/v1/resource-filesystem/skills/");
+    await fixture.app.close();
+  });
+
+  it("受限卷按需打开当前附件且大目录只读元数据；旧代与其他对话路径拒绝", async () => {
+    let access: ScopedResourceVolumeAccess | undefined = {
+      tenantId: tenant,
+      threadId: "thread-history-test",
+      cloudDrive: false,
+      historyEnabled: true,
+      agentSkillPackages: [["code-review", "1.2.3"]],
+    };
+    const fixture = await appFixture(undefined, undefined, async () => access, 530);
+    const headers = { authorization: `Bearer ${fixture.scopedToken}`, depth: "1" };
+    const request = (url: string, method: "GET" | "HEAD" | "PROPFIND" = "GET") =>
+      fixture.app.inject({
+        method: method as "GET",
+        url: `/v1/resource-filesystem${url}`,
+        headers,
+      });
+    try {
+      const root = await request("/", "PROPFIND");
+      expect(root.statusCode).toBe(207);
+      expect(root.body).toContain("resource-large-529");
+      expect(fixture.getBytes).not.toHaveBeenCalled();
+      expect((await request("/.thread-files/thread-other/files", "PROPFIND")).statusCode).toBe(404);
+      expect((await request("/skills/code-review/_metadata.json")).statusCode).toBe(404);
+      expect((await request("/skills/code-review/1.2.3/SKILL.md")).statusCode).toBe(200);
+      const path = `/.thread-files/thread-history-test/files/${encodeURIComponent(historyEntryName)}`;
+      expect((await request(path, "HEAD")).statusCode).toBe(200);
+      expect(fixture.getBytes).not.toHaveBeenCalled();
+      expect((await request(path)).body).toBe("abcdef");
+      expect(fixture.getBytes).toHaveBeenCalledOnce();
+      fixture.getBytes.mockImplementationOnce(async () => {
+        access = undefined;
+        return new TextEncoder().encode("abcdef");
+      });
+      expect((await request(path)).statusCode).toBe(403);
+      expect((await request("/", "PROPFIND")).statusCode).toBe(403);
+    } finally {
+      await fixture.app.close();
+    }
+  });
+
+  it("旧 Tenant 挂载逐次复核，不能靠直达路径读取停用的云盘或技能", async () => {
+    let policy = { cloudDrive: true, skillCenter: true };
+    const fixture = await appFixture(undefined, async () => policy);
+    const headers = { authorization: `Bearer ${fixture.hostToken}`, depth: "1" };
+    const resourcePath =
+      "/v1/resource-filesystem/resource-http-test/version-http-test/" +
+      encodeURIComponent(file.name);
+    const skillPath = "/v1/resource-filesystem/skills/code-review/1.2.3/SKILL.md";
+    expect(
+      (await fixture.app.inject({ method: "HEAD", url: resourcePath, headers })).statusCode,
+    ).toBe(200);
+    policy = { cloudDrive: false, skillCenter: false };
+    const root = await fixture.app.inject({
+      method: "PROPFIND" as "GET",
+      url: "/v1/resource-filesystem/",
+      headers,
+    });
+    expect(root.statusCode).toBe(207);
+    expect(root.body).not.toContain("resource-http-test");
+    expect(root.body).not.toContain("/skills/");
+    for (const method of ["GET", "HEAD", "PROPFIND" as "GET"] as const) {
+      for (const url of [
+        resourcePath,
+        skillPath,
+        "/v1/resource-filesystem/history",
+        "/v1/resource-filesystem/.thread-files/thread-history-test/files",
+      ]) {
+        expect((await fixture.app.inject({ method, url, headers })).statusCode).toBe(403);
+      }
+    }
+    expect(fixture.getBytes).not.toHaveBeenCalled();
+    expect(fixture.readSkill).not.toHaveBeenCalled();
+    policy = { cloudDrive: false, skillCenter: true };
+    expect((await fixture.app.inject({ method: "HEAD", url: skillPath, headers })).statusCode).toBe(
+      200,
+    );
     await fixture.app.close();
   });
 
@@ -302,7 +382,12 @@ describe("Resource WebDAV HTTP 边界", () => {
   });
 });
 
-async function appFixture(history?: HistoryFilesystemCatalog) {
+async function appFixture(
+  history?: HistoryFilesystemCatalog,
+  readFeaturePolicy?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>,
+  resolveVolume?: (name: string) => Promise<ScopedResourceVolumeAccess | undefined>,
+  extraAttachments = 0,
+) {
   const capabilities = createResourceFilesystemCapabilityCodec({
     secret: "resource-filesystem-http-test-key-32-bytes",
     now: () => 1_000,
@@ -389,12 +474,31 @@ async function appFixture(history?: HistoryFilesystemCatalog) {
     catalog,
     blobs,
     capabilities,
+    ...(resolveVolume === undefined
+      ? {}
+      : {
+          scopedVolume: { resolve: resolveVolume },
+          currentFiles: {
+            resolveCurrentThreadFile: async (input) => catalog.resolve(input),
+            listCurrentThreadFiles: async () => [
+              { ...file, historyEntryName },
+              ...Array.from({ length: extraAttachments }, (_, index) => ({
+                ...file,
+                resourceId: resourceId(`resource-large-${index}`),
+                path: `/resources/resource-large-${index}/version-http-test/large-${index}.txt`,
+                name: `large-${index}.txt`,
+                sizeBytes: 16 * 1024 * 1024,
+              })),
+            ],
+          },
+        }),
+    ...(readFeaturePolicy === undefined ? {} : { readFeaturePolicy }),
     ...(history === undefined ? {} : { history }),
     skills: { catalog: skillCatalog, contents: skillContents },
   });
   app.setErrorHandler((error, _request, reply) => {
     const status = (error as { readonly statusCode?: number }).statusCode;
-    void reply.status(status === 401 ? 401 : 500).send();
+    void reply.status(status === 401 || status === 403 ? status : 500).send();
   });
   await app.ready();
   return {
@@ -407,5 +511,6 @@ async function appFixture(history?: HistoryFilesystemCatalog) {
       ttlSeconds: 60,
     }),
     hostToken: capabilities.issueHostVolume({ tenantId: tenant }),
+    scopedToken: capabilities.issueScopedHostVolume({ name: `rfs3-${"a".repeat(64)}` }),
   };
 }

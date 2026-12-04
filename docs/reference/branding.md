@@ -12,17 +12,13 @@
 | `logoDataUrl` | `null` | 仅 PNG / JPEG / WebP Base64 data URL，解码后最多 48 KiB，校验 MIME 与文件签名；SVG 和远程 URL 一律拒绝 |
 | `primaryColor` | `null` | 仅 `#RRGGBB`，大小写均可；`null` 不覆盖既有主题；主按钮三态与自动黑/白前景至少 4.5:1 对比度 |
 | `footerLinks` | `[]` | 最多 5 项；每项仅 `text`（非空、最多 60 字符）和 `url`（最多 2048 字符）；HTTPS 禁止凭据，mailto 必须含收件地址且禁止查询、片段和 CR/LF 注入；不接受 HTTP、相对路径或其他协议 |
-| `hiddenModules` | `[]` | 去重的白名单枚举，见下表；不是权限控制 |
+| `hiddenModules` | `[]` | 去重的枚举，见下文；公开兼容值不作为权限依据 |
 
 `logoDataUrl=null` 使用默认图标；定制产品名且没有自定义 Logo 时，工作台横版字标改为产品名纯文本，不继续展示 Hoox 字标。产品名和 Logo 均未配置时保留原有图片 DOM。页脚为空时不添加页脚 DOM。Logo 以普通图片展示，不使用 SVG 内联、`object`、`iframe` 或 HTML 注入。
 
-| 模块枚举 | 隐藏范围 |
-| --- | --- |
-| `team_spaces` | 团队切换/任务列表、团队中心与管理入口、云盘的团队来源、个性化的团队入口 |
-| `artifacts` | Run 回复下方的集中交付文件面板；不改写已有回复或其中的文件引用 |
-| `history_files` | 云盘入口与弹窗、输入框历史文件检索/选择；本地上传不受影响 |
-| `skills` | 技能中心入口和弹窗；不改变 Agent 已启用的 Skill |
-| `automations` | 定时任务入口和弹窗；不会暂停已创建的任务 |
+品牌设置独立保存的模块只有 `artifacts`，用于隐藏 Run 回复下方的集中交付面板，不改写已保存的回复或文件引用。团队、云盘、技能中心和定时任务由[用户端功能开关](../specs/user-app-team-api.md#关闭后的作用范围)控制。公开品牌响应为旧客户端保留 `team_spaces`、`history_files`、`skills`、`automations`，它们由有效功能开关派生；后台保存品牌时传入这些旧值不会更改功能开关。
+
+旧部署升级时会把这四类已隐藏的模块转为关闭对应功能，并只移除这四项历史品牌记录；其他品牌设置不变。
 
 ## HTTP 接口
 

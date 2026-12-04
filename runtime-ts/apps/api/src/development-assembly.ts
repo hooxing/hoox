@@ -25,21 +25,22 @@ import {
 } from "@hoox/resource";
 import { SkillCenterService } from "@hoox/skill";
 import {
-  startDevelopmentResourceFsProxy,
   type RunningDevelopmentResourceFsProxy,
+  startDevelopmentResourceFsProxy,
 } from "../development-resourcefs-proxy.mjs";
 import { createApiApp } from "./app.js";
 import { createApiCreateCapability } from "./capabilities.js";
 import { createThreadCursorCodec, parseThreadCursorSigningKeys } from "./cursor.js";
 import { createDevelopmentAuthResolver } from "./development-auth.js";
-import { createEmbeddedIdentityAuthService } from "./embedded-identity-auth.js";
-import { createLocalAccountAuthService } from "./local-account-auth.js";
 import {
   assertDevelopmentPrincipalsIsolated,
   assertDevelopmentPublicObjectStorageEndpoint,
   normalizeDevelopmentLoopbackHost,
 } from "./development-boundary.js";
+import { createEmbeddedIdentityAuthService } from "./embedded-identity-auth.js";
+import { createLocalAccountAuthService } from "./local-account-auth.js";
 import type { ApiProcessConfiguration } from "./process-entry.js";
+import { createTeamInvitationMail } from "./team-invitation-mail.js";
 
 const cursorTtlMilliseconds = 15 * 60_000;
 const cursorMaximumTtlMilliseconds = 60 * 60_000;
@@ -229,6 +230,12 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
         secret: configuration.identityAuth.secret,
         trustedOrigins: configuration.identityAuth.trustedOrigins,
       });
+      const teamInvitationMail = createTeamInvitationMail({
+        persistence,
+        configurations: persistence.identityConfigurations,
+        secret: configuration.identityAuth.secret,
+        publicOrigin: configuration.identityAuth.baseURL,
+      });
       app = createApiApp(
         {
           auth:
@@ -242,6 +249,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           localAccounts,
           publicBranding: new PgPublicBrandingRepository(persistence.identityDatabase),
           publicUserApp: new PgPublicUserAppRepository(persistence.identityDatabase),
+          readUserAppFeaturePolicy: persistence.userAppFeatures,
           installation: {
             repository: new PgInstallationRepository(persistence.identityDatabase),
             administratorAccounts: createLocalAccountAuthService({
@@ -256,6 +264,9 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           },
           localAccountPasswordRoutes: principals !== undefined,
           embeddedIdentity,
+          ...(teamInvitationMail === undefined
+            ? {}
+            : { teamEmailInvitations: teamInvitationMail.dependencies }),
           ...(configuration.demoAdminUserId === undefined
             ? {}
             : { demoAdminUserId: configuration.demoAdminUserId }),
@@ -269,9 +280,13 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
+          teamRuntimeAccess: persistence.teamRuntimeAccess,
           ...(persistence.teamCollaboration === undefined
             ? {}
             : { teamCollaboration: persistence.teamCollaboration }),
+          ...(persistence.teamInvitations === undefined
+            ? {}
+            : { teamInvitations: persistence.teamInvitations }),
           threadForks: persistence.threadForks,
           createCapability: createApiCreateCapability({
             threadCreation: persistence.threadCreation,
@@ -293,6 +308,12 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           skillCenter: new SkillCenterService(persistence.skillCenter),
           resourceFilesystem: {
             catalog: persistence.resourceFilesystem,
+            currentFiles: persistence.resourceFilesystem,
+            scopedVolume: persistence.sandboxResourceVolumes,
+            readFeaturePolicy: persistence.userAppFeatures,
+            resolveCloudDownload: (input) =>
+              persistence.resourceFilesystem.resolveCloudDownload(input),
+            threadAttachments: persistence.resourceFilesystem,
             capabilities: resourceFilesystemCapabilities,
             ...(configuration.historyFilesystemEnabled
               ? { history: persistence.resourceFilesystem }
@@ -320,6 +341,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
         { logger: true },
       );
       await persistence.probe();
+      teamInvitationMail?.start(app);
       await app.listen({ host: listenHost, port: configuration.listenPort });
       if (configuration.developmentResourceFilesystemProxy !== undefined) {
         resourceFilesystemProxy = await startDevelopmentResourceFsProxy(

@@ -1,7 +1,7 @@
 import type { PromotionCapabilityVerifier, ResourceCatalog } from "@hoox/resource";
 import type { BlobStore } from "./blob-store.js";
-import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
 import { PersistenceError } from "./errors.js";
+import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
 import type { MigrationDownOptions, MigrationRecord } from "./migrations.js";
 import { migrateDown, migrateUp } from "./migrations.js";
 import {
@@ -30,6 +30,7 @@ import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
 import { PgPlaygroundRepository } from "./pg-playground.js";
 import { PgResourceFilesystemCatalog } from "./pg-resource-filesystem.js";
+import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import {
   PgResourceCatalog,
   PgResourcePromotionRepository,
@@ -44,8 +45,11 @@ import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "./pg-skill-filesystem.js";
 import { PgTeamCollaborationRepository, PgThreadForkRepository } from "./pg-team-collaboration.js";
+import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js";
+import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
+import { PgTeamRuntimeAccess, readUserAppFeatures } from "./pg-user-app-features.js";
 import type {
   ArchiveThreadCommandPort,
   CoreRepositories,
@@ -62,6 +66,7 @@ import {
   probePostgres,
   withTenantTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 import { PgThreadContextReadRepository } from "./thread-context.js";
 import { PgThreadContinuityReadRepository } from "./thread-continuity.js";
 
@@ -118,6 +123,10 @@ export interface ApiPersistenceRuntime {
   readonly renamePersonalThread: RenamePersonalThreadCommandPort;
   readonly threadCreation: PgThreadCreation;
   readonly teamCollaboration?: PgTeamCollaborationRepository;
+  readonly teamInvitations?: PgTeamLinkInvitationRepository;
+  readonly teamInvitationMailOutbox?: PgTeamInvitationMailOutbox;
+  readonly teamRuntimeAccess: PgTeamRuntimeAccess;
+  userAppFeatures(): ReturnType<typeof readUserAppFeatures>;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
@@ -127,6 +136,7 @@ export interface ApiPersistenceRuntime {
   readonly resourceCatalog: PgResourceCatalog;
   readonly resourceUploads: PgResourceUploadRepository;
   readonly resourceFilesystem: PgResourceFilesystemCatalog;
+  readonly sandboxResourceVolumes: PgSandboxResourceVolumes;
   readonly threadContinuity: ThreadContinuityReadPort;
   readonly skillCenter: PgSkillCenterRepository;
   readonly skillFilesystem: PgSkillFilesystemCatalog;
@@ -159,6 +169,8 @@ export function createApiPersistenceRuntime(
     options.teamCoordinator === undefined ? undefined : createPostgresPool(options.teamCoordinator);
   return Object.freeze({
     repositories: new PgCoreRepositories(pool),
+    teamRuntimeAccess: new PgTeamRuntimeAccess(pool),
+    userAppFeatures: () => readUserAppFeatures(pool),
     clientToolResults: new PgClientToolResults(pool),
     evaluationCommand: new PgEvaluationCommand(pool),
     evaluationCommandWithAttachments(attachments: EvaluationProtectedAttachmentMaterializer) {
@@ -178,7 +190,11 @@ export function createApiPersistenceRuntime(
     threadCreation: new PgThreadCreation(pool),
     ...(teamCoordinatorPool === undefined
       ? {}
-      : { teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool) }),
+      : {
+          teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool),
+          teamInvitations: new PgTeamLinkInvitationRepository(teamCoordinatorPool),
+          teamInvitationMailOutbox: new PgTeamInvitationMailOutbox(teamCoordinatorPool),
+        }),
     threadForks: new PgThreadForkRepository(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool, {
       serialQueueV2Enabled: options.serialQueueV2Enabled ?? false,
@@ -201,6 +217,7 @@ export function createApiPersistenceRuntime(
     resourceCatalog: new PgResourceCatalog(pool),
     resourceUploads: new PgResourceUploadRepository(pool),
     resourceFilesystem: new PgResourceFilesystemCatalog(pool),
+    sandboxResourceVolumes: new PgSandboxResourceVolumes(pool),
     threadContinuity: new PgThreadContinuityReadRepository(pool),
     skillCenter: new PgSkillCenterRepository(pool),
     skillFilesystem: new PgSkillFilesystemCatalog(pool),
@@ -288,10 +305,7 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
               sequence: Number(event.sequence),
               kind: event.kind,
               payload: event.payload,
-              occurredAt:
-                event.occurred_at instanceof Date
-                  ? event.occurred_at.toISOString()
-                  : new Date(event.occurred_at).toISOString(),
+              occurredAt: pgTimestamp(event.occurred_at),
             })),
           } as const;
         },
@@ -393,14 +407,8 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
               name: row.name,
               mediaType: row.media_type,
               sizeBytes: Number(row.size),
-              createdAt:
-                row.created_at instanceof Date
-                  ? row.created_at.toISOString()
-                  : new Date(row.created_at).toISOString(),
-              updatedAt:
-                row.updated_at instanceof Date
-                  ? row.updated_at.toISOString()
-                  : new Date(row.updated_at).toISOString(),
+              createdAt: pgTimestamp(row.created_at),
+              updatedAt: pgTimestamp(row.updated_at),
               authorizationRevision: row.authorization_revision,
               blob: {
                 kind: "stable" as const,

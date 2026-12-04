@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mailer = vi.hoisted(() => ({
   createTransport: vi.fn(),
-  sendMail: vi.fn(async () => undefined),
+  sendMail: vi.fn(async () => ({ accepted: ["user@example.com"] })),
 }));
 
 vi.mock("nodemailer", () => ({
@@ -234,6 +234,49 @@ describe("身份配置", () => {
     await expect(
       disabledOptions.databaseHooks?.user?.create?.before?.({ emailVerified: false } as never),
     ).resolves.toMatchObject({ data: { emailVerified: true } });
+  });
+
+  it("只有实际邮箱 OTP 验证回调才写邮箱证明，不信用兼容注册标志", async () => {
+    const query = vi.fn(async () => ({ rowCount: 1 }));
+    const built = createEmbeddedBetterAuthOptions({
+      database: { query } as never,
+      baseURL: "https://app.example.invalid",
+      secret,
+      configuration: {
+        ...emptyIdentityConfiguration(),
+        emailVerificationEnabled: true,
+        emailFromAddress: "no-reply@example.invalid",
+        smtpHost: "smtp.example.invalid",
+        smtpUsername: "mailer@example.invalid",
+      },
+      secrets: { providerSecrets: {}, smtpPassword: "synthetic-smtp-password" },
+    });
+    const user = {
+      id: "auth_subject",
+      email: "buyer@example.invalid",
+      emailVerified: true,
+      name: "采购员",
+      createdAt: new Date(0),
+      updatedAt: new Date(1),
+    };
+    const callback = built.emailVerification.afterEmailVerification;
+    await callback(user, undefined);
+    await callback(user, new Request("https://app.example.invalid/api/auth/verify-email"));
+    await callback(
+      user,
+      new Request("https://app.example.invalid/api/auth/email-otp/verify-email"),
+    );
+    expect(query).not.toHaveBeenCalled();
+    const verify = new Request("https://app.example.invalid/api/auth/email-otp/verify-email", {
+      method: "POST",
+    });
+    await callback({ ...user, emailVerified: false }, verify);
+    expect(query).not.toHaveBeenCalled();
+    await callback(user, verify);
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("better_auth_mailbox_proofs"),
+      [user.id, user.email, user.updatedAt],
+    );
   });
 
   it("手机号登录只接受公网 HTTPS 短信 Webhook", () => {

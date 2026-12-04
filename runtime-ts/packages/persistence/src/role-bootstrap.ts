@@ -16,9 +16,42 @@ const tablePrivileges = [
   "REFERENCES",
   "TRIGGER",
 ] as const;
+const teamLinkTables = [
+  "team_link_invitations",
+  "team_link_invitation_acceptances",
+  "team_invitation_rate_limits",
+] as const;
+const teamDeliveryViews = [
+  "team_invitation_mail_delivery_scope",
+  "team_invitation_mail_delivery_queue",
+  "team_invitation_mail_owned_lease",
+] as const;
+const teamEmailViews = [
+  "team_invitation_actor_mailbox",
+  "team_invitation_email_pending_count",
+] as const;
+const teamEmailTables = ["team_invitation_mail_outbox", "team_invitation_mail_limits"] as const;
+const teamLinkViews = ["team_link_invitation_join_proof", "team_link_inviter_display"] as const;
+
+const teamLinkScopeViews = ["team_link_scope_proof", "team_link_member_totals"] as const;
+
 const runtimePublicReadOnlyViews = [
   ["platform_branding", "public_branding"],
   ["user_app_settings", "public_user_app_settings"],
+  ["user_app_feature_settings", "public_user_app_features"],
+] as const;
+const featureSettingsColumns = [
+  "teams",
+  "personalization",
+  "cloud_drive",
+  "scheduled_tasks",
+  "skill_center",
+  "creation_mode",
+  "max_teams_per_creator",
+  "max_members_per_team",
+  "generation",
+  "updated_by",
+  "updated_at",
 ] as const;
 const sequencePrivileges = ["USAGE", "SELECT", "UPDATE"] as const;
 const migrationTable = "runtime_schema_migrations";
@@ -1568,6 +1601,8 @@ export async function activeTablePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeTablePolicy);
+  if (await tableExists(client, schema, "sandbox_resource_volumes"))
+    policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.admin_access_tokens',$1::text)) IS NOT NULL AND to_regclass(format('%I.admin_access_token_audits',$1::text)) IS NOT NULL AS present",
     [schema],
@@ -1615,6 +1650,8 @@ export async function activeTablePolicy(
   if (!(await hasThreadInputRoutingState(client, schema))) {
     for (const table of threadInputRoutingTables) policy.delete(table);
   }
+  if (await tableExists(client, schema, "thread_attachment_uploads"))
+    policy.set("thread_attachment_uploads", new Set(["SELECT", "INSERT"]));
   if (!(await hasHistoryFilesystemState(client, schema))) {
     for (const table of historyFilesystemTables) policy.delete(table);
   }
@@ -1708,6 +1745,9 @@ export async function activeTablePolicy(
   }
   if (!(await hasEmbeddedIdentityState(client, schema))) {
     for (const table of embeddedIdentityTables) policy.delete(table);
+  }
+  if (await tableExists(client, schema, "better_auth_mailbox_proofs")) {
+    policy.set("better_auth_mailbox_proofs", new Set(["SELECT", "INSERT", "UPDATE"]));
   }
   if (await hasExternalToolState(client, schema)) {
     for (const table of [
@@ -1825,7 +1865,29 @@ export async function activeTablePolicy(
     policy.set("migration_0055_rollback_payload", new Set());
     policy.delete("agent_definition_tenants");
   }
+  if (await tableExists(client, schema, "team_link_invitations"))
+    for (const relation of teamLinkTables) policy.set(relation, new Set());
+  if (await tableExists(client, schema, "team_invitation_mail_outbox"))
+    for (const relation of teamEmailTables) policy.set(relation, new Set());
+  if (await tableExists(client, schema, "user_app_feature_settings")) {
+    policy.set("user_app_feature_settings", new Set());
+    policy.set("user_app_feature_settings_audits", new Set());
+    policy.set("team_creator_allowlist", new Set());
+  }
   return policy;
+}
+
+async function hasRunFeaturePauseColumn(client: PoolClient, schema: string): Promise<boolean> {
+  const {
+    rows: [result],
+  } = await client.query<{ readonly present: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema=$1 AND table_name='execution_attempts' AND column_name='feature_pause_reason'
+     ) AS present`,
+    [schema],
+  );
+  return result?.present === true;
 }
 
 export async function activeColumnUpdatePolicy(
@@ -1833,6 +1895,18 @@ export async function activeColumnUpdatePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeColumnUpdatePolicy);
+  if (await tableExists(client, schema, "user_app_scheduled_tasks_gate"))
+    policy.set(
+      "scheduled_task_occurrences",
+      new Set([...(policy.get("scheduled_task_occurrences") ?? []), "dispatch_claim_id"]),
+    );
+  if (await hasRunFeaturePauseColumn(client, schema)) {
+    const columns = new Set(policy.get("execution_attempts"));
+    columns.add("feature_pause_reason");
+    policy.set("execution_attempts", columns);
+  }
+  if (await tableExists(client, schema, "thread_attachment_uploads"))
+    policy.set("thread_attachment_uploads", new Set(["first_thread_id"]));
   if (await hasRunFeedback(client, schema))
     policy.set("run_feedback", new Set(["rating", "comment", "updated_at"]));
   if (await hasClientTools(client, schema)) {
@@ -2703,8 +2777,11 @@ async function activeTeamCoordinatorTablePolicy(
   // Team Coordinator 只为解散时的批量取消入队：订阅表仅有列级 SELECT（见 grantWebhookAccess），
   // Outbox 只保留继承自 Runtime 的 INSERT。
   policy.delete("tenant_webhooks");
+  policy.delete("thread_attachment_uploads");
+  policy.delete("sandbox_resource_volumes");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
+  policy.delete("better_auth_mailbox_proofs");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
     policy.set("team_personalization_settings", new Set(["SELECT", "INSERT"]));
@@ -2712,6 +2789,10 @@ async function activeTeamCoordinatorTablePolicy(
   if (await hasAgentEvaluationImportState(client, schema)) {
     policy.set("agent_evaluation_materialization_staging", new Set());
   }
+  if (await tableExists(client, schema, "team_link_invitations"))
+    for (const relation of teamLinkTables) policy.set(relation, new Set(["SELECT", "INSERT"]));
+  if (await tableExists(client, schema, "team_invitation_mail_outbox"))
+    for (const relation of teamEmailTables) policy.set(relation, new Set(["SELECT", "INSERT"]));
   return policy;
 }
 
@@ -2721,8 +2802,17 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   if (!(await hasTeamCollaborationState(client, schema))) return new Map();
   const policy = new Map(await activeColumnUpdatePolicy(client, schema));
+  if (policy.has("scheduled_task_occurrences")) {
+    const occurrenceColumns = new Set(policy.get("scheduled_task_occurrences"));
+    occurrenceColumns.delete("dispatch_claim_id");
+    policy.set("scheduled_task_occurrences", occurrenceColumns);
+  }
+  const attemptColumns = new Set(policy.get("execution_attempts"));
+  attemptColumns.delete("feature_pause_reason");
+  policy.set("execution_attempts", attemptColumns);
   // 显式移除 Webhook 表：Team Coordinator 不得改写订阅密文、停用状态或任何 Outbox 列。
   policy.delete("tenant_webhooks");
+  policy.delete("thread_attachment_uploads");
   policy.delete("webhook_outbox");
   if (await hasAgentEvaluationImportState(client, schema)) {
     policy.set("agent_evaluation_materialization_staging", new Set());
@@ -2737,6 +2827,28 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
       "team_personalization_settings",
       new Set(["content", "version", "updated_by_user_id", "updated_at"]),
     );
+  }
+  if (await tableExists(client, schema, "team_actor_policy")) {
+    policy.set(
+      "tenants",
+      new Set([...(policy.get("tenants") ?? []), "display_name", "team_dissolved_at"]),
+    );
+    policy.set("team_member_directory", new Set(["role", "status", "updated_at", "display_name"]));
+  }
+  if (await tableExists(client, schema, "team_link_invitations")) {
+    policy.set("team_link_invitations", new Set(["revoked_at"]));
+    policy.set("team_invitation_rate_limits", new Set(["bucket", "hits"]));
+  }
+  if (await tableExists(client, schema, "team_invitation_mail_outbox")) {
+    policy.set("team_link_invitations", new Set(["revoked_at", "accepted_user_id", "ignored_at"]));
+    policy.set("team_invitation_mail_limits", new Set(["bucket", "hits"]));
+  }
+  if (await tableExists(client, schema, "team_invitation_mail_delivery_scope")) {
+    policy.set(
+      "team_link_invitations",
+      new Set(["revoked_at", "accepted_user_id", "ignored_at", "token_digest"]),
+    );
+    policy.set("team_invitation_mail_outbox", new Set(["status", "lease_id", "lease_until"]));
   }
   return policy;
 }
@@ -2755,6 +2867,107 @@ async function grantTeamCoordinatorAccess(
     await client.query(
       `GRANT ${[...privileges].join(", ")} ON TABLE ${schema}.${quoteIdentifier(table)} TO ${role}`,
     );
+  }
+  if (await tableExists(client, context.schema, "user_app_personalization_gate")) {
+    const runtime = quoteIdentifier(context.runtimeRole);
+    await client.query(
+      `GRANT SELECT ON ${schema}.user_app_personalization_gate TO ${role},${runtime}`,
+    );
+  }
+  if (await tableExists(client, context.schema, "team_actor_policy")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`
+      ALTER POLICY team_allowlist_actor_projection ON ${schema}.team_creator_allowlist TO ${migrator};
+      ALTER POLICY team_tenant_creator_projection ON ${schema}.tenants TO ${migrator};
+      ALTER POLICY team_user_account_profile_projection ON ${schema}.user_accounts TO ${migrator};
+      ALTER POLICY team_tenant_mutation_actor ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_directory_self_leave ON ${schema}.team_member_directory TO ${role};
+      ALTER VIEW ${schema}.team_actor_policy OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_actor_personal_tenant OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_actor_creations OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_active_member_profiles OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.team_actor_policy,${schema}.team_actor_personal_tenant,${schema}.team_actor_creations,${schema}.team_active_member_profiles TO ${role}
+    `);
+  }
+  if (await tableExists(client, context.schema, "team_link_invitations")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(
+      `ALTER POLICY team_link_invitation_view_proof ON ${schema}.team_link_invitations TO ${migrator}`,
+    );
+    for (const [table, policies] of [
+      [
+        "team_link_invitations",
+        [
+          "team_link_invitation_exact_read",
+          "team_link_invitation_exact_lock",
+          "team_link_invitation_manager_read",
+          "team_link_invitation_manager_insert",
+          "team_link_invitation_manager_revoke",
+        ],
+      ],
+      ["team_link_invitation_acceptances", ["team_link_invitation_own_acceptance"]],
+      ["team_invitation_rate_limits", ["team_invitation_own_rate_limits"]],
+      ["memberships", ["team_link_own_membership_insert", "team_link_own_membership_update"]],
+      [
+        "team_member_directory",
+        [
+          "team_link_directory_insert",
+          "team_link_directory_restore",
+          "team_link_directory_insert_guard",
+          "team_link_directory_update_guard",
+        ],
+      ],
+    ] as const)
+      for (const policy of policies)
+        await client.query(`ALTER POLICY ${policy} ON ${schema}.${table} TO ${role}`);
+    for (const view of teamLinkViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+  }
+  if (await tableExists(client, context.schema, "team_link_scope_proof")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`
+      ALTER POLICY team_link_tenant_read ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_link_tenant_mutation_guard ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_link_membership_read_guard ON ${schema}.memberships TO ${role};
+      ALTER POLICY team_link_directory_read_guard ON ${schema}.team_member_directory TO ${role};
+    `);
+    const scoped = await client.query<{ tablename: string }>(
+      `SELECT tablename FROM pg_policies WHERE schemaname=$1 AND policyname='team_link_business_scope_guard'
+        AND roles IS DISTINCT FROM ARRAY[$2::name]`,
+      [context.schema, context.teamCoordinatorRole],
+    );
+    for (const { tablename } of scoped.rows)
+      await client.query(
+        `ALTER POLICY team_link_business_scope_guard ON ${schema}.${quoteIdentifier(tablename)} TO ${role}`,
+      );
+    for (const view of teamLinkScopeViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+  }
+  if (await tableExists(client, context.schema, "team_invitation_mail_outbox")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    for (const view of teamEmailViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+    await client.query(`ALTER POLICY team_invitation_outbox_read ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_invitation_outbox_queue ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_invitation_mail_quota ON ${schema}.team_invitation_mail_limits TO ${role}`);
+  }
+  if (await tableExists(client, context.schema, "team_invitation_mail_delivery_scope")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    for (const view of teamDeliveryViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+    await client.query(`ALTER POLICY team_mail_outbox_delivery_projection ON ${schema}.team_invitation_mail_outbox TO ${migrator};
+      ALTER POLICY team_mail_outbox_delivery_scan ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_mail_outbox_delivery_update ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_mail_invitation_delivery_read ON ${schema}.team_link_invitations TO ${role};
+      ALTER POLICY team_mail_invitation_delivery_digest ON ${schema}.team_link_invitations TO ${role}`);
   }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
@@ -3017,6 +3230,13 @@ async function assertAdminControlBoundary(
     allowed.set("user_app_settings", new Set(["SELECT"]));
     allowed.set("user_app_settings_audits", new Set(["SELECT", "INSERT"]));
   }
+  const featureSettingsEnabled =
+    enabled && (await tableExists(client, context.schema, "user_app_feature_settings"));
+  if (featureSettingsEnabled) {
+    allowed.set("user_app_feature_settings", new Set(["SELECT"]));
+    allowed.set("user_app_feature_settings_audits", new Set(["SELECT", "INSERT"]));
+    allowed.set("team_creator_allowlist", new Set(["SELECT", "INSERT", "DELETE"]));
+  }
   const relations = await client.query<{ readonly table_name: string }>(
     `SELECT relname AS table_name FROM pg_class
       WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','p')`,
@@ -3086,6 +3306,19 @@ async function assertAdminControlBoundary(
     updatePolicy.set(
       "user_app_settings",
       new Set(["enabled", "agent_definition_id", "generation", "updated_by", "updated_at"]),
+    );
+  if (featureSettingsEnabled)
+    updatePolicy.set(
+      "user_app_feature_settings",
+      new Set([
+        ...featureSettingsColumns,
+        ...((await tableExists(client, context.schema, "user_app_scheduled_tasks_gate"))
+          ? ["scheduled_tasks_resumed_at"]
+          : []),
+        ...((await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+          ? ["sandbox_resource_generation"]
+          : []),
+      ]),
     );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
   if (boundEvaluationEvidence)
@@ -3778,6 +4011,87 @@ async function assertActiveRuntimeWhitelist(
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
+  if (tablePolicy.has("user_app_feature_settings"))
+    await assertFeatureViewPrivileges(client, context, "feature_team_creator_accounts", [
+      context.adminControlRole,
+    ]);
+  if (await tableExists(client, context.schema, "user_app_personalization_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_personalization_gate", [
+      context.runtimeRole,
+      context.teamCoordinatorRole,
+    ]);
+  if (await tableExists(client, context.schema, "team_actor_policy")) {
+    for (const view of [
+      "team_actor_policy",
+      "team_actor_personal_tenant",
+      "team_actor_creations",
+      "team_active_member_profiles",
+    ])
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission"))
+    await assertFeatureViewPrivileges(client, context, "admin_integration_team_admission", [
+      context.adminControlRole,
+    ]);
+  if (await tableExists(client, context.schema, "team_link_invitations"))
+    for (const view of teamLinkViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_link_scope_proof"))
+    for (const view of teamLinkScopeViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_invitation_actor_mailbox"))
+    for (const view of teamEmailViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_invitation_mail_delivery_scope"))
+    for (const view of teamDeliveryViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
+    await assertFeatureViewPrivileges(client, context, "user_app_skill_center_write_gate", [
+      context.runtimeRole,
+      evaluationRoleName(context.runtimeRole),
+    ]);
+  }
+  if (await tableExists(client, context.schema, "user_app_scheduled_tasks_gate")) {
+    await assertFeatureViewPrivileges(client, context, "user_app_scheduled_tasks_gate", [
+      context.runtimeRole,
+    ]);
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "parked_scheduled_run_input",
+      [context.runtimeRole],
+      ["base_revision_id", "context_through_sequence"],
+    );
+  }
+  if (await tableExists(client, context.schema, "feature_team_invitation_mail_configuration"))
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "feature_team_invitation_mail_configuration",
+      [context.adminControlRole],
+    );
+  if (await tableExists(client, context.schema, "user_app_run_effect_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_run_effect_gate", [
+      context.runtimeRole,
+    ]);
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_sandbox_resource_gate", [
+      context.runtimeRole,
+    ]);
+  if (await tableExists(client, context.schema, "user_app_cloud_drive_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_cloud_drive_gate", [
+      context.runtimeRole,
+    ]);
+  if (await tableExists(client, context.schema, "user_app_teams_runtime_gate")) {
+    await assertFeatureViewPrivileges(client, context, "user_app_teams_runtime_gate", [
+      context.runtimeRole,
+    ]);
+  }
+  if (await tableExists(client, context.schema, "team_invitation_verified_mailbox")) {
+    await assertFeatureViewPrivileges(client, context, "team_invitation_verified_mailbox", [
+      context.teamCoordinatorRole,
+    ]);
+  }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -3813,6 +4127,54 @@ async function assertActiveRuntimeWhitelist(
     context,
     await hasAdminControlState(client, context.schema),
   );
+}
+
+async function assertFeatureViewPrivileges(
+  client: PoolClient,
+  context: MigrationSecurityContext,
+  view: string,
+  readers: readonly string[],
+  runtimeUpdateColumns: readonly string[] = [],
+): Promise<void> {
+  const privileges = await client.query<{ valid: boolean }>(
+    `SELECT bool_and(
+      has_table_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
+      AND has_any_column_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
+      AND NOT has_table_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE WITH GRANT OPTION,REFERENCES')
+      AND NOT EXISTS (SELECT 1 FROM pg_attribute col WHERE col.attrelid=relation.oid AND col.attnum>0 AND NOT col.attisdropped
+        AND has_column_privilege(role_name,relation.oid,col.attnum,'UPDATE')
+          <> (role_name=$5::text AND col.attname=ANY($6::text[])))
+    ) AS valid
+    FROM unnest($3::text[]) role_name
+    JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
+      AND relation.relkind='v' AND relation.relname=$4::text`,
+    [
+      readers,
+      context.schema,
+      [
+        context.adminControlRole,
+        context.runtimeRole,
+        evaluationRoleName(context.runtimeRole),
+        context.skillPublisherRole,
+        context.workerCoordinatorRole,
+        context.teamCoordinatorRole,
+        context.trajectoryDirectoryRole,
+        context.webhookDispatcherRole,
+      ].filter((role) => role !== undefined),
+      view,
+      context.runtimeRole,
+      runtimeUpdateColumns,
+    ],
+  );
+  if (!privileges.rows[0]?.valid) {
+    throw new PersistenceError(
+      "CONSTRAINT_VIOLATION",
+      view === "feature_team_creator_accounts"
+        ? "团队创建者检索视图权限偏离白名单"
+        : `用户端功能栅栏视图权限偏离白名单：${view}`,
+    );
+  }
 }
 
 async function assertRuntimeAccessRemoved(
@@ -4581,6 +4943,29 @@ async function grantAdminControlAccess(
       GRANT UPDATE(enabled,agent_definition_id,generation,updated_by,updated_at) ON ${schema}.user_app_settings TO ${control};
       GRANT SELECT,INSERT ON ${schema}.user_app_settings_audits TO ${control}`);
   }
+  if (await tableExists(client, context.schema, "user_app_feature_settings")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER POLICY feature_settings_owner_read ON ${schema}.user_app_feature_settings TO ${migrator};
+      ALTER POLICY feature_creator_accounts_owner_read ON ${schema}.user_accounts TO ${migrator};
+      ALTER POLICY feature_settings_control_read ON ${schema}.user_app_feature_settings TO ${control};
+      ALTER POLICY feature_settings_control_update ON ${schema}.user_app_feature_settings TO ${control};
+      ALTER POLICY feature_allowlist_control_read ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_allowlist_control_delete ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_allowlist_control_insert ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_audits_control_read ON ${schema}.user_app_feature_settings_audits TO ${control};
+      ALTER POLICY feature_audits_control_insert ON ${schema}.user_app_feature_settings_audits TO ${control};
+      ALTER VIEW ${schema}.public_user_app_features OWNER TO ${migrator};
+      ALTER VIEW ${schema}.feature_team_creator_accounts OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.public_user_app_features TO ${quoteIdentifier(context.runtimeRole)};
+      GRANT SELECT ON ${schema}.user_app_feature_settings,${schema}.feature_team_creator_accounts TO ${control};
+      GRANT UPDATE(${featureSettingsColumns.join(",")}) ON ${schema}.user_app_feature_settings TO ${control};
+      GRANT SELECT,INSERT,DELETE ON ${schema}.team_creator_allowlist TO ${control};
+      GRANT SELECT,INSERT ON ${schema}.user_app_feature_settings_audits TO ${control}`);
+  }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission")) {
+    await client.query(`ALTER VIEW ${schema}.admin_integration_team_admission OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.admin_integration_team_admission TO ${control}`);
+  }
   if (await hasAgentDefinitionState(client, context.schema)) {
     const legacyScope = await tableExists(client, context.schema, "agent_definition_tenants");
     if (legacyScope) {
@@ -4903,7 +5288,7 @@ async function findStaleSchedulerRoles(
       ORDER BY 1`,
     [
       context.schema,
-      [...webhookTables, "run_trajectory_cleanup_tenants"],
+      [...webhookTables, "run_trajectory_cleanup_tenants", "webhook_paused_team_tenants"],
       [...databaseRoles(context)],
     ],
   );
@@ -4986,6 +5371,15 @@ async function assertWebhookBoundary(
   const present = await hasWebhookState(client, context.schema);
   const teamEnabled = present && (await hasTeamCollaborationState(client, context.schema));
   const integrationsEnabled = present && (await hasIntegrationAdminState(client, context.schema));
+  const featureGatePresent =
+    present && (await tableExists(client, context.schema, "webhook_paused_team_tenants"));
+  if (featureGatePresent)
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "webhook_paused_team_tenants",
+      context.webhookDispatcherRole ? [context.webhookDispatcherRole] : [],
+    );
   const dispatcherColumns =
     present && context.webhookDispatcherRole !== undefined
       ? await resolveWebhookDispatcherColumns(client, context.schema)
@@ -5062,10 +5456,11 @@ async function assertWebhookBoundary(
           );
     }
     const bindings = await client.query<{
+      readonly relation_name: string;
       readonly policy_name: string;
       readonly roles: string[];
     }>(
-      `SELECT policy.polname AS policy_name,
+      `SELECT relation.relname AS relation_name,policy.polname AS policy_name,
               ARRAY(SELECT CASE WHEN member=0 THEN 'PUBLIC' ELSE pg_get_userbyid(member)::text END
                       FROM unnest(policy.polroles) AS member ORDER BY 1) AS roles
          FROM pg_policy policy JOIN pg_class relation ON relation.oid=policy.polrelid
@@ -5075,6 +5470,9 @@ async function assertWebhookBoundary(
     );
     const expectedBindings = new Map([
       ...webhookTenantPolicies.map((name) => [name, context.runtimeRole] as const),
+      ...(featureGatePresent
+        ? [["webhook_feature_subscription_projection", context.migratorRole] as const]
+        : []),
       ...["webhook_team_subscriptions", "webhook_team_keys", "webhook_team_enqueue"].map(
         (name) => [name, context.teamCoordinatorRole] as const,
       ),
@@ -5086,13 +5484,24 @@ async function assertWebhookBoundary(
     ]);
     if (integrationsEnabled)
       expectedBindings.set("integration_admin_manage", context.adminControlRole);
+    if (await tableExists(client, context.schema, "team_link_scope_proof")) {
+      for (const table of webhookTables)
+        expectedBindings.set(
+          `${table}:team_link_business_scope_guard`,
+          context.teamCoordinatorRole,
+        );
+    }
     if (bindings.rows.length !== expectedBindings.size)
       throw new PersistenceError("CONSTRAINT_VIOLATION", "Webhook RLS 策略集合偏离白名单");
     for (const row of bindings.rows) {
+      const key =
+        row.policy_name === "team_link_business_scope_guard"
+          ? `${row.relation_name}:${row.policy_name}`
+          : row.policy_name;
       if (
         row.roles.length !== 1 ||
-        !expectedBindings.has(row.policy_name) ||
-        row.roles[0] !== expectedBindings.get(row.policy_name)
+        !expectedBindings.has(key) ||
+        row.roles[0] !== expectedBindings.get(key)
       )
         throw new PersistenceError(
           "CONSTRAINT_VIOLATION",
@@ -5543,6 +5952,10 @@ export async function bootstrapRuntimeAccessOnClient(
          ${schema}.thread_continuity_metric_observations TO ${role}`,
     );
   }
+  if (await tableExists(client, context.schema, "thread_attachment_uploads")) {
+    await client.query(`GRANT SELECT, INSERT ON TABLE ${schema}.thread_attachment_uploads TO ${role};
+      GRANT UPDATE (first_thread_id) ON TABLE ${schema}.thread_attachment_uploads TO ${role}`);
+  }
   if (await hasResourceLibraryState(client, context.schema)) {
     await client.query(
       `GRANT SELECT, INSERT ON TABLE
@@ -5751,6 +6164,11 @@ export async function bootstrapRuntimeAccessOnClient(
        ON TABLE ${schema}.blob_references TO ${role}`,
   );
   if (await hasRunWorkerState(client)) {
+    if (await hasRunFeaturePauseColumn(client, context.schema)) {
+      await client.query(
+        `GRANT UPDATE(feature_pause_reason) ON ${schema}.execution_attempts TO ${role}`,
+      );
+    }
     await client.query(
       `GRANT UPDATE(answer_text, updated_at)
        ON TABLE ${schema}.run_execution_inputs TO ${role};
@@ -5849,6 +6267,61 @@ export async function bootstrapRuntimeAccessOnClient(
   await grantSkillPublisherAccess(client, context);
   await grantTeamCoordinatorAccess(client, context);
   await grantAdminControlAccess(client, context);
+  if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER POLICY feature_settings_view_lock ON ${schema}.user_app_feature_settings TO ${migrator};
+      ALTER VIEW ${schema}.user_app_skill_center_write_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_skill_center_write_gate TO ${role},${quoteIdentifier(evaluationRoleName(context.runtimeRole))}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_scheduled_tasks_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.user_app_scheduled_tasks_gate OWNER TO ${migrator};
+      ALTER VIEW ${schema}.parked_scheduled_run_input OWNER TO ${migrator};
+      GRANT SELECT, UPDATE(base_revision_id,context_through_sequence) ON ${schema}.parked_scheduled_run_input TO ${role};
+      GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
+      GRANT UPDATE(dispatch_claim_id) ON ${schema}.scheduled_task_occurrences TO ${role};
+      GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "feature_team_invitation_mail_configuration")) {
+    await client.query(`ALTER VIEW ${schema}.feature_team_invitation_mail_configuration OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.feature_team_invitation_mail_configuration TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_run_effect_gate")) {
+    await client.query(`ALTER VIEW ${schema}.user_app_run_effect_gate OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.user_app_run_effect_gate TO ${role}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.user_app_sandbox_resource_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_sandbox_resource_gate TO ${role};
+      GRANT SELECT, INSERT ON ${schema}.sandbox_resource_volumes TO ${role};
+      GRANT UPDATE(sandbox_resource_generation) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_cloud_drive_gate")) {
+    await client.query(`ALTER VIEW ${schema}.user_app_cloud_drive_gate OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.user_app_cloud_drive_gate TO ${role}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_teams_runtime_gate")) {
+    await client.query(`ALTER VIEW ${schema}.user_app_teams_runtime_gate OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.user_app_teams_runtime_gate TO ${role}`);
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.webhook_paused_team_tenants OWNER TO ${migrator};
+      ALTER POLICY webhook_feature_team_projection ON ${schema}.tenants TO ${migrator};
+      ALTER POLICY webhook_feature_subscription_projection ON ${schema}.tenant_webhooks TO ${migrator}`);
+    if (context.webhookDispatcherRole)
+      await client.query(
+        `GRANT SELECT ON ${schema}.webhook_paused_team_tenants TO ${quoteIdentifier(context.webhookDispatcherRole)}`,
+      );
+  }
+  if (await tableExists(client, context.schema, "team_invitation_verified_mailbox")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER TABLE ${schema}.better_auth_mailbox_proofs OWNER TO ${migrator};
+      ALTER POLICY auth_mailbox_proofs_migrator_read ON ${schema}.better_auth_mailbox_proofs TO ${migrator};
+      ALTER POLICY auth_mailbox_proofs_runtime ON ${schema}.better_auth_mailbox_proofs TO ${role};
+      GRANT SELECT,INSERT,UPDATE ON ${schema}.better_auth_mailbox_proofs TO ${role};
+      ALTER VIEW ${schema}.team_invitation_verified_mailbox OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.team_invitation_verified_mailbox TO ${quoteIdentifier(context.teamCoordinatorRole)}`);
+  }
   await assertActiveRuntimeWhitelist(client, context);
   await assertWebhookBoundary(client, context, staleSchedulerRoles);
   await assertEvaluationRoleSafe(client, context.runtimeRole);

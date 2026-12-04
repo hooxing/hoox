@@ -1,5 +1,5 @@
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
-import type { ResourceFilesystemCatalog } from "@hoox/resource";
+import type { CurrentThreadResourceFilesystemCatalog } from "@hoox/resource";
 import type { PromptImageLoaderPort } from "./pi-session-factory.js";
 
 const DIRECT_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -11,7 +11,10 @@ export const MAX_DIRECT_IMAGE_INPUT_BYTES = 32 * 1024 * 1024;
  */
 export class BlobPromptImageLoader implements PromptImageLoaderPort {
   constructor(
-    private readonly catalog: ResourceFilesystemCatalog,
+    private readonly catalog: Pick<
+      CurrentThreadResourceFilesystemCatalog,
+      "resolveCurrentThreadFile"
+    >,
     private readonly blobs: BlobStore,
     private readonly maxTotalBytes = MAX_DIRECT_IMAGE_INPUT_BYTES,
   ) {
@@ -28,8 +31,9 @@ export class BlobPromptImageLoader implements PromptImageLoaderPort {
     }> = [];
     let totalBytes = 0;
     for (const attachment of input.attachments) {
-      const file = await this.catalog.resolve({
+      const file = await this.catalog.resolveCurrentThreadFile({
         tenantId: input.tenantId,
+        threadId: input.threadId,
         resourceId: attachment.resourceId,
         versionId: attachment.versionId,
       });

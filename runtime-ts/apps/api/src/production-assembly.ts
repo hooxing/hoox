@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isoTimestamp, runId, threadId, workspaceId } from "@hoox/domain";
+import { createProductionJwtAuthResolver } from "@hoox/identity/auth";
 import {
   type CreateS3BlobStoreConfig,
   createS3BlobStore,
@@ -18,7 +19,12 @@ import {
   PgPublicUserAppRepository,
 } from "@hoox/persistence/postgres";
 import { BlobSkillContentStore, DurableResourceUploadBlobAdapter } from "@hoox/persistence/thread";
-import { type ServiceAssemblyFactory, startServiceProcess } from "@hoox/process-runtime";
+import {
+  loadProductionTlsCredentials,
+  productionTrustProxy,
+  type ServiceAssemblyFactory,
+  startServiceProcess,
+} from "@hoox/process-runtime";
 import {
   createResourceFilesystemCapabilityCodec,
   HistoryFileLibraryService,
@@ -33,8 +39,7 @@ import { createEmbeddedIdentityAuthService } from "./embedded-identity-auth.js";
 import { createLocalAccountAuthService } from "./local-account-auth.js";
 import type { AuthContextResolver } from "./ports.js";
 import type { ApiProcessConfiguration } from "./process-entry.js";
-import { createProductionJwtAuthResolver } from "@hoox/identity/auth";
-import { loadProductionTlsCredentials, productionTrustProxy } from "@hoox/process-runtime";
+import { createTeamInvitationMail } from "./team-invitation-mail.js";
 
 const cursorTtlMilliseconds = 15 * 60_000;
 const cursorMaximumTtlMilliseconds = 60 * 60_000;
@@ -191,12 +196,19 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
         resolve: async (context: Parameters<AuthContextResolver["resolve"]>[0]) =>
           (await localAccounts.resolve(context)) ?? (await jwtAuth.resolve(context)),
       });
+      const teamInvitationMail = createTeamInvitationMail({
+        persistence,
+        configurations: persistence.identityConfigurations,
+        secret: configuration.identityAuth.secret,
+        publicOrigin: configuration.production.publicOrigin,
+      });
       app = createApiApp(
         {
           auth,
           localAccounts,
           publicBranding: new PgPublicBrandingRepository(persistence.identityDatabase),
           publicUserApp: new PgPublicUserAppRepository(persistence.identityDatabase),
+          readUserAppFeaturePolicy: persistence.userAppFeatures,
           installation: {
             repository: new PgInstallationRepository(persistence.identityDatabase),
             administratorAccounts: createLocalAccountAuthService({
@@ -211,6 +223,9 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           },
           localAccountPasswordRoutes: false,
           embeddedIdentity,
+          ...(teamInvitationMail === undefined
+            ? {}
+            : { teamEmailInvitations: teamInvitationMail.dependencies }),
           ...(configuration.demoAdminUserId === undefined
             ? {}
             : { demoAdminUserId: configuration.demoAdminUserId }),
@@ -224,9 +239,13 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
+          teamRuntimeAccess: persistence.teamRuntimeAccess,
           ...(persistence.teamCollaboration === undefined
             ? {}
             : { teamCollaboration: persistence.teamCollaboration }),
+          ...(persistence.teamInvitations === undefined
+            ? {}
+            : { teamInvitations: persistence.teamInvitations }),
           threadForks: persistence.threadForks,
           createCapability: createApiCreateCapability({
             threadCreation: persistence.threadCreation,
@@ -248,6 +267,12 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           skillCenter: new SkillCenterService(persistence.skillCenter),
           resourceFilesystem: {
             catalog: persistence.resourceFilesystem,
+            currentFiles: persistence.resourceFilesystem,
+            scopedVolume: persistence.sandboxResourceVolumes,
+            readFeaturePolicy: persistence.userAppFeatures,
+            resolveCloudDownload: (input) =>
+              persistence.resourceFilesystem.resolveCloudDownload(input),
+            threadAttachments: persistence.resourceFilesystem,
             capabilities: resourceFilesystemCapabilities,
             ...(configuration.historyFilesystemEnabled
               ? { history: persistence.resourceFilesystem }
@@ -284,6 +309,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       );
       await probes.postgres();
       await probes.objectStorage();
+      teamInvitationMail?.start(app);
       await app.listen({ host: configuration.listenHost, port: configuration.listenPort });
       const listeningApp = app;
       return Object.freeze({

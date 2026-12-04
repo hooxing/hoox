@@ -1,5 +1,7 @@
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import {
+  type CurrentThreadResourceFile,
+  type CurrentThreadResourceFilesystemCatalog,
   type HistoryFileLibraryCatalog,
   type HistoryFileLibraryFile,
   type HistoryFileLibraryPage,
@@ -10,10 +12,18 @@ import {
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
   resourceFilesystemPath,
+  type ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { currentThreadFileRefsSql } from "./pg-thread-file-scope.js";
+import {
+  requireCloudDrive,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface ResourceFileRow {
   readonly resource_id: string;
@@ -44,7 +54,12 @@ interface HistoryFileRow extends ResourceFileRow {
 
 /** 宿主 ResourceFS 只读取 searchable 的不可变版本；Resource 与正式交付物复用原 Blob，不向 Sandbox 暴露对象键。 */
 export class PgResourceFilesystemCatalog
-  implements ResourceFilesystemCatalog, HistoryFilesystemCatalog, HistoryFileLibraryCatalog
+  implements
+    ResourceFilesystemCatalog,
+    CurrentThreadResourceFilesystemCatalog,
+    ThreadAttachmentFilesystemCatalog,
+    HistoryFilesystemCatalog,
+    HistoryFileLibraryCatalog
 {
   constructor(private readonly pool: Pool) {}
 
@@ -94,6 +109,139 @@ export class PgResourceFilesystemCatalog
     }
   }
 
+  async resolveCloudDownload(
+    input: Parameters<ResourceFilesystemCatalog["resolve"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
+          return findFile(client, input);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析无对话范围的文件下载");
+    }
+  }
+
+  async listCurrentThreadFiles(
+    input: Parameters<CurrentThreadResourceFilesystemCatalog["listCurrentThreadFiles"]>[0],
+  ): Promise<readonly CurrentThreadResourceFile[]> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          const result = await client.query<
+            ResourceFileRow & { readonly history_entry_name: string | null }
+          >(
+            `WITH current_files AS (${currentThreadFileRefsSql})
+           SELECT ${resourceSelectColumns},alias.history_entry_name ${resourceSources}
+           JOIN current_files file ON file.resource_id=resource.id AND file.version_id=version.id
+           LEFT JOIN LATERAL (
+             SELECT entry.directory_entry_name AS history_entry_name
+               FROM thread_history_file_entries entry
+              WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.resource_id=resource.id
+                AND entry.resource_version_id=version.id
+              ORDER BY entry.directory_entry_name COLLATE "C" LIMIT 1
+           ) alias ON true
+           WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
+           ORDER BY resource.id,version.version_number,version.id`,
+            [input.tenantId, input.threadId],
+          );
+          return Object.freeze(
+            result.rows.map((row) =>
+              Object.freeze({
+                ...mapFile(input.tenantId, row),
+                ...(row.history_entry_name === null
+                  ? {}
+                  : { historyEntryName: row.history_entry_name }),
+              }),
+            ),
+          );
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "列出 Worker 当前对话文件");
+    }
+  }
+
+  async resolveCurrentThreadFile(
+    input: Parameters<CurrentThreadResourceFilesystemCatalog["resolveCurrentThreadFile"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          const {
+            rows: [row],
+          } = await client.query<ResourceFileRow>(
+            `WITH current_files AS (${currentThreadFileRefsSql})
+           ${baseQuery}
+            WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
+              AND resource.id=$3 AND version.id=$4 AND EXISTS (
+                SELECT 1 FROM current_files
+                 WHERE current_files.resource_id=resource.id AND current_files.version_id=version.id
+              )`,
+            [input.tenantId, input.threadId, input.resourceId, input.versionId],
+          );
+          return row === undefined ? undefined : mapFile(input.tenantId, row);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析 Worker 当前对话文件");
+    }
+  }
+
+  async resolveThreadAttachment(
+    input: Parameters<ThreadAttachmentFilesystemCatalog["resolveThreadAttachment"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input.context,
+        async (client) => {
+          const { tenantId, userId } = input.context;
+          await requireTeamTenantRuntime(client, tenantId, false);
+          // 消息附件以受理凭据为准，不依赖可关停的跨对话索引或目录命名。
+          const attachment = await client.query(
+            `SELECT 1 FROM thread_input_receipts receipt
+               JOIN threads thread ON thread.tenant_id=receipt.tenant_id AND thread.id=receipt.thread_id
+               JOIN memberships member ON member.tenant_id=receipt.tenant_id AND member.user_id=$5
+              WHERE receipt.tenant_id=$1 AND receipt.thread_id=$2 AND NOT thread.is_playground
+                AND NOT thread.is_evaluation AND member.status='active' AND receipt.state <> 'rejected'
+                AND jsonb_typeof(receipt.input_attachments -> ($3::text) -> ($4::text))='number'
+              LIMIT 1`,
+            [tenantId, input.threadId, input.resourceId, input.versionId, userId],
+          );
+          return attachment.rowCount === 1
+            ? findFile(client, {
+                tenantId,
+                resourceId: input.resourceId,
+                versionId: input.versionId,
+              })
+            : undefined;
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析当前对话消息附件");
+    }
+  }
+
   async listRecentDirectories(
     input: Parameters<HistoryFilesystemCatalog["listRecentDirectories"]>[0],
   ): Promise<readonly HistoryFilesystemDirectory[] | undefined> {
@@ -138,6 +286,8 @@ export class PgResourceFilesystemCatalog
         this.pool,
         input,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
           if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
           const rows = await client.query<HistoryDirectoryRow>(
             `SELECT directory.thread_id,directory.directory_name,
@@ -276,7 +426,7 @@ export class PgResourceFilesystemCatalog
             ...(hasMore && tail !== undefined
               ? {
                   next: Object.freeze({
-                    lastFileAt: timestamp(tail.last_file_at),
+                    lastFileAt: pgTimestamp(tail.last_file_at),
                     threadId: tail.thread_id,
                   }),
                 }
@@ -286,6 +436,7 @@ export class PgResourceFilesystemCatalog
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "浏览历史文件");
     }
   }
@@ -298,6 +449,8 @@ export class PgResourceFilesystemCatalog
         this.pool,
         input,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
           if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
           const result = await client.query<HistoryFileRow>(
             `${historyFileQuery}
@@ -312,6 +465,7 @@ export class PgResourceFilesystemCatalog
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "解析历史文件下载");
     }
   }
@@ -458,10 +612,10 @@ export class PgResourceFilesystemCatalog
   }
 }
 
-const baseQuery = `SELECT resource.id AS resource_id,version.id AS version_id,resource.name,
+const resourceSelectColumns = `resource.id AS resource_id,version.id AS version_id,resource.name,
                           version.media_type,version.size::text,version.digest,version.blob_purpose,
-                          version.blob_incarnation_id::text,version.physical_object_key
-                     FROM resources resource
+                          version.blob_incarnation_id::text,version.physical_object_key`;
+const resourceSources = `FROM resources resource
                      JOIN resource_versions version
                        ON version.tenant_id=resource.tenant_id
                       AND version.resource_id=resource.id
@@ -472,6 +626,7 @@ const baseQuery = `SELECT resource.id AS resource_id,version.id AS version_id,re
                       AND reference.sha256=version.digest AND reference.size=version.size
                       AND reference.incarnation_id=version.blob_incarnation_id
                       AND reference.physical_object_key=version.physical_object_key`;
+const baseQuery = `SELECT ${resourceSelectColumns} ${resourceSources}`;
 
 const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
                                  entry.directory_entry_name,entry.last_attached_at,
@@ -571,8 +726,8 @@ function mapDirectory(row: HistoryDirectoryRow): HistoryFilesystemDirectory {
   return Object.freeze({
     threadId: row.thread_id,
     name: row.directory_name,
-    createdAt: timestamp(row.directory_timestamp),
-    lastFileAt: timestamp(row.last_file_at),
+    createdAt: pgTimestamp(row.directory_timestamp),
+    lastFileAt: pgTimestamp(row.last_file_at),
     fileCount,
   });
 }
@@ -581,7 +736,7 @@ function mapHistoryLibraryFile(rawTenantId: string, row: HistoryFileRow): Histor
   return Object.freeze({
     ...mapHistoryFile(rawTenantId, row),
     taskName: row.directory_name,
-    attachedAt: timestamp(row.last_attached_at),
+    attachedAt: pgTimestamp(row.last_attached_at),
   });
 }
 
@@ -617,8 +772,4 @@ function mapFile(rawTenantId: string, row: ResourceFileRow): ResourceFilesystemF
       physicalObjectKey: row.physical_object_key,
     }),
   });
-}
-
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }

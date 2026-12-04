@@ -49,9 +49,44 @@ interface MarketMetadata {
   readonly digest: string;
 }
 
+export async function readRunAgentSkillPackages(
+  client: PoolClient,
+  input: { readonly tenantId: string; readonly threadId: string; readonly runId: string },
+): Promise<readonly (readonly [string, string])[]> {
+  const result = await client.query<{
+    readonly canonical_key: string;
+    readonly skill_version: string;
+  }>(
+    `SELECT DISTINCT item.canonical_key,item.skill_version
+     FROM run_skill_snapshot_items item
+     JOIN runs run ON run.tenant_id=item.tenant_id AND run.id=item.run_id
+    WHERE item.tenant_id=$1 AND run.thread_id=$2 AND item.run_id=$3 AND item.source='agent'
+    ORDER BY item.canonical_key,item.skill_version`,
+    [input.tenantId, input.threadId, input.runId],
+  );
+  return result.rows.map(
+    ({ canonical_key, skill_version }) => [canonical_key, skill_version] as const,
+  );
+}
+
 /** 全局公开 Skill 市场投影；用户安装关系不参与文件可见性。 */
 export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
   constructor(private readonly pool: Pool) {}
+
+  async listAgentPackages(input: {
+    readonly tenantId: Parameters<SkillFilesystemCatalog["listDirectory"]>[0]["tenantId"];
+    readonly threadId: string;
+    readonly runId: string;
+  }): Promise<readonly (readonly [string, string])[]> {
+    return await withTenantTransaction(
+      this.pool,
+      input,
+      async (client) => {
+        return readRunAgentSkillPackages(client, input);
+      },
+      { readOnly: true },
+    );
+  }
 
   async listDirectory(
     input: Parameters<SkillFilesystemCatalog["listDirectory"]>[0],

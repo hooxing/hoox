@@ -40,6 +40,7 @@ export interface ExecutionContext {
   todo?: TodoSnapshot;
   readonly sandboxIdleAction: "pause" | "kill";
   stopped?:
+    | "feature_disabled"
     | "agent_revision_revoked"
     | "external_tool_revoked"
     | "external_tool_snapshot_invalid"
@@ -61,6 +62,7 @@ export interface ExecutionContext {
   abortPromise?: Promise<void>;
   abortSession?: () => Promise<void>;
   threadSandboxLease?: ThreadSandboxLeaseRefV1;
+  sandboxPreparation?: "pending" | "unknown";
 }
 
 export interface ToolStartedGate {

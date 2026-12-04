@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,13 +40,18 @@ import type {
 } from "@hoox/persistence/postgres";
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebhookDispatcher } from "../../runtime-ts/apps/scheduler/src/webhook-dispatcher.js";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
 import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
+import {
+  createEmbeddedBetterAuth,
+  emptyIdentityConfiguration,
+} from "../../runtime-ts/packages/identity/src/index.js";
 import {
   assertEvaluationRoleSafe,
   bootstrapEvaluationRole,
@@ -80,8 +85,12 @@ import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg
 import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/src/pg-external-tools.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
+import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
-import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import {
+  PgRunDispatchCreation,
+  PgRunDispatchOutbox,
+} from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
   PgRunExecutionSetup,
@@ -90,13 +99,31 @@ import {
   PgSandboxConfigurationResolver,
   PgSandboxControlRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-sandbox-configuration.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+  scheduledTaskInputText,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
+import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
+import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
+import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
+import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import {
   PgPublicUserAppRepository,
   PgUserAppRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
-import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
-import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import {
+  lockUserAppFeatures,
+  PgTeamRuntimeAccess,
+  PgUserAppFeatureSettingsRepository,
+  readSkillCenterGate,
+  readSandboxResourceAccess,
+  readUserAppFeatures,
+} from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
@@ -277,10 +304,10 @@ function timestamp(second: number): ReturnType<typeof isoTimestamp> {
   return isoTimestamp(`2099-07-26T08:00:${second.toString().padStart(2, "0")}.000Z`);
 }
 
-async function createFixture(
+async function createTenantFixture(
   suffix: string,
-  fixtureRepositories: CoreRepositories = repositories,
-): Promise<Fixture> {
+  fixtureRepositories: CoreRepositories,
+): Promise<Pick<Fixture, "scope" | "tenant" | "user" | "membership">> {
   const user = createUser(userId(`user_${suffix}`), timestamp(0));
   const personal = createPersonalTenant({
     id: tenantId(`tenant_${suffix}`),
@@ -296,11 +323,19 @@ async function createFixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  return { scope, tenant: personal.tenant, user, membership: personal.ownerMembership };
+}
+
+async function createThreadFixture(suffix: string, fixtureRepositories: CoreRepositories) {
+  const { scope, tenant, user, membership } = await createTenantFixture(
+    suffix,
+    fixtureRepositories,
+  );
   const thread = createThread({
     id: threadId(`thread_${suffix}`),
-    tenant: personal.tenant,
+    tenant,
     user,
-    membership: personal.ownerMembership,
+    membership,
     title: `任务 ${suffix}`,
     now: timestamp(1),
   });
@@ -308,6 +343,17 @@ async function createFixture(
     outcome: "created",
     version: 0n,
   });
+  return { scope, tenant, user, membership, thread };
+}
+
+async function createFixture(
+  suffix: string,
+  fixtureRepositories: CoreRepositories = repositories,
+): Promise<Fixture> {
+  const { scope, tenant, user, membership, thread } = await createThreadFixture(
+    suffix,
+    fixtureRepositories,
+  );
   const queued = createRun({ id: runId(`run_${suffix}`), thread, now: timestamp(2) });
   const run = transitionRun(queued, "running", timestamp(3));
   expect(await fixtureRepositories.runs.create(scope, run)).toEqual({
@@ -325,9 +371,9 @@ async function createFixture(
   return {
     scope,
     writeScope: { tenantId: scope.tenantId, rootRunId: run.id },
-    tenant: personal.tenant,
+    tenant,
     user,
-    membership: personal.ownerMembership,
+    membership,
     thread,
     run,
     workspace,
@@ -3327,13 +3373,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await migrateUp(target.pool, { ...target.context, directory: migrationDir });
 
       const suffix = `client_history_backfill_${process.pid}_${Date.now()}`;
-      const source = await createFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
-      const child = await createFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
-      const grandchild = await createFixture(
+      const source = await createThreadFixture(`${suffix}_source`, new PgCoreRepositories(runtime));
+      const child = await createThreadFixture(`${suffix}_child`, new PgCoreRepositories(runtime));
+      const grandchild = await createThreadFixture(
         `${suffix}_grandchild`,
         new PgCoreRepositories(runtime),
       );
-      const unrelated = await createFixture(`${suffix}_unrelated`, new PgCoreRepositories(runtime));
+      const unrelated = await createThreadFixture(
+        `${suffix}_unrelated`,
+        new PgCoreRepositories(runtime),
+      );
       for (const [targetFixture, sourceFixture] of [
         [child, source],
         [grandchild, child],
@@ -3483,9 +3532,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         eventId: migrated.rows[0]?.event_id,
       });
       if (delivery === undefined) throw new Error("升级后正常投递不可领取");
-      await expect(store.permitSend(delivery, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("v15_backfill"),
+      await expect(store.startSend(delivery, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("v15_backfill"),
       });
     } finally {
       await webhook.close();
@@ -3733,9 +3782,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const first = await store.claim({ owner: "it" });
       expect(first?.endpointUrl).toBe("https://hooks.example.invalid/primary");
       if (first === undefined) throw new Error("未领取");
-      await expect(store.permitSend(first, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c1"),
+      await expect(store.startSend(first, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c1"),
       });
       // 第二条事件先写入，但在另一连接的轮换提交后才提交，不能固化旧密钥。
       await asTenant(webhook.runtime, tenant, user, async (client) => {
@@ -3745,12 +3794,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expect(await repository.rotate(scope, primary.id, webhookSecret("c2"))).toBe(true);
       });
       expect(await outbox()).toHaveLength(2);
-      await expect(store.permitSend(first, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(first, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
       // 剩余租约不足以覆盖发送时限时拒绝发送。
-      await expect(store.permitSend(first, 60_000)).resolves.toEqual({ outcome: "skip" });
+      await expect(store.startSend(first, 60_000, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       // 同一 Tenant 已在途时，排除该 Tenant 后不再领取。
       await expect(
         store.claim({ owner: "it", excludedTenantIds: [tenant] }),
@@ -3764,13 +3815,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect([second.attempts, third.attempts].sort()).toEqual([1, 2]);
       const last = second.attempts === 2 ? second : third;
       const other = second.attempts === 2 ? third : second;
-      await expect(store.permitSend(last, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(last, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
-      await expect(store.permitSend(other, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(other, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
       await store.settle(other, { kind: "retry", errorCode: "timeout", delayMs: 0 });
       await administrativePool.query(
@@ -3811,7 +3862,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       if (claimed === undefined) throw new Error("未领取");
       expect(claimed.webhookId).toBe(manual.id);
       await repository.disable(scope, manual.id);
-      await expect(manualStore.permitSend(claimed, 0)).resolves.toEqual({ outcome: "skip" });
+      await expect(manualStore.startSend(claimed, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       expect((await outbox()).find((row) => row.id === claimed.id)).toMatchObject({
         state: "disabled",
         last_error_code: "webhook_disabled",
@@ -3871,7 +3924,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           WHERE tenant_id=$1 AND id=$2`,
         [tenant, sendGuard.id],
       );
-      await expect(store.permitSend(sendGuard, 0)).resolves.toEqual({ outcome: "skip" });
+      await expect(store.startSend(sendGuard, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       expect((await outbox()).find((row) => row.id === sendGuard.id)).toMatchObject({
         state: "disabled",
         last_error_code: "source_not_allowed",
@@ -4942,6 +4997,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       for (const [view, column] of [
         ["public_branding", "configuration"],
         ["public_user_app_settings", "enabled"],
+        ["public_user_app_features", "teams"],
       ] as const) {
         const relation = `"${schema}".${view}`;
         await target.pool.query(`REVOKE SELECT ON ${relation} FROM "${runtimeRole}"`);
@@ -4957,6 +5013,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         });
         await target.pool.query(`REVOKE UPDATE(${column}) ON ${relation} FROM "${runtimeRole}"`);
       }
+      await target.pool.query(
+        `GRANT SELECT ON "${schema}".feature_team_creator_accounts TO "${runtimeRole}"`,
+      );
+      await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        message: "团队创建者检索视图权限偏离白名单",
+      });
+      await target.pool.query(
+        `REVOKE SELECT ON "${schema}".feature_team_creator_accounts FROM "${runtimeRole}"`,
+      );
       await expect(migrateUp(target.pool, target.context)).resolves.toEqual(records);
     } finally {
       await target.close();
@@ -4984,8 +5050,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await migrateUp(target.pool, target.context);
       await down();
       const tenants = new PgCoreRepositories(runtimePool);
-      const warehouse = await createFixture("scope_warehouse", tenants);
-      const service = await createFixture("scope_service", tenants);
+      const warehouse = await createTenantFixture("scope_warehouse", tenants);
+      const service = await createTenantFixture("scope_service", tenants);
       await administrativePool.query(
         `UPDATE "${schema}".agent_definitions SET availability_mode='selected_tenants' WHERE id='agent_default'`,
       );
@@ -6019,6 +6085,93 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ],
       explicitInvocation: skillInvocation,
     });
+    const oldExplicit = await enqueue("run_old_explicit_tenant_skill", {
+      invocationName: "notes",
+      args: "",
+    });
+    if (oldExplicit.outcome !== "created") throw new Error("旧显式 Skill Run 未创建");
+    const settings = new PgUserAppFeatureSettingsRepository(adminControlPool);
+    const initial = await settings.read(manager.user.id);
+    const setSkillCenter = (enabled: boolean, generation: number) =>
+      settings.save(manager.user.id, {
+        requestId: `snapshot_skill_center_${generation}`,
+        expectedGeneration: generation,
+        features: { ...initial.features, skillCenter: enabled },
+        team: initial.team,
+      });
+    const skillCenter = new PgSkillCenterRepository(runtimePool);
+    await expect(
+      withTenantTransaction(
+        runtimePool,
+        manager.scope,
+        async (client) => {
+          expect(await readUserAppFeatures(client)).toMatchObject({ skillCenter: true });
+          await setSkillCenter(false, initial.generation);
+          await readSkillCenterGate(client, true);
+        },
+        { isolationLevel: "SERIALIZABLE" },
+      ),
+    ).rejects.toMatchObject({ code: "40001" });
+    try {
+      await expect(skillCenter.listInstallations({ context: manager.scope })).rejects.toMatchObject(
+        {
+          feature: "skillCenter",
+        },
+      );
+      await expect(
+        enqueue("run_disabled_tenant_skill", { invocationName: "notes", args: "" }),
+      ).rejects.toMatchObject({ feature: "skillCenter" });
+      const explicitWorker = new PgExecutionPersistence(runtimePool);
+      const claim = await explicitWorker.claim({
+        scope: { ...scope, runId: oldExplicit.entity.id, rootRunId: oldExplicit.entity.id },
+        workerId: "disabled-explicit-skill-worker",
+        leaseDurationMs: 30_000,
+      });
+      expect(claim).toMatchObject({
+        outcome: "claimed",
+        snapshot: {
+          explicitSkillDisabled: true,
+          skills: { items: skills.items.filter(({ source }) => source === "agent") },
+        },
+      });
+      if (claim.outcome !== "claimed") throw new Error("旧显式 Skill Run 未领取");
+      const finalization = {
+        schemaVersion: 1,
+        fence: claim.fence,
+        idempotencyKey: "disabled-explicit-skill-finalization",
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "failed",
+        nextStage: "finished",
+        nextRunStatus: "failed",
+        releaseFences: true,
+        events: [],
+        outbox: [],
+      } as const;
+      await expect(
+        explicitWorker.mutate({
+          ...finalization,
+          commandDigest: runtimeMutationDigest(finalization),
+        }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      const filesystem = new PgSkillFilesystemCatalog(runtimePool);
+      await expect(filesystem.listAgentPackages(scope)).resolves.toEqual([["review", "1.0.0"]]);
+      await expect(
+        filesystem.listAgentPackages({ ...scope, threadId: "another-thread" }),
+      ).resolves.toEqual([]);
+      const visible = await readSkills(scope.runId);
+      expect(visible).toMatchObject({
+        items: skills.items.filter(({ source }) => source === "agent"),
+        explicitInvocation: skillInvocation,
+      });
+      expect(() => assertRunSkillSnapshot(visible)).not.toThrow();
+      await expect(enqueue("run_disabled_agent_skill", skillInvocation)).resolves.toMatchObject({
+        outcome: "created",
+      });
+      expect(await readSkills("run_disabled_agent_skill")).toEqual(visible);
+    } finally {
+      await setSkillCenter(true, initial.generation + 1);
+    }
+    expect(await readSkills(scope.runId)).toEqual(skills);
     expect(snap).toEqual({
       definitionId: draft.definition.id,
       revisionId: revision.id,
@@ -6105,14 +6258,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await expect(enqueue(first.entity.id)).resolves.toMatchObject({ outcome: "replayed" });
 
     const worker = new PgExecutionPersistence(runtimePool);
-    const claim = await worker.claim({
-      scope,
-      workerId: "snapshot-worker-first",
-      leaseDurationMs: 30_000,
-    });
+    await setSkillCenter(false, initial.generation + 2);
+    const claim = await worker
+      .claim({ scope, workerId: "snapshot-worker-first", leaseDurationMs: 30_000 })
+      .finally(() => setSkillCenter(true, initial.generation + 3));
     if (claim.outcome !== "claimed") throw new Error(`领取失败：${claim.outcome}`);
     expect(claim.snapshot.agent).toEqual(snap);
-    expect(claim.snapshot.skills).toEqual(skills);
+    expect(claim.snapshot.skills?.items).toEqual(
+      skills.items.filter(({ source }) => source === "agent"),
+    );
+    expect(claim.snapshot.skills?.explicitInvocation).toEqual(skillInvocation);
     const mutate = (
       claimFence: typeof claim.fence,
       input: Omit<
@@ -8878,6 +9033,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ["agent_definitions", new Set(["SELECT"])],
       ["user_app_settings", new Set()],
       ["user_app_settings_audits", new Set()],
+      ["user_app_feature_settings", new Set()],
+      ["user_app_feature_settings_audits", new Set()],
+      ["team_creator_allowlist", new Set()],
       ["agent_revisions", new Set(["SELECT"])],
       ["agent_revision_revocations", new Set(["SELECT"])],
       ["agent_definition_commands", new Set()],
@@ -8999,6 +9157,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           "next_event_sequence",
           "projection_version",
           "model_execution_started",
+          "feature_pause_reason",
           "updated_at",
           "finished_at",
         ]),
@@ -10278,6 +10437,1962 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("邮箱邀请证明不由旧 email_verified 回填，只能读取本人且换邮箱即失效", async () => {
+    const target = await createIsolatedMigrationTarget("team_mailbox");
+    const { schema } = target.context;
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema,
+    });
+    const teamUrl = new URL(target.connectionString);
+    teamUrl.username = target.context.teamCoordinatorRole;
+    const teamPool = createPostgresPool({ connectionString: teamUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      const core = new PgCoreRepositories(appPool);
+      const [buyer, outsider] = await Promise.all([
+        createTenantFixture("mailbox_buyer", core),
+        createTenantFixture("mailbox_outsider", core),
+      ]);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".better_auth_users(id,name,email,email_verified)
+          VALUES ('auth_buyer','采购员','buyer@example.invalid',true);
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+          display_name,password_algorithm,password_salt,password_hash,better_auth_user_id,created_at,updated_at,status)
+          VALUES ('user_mailbox_buyer','tenant_mailbox_buyer','buyer@example.invalid','buyer@example.invalid',
+          '采购员','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),
+          'auth_buyer',now(),now(),'active');
+      `);
+      await migrateUp(target.pool, target.context);
+      const proof = (scope: typeof buyer.scope) =>
+        withTenantTransaction(teamPool, scope, (client) =>
+          client.query("SELECT normalized_email FROM team_invitation_verified_mailbox"),
+        );
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        appPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        teamPool.query("SELECT email_verified FROM better_auth_users"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT verified_email FROM better_auth_mailbox_proofs"),
+      ).rejects.toMatchObject({ code: "42501" });
+      const auth = createEmbeddedBetterAuth({
+        database: appPool,
+        baseURL: "https://workspace.example.invalid",
+        secret: "synthetic-better-auth-secret-for-mailbox-test",
+        configuration: {
+          ...emptyIdentityConfiguration(),
+          emailVerificationEnabled: true,
+          emailFromAddress: "no-reply@example.invalid",
+          smtpHost: "smtp.example.invalid",
+          smtpUsername: "mailer@example.invalid",
+        },
+        secrets: { providerSecrets: {}, smtpPassword: "synthetic-smtp-password" },
+      });
+      // 使用 Better Auth 的仅服务端测试入口，实际通过校验端点消费一次性验证码。
+      const otp = await (
+        auth.api as unknown as {
+          createVerificationOTP(input: {
+            body: { email: string; type: "email-verification" };
+          }): Promise<string>;
+        }
+      ).createVerificationOTP({
+        body: { email: "buyer@example.invalid", type: "email-verification" },
+      });
+      const response = await auth.handler(
+        new Request("https://workspace.example.invalid/api/auth/email-otp/verify-email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://workspace.example.invalid",
+          },
+          body: JSON.stringify({ email: "buyer@example.invalid", otp }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({
+        rows: [{ normalized_email: "buyer@example.invalid" }],
+      });
+      await expect(proof(outsider.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).resolves.toMatchObject({ rows: [] });
+      await appPool.query(`UPDATE better_auth_users SET email='other@example.invalid' WHERE id='auth_buyer';
+                           UPDATE better_auth_users SET email='buyer@example.invalid' WHERE id='auth_buyer'`);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42P01" });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("实际 OIDC 登录后仅受信邮箱能看到对应邀请待办，OTP 可关闭", async () => {
+    const target = await createIsolatedMigrationTarget("verified_oidc_mailbox");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const issuer = "https://idp.example.invalid";
+    const origin = "https://workspace.example.invalid";
+    const kid = "test-mailbox-oidc";
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const callbacks = new Map<string, { nonce: string; emailVerified: boolean }>();
+    const now = () => Math.floor(Date.now() / 1000);
+    const idToken = (code: string) => {
+      const info = callbacks.get(code);
+      if (!info) throw new Error("未知 OIDC 测试授权码");
+      const input = `${encode({ alg: "RS256", kid })}.${encode({
+        iss: issuer,
+        aud: "mailbox-fixture",
+        sub: code,
+        nonce: info.nonce,
+        email: `${code}@example.invalid`,
+        email_verified: info.emailVerified,
+        name: "团队邀请收件人",
+        iat: now(),
+        exp: now() + 300,
+      })}`;
+      return `${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
+    };
+    const fetch = vi.fn(async (request: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(request instanceof Request ? request.url : request);
+      if (url.origin !== issuer) throw new Error("拒绝 OIDC 夹具之外的请求");
+      if (url.pathname === "/.well-known/openid-configuration")
+        return Response.json({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+          id_token_signing_alg_values_supported: ["RS256"],
+          token_endpoint_auth_methods_supported: ["client_secret_post"],
+        });
+      if (url.pathname === "/jwks")
+        return Response.json({
+          keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" }],
+        });
+      if (url.pathname === "/token") {
+        const body = request instanceof Request ? await request.text() : String(init?.body);
+        const code = new URLSearchParams(body).get("code") ?? "";
+        return Response.json({
+          access_token: "test-oidc-access-placeholder",
+          token_type: "Bearer",
+          id_token: idToken(code),
+        });
+      }
+      throw new Error("未知 OIDC 测试端点");
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await migrateUp(target.pool, target.context);
+      const auth = createEmbeddedBetterAuth({
+        database: appPool,
+        baseURL: origin,
+        secret: "synthetic-better-auth-oidc-mailbox-secret",
+        configuration: {
+          ...emptyIdentityConfiguration(),
+          registrationEnabled: true,
+          emailVerificationEnabled: false,
+          customOidc: {
+            enabled: true,
+            displayName: "组织登录",
+            protocol: "oidc",
+            issuerUrl: issuer,
+            clientId: "mailbox-fixture",
+            scopes: ["openid", "email"],
+            tokenEndpointAuth: "client_secret_post",
+            secretConfigured: true,
+            disableBuiltinLogin: false,
+          },
+        },
+        secrets: { providerSecrets: {}, customOidcSecret: "synthetic-oidc-client-secret" },
+      });
+      const core = new PgCoreRepositories(appPool);
+      const owner = await createTenantFixture("oidc_inviter", core);
+      const teamId = tenantId("team_oidc_mailbox_test");
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          displayName: "组织邀请测试团队",
+          membershipId: membershipId("team_oidc_owner"),
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+
+      const cookies = (response: Response) =>
+        response.headers
+          .getSetCookie()
+          .map((cookie) => cookie.split(";", 1)[0])
+          .join("; ");
+      for (const [subject, emailVerified] of [
+        ["verified", true],
+        ["unverified", false],
+      ] as const) {
+        const invitation = await invitations.createEmail({
+          scope: { tenantId: teamId, userId: owner.user.id },
+          role: "member",
+          email: `${subject}@example.invalid`,
+          commandId: `oidc_${subject}_invited`,
+        });
+        if (invitation.outcome !== "succeeded") throw new Error("OIDC 测试邀请创建失败");
+        const start = await auth.handler(
+          new Request(`${origin}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin },
+            body: JSON.stringify({
+              provider: "custom",
+              callbackURL: `${origin}/done`,
+              disableRedirect: true,
+            }),
+          }),
+        );
+        expect(start.status).toBe(200);
+        const redirect = new URL(((await start.json()) as { url: string }).url);
+        const nonce = redirect.searchParams.get("nonce");
+        const state = redirect.searchParams.get("state");
+        if (!nonce || !state) throw new Error("缺少实际 OIDC nonce 或 state");
+        callbacks.set(subject, { nonce, emailVerified });
+        const callback = new URL(`${origin}/api/auth/callback/custom`);
+        callback.search = new URLSearchParams({ code: subject, state }).toString();
+        const login = await auth.handler(
+          new Request(callback, { headers: { cookie: cookies(start) } }),
+        );
+        expect(login.headers.get("location")).toBe(`${origin}/done`);
+        const session = await auth.api.getSession({
+          headers: new Headers({ cookie: cookies(login) }),
+        });
+        if (!session) throw new Error("未生成真实 OIDC 登录会话");
+        const fixture = await createTenantFixture(`oidc_${subject}`, core);
+        const { id, email } = session.user;
+        await administrativePool.query(
+          `INSERT INTO "${target.context.schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+            display_name,password_algorithm,password_salt,password_hash,better_auth_user_id,created_at,updated_at,status)
+           VALUES ($1,$2,$3,lower($3),'收件人','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),$4,now(),now(),'active')`,
+          [fixture.user.id, fixture.tenant.id, email, id],
+        );
+        await expect(
+          withTenantTransaction(teamPool, fixture.scope, (client) =>
+            client.query("SELECT normalized_email FROM team_invitation_verified_mailbox"),
+          ),
+        ).resolves.toMatchObject({
+          rows: emailVerified ? [{ normalized_email: "verified@example.invalid" }] : [],
+        });
+        await expect(
+          invitations.listPendingEmail({ actorUserId: fixture.user.id, query: {} }),
+        ).resolves.toMatchObject({
+          outcome: "succeeded",
+          value: {
+            items: emailVerified
+              ? [{ id: invitation.value.id, teamDisplayName: "组织邀请测试团队" }]
+              : [],
+          },
+        });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
+  it("邮箱邀请只向已证实收件人展示待办，由一次性邮件令牌或本人待办结算", async () => {
+    const target = await createIsolatedMigrationTarget("team_email");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const [owner, recipient, outsider] = await Promise.all([
+        createFixture("email_owner", core),
+        createFixture("email_recipient", core),
+        createFixture("email_outsider", core),
+      ]);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".better_auth_users(id,name,email,email_verified) VALUES
+          ('mail-recipient','收件人','recipient@example.invalid',true),
+          ('mail-outsider','另一个账号','outsider@example.invalid',true);
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+          display_name,better_auth_user_id,created_at,updated_at,status) VALUES
+          ('user_email_recipient','tenant_email_recipient','recipient@example.invalid','recipient@example.invalid',
+          '收件人','mail-recipient',now(),now(),'active'),
+          ('user_email_outsider','tenant_email_outsider','outsider@example.invalid','outsider@example.invalid',
+          '另一个账号','mail-outsider',now(),now(),'active');
+      `);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const teamId = tenantId("team_email_integration");
+      const ownerScope = { tenantId: teamId, userId: owner.user.id };
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          membershipId: membershipId("member_email_owner"),
+          displayName: "邮箱邀请测试团队",
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const command = {
+        scope: ownerScope,
+        role: "member",
+        email: " Recipient@Example.invalid ",
+        commandId: "mail_create_one",
+      } as const;
+      const created = await invitations.createEmail(command);
+      if (created.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${created.outcome}`);
+      expect(created.value).toMatchObject({
+        kind: "email",
+        status: "active",
+        maskedEmail: "r***@example.invalid",
+        deliveryStatus: "queued",
+      });
+      const id = created.value.id;
+      const stored = await administrativePool.query(
+        `SELECT invite.recipient_email,invite.token_digest,to_jsonb(outbox) AS outbox
+          FROM "${schema}".team_link_invitations invite JOIN "${schema}".team_invitation_mail_outbox outbox
+            ON outbox.tenant_id=invite.tenant_id AND outbox.invitation_id=invite.id WHERE invite.id=$1`,
+        [id],
+      );
+      expect(stored.rows[0]).toMatchObject({
+        recipient_email: "recipient@example.invalid",
+        token_digest: null,
+        outbox: { status: "queued", invitation_id: id },
+      });
+      expect(Object.keys(stored.rows[0]?.outbox ?? {}).sort()).toEqual([
+        "created_at",
+        "invitation_id",
+        "lease_id",
+        "lease_until",
+        "status",
+        "tenant_id",
+      ]);
+      await expect(invitations.createEmail(command)).resolves.toEqual(created);
+      await expect(
+        invitations.createEmail({ ...command, email: "outsider@example.invalid" }),
+      ).resolves.toEqual({ outcome: "conflict" });
+      await expect(invitations.list({ scope: ownerScope, query: {} })).resolves.toMatchObject({
+        value: { items: [created.value] },
+      });
+      await expect(
+        appPool.query("SELECT * FROM team_invitation_mail_outbox"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_mail_outbox"),
+      ).resolves.toMatchObject({ rows: [] });
+      const pending = (actorUserId: typeof recipient.user.id) =>
+        invitations.listPendingEmail({ actorUserId, query: {} });
+      const own = { actorUserId: recipient.user.id, proof: { inviteId: id } };
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      await expect(invitations.preview(own)).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        invitations.ignoreEmail({ actorUserId: recipient.user.id, invitationId: id }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        withTenantTransaction(
+          teamPool,
+          { tenantId: teamId, userId: outsider.user.id },
+          async (client) => {
+            await client.query(
+              "SELECT set_config('app.team_link_mode','accept',true),set_config('app.team_email_invitation_id',$1,true)",
+              [id],
+            );
+            return client.query("SELECT id FROM tenants");
+          },
+        ),
+      ).resolves.toMatchObject({ rows: [] });
+      const worker = new PgTeamInvitationMailOutbox(teamPool);
+      await expect(worker.deliverOne(async () => undefined)).resolves.toBe(false);
+      const sent: string[] = [];
+      const loadSender = async () => ({
+        send: async (message: { token: string; recipient: string }) => {
+          expect(message.recipient).toBe("recipient@example.invalid");
+          const delivery = await administrativePool.query(
+            `SELECT invite.token_digest,job.status FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id AND job.invitation_id=invite.id WHERE invite.id=$1`,
+            [id],
+          );
+          expect(delivery.rows[0]).toMatchObject({
+            status: "sending",
+            token_digest: createHash("sha256")
+              .update(Buffer.from(message.token, "base64url"))
+              .digest(),
+          });
+          sent.push(message.token);
+          return "sent" as const;
+        },
+      });
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, enabled: boolean) =>
+        settings.save(owner.user.id, {
+          requestId: `mail_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam: 2 },
+          features: { ...initial.features, teams: enabled },
+        });
+      const expectUnpublished = async () => {
+        const state = await administrativePool.query(
+          `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+             AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+          [teamId, id],
+        );
+        expect(state.rows).toEqual([{ token_digest: null, status: "queued", lease_id: null }]);
+        expect(sent).toEqual([]);
+      };
+      let loads = 0;
+      await expect(
+        worker.deliverOne(async () => (++loads === 1 ? loadSender() : undefined)),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) await save(0, false);
+          return loadSender();
+        }),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      await expect(worker.deliverOne(loadSender)).resolves.toBe(false);
+      await save(1, true);
+      for (const change of [
+        `UPDATE "${schema}".team_invitation_mail_outbox
+           SET lease_until=statement_timestamp()-interval '1 minute' WHERE tenant_id=$1 AND invitation_id=$2`,
+        `UPDATE "${schema}".team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2`,
+      ]) {
+        loads = 0;
+        await expect(
+          worker.deliverOne(async () => {
+            if (++loads === 2) {
+              expect((await administrativePool.query(change, [teamId, id])).rowCount).toBe(1);
+            }
+            return loadSender();
+          }),
+        ).resolves.toBe(false);
+        await expectUnpublished();
+      }
+      const deliveries = await Promise.all([
+        worker.deliverOne(loadSender),
+        worker.deliverOne(loadSender),
+      ]);
+      expect(deliveries.sort()).toEqual([false, true]);
+      const [token] = sent;
+      if (!token) throw new Error("SMTP 未获得已提交的邀请");
+      expect(sent).toHaveLength(1);
+      await expect(invitations.list({ scope: ownerScope, query: {} })).resolves.toMatchObject({
+        value: { items: [{ deliveryStatus: "sent" }] },
+      });
+      await expect(
+        invitations.accept({ actorUserId: outsider.user.id, proof: { token } }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      const accepted = await invitations.accept({
+        actorUserId: recipient.user.id,
+        proof: { token },
+      });
+      expect(accepted).toMatchObject({
+        outcome: "succeeded",
+        value: { team: { id: teamId, role: "member" } },
+      });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { token } }),
+      ).resolves.toEqual(accepted);
+      await expect(
+        teams.leave({ scope: { tenantId: teamId, userId: recipient.user.id } }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { token } }),
+      ).resolves.toEqual({ outcome: "team_invitation_revoked" });
+      await administrativePool.query(`INSERT INTO "${schema}".better_auth_mailbox_proofs(better_auth_user_id,verified_email)
+         VALUES ('mail-recipient','recipient@example.invalid')`);
+      const next = await invitations.createEmail({ ...command, commandId: "mail_create_two" });
+      if (next.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${next.outcome}`);
+      const nextId = next.value.id;
+      await expect(pending(outsider.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({
+        value: { items: [{ id: nextId, status: "can_accept" }] },
+      });
+      const resend = { scope: ownerScope, invitationId: nextId, commandId: "mail_resend_two" };
+      const replacement = await invitations.resendEmail(resend);
+      if (replacement.outcome !== "succeeded")
+        throw new Error(`邮箱邀请未重发: ${replacement.outcome}`);
+      await expect(invitations.resendEmail(resend)).resolves.toEqual(replacement);
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: nextId } }),
+      ).resolves.toEqual({ outcome: "team_invitation_revoked" });
+      await expect(
+        invitations.ignoreEmail({
+          actorUserId: recipient.user.id,
+          invitationId: replacement.value.id,
+        }),
+      ).resolves.toEqual({ outcome: "succeeded", value: { ignored: true } });
+      await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
+      const last = await invitations.createEmail({ ...command, commandId: "mail_create_three" });
+      if (last.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${last.outcome}`);
+      const shared = await invitations.createLink({ ...command, commandId: "mail_create_link" });
+      if (shared.outcome !== "succeeded" || !shared.value.token) throw new Error("共享链接未创建");
+      const joins = await Promise.all([
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
+        invitations.accept({ actorUserId: outsider.user.id, proof: { token: shared.value.token } }),
+      ]);
+      expect(joins.map((entry) => entry.outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      const mail = await invitations.createEmail({
+        ...command,
+        email: "unregistered@example.invalid",
+        commandId: "mail_unregistered",
+      });
+      if (mail.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mail.outcome}`);
+      const unknown = await invitations.createEmail({
+        ...command,
+        email: "timeout@example.invalid",
+        commandId: "mail_expired_lease",
+      });
+      if (unknown.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${unknown.outcome}`);
+      await administrativePool.query(
+        `UPDATE "${schema}".team_invitation_mail_outbox SET status='sending',
+        lease_id=gen_random_uuid(),lease_until=statement_timestamp()-interval '1 minute' WHERE invitation_id=$1`,
+        [unknown.value.id],
+      );
+      await save(2, false);
+      await expect(
+        invitations.createEmail({ ...command, commandId: "mail_create_disabled" }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(pending(recipient.user.id)).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      const destinations: string[] = [];
+      const deliver = () =>
+        worker.deliverOne(async () => ({
+          send: async (message) => {
+            destinations.push(message.recipient);
+            return message.recipient === "unregistered@example.invalid" ? "unknown" : "sent";
+          },
+        }));
+      await expect(deliver()).resolves.toBe(false);
+      expect(destinations).toEqual([]);
+      await save(3, true);
+      for (let i = 0; i < 10 && (await deliver()); i++) {
+        /* 领取批次有界。 */
+      }
+      expect(destinations).toContain("unregistered@example.invalid");
+      expect(destinations).not.toContain("timeout@example.invalid");
+      const statuses = await administrativePool.query(
+        `SELECT invitation_id,status FROM "${schema}".team_invitation_mail_outbox WHERE invitation_id IN ($1,$2) ORDER BY invitation_id`,
+        [mail.value.id, unknown.value.id],
+      );
+      expect(statuses.rows.map(({ status }) => status)).toEqual(["unknown", "unknown"]);
+      const mismatch = await invitations.createEmail({
+        ...command,
+        email: "mismatch@example.invalid",
+        commandId: "mail_digest_changed",
+      });
+      if (mismatch.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mismatch.outcome}`);
+      const otherDigest = createHash("sha256").update("different-test-token").digest();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) {
+            await administrativePool.query(
+              `UPDATE "${schema}".team_link_invitations SET token_digest=$3 WHERE tenant_id=$1 AND id=$2`,
+              [teamId, mismatch.value.id, otherDigest],
+            );
+          }
+          return {
+            send: async () => {
+              throw new Error("摘要不匹配时不能发信");
+            },
+          };
+        }),
+      ).resolves.toBe(false);
+      const mismatchedState = await administrativePool.query(
+        `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+          JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+            AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+        [teamId, mismatch.value.id],
+      );
+      expect(mismatchedState.rows).toEqual([
+        { token_digest: otherDigest, status: "queued", lease_id: null },
+      ]);
+      await expect(deliver()).resolves.toBe(true);
+      expect(destinations).not.toContain("mismatch@example.invalid");
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          allowDestructive: true,
+          environment: "test",
+          targetVersion: 64,
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("共享邀请只存摘要并在真实 PostgreSQL 上隔离权限、守住并发成员上限和回退边界", async () => {
+    const target = await createIsolatedMigrationTarget("team_links");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const [owner, manager, first, second, third] = await Promise.all([
+        createFixture("invite_owner", core),
+        createFixture("invite_manager", core),
+        createFixture("invite_first", core),
+        createFixture("invite_second", core),
+        createFixture("invite_third", core),
+      ]);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, maxMembersPerTeam: number, teams = true) =>
+        settings.save(owner.user.id, {
+          requestId: `invite_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam },
+          features: { ...initial.features, teams },
+        });
+      await save(0, 3);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const teamId = tenantId("team_link_integration");
+      const ownerScope = { tenantId: teamId, userId: owner.user.id };
+      const managerScope = { tenantId: teamId, userId: manager.user.id };
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          membershipId: membershipId("member_invite_owner"),
+          displayName: "设计团队",
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.addMember({
+          scope: ownerScope,
+          targetUserId: manager.user.id,
+          role: "admin",
+          membershipId: membershipId("member_invite_manager"),
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const create = { scope: ownerScope, role: "member", commandId: "invite_link_first" } as const;
+      const created = await invitations.createLink(create);
+      if (created.outcome !== "succeeded" || created.value.token === null)
+        throw new Error("未生成链接");
+      const { token, invitation } = created.value;
+      expect(Date.parse(invitation.expiresAt) - Date.parse(invitation.createdAt)).toBe(
+        168 * 60 * 60 * 1000,
+      );
+      const stored = await administrativePool.query<{ token_digest: Buffer }>(
+        `SELECT token_digest FROM "${schema}".team_link_invitations WHERE id=$1`,
+        [invitation.id],
+      );
+      expect(stored.rows[0]?.token_digest).toEqual(
+        createHash("sha256").update(Buffer.from(token, "base64url")).digest(),
+      );
+      await expect(invitations.createLink(create)).resolves.toMatchObject({
+        outcome: "replayed",
+        value: { token: null, invitation: { id: invitation.id } },
+      });
+      await expect(invitations.createLink({ ...create, role: "admin" })).resolves.toEqual({
+        outcome: "conflict",
+      });
+      await expect(
+        invitations.createLink({ ...create, scope: managerScope, role: "admin" }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        invitations.revoke({ scope: managerScope, invitationId: invitation.id }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(invitations.list({ scope: managerScope, query: {} })).resolves.toEqual({
+        outcome: "succeeded",
+        value: { items: [], nextCursor: null },
+      });
+      await expect(
+        invitations.preview({ actorUserId: first.user.id, proof: { inviteId: invitation.id } }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(appPool.query("SELECT * FROM team_link_invitations")).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(teamPool.query("SELECT * FROM team_link_invitations")).resolves.toMatchObject({
+        rows: [],
+      });
+      await administrativePool.query(
+        `INSERT INTO "${schema}".threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
+           VALUES ($1,'thread_invite_private',$2,'团队私有对话','active',now(),now())`,
+        [teamId, owner.user.id],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at)
+           VALUES ($1,'run_invite_private','thread_invite_private','queued',now(),now())`,
+        [teamId],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".resources(tenant_id,id,name,normalized_name,origin,visibility)
+           VALUES ($1,'resource_invite_private','private','private','upload','pending_explicit_commit')`,
+        [teamId],
+      );
+      const readBusiness = async (client: PoolClient) => ({
+        threads: (await client.query("SELECT id FROM threads")).rows,
+        runs: (await client.query("SELECT id FROM runs")).rows,
+        resources: (await client.query("SELECT id FROM resources")).rows,
+      });
+      await expect(withTenantTransaction(teamPool, ownerScope, readBusiness)).resolves.toEqual({
+        threads: [{ id: "thread_invite_private" }],
+        runs: [{ id: "run_invite_private" }],
+        resources: [{ id: "resource_invite_private" }],
+      });
+      // 有效摘要仍只授权邀请，不授权受邀团队的业务数据或其他成员资料。
+      const proofScope = (otherTenant: typeof teamId, mode: "preview" | "accept") =>
+        withTenantTransaction(
+          teamPool,
+          { tenantId: otherTenant, userId: first.user.id },
+          async (client) => {
+            await client.query(
+              "SELECT set_config('app.team_link_mode',$1,true),set_config('app.team_link_digest',$2,true)",
+              [mode, stored.rows[0]?.token_digest.toString("hex")],
+            );
+            return {
+              teams: (await client.query("SELECT id FROM tenants")).rows,
+              members: (await client.query("SELECT user_id FROM memberships ORDER BY user_id"))
+                .rows,
+              ...(await readBusiness(client)),
+            };
+          },
+        );
+      const noBusiness = { threads: [], runs: [], resources: [] };
+      await expect(proofScope(manager.scope.tenantId, "preview")).resolves.toEqual({
+        teams: [],
+        members: [],
+        ...noBusiness,
+      });
+      for (const mode of ["preview", "accept"] as const) {
+        await expect(proofScope(teamId, mode)).resolves.toEqual({
+          teams: [{ id: teamId }],
+          members: [{ user_id: owner.user.id }],
+          ...noBusiness,
+        });
+      }
+      await expect(
+        invitations.preview({ actorUserId: first.user.id, proof: { token } }),
+      ).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { teamDisplayName: "设计团队", status: "can_accept" },
+      });
+      await expect(teams.listForUser({ scope: first.scope })).resolves.toEqual([]);
+      const attempts = [first, second].map(({ user }) => ({
+        actorUserId: user.id,
+        proof: { token },
+      })) as [
+        { actorUserId: User["id"]; proof: { token: string } },
+        { actorUserId: User["id"]; proof: { token: string } },
+      ];
+      const outcomes = await Promise.all(attempts.map((args) => invitations.accept(args)));
+      expect(outcomes.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      const [winner, waiting] =
+        outcomes[0]?.outcome === "succeeded" ? attempts : [attempts[1], attempts[0]];
+      await expect(invitations.accept(winner)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { membership: { role: "member" } },
+      });
+      await expect(invitations.preview(waiting)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { status: "team_full" },
+      });
+      await expect(
+        teams.leave({ scope: { tenantId: teamId, userId: winner.actorUserId } }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(invitations.accept(winner)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await expect(invitations.accept(waiting)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { membership: { role: "member" } },
+      });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(3);
+      const managerLink = await invitations.createLink({
+        ...create,
+        scope: managerScope,
+        commandId: "invite_link_manager",
+      });
+      if (managerLink.outcome !== "succeeded" || managerLink.value.token === null)
+        throw new Error("未生成管理员链接");
+      const managerProof = {
+        actorUserId: winner.actorUserId,
+        proof: { token: managerLink.value.token },
+      };
+      await expect(
+        teams.changeRole({ scope: ownerScope, targetUserId: manager.user.id, role: "member" }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.changeRole({ scope: ownerScope, targetUserId: manager.user.id, role: "admin" }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(invitations.preview(managerProof)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await administrativePool.query(
+        `UPDATE "${schema}".team_link_invitations
+        SET created_at=statement_timestamp()-interval '168 hours',expires_at=statement_timestamp() WHERE id=$1`,
+        [invitation.id],
+      );
+      await expect(invitations.preview(waiting)).resolves.toEqual({
+        outcome: "team_invitation_expired",
+      });
+      const otherLink = await invitations.createLink({
+        ...create,
+        commandId: "invite_another_link",
+      });
+      if (otherLink.outcome !== "succeeded" || otherLink.value.token === null)
+        throw new Error("未生成另一链接");
+      const otherProof = {
+        actorUserId: winner.actorUserId,
+        proof: { token: otherLink.value.token },
+      };
+      await save(1, 4, false);
+      await expect(invitations.accept(otherProof)).rejects.toMatchObject({ feature: "teams" });
+      await save(2, 4);
+      const integrations = new PgIntegrationAdminRepository(operatorPool);
+      const [invited, key] = await Promise.all([
+        invitations.accept({ actorUserId: third.user.id, proof: otherProof.proof }),
+        integrations
+          .createKey(owner.user.id, teamId, { name: "争夺团队最后席位", scopes: ["threads:read"] })
+          .then(() => ({ outcome: "succeeded" as const }))
+          .catch((error: unknown) => error),
+      ]);
+      expect(invited.outcome).toBe(
+        key instanceof Error ? "succeeded" : "team_member_limit_reached",
+      );
+      if (key instanceof Error) expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
+      else expect(key).toEqual({ outcome: "succeeded" });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(4);
+      const revoked = await invitations.revoke({
+        scope: ownerScope,
+        invitationId: otherLink.value.invitation.id,
+      });
+      expect(revoked).toEqual({ outcome: "succeeded", value: { revoked: true } });
+      await expect(invitations.accept(otherProof)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 58,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    } finally {
+      await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
+    const target = await createIsolatedMigrationTarget("team_policy");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 57,
+        allowDestructive: true,
+        environment: "test",
+      });
+      const core = new PgCoreRepositories(appPool);
+      const [owner, other, candidateA, candidateB] = await Promise.all([
+        createTenantFixture("policy_owner", core),
+        createTenantFixture("policy_other", core),
+        createTenantFixture("policy_candidate_a", core),
+        createTenantFixture("policy_candidate_b", core),
+      ]);
+      // 旧团队的创建者已离队不等于解散，回填需要查看整个团队的活跃成员。
+      await administrativePool.query(`
+        INSERT INTO "${schema}".tenants(id,kind,display_name,created_by_user_id,created_at) VALUES
+          ('team_legacy_active','team','业务运营','user_policy_owner',now()),
+          ('team_legacy_dissolved','team','历史项目','user_policy_owner',now());
+        INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at) VALUES
+          ('team_legacy_active','member_legacy_previous','user_policy_owner','owner','revoked',now()),
+          ('team_legacy_active','member_legacy_current','user_policy_other','owner','active',now()),
+          ('team_legacy_dissolved','member_legacy_dissolved','user_policy_owner','owner','revoked',now());
+        INSERT INTO "${schema}".team_member_directory(team_id,user_id,display_name,role,status,joined_at,updated_at) VALUES
+          ('team_legacy_active','user_policy_other','业务运营','owner','active',now(),now());
+        INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES ('user_policy_other','admin','active');
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at,status) VALUES
+          ('user_policy_owner','tenant_policy_owner','owner@example.invalid','owner@example.invalid','陆明','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'active');
+      `);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".app_users(id,kind,created_at) VALUES ('int_legacy_team','integration',now());
+        INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at)
+          VALUES ('team_legacy_dissolved','member_legacy_integration','int_legacy_team','member','active',now());
+      `);
+      await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        cause: { code: "23514" },
+      });
+      await administrativePool.query(`UPDATE "${schema}".memberships SET status='revoked'
+        WHERE tenant_id='team_legacy_dissolved' AND id='member_legacy_integration'`);
+      await migrateUp(target.pool, target.context);
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const current = await settings.read(other.user.id);
+      const policy = {
+        creationMode: "allowlist" as const,
+        creatorUserIds: [owner.user.id],
+        maxTeamsPerCreator: 2,
+        maxMembersPerTeam: 2,
+      };
+      await settings.save(other.user.id, {
+        requestId: "team_policy_update_01",
+        expectedGeneration: 0,
+        features: current.features,
+        team: policy,
+      });
+      await expect(teams.capabilities({ actorUserId: other.user.id })).resolves.toMatchObject({
+        creation: { canCreate: false, reason: "TEAM_CREATION_FORBIDDEN" },
+      });
+      const command = (id: string) => ({
+        scope: owner.scope,
+        teamId: tenantId(id),
+        membershipId: membershipId(`member_${id}`),
+        displayName: "新品筹备",
+        createdAt: timestamp(0),
+      });
+      const commands = [command("team_policy_1"), command("team_policy_2")] as const;
+      const creations = await Promise.all(commands.map((item) => teams.create(item)));
+      expect(creations.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_creation_limit_reached",
+      ]);
+      const [accepted, retry] =
+        creations[0]?.outcome === "succeeded" ? commands : [commands[1], commands[0]];
+      const ownerScope = { tenantId: accepted.teamId, userId: owner.user.id };
+      await expect(
+        teams.rename({ scope: ownerScope, displayName: "新品发布" }),
+      ).resolves.toMatchObject({ outcome: "succeeded", value: { displayName: "新品发布" } });
+      await expect(teams.create(accepted)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { displayName: "新品发布" },
+      });
+      await expect(teams.create({ ...accepted, displayName: "不同请求" })).resolves.toEqual({
+        outcome: "conflict",
+      });
+      const add = (id: User["id"]) => ({
+        scope: ownerScope,
+        targetUserId: id,
+        role: "member" as const,
+        membershipId: membershipId(`member_${id}`),
+        createdAt: timestamp(0),
+      });
+      const adds = [add(candidateA.user.id), add(candidateB.user.id)] as const;
+      const joined = await Promise.all(adds.map((item) => teams.addMember(item)));
+      expect(joined.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      const admitted = joined[0]?.outcome === "succeeded" ? adds[0] : adds[1];
+      const memberScope = { tenantId: accepted.teamId, userId: admitted.targetUserId };
+      const outsider = { tenantId: accepted.teamId, userId: other.user.id };
+      await expect(teams.listMembers({ scope: memberScope })).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            userId: owner.user.id,
+            displayName: "陆明",
+            email: "owner@example.invalid",
+            avatarRef: null,
+          }),
+          expect.objectContaining({
+            userId: admitted.targetUserId,
+            displayName: null,
+            email: null,
+            avatarRef: null,
+          }),
+        ]),
+      );
+      await expect(teams.listMembers({ scope: outsider })).resolves.toBeUndefined();
+      await expect(
+        withTenantTransaction(teamPool, outsider, (client) =>
+          client.query("SELECT * FROM team_active_member_profiles"),
+        ),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(teamPool.query("SELECT password_hash FROM user_accounts")).rejects.toMatchObject(
+        { code: "42501" },
+      );
+      await expect(
+        appPool.query("SELECT * FROM team_active_member_profiles"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(teams.leave({ scope: ownerScope })).resolves.toEqual({ outcome: "last_owner" });
+      await expect(teams.leave({ scope: memberScope })).resolves.toEqual({
+        outcome: "succeeded",
+        value: undefined,
+      });
+      await expect(teams.listForUser({ scope: memberScope })).resolves.toEqual([]);
+      await expect(teams.addMember({ ...admitted, role: "admin" })).resolves.toMatchObject({
+        outcome: "succeeded",
+      });
+      await expect(
+        teams.addMember({
+          ...admitted,
+          scope: memberScope,
+          targetUserId: other.user.id,
+          role: "admin",
+        }),
+      ).resolves.toEqual({ outcome: "not_authorized" });
+      const promoted = {
+        scope: ownerScope,
+        targetUserId: admitted.targetUserId,
+        role: "admin" as const,
+      };
+      await settings.save(other.user.id, {
+        requestId: "team_policy_three_members",
+        expectedGeneration: 1,
+        features: current.features,
+        team: { ...policy, maxMembersPerTeam: 3 },
+      });
+      const unadmitted = joined[0]?.outcome === "succeeded" ? adds[1] : adds[0];
+      await expect(teams.addMember(unadmitted)).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.changeRole({
+          ...promoted,
+          scope: memberScope,
+          targetUserId: unadmitted.targetUserId,
+        }),
+      ).resolves.toEqual({ outcome: "not_authorized" });
+      await expect(
+        teams.changeRole({ ...promoted, targetUserId: unadmitted.targetUserId }),
+      ).resolves.toMatchObject({ outcome: "succeeded", value: { role: "admin" } });
+      await expect(
+        teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const integrations = new PgIntegrationAdminRepository(operatorPool);
+      const createKey = (target: string) =>
+        integrations.createKey(other.user.id, target, {
+          name: "团队集成",
+          scopes: ["threads:read"],
+        });
+      const [direct, key] = await Promise.all([
+        teams.addMember(unadmitted),
+        createKey(ownerScope.tenantId).catch((error: unknown) => error),
+      ]);
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(3);
+      if (direct.outcome === "succeeded") {
+        expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
+        await teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId });
+      } else {
+        expect(direct).toEqual({ outcome: "team_member_limit_reached" });
+        expect(key).toMatchObject({ key: { id: expect.any(String) } });
+        const { key: created } = key as Awaited<ReturnType<typeof createKey>>;
+        await integrations.revokeKey(other.user.id, ownerScope.tenantId, created.id);
+      }
+      const teamAccess = new PgTeamRuntimeAccess(appPool);
+      const teamOwner = await core.tenants.get(ownerScope);
+      if (!teamOwner) throw new Error("团队负责人上下文不可见");
+      const teamThread = createThread({
+        id: threadId("thread_team_gate_release"),
+        tenant: teamOwner.tenant,
+        user: teamOwner.user,
+        membership: teamOwner.membership,
+        title: "团队采购记录",
+        now: timestamp(5),
+      });
+      const teamWorkspace = createWorkspace({
+        id: workspaceId("workspace_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(6),
+      });
+      const threadCreation = new PgThreadCreation(appPool);
+      const createTeamThread = () =>
+        threadCreation.createThread({
+          scope: ownerScope,
+          ...teamOwner,
+          thread: teamThread,
+          workspace: teamWorkspace,
+          idempotency: { key: "team-gate-thread", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(createTeamThread()).resolves.toMatchObject({ outcome: "created" });
+      const teamRun = createRun({
+        id: runId("run_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(7),
+      });
+      const enqueueTeam = () =>
+        new PgRunDispatchCreation(appPool).createQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          run: teamRun,
+          inputText: "整理会议纪要",
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(enqueueTeam()).resolves.toMatchObject({ outcome: "created" });
+      const claimQueue = () =>
+        new PgRunDispatchOutbox(appPool).claim({
+          tenantId: accepted.teamId,
+          dispatcherId: "team-runtime-gate",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      const claimRun = () =>
+        new PgExecutionPersistence(appPool).claim({
+          scope: {
+            tenantId: accepted.teamId,
+            threadId: teamThread.id,
+            workspaceId: teamWorkspace.id,
+            runId: teamRun.id,
+            rootRunId: teamRun.id,
+          },
+          workerId: "team-runtime-worker",
+          leaseDurationMs: 30_000,
+        });
+      const webhooks = new PgWebhookRepository(appPool);
+      const subscribe = (scope: typeof ownerScope, label: string) =>
+        webhooks.create({
+          scope,
+          name: label,
+          endpointUrl: "https://hooks.example.invalid/team-policy",
+          eventTypes: ["run.succeeded"],
+          secret: webhookSecret(label),
+        });
+      const teamHook = await subscribe(ownerScope, "team");
+      const enqueueWebhook = (scope: typeof ownerScope, id: string) =>
+        withTenantTransaction(appPool, scope, (client) =>
+          enqueueRunStatusWebhook(client, {
+            tenantId: scope.tenantId,
+            runId: id,
+            status: "succeeded",
+            runVersion: 1,
+            occurredAt: "2026-11-20T00:00:00.000Z",
+          }),
+        );
+      await enqueueWebhook(ownerScope, teamRun.id);
+      const webhookStore = new PgWebhookOutboxStore(dispatcher, { maxAttempts: 1 });
+      const teamDelivery = await webhookStore.claim({ owner: "before-closure" });
+      if (!teamDelivery) throw new Error("团队投递未领取");
+      expect(teamDelivery).toMatchObject({ webhookId: teamHook.id, attempts: 1 });
+      const resolving = Promise.withResolvers<void>();
+      const resolved = Promise.withResolvers<void>();
+      let startedRequest = false;
+      const runner = new WebhookDispatcher({
+        store: webhookStore,
+        owner: "dns-race",
+        cipher: {
+          decrypt: () => {
+            startedRequest = true;
+            throw new Error("关停后不应解密密钥或开始请求");
+          },
+        },
+        resolveTarget: async (raw) => {
+          resolving.resolve();
+          await resolved.promise;
+          const url = new URL(raw);
+          return {
+            url,
+            hostname: url.hostname,
+            servername: url.hostname,
+            hostHeader: url.host,
+            address: "127.0.0.1",
+            addresses: ["127.0.0.1"],
+          };
+        },
+      });
+      const waitingOnDns = runner.deliver(teamDelivery);
+      await resolving.promise;
+      await settings.save(other.user.id, {
+        requestId: "team_policy_disable_02",
+        expectedGeneration: 2,
+        features: { ...current.features, teams: false },
+        team: policy,
+      });
+      resolved.resolve();
+      await waitingOnDns;
+      expect(startedRequest).toBe(false);
+      const paused = await administrativePool.query(
+        `SELECT outbox.state,outbox.attempts,outbox.event_id,hook.disabled_at
+         FROM "${schema}".webhook_outbox outbox JOIN "${schema}".tenant_webhooks hook
+           ON hook.tenant_id=outbox.tenant_id AND hook.id=outbox.webhook_id
+         WHERE outbox.tenant_id=$1 AND outbox.id=$2`,
+        [teamDelivery.tenantId, teamDelivery.id],
+      );
+      expect(paused.rows).toEqual([
+        { state: "pending", attempts: 0, event_id: teamDelivery.eventId, disabled_at: null },
+      ]);
+      await expect(webhookStore.claim({ owner: "paused" })).resolves.toBeUndefined();
+      const personalHook = await subscribe(owner.scope, "personal");
+      const personalRun = "run_personal_team_webhook_gate";
+      await seedWebhookRun(target, owner.tenant.id, owner.user.id, personalRun);
+      await enqueueWebhook(owner.scope, personalRun);
+      const personalDelivery = await webhookStore.claim({ owner: "personal" });
+      if (!personalDelivery) throw new Error("团队关停不应影响个人投递");
+      expect(personalDelivery.webhookId).toBe(personalHook.id);
+      await expect(webhookStore.startSend(personalDelivery, 0, () => true)).resolves.toEqual({
+        outcome: "started",
+        value: true,
+      });
+      await webhookStore.settle(personalDelivery, { kind: "delivered" });
+      await expect(teams.listForUser({ scope: owner.scope })).resolves.toEqual([]);
+      await expect(teamAccess.requireEnabled(accepted.teamId)).rejects.toMatchObject({
+        feature: "teams",
+      });
+      await expect(teamAccess.requireEnabled(owner.scope.tenantId)).resolves.toBeUndefined();
+      await expect(createTeamThread()).rejects.toMatchObject({ feature: "teams" });
+      await expect(enqueueTeam()).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        new PgRunDispatchCreation(appPool).replayQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(claimQueue()).resolves.toEqual([]);
+      await expect(claimRun()).resolves.toEqual({ outcome: "busy" });
+      await expect(teams.create(accepted)).rejects.toMatchObject({ feature: "teams" });
+      await expect(teams.addMember(admitted)).rejects.toMatchObject({ feature: "teams" });
+      await expect(teams.listMembers({ scope: ownerScope })).rejects.toMatchObject({
+        feature: "teams",
+      });
+      await expect(createKey(ownerScope.tenantId)).rejects.toMatchObject({
+        code: "TEAMS_DISABLED",
+      });
+      await expect(createKey(other.tenant.id)).resolves.toMatchObject({
+        key: { id: expect.any(String) },
+      });
+      await settings.save(other.user.id, {
+        requestId: "team_policy_enable_03",
+        expectedGeneration: 3,
+        features: current.features,
+        team: { ...policy, maxMembersPerTeam: 1 },
+      });
+      const reopened = await webhookStore.claim({ owner: "reopened" });
+      if (!reopened) throw new Error("团队投递未恢复");
+      expect(reopened).toMatchObject({
+        id: teamDelivery.id,
+        eventId: teamDelivery.eventId,
+        attempts: 1,
+      });
+      await expect(
+        webhookStore.startSend(teamDelivery, 0, () => {
+          throw new Error("旧租约不应再次启动");
+        }),
+      ).resolves.toEqual({ outcome: "skip" });
+      await expect(webhookStore.startSend(reopened, 0, (value) => value)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("team"),
+      });
+      await webhookStore.settle(reopened, { kind: "delivered" });
+      await expect(webhookStore.claim({ owner: "after-settlement" })).resolves.toBeUndefined();
+      await expect(teamAccess.requireEnabled(accepted.teamId)).resolves.toBeUndefined();
+      await expect(claimQueue()).resolves.toHaveLength(1);
+      await expect(claimRun()).resolves.toMatchObject({ outcome: "claimed" });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(2);
+      await expect(
+        teams.dissolve({
+          scope: { tenantId: tenantId("team_legacy_active"), userId: other.user.id },
+        }),
+      ).resolves.toEqual({ outcome: "succeeded", value: undefined });
+      await expect(createKey("team_legacy_active")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(teams.create(retry)).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.addMember({ ...admitted, scope: { tenantId: retry.teamId, userId: owner.user.id } }),
+      ).resolves.toEqual({ outcome: "team_member_limit_reached" });
+    } finally {
+      await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("升级 0062 精确关联旧消费者已受理但未结算的 Run，不认领同键普通输入", async () => {
+    const target = await createIsolatedMigrationTarget("schedule_source_upgrade");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const previous = await mkdtemp(join(tmpdir(), "hoox-schedule-0061-"));
+    try {
+      for (const migration of await loadMigrations()) {
+        if (migration.version > 61) continue;
+        for (const direction of ["up", "down"]) {
+          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      const core = new PgCoreRepositories(appPool);
+      const routing = new PgThreadInputRouting(appPool);
+      const fixtures = [];
+      for (const exact of [true, false]) {
+        const f = await createThreadFixture(`schedule_upgrade_${exact}`, core);
+        const space = createWorkspace({
+          id: workspaceId(`schedule_upgrade_space_${exact}`),
+          thread: f.thread,
+          now: timestamp(4),
+        });
+        await core.workspaces.create(f.scope, space);
+        const name = `旧定时任务 "${exact}"`;
+        const instruction = "检查中文与反斜线 \\，以及换行\n保留原文";
+        const scheduledFor = new Date(Date.now() - 60_000).toISOString();
+        const taskId = `task-upgrade-${exact}`;
+        const occurrenceId = `occurrence-upgrade-${exact}`;
+        await withTenantTransaction(appPool, f.scope, async (client) => {
+          await client.query(
+            `INSERT INTO scheduled_tasks(tenant_id,id,owner_user_id,source_thread_id,target_thread_id,
+            name,instruction,timezone,status,overlap_policy,current_revision,last_run_at)
+            VALUES($1,$2,$3,$4,$4,$5,$6,'UTC','completed','coalesce',1,$7)`,
+            [f.tenant.id, taskId, f.user.id, f.thread.id, name, instruction, scheduledFor],
+          );
+          await client.query(
+            `INSERT INTO scheduled_task_revisions(tenant_id,task_id,revision,name,instruction,timezone,first_run_at,overlap_policy)
+            VALUES($1,$2,1,$3,$4,'UTC',$5,'coalesce')`,
+            [f.tenant.id, taskId, name, instruction, scheduledFor],
+          );
+          await client.query(
+            `INSERT INTO scheduled_task_occurrences(tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts)
+            VALUES($1,$2,$3,1,$4,'dispatching',1)`,
+            [f.tenant.id, occurrenceId, taskId, scheduledFor],
+          );
+        });
+        const run = createRun({
+          id: runId(`run_schedule_upgrade_${exact}`),
+          thread: f.thread,
+          now: timestamp(5),
+        });
+        const inputText = scheduledTaskInputText({ name, instruction });
+        const accepted = await routing.submit({
+          scope: f.scope,
+          thread: f.thread,
+          fallbackRun: run,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: true,
+          idempotency: {
+            key: `automation.${occurrenceId}`,
+            requestHash: exact
+              ? createHash("sha256")
+                  .update(JSON.stringify([taskId, occurrenceId, inputText]))
+                  .digest("hex")
+              : "2".repeat(64),
+          },
+        });
+        if (accepted.outcome !== "accepted") throw new Error(`旧输入未受理：${accepted.outcome}`);
+        fixtures.push({ f, exact, run, receipt: accepted.receipt });
+      }
+      await migrateUp(target.pool, target.context);
+      await migrateUp(target.pool, target.context);
+      for (const { f, exact, run, receipt } of fixtures) {
+        const linked = await withTenantTransaction(appPool, f.scope, (client) =>
+          client.query(
+            "SELECT state,run_id,receipt_id FROM scheduled_task_occurrences WHERE tenant_id=$1",
+            [f.tenant.id],
+          ),
+        );
+        expect(linked.rows).toEqual([
+          exact
+            ? { state: "enqueued", run_id: run.id, receipt_id: receipt.receiptId }
+            : { state: "dispatching", run_id: null, receipt_id: null },
+        ]);
+      }
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
+  it("定时任务关闭时拒绝操作、停止派发，恢复后跳过历史循环并只补跑一次性任务", async () => {
+    const target = await createIsolatedMigrationTarget("scheduled_gate");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const fixture = await createThreadFixture("scheduled_gate", core);
+      const workspace = createWorkspace({
+        id: workspaceId("workspace_scheduled_gate"),
+        thread: fixture.thread,
+        now: timestamp(4),
+      });
+      await core.workspaces.create(fixture.scope, workspace);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [fixture.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(fixture.user.id);
+      const toggle = (enabled: boolean, generation: number) =>
+        settings.save(fixture.user.id, {
+          requestId: `scheduled_gate_${generation}`,
+          expectedGeneration: generation,
+          features: { ...initial.features, scheduledTasks: enabled },
+          team: initial.team,
+        });
+      const repository = new PgScheduledTaskRepository(appPool);
+      const due = new PgScheduledTaskDueConsumer(appPool);
+      const runDispatch = new PgRunDispatchOutbox(appPool);
+      const createDue = (name: string, hoursAgo: number, recurring = false) => {
+        const mutation = {
+          action: "create",
+          sourceThreadId: fixture.thread.id,
+          targetThreadId: fixture.thread.id,
+          name,
+          instruction: "整理本期财务数据",
+          firstRunAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
+          timezone: "UTC",
+          ...(recurring ? { rrule: "FREQ=DAILY;INTERVAL=1" } : {}),
+        } satisfies Parameters<PgScheduledTaskRepository["mutate"]>[0]["mutation"];
+        return repository.mutate({
+          scope: fixture.scope,
+          commandId: `scheduled_${name}`,
+          requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+          mutation,
+        });
+      };
+      expect(await createDue("recurring", 48, true)).toMatchObject({ outcome: "applied" });
+      const once = await createDue("once", 2);
+      if (once.outcome !== "applied") throw new Error("一次性任务夹具未创建");
+      const count = () =>
+        withTenantTransaction(appPool, fixture.scope, (client) =>
+          client.query("SELECT state,run_id,receipt_id FROM scheduled_task_occurrences"),
+        );
+      const runClaims = () =>
+        runDispatch.claim({
+          tenantId: fixture.tenant.id,
+          dispatcherId: "scheduled-gate-test",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      await toggle(false, 0);
+      await expect(repository.list({ scope: fixture.scope })).rejects.toMatchObject({
+        feature: "scheduledTasks",
+      });
+      await expect(createDue("disabled", 1)).rejects.toMatchObject({ feature: "scheduledTasks" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(0);
+      await toggle(true, 1);
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      const [recurring] = (await repository.list({ scope: fixture.scope })).filter(
+        ({ name }) => name === "recurring",
+      );
+      expect(Date.parse(recurring?.nextRunAt ?? "")).toBeGreaterThan(Date.now());
+      await withTenantTransaction(appPool, fixture.scope, async (client) => {
+        await client.query(
+          `INSERT INTO scheduled_task_occurrences(tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts)
+          SELECT tenant_id,'occurrence-last-budget',id,current_revision,next_run_at,'failed',4
+          FROM scheduled_tasks WHERE tenant_id=$1 AND id=$2`,
+          [fixture.tenant.id, once.task.id],
+        );
+        await client.query(
+          "UPDATE scheduled_tasks SET status='completed',next_run_at=NULL WHERE tenant_id=$1 AND id=$2",
+          [fixture.tenant.id, once.task.id],
+        );
+      });
+      let shutDownBeforeSubmit = false;
+      const interrupted = new PgScheduledTaskDueConsumer({
+        connect: async () => {
+          const client = await appPool.connect();
+          return {
+            release: (error?: Error) => client.release(error),
+            query: async (text: string, params?: unknown[]) => {
+              if (!shutDownBeforeSubmit && text.includes("SELECT status FROM memberships")) {
+                shutDownBeforeSubmit = true;
+                await toggle(false, 2);
+              }
+              return client.query(text, params);
+            },
+          };
+        },
+      } as Pool);
+      await expect(interrupted.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect(shutDownBeforeSubmit).toBe(true);
+      const paused = await withTenantTransaction(appPool, fixture.scope, (client) =>
+        client.query(
+          "SELECT state,dispatch_attempts,dispatch_claim_id,run_id FROM scheduled_task_occurrences WHERE id='occurrence-last-budget'",
+        ),
+      );
+      expect(paused.rows).toEqual([
+        { state: "failed", dispatch_attempts: 4, dispatch_claim_id: null, run_id: null },
+      ]);
+      await toggle(true, 3);
+      expect(
+        (
+          await Promise.all([
+            due.drainTenant(fixture.tenant.id),
+            due.drainTenant(fixture.tenant.id),
+          ])
+        ).sort(),
+      ).toEqual([0, 1]);
+      expect((await count()).rows).toMatchObject([
+        { state: "enqueued", run_id: expect.any(String), receipt_id: expect.any(String) },
+      ]);
+      await toggle(false, 4);
+      await expect(runClaims()).resolves.toEqual([]);
+      await toggle(true, 5);
+      const [dispatch] = await runClaims();
+      if (dispatch === undefined) throw new Error("一次性任务未恢复派发");
+      const routing = new PgThreadInputRouting(appPool);
+      const manual = async (id: string) => {
+        const run = createRun({ id: runId(id), thread: fixture.thread, now: timestamp(5) });
+        await expect(
+          routing.submit({
+            scope: fixture.scope,
+            thread: fixture.thread,
+            fallbackRun: run,
+            inputText: id,
+            attachments: [],
+            mode: "follow_up",
+            fallbackToFollowUp: false,
+            idempotency: { key: id, requestHash: createHash("sha256").update(id).digest("hex") },
+          }),
+        ).resolves.toMatchObject({ outcome: "accepted", queuedRun: { id } });
+        return run;
+      };
+      const firstManual = await manual("run_manual_before_shutdown");
+      await toggle(false, 6);
+      const secondManual = await manual("run_manual_after_shutdown");
+      const worker = new PgExecutionPersistence(appPool);
+
+      const claim = () =>
+        worker.claim({
+          scope: {
+            tenantId: fixture.tenant.id,
+            threadId: fixture.thread.id,
+            workspaceId: workspace.id,
+            runId: runId(dispatch.scope.runId),
+            rootRunId: runId(dispatch.scope.rootRunId),
+          },
+          workerId: "scheduled-feature-test-worker",
+          leaseDurationMs: 30_000,
+        });
+      await expect(claim()).resolves.toEqual({ outcome: "busy" });
+      const compete = async () => (await Promise.all([runClaims(), runClaims()])).flat();
+      for (const manualRun of [firstManual, secondManual]) {
+        const deliveries = await compete();
+        expect(deliveries.map((item) => item.scope.runId)).toEqual([manualRun.id]);
+        const [delivery] = deliveries;
+        if (!delivery) throw new Error("手动输入未派发");
+        await runDispatch.acknowledge({ claim: dispatch, outcome: "dispatched" });
+        const manualClaim = await worker.claim({
+          scope: {
+            tenantId: fixture.tenant.id,
+            threadId: fixture.thread.id,
+            runId: manualRun.id,
+            rootRunId: manualRun.id,
+            workspaceId: workspace.id,
+          },
+          workerId: "manual-worker",
+          leaseDurationMs: 30_000,
+        });
+        if (manualClaim.outcome !== "claimed")
+          throw new Error(`手动 Run 领取失败：${manualClaim.outcome}`);
+        await runDispatch.acknowledge({ claim: delivery, outcome: "dispatched" });
+        const steps = [
+          { nextAttemptStatus: "running" },
+          { nextAttemptStatus: "finalizing", nextStage: "finalizing" },
+          {
+            nextAttemptStatus: "succeeded",
+            nextRunStatus: "succeeded",
+            nextStage: "finished",
+            releaseFences: true,
+          },
+        ] as const;
+        for (const [expectedAttemptVersion, step] of steps.entries()) {
+          const command = {
+            schemaVersion: 1,
+            idempotencyKey: `${manualRun.id}/${expectedAttemptVersion}`,
+            fence: manualClaim.fence,
+            expectedAttemptVersion,
+            events: [],
+            outbox: [],
+            ...step,
+          } as const;
+          await expect(
+            worker.mutate({ ...command, commandDigest: runtimeMutationDigest(command) }),
+          ).resolves.toMatchObject({ outcome: "applied" });
+        }
+      }
+      await expect(compete()).resolves.toEqual([]);
+      await toggle(true, 7);
+      const restored = await compete();
+      expect(restored).toMatchObject([
+        { outboxId: dispatch.outboxId, scope: { runId: dispatch.scope.runId } },
+      ]);
+      await expect(claim()).resolves.toMatchObject({ outcome: "claimed" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(1);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("个性化关停使真实 Runtime 与 Team Coordinator 拒绝设置，并省略 Worker 的既有偏好", async () => {
+    const target = await createIsolatedMigrationTarget("feature_personalization");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const fixture = await createFixture("feature_per", new PgCoreRepositories(appPool));
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [fixture.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const preferences = new PgPersonalizationSettingsRepository(appPool, teamPool);
+      const worker = new PgPersonalizationSettingsRepository(appPool);
+      const personal = {
+        scope: fixture.scope,
+        content: "优先用中文回答",
+        expectedVersion: 0,
+        applyToTeamTasks: true,
+      };
+      await expect(preferences.updatePersonal(personal)).resolves.toMatchObject({
+        outcome: "succeeded",
+      });
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({
+        user: { content: personal.content, version: 1 },
+      });
+      let providerStarts = 0;
+      const invoke = () => ({ started: ++providerStarts });
+      await expect(worker.withRunPersonalizationFeature(invoke)).resolves.toEqual({ started: 1 });
+      const initial = await settings.read(fixture.user.id);
+      await settings.save(fixture.user.id, {
+        requestId: "disable_personalization",
+        expectedGeneration: 0,
+        team: initial.team,
+        features: { ...initial.features, personalization: false },
+      });
+      await expect(preferences.getPersonal(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(preferences.updatePersonal(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(preferences.updateTeam(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(worker.withRunPersonalizationFeature(invoke)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      expect(providerStarts).toBe(1);
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({});
+      await settings.save(fixture.user.id, {
+        requestId: "enable_personalization",
+        expectedGeneration: 1,
+        team: initial.team,
+        features: initial.features,
+      });
+      await expect(preferences.getPersonal(personal)).resolves.toMatchObject({
+        content: personal.content,
+        version: 1,
+      });
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({
+        user: { content: personal.content, version: 1 },
+      });
+    } finally {
+      await operatorPool.end();
+      await teamPool.end();
+      await dispatcher.end();
+      await appPool.end();
+      await target.close();
+    }
+  });
+
+  it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
+    const target = await createIsolatedMigrationTarget("features");
+    const targetSchema = target.context.schema;
+    const url = new URL(target.connectionString);
+    url.username = target.context.adminControlRole;
+    const controlPool = createPostgresPool({
+      connectionString: url.toString(),
+      schema: targetSchema,
+    });
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema: targetSchema,
+    });
+    const features = {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const defaults = {
+      generation: 0,
+      features,
+      team: {
+        creationMode: "all",
+        maxTeamsPerCreator: 3,
+        maxMembersPerTeam: null,
+        creatorUserIds: [],
+      },
+    };
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 55,
+        allowDestructive: true,
+        environment: "test",
+      });
+    try {
+      const firstInstall = await migrateUp(target.pool, target.context);
+      await down();
+      await administrativePool.query(`INSERT INTO "${targetSchema}".app_users(id,created_at) VALUES
+        ('user_features_operator',now()),('user_features_viewer',now()),('user_features_sales',now()),('user_features_retired',now());
+        INSERT INTO "${targetSchema}".platform_control_operators(user_id,role,status) VALUES
+        ('user_features_operator','operator','active'),('user_features_viewer','viewer','active');
+        INSERT INTO "${targetSchema}".tenants(id,kind,owner_user_id,created_at) VALUES
+        ('tenant_features_sales','personal','user_features_sales',now()),('tenant_features_retired','personal','user_features_retired',now());
+        INSERT INTO "${targetSchema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at,status) VALUES
+        ('user_features_sales','tenant_features_sales','sales@example.invalid','sales@example.invalid','陈颂','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'active'),
+        ('user_features_retired','tenant_features_retired','retired@example.invalid','retired@example.invalid','周平','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'disabled');`);
+      const upgraded = await migrateUp(target.pool, target.context);
+      expect(upgraded.map(({ version }) => version)).toEqual(
+        firstInstall.map(({ version }) => version),
+      );
+      const repo = new PgUserAppFeatureSettingsRepository(controlPool);
+      const operatorId = "user_features_operator";
+      await expect(repo.read(operatorId)).resolves.toEqual(defaults);
+      await expect(repo.read("user_features_viewer")).rejects.toMatchObject({ kind: "forbidden" });
+      await expect(
+        repo.listTeamCreators(operatorId, { query: "example.invalid" }),
+      ).resolves.toEqual([
+        { userId: "user_features_sales", displayName: "陈颂", email: "sales@example.invalid" },
+      ]);
+      await expect(repo.listTeamCreators("user_features_viewer", {})).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      await expect(repo.isInvitationMailConfigured(operatorId)).resolves.toBe(false);
+      await expect(repo.isInvitationMailConfigured("user_features_viewer")).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      await target.pool.query(
+        `INSERT INTO identity_auth_configuration(
+        singleton,version_token,configuration,secrets_ciphertext,secrets_nonce,secrets_tag,updated_by
+      ) VALUES ('global',1,$1,decode('00','hex'),decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'),$2)`,
+        [
+          {
+            smtpHost: "smtp.example.invalid",
+            smtpUsername: "placeholder",
+            emailFromAddress: "sender@example.invalid",
+            smtpPasswordConfigured: true,
+            emailVerificationEnabled: false,
+          },
+          operatorId,
+        ],
+      );
+      await expect(repo.isInvitationMailConfigured(operatorId)).resolves.toBe(true);
+      await expect(
+        appPool.query("SELECT * FROM feature_team_invitation_mail_configuration"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        controlPool.query("SELECT * FROM feature_team_invitation_mail_configuration"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        withTransaction(controlPool, async (client) => {
+          await client.query("SELECT set_config('app.user_id',$1,true)", [operatorId]);
+          return (await client.query("SELECT secrets_ciphertext FROM identity_auth_configuration"))
+            .rows;
+        }),
+      ).resolves.toEqual([]);
+      await expect(appPool.query("SELECT * FROM team_creator_allowlist")).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(
+        appPool.query("SELECT * FROM feature_team_creator_accounts"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        controlPool.query("SELECT * FROM feature_team_creator_accounts"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        controlPool.query("SELECT password_hash FROM user_accounts"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        withTransaction(
+          appPool,
+          async (client) => {
+            await lockUserAppFeatures(client, ["teams"], "shared");
+            return readUserAppFeatures(client);
+          },
+          { readOnly: true },
+        ),
+      ).resolves.toEqual(features);
+      const command = {
+        requestId: "features_command_01",
+        expectedGeneration: 0,
+        features: { ...features, teams: false },
+        team: {
+          creationMode: "allowlist" as const,
+          maxTeamsPerCreator: 2,
+          maxMembersPerTeam: 10,
+          creatorUserIds: ["user_features_sales"],
+        },
+      };
+      await expect(
+        repo.save(operatorId, {
+          ...command,
+          team: { ...command.team, creatorUserIds: ["user_features_retired"] },
+        }),
+      ).rejects.toMatchObject({ kind: "invalid_creator" });
+      await expect(repo.read(operatorId)).resolves.toEqual(defaults);
+      const [first, resumed] = await Promise.all([
+        repo.save(operatorId, command),
+        repo.save(operatorId, command),
+      ]);
+      expect(first).toEqual({ generation: 1, features: command.features, team: command.team });
+      expect(resumed).toEqual(first);
+      await expect(repo.save(operatorId, { ...command, features })).rejects.toMatchObject({
+        kind: "conflict",
+      });
+      const updates = await Promise.allSettled(
+        ["features_command_02", "features_command_03"].map((requestId) =>
+          repo.save(operatorId, { ...command, requestId, expectedGeneration: 1 }),
+        ),
+      );
+      expect(updates.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(await repo.read(operatorId)).toEqual({ ...first, generation: 2 });
+      await expect(readUserAppFeatures(appPool)).resolves.toEqual(command.features);
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "0",
+        cloudDrive: true,
+        skillCenter: true,
+      });
+      const narrowed = await repo.save(operatorId, {
+        ...command,
+        requestId: "features_command_04",
+        expectedGeneration: 2,
+        features: { ...command.features, cloudDrive: false, skillCenter: false },
+      });
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "1",
+        cloudDrive: false,
+        skillCenter: false,
+      });
+      await expect(down()).rejects.toMatchObject({ cause: { code: "P0001" } });
+      await expect(repo.read(operatorId)).resolves.toEqual(narrowed);
+    } finally {
+      await controlPool.end();
+      await appPool.end();
+      await target.close();
+    }
+  });
+
+  it("功能策略升级逐项迁移旧品牌隐项，保留其他品牌设置和旧公开投影", async () => {
+    const target = await createIsolatedMigrationTarget("feature_legacy_branding");
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema: target.context.schema,
+    });
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 55,
+        allowDestructive: true,
+        environment: "test",
+      });
+    const defaults = {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const branding = `"${target.context.schema}".platform_branding`;
+    const storedBranding = async () =>
+      (await administrativePool.query(`SELECT configuration,generation FROM ${branding}`)).rows[0];
+    try {
+      await migrateUp(target.pool, target.context);
+      await down();
+      for (const [legacy, feature] of [
+        ["team_spaces", "teams"],
+        ["history_files", "cloudDrive"],
+        ["skills", "skillCenter"],
+        ["automations", "scheduledTasks"],
+      ] as const) {
+        const preserved = ["artifacts", "legacy_extension", "artifacts"];
+        const configuration = {
+          productName: "旧品牌",
+          logoDataUrl: null,
+          primaryColor: null,
+          footerLinks: [],
+          hiddenModules: [preserved[0], legacy, ...preserved.slice(1), legacy],
+        };
+        await administrativePool.query(
+          `UPDATE ${branding} SET configuration=$1,generation=3 WHERE singleton`,
+          [configuration],
+        );
+        await migrateUp(target.pool, target.context);
+        await migrateUp(target.pool, target.context);
+        await expect(readUserAppFeatures(appPool)).resolves.toEqual({
+          ...defaults,
+          [feature]: false,
+        });
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 4,
+          configuration: { ...configuration, hiddenModules: preserved },
+        });
+        const projected = [...preserved, legacy];
+        await expect(
+          appPool.query("SELECT configuration FROM public_branding"),
+        ).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: projected } }],
+        });
+        await down();
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 5,
+          configuration: { ...configuration, hiddenModules: projected },
+        });
+      }
+    } finally {
+      await appPool.end();
+      await target.close();
+    }
+  });
+
   async function createConfigurationFixture(suffix: string) {
     const fixture = await createFixture(suffix);
     const tenants = [fixture.scope.tenantId];

@@ -4,6 +4,7 @@ import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
   AgentDefinitionAccessError,
   AgentDefinitionValidationError,
+  UserAppFeatureSettingsError,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
@@ -46,6 +47,8 @@ function fixture(
   controlAccess?: AdminControlApiDependencies["controlAccess"],
   demoReleaseId?: string,
   evaluations?: AdminControlApiDependencies["evaluations"],
+  teamCreatorDirectory?: AdminControlApiDependencies["teamCreatorDirectory"],
+  userAppFeatures?: AdminControlApiDependencies["userAppFeatures"],
 ) {
   const auth: AuthContextResolver = {
     resolve: vi.fn(async (input) =>
@@ -206,6 +209,8 @@ function fixture(
       ...(sandbox === undefined ? {} : { sandbox }),
       ...(agents === undefined ? {} : { agents }),
       ...(evaluations === undefined ? {} : { evaluations }),
+      ...(teamCreatorDirectory === undefined ? {} : { teamCreatorDirectory }),
+      ...(userAppFeatures === undefined ? {} : { userAppFeatures }),
       auth,
       control,
       ...(controlAccess === undefined ? {} : { controlAccess }),
@@ -219,6 +224,134 @@ function fixture(
 }
 
 describe("后台控制 API", () => {
+  it("用户端功能设置对操作员开放，保存验证代数、完整开关和仅布尔的发信状态", async () => {
+    const setting = {
+      generation: 7,
+      features: {
+        teams: true,
+        personalization: true,
+        cloudDrive: true,
+        skillCenter: true,
+        scheduledTasks: true,
+      },
+      team: {
+        creationMode: "all" as const,
+        creatorUserIds: [],
+        maxTeamsPerCreator: 3,
+        maxMembersPerTeam: null,
+      },
+    };
+    const read = vi.fn(async () => setting);
+    const save = vi.fn<NonNullable<AdminControlApiDependencies["userAppFeatures"]>["save"]>(
+      async (_userId, input) => ({
+        generation: setting.generation + 1,
+        features: input.features,
+        team: input.team,
+      }),
+    );
+    const mailConfigured = vi.fn(async () => true);
+    const { app } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      { resolveRole: async () => "operator" },
+      undefined,
+      undefined,
+      undefined,
+      { read, save, mailConfigured },
+    );
+    const url = "/v1/admin/control/user-app/features";
+    const headers = { authorization: "Bearer admin" };
+    const command = {
+      requestId: "features_update",
+      expectedGeneration: 7,
+      team: setting.team,
+      features: { ...setting.features, teams: false },
+    };
+    try {
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      expect(
+        (await app.inject({ url, headers: { authorization: "Bearer admin_config_token" } }))
+          .statusCode,
+      ).toBe(403);
+      const response = await app.inject({ url, headers });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toContain("no-store");
+      expect(response.json().data).toEqual({
+        ...setting,
+        mail: { configured: true, configurationPath: "/user-app?tab=auth" },
+      });
+      expect(
+        (
+          await app.inject({
+            method: "PUT",
+            url,
+            headers,
+            payload: { ...command, features: { teams: true } },
+          })
+        ).statusCode,
+      ).toBe(400);
+      for (const payload of [
+        { ...command, features: { ...command.features, teams: null } },
+        { ...command, features: { ...command.features, cloudDrive: "false" } },
+        { ...command, expectedGeneration: "0" },
+        { ...command, team: { ...command.team, maxTeamsPerCreator: null } },
+        { ...command, team: { ...command.team, maxMembersPerTeam: "" } },
+      ]) {
+        expect((await app.inject({ method: "PUT", url, headers, payload })).statusCode).toBe(400);
+      }
+      expect(save).not.toHaveBeenCalled();
+      const saved = await app.inject({ method: "PUT", url, headers, payload: command });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json().data).toMatchObject({ generation: 8, features: { teams: false } });
+      expect(save).toHaveBeenCalledExactlyOnceWith("user_admin", command);
+      save.mockRejectedValueOnce(new UserAppFeatureSettingsError("conflict"));
+      expect((await app.inject({ method: "PUT", url, headers, payload: command })).statusCode).toBe(
+        409,
+      );
+      read.mockRejectedValueOnce(new UserAppFeatureSettingsError("forbidden"));
+      expect((await app.inject({ url, headers })).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("团队创建者搜索验证参数、禁止 Agent 令牌并返回专用账号投影", async () => {
+    const items = [{ userId: "user_sales", displayName: "陈颂", email: "sales@example.invalid" }];
+    const listTeamCreators = vi.fn(async () => items);
+    const { app } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      { resolveRole: async () => "admin" },
+      undefined,
+      undefined,
+      { listTeamCreators },
+    );
+    const url = "/v1/admin/control/user-app/features/team-creators";
+    const headers = { authorization: "Bearer admin" };
+    try {
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      expect(
+        (await app.inject({ url, headers: { authorization: "Bearer admin_config_token" } }))
+          .statusCode,
+      ).toBe(403);
+      expect((await app.inject({ url: `${url}?limit=201`, headers })).statusCode).toBe(400);
+      expect(listTeamCreators).not.toHaveBeenCalled();
+      const result = await app.inject({ url: `${url}?query=sales&limit=12`, headers });
+      expect(result.statusCode).toBe(200);
+      expect(result.headers["cache-control"]).toContain("no-store");
+      expect(result.json().data).toEqual({ items });
+      expect(listTeamCreators).toHaveBeenCalledExactlyOnceWith("user_admin", {
+        query: "sales",
+        limit: 12,
+      });
+      listTeamCreators.mockRejectedValueOnce(new UserAppFeatureSettingsError("forbidden"));
+      expect((await app.inject({ url, headers })).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
   it("控制面权限探针只返回当前已认证用户是否有独立控制面角色", async () => {
     const resolveRole = vi.fn(async (id: string) => (id === "user_admin" ? "operator" : undefined));
     const { app } = fixture(undefined, undefined, undefined, { resolveRole });

@@ -105,6 +105,9 @@ export async function prepareHistoryEntrypoints(
   if (!THREAD_ID_PATTERN.test(threadId)) throw new Error("历史目录 Thread ID 无效");
   const internalTarget = `/resources/.thread-files/${threadId}/files`;
   const command = `set -eu
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n -- "$@"; fi
+}
 history_target='/resources/history'
 thread_target='${internalTarget}'
 [ -d "$history_target" ] || exit 71
@@ -116,7 +119,7 @@ ensure_link() {
   elif [ -e "$link" ]; then
     exit 74
   else
-    ln -s "$target" "$link"
+    as_root ln -s "$target" "$link"
   fi
 }
 ensure_link /history "$history_target"
@@ -126,12 +129,12 @@ prepare_thread_entrypoint() {
     [ "$(readlink "$link")" = "$thread_target" ] || exit 73
   elif [ -d "$link" ]; then
     [ -z "$(find "$link" -mindepth 1 -maxdepth 1 -print -quit)" ] || exit 74
-    rmdir "$link"
-    ln -s "$thread_target" "$link"
+    as_root rmdir "$link"
+    as_root ln -s "$thread_target" "$link"
   elif [ -e "$link" ]; then
     exit 74
   else
-    ln -s "$thread_target" "$link"
+    as_root ln -s "$thread_target" "$link"
   fi
 }
 prepare_thread_entrypoint`;

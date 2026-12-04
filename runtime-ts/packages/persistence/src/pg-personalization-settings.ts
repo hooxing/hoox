@@ -3,8 +3,9 @@ import {
   normalizePersonalizationContent,
   type RunPersonalizationSnapshot,
 } from "@hoox/domain";
-import type { Pool, QueryResultRow } from "pg";
-import { mapPersistenceError } from "./errors.js";
+import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { lockUserAppFeatures, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import type {
   PersonalizationSettingsPort,
   PersonalizationUpdateResult,
@@ -13,7 +14,22 @@ import type {
   TeamPersonalizationView,
   TenantScope,
 } from "./ports.js";
-import { withTenantTransaction } from "./postgres.js";
+import { withTenantTransaction, withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
+
+async function personalizationEnabled(client: PoolClient): Promise<boolean> {
+  await lockUserAppFeatures(client, ["personalization"], "shared");
+  const {
+    rows: [gate],
+  } = await client.query<{ enabled: boolean }>("SELECT enabled FROM user_app_personalization_gate");
+  if (gate === undefined) throw new PersistenceError("UNAVAILABLE", "个性化功能策略缺失");
+  return gate.enabled;
+}
+
+async function requirePersonalization(client: PoolClient): Promise<void> {
+  if (!(await personalizationEnabled(client)))
+    throw new UserAppFeatureDisabledError("personalization");
+}
 
 interface PersonalRow extends QueryResultRow {
   readonly content: string;
@@ -36,10 +52,6 @@ function safeVersion(value: string): number {
   return version;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function mapPersonal(row: PersonalRow | undefined): PersonalPersonalizationView {
   if (row === undefined) {
     return Object.freeze({ content: "", applyToTeamTasks: true, version: 0 });
@@ -48,7 +60,7 @@ function mapPersonal(row: PersonalRow | undefined): PersonalPersonalizationView 
     content: normalizePersonalizationContent(row.content),
     applyToTeamTasks: row.apply_to_team_tasks,
     version: safeVersion(row.version),
-    updatedAt: timestamp(row.updated_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -67,7 +79,7 @@ function mapTeam(row: TeamRow): TeamPersonalizationView {
     content: normalizePersonalizationContent(row.content),
     version: safeVersion(row.version),
     canEdit,
-    updatedAt: timestamp(row.updated_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -89,6 +101,7 @@ export class PgPersonalizationSettingsRepository
         this.runtimePool,
         input.scope,
         async (client) => {
+          await requirePersonalization(client);
           const tenant = await client.query(
             `SELECT 1 FROM tenants
               WHERE id=$1 AND kind='personal' AND owner_user_id=$2`,
@@ -105,6 +118,7 @@ export class PgPersonalizationSettingsRepository
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "读取个人个性化设置");
     }
   }
@@ -115,6 +129,7 @@ export class PgPersonalizationSettingsRepository
     const content = normalizePersonalizationContent(input.content);
     try {
       return await withTenantTransaction(this.runtimePool, input.scope, async (client) => {
+        await requirePersonalization(client);
         const result = await client.query<PersonalRow>(
           `INSERT INTO user_personalization_settings(
              user_id,content,apply_to_team_tasks,version,updated_at
@@ -148,6 +163,7 @@ export class PgPersonalizationSettingsRepository
         return { outcome: tenant.rowCount === 0 ? "not_found" : "conflict" } as const;
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "更新个人个性化设置");
     }
   }
@@ -160,6 +176,7 @@ export class PgPersonalizationSettingsRepository
         this.runtimePool,
         input.scope,
         async (client) => {
+          await requirePersonalization(client);
           const result = await client.query<TeamRow>(
             `SELECT tenant.id AS tenant_id,setting.content,setting.version::text,setting.updated_at,
                     actor.role
@@ -176,6 +193,7 @@ export class PgPersonalizationSettingsRepository
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "读取团队个性化设置");
     }
   }
@@ -186,6 +204,7 @@ export class PgPersonalizationSettingsRepository
     const content = normalizePersonalizationContent(input.content);
     try {
       return await withTenantTransaction(this.teamMutationPool, input.scope, async (client) => {
+        await requirePersonalization(client);
         const actor = await client.query<{ readonly role: "owner" | "admin" | "member" }>(
           `SELECT membership.role FROM tenants tenant
              JOIN memberships membership ON membership.tenant_id=tenant.id
@@ -215,8 +234,20 @@ export class PgPersonalizationSettingsRepository
           : ({ outcome: "succeeded", value: mapTeam(row) } as const);
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "更新团队个性化设置");
     }
+  }
+
+  withRunPersonalizationFeature<T>(invoke: () => T): Promise<T> {
+    return withTransaction(
+      this.runtimePool,
+      async (client) => {
+        await requirePersonalization(client);
+        return invoke();
+      },
+      { readOnly: true },
+    );
   }
 
   async resolveForRun(input: { readonly scope: TenantScope }): Promise<RunPersonalizationSnapshot> {
@@ -225,6 +256,7 @@ export class PgPersonalizationSettingsRepository
         this.runtimePool,
         input.scope,
         async (client) => {
+          if (!(await personalizationEnabled(client))) return assertRunPersonalizationSnapshot({});
           const tenant = await client.query<{ readonly kind: "personal" | "team" }>(
             `SELECT tenant.kind FROM tenants tenant
                JOIN memberships membership ON membership.tenant_id=tenant.id

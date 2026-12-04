@@ -61,6 +61,8 @@ const environmentSchema = Object.freeze({
   }),
   DATABASE_SCHEMA: stringEnvironmentField({ maxLength: 63 }),
   ADMIN_CONTROL_IDENTITY_API_URL: urlEnvironmentField({ requiredIn: optional }),
+  API_PUBLIC_ORIGIN: urlEnvironmentField({ requiredIn: optional, protocols: ["https:"] }),
+  DEMO_PUBLIC_ORIGIN: urlEnvironmentField({ requiredIn: optional, protocols: ["https:"] }),
   HOOX_DEMO_RELEASE_ID: {
     ...stringEnvironmentField({ requiredIn: optional }),
     parse: (value: string) =>
@@ -168,6 +170,7 @@ export interface AdminControlApiProcessConfiguration {
   readonly evaluationPollMs?: number;
   readonly evaluationGlobalConcurrency?: number;
   readonly identityApiUrl?: string;
+  readonly invitationPublicOrigin?: string;
   readonly demoReleaseId?: string;
   readonly databaseAdminControlRole?: string;
   readonly databaseSkillPublisherRole?: string;
@@ -296,6 +299,10 @@ export function parseAdminControlApiProcessEnvironment(
   if (developmentAuth !== undefined && !identifierPattern.test(developmentAuth.userId)) {
     throw new TypeError("DEV_ADMIN_CONTROL_USER_ID 格式无效");
   }
+  const invitationPublicOrigin =
+    parsed.runtimeEnvironment === "production"
+      ? parsed.values.API_PUBLIC_ORIGIN
+      : parsed.values.DEMO_PUBLIC_ORIGIN;
   const identityApiUrl = new URL(
     parsed.values.ADMIN_CONTROL_IDENTITY_API_URL ?? "http://127.0.0.1:3001",
   );
@@ -354,6 +361,7 @@ export function parseAdminControlApiProcessEnvironment(
     evaluationPollMs: parsed.values.EVALUATION_POLL_MS ?? 1000,
     evaluationGlobalConcurrency: parsed.values.EVALUATION_GLOBAL_CONCURRENCY ?? 8,
     identityApiUrl: parsed.values.ADMIN_CONTROL_IDENTITY_API_URL ?? "http://127.0.0.1:3001",
+    ...(invitationPublicOrigin === undefined ? {} : { invitationPublicOrigin }),
     ...(parsed.values.HOOX_DEMO_RELEASE_ID === undefined
       ? {}
       : { demoReleaseId: parsed.values.HOOX_DEMO_RELEASE_ID }),

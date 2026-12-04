@@ -9,13 +9,22 @@ import {
 import { createApiKeyToken, hashApiKey } from "@hoox/identity";
 import type { Pool, PoolClient } from "pg";
 import { PgApiKeyRepository } from "./pg-api-keys.js";
+import { lockTeamMembership } from "./pg-team-collaboration.js";
+import { lockUserAppFeatures } from "./pg-user-app-features.js";
 import { PgWebhookRepository } from "./pg-webhooks.js";
 import type { TenantScope } from "./ports.js";
 import { withTransaction } from "./postgres.js";
 import type { WebhookSecretCipher } from "./webhook-crypto.js";
 
 export class IntegrationAdminError extends Error {
-  constructor(readonly code: "NOT_AUTHORIZED" | "NOT_FOUND" | "UNAVAILABLE") {
+  constructor(
+    readonly code:
+      | "NOT_AUTHORIZED"
+      | "NOT_FOUND"
+      | "UNAVAILABLE"
+      | "TEAMS_DISABLED"
+      | "TEAM_MEMBER_LIMIT_REACHED",
+  ) {
     super(`INTEGRATION_ADMIN_${code}`);
   }
 }
@@ -88,18 +97,21 @@ export class PgIntegrationAdminRepository {
     actor: string,
     tenant: string,
     action: string,
-    operation: (repositories: IntegrationRepositories) => Promise<T>,
+    operation: (repositories: IntegrationRepositories, client: PoolClient) => Promise<T>,
     objectId: (value: T) => string = () => tenant,
   ): Promise<T> {
     return withTransaction(this.pool, async (client) => {
       await this.authorize(client, actor, tenant);
       const transact = <Result>(callback: (connection: PoolClient) => Promise<Result>) =>
         callback(client);
-      const result = await operation({
-        keys: new PgApiKeyRepository(this.pool, transact),
-        webhooks: new PgWebhookRepository(this.pool, transact),
-        scope: { tenantId: tenantId(tenant), userId: userId(actor) },
-      });
+      const result = await operation(
+        {
+          keys: new PgApiKeyRepository(this.pool, transact),
+          webhooks: new PgWebhookRepository(this.pool, transact),
+          scope: { tenantId: tenantId(tenant), userId: userId(actor) },
+        },
+        client,
+      );
       await client.query(
         "INSERT INTO integration_admin_audits(id,actor_user_id,tenant_id,action,object_id) VALUES($1,$2,$3,$4,$5)",
         [randomUUID(), actor, tenant, action, objectId(result)],
@@ -117,7 +129,23 @@ export class PgIntegrationAdminRepository {
       actor,
       tenant,
       "api_key.create",
-      async ({ keys, scope }) => {
+      async ({ keys, scope }, client) => {
+        // 与直加/邀请使用同一栅栏；取得锁后以新快照检查解散和容量。
+        await lockUserAppFeatures(client, ["teams"], "shared");
+        await lockTeamMembership(client, tenant);
+        const {
+          rows: [admission],
+        } = await client.query<{
+          kind: "personal" | "team";
+          dissolved: boolean;
+          enabled: boolean;
+          has_slot: boolean;
+        }>("SELECT kind,dissolved,enabled,has_slot FROM admin_integration_team_admission");
+        if (!admission || admission.dissolved) throw new IntegrationAdminError("NOT_FOUND");
+        if (admission.kind === "team") {
+          if (!admission.enabled) throw new IntegrationAdminError("TEAMS_DISABLED");
+          if (!admission.has_slot) throw new IntegrationAdminError("TEAM_MEMBER_LIMIT_REACHED");
+        }
         const now = isoTimestamp(this.now().toISOString());
         const attributes = apiKeyAttributes({ ...input, createdAt: now });
         const token = createApiKeyToken();

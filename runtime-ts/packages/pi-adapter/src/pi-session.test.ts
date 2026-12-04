@@ -17,7 +17,7 @@ import {
   createModels,
   type MutableModels,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeAgentEvent } from "./events.js";
 import {
   assertPiSessionCapabilityManifest,
@@ -948,6 +948,38 @@ describe("Pi 安全适配", () => {
     expect(() => assessSafePiSessionContext(options)).toThrow("未绑定当前可信");
   });
 
+  it.each([false, true])("个性化停用时不发新 Provider 请求（已有首轮：%s）", async (first) => {
+    let enabled = true;
+    const faux = fauxProvider({ api: "personalization-gate", provider: "personalization-gate" });
+    faux.setResponses([fauxAssistantMessage("已收到")]);
+    const model = faux.getModel();
+    const runtime = await registeredRuntime(faux);
+    const controller = await createSafePiSession({
+      model,
+      modelContext: bindTrustedPiModelContextCapability(runtime, model),
+      modelRuntime: runtime,
+      operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+      sandbox: new FakeSandboxHandle("personalization-gate"),
+      personalizationPromptContent: { user: { id: "prefs.v1", content: "请保持简洁" } },
+      withPersonalizationInvocation: async (invoke) => {
+        if (!enabled) throw new Error("功能已关闭");
+        return invoke();
+      },
+      createToolObservationRecorder: () => ({ record: async () => ({ outcome: "unknown" }) }),
+      authorizeToolEffect: async () => ({
+        consumedAtMonotonicMs: performance.now(),
+        maxContinuationDelayMs: 100,
+      }),
+    });
+    if (first) await controller.prompt("发送首轮");
+    enabled = false;
+    await expect(controller.prompt("准备发送时已关闭")).rejects.toMatchObject({
+      code: "MODEL_CONTINUATION_REJECTED",
+      reason: "feature_policy_changed",
+    });
+    expect(faux.state.callCount).toBe(first ? 1 : 0);
+  });
+
   it("模型继续闩锁拒绝不会被误报为 Provider 绑定漂移", async () => {
     const rejected = await harness(
       [fauxAssistantMessage("不应调用")],
@@ -1498,6 +1530,34 @@ describe("Pi 安全适配", () => {
     Object.defineProperty(unknownMetadata, "~unknown", { value: true });
     expect(() => digestCanonicalToolInputSchema(unknownMetadata)).toThrow(/非枚举/u);
   });
+});
+
+it("实际发送 Provider 请求前等待持久功能复核，拒绝后不调用供应商", async () => {
+  const faux = fauxProvider({ api: "feature-fence-test", provider: "feature-fence-test" });
+  const model = faux.getModel();
+  const modelRuntime = await registeredRuntime(faux);
+  const beforeProvider = vi.fn(async () => {
+    throw new Error("feature_disabled");
+  });
+  const invokeProvider = vi.fn();
+  const controller = await createSafePiSession({
+    model,
+    modelRuntime,
+    modelContext: bindTrustedPiModelContextCapability(modelRuntime, model),
+    operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+    sandbox: new FakeSandboxHandle("pi-feature-gate"),
+    authorizeToolEffect: async () => immediateAuthorization(),
+    createToolObservationRecorder: fakeObservationRecorder,
+    checkProviderFeaturePolicy: beforeProvider,
+    withProviderInvocation: invokeProvider,
+  });
+  disposers.push(() => controller.dispose());
+  await expect(controller.prompt("功能策略已变化")).rejects.toMatchObject({
+    code: "MODEL_CONTINUATION_REJECTED",
+    reason: "feature_policy_changed",
+  });
+  expect(beforeProvider).toHaveBeenCalledOnce();
+  expect(invokeProvider).not.toHaveBeenCalled();
 });
 
 async function registeredRuntime(faux: FauxProviderHandle): Promise<MutableModels> {

@@ -1,0 +1,2 @@
+DROP VIEW user_app_skill_center_write_gate;
+DROP POLICY feature_settings_view_lock ON user_app_feature_settings;

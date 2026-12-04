@@ -103,6 +103,7 @@ export interface EnqueueThreadFollowUpInput {
   readonly requestDigest: string;
   readonly inputText: string;
   readonly inputDigest: string;
+  readonly evaluationOnly?: true;
   readonly attachments?: ReadonlyArray<{
     readonly resourceId: string;
     readonly versionId: string;
@@ -183,7 +184,7 @@ export async function enqueueThreadFollowUp(
   );
   if (legacy.rowCount !== 0) throw new LegacyRunDrainRequiredError();
   if (head.active_run_id === null) {
-    await activateNextThreadRun(client, input.tenantId, input.threadId);
+    await activateNextThreadRun(client, input.tenantId, input.threadId, input.evaluationOnly);
   }
   return receiptId;
 }
@@ -195,11 +196,94 @@ export class LegacyRunDrainRequiredError extends Error {
   }
 }
 
+/** 在同一 head 栅栏下撤下尚未产生 Attempt 的定时 Run，使手动输入先行。 */
+async function parkScheduledThreadRun(
+  client: PoolClient,
+  tenantId: string,
+  threadId: string,
+  runId: string,
+): Promise<boolean> {
+  const outbox = await client.query<{ readonly outbox_id: string }>(
+    `SELECT dispatch.outbox_id FROM run_dispatch_outbox dispatch
+       JOIN runs run ON run.tenant_id=dispatch.tenant_id AND run.id=dispatch.run_id
+       JOIN thread_follow_up_queue queue ON queue.tenant_id=run.tenant_id AND queue.thread_id=run.thread_id AND queue.run_id=run.id
+      WHERE dispatch.tenant_id=$1 AND dispatch.thread_id=$2 AND dispatch.run_id=$3
+        AND dispatch.state IN ('ready','claimed','dispatched') AND run.status='queued'
+        AND queue.state='active' AND queue.claim_epoch=0
+        AND NOT EXISTS (SELECT 1 FROM execution_attempts attempt WHERE attempt.tenant_id=$1 AND attempt.run_id=$3)
+        AND EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence WHERE occurrence.tenant_id=$1 AND occurrence.run_id=$3)
+      FOR UPDATE OF dispatch SKIP LOCKED`,
+    [tenantId, threadId, runId],
+  );
+  if (!outbox.rows[0]) return false;
+  const queue = await client.query<{ readonly receipt_id: string }>(
+    `UPDATE thread_follow_up_queue SET state='queued',activated_at=NULL
+      WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active' AND claim_epoch=0
+      RETURNING receipt_id`,
+    [tenantId, threadId, runId],
+  );
+  if (!queue.rows[0]) throw new TypeError("定时 Run 挂起丢失队列记录");
+  const receipt = await client.query(
+    `UPDATE thread_input_receipts SET state='pending',consumed_at=NULL,updated_at=clock_timestamp()
+      WHERE tenant_id=$1 AND thread_id=$2 AND receipt_id=$3 AND state='consumed' AND disposition='queued'`,
+    [tenantId, threadId, queue.rows[0].receipt_id],
+  );
+  if (receipt.rowCount !== 1) throw new TypeError("定时 Run 挂起丢失输入回执");
+  // 尚无 Attempt；清除投递租约后，迟到 ack 无法消费这条待恢复记录。
+  await client.query(
+    `UPDATE run_dispatch_outbox SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+       next_attempt_at=clock_timestamp(),updated_at=clock_timestamp() WHERE tenant_id=$1 AND outbox_id=$2`,
+    [tenantId, outbox.rows[0].outbox_id],
+  );
+  await client.query(
+    `UPDATE thread_execution_heads SET active_run_id=NULL,active_turn_id=NULL,version=version+1,updated_at=clock_timestamp()
+      WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3`,
+    [tenantId, threadId, runId],
+  );
+  return true;
+}
+
+export async function reconcileScheduledThreadQueues(
+  client: PoolClient,
+  tenantId: string,
+  limit: number,
+): Promise<void> {
+  const candidates = await client.query<{
+    readonly thread_id: string;
+    readonly active_run_id: string | null;
+  }>(
+    `SELECT head.thread_id,head.active_run_id FROM thread_execution_heads head CROSS JOIN public_user_app_features feature
+      WHERE head.tenant_id=$1 AND head.writer_owner IS NULL
+        AND (head.active_run_id IS NULL OR (NOT feature.scheduled_tasks AND EXISTS (
+          SELECT 1 FROM scheduled_task_occurrences occurrence
+          JOIN runs run ON run.tenant_id=occurrence.tenant_id AND run.id=occurrence.run_id AND run.status='queued'
+          WHERE occurrence.tenant_id=head.tenant_id AND occurrence.run_id=head.active_run_id
+            AND NOT EXISTS (SELECT 1 FROM execution_attempts attempt
+              WHERE attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id)
+        )))
+        AND EXISTS (SELECT 1 FROM thread_follow_up_queue queued
+          JOIN runs run ON run.tenant_id=queued.tenant_id AND run.id=queued.run_id AND run.status='queued'
+          WHERE queued.tenant_id=head.tenant_id AND queued.thread_id=head.thread_id AND queued.state='queued'
+            AND (feature.scheduled_tasks OR NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
+              WHERE occurrence.tenant_id=queued.tenant_id AND occurrence.run_id=queued.run_id)))
+      ORDER BY head.thread_id LIMIT $2 FOR UPDATE OF head SKIP LOCKED`,
+    [tenantId, limit],
+  );
+  for (const { thread_id: threadId, active_run_id: activeRunId } of candidates.rows) {
+    if (
+      activeRunId === null ||
+      (await parkScheduledThreadRun(client, tenantId, threadId, activeRunId))
+    )
+      await activateNextThreadRun(client, tenantId, threadId);
+  }
+}
+
 /** 调用方必须已经锁定 execution head；本函数不实现 Context 读取、compaction 或 Sandbox handoff。 */
 export async function activateNextThreadRun(
   client: PoolClient,
   tenantId: string,
   threadId: string,
+  evaluationOnly = false,
 ): Promise<string | undefined> {
   const headResult = await client.query<ThreadExecutionHeadRow>(
     `SELECT active_run_id,active_turn_id,context_through_sequence,next_input_sequence::text,next_queue_sequence::text,
@@ -262,6 +346,14 @@ export async function activateNextThreadRun(
        JOIN runs run ON run.tenant_id=queue.tenant_id AND run.id=queue.run_id
       WHERE queue.tenant_id=$1 AND queue.thread_id=$2 AND queue.state='queued'
         AND receipt.state='pending' AND run.status='queued'
+        AND ${
+          evaluationOnly
+            ? "run.origin='evaluation'"
+            : `((SELECT scheduled_tasks FROM public_user_app_features) OR NOT EXISTS (
+          SELECT 1 FROM scheduled_task_occurrences occurrence
+           WHERE occurrence.tenant_id=queue.tenant_id AND occurrence.run_id=queue.run_id
+        ))`
+        }
       ORDER BY queue.queue_sequence
       LIMIT 1 FOR UPDATE OF queue,receipt,run`,
     [tenantId, threadId],
@@ -279,11 +371,11 @@ export async function activateNextThreadRun(
   const workspaceRow = workspace.rows[0];
   if (workspaceRow === undefined) throw new TypeError("Thread Workspace 缺失");
 
-  await client.query(
+  const initialized = await client.query(
     `INSERT INTO run_execution_inputs(
        tenant_id,run_id,thread_id,workspace_id,root_run_id,base_revision_id,
        context_through_sequence,input_text,initial_projection,initial_projection_digest
-     ) VALUES ($1,$2,$3,$4,$2,$5,$6,$7,$8::jsonb,$9)`,
+     ) VALUES ($1,$2,$3,$4,$2,$5,$6,$7,$8::jsonb,$9) ON CONFLICT (tenant_id,run_id) DO NOTHING`,
     [
       tenantId,
       row.run_id,
@@ -296,12 +388,27 @@ export async function activateNextThreadRun(
       legacyInitialProjectionDigest,
     ],
   );
-  await client.query(
-    `INSERT INTO run_dispatch_outbox(
-       tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state
-     ) VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
-    [tenantId, randomUUID(), row.run_id, threadId, workspaceRow.id, row.body_digest],
-  );
+  if (initialized.rowCount === 0) {
+    const rebound = await client.query(
+      `UPDATE parked_scheduled_run_input SET base_revision_id=$4,context_through_sequence=$5
+        WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3`,
+      [
+        tenantId,
+        threadId,
+        row.run_id,
+        workspaceRow.current_revision_id,
+        head.context_through_sequence,
+      ],
+    );
+    if (rebound.rowCount !== 1) throw new TypeError("定时 Run 恢复缺少可重绑输入");
+  } else {
+    await client.query(
+      `INSERT INTO run_dispatch_outbox(
+         tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state
+       ) VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
+      [tenantId, randomUUID(), row.run_id, threadId, workspaceRow.id, row.body_digest],
+    );
+  }
   await wakeWorkerTenant(client, tenantId);
   const activatedQueue = await client.query(
     `UPDATE thread_follow_up_queue
@@ -351,6 +458,7 @@ export async function settleActiveThreadRun(
     readonly runId: string;
     readonly runStatus: "succeeded" | "failed" | "cancelled";
     readonly databaseNow: string;
+    readonly evaluationOnly?: true;
   },
 ): Promise<boolean> {
   const head = await lockThreadExecutionHead(client, input.tenantId, input.threadId);
@@ -435,7 +543,7 @@ export async function settleActiveThreadRun(
       WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3`,
     [input.tenantId, input.threadId, input.runId, input.databaseNow],
   );
-  await activateNextThreadRun(client, input.tenantId, input.threadId);
+  await activateNextThreadRun(client, input.tenantId, input.threadId, input.evaluationOnly);
   return true;
 }
 
@@ -564,7 +672,12 @@ async function convertTerminalPendingSteers(
 /** 已由 Run Repository 把状态更新为 cancelled；这里只同步不可删除的 V2 queue 事实。 */
 export async function cancelThreadQueuedRun(
   client: PoolClient,
-  input: { readonly tenantId: string; readonly threadId: string; readonly runId: string },
+  input: {
+    readonly tenantId: string;
+    readonly threadId: string;
+    readonly runId: string;
+    readonly evaluationOnly?: true;
+  },
 ): Promise<void> {
   const head = await lockThreadExecutionHead(client, input.tenantId, input.threadId);
   if (head?.active_run_id === input.runId) {

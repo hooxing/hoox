@@ -28,6 +28,7 @@
 | `/v1/me/personalization`、`/v1/teams/:teamId/personalization` | 读取和更新个人或团队偏好 | [团队协作](../architecture/team-collaboration.md) |
 | `/v1/automations` | 管理 Thread 定时任务 | `@hoox/automation`、Protocol Schema 和 API 测试 |
 | `/api/auth/*`、`/v1/auth/config`、`/v1/auth/exchange` | 注册登录、邮箱验证 OTP、OAuth/手机号流程和 Hoox 会话交换 | [身份、账号与会话](../architecture/identity-and-session.md) |
+| `/v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview` | 预览该对话已受理的图片附件 | [历史文件与 ResourceFS](history-files.md) |
 | `/v1/resources/uploads` | 通过受控上传协议创建 ResourceVersion | [架构总览](../architecture/overview.md) |
 | `/v1/admin/control/integrations/:tenantId/api-keys`、`/webhooks`（独立后台 API） | 平台管理员按 Tenant 管理部署方服务凭据与事件订阅 | [后台接入管理](../architecture/admin-control-plane.md#接入管理边界)、[Webhook 参考](webhooks.md) |
 

@@ -192,12 +192,15 @@ async function seedAdditionalExecution(label: string): Promise<{
          ) VALUES($1,$2,$3,$4,$2,'artifact-extra','{}',$5)`,
         [ids.tenant, run, thread, workspace, "9".repeat(64)],
       );
-      await client.query(
+      const insertedAttempt = await client.query(
         `INSERT INTO execution_attempts(
-           tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,version
-         ) VALUES($1,$2,$3,$4,$5,$3,'running','workspace_verified',0)`,
+           tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,version,
+           feature_resource_generation,feature_personalization
+         ) SELECT $1,$2,$3,$4,$5,$3,'running','workspace_verified',0,
+                  sandbox_resource_generation,personalization FROM user_app_run_effect_gate`,
         [ids.tenant, attempt, run, thread, workspace],
       );
+      if (insertedAttempt.rowCount !== 1) throw new Error("测试 Attempt 缺少功能策略快照");
       await client.query(
         `INSERT INTO artifact_deliverable_declarations(
            tenant_id,run_id,deliverable_key,name,requirement

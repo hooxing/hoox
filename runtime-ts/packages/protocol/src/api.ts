@@ -43,6 +43,12 @@ export const ResourceDownloadPathSchema = Type.Object(
 );
 export type ResourceDownloadPath = Static<typeof ResourceDownloadPathSchema>;
 
+export const ThreadAttachmentPreviewPathSchema = Type.Object(
+  { threadId: IdSchema, resourceId: IdSchema, versionId: IdSchema },
+  strict,
+);
+export type ThreadAttachmentPreviewPath = Static<typeof ThreadAttachmentPreviewPathSchema>;
+
 export const ModelWireTraceBodyPathSchema = Type.Object(
   {
     threadId: IdSchema,

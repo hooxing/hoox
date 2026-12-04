@@ -14,7 +14,7 @@ import {
 } from "@hoox/admin-control";
 import { type ExternalToolVersion, validateExternalToolVersion } from "@hoox/domain";
 import type { QueryResultRow } from "pg";
-import { mapPersistenceError } from "./errors.js";
+import { coercedPgErrorCode, mapPersistenceError, pgUniqueViolationCode } from "./errors.js";
 import type {
   ExternalToolCredentialCipher,
   ExternalToolDraftCredentialCipher,
@@ -25,6 +25,7 @@ import {
 } from "./external-tool-version-write.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { TransactionCommitUnknownError, withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface DraftRow extends QueryResultRow {
   draft_id: string;
@@ -69,9 +70,6 @@ interface VersionRow extends QueryResultRow {
   revocation_reason: string | null;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
 function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -102,8 +100,8 @@ function mapDraft(row: DraftRow): AdminMcpDraftDto {
     credentialConfigured: row.credential_configured,
     generation: Number(row.generation),
     publishedBatchCount: Number(row.batch_count),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
+    createdAt: pgTimestamp(row.created_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -131,11 +129,11 @@ function mapBatch(row: BatchRow, versions: readonly VersionRow[]): AdminExternal
     serverName: row.server_name,
     endpoint: row.endpoint,
     draftGeneration: Number(row.draft_generation),
-    createdAt: timestamp(row.created_at),
+    createdAt: pgTimestamp(row.created_at),
     createdBy: row.created_by,
     // 批次以整体为单位撤销；任一版本撤销都使整批在选择视图中不可见。
     revoked: revocation !== undefined,
-    ...(revocation?.revoked_at ? { revokedAt: timestamp(revocation.revoked_at) } : {}),
+    ...(revocation?.revoked_at ? { revokedAt: pgTimestamp(revocation.revoked_at) } : {}),
     ...(revocation?.revocation_reason ? { revocationReason: revocation.revocation_reason } : {}),
     tools,
   });
@@ -169,11 +167,9 @@ function translate(error: unknown, action: string): Error {
       "PUBLISH_RESULT_UNKNOWN",
       "操作结果暂时无法确认；请使用相同幂等键查询或重试，不要创建新请求",
     );
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code)
-      : undefined;
-  if (code === "23505") return new ExternalToolAdminError("CONFLICT", "对象已存在或已被并发修改");
+  const code = coercedPgErrorCode(error);
+  if (code === pgUniqueViolationCode)
+    return new ExternalToolAdminError("CONFLICT", "对象已存在或已被并发修改");
   if (code === "42501")
     return new ExternalToolAdminError("NOT_AUTHORIZED", "外部工具注册与发布仅限平台管理员");
   return mapPersistenceError(error, action);

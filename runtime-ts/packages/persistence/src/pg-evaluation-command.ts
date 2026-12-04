@@ -343,6 +343,7 @@ export class PgEvaluationCommand {
             tenantId: scope.tenantId,
             threadId: threadId(id),
             runId: runId(id),
+            evaluationOnly: true,
           });
         }
         return { outcome: "cancelled" };
@@ -478,6 +479,7 @@ export class PgEvaluationCommand {
       const digest = inputDigest(message);
       await enqueueThreadFollowUp(client, {
         ...scope,
+        evaluationOnly: true,
         threadId: id,
         runId: id,
         clientRequestId: id,

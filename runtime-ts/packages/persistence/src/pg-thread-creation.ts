@@ -2,6 +2,7 @@ import { rehydrateThread, type Thread } from "@hoox/domain";
 import type { QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
+import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import type { IdempotentCreateResult, ThreadCreationPort } from "./ports.js";
 import {
   type Pool,
@@ -9,10 +10,10 @@ import {
   TransactionCommitUnknownError,
   withTenantTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 function storedTimestamp(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") return new Date(value).toISOString();
+  if (value instanceof Date || typeof value === "string") return pgTimestamp(value);
   throw new TypeError("数据库未返回 Thread 时间");
 }
 
@@ -45,6 +46,7 @@ export class PgThreadCreation implements ThreadCreationPort {
     let committed = false;
     try {
       const result = await withTenantTransaction(this.pool, input.scope, async (client) => {
+        await requireTeamTenantRuntime(client, input.scope.tenantId, false);
         const membership = await client.query<{ readonly status: string }>(
           `SELECT status FROM memberships WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
           [input.scope.tenantId, input.scope.userId],
@@ -141,7 +143,8 @@ export class PgThreadCreation implements ThreadCreationPort {
           throw mapPersistenceError(readbackError, "读取 Thread 创建恢复结果");
         }
       }
-      if (error instanceof UserAppSettingsError) throw error;
+      if (error instanceof UserAppSettingsError || error instanceof UserAppFeatureDisabledError)
+        throw error;
       throw mapPersistenceError(error, "原子创建 Thread 与 Workspace");
     }
   }

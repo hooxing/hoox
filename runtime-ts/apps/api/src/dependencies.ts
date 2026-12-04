@@ -1,7 +1,5 @@
-import type { PublicUserApp } from "@hoox/protocol";
 import type { ScheduledTaskManagementPort } from "@hoox/automation";
 import type { InstallationRepository } from "@hoox/identity";
-import type { BrandConfiguration } from "@hoox/protocol";
 import type { BlobStore } from "@hoox/persistence/blob";
 import type {
   AgentDefinitionRepositoryPort,
@@ -15,18 +13,24 @@ import type {
   PgRunFeedbackRepository,
   RunExperienceReadPort,
   TeamCollaborationPort,
+  TeamEmailInvitationPort,
+  TeamInvitationPort,
   ThreadContextReadPort,
   ThreadContinuityReadPort,
   ThreadForkPort,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceReadPort } from "@hoox/persistence/thread";
+import type { BrandConfiguration, PublicUserApp, UserAppFeatures } from "@hoox/protocol";
 import type {
+  CurrentThreadResourceFilesystemCatalog,
+  ScopedResourceVolumeAccess,
   HistoryFileLibraryService,
   HistoryFilesystemCatalog,
   ResourceAttachmentResolverPort,
   ResourceFilesystemCapabilityCodec,
   ResourceFilesystemCatalog,
   ResourceUploadPort,
+  ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
 import type { SkillCenterService, SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
 import type { ApiCreateCapability } from "./capabilities.js";
@@ -44,6 +48,7 @@ import type {
 
 export interface ApiDependencies {
   readonly publicUserApp?: { read(): Promise<PublicUserApp | undefined> };
+  readonly readUserAppFeaturePolicy?: () => Promise<UserAppFeatures>;
   readonly publicBranding?: { read(): Promise<BrandConfiguration> };
   readonly auth: AuthContextResolver;
   readonly clientToolResults?: Pick<PgClientToolResults, "submit">;
@@ -80,6 +85,12 @@ export interface ApiDependencies {
   readonly threadContext?: ThreadContextReadPort;
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;
+  readonly teamInvitations?: TeamInvitationPort;
+  readonly teamEmailInvitations?: Readonly<{
+    repository: TeamEmailInvitationPort;
+    configured(): Promise<boolean>;
+  }>;
+  readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly personalizations?: PersonalizationSettingsPort;
   readonly scheduledTasks?: ScheduledTaskManagementPort;
   readonly threadForks?: ThreadForkPort;
@@ -88,6 +99,11 @@ export interface ApiDependencies {
   readonly historyFiles?: HistoryFileLibraryService;
   readonly resourceFilesystem?: Readonly<{
     catalog: ResourceFilesystemCatalog;
+    currentFiles?: CurrentThreadResourceFilesystemCatalog;
+    scopedVolume?: { resolve(name: string): Promise<ScopedResourceVolumeAccess | undefined> };
+    readFeaturePolicy?: () => Promise<Readonly<{ cloudDrive: boolean; skillCenter: boolean }>>;
+    resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
+    threadAttachments?: ThreadAttachmentFilesystemCatalog;
     capabilities: ResourceFilesystemCapabilityCodec;
     history?: HistoryFilesystemCatalog;
     skills?: Readonly<{

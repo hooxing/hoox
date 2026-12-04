@@ -7,6 +7,11 @@ import { AdminAccessGate } from "./admin-access.js";
 let root: Root;
 let container: HTMLDivElement;
 const fetcher = vi.fn<typeof fetch>();
+const workbenchSession = {
+  profile: { id: "user_admin", displayName: "管理员", email: "setup@example.invalid" },
+  accessToken: "hoox_session_test",
+  expiresAt: "2099-01-01T00:00:00Z",
+};
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.clear();
@@ -75,32 +80,33 @@ describe("后台首次运行与登录", () => {
       .mockResolvedValueOnce(
         Response.json({ data: { initialized: true, setupTokenRequired: false } }),
       )
-      .mockResolvedValueOnce(
-        Response.json({ data: { accessToken: "hoox_session_test", expiresAt: "2099-01-01" } }),
-      );
+      .mockResolvedValueOnce(Response.json({ data: workbenchSession }));
     await mount();
     fill("email", "setup@example.invalid");
     fill("password", "test-password");
     await submit();
     expect(fetcher.mock.calls[1]?.[0]).toBe("/api/v1/installation/login");
     expect(container.textContent).toContain("后台内容");
-    expect(JSON.parse(localStorage.getItem("hoox.auth-session.v2") ?? "{}").accessToken).toBe(
-      "hoox_session_test",
+    expect(JSON.parse(localStorage.getItem("hoox.auth-session.v2") ?? "null")).toEqual(
+      workbenchSession,
     );
   });
   it("已有会话验证期间只显示加载态，验证成功后直接进入后台", async () => {
     const principal = Promise.withResolvers<Response>();
-    localStorage.setItem(
-      "hoox.auth-session.v2",
-      JSON.stringify({ accessToken: "hoox_session_test", expiresAt: "2099-01-01" }),
-    );
+    localStorage.setItem("hoox.auth-session.v2", JSON.stringify(workbenchSession));
     fetcher
       .mockResolvedValueOnce(
         Response.json({ data: { initialized: true, setupTokenRequired: false } }),
       )
       .mockReturnValueOnce(principal.promise);
     await mount();
-    expect(fetcher.mock.calls[1]?.[0]).toBe("/api/v1/auth/admin-principal");
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/auth/admin-principal",
+      expect.objectContaining({
+        headers: { authorization: `Bearer ${workbenchSession.accessToken}` },
+      }),
+    );
     expect(container.querySelector('[role="status"]')?.textContent).toContain("管理员会话");
     expect(container.querySelector("form")).toBeNull();
     expect(container.textContent).not.toContain("首次运行");
@@ -112,11 +118,11 @@ describe("后台首次运行与登录", () => {
     { expiresAt: "2000-01-01", expectProbe: false },
     { expiresAt: "2099-01-01", expectProbe: true },
   ])(
-    "清理无效会话，只向服务端验证未过期的会话（$expectProbe）",
+    "后台准入拒绝或发现过期时清理共享的工作台会话（服务端探测：$expectProbe）",
     async ({ expiresAt, expectProbe }) => {
       localStorage.setItem(
         "hoox.auth-session.v2",
-        JSON.stringify({ accessToken: "hoox_session_old", expiresAt }),
+        JSON.stringify({ ...workbenchSession, expiresAt }),
       );
       fetcher
         .mockResolvedValueOnce(

@@ -1,25 +1,32 @@
-import type { ApiDependencies } from "./dependencies.js";
 import { createHash } from "node:crypto";
 import {
+  type ApiKeyScope,
   createRun,
   createThread,
-  DEFAULT_AGENT_DEFINITION_ID,
   createWorkspace,
+  DEFAULT_AGENT_DEFINITION_ID,
   DomainError,
-  type ApiKeyScope,
+  rehydrateThread,
   resourceId,
   resourceVersionId,
-  rehydrateThread,
   runId,
   tenantId,
   threadId,
+  type UserId,
 } from "@hoox/domain";
+import { type ApiKeyAuthenticationPort, type ApiKeyPrincipal, isApiKeyToken } from "@hoox/identity";
 import type {
-  CoreRepositories,
   AgentDefinitionRepositoryPort,
+  CoreRepositories,
   TenantBundle,
   TenantScope,
   ThreadListCursor,
+} from "@hoox/persistence/postgres";
+import {
+  cancelScopedRun,
+  PersistenceError,
+  type RunExperienceReadPort,
+  UserAppSettingsError,
 } from "@hoox/persistence/postgres";
 import type {
   AvailableAgentDto,
@@ -32,35 +39,29 @@ import type {
 import { MAX_RUN_INPUT_UTF8_BYTES } from "@hoox/protocol";
 import {
   appendFileReferences,
-  validFileSelection,
   type FileReference,
+  validFileSelection,
 } from "@hoox/protocol/file-references";
-import {
-  cancelScopedRun,
-  PersistenceError,
-  UserAppSettingsError,
-  type RunExperienceReadPort,
-} from "@hoox/persistence/postgres";
 import { toRunDto, toThreadDto } from "@hoox/protocol-mapper";
 import {
   appendAttachmentsToLatestUserPrompt,
   type ResourceAttachmentResolverPort,
 } from "@hoox/resource";
 import {
+  type ExplicitSkillInvocation,
   resolveExplicitSkillInvocation,
   SkillRuntimeError,
-  type ExplicitSkillInvocation,
 } from "@hoox/skill";
 import type { ApiCreateCapability } from "./capabilities.js";
-import { isApiKeyToken, type ApiKeyAuthenticationPort, type ApiKeyPrincipal } from "@hoox/identity";
 import { InvalidThreadCursorError } from "./cursor.js";
+import type { ApiDependencies } from "./dependencies.js";
 import type {
   ApiClock,
   ApiIdGenerator,
   ArchiveThreadCommandPort,
   AuthContextResolver,
-  RenamePersonalThreadCommandPort,
   AuthPrincipal,
+  RenamePersonalThreadCommandPort,
   TenantSelector,
   ThreadCursorCodec,
 } from "./ports.js";
@@ -72,6 +73,15 @@ export type ApiFailureKind =
   | "idempotency_conflict"
   | "unauthorized"
   | "forbidden"
+  | "feature_disabled"
+  | "team_creation_forbidden"
+  | "team_creation_limit_reached"
+  | "team_member_limit_reached"
+  | "team_last_owner"
+  | "team_invitation_expired"
+  | "team_invitation_revoked"
+  | "team_email_invites_unavailable"
+  | "rate_limited"
   | "not_found"
   | "conflict"
   | "invalid_state"
@@ -94,6 +104,7 @@ interface AuthContext {
 }
 
 interface ServiceDependencies {
+  readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly publicUserApp?: ApiDependencies["publicUserApp"];
   readonly experience?: RunExperienceReadPort;
   readonly auth: AuthContextResolver;
@@ -137,6 +148,20 @@ function mapDomainFailure(error: unknown): never {
 
 export class ApiService {
   constructor(private readonly dependencies: ServiceDependencies) {}
+
+  async identifyHuman(authorization: string | undefined, requestId: string): Promise<UserId> {
+    if (authorization?.startsWith("Bearer hoox_sk_")) throw new ApiFailure("forbidden");
+    const principal = await this.dependencies.auth.resolve({ authorization, requestId });
+    if (principal === undefined) throw new ApiFailure("unauthorized");
+    if (
+      principal.apiKey !== undefined ||
+      principal.adminAccessToken !== undefined ||
+      principal.kind === "integration" ||
+      principal.kind === "end_user"
+    )
+      throw new ApiFailure("forbidden");
+    return principal.userId;
+  }
 
   async authenticate(
     authorization: string | undefined,
@@ -225,6 +250,8 @@ export class ApiService {
       tenant = await this.dependencies.repositories.tenants.get(scope);
       if (tenant === undefined) throw new ApiFailure("not_found");
     }
+    if (tenant.tenant.kind === "team")
+      await this.dependencies.teamRuntimeAccess?.requireEnabled(scope.tenantId);
     return {
       principal,
       scope,

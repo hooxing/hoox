@@ -1,8 +1,13 @@
 import { artifactId, resourceVersionId, sha256Digest } from "@hoox/domain";
-import { TransactionCommitUnknownError, withTenantTransaction } from "@hoox/persistence/postgres";
+import {
+  isPgUniqueViolation,
+  TransactionCommitUnknownError,
+  withTenantTransaction,
+} from "@hoox/persistence/postgres";
 import {
   DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
   insertHistoryAgentDeliverable,
+  readCloudDriveGate,
   shouldIndexArtifactInHistory,
 } from "@hoox/persistence/thread";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
@@ -42,6 +47,9 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
         this.pool,
         { tenantId: input.authorization.scope.tenantId },
         async (client) => {
+          const historyEnabled =
+            this.options.historyFilesystemEnabled === true &&
+            (await readCloudDriveGate(client, true));
           const runOrigin = await lockExecutionBoundary(client, input.authorization);
           if (runOrigin === undefined) {
             throw new Error("DELIVER_FILE_BOUNDARY_MISMATCH");
@@ -178,7 +186,7 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
           );
           if (
             shouldIndexArtifactInHistory({
-              historyFilesystemEnabled: this.options.historyFilesystemEnabled ?? false,
+              historyFilesystemEnabled: historyEnabled,
               purpose: "deliverable",
               runOrigin,
             })
@@ -209,7 +217,7 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
         if (replay.outcome === "unavailable") {
           throw new SimpleDeliveryCommitResultUnknownError();
         }
-      } else if (isUniqueViolation(error)) {
+      } else if (isPgUniqueViolation(error)) {
         const replay = await this.readback(input);
         if (replay.outcome === "found") return replay.value;
       }
@@ -335,13 +343,4 @@ async function lockExecutionBoundary(
 
 function normalizeResourceName(name: string): string {
   return name.normalize("NFKC").toLocaleLowerCase("en-US");
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { readonly code?: unknown }).code === "23505"
-  );
 }

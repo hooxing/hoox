@@ -51,15 +51,18 @@ import {
   shouldIndexArtifactInHistory,
 } from "./pg-personal-history.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
+import { lockRunFeatureGate, runFeatureGateRejects } from "./pg-run-feature-policy.js";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
-import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
+import { readRunSkillSnapshotForExecution } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
+import { readCloudDriveGate } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
 } from "./pg-webhooks.js";
+import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import {
   TransactionCommitUnknownError,
   withRetriedSerializableTenantTransaction,
@@ -354,6 +357,29 @@ async function jsonValuesFitStorage(
 
 /** 应用层先拒绝，数据库 CHECK 再防止其他受限 SQL 调用方绕过端口。 */
 function mutationStorageShapeValid(command: RuntimeMutation): boolean {
+  if (command.pauseForFeaturePolicy === true) {
+    if (
+      command.nextAttemptStatus !== "abandoned" ||
+      command.nextStage !== "finished" ||
+      command.nextRunStatus !== "queued" ||
+      command.releaseFences !== true ||
+      command.workspaceChange !== undefined ||
+      command.effectInvocation !== undefined ||
+      command.rolloutProjection !== undefined ||
+      command.threadContextAppend !== undefined ||
+      command.threadSteer !== undefined ||
+      command.events.length > 0 ||
+      command.outbox.some(
+        (item) =>
+          item.kind !== "sandbox_cleanup" ||
+          item.state !== "started" ||
+          item.payload.disposition !== "close",
+      )
+    )
+      return false;
+  } else if (command.nextRunStatus === "queued" || command.pauseForFeaturePolicy !== undefined) {
+    return false;
+  }
   if (
     !boundedIdentifier(command.idempotencyKey, 512) ||
     !boundedIdentifier(command.fence.runClaim.token) ||
@@ -875,6 +901,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.scope.tenantId },
         async (client) => {
+          // 先锁策略，再拿 Thread、Run 和 Workspace 锁；诊断 Run 不使用生产 Session 代数。
+          const featureGate = await lockRunFeatureGate(client, input.scope);
+          if (featureGate?.blocked) return { outcome: "busy" } as const;
           const threadHead = await lockThreadExecutionHead(
             client,
             input.scope.tenantId,
@@ -990,11 +1019,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             version: string;
             projection: ControlledRolloutProjection;
             digest: string;
+            feature_pause_reason: string | null;
           }>(
-            `SELECT version::text, projection, digest FROM rollout_projections
-              WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
+            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason
+               FROM rollout_projections projection
+               JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
+              WHERE projection.tenant_id=$1 AND projection.run_id=$2 FOR UPDATE OF projection`,
             [input.scope.tenantId, input.scope.runId],
           );
+          const featureResume = previousProjection.rows[0]?.feature_pause_reason != null;
           const projectionVersion = Number(previousProjection.rows[0]?.version ?? 0);
           const projection =
             previousProjection.rows[0]?.projection ??
@@ -1042,8 +1075,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           await client.query(
             `INSERT INTO execution_attempts(
                tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id,
-               base_revision_id, current_revision_id, status, stage, projection_version
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'claimed','claimed',$9)`,
+               base_revision_id,current_revision_id,status,stage,projection_version,
+               feature_resource_generation,feature_personalization
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'claimed','claimed',$9,$10,$11)`,
             [
               input.scope.tenantId,
               attemptId,
@@ -1054,6 +1088,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               input.scope.baseRevisionId ?? null,
               row.current_revision_id ?? null,
               projectionVersion,
+              featureGate?.generation ?? null,
+              featureGate?.personalization ?? null,
             ],
           );
           await client.query(
@@ -1172,16 +1208,20 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                       size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
                     },
                   },
-                  {
-                    entryId: `${attemptId}/user-message`,
-                    kind: "user_message",
-                    body: {
-                      storage: "inline",
-                      value: userBody,
-                      sha256: digestCanonical(userBody),
-                      size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
-                    },
-                  },
+                  ...(featureResume
+                    ? []
+                    : [
+                        {
+                          entryId: `${attemptId}/user-message`,
+                          kind: "user_message" as const,
+                          body: {
+                            storage: "inline" as const,
+                            value: userBody,
+                            sha256: digestCanonical(userBody),
+                            size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
+                          },
+                        },
+                      ]),
                 ],
               },
               databaseNow,
@@ -1222,10 +1262,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               : {};
           const agentRevoked =
             agent !== undefined && (await isRunAgentRevoked(client, input.scope));
-          const skills = await readRunSkillSnapshot(
+          const { skills, explicitSkillDisabled } = await readRunSkillSnapshotForExecution(
             client,
             input.scope.tenantId,
             input.scope.runId,
+            featureGate?.tenantSkills,
           );
           const requestUser = await client.query<{ readonly user_id: string }>(
             `SELECT user_id FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
@@ -1255,6 +1296,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               ...(row.answer_text === null ? {} : { answer: String(row.answer_text) }),
               rolloutProjection: projection,
               skills,
+              ...(featureGate === undefined
+                ? {}
+                : { personalizationEnabled: featureGate.personalization }),
+              ...(explicitSkillDisabled ? { explicitSkillDisabled: true as const } : {}),
               ...(clientResume ? { clientToolResume: true as const } : {}),
               ...(contextThroughSequence === null
                 ? {}
@@ -1422,6 +1467,72 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     }
   }
 
+  async checkProviderFeaturePolicy(input: {
+    readonly fence: ExecutionFence;
+  }): ReturnType<NonNullable<ExecutionPersistencePort["checkProviderFeaturePolicy"]>> {
+    try {
+      return await withRetriedSerializableTenantTransaction(
+        this.pool,
+        input.fence.scope,
+        async (client) => {
+          return await this.inspectProviderFeaturePolicy(client, input.fence);
+        },
+      );
+    } catch {
+      return { outcome: "unavailable" };
+    }
+  }
+
+  private async inspectProviderFeaturePolicy(client: PoolClient, fence: ExecutionFence) {
+    const gate = await lockRunFeatureGate(client, fence.scope);
+    const row = await this.lockFenceState(client, fence.scope, gate !== undefined);
+    const outcome = await this.validateLockedFence(client, row, fence);
+    if (outcome !== "active") return { outcome } as const;
+    return { outcome: runFeatureGateRejects(gate, row) ? "feature_disabled" : "active" } as const;
+  }
+
+  async invokeCompactionIfAllowed<T>(
+    input: { readonly fence: ExecutionFence; readonly permit: ExternalEffectPermit },
+    invoke: () => T,
+  ) {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input.fence.scope,
+        async (client) => {
+          const result = await this.inspectProviderFeaturePolicy(client, input.fence);
+          if (result.outcome !== "active") return { outcome: result.outcome } as const;
+          const { fence, permit } = input;
+          const proof = await client.query(
+            `SELECT 1 FROM external_effect_permits p JOIN run_claims c
+              ON c.tenant_id=p.tenant_id AND c.attempt_id=p.attempt_id
+                AND c.claim_token=p.run_claim_token AND c.claim_epoch=p.run_claim_epoch
+              WHERE p.tenant_id=$1 AND p.permit_id=$2 AND c.run_id=$3
+                AND c.claim_token=$4 AND c.claim_epoch=$5
+                AND p.workspace_lease_epoch=$6 AND p.effect='context_compaction'
+                AND p.call_id=$7 AND p.args_digest=$8 AND p.consumed_at IS NOT NULL
+                AND p.expires_at>clock_timestamp()`,
+            [
+              fence.scope.tenantId,
+              permit.permitId,
+              fence.scope.runId,
+              fence.runClaim.token,
+              fence.runClaim.epoch,
+              fence.workspaceLease.epoch,
+              permit.callId,
+              permit.argsDigest,
+            ],
+          );
+          if (proof.rowCount !== 1) return { outcome: "fence_lost" } as const;
+          return { outcome: "started", value: invoke() } as const;
+        },
+        { isolationLevel: "SERIALIZABLE" },
+      );
+    } catch {
+      return { outcome: "unavailable" } as const;
+    }
+  }
+
   async issueExternalEffectPermit(input: {
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
@@ -1446,9 +1557,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          const row = await this.lockFenceState(client, input.fence.scope);
+          const gate = await lockRunFeatureGate(client, input.fence.scope);
+          const row = await this.lockFenceState(client, input.fence.scope, gate !== undefined);
           const fenceOutcome = await this.validateLockedFence(client, row, input.fence);
           if (fenceOutcome !== "active") return { outcome: fenceOutcome } as const;
+          if (runFeatureGateRejects(gate, row)) return { outcome: "feature_disabled" } as const;
           if (await isRunAgentRevoked(client, input.fence.scope))
             return { outcome: "agent_revision_revoked" } as const;
           if (Number(row?.attempt_version) !== input.expectedAttemptVersion) {
@@ -1461,6 +1574,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           ) {
             return { outcome: "conflict" } as const;
           }
+          if (
+            input.effect === "context_compaction" &&
+            input.call.toolName !== "thread_context_compaction"
+          )
+            return { outcome: "conflict" } as const;
           if (input.effect === "agent_model_start") {
             const childTurn = await client.query(
               `SELECT 1 FROM runtime_agent_turns
@@ -1623,11 +1741,12 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   }): ReturnType<ExecutionPersistencePort["readPendingThreadSteers"]> {
     if (this.options.threadInputRoutingV2Enabled !== true) return { outcome: "none" };
     try {
-      return await withTenantTransaction(
+      return await withRetriedSerializableTenantTransaction(
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          const row = await this.lockFenceState(client, input.fence.scope);
+          const gate = await lockRunFeatureGate(client, input.fence.scope);
+          const row = await this.lockFenceState(client, input.fence.scope, gate !== undefined);
           const fenceOutcome = await this.validateLockedFence(client, row, input.fence);
           if (fenceOutcome !== "active") return { outcome: fenceOutcome } as const;
           if (
@@ -1656,6 +1775,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ],
           );
           if (receipt.rows.length === 0) return { outcome: "none" } as const;
+          if (runFeatureGateRejects(gate, row)) return { outcome: "feature_disabled" } as const;
           return {
             outcome: "pending",
             items: receipt.rows.map((pending) => {
@@ -1670,7 +1790,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             }),
           } as const;
         },
-        { isolationLevel: "SERIALIZABLE" },
       );
     } catch {
       return { outcome: "unavailable" };
@@ -1703,6 +1822,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           this.pool,
           { tenantId: input.fence.scope.tenantId },
           async (client) => {
+            const featureGate = await lockRunFeatureGate(client, input.fence.scope);
             if (input.permit.toolVersionId !== undefined) {
               // 撤销插入的外键检查必须拿同一版本的 KEY SHARE。先取得冲突行锁，再用
               // READ COMMITTED 的新语句快照观察撤销；不能复用等待前的 SERIALIZABLE 快照。
@@ -1722,7 +1842,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 return { outcome: "external_tool_snapshot_invalid" } as const;
               if (status.rows[0]?.revoked) return { outcome: "external_tool_revoked" } as const;
             }
-            const row = await this.lockFenceState(client, input.fence.scope);
+            const row = await this.lockFenceState(
+              client,
+              input.fence.scope,
+              featureGate !== undefined,
+            );
             const fenceOutcome = await this.validateLockedFence(client, row, input.fence);
             if (fenceOutcome !== "active") return { outcome: fenceOutcome } as const;
             if (await isRunAgentRevoked(client, input.fence.scope))
@@ -1741,11 +1865,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               return { outcome: "conflict" } as const;
             }
             if (permitRow.consumed_at !== null) {
+              if (commitOutcomeUnknown && runFeatureGateRejects(featureGate, row))
+                return { outcome: "feature_disabled" } as const;
               return {
                 outcome: "already_consumed",
                 databaseNow: dbTimestamp(permitRow.consumed_at),
               } as const;
             }
+            if (runFeatureGateRejects(featureGate, row))
+              return { outcome: "feature_disabled" } as const;
             const nowResult = await client.query<{ database_now: Date }>(
               "SELECT clock_timestamp() AS database_now",
             );
@@ -2037,7 +2165,24 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       throw new RuntimeWriteAbort("protocol_invalid");
     }
-    const row = await this.lockFenceState(client, command.fence.scope);
+    const startsUserAction =
+      command.threadSteer !== undefined ||
+      command.events.some(
+        (event) => event.kind === "agent_event" && event.payload.type === "todo.updated",
+      );
+    const recordHistory =
+      command.workspaceChange !== undefined &&
+      this.options.historyFilesystemEnabled === true &&
+      (await readCloudDriveGate(client, true));
+    const featureGate =
+      command.pauseForFeaturePolicy === true || startsUserAction
+        ? await lockRunFeatureGate(client, command.fence.scope)
+        : undefined;
+    const row = await this.lockFenceState(
+      client,
+      command.fence.scope,
+      startsUserAction && featureGate !== undefined,
+    );
     if (row === undefined) return { outcome: "fence_lost" };
     if (!scopeMatches(row, command.fence.scope)) return { outcome: "scope_mismatch" };
     const externallyCancelled =
@@ -2052,6 +2197,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         return { outcome: fenceOutcome === "cancelled" ? "fence_lost" : fenceOutcome };
       }
     }
+
+    if (startsUserAction && runFeatureGateRejects(featureGate, row))
+      return { outcome: "feature_disabled" };
 
     // EffectInvocation 的永久唯一性高于 mutation key 幂等重放。
     if (command.effectInvocation !== undefined) {
@@ -2094,7 +2242,53 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       return { outcome: "conflict" };
     }
-    if (!attemptTransitionAllowed(row.attempt_status, command.nextAttemptStatus)) {
+    let pauseReason: string | undefined;
+    if (command.pauseForFeaturePolicy === true) {
+      const scope = command.fence.scope;
+      if (
+        featureGate === undefined ||
+        !["claimed", "running"].includes(row.attempt_status) ||
+        row.current_revision_id !== row.base_revision_id ||
+        Number(row.projection_version) !== 0
+      ) {
+        return { outcome: "feature_pause_unsafe" };
+      }
+      // 即使 Provider/工具的响应没回来，已消费的许可也不能当作未发生。
+      const blocked = await client.query(
+        `SELECT 1 FROM run_execution_inputs input
+        WHERE input.tenant_id=$1 AND input.run_id=$2 AND (
+          input.answer_text IS NOT NULL OR
+          EXISTS (SELECT 1 FROM thread_sandbox_leases lease WHERE lease.tenant_id=$1 AND lease.attempt_id=$3
+            AND lease.released_at IS NULL AND lease.lease_id IS DISTINCT FROM $5::text) OR
+          EXISTS (SELECT 1 FROM sandbox_lifecycle_effects effect
+            WHERE effect.tenant_id=$1 AND effect.attempt_id=$3
+              AND effect.effect_kind IN ('create','resume') AND effect.state IN ('started','unknown')) OR
+          EXISTS (SELECT 1 FROM sandbox_registry registry WHERE registry.tenant_id=$1 AND registry.attempt_id=$3
+            AND registry.state<> 'closed' AND NOT (registry.registry_id=ANY($6::text[]))) OR
+          EXISTS (SELECT 1 FROM runtime_agent_turns turn WHERE turn.tenant_id=$1 AND turn.attempt_id=$3) OR
+          EXISTS (SELECT 1 FROM external_effect_permits p WHERE p.tenant_id=$1 AND p.attempt_id=$3 AND p.consumed_at IS NOT NULL) OR
+          EXISTS (SELECT 1 FROM effect_invocations e WHERE e.tenant_id=$1 AND e.attempt_id=$3) OR
+          EXISTS (SELECT 1 FROM thread_context_entries e WHERE e.tenant_id=$1 AND e.thread_id=$4 AND e.attempt_id=$3 AND e.kind NOT IN ('run_started', 'user_message')) OR
+          NOT EXISTS (SELECT 1 FROM run_dispatch_outbox dispatch WHERE dispatch.tenant_id=$1 AND dispatch.run_id=$2 AND dispatch.state<> 'cancelled')
+        )`,
+        [
+          scope.tenantId,
+          scope.runId,
+          row.attempt_id,
+          scope.threadId,
+          command.threadSandboxTerminal?.leaseId ?? null,
+          command.outbox.flatMap((item) =>
+            item.kind === "sandbox_cleanup" ? [item.payload.registryId] : [],
+          ),
+        ],
+      );
+      if (blocked.rowCount !== 0) return { outcome: "feature_pause_unsafe" };
+      pauseReason = featureGate.blocked || "context_policy_changed";
+    }
+    if (
+      pauseReason === undefined &&
+      !attemptTransitionAllowed(row.attempt_status, command.nextAttemptStatus)
+    ) {
       return { outcome: "conflict" };
     }
     if (
@@ -2102,7 +2296,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       (this.options.threadSandboxSessionReuseEnabled !== true ||
         command.releaseFences !== true ||
         command.nextRunStatus === undefined ||
-        !["waiting", "succeeded", "failed", "cancelled"].includes(command.nextRunStatus))
+        !["queued", "waiting", "succeeded", "failed", "cancelled"].includes(command.nextRunStatus))
     ) {
       return { outcome: "conflict" };
     }
@@ -2325,7 +2519,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         rootRunId: change.rootRunId,
         revisionId: change.revisionId,
         databaseNow,
-        historyFilesystemEnabled: this.options.historyFilesystemEnabled ?? false,
+        historyFilesystemEnabled: recordHistory,
         runOrigin: row.run_origin,
         historyDirectoryTimeZone:
           this.options.historyDirectoryTimeZone ?? DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
@@ -2696,6 +2890,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
          model_execution_started=(model_execution_started OR $5='model_execution_started'),
          updated_at=$9::timestamptz,
          finished_at=CASE WHEN $10::boolean THEN $9::timestamptz ELSE NULL END
+         ${pauseReason === undefined ? "" : ",feature_pause_reason=$12"}
        WHERE tenant_id=$1 AND attempt_id=$2 AND version=$11`,
       [
         command.fence.scope.tenantId,
@@ -2711,6 +2906,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         databaseNow,
         finished,
         previousAttemptVersion,
+        ...(pauseReason === undefined ? [] : [pauseReason]),
       ],
     );
     if (updatedAttempt.rowCount !== 1) throw new RuntimeWriteAbort("conflict");
@@ -2736,7 +2932,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           command.fence.workspaceLease.epoch,
         ],
       );
-      if (!supersededWait && command.nextRunStatus === "waiting" && row.queue_state === "active") {
+      if (
+        !supersededWait &&
+        (pauseReason !== undefined || command.nextRunStatus === "waiting") &&
+        row.queue_state === "active"
+      ) {
         const releasedWriter = await client.query(
           `UPDATE thread_execution_heads
               SET writer_owner=NULL,writer_token=NULL,writer_expires_at=NULL,
@@ -2769,6 +2969,19 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           throw new RuntimeWriteAbort("fence_lost");
         }
       }
+    }
+
+    if (pauseReason !== undefined) {
+      const scope = command.fence.scope;
+      const ready = await client.query(
+        `UPDATE run_dispatch_outbox
+        SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+            next_attempt_at=$3,last_error_code='feature_policy_paused',updated_at=$3
+        WHERE tenant_id=$1 AND run_id=$2 AND state<> 'cancelled'`,
+        [scope.tenantId, scope.runId, databaseNow],
+      );
+      if (ready.rowCount !== 1) throw new RuntimeWriteAbort("conflict");
+      await wakeWorkerTenant(client, scope.tenantId);
     }
 
     let activatedNextRunId: string | undefined;
@@ -2810,6 +3023,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             attemptId: String(row.attempt_id),
             command: command.threadSandboxTerminal,
             forceClose:
+              pauseReason !== undefined ||
               supersededWait ||
               terminalAgent?.content.sandboxIdleAction !== "pause" ||
               (command.nextRunStatus === "failed" &&
@@ -3048,6 +3262,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   private async lockFenceState(
     client: PoolClient,
     scope: ExecutionScope,
+    includeFeaturePolicy = false,
   ): Promise<QueryResultRow | undefined> {
     await lockThreadExecutionHead(client, scope.tenantId, scope.threadId);
     await client.query(
@@ -3063,6 +3278,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               attempt.version AS attempt_version,
               attempt.next_event_sequence,attempt.projection_version,
               attempt.model_execution_started,
+              ${includeFeaturePolicy ? "attempt.feature_resource_generation::text AS feature_resource_generation,attempt.feature_personalization," : ""}
               claim.worker_id,claim.claim_token,claim.claim_epoch,claim.expires_at AS claim_expires_at,
               claim.workspace_lease_epoch AS claim_workspace_lease_epoch,
               claim.released_at AS claim_released_at,

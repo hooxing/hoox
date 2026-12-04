@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { lockUserAppFeatures } from "./pg-user-app-features.js";
 import type { TenantScope } from "./ports.js";
 import { withTransaction } from "./postgres.js";
 import type { EncryptedWebhookSecret } from "./webhook-crypto.js";
@@ -294,8 +295,8 @@ export interface ClaimedWebhookDelivery {
   readonly claimToken: string;
 }
 
-export type WebhookSendPermit =
-  | { readonly outcome: "send"; readonly secretCiphertext: EncryptedWebhookSecret }
+export type WebhookSendStart<T> =
+  | { readonly outcome: "started"; readonly value: T }
   | { readonly outcome: "skip" };
 
 export type WebhookSettlement =
@@ -353,6 +354,7 @@ export class PgWebhookOutboxStore {
     return withTransaction(
       this.pool,
       async (client) => {
+        await lockUserAppFeatures(client, ["teams"], "shared");
         await client.query(
           `UPDATE webhook_outbox
               SET state='disabled',last_error_code='source_not_allowed',claim_token=NULL,claim_expires_at=NULL
@@ -364,6 +366,7 @@ export class PgWebhookOutboxStore {
            SELECT tenant_id,id FROM webhook_outbox
             WHERE source_run_origin IN ('normal','api')
               AND state IN ('pending','claimed') AND attempts >= $1
+              AND NOT EXISTS (SELECT 1 FROM webhook_paused_team_tenants paused WHERE paused.tenant_id=webhook_outbox.tenant_id)
               AND (state='pending' OR claim_expires_at < clock_timestamp())
             ORDER BY next_attempt_at,created_at
             FOR UPDATE SKIP LOCKED LIMIT 100
@@ -386,6 +389,7 @@ export class PgWebhookOutboxStore {
               AND o.state IN ('pending','claimed') AND o.next_attempt_at<=clock_timestamp()
               AND (o.state='pending' OR o.claim_expires_at<clock_timestamp())
               AND o.attempts < $2 AND w.disabled_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM webhook_paused_team_tenants paused WHERE paused.tenant_id=o.tenant_id)
               AND NOT (o.tenant_id = ANY($3::text[]))
             ORDER BY o.next_attempt_at,o.created_at
             FOR UPDATE OF o SKIP LOCKED LIMIT 1
@@ -420,18 +424,17 @@ export class PgWebhookOutboxStore {
     );
   }
 
-  /**
-   * 发送前复核：仅当本次领取仍有效、剩余租约覆盖整个发送时限且订阅仍启用时返回当前密钥。
-   * 订阅已停用时把这条已领取但未发出的投递结算为 `disabled`（`webhook_disabled`）；
-   * 领取已失效时返回 skip，由新的持有者处理。
-   */
-  async permitSend(
+  /** 在租约、订阅和团队栅栏下同步启动请求；事务不等请求结果。 */
+  async startSend<T>(
     delivery: ClaimedWebhookDelivery,
     sendBudgetMs: number,
-  ): Promise<WebhookSendPermit> {
+    start: (secret: EncryptedWebhookSecret) => T,
+  ): Promise<WebhookSendStart<T>> {
     return withTransaction(
       this.pool,
       async (client) => {
+        await lockUserAppFeatures(client, ["teams"], "shared");
+        if (await this.deferPausedTeam(client, delivery)) return { outcome: "skip" } as const;
         const current = await client.query<{
           secret_ciphertext: EncryptedWebhookSecret;
           disabled: boolean;
@@ -465,17 +468,39 @@ export class PgWebhookOutboxStore {
           );
           return { outcome: "skip" } as const;
         }
-        return { outcome: "send", secretCiphertext: row.secret_ciphertext } as const;
+        return { outcome: "started", value: start(row.secret_ciphertext) } as const;
       },
       { deadlineMs: 5_000 },
     );
   }
 
+  private async deferPausedTeam(
+    client: PoolClient,
+    delivery: ClaimedWebhookDelivery,
+  ): Promise<boolean> {
+    const result = await client.query(
+      `UPDATE webhook_outbox outbox SET state='pending',attempts=attempts-1,
+            claim_token=NULL,claim_expires_at=NULL,next_attempt_at=clock_timestamp()
+        WHERE outbox.tenant_id=$1 AND outbox.id=$2 AND outbox.state='claimed' AND outbox.claim_token=$3
+          AND EXISTS (SELECT 1 FROM webhook_paused_team_tenants paused WHERE paused.tenant_id=outbox.tenant_id)`,
+      [delivery.tenantId, delivery.id, delivery.claimToken],
+    );
+    return result.rowCount === 1;
+  }
+
   /** 以领取令牌结算一次；令牌已被租约恢复替换时为 no-op。次数耗尽同时停用整个订阅。 */
-  async settle(delivery: ClaimedWebhookDelivery, settlement: WebhookSettlement): Promise<void> {
+  async settle(
+    delivery: ClaimedWebhookDelivery,
+    settlement: WebhookSettlement,
+    mayHaveSent = true,
+  ): Promise<void> {
     await withTransaction(
       this.pool,
       async (client) => {
+        if (!mayHaveSent) {
+          await lockUserAppFeatures(client, ["teams"], "shared");
+          if (await this.deferPausedTeam(client, delivery)) return;
+        }
         const key = [delivery.tenantId, delivery.id, delivery.claimToken];
         if (settlement.kind === "delivered") {
           await client.query(

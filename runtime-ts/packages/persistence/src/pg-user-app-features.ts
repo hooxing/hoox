@@ -162,8 +162,7 @@ export class PgTeamRuntimeAccess {
         { readOnly: true },
       );
     } catch (error) {
-      if (error instanceof UserAppFeatureDisabledError) throw error;
-      throw mapPersistenceError(error, "检查团队运行时访问策略");
+      throw mapFeatureGatedPersistenceError(error, "检查团队运行时访问策略");
     }
   }
 }

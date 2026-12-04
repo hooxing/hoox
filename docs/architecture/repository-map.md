@@ -75,7 +75,7 @@
 | 包 | 职责 |
 | --- | --- |
 | `@hoox/persistence` | PostgreSQL Repository、事务、迁移、Outbox 和 S3/MinIO Blob 适配 |
-| `@hoox/process-runtime` | 严格配置、生产 HTTP/TLS 传输解析、开发回环监听约束、健康状态、信号、排空和进程关闭 |
+| `@hoox/process-runtime` | 严格配置、生产环境开发身份禁用规则、生产 HTTP/TLS 传输解析、原始 HTTP 单头取值、开发回环监听约束、健康状态、信号、排空和进程关闭 |
 | `@hoox/identity` | 身份供应商配置；`@hoox/identity/auth` 提供认证端口与生产 JWT 校验，不加载 better-auth 与数据库驱动 |
 
 ### 管理面与客户端
@@ -113,7 +113,8 @@
 - 应用和自维护共享包间的运行依赖必须无环；`deps:check` 以 `dependencies` 和 `optionalDependencies` 为边检查包清单，发现循环时打印闭合路径并失败。测试用 `devDependencies`、由宿主提供的 `peerDependencies`、Vendor 内部依赖和包内源码类型边不计入这项检查。
 - 契约层不得依赖实现层：`run-contracts` 不依赖 `pi-adapter`、`sandbox`、`persistence` 或 `tool-router`。Thread 历史格式从 `@hoox/run-contracts/thread-history` 导入；Sandbox 工作区使用 Provider 无关的 `SandboxWorkspacePort`。
 - 工具实现只在 `tool-router`。`pi-adapter` 依赖 `tool-router` 选择和注册工具，运行时依赖中不得出现 `sandbox` 或 `persistence`；新增工具不能在模型适配器内直接调用 Sandbox。
-- 应用之间不互相依赖；唯一例外是 `admin-control-api` 装配 `skill-admin-api` 路由模块。多个进程共用的认证、传输解析等能力下沉到 `identity`、`process-runtime` 等共享包。
+- 应用之间不互相依赖；唯一例外是 `admin-control-api` 装配 `skill-admin-api` 路由模块。多个进程共用的认证、传输解析等能力下沉到 `identity`、`process-runtime` 等共享包；`skill-admin-api` 从 `process-runtime` 读取保留重复值的单个 HTTP 头，重复或缺失时如何拒绝由路由决定。
+- API 的身份代理和身份交换转发所有原始头，不走单头读取器；ResourceFS 的 Capability 校验只接受原始 `Authorization` 头，不回退到框架折叠后的值。
 - `corepack pnpm deps:check`（已纳入 `pnpm check`）校验上述依赖方向，并要求生产源码导入的每个包都在本包 `dependencies` 中声明，不能依赖 pnpm 提升。新增例外须同时修改 `scripts/validate-workspace-dependencies.mjs` 与本节。
 - 管理 Web 和控制 API 从 `@hoox/protocol/pi-model-catalog` 共用公开模型快照与查询；Protocol 根入口不加载快照。修改目录来源时更新 `scripts/generate-admin-pi-model-catalog.mjs`，执行 `pnpm admin:pi-catalog:generate` 与 `pnpm admin:pi-catalog:check`，不手工编辑生成文件。
 - Pi 生产能力限于 `pi-ai` 与 `pi-agent-core`；不经 `pi-coding-agent` 装配 Session、设置或宿主资源发现。工具按 `AgentTool` 注册，业务授权和持久观察仍属于 Runtime；恢复顺序与屏障见 [Thread 连续上下文](thread-continuity.md)。

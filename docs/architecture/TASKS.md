@@ -30,6 +30,7 @@
 | E16 · 完成（#176 交叉处待复核） | Persistence 和 Artifact 仓储重复读取 PG 错误码，Persistence 查询重复格式化时间 | 复用持久层现有模块；不碰 #176 或合并不同错误语义 | 保持冲突分支、时间戳和脱敏不变 |
 | E17 · 完成（媒体类型保留差异） | Resource 三处 ID 校验相同，上传和外部结果的媒体类型规则分叉 | 合并 ID；先验证媒体类型长度与失败语义，对外行为不一致则保留 | 不改变已有上传和资源结果契约 |
 | E21 · 部分完成（剩余等 #176 合并后） | API、Worker、Scheduler 与 Admin Control API 分别声明 S3 环境字段 | 仅加一致性检查／共享字段工厂 → `@hoox/process-runtime` 管理共用字段，进程保留独有字段和装配 | 保持必填性、错误及默认行为；#176 交叉处先保留 |
+| E22 · 部分完成（剩余等 #176 合并后） | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 安全路径只做等价整理；#176 交叉处先保留 |
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
 | F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
@@ -254,3 +255,13 @@
 5. 不做的后果：目前无已知漂移，后续修改仍需同步每个副本并分别验证。
 
 待办（等 #176 合并后）：迁移 `runtime-ts/apps/admin-control-api/src/process-entry.ts` 的共用 `S3_*` 字段到 `objectStorageEnvironmentFields`，保留独立的 `SKILL_PUBLISHER_S3_*` 字段，然后删除 `tests/env-contract.test.ts` 的临时例外。现有守卫只扫描 `process-entry.ts`；迁移时将共享字段声明的检查扩展到其他运行时源码，防止副本移到入口以外。
+
+### E22 等长字节比较价值审查
+
+1. 问题与受益者：安全复核者必须逐处复查鉴权及签名验证使用的长度保护，以及调用方的编码和错误处理。
+2. 依据：API Key、安装令牌、管理访问令牌、Webhook、两个 Cursor、ResourceFS、外部工具和 PostgreSQL API Key 的生产路径采用同一长度短路模式。
+3. 代价：复用现有共同依赖 `@hoox/domain`，保持 `apiKeyHashesMatch` 导出和调用方现有的解码、失败分支；不同长度仍直接拒绝，不声称隐藏长度。
+4. 更省的办法：只复用 API Key 专用函数无法覆盖 Resource 和 Tool Router，且会将新依赖方向引向 Identity；保留固定长度口令比较与 JWT 补零比较，不强行统一不同失败语义。
+5. 不做的后果：目前无已知行为差异，未来新副本可漏掉长度检查，Node 会在长度不匹配时抛错。
+
+待办（等 #176 合并后）：迁移 `runtime-ts/apps/admin-control-api/src/production-assembly.ts` 中 `developmentAuth` 的后台令牌比较到 `bytesEqualConstantTime`，验证 UTF-8 输入与原拒绝结果，然后删除 `tests/domain/byte-comparison-contract.test.ts` 的临时例外。现有守卫按文件豁免，无法拦截豁免文件内新增的 `timingSafeEqual` 调用；迁移时将仍需保留的豁免收窄到既有调用点。

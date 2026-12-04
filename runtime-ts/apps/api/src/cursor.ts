@@ -1,9 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import {
-  isoTimestamp,
-  threadId,
+  bytesEqualConstantTime,
   type IsoTimestamp,
+  isoTimestamp,
   type TenantId,
+  threadId,
   type UserId,
 } from "@hoox/domain";
 import type { ThreadListCursor } from "@hoox/persistence/postgres";
@@ -208,11 +209,7 @@ export function createThreadCursorCodec(config: ThreadCursorKeyRing): ThreadCurs
       }
       const secret = keys.get(payload.kid);
       const expectedSignature = sign(encodedPayload, secret ?? rejectionSecret);
-      if (
-        secret === undefined ||
-        actualSignature.length !== expectedSignature.length ||
-        !timingSafeEqual(actualSignature, expectedSignature)
-      ) {
+      if (secret === undefined || !bytesEqualConstantTime(actualSignature, expectedSignature)) {
         invalidCursor();
       }
       if (payload.tenantId !== scope.tenantId || payload.userId !== scope.userId) invalidCursor();

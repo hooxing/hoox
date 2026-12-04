@@ -103,6 +103,7 @@ export interface EnqueueThreadFollowUpInput {
   readonly requestDigest: string;
   readonly inputText: string;
   readonly inputDigest: string;
+  readonly evaluationOnly?: true;
   readonly attachments?: ReadonlyArray<{
     readonly resourceId: string;
     readonly versionId: string;
@@ -183,7 +184,7 @@ export async function enqueueThreadFollowUp(
   );
   if (legacy.rowCount !== 0) throw new LegacyRunDrainRequiredError();
   if (head.active_run_id === null) {
-    await activateNextThreadRun(client, input.tenantId, input.threadId);
+    await activateNextThreadRun(client, input.tenantId, input.threadId, input.evaluationOnly);
   }
   return receiptId;
 }
@@ -282,6 +283,7 @@ export async function activateNextThreadRun(
   client: PoolClient,
   tenantId: string,
   threadId: string,
+  evaluationOnly = false,
 ): Promise<string | undefined> {
   const headResult = await client.query<ThreadExecutionHeadRow>(
     `SELECT active_run_id,active_turn_id,context_through_sequence,next_input_sequence::text,next_queue_sequence::text,
@@ -344,10 +346,14 @@ export async function activateNextThreadRun(
        JOIN runs run ON run.tenant_id=queue.tenant_id AND run.id=queue.run_id
       WHERE queue.tenant_id=$1 AND queue.thread_id=$2 AND queue.state='queued'
         AND receipt.state='pending' AND run.status='queued'
-        AND ((SELECT scheduled_tasks FROM public_user_app_features) OR NOT EXISTS (
+        AND ${
+          evaluationOnly
+            ? "run.origin='evaluation'"
+            : `((SELECT scheduled_tasks FROM public_user_app_features) OR NOT EXISTS (
           SELECT 1 FROM scheduled_task_occurrences occurrence
            WHERE occurrence.tenant_id=queue.tenant_id AND occurrence.run_id=queue.run_id
-        ))
+        ))`
+        }
       ORDER BY queue.queue_sequence
       LIMIT 1 FOR UPDATE OF queue,receipt,run`,
     [tenantId, threadId],

@@ -478,6 +478,7 @@ export class PgEvaluationCommand {
       const digest = inputDigest(message);
       await enqueueThreadFollowUp(client, {
         ...scope,
+        evaluationOnly: true,
         threadId: id,
         runId: id,
         clientRequestId: id,

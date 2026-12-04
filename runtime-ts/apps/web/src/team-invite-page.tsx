@@ -94,7 +94,11 @@ export function TeamInvitePage({
     try {
       if (api.getPublicUserAppFeatures !== undefined) {
         const featureResult = await api.getPublicUserAppFeatures();
-        if (featureResult.status === "unavailable" || !featureResult.features.teams) {
+        if (featureResult.status === "unavailable") {
+          setView({ kind: "error", message: "暂时无法读取团队功能设置，请稍后重试。" });
+          return;
+        }
+        if (!featureResult.features.teams) {
           clearPendingInviteToken();
           setView({ kind: "disabled" });
           return;

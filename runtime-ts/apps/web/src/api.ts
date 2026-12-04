@@ -1,3 +1,4 @@
+import { isPublicUserApp, isRunEventPage, isUserAppFeatures } from "@hoox/protocol";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -11,8 +12,6 @@ import type {
 } from "@hoox/protocol";
 import { readServerEvents } from "./server-events.js";
 import {
-  normalizePublicUserAppFeaturesResponse,
-  normalizePublicUserAppResponse,
   PUBLIC_USER_APP_FEATURES_PATH,
   PUBLIC_USER_APP_PATH,
   type PublicUserAppFeaturesResult,
@@ -384,36 +383,6 @@ function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === "object" && value !== null
     ? (value as Readonly<Record<string, unknown>>)
     : undefined;
-}
-
-/** 将追加日志基线和未来的 HTTP 事件信封收敛为 UI 的稳定事件形状。 */
-export function normalizeRunEvent(value: unknown): RunEvent | undefined {
-  const raw = record(value);
-  if (
-    raw === undefined ||
-    typeof raw.sequence !== "number" ||
-    !Number.isSafeInteger(raw.sequence)
-  ) {
-    return undefined;
-  }
-  const kind = typeof raw.kind === "string" ? raw.kind : "unknown";
-  const payload = raw.payload;
-  const payloadType = record(payload)?.type;
-  // 旧开发进程会把 agent_event 写进 raw.type；其 payload.type 才是可呈现的事件类型。
-  const type =
-    kind === "agent_event" && typeof payloadType === "string"
-      ? payloadType
-      : typeof raw.type === "string"
-        ? raw.type
-        : kind;
-  return {
-    eventId: typeof raw.eventId === "string" ? raw.eventId : `event-${raw.sequence}`,
-    sequence: raw.sequence,
-    occurredAt: typeof raw.occurredAt === "string" ? raw.occurredAt : "",
-    kind,
-    type,
-    payload,
-  };
 }
 
 export class RuntimeApi {
@@ -1061,12 +1030,11 @@ export class RuntimeApi {
         null,
         false,
       );
-      return normalizePublicUserAppResponse(raw);
+      if (!isPublicUserApp(raw)) throw new ApiError("用户端配置响应格式无效", 502, true);
+      return { status: "enabled", agent: raw.agent };
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        return error.code === "route_not_registered"
-          ? { status: "unavailable" }
-          : { status: "disabled" };
+      if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND") {
+        return { status: "disabled" };
       }
       throw error;
     }
@@ -1079,7 +1047,8 @@ export class RuntimeApi {
         null,
         false,
       );
-      return normalizePublicUserAppFeaturesResponse(raw);
+      if (!isUserAppFeatures(raw)) throw new ApiError("用户端功能响应格式无效", 502, true);
+      return { status: "ready", features: raw };
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         return { status: "unavailable" };
@@ -1317,15 +1286,8 @@ export class RuntimeApi {
     const data = await this.request<unknown>(
       `/v1/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/events?after=${after}&limit=${limit}`,
     );
-    const page = record(data);
-    const hasMore = typeof page?.hasMore === "boolean" ? page.hasMore : undefined;
-    return {
-      attemptId: typeof page?.attemptId === "string" ? page.attemptId : undefined,
-      items: asArray(data)
-        .map(normalizeRunEvent)
-        .filter((event): event is RunEvent => event !== undefined),
-      ...(hasMore === undefined ? {} : { hasMore }),
-    };
+    if (!isRunEventPage(data)) throw new ApiError("事件页响应格式无效", 502, true);
+    return { ...data, attemptId: data.attemptId };
   }
   /** 使用请求头认证的 SSE；游标只在当前 Attempt 有效，EOF 不能冒充正常完成。 */
   async streamEvents(
@@ -1359,13 +1321,11 @@ export class RuntimeApi {
       if (frame.event === "end" && (value?.reason === "settled" || value?.reason === "renew"))
         return value.reason;
       if (frame.event !== "run-events") continue;
-      const page = record(value?.page);
+      const page = value?.page;
       const run = record(value?.run);
       if (
-        page === undefined ||
-        !Array.isArray(page.items) ||
+        !isRunEventPage(page) ||
         typeof page.hasMore !== "boolean" ||
-        (page.attemptId !== undefined && typeof page.attemptId !== "string") ||
         run?.id !== runId ||
         run.threadId !== threadId ||
         !["queued", "running", "waiting", "succeeded", "failed", "cancelled"].includes(
@@ -1374,16 +1334,7 @@ export class RuntimeApi {
       ) {
         throw new ApiError("实时输出帧无效", 502, true);
       }
-      const items = page.items.map(normalizeRunEvent);
-      if (items.some((item) => item === undefined)) throw new ApiError("实时事件无效", 502, true);
-      onFrame(
-        {
-          attemptId: page.attemptId as string | undefined,
-          items: items as RunEvent[],
-          hasMore: page.hasMore,
-        },
-        run as Run,
-      );
+      onFrame({ ...page, attemptId: page.attemptId }, run as Run);
     }
     throw new ApiError("实时输出连接已中断", 0, true);
   }

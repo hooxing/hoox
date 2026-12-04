@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import { AvailableAgentDtoSchema } from "./available-agent.js";
 import { successEnvelopeSchema } from "./envelopes.js";
 import { IdSchema } from "./schemas.js";
@@ -9,6 +10,9 @@ export const PublicUserAppSchema = Type.Object(
   strict,
 );
 export type PublicUserApp = Static<typeof PublicUserAppSchema>;
+export function isPublicUserApp(value: unknown): value is PublicUserApp {
+  return Value.Check(PublicUserAppSchema, value);
+}
 export const PublicUserAppSuccessEnvelopeSchema = successEnvelopeSchema(PublicUserAppSchema);
 
 export const AdminUserAppSchema = Type.Object(
@@ -21,6 +25,9 @@ export const AdminUserAppSchema = Type.Object(
   strict,
 );
 export type AdminUserApp = Static<typeof AdminUserAppSchema>;
+export function isAdminUserApp(value: unknown): value is AdminUserApp {
+  return Value.Check(AdminUserAppSchema, value);
+}
 export const AdminUserAppSuccessEnvelopeSchema = successEnvelopeSchema(AdminUserAppSchema);
 
 export const SaveUserAppRequestSchema = Type.Object(
@@ -45,6 +52,9 @@ export const UserAppFeaturesSchema = Type.Object(
   strict,
 );
 export type UserAppFeatures = Static<typeof UserAppFeaturesSchema>;
+export function isUserAppFeatures(value: unknown): value is UserAppFeatures {
+  return Value.Check(UserAppFeaturesSchema, value);
+}
 export type UserAppFeature = keyof UserAppFeatures;
 export const PublicUserAppFeaturesSuccessEnvelopeSchema =
   successEnvelopeSchema(UserAppFeaturesSchema);

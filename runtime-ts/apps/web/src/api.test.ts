@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { canPreviewArtifact, normalizeRunEvent, RuntimeApi } from "./api.js";
+import { canPreviewArtifact, RuntimeApi } from "./api.js";
 
 describe("RuntimeApi", () => {
   it("仅当前 Bearer 的 401 结束工作台会话，旧响应和服务故障不触发登出", async () => {
@@ -726,28 +726,6 @@ describe("RuntimeApi", () => {
     );
   });
 
-  it("兼容追加日志基线并从 agent_event 派生消息类型", () => {
-    expect(
-      normalizeRunEvent({
-        sequence: 7,
-        kind: "agent_event",
-        occurredAt: "2026-01-01T00:00:00Z",
-        payload: { type: "message.delta", delta: "正在输出" },
-      }),
-    ).toMatchObject({ eventId: "event-7", type: "message.delta", kind: "agent_event" });
-  });
-
-  it("agent_event 优先使用 payload.type，兼容旧 raw.type", () => {
-    expect(
-      normalizeRunEvent({
-        sequence: 8,
-        kind: "agent_event",
-        type: "agent_event",
-        payload: { type: "message.delta", delta: "旧进程" },
-      }),
-    ).toMatchObject({ type: "message.delta" });
-  });
-
   it("下载只使用 Run 嵌套地址", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(
@@ -785,30 +763,34 @@ describe("RuntimeApi", () => {
     });
   });
 
-  it("事件页保留 attemptId", async () => {
-    const api = new RuntimeApi(
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            version: "v1",
-            requestId: "req_1",
-            data: {
-              attemptId: "attempt_2",
-              items: [
-                {
-                  sequence: 1,
-                  kind: "agent_event",
-                  payload: { type: "message.delta", delta: "x" },
-                },
-              ],
-            },
-          }),
-        ),
-      ),
-    );
-    await expect(api.listEvents("thread_1", "run_1")).resolves.toMatchObject({
-      attemptId: "attempt_2",
-      items: [{ eventId: "event-1", type: "message.delta" }],
+  it("事件页使用公开类型，不从宽松 payload 重新派生", async () => {
+    const event = {
+      eventId: "attempt_2-1",
+      sequence: 1,
+      kind: "agent_event",
+      type: "agent_event",
+      payload: { type: "provider.internal", detail: null },
+      occurredAt: "2026-01-01T00:00:00Z",
+    };
+    const page = { attemptId: "attempt_2", hasMore: false, items: [event] };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ version: "v1", requestId: "req_1", data: page }))
+      .mockResolvedValueOnce(
+        Response.json({
+          version: "v1",
+          requestId: "req_2",
+          data: {
+            ...page,
+            items: [{ sequence: 1, kind: "agent_event", payload: { type: "message.delta" } }],
+          },
+        }),
+      );
+    const api = new RuntimeApi(fetcher);
+    await expect(api.listEvents("thread_1", "run_1")).resolves.toEqual(page);
+    await expect(api.listEvents("thread_1", "run_1")).rejects.toMatchObject({
+      status: 502,
+      retryable: true,
     });
   });
 

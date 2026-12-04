@@ -214,8 +214,8 @@ describe("P3 后台用户端设置与导航收敛", () => {
       agent: {
         id: legalDefinition.id,
         displayName: "法务合规顾问",
-        status: "published",
-        currentRevision: 3,
+        description: "合同审阅",
+        suggestedQuestions: [],
       },
     };
     const updateUserAppSettings = vi.fn(async (input) => ({
@@ -245,6 +245,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
 
     expect(container.textContent).toContain("法务合规顾问");
     expect(container.textContent).toContain("当前用户端使用中");
+    expect(container.textContent).toContain("第 3 版");
     expect(container.textContent).toContain("所有对话（含历史老对话）都会跟随新 Agent");
 
     // 点击切换为「客户支持工程师」并确认改绑弹窗
@@ -520,6 +521,35 @@ describe("P3 后台用户端设置与导航收敛", () => {
     if (!errorAlert) throw new Error("409 之后应展示错误提示");
     act(() => findButton(errorAlert, "前往用户端设置").click());
     expect(onOpenUserAppSettings).toHaveBeenCalledOnce();
+  });
+
+  it("后台绑定适配器只消费现行字段，缺可选 Agent 时不填默认绑定", async () => {
+    const binding = { enabled: false, agentDefinitionId: "agent_legal", generation: 2 };
+    const agent = {
+      id: "agent_legal",
+      displayName: "顾问",
+      description: "",
+      suggestedQuestions: [],
+    };
+    const reply = (data: unknown) => Response.json({ version: "v1", requestId: "req_1", data });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(reply(binding))
+      .mockResolvedValueOnce(reply({ ...binding, agent }))
+      .mockResolvedValueOnce(
+        reply({
+          ...binding,
+          agentDefinitionId: undefined,
+          boundAgentDefinitionId: binding.agentDefinitionId,
+        }),
+      )
+      .mockResolvedValueOnce(reply({ ...binding, agent: { ...agent, revision: 3 } }));
+    const api = new AdminControlApi(fetcher, undefined, undefined, () => undefined);
+    const expected = { enabled: false, boundAgentDefinitionId: "agent_legal", generation: 2 };
+    await expect(api.getUserAppSettings()).resolves.toEqual(expected);
+    await expect(api.getUserAppSettings()).resolves.toEqual({ ...expected, agent });
+    await expect(api.getUserAppSettings()).rejects.toMatchObject({ status: 502 });
+    await expect(api.getUserAppSettings()).rejects.toMatchObject({ status: 502 });
   });
 
   it("控制面适配器正确处理 404 优雅降级与 409 AGENT_BOUND_TO_USER_APP 错误码", async () => {

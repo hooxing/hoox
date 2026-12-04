@@ -14,22 +14,6 @@ import type { UserAppBoundAgentSummary } from "./user-app-api.js";
 
 const defaultApi = new AdminControlApi();
 type BrandingApi = Pick<AdminControlApi, "getBranding" | "saveBranding">;
-// 这四项模块入口已并入用户端功能开关，后台保存品牌设置时不再写回旧 hiddenModules 值。
-const MIGRATED_FEATURE_MODULES: ReadonlySet<string> = new Set([
-  "team_spaces",
-  "history_files",
-  "skills",
-  "automations",
-]);
-
-function stripMigratedHiddenModules(configuration: BrandConfiguration): BrandConfiguration {
-  return {
-    ...configuration,
-    hiddenModules: configuration.hiddenModules.filter(
-      (moduleKey) => !MIGRATED_FEATURE_MODULES.has(moduleKey),
-    ),
-  };
-}
 export function BrandingSettings({
   api = defaultApi,
   boundAgent,
@@ -52,7 +36,7 @@ export function BrandingSettings({
       .then((value) => {
         if (!active) return;
         linkIds.current = value.configuration.footerLinks.map(() => crypto.randomUUID());
-        setDraft(stripMigratedHiddenModules(normalizeBranding(value.configuration)));
+        setDraft(normalizeBranding(value.configuration));
         setGeneration(value.generation);
       })
       .catch(() => {
@@ -64,7 +48,7 @@ export function BrandingSettings({
   }, [api]);
   const validate = () => {
     try {
-      const configuration = stripMigratedHiddenModules(normalizeBranding(draft));
+      const configuration = normalizeBranding(draft);
       setPreview(configuration);
       setMessage("");
       return configuration;
@@ -88,7 +72,7 @@ export function BrandingSettings({
     setBusy(true);
     try {
       const result = await api.saveBranding(request);
-      const saved = stripMigratedHiddenModules(normalizeBranding(result.configuration));
+      const saved = normalizeBranding(result.configuration);
       setDraft(saved);
       setGeneration(result.generation);
       update(saved);

@@ -281,9 +281,24 @@ describe("邀请确认页与链接令牌清理", () => {
     expect(container.textContent).not.toContain("postgres connection pool exhausted");
   });
 
-  it("团队功能关闭或功能路由 404 不可用时展示未开启状态，不误判为可用", async () => {
+  it.each([
+    [{ status: "unavailable" } as const, "暂时无法确认邀请"],
+    [
+      {
+        status: "ready",
+        features: {
+          teams: false,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        },
+      } as const,
+      "团队功能当前未开启",
+    ],
+  ])("在没有策略和显式停用时均不预览邀请，但提示不同：%j", async (result, title) => {
     const api = makeBaseApi({
-      getPublicUserAppFeatures: vi.fn(async () => ({ status: "unavailable" as const })),
+      getPublicUserAppFeatures: vi.fn(async () => result),
     });
     await act(async () =>
       root.render(
@@ -304,7 +319,7 @@ describe("邀请确认页与链接令牌清理", () => {
       ),
     );
     await act(async () => undefined);
-    expect(container.textContent).toContain("团队功能当前未开启");
+    expect(container.textContent).toContain(title);
     expect(api.previewTeamInvitation).not.toHaveBeenCalled();
   });
 });

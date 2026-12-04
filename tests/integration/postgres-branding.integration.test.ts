@@ -139,7 +139,7 @@ describe("PostgreSQL 平台品牌", () => {
         ...DEFAULT_BRANDING,
         productName: "定制平台",
         primaryColor: "#ffff00",
-        hiddenModules: ["team_spaces" as const, "artifacts" as const],
+        hiddenModules: ["artifacts" as const],
         footerLinks: [{ text: "支持", url: "https://example.invalid/help" }],
       },
     };

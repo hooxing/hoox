@@ -540,17 +540,21 @@ export function UserAppSettingsPage({
     (item) => item.definition.id === effectiveSettings.boundAgentDefinitionId,
   );
   const boundAgentSummary: UserAppBoundAgentSummary = useMemo(() => {
-    if (effectiveSettings.agent) return effectiveSettings.agent;
     if (boundAgentItem) {
       return {
+        ...effectiveSettings.agent,
         id: boundAgentItem.definition.id,
-        displayName: boundAgentItem.revision?.displayName ?? boundAgentItem.definition.id,
+        displayName:
+          effectiveSettings.agent?.displayName ??
+          boundAgentItem.revision?.displayName ??
+          boundAgentItem.definition.id,
         status: boundAgentItem.definition.status,
         ...(boundAgentItem.revision?.revision === undefined
           ? {}
           : { currentRevision: boundAgentItem.revision.revision }),
       };
     }
+    if (effectiveSettings.agent) return effectiveSettings.agent;
     return {
       id: effectiveSettings.boundAgentDefinitionId,
       displayName:

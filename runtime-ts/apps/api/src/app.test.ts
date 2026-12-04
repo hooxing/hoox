@@ -1131,6 +1131,9 @@ describe("工作台 Agent 路由", () => {
     expect(created.statusCode).toBe(200);
     expect(created.json().data.agentDefinitionId).toBe(agent.id);
     read.mockResolvedValue(undefined);
+    const disabled = await app.inject({ url: "/v1/public/user-app" });
+    expect(disabled.statusCode).toBe(404);
+    expect(disabled.json().error.code).toBe("NOT_FOUND");
     expect((await app.inject({ method: "HEAD", url: "/v1/public/user-app" })).statusCode).toBe(404);
     expect((await create()).statusCode).toBe(404);
   });
@@ -2019,38 +2022,41 @@ describe("Fastify API 契约", () => {
     }
   });
 
-  it("公开品牌从实际功能开关派生兼容字段，只保留原有交付物设置", async () => {
-    const base = fixture({
-      readUserAppFeaturePolicy: async () => ({
-        teams: true,
-        cloudDrive: false,
-        skillCenter: true,
-        personalization: false,
-        scheduledTasks: false,
-      }),
-      teamCollaboration: {} as NonNullable<ApiDependencies["teamCollaboration"]>,
-      skillCenter: {} as NonNullable<ApiDependencies["skillCenter"]>,
+  it("公开品牌不依赖独立功能读取，也不回显功能开关", async () => {
+    const readUserAppFeaturePolicy = vi.fn(async () => {
+      throw new PersistenceError("UNAVAILABLE", "功能策略暂不可用");
     });
+    const base = fixture({ readUserAppFeaturePolicy });
+    const configuration = { ...DEFAULT_BRANDING, hiddenModules: ["artifacts" as const] };
     const app = createApiApp(
-      {
-        ...base.dependencies,
-        publicBranding: {
-          read: async () => ({
-            ...DEFAULT_BRANDING,
-            hiddenModules: ["artifacts", "team_spaces", "skills"],
-          }),
-        },
-      },
+      { ...base.dependencies, publicBranding: { read: async () => configuration } },
       { logger: false },
     );
     openApps.push(base.app, app);
     const response = await app.inject({ url: "/v1/public/branding" });
     expect(response.statusCode).toBe(200);
-    expect(response.json().data.hiddenModules).toEqual([
-      "artifacts",
-      "history_files",
-      "automations",
-    ]);
+    expect(response.json().data).toEqual(configuration);
+    expect(readUserAppFeaturePolicy).not.toHaveBeenCalled();
+    const features = await app.inject({ url: "/v1/public/user-app/features" });
+    expect(features.statusCode).toBe(503);
+    expect(features.json().error.code).toBe("DEPENDENCY_UNAVAILABLE");
+  });
+
+  it("公开绑定缺少读能力或持久数据时不冒充已停用", async () => {
+    const unavailable = fixture();
+    const missingData = fixture({
+      publicUserApp: {
+        read: async () => {
+          throw new PersistenceError("UNAVAILABLE", "用户端配置缺失");
+        },
+      },
+    });
+    for (const { app } of [unavailable, missingData]) {
+      openApps.push(app);
+      const response = await app.inject({ url: "/v1/public/user-app" });
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error.code).toBe("DEPENDENCY_UNAVAILABLE");
+    }
   });
 
   it("匿名与普通身份只读取品牌公开投影，端点不提供写操作", async () => {

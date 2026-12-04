@@ -2,6 +2,13 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## D03 第 6 批：Demo 旧拓扑回滚兼容清理（2026-12-04）
+
+- 删除 `deploy/demo/remote-deploy.sh` 回滚分支中的 `compose config --services` 探测以及 `admin-control`/`admin-web` 条件追加和 `trajectory` 服务恢复分支；自动回滚固定按当前八服务单机拓扑重建。
+- 保留当前同拓扑回滚、`--remove-orphans`、Nginx 内部路由隔离与旧 worker 排空、迁移状态保护（应用新迁移或结果不确定时不自动回滚并保留 `forward-repair-required`）、首次安装路径、全局运行配置备份恢复，以及 `/trajectory` 到 `/admin/runs` 的 308 书签重定向与 `trajectory` 保留桶名校验。同步更新[Demo 单机持续部署](../operations/demo-cd.md)与[任务池](TASKS.md#d03-第-6-批demo-旧拓扑回滚b4d7)。
+- 移除 `tests/deployment/demo-remote-deploy.test.ts` 与 `demo-deploy-mocks.sh` 的 `legacy-*` 和 `trajectory` 回滚夹具，补充首次安装成功、接管前失败、接管后迁移前失败及迁移后前向修复用例；在 `tests/deployment/demo-cd-contract.test.ts` 禁止恢复 `config --services` 与旧拓扑恢复分支。
+- 验证：`bash -n` 语法检查、`pnpm deps:check`、`pnpm format:check`、`pnpm lint`（仅仓库既有诊断）、`pnpm config:check:production`、`git diff --check` 与 `tests/deployment/` 全套 5 个测试文件共 146 个用例全部通过。未连接 Demo 服务器或执行真实部署。
+
 ## 附件下载名：H 复用 Artifact 规则（2026-12-04）
 
 - 在 `main@a9c96948` 上先验证 API 与 Artifact 服务两份基线：API 不保护 Windows 设备名，可能截断 emoji 的代理对，并把 `Cc`／`Cf` 替换为 `_`；Artifact 服务保护保留名、完整保留码点，但拒绝 `Cc`／`Cf`。两者的空名回退与路径分隔符替换一致。两条路径的上限都是 180 个 UTF-16 码元。

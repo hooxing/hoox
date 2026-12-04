@@ -54,7 +54,7 @@
 | --- | --- | --- | --- |
 | D01 · 待主人确认（需设计稿，前端分片） | 工作台和后台的组件统一若改变视觉、交互或空态，影响两侧真实用户 | 先保持现状／按新设计稿统一 → 保持现状，结构治理单独进行 | 产品与无障碍验收；中／高 |
 | D02 · 待主人确认 | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
-| D03 · 分批实施 | 第 1 批收口内部包导出；验证仓内生产和测试均从正式入口导入 | 项目尚无部署，允许移除经盘点的兼容层；第 4 批起暂缓。不修改已执行迁移、不改变现行公开 HTTP 契约 | 持久旧格式须单独追踪现行写入方；第 1 批不涉及存量数据 |
+| D03 · 分批实施 | 第 1 批收口内部包导出，第 3 批移除旧导入可用范围与未使用 Skill 错误码，第 6 批移除 Demo 旧拓扑回滚兼容 | 项目尚无部署、Demo 数据不重要，允许移除经盘点的兼容层；第 4 批起暂缓。不修改已执行迁移、不改变现行公开 HTTP 契约，Demo 保留同拓扑回滚、迁移保护与首次安装 | 持久旧格式须单独追踪现行写入方；第 6 批不涉及迁移或存量数据 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |
 | D05 · 待主人确认 | 规范 JSON 黄金测试锁定现状；键序、非法值与数组规则不等价，摘要已被保存或用于恢复比对 | 保留现状；如要统一，先批准分契约版本化与迁移方案，不原地切换 | 旧幂等回执、Revision/Snapshot、Tool Permit 和历史恢复可能失配；高／高，见下方五问 |
 
@@ -298,3 +298,11 @@
 5. 不做的后果：目前无已知行为差异，未来新副本可漏掉长度检查，Node 会在长度不匹配时抛错。
 
 待办（等 #176 合并后）：迁移 `runtime-ts/apps/admin-control-api/src/production-assembly.ts` 中 `developmentAuth` 的后台令牌比较到 `bytesEqualConstantTime`，验证 UTF-8 输入与原拒绝结果，然后删除 `tests/domain/byte-comparison-contract.test.ts` 的临时例外。现有守卫按文件豁免，无法拦截豁免文件内新增的 `timingSafeEqual` 调用；迁移时将仍需保留的豁免收窄到既有调用点。
+
+### D03 第 6 批：Demo 旧拓扑回滚（B4／D7）
+
+1. 问题与受益者：Demo 发布与回滚维护者不再需要为仓库不再生成的旧 Compose 拓扑维护 `compose config --services` 探测支路和历史服务夹具。
+2. 依据：当前 `deploy/demo/docker-compose.yml` 始终包含 `admin-control` 与 `admin-web`，且不再声明独立 `trajectory` 服务；`deploy/demo/remote-deploy.sh` 回滚分支仍调用 `compose config --services` 探测两类旧拓扑，由 `legacy-*` 夹具测试覆盖。主人已确认当前无部署且 Demo 数据不重要；`/trajectory` 与 `/trajectory/` Nginx 书签重定向仅数行配置且有既有契约保护，优先保留。
+3. 代价：不再支持自动回滚到缺少统一后台或仍声明独立 `trajectory` 服务的历史 release。保留当前八服务同拓扑自动回滚、`--remove-orphans`、Nginx 内部路由隔离与旧 worker 排空、迁移状态保护（`HOOX_MIGRATIONS_APPLIED=0` 才允许回滚、`forward-repair-required` 阻断自动回滚并要求前向修复）、首次安装路径，以及 `/trajectory` 到 `/admin/runs` 的 308 重定向与 `trajectory` 保留桶名检查。
+4. 更省的办法：只改文档会继续维持多余的 `compose config --services` 支路和 `legacy-*` 夹具；保留廉价书签重定向避免删去后额外引入 404/隔离的 Nginx 部署集成维护成本。
+5. 不做的后果：回滚矩阵持续把当前不能生成的旧拓扑当作一等测试和分支维度。

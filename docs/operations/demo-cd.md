@@ -13,7 +13,7 @@
 - [CLI](../reference/cli.md#后台凭据与连接) 使用同一站点 origin。仅 Agent Definition 的 Revision 列表、Revision 导出（`GET`）以及新建或指定 Definition 的导入（`POST`）可携带 `hoox_at_` 后台访问令牌直接进入 Admin Control；代理不注入开发令牌。后台逐请求验证令牌、当前角色和作用域。其他后台路径仍经过 Demo 管理员会话关卡。
 - 公开资源上传由 Nginx 精确转发到 API 上传路由并保留请求缓冲，避免慢速请求占用 API handler；网关上限为 17 MiB，应用上限为 16 MiB。16–17 MiB 请求由应用返回公开契约定义的 JSON `413 PAYLOAD_TOO_LARGE`，超过网关上限时由该入口返回同契约 JSON 413。
 - API 与 Worker 的历史文件系统由 Compose 强制启用（`HISTORY_FILESYSTEM_ENABLED=true`），不受各自 shared env 中同名设置覆盖。
-- Worker 可把 development 诊断镜像写入容器本地文件系统以支持容器内排障；Demo 不持久化该镜像，也不运行 Trajectory Web 服务。后台运行记录通过受限 PostgreSQL 投影读取持久 Run 事件。升级时 Compose 使用 `--remove-orphans` 清除旧版独立轨迹容器，但不删除数据库或对象存储数据卷。
+- Worker 可把 development 诊断镜像写入容器本地文件系统以支持容器内排障；Demo 不持久化该镜像，也不运行 Trajectory Web 服务。后台运行记录通过受限 PostgreSQL 投影读取持久 Run 事件。升级时 Compose 使用 `--remove-orphans` 清除当前拓扑不再声明的孤立容器，但不删除数据库或对象存储数据卷。
 - Demo 使用 development 装配以复用单机入口，但必须同时设置 `DEMO_PUBLIC_ACCESS_ENABLED=true`、`DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc`、`DEMO_ADMIN_USER_ID=<Demo 管理员用户 ID>` 和 `DEV_AUTH_ENABLED=false`。固定开发身份、缺失管理员用户、明文 origin 和非回环 API 监听都会在解析期失败。
 
 ## 用户 Web 入口
@@ -202,7 +202,7 @@ Demo CD 把通过门禁的提交 SHA 和该提交的 Git 提交时间传给后�
 
 - **接管前失败**：拉镜像、准备密钥等预检失败时，只清理临时文件，不停止现有应用或改动现用 Compose 和 Nginx。若已开始验证 Nginx 隔离，恢复原站点和 Admin Control Token 配置。入口验证失败或旧 worker 排空超时不会重建数据库或执行迁移；即使没有已验收记录，旧版也继续运行。
 - **接管后失败**：在迁移启动前先写入 `shared/forward-repair-required`。迁移器从实际目标的同一事务统计新增迁移，成功提交后输出 `HOOX_MIGRATIONS_APPLIED=<数量>`；只有成功退出且恰好返回一个 `HOOX_MIGRATIONS_APPLIED=0` 才能确认本次未应用迁移。缺少结果、结果无效或迁移命令失败都视为状态不确定。不从其他配置另行查询迁移记录。
-- **可以自动回滚**：候选接管后，本次尚未迁移或确认未应用新迁移、没有前一次遗留的待修复标记、候选应用已停止，且存在 `shared/accepted-release.env`。回滚仅使用这份已验收记录中的镜像、release 和 Demo 身份重建服务，不从 `current` 与候选 `compose.env` 拼接。首次上线此机制时，尚无已验收记录则不自动回滚。运维应核对实际容器镜像，不仅凭 `current` 或“已尝试恢复”日志判断结果。
+- **可以自动回滚**：候选接管后，本次尚未迁移或确认未应用新迁移、没有前一次遗留的待修复标记、候选应用已停止，且存在 `shared/accepted-release.env`。回滚仅使用这份已验收记录中的镜像、release 和 Demo 身份重建当前完整单机拓扑（`postgres`、`minio`、`api`、`web`、`scheduler`、`worker`、`admin-control`、`admin-web`），不从 `current` 与候选 `compose.env` 拼接，也不探测或恢复缺少统一后台或含独立轨迹服务的历史拓扑。首次安装（尚无已验收记录）时不自动回滚。运维应核对实际容器镜像，不仅凭 `current` 或“已尝试恢复”日志判断结果。
 - **必须前向修复**：应用了新迁移、迁移状态不确定，或已有 `shared/forward-repair-required`。失败后保留数据库和标记，不自动启动旧镜像；即使后续失败发生在迁移前，或后续迁移是空操作，也不会清除遗留标记。修复后重新发布，成功验收方可清除标记。脚本不会自动执行 down。
 - 接管后失败时，先确认候选应用已停止，再恢复本次替换的 Nginx 站点和 Admin Control Token 配置；无法确认停止时保留当前隔离并提示人工排查。临时文件清理失败会提示排查，但不会覆盖原始失败退出码。
 - PostgreSQL 与 MinIO 数据卷不随自动回滚或旧 release 目录清理删除。Worker 诊断镜像不再写入共享卷，因此不作为升级保留数据。

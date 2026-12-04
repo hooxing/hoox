@@ -59,15 +59,13 @@ const webhookFiles = {
     ].join("\n"),
 };
 
-function deploy(
-  mode: string,
-  prepare?: (root: string) => void,
-  overrides: Readonly<Record<string, string>> = {},
-  environment: Readonly<Record<string, string>> = {},
-) {
-  const root = mkdtempSync(join(tmpdir(), "hoox-demo-deploy-test-"));
+function setupDeployRoot(
+  directories: readonly string[],
+  rootPrefix = "hoox-demo-deploy-test-",
+): string {
+  const root = mkdtempSync(join(tmpdir(), rootPrefix));
   temporaryRoots.push(root);
-  for (const directory of ["releases/candidate", "releases/previous", "shared", "tmp"]) {
+  for (const directory of directories) {
     mkdirSync(join(root, directory), { recursive: true });
   }
   const schedulerPackage = join(root, "runtime-ts/apps/scheduler");
@@ -102,24 +100,11 @@ exports.Client = class {
   }
 };\n`,
   );
-  writeFileSync(join(root, "releases/candidate/docker-compose.yml"), composeFixture(baseServices));
-  const previousServices = mode.startsWith("legacy-")
-    ? [...baseServices, "trajectory"]
-    : baseServices;
-  writeFileSync(
-    join(root, "releases/previous/docker-compose.yml"),
-    composeFixture(previousServices),
-  );
-  for (const file of ["postgres-init.sh", "nginx.conf.template"]) {
-    writeFileSync(join(root, "releases/candidate", file), "");
-    writeFileSync(join(root, "releases/previous", file), "");
-  }
-  symlinkSync(
-    join(root, "releases/previous"),
-    join(root, "current"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  const files: Record<string, string> = {
+  return root;
+}
+
+function baseSharedEnvFiles(): Record<string, string> {
+  return {
     "infra.env": `POSTGRES_USER=test_user\nPOSTGRES_DB=test_db\nDATABASE_SCHEMA=test_schema\n${webhookFiles.infra}`,
     "migration.env": webhookFiles.migration,
     "api.env": webhookFiles.api,
@@ -127,6 +112,33 @@ exports.Client = class {
     "scheduler.env": webhookFiles.scheduler,
     "worker.env": "",
     "demo-account.env": "DEMO_ACCOUNT_EMAIL=demo@example.invalid\n",
+  };
+}
+
+function writeReleaseFiles(releaseDir: string): void {
+  mkdirSync(releaseDir, { recursive: true });
+  writeFileSync(join(releaseDir, "docker-compose.yml"), composeFixture(baseServices));
+  for (const file of ["postgres-init.sh", "nginx.conf.template"]) {
+    writeFileSync(join(releaseDir, file), "");
+  }
+}
+
+function deploy(
+  mode: string,
+  prepare?: (root: string) => void,
+  overrides: Readonly<Record<string, string>> = {},
+  environment: Readonly<Record<string, string>> = {},
+) {
+  const root = setupDeployRoot(["releases/candidate", "releases/previous", "shared", "tmp"]);
+  writeReleaseFiles(join(root, "releases/candidate"));
+  writeReleaseFiles(join(root, "releases/previous"));
+  symlinkSync(
+    join(root, "releases/previous"),
+    join(root, "current"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const files: Record<string, string> = {
+    ...baseSharedEnvFiles(),
     "compose.env": "HOOX_DEMO_IMAGE=test/previous@sha256:previous\n",
     "accepted-release.env": [
       "HOOX_DEMO_IMAGE=test/previous@sha256:previous",
@@ -146,6 +158,20 @@ exports.Client = class {
   writeFileSync(join(root, "nginx-site"), "old config\n");
   writeFileSync(join(root, "nginx-token"), "old token config\n");
   prepare?.(root);
+  return deployInRoot(root, mode, environment);
+}
+
+function deployFresh(
+  mode: string,
+  overrides: Readonly<Record<string, string>> = {},
+  environment: Readonly<Record<string, string>> = {},
+) {
+  const root = setupDeployRoot(["releases/candidate", "shared", "tmp"]);
+  writeReleaseFiles(join(root, "releases/candidate"));
+  for (const [file, value] of Object.entries({ ...baseSharedEnvFiles(), ...overrides })) {
+    writeFileSync(join(root, "shared", file), value);
+  }
+  writeFileSync(join(root, "nginx-bootstrap"), "old bootstrap config\n");
   return deployInRoot(root, mode, environment);
 }
 
@@ -175,11 +201,12 @@ function deployInRoot(
     timeout: mode === "worker-never-started" ? 60_000 : 15_000,
   });
   if (result.error) throw result.error;
+  const composeEnvPath = join(root, "shared/compose.env");
   return {
     ...result,
     root,
     log: existsSync(log) ? readFileSync(log, "utf8") : "",
-    composeEnv: readFileSync(join(root, "shared/compose.env"), "utf8"),
+    composeEnv: existsSync(composeEnvPath) ? readFileSync(composeEnvPath, "utf8") : "",
   };
 }
 
@@ -343,13 +370,8 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     },
   );
 
-  it.each([
-    "pre-migration-failure",
-    "legacy-pre-migration-failure",
-    "scheduler-startup-failure",
-    "legacy-startup-failure",
-  ])(
-    "%s（迁移前失败或空操作迁移后失败）后所有应用容器回滚到上一版镜像与发布目录，不受调用方环境覆盖",
+  it.each(["pre-migration-failure", "scheduler-startup-failure"])(
+    "%s（迁移前失败或空操作迁移后失败）后同拓扑所有应用容器回滚到上一版镜像与发布目录，不受调用方环境覆盖",
     (mode) => {
       const result = deploy(mode, (root) => {
         writeFileSync(
@@ -363,10 +385,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         );
       });
       expect(result.status, result.stderr).toBe(1);
-      const services = mode.startsWith("legacy-")
-        ? [...applicationServices, "trajectory"]
-        : applicationServices;
-      for (const service of services) {
+      for (const service of applicationServices) {
         expect(
           readFileSync(join(result.root, `${service}.image`), "utf8"),
           `${service}: ${result.log}`,
@@ -374,6 +393,8 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
           `test/previous@sha256:previous|${realpathSync(join(result.root, "releases/previous"))}|previous|tenant_previous|user_previous`,
         );
       }
+      expect(existsSync(join(result.root, "trajectory.image"))).toBe(false);
+      expect(result.log).not.toContain("config --services");
       if (mode.includes("pre-migration")) {
         expect(result.log).not.toContain("run --rm migrate");
       } else {
@@ -395,7 +416,6 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   it.each([
     "migrate-failure",
     "scheduler-startup-failure-with-new-migration",
-    "legacy-startup-failure-with-new-migration",
     "fresh-db-new-migration-failure",
     "migration-report-missing-startup-failure",
     "migration-report-malformed-startup-failure",
@@ -469,6 +489,112 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(accepted, "utf8")).toBe(success.composeEnv);
     expect(success.composeEnv).toContain("HOOX_DEMO_IMAGE=test/repair@sha256:repair");
+  });
+
+  it("首次安装成功时写入已验收记录与 current，替换引导 Nginx 并清除待修复标记", () => {
+    const result = deployFresh("first-install-success");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
+    expect(result.log).toContain("curl signup");
+    expect(result.log).toContain("curl signin");
+    expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
+    expect(existsSync(join(result.root, "nginx-bootstrap"))).toBe(false);
+    expect(existsSync(join(result.root, "nginx-site"))).toBe(true);
+    expect(existsSync(join(result.root, "nginx-token"))).toBe(true);
+    expect(realpathSync(join(result.root, "current"))).toBe(
+      realpathSync(join(result.root, "releases/candidate")),
+    );
+    const accepted = readFileSync(join(result.root, "shared/accepted-release.env"), "utf8");
+    expect(accepted).toBe(result.composeEnv);
+    expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+    expect(result.composeEnv).toContain("DEMO_TENANT_ID=tenant_demo");
+    expect(result.composeEnv).toContain("DEMO_ADMIN_USER_ID=user_demo");
+    const expectedReleaseDir = result.composeEnv.match(/^HOOX_DEMO_RELEASE_DIR=(.*)$/mu)?.[1];
+    expect(expectedReleaseDir).toBeTruthy();
+    if (!expectedReleaseDir) throw new Error("缺少 HOOX_DEMO_RELEASE_DIR");
+    expect(realpathSync(expectedReleaseDir)).toBe(
+      realpathSync(join(result.root, "releases/candidate")),
+    );
+    expect(readFileSync(join(result.root, "web.image"), "utf8")).toBe(
+      `test/candidate@sha256:candidate|${expectedReleaseDir}|candidate||`,
+    );
+    for (const service of applicationServices.filter((name) => name !== "web")) {
+      expect(readFileSync(join(result.root, `${service}.image`), "utf8")).toBe(
+        `test/candidate@sha256:candidate|${expectedReleaseDir}|candidate|tenant_demo|user_demo`,
+      );
+    }
+  });
+
+  it("首次安装接管前失败恢复引导 Nginx 且不写入 compose.env、accepted-release.env 或 current", () => {
+    const result = deployFresh("nginx-gate-failure");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("内部路由隔离未生效");
+    expect(result.log).not.toMatch(/ stop | up | exec |run --rm migrate/u);
+    expect(readFileSync(join(result.root, "nginx-bootstrap"), "utf8")).toBe(
+      "old bootstrap config\n",
+    );
+    expect(existsSync(join(result.root, "nginx-site"))).toBe(false);
+    expect(existsSync(join(result.root, "nginx-token"))).toBe(false);
+    expect(existsSync(join(result.root, "shared/compose.env"))).toBe(false);
+    expect(existsSync(join(result.root, "shared/accepted-release.env"))).toBe(false);
+    expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
+    expect(existsSync(join(result.root, "current"))).toBe(false);
+  });
+
+  it("首次安装接管后、迁移前失败停止候选容器并恢复引导 Nginx，不尝试回滚旧镜像", () => {
+    const result = deployFresh("first-install-pre-migration-failure");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("没有可用的已验收版本记录，不再自动回滚旧镜像");
+    expect(result.log).toContain(" stop admin-control admin-web");
+    expect(result.log).toContain(" stop api web scheduler worker");
+    expect(result.log).not.toContain("run --rm migrate");
+    expect(result.log).not.toContain("up image=test/previous");
+    expect(readFileSync(join(result.root, "nginx-bootstrap"), "utf8")).toBe(
+      "old bootstrap config\n",
+    );
+    expect(existsSync(join(result.root, "nginx-site"))).toBe(false);
+    expect(existsSync(join(result.root, "nginx-token"))).toBe(false);
+    expect(existsSync(join(result.root, "shared/accepted-release.env"))).toBe(false);
+    expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
+    expect(existsSync(join(result.root, "current"))).toBe(false);
+  });
+
+  it("首次安装应用新迁移后失败保留前向修复标记与引导 Nginx，前向修复成功后再验收", () => {
+    const first = deployFresh("first-install-startup-failure-with-new-migration");
+    const marker = join(first.root, "shared/forward-repair-required");
+    const accepted = join(first.root, "shared/accepted-release.env");
+    expect(first.status).toBe(1);
+    expect(first.stderr).toContain("不再自动回滚旧镜像");
+    expect(first.stderr).toContain("前向修复");
+    expect(first.log).toContain(" stop admin-control admin-web");
+    expect(first.log).toContain(" stop api web scheduler worker");
+    expect(first.log).not.toContain("up image=test/previous");
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(accepted)).toBe(false);
+    expect(existsSync(join(first.root, "current"))).toBe(false);
+    expect(readFileSync(join(first.root, "nginx-bootstrap"), "utf8")).toBe(
+      "old bootstrap config\n",
+    );
+    expect(existsSync(join(first.root, "nginx-site"))).toBe(false);
+    expect(existsSync(join(first.root, "nginx-token"))).toBe(false);
+    expect(first.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
+
+    const repairDir = join(first.root, "releases/repair");
+    writeReleaseFiles(repairDir);
+    const repair = deployInRoot(first.root, "success", {
+      RELEASE_ID: "repair",
+      HOOX_DEMO_IMAGE: "test/repair@sha256:repair",
+      HOOX_DEMO_RELEASE_DIR: repairDir,
+      HOOX_DEMO_RELEASE_ID: "repair",
+    });
+    expect(repair.status, repair.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(first.root, "nginx-bootstrap"))).toBe(false);
+    expect(existsSync(join(first.root, "nginx-site"))).toBe(true);
+    expect(existsSync(join(first.root, "nginx-token"))).toBe(true);
+    expect(readFileSync(accepted, "utf8")).toBe(repair.composeEnv);
+    expect(repair.composeEnv).toContain("HOOX_DEMO_IMAGE=test/repair@sha256:repair");
+    expect(realpathSync(join(first.root, "current"))).toBe(realpathSync(repairDir));
   });
 
   it.each([

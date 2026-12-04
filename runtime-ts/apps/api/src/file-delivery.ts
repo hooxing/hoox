@@ -1,16 +1,5 @@
 import { ApiFailure } from "./service.js";
 
-export function safeDownloadName(name: string, artifactId: string): string {
-  const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) =>
-      /[\p{Cc}\p{Cf}]/u.test(character) || '/\\"*:<>?|'.includes(character) ? "_" : character,
-    )
-    .join("")
-    .replace(/[. ]+$/gu, "")
-    .trim();
-  return (normalized.length === 0 ? `artifact-${artifactId}` : normalized).slice(0, 180);
-}
-
 export function validateFileDeliveryUrl(value: string): string {
   try {
     const url = new URL(value);

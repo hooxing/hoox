@@ -9,6 +9,7 @@
   },
   "types": "./src/index.ts",
   "dependencies": {
+    "@hoox/artifact": "workspace:*",
     "@hoox/automation": "workspace:*",
     "@hoox/domain": "workspace:*",
     "@hoox/identity": "workspace:*",

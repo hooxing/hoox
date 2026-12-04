@@ -250,6 +250,9 @@ importers:
 
   runtime-ts/apps/api:
     dependencies:
+      '@hoox/artifact':
+        specifier: workspace:*
+        version: link:../../packages/artifact
       '@hoox/automation':
         specifier: workspace:*
         version: link:../../packages/automation

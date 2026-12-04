@@ -62,6 +62,25 @@ function developmentEnvironment(): Record<string, string> {
 }
 
 describe("Scheduler 进程入口", () => {
+  it("S3 必填键缺失或值无效时保留诊断，省略条件写入则不设置覆盖", () => {
+    const env = productionEnvironment();
+    expect(parseSchedulerProcessEnvironment(env).objectStorage).not.toHaveProperty(
+      "conditionalWrite",
+    );
+    expect(() =>
+      parseSchedulerProcessEnvironment({
+        ...env,
+        S3_ACCESS_KEY_ID: "x".repeat(1_025),
+        S3_BUCKET: undefined,
+        S3_ENDPOINT: "ftp://objects.invalid",
+        S3_FORCE_PATH_STYLE: "TRUE",
+        S3_REGION: "x".repeat(129),
+        S3_SECRET_ACCESS_KEY: "x".repeat(4_097),
+      }),
+    ).toThrow(
+      /^环境配置无效：INVALID:S3_ACCESS_KEY_ID,MISSING:S3_BUCKET,INVALID:S3_ENDPOINT,INVALID:S3_FORCE_PATH_STYLE,INVALID:S3_REGION,INVALID:S3_SECRET_ACCESS_KEY$/u,
+    );
+  });
   it.each(["if-none-match", "oss-forbid-overwrite"])("传递可选 S3 条件写入方式：%s", (mode) => {
     expect(
       parseSchedulerProcessEnvironment({ ...productionEnvironment(), S3_CONDITIONAL_WRITE: mode })

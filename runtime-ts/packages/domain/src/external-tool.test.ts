@@ -133,3 +133,41 @@ describe("外部工具领域契约", () => {
     expect(normalizeExternalToolName("mcp", "s", "x".repeat(300)).length).toBeLessThanOrEqual(128);
   });
 });
+
+describe("外部工具 Schema 黄金摘要", () => {
+  const numericEnum = [-0, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE, 1e21];
+  const schema = {
+    type: "object",
+    properties: {
+      Å: { type: "array", items: { type: "number", enum: numericEnum } },
+      z: { type: "boolean" },
+      Z: { type: "string", description: undefined },
+      a: { type: "object", additionalProperties: false, properties: null },
+    },
+    required: ["Å", "z", "Z", "a"],
+    additionalProperties: false,
+  };
+
+  it("固定规范化后的 UTF-16 键序、required、枚举及缺省字段", () => {
+    const { digest, schema: normalized } = normalizeExternalToolSchema(schema);
+    expect(normalized.required).toEqual(["Z", "a", "z", "Å"]);
+    expect(normalized.properties).toMatchObject({
+      a: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+        required: [],
+      },
+    });
+    expect(digest).toBe("dfc24b2b56fb45a679317cbaca14f0088133589999b42d49816840659819b65d");
+  });
+
+  it.each([null, undefined, NaN, Infinity, -Infinity])("拒绝数值枚举项 %s", (value) => {
+    expect(() =>
+      normalizeExternalToolSchema({
+        ...schema,
+        properties: { x: { type: "number", enum: [value] } },
+      }),
+    ).toThrow("EXTERNAL_TOOL_SCHEMA_INVALID");
+  });
+});

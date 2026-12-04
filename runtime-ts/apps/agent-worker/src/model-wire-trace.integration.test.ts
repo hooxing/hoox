@@ -7,7 +7,7 @@ import {
   ModelWireTraceSession,
 } from "./model-wire-trace.js";
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
-import { createDevelopmentOpenAiCompatibleModel } from "./process-entry.js";
+import { createOpenAiCompatibleModel } from "./process-entry.js";
 import { RunWorker } from "./run-worker.js";
 import {
   FakeCancellationPort,
@@ -154,7 +154,7 @@ describe("模型网络报文真实 Pi transport", () => {
     const port = await listen(server);
     const traces = new MemoryWirePort();
     installModelWireFetchInstrumentation();
-    const { modelRuntime, model } = await createDevelopmentOpenAiCompatibleModel({
+    const { modelRuntime, model } = await createOpenAiCompatibleModel({
       baseUrl: `http://127.0.0.1:${port}/v1`,
       apiKey: "test-wire-secret",
       modelId: "wire-test-model",
@@ -226,7 +226,7 @@ async function createWorker(
 ): Promise<RunWorker> {
   // OpenAI SDK 在 client 构造时捕获 default fetch，必须先安装诊断包装器。
   installModelWireFetchInstrumentation();
-  const { modelRuntime, model } = await createDevelopmentOpenAiCompatibleModel({
+  const { modelRuntime, model } = await createOpenAiCompatibleModel({
     baseUrl: `http://127.0.0.1:${port}/v1`,
     apiKey: "test-wire-secret",
     modelId: "wire-test-model",

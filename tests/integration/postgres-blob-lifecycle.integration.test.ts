@@ -61,19 +61,21 @@ import {
   createS3RetiredBlobTombstoneScrubber,
   createS3StableBlobGarbageCollector,
   DurableResourceBlobWriter,
-  PgBackedSandboxSessionRegistry,
-  PgExecutionPersistence,
-  PgModelWireTraceCleanupRepository,
-  PgModelWireTraceRepository,
-  PgRunDispatchOutbox,
-  PgWorkerTenantAssignments,
   type StableBlobLifecycleAllocation,
   type StableBlobRef,
   type StagedBlobRef,
   sha256Hex,
   type TenantBlobScope,
   transitionBlobCommit,
-} from "../../runtime-ts/packages/persistence/src/index.js";
+} from "@hoox/persistence/blob";
+import {
+  PgBackedSandboxSessionRegistry,
+  PgExecutionPersistence,
+  PgModelWireTraceCleanupRepository,
+  PgModelWireTraceRepository,
+  PgRunDispatchOutbox,
+  PgWorkerTenantAssignments,
+} from "@hoox/persistence/run-execution";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";

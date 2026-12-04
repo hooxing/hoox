@@ -7,15 +7,17 @@ import {
   decideRuntimeCompaction,
   providerVisibleThreadHistoryTokens,
   serializeRuntimeCompactionSource,
-  type ThreadActiveHistoryV1,
   type TrustedPiModelContextCapability,
-  threadActiveHistoryDigest,
 } from "@hoox/pi-adapter";
 import type {
   ExecutionFence,
   ThreadContextCompactionCommitPort,
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
+import {
+  type ThreadActiveHistoryV1,
+  threadActiveHistoryDigest,
+} from "@hoox/run-contracts/thread-history";
 import { digestCanonical } from "./mutation-protocol.js";
 
 type StartCompactionRequest = <T>(digest: Sha256Digest, invoke: () => T) => Promise<T>;

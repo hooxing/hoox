@@ -40,9 +40,6 @@ export default defineConfig({
       "@hoox/persistence/trajectory": fileURLToPath(
         new URL("./runtime-ts/packages/persistence/src/entrypoints/trajectory.ts", import.meta.url),
       ),
-      "@hoox/persistence": fileURLToPath(
-        new URL("./runtime-ts/packages/persistence/src/index.ts", import.meta.url),
-      ),
       "@hoox/context-policy": fileURLToPath(
         new URL("./runtime-ts/packages/context-policy/src/index.ts", import.meta.url),
       ),
@@ -75,9 +72,6 @@ export default defineConfig({
       ),
       "@hoox/run-contracts": fileURLToPath(
         new URL("./runtime-ts/packages/run-contracts/src/index.ts", import.meta.url),
-      ),
-      "@hoox/pi-adapter/thread-history": fileURLToPath(
-        new URL("./runtime-ts/packages/pi-adapter/src/thread-history.ts", import.meta.url),
       ),
       "@hoox/pi-adapter": fileURLToPath(
         new URL("./runtime-ts/packages/pi-adapter/src/index.ts", import.meta.url),

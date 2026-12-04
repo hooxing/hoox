@@ -9,6 +9,12 @@
 - 改前行为基线 42 个用例通过；改后的回归测试覆盖 Artifact 服务与三条路由的签名参数：家庭 emoji、波斯语 ZWNJ 及 NUL、ESC、方向覆盖符不再因名称被拒绝。恢复已删除的 API 副本时，源码契约按预期失败。隔离 MinIO 的对象存储集成测试 16 个用例通过。未改 #176 文件。
 - 下载名补齐未配对代理项、`CONIN$`／`CONOUT$` 与截断后去尾。6 个新增单测在修正前均失败；修正后受影响的 293 个用例通过。隔离 MinIO 验证含未配对代理项的名称仍可签发，实际 GET 返回清理后的 `filename*` 和原始文件内容。
 
+## D03 第 1 批：内部包入口（2026-12-04）
+
+- Thread 历史逻辑归 `run-contracts`；删除 Pi 适配器的旧历史子入口、Cube 工作区旧名和 Worker 测试旧名。Pi 根仅保留 #176 集成测试仍使用的摘要转发。Persistence 只提供职责子入口，测试不再依赖聚合根入口。
+- 移除 Identity 的重复哈希比较导出，仍由 Domain 保持等长常量时间比较；旧导出无生产调用方。未改公开 HTTP API、迁移或 #176 改动的文件。
+- 独立 Node 进程验证两个旧包路径不可导入，并验证现有历史摘要和依赖隔离。定向测试 267 个通过，1 个真实 Sandbox 用例未启用。
+
 ## 安全等价整理：E22 共享字节比较（2026-12-03）
 
 - 9 处等长保护迁至 `@hoox/domain` 的 `bytesEqualConstantTime`，保留 Identity 的 API Key 兼容导出。安装令牌和 Webhook 仍比较 UTF-8 字节；API／Resource 游标和 ResourceFS 仍以 base64url 解码后比较 HMAC；外部工具继续以 hex 解码，持久层 API Key 和后台令牌继续比较二进制 SHA-256 哈希。

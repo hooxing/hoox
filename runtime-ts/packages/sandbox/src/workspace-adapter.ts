@@ -1352,6 +1352,3 @@ except SystemExit:
 except Exception:
     fail(70)
 PY`;
-
-/** @deprecated 使用 Provider 无关的 SandboxWorkspacePort。 */
-export { SandboxWorkspacePort as CubeSandboxWorkspacePort };

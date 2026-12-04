@@ -15,7 +15,6 @@ export * from "./tencent-ags-gateway.js";
 export type * from "./types.js";
 export * from "./validation.js";
 export {
-  CubeSandboxWorkspacePort,
   type CubeWorkspaceAdapterOptions,
   type SandboxWorkspaceAdapterOptions,
   SandboxWorkspacePort,

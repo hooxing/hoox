@@ -55,7 +55,7 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
   const canonicalKey = name === undefined ? undefined : toCanonicalKey(name);
   const description = bounded(metadata.description, 2_048);
   const publisher = bounded(metadata.publisher, 200);
-  const sourceUrl = safeSourceUrl(metadata.source_url ?? metadata.source);
+  const sourceUrl = safeSourceUrl(metadata.source_url ?? metadata.source, "prefill");
   const sourceRevision = bounded(metadata.source_revision ?? metadata.revision, 200);
   const values = Object.freeze({
     ...(canonicalKey === undefined ? {} : { canonicalKey }),
@@ -159,16 +159,23 @@ function toCanonicalKey(name: string): string | undefined {
   return canonicalKeyPattern.test(candidate) ? candidate : undefined;
 }
 
-function safeSourceUrl(value: string | undefined): string | undefined {
+export function safeSourceUrl(
+  value: string | undefined,
+  format: "href" | "prefill" = "href",
+): string | undefined {
   const candidate = bounded(value, 2_048);
-  if (candidate === undefined) return undefined;
+  if (value === undefined || candidate === undefined) return undefined;
   try {
-    const url = new URL(candidate);
-    return (url.protocol === "https:" || url.protocol === "http:") &&
-      url.username.length === 0 &&
-      url.password.length === 0
-      ? candidate
-      : undefined;
+    // 详情保留原地址的导航目标；对路径做 NFC 规范化可能指向不同资源。
+    const url = new URL(format === "href" ? value : candidate);
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      url.username.length > 0 ||
+      url.password.length > 0
+    ) {
+      return undefined;
+    }
+    return format === "href" ? url.href : candidate;
   } catch {
     return undefined;
   }

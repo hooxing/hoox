@@ -100,6 +100,37 @@ describe("后台控制 API 进程入口", () => {
       expect(configuration.trajectoryObjectStorage.conditionalWrite).toBe(mode);
     },
   );
+  it("共用字段与 Skill Publisher 各自绑定，条件写入省略时不补默认值", () => {
+    const configuration = parseAdminControlApiProcessEnvironment(productionEnvironment());
+    expect(configuration.trajectoryObjectStorage).toMatchObject({
+      endpoint: "https://objects.example.invalid",
+      bucket: "runtime-trajectories",
+      forcePathStyle: false,
+    });
+    expect(configuration.objectStorage).toMatchObject({
+      endpoint: "https://skill-objects.example.invalid",
+      bucket: "runtime-skill-publications",
+      forcePathStyle: true,
+    });
+    for (const storage of [configuration.trajectoryObjectStorage, configuration.objectStorage]) {
+      expect(storage).not.toHaveProperty("conditionalWrite");
+    }
+  });
+
+  it("缺失和无效的 S3 字段保留原诊断且不回显配置值", () => {
+    const secret = "secret-placeholder".repeat(256);
+    const source = developmentEnvironment({
+      S3_BUCKET: "",
+      S3_FORCE_PATH_STYLE: "not-a-boolean",
+      S3_SECRET_ACCESS_KEY: secret,
+    });
+    const parse = () => parseAdminControlApiProcessEnvironment(source);
+    expect(parse).toThrow(
+      "MISSING:S3_BUCKET,INVALID:S3_FORCE_PATH_STYLE,INVALID:S3_SECRET_ACCESS_KEY",
+    );
+    expect(parse).not.toThrow(secret);
+  });
+
   it("拒绝无效 S3 条件写入覆盖", () => {
     expect(() =>
       parseAdminControlApiProcessEnvironment({

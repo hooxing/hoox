@@ -23,13 +23,6 @@ const guardedTimestampCopy = new RegExp(
   "u",
 );
 
-// #176 叠栈的 pg-run-dispatch、pg-thread-input 交给 E07；状态仓储也在 #176 中。
-const pendingTimestampMigration = new Set([
-  "pg-run-dispatch.ts",
-  "pg-thread-input.ts",
-  "pg-run-worker-state.ts",
-]);
-
 function definesTimestampConversion(source: string): boolean {
   return inlineTimestampCopy.test(source) || guardedTimestampCopy.test(source);
 }
@@ -38,12 +31,9 @@ describe("PG 仓储转换规则的归属", () => {
   it("唯一冲突 SQLSTATE 只在持久层错误模块中定义", async () => {
     const matches = (await Promise.all([sources("persistence"), sources("artifact")]))
       .flat()
-      .filter(
-        ({ name, source }) => name !== "pg-run-worker-state.ts" && /["']23505["']/u.test(source),
-      )
+      .filter(({ source }) => /["']23505["']/u.test(source))
       .map(({ name }) => name)
       .sort();
-    // Worker 状态仓储受 #176 限制；与其重试规则一起单独迁移。
     expect(matches).toEqual(["errors.ts"]);
   });
 
@@ -72,10 +62,7 @@ describe("PG 仓储转换规则的归属", () => {
 
   it("通用 Date／string 转换只由持久层行映射模块实现", async () => {
     const matches = (await sources("persistence"))
-      .filter(
-        ({ name, source }) =>
-          !pendingTimestampMigration.has(name) && definesTimestampConversion(source),
-      )
+      .filter(({ source }) => definesTimestampConversion(source))
       .map(({ name }) => name);
     expect(matches).toEqual(["row-mappers.ts"]);
   });

@@ -1,6 +1,7 @@
-import { glob, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { parseS3ConditionalWrite } from "../runtime-ts/packages/persistence/src/s3-compatibility.js";
 import { objectStorageEnvironmentFields } from "../runtime-ts/packages/process-runtime/src/object-storage-environment.js";
@@ -109,23 +110,34 @@ it("共用 S3 字段的键与必填范围符合开发部署契约", () => {
   ]);
 });
 
-it("进程入口不得重复声明共用 S3 字段", async () => {
-  const apps = fileURLToPath(new URL("../runtime-ts/apps/", import.meta.url));
-  const fields = new RegExp(
-    `^\\s*(?:["'])?(?:${Object.keys(objectStorageFields).join("|")})(?:["'])?\\s*:`,
-    "mu",
-  );
-  const exceptions = new Set([
-    // 等 #176 合并后迁移后台 S3 schema 并删除本例外（E21）。
-    "admin-control-api/src/process-entry.ts",
-  ]);
-  let checked = 0;
-  for await (const entry of glob("*/src/process-entry.ts", { cwd: apps })) {
-    if (exceptions.has(entry.replaceAll("\\", "/"))) continue;
-    expect(await readFile(join(apps, entry), "utf8"), entry).not.toMatch(fields);
-    checked += 1;
+it("共用 S3 字段只能在 process-runtime 中声明", () => {
+  const runtime = fileURLToPath(new URL("../runtime-ts/", import.meta.url));
+  const fields = new Set(Object.keys(objectStorageFields));
+  const declarations = new Map<string, string[]>();
+  for (const file of ts.sys.readDirectory(
+    runtime,
+    [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"],
+    ["**/node_modules/**", "**/dist/**", "**/*.test.*", "**/*.spec.*"],
+    ["apps/**/*", "packages/**/*"],
+  )) {
+    const text = ts.sys.readFile(file) ?? "";
+    if (![...fields].some((field) => text.includes(field))) continue;
+    const found: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) || (ts.isVariableDeclaration(node) && node.initializer)) {
+        const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
+        if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && fields.has(name.text)) {
+          found.push(name.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+    if (found.length > 0) declarations.set(relative(runtime, file).replaceAll("\\", "/"), found);
   }
-  expect(checked).toBeGreaterThan(0);
+  expect(declarations).toEqual(
+    new Map([["packages/process-runtime/src/object-storage-environment.ts", [...fields]]]),
+  );
 });
 
 it.each(["if-none-match", "oss-forbid-overwrite"])("可选 S3 条件写入枚举：%s", (mode) => {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isoTimestamp, type Run, rehydrateRun } from "@hoox/domain";
+import { isoTimestamp, type Run } from "@hoox/domain";
 import { historyFilesystemEntryName, historyFilesystemTimestamp } from "@hoox/resource";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
@@ -44,6 +44,7 @@ import {
   withRetriedSerializableTenantTransaction,
   withTenantTransaction,
 } from "./postgres.js";
+import { mapRun, pgTimestamp } from "./row-mappers.js";
 
 const maxInputBytes = 1_048_576;
 
@@ -60,8 +61,7 @@ function safeSequence(value: unknown, name: string): number {
 }
 
 function timestamp(value: unknown) {
-  if (value instanceof Date) return isoTimestamp(value.toISOString());
-  if (typeof value === "string") return isoTimestamp(new Date(value).toISOString());
+  if (value instanceof Date || typeof value === "string") return isoTimestamp(pgTimestamp(value));
   throw new TypeError("数据库时间无效");
 }
 
@@ -71,20 +71,6 @@ function bodyDigest(value: string): string {
     throw new TypeError("Thread 输入 UTF-8 字节数无效");
   }
   return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function restoreRun(row: QueryResultRow, thread: Parameters<typeof rehydrateRun>[1]): Run {
-  return rehydrateRun(
-    {
-      id: String(row.run_id),
-      tenantId: String(row.tenant_id),
-      threadId: String(row.thread_id),
-      status: String(row.run_status),
-      createdAt: timestamp(row.run_created_at),
-      updatedAt: timestamp(row.run_updated_at),
-    },
-    thread,
-  );
 }
 
 type RejectionCode = NonNullable<ThreadInputReceiptView["rejectionCode"]>;
@@ -670,7 +656,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
     });
     const row = run.rows[0];
     if (row === undefined) throw new TypeError("创建 follow-up Run 未返回数据");
-    return restoreRun(row, input.thread);
+    return mapRun(row, input.thread);
   }
 
   private async insertEvent(
@@ -741,7 +727,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
       );
       const runRow = run.rows[0];
       if (runRow === undefined) throw new TypeError("receipt 的 queued Run 缺失");
-      queuedRun = restoreRun(runRow, input.thread);
+      queuedRun = mapRun(runRow, input.thread);
     }
     return { outcome: "replayed", receipt, ...(queuedRun === undefined ? {} : { queuedRun }) };
   }

@@ -19,6 +19,20 @@ const tablePrivileges = [
 const runtimePublicReadOnlyViews = [
   ["platform_branding", "public_branding"],
   ["user_app_settings", "public_user_app_settings"],
+  ["user_app_feature_settings", "public_user_app_features"],
+] as const;
+const featureSettingsColumns = [
+  "teams",
+  "personalization",
+  "cloud_drive",
+  "scheduled_tasks",
+  "skill_center",
+  "creation_mode",
+  "max_teams_per_creator",
+  "max_members_per_team",
+  "generation",
+  "updated_by",
+  "updated_at",
 ] as const;
 const sequencePrivileges = ["USAGE", "SELECT", "UPDATE"] as const;
 const migrationTable = "runtime_schema_migrations";
@@ -1825,6 +1839,11 @@ export async function activeTablePolicy(
     policy.set("migration_0055_rollback_payload", new Set());
     policy.delete("agent_definition_tenants");
   }
+  if (await tableExists(client, schema, "user_app_feature_settings")) {
+    policy.set("user_app_feature_settings", new Set());
+    policy.set("user_app_feature_settings_audits", new Set());
+    policy.set("team_creator_allowlist", new Set());
+  }
   return policy;
 }
 
@@ -3017,6 +3036,13 @@ async function assertAdminControlBoundary(
     allowed.set("user_app_settings", new Set(["SELECT"]));
     allowed.set("user_app_settings_audits", new Set(["SELECT", "INSERT"]));
   }
+  const featureSettingsEnabled =
+    enabled && (await tableExists(client, context.schema, "user_app_feature_settings"));
+  if (featureSettingsEnabled) {
+    allowed.set("user_app_feature_settings", new Set(["SELECT"]));
+    allowed.set("user_app_feature_settings_audits", new Set(["SELECT", "INSERT"]));
+    allowed.set("team_creator_allowlist", new Set(["SELECT", "INSERT", "DELETE"]));
+  }
   const relations = await client.query<{ readonly table_name: string }>(
     `SELECT relname AS table_name FROM pg_class
       WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','p')`,
@@ -3087,6 +3113,8 @@ async function assertAdminControlBoundary(
       "user_app_settings",
       new Set(["enabled", "agent_definition_id", "generation", "updated_by", "updated_at"]),
     );
+  if (featureSettingsEnabled)
+    updatePolicy.set("user_app_feature_settings", new Set(featureSettingsColumns));
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
   if (boundEvaluationEvidence)
     updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
@@ -3777,6 +3805,34 @@ async function assertActiveRuntimeWhitelist(
       "CONSTRAINT_VIOLATION",
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
+  }
+  if (tablePolicy.has("user_app_feature_settings")) {
+    const privileges = await client.query<{ valid: boolean }>(
+      `SELECT bool_and(
+        has_table_privilege(role_name,relation.oid,'SELECT')=(role_name=$1)
+        AND has_any_column_privilege(role_name,relation.oid,'SELECT')=(role_name=$1)
+        AND NOT has_table_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,REFERENCES')
+      ) AS valid
+      FROM unnest($3::text[]) role_name
+      JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
+        AND relation.relkind='v' AND relation.relname='feature_team_creator_accounts'`,
+      [
+        context.adminControlRole,
+        context.schema,
+        [
+          context.adminControlRole,
+          context.runtimeRole,
+          context.skillPublisherRole,
+          context.workerCoordinatorRole,
+          context.teamCoordinatorRole,
+          context.trajectoryDirectoryRole,
+          context.webhookDispatcherRole,
+        ].filter((role) => role !== undefined),
+      ],
+    );
+    if (!privileges.rows[0]?.valid)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "团队创建者检索视图权限偏离白名单");
   }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
@@ -4580,6 +4636,25 @@ async function grantAdminControlAccess(
       GRANT SELECT ON ${schema}.user_app_settings TO ${control};
       GRANT UPDATE(enabled,agent_definition_id,generation,updated_by,updated_at) ON ${schema}.user_app_settings TO ${control};
       GRANT SELECT,INSERT ON ${schema}.user_app_settings_audits TO ${control}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_feature_settings")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER POLICY feature_settings_owner_read ON ${schema}.user_app_feature_settings TO ${migrator};
+      ALTER POLICY feature_creator_accounts_owner_read ON ${schema}.user_accounts TO ${migrator};
+      ALTER POLICY feature_settings_control_read ON ${schema}.user_app_feature_settings TO ${control};
+      ALTER POLICY feature_settings_control_update ON ${schema}.user_app_feature_settings TO ${control};
+      ALTER POLICY feature_allowlist_control_read ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_allowlist_control_delete ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_allowlist_control_insert ON ${schema}.team_creator_allowlist TO ${control};
+      ALTER POLICY feature_audits_control_read ON ${schema}.user_app_feature_settings_audits TO ${control};
+      ALTER POLICY feature_audits_control_insert ON ${schema}.user_app_feature_settings_audits TO ${control};
+      ALTER VIEW ${schema}.public_user_app_features OWNER TO ${migrator};
+      ALTER VIEW ${schema}.feature_team_creator_accounts OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.public_user_app_features TO ${quoteIdentifier(context.runtimeRole)};
+      GRANT SELECT ON ${schema}.user_app_feature_settings,${schema}.feature_team_creator_accounts TO ${control};
+      GRANT UPDATE(${featureSettingsColumns.join(",")}) ON ${schema}.user_app_feature_settings TO ${control};
+      GRANT SELECT,INSERT,DELETE ON ${schema}.team_creator_allowlist TO ${control};
+      GRANT SELECT,INSERT ON ${schema}.user_app_feature_settings_audits TO ${control}`);
   }
   if (await hasAgentDefinitionState(client, context.schema)) {
     const legacyScope = await tableExists(client, context.schema, "agent_definition_tenants");

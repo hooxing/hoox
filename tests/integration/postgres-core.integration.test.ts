@@ -81,6 +81,11 @@ import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persiste
 import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/src/pg-external-tools.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
+import {
+  lockUserAppFeatures,
+  PgUserAppFeatureSettingsRepository,
+  readUserAppFeatures,
+} from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
@@ -4942,6 +4947,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       for (const [view, column] of [
         ["public_branding", "configuration"],
         ["public_user_app_settings", "enabled"],
+        ["public_user_app_features", "teams"],
       ] as const) {
         const relation = `"${schema}".${view}`;
         await target.pool.query(`REVOKE SELECT ON ${relation} FROM "${runtimeRole}"`);
@@ -4957,6 +4963,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         });
         await target.pool.query(`REVOKE UPDATE(${column}) ON ${relation} FROM "${runtimeRole}"`);
       }
+      await target.pool.query(
+        `GRANT SELECT ON "${schema}".feature_team_creator_accounts TO "${runtimeRole}"`,
+      );
+      await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        message: "团队创建者检索视图权限偏离白名单",
+      });
+      await target.pool.query(
+        `REVOKE SELECT ON "${schema}".feature_team_creator_accounts FROM "${runtimeRole}"`,
+      );
       await expect(migrateUp(target.pool, target.context)).resolves.toEqual(records);
     } finally {
       await target.close();
@@ -8878,6 +8894,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ["agent_definitions", new Set(["SELECT"])],
       ["user_app_settings", new Set()],
       ["user_app_settings_audits", new Set()],
+      ["user_app_feature_settings", new Set()],
+      ["user_app_feature_settings_audits", new Set()],
+      ["team_creator_allowlist", new Set()],
       ["agent_revisions", new Set(["SELECT"])],
       ["agent_revision_revocations", new Set(["SELECT"])],
       ["agent_definition_commands", new Set()],
@@ -10278,6 +10297,209 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
+    const target = await createIsolatedMigrationTarget("features");
+    const targetSchema = target.context.schema;
+    const url = new URL(target.connectionString);
+    url.username = target.context.adminControlRole;
+    const controlPool = createPostgresPool({
+      connectionString: url.toString(),
+      schema: targetSchema,
+    });
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema: targetSchema,
+    });
+    const features = {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const defaults = {
+      generation: 0,
+      features,
+      team: {
+        creationMode: "all",
+        maxTeamsPerCreator: 3,
+        maxMembersPerTeam: null,
+        creatorUserIds: [],
+      },
+    };
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 55,
+        allowDestructive: true,
+        environment: "test",
+      });
+    try {
+      const firstInstall = await migrateUp(target.pool, target.context);
+      await down();
+      await administrativePool.query(`INSERT INTO "${targetSchema}".app_users(id,created_at) VALUES
+        ('user_features_operator',now()),('user_features_viewer',now()),('user_features_sales',now()),('user_features_retired',now());
+        INSERT INTO "${targetSchema}".platform_control_operators(user_id,role,status) VALUES
+        ('user_features_operator','operator','active'),('user_features_viewer','viewer','active');
+        INSERT INTO "${targetSchema}".tenants(id,kind,owner_user_id,created_at) VALUES
+        ('tenant_features_sales','personal','user_features_sales',now()),('tenant_features_retired','personal','user_features_retired',now());
+        INSERT INTO "${targetSchema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at,status) VALUES
+        ('user_features_sales','tenant_features_sales','sales@example.invalid','sales@example.invalid','陈颂','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'active'),
+        ('user_features_retired','tenant_features_retired','retired@example.invalid','retired@example.invalid','周平','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'disabled');`);
+      const upgraded = await migrateUp(target.pool, target.context);
+      expect(upgraded.map(({ version }) => version)).toEqual(
+        firstInstall.map(({ version }) => version),
+      );
+      const repo = new PgUserAppFeatureSettingsRepository(controlPool);
+      const operatorId = "user_features_operator";
+      await expect(repo.read(operatorId)).resolves.toEqual(defaults);
+      await expect(repo.read("user_features_viewer")).rejects.toMatchObject({ kind: "forbidden" });
+      await expect(
+        repo.listTeamCreators(operatorId, { query: "example.invalid" }),
+      ).resolves.toEqual([
+        { userId: "user_features_sales", displayName: "陈颂", email: "sales@example.invalid" },
+      ]);
+      await expect(repo.listTeamCreators("user_features_viewer", {})).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      await expect(appPool.query("SELECT * FROM team_creator_allowlist")).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(
+        appPool.query("SELECT * FROM feature_team_creator_accounts"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        controlPool.query("SELECT * FROM feature_team_creator_accounts"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        controlPool.query("SELECT password_hash FROM user_accounts"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        withTransaction(
+          appPool,
+          async (client) => {
+            await lockUserAppFeatures(client, ["teams"], "shared");
+            return readUserAppFeatures(client);
+          },
+          { readOnly: true },
+        ),
+      ).resolves.toEqual(features);
+      const command = {
+        requestId: "features_command_01",
+        expectedGeneration: 0,
+        features: { ...features, teams: false },
+        team: {
+          creationMode: "allowlist" as const,
+          maxTeamsPerCreator: 2,
+          maxMembersPerTeam: 10,
+          creatorUserIds: ["user_features_sales"],
+        },
+      };
+      await expect(
+        repo.save(operatorId, {
+          ...command,
+          team: { ...command.team, creatorUserIds: ["user_features_retired"] },
+        }),
+      ).rejects.toMatchObject({ kind: "invalid_creator" });
+      await expect(repo.read(operatorId)).resolves.toEqual(defaults);
+      const [first, resumed] = await Promise.all([
+        repo.save(operatorId, command),
+        repo.save(operatorId, command),
+      ]);
+      expect(first).toEqual({ generation: 1, features: command.features, team: command.team });
+      expect(resumed).toEqual(first);
+      await expect(repo.save(operatorId, { ...command, features })).rejects.toMatchObject({
+        kind: "conflict",
+      });
+      const updates = await Promise.allSettled(
+        ["features_command_02", "features_command_03"].map((requestId) =>
+          repo.save(operatorId, { ...command, requestId, expectedGeneration: 1 }),
+        ),
+      );
+      expect(updates.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(await repo.read(operatorId)).toEqual({ ...first, generation: 2 });
+      await expect(readUserAppFeatures(appPool)).resolves.toEqual(command.features);
+      await expect(down()).rejects.toMatchObject({ cause: { code: "P0001" } });
+      await expect(repo.read(operatorId)).resolves.toEqual({ ...first, generation: 2 });
+    } finally {
+      await controlPool.end();
+      await appPool.end();
+      await target.close();
+    }
+  });
+
+  it("功能策略升级逐项迁移旧品牌隐项，保留其他品牌设置和旧公开投影", async () => {
+    const target = await createIsolatedMigrationTarget("feature_legacy_branding");
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema: target.context.schema,
+    });
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 55,
+        allowDestructive: true,
+        environment: "test",
+      });
+    const defaults = {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const branding = `"${target.context.schema}".platform_branding`;
+    const storedBranding = async () =>
+      (await administrativePool.query(`SELECT configuration,generation FROM ${branding}`)).rows[0];
+    try {
+      await migrateUp(target.pool, target.context);
+      await down();
+      for (const [legacy, feature] of [
+        ["team_spaces", "teams"],
+        ["history_files", "cloudDrive"],
+        ["skills", "skillCenter"],
+        ["automations", "scheduledTasks"],
+      ] as const) {
+        const preserved = ["artifacts", "legacy_extension", "artifacts"];
+        const configuration = {
+          productName: "旧品牌",
+          logoDataUrl: null,
+          primaryColor: null,
+          footerLinks: [],
+          hiddenModules: [preserved[0], legacy, ...preserved.slice(1), legacy],
+        };
+        await administrativePool.query(
+          `UPDATE ${branding} SET configuration=$1,generation=3 WHERE singleton`,
+          [configuration],
+        );
+        await migrateUp(target.pool, target.context);
+        await migrateUp(target.pool, target.context);
+        await expect(readUserAppFeatures(appPool)).resolves.toEqual({
+          ...defaults,
+          [feature]: false,
+        });
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 4,
+          configuration: { ...configuration, hiddenModules: preserved },
+        });
+        const projected = [...preserved, legacy];
+        await expect(
+          appPool.query("SELECT configuration FROM public_branding"),
+        ).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: projected } }],
+        });
+        await down();
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 5,
+          configuration: { ...configuration, hiddenModules: projected },
+        });
+      }
+    } finally {
+      await appPool.end();
+      await target.close();
+    }
+  });
+
   async function createConfigurationFixture(suffix: string) {
     const fixture = await createFixture(suffix);
     const tenants = [fixture.scope.tenantId];

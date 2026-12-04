@@ -65,6 +65,10 @@ Thread 创建时记录平台拥有的 AgentDefinition；迁移为既有 Thread �
 - Agent Worker 的连接池开启预备语句缓存（`createPostgresPool({ preparedStatements: true })`）：带参数的单语句查询按 SQL 文本哈希命名，同一连接执行 5 次后复用通用计划。带 RLS 的多表 fence 查询规划约 4.5ms、执行约 0.4ms，因此这是事件持久化的主要提速手段。查询文本必须由常量拼成，不能把参数内联进 SQL，否则每个不同值都会产生一条新的预备语句；经过事务级连接池（如 PgBouncer transaction 模式）连接时不得开启。
 - 锁序是正确性的一部分。例如 Membership `FOR SHARE` → Thread `FOR UPDATE`，Blob 引用 → lifecycle → incarnation；新增路径必须沿用既有锁序。
 
+用户端功能策略与 Agent 绑定有独立代数。功能策略、创建者名单更新与回执在同一事务写入；幂等回执绑定操作者、代数和规范化策略摘要，不保存发信配置。`app.user_id` 对应活跃的后台 `admin` / `operator` 才能访问设置和创建者检索；账号检索通过读视图只返回活跃登录账号的 ID、姓名和邮箱，不授予底表的密码或会话权限。Runtime 只能读五项功能布尔值的视图，不能直接读取策略、名单或审计表。
+
+功能策略写入按固定顺序取得事务级独占 advisory lock。消费方在同顺序取得共享锁后，必须在 `READ COMMITTED` 事务中用独立语句读策略，不能在旧快照中把拿到锁当成读到了新策略。代数通知只用于唤醒，不能授权。管理设置写入不对客户端开放，直到 API 与 Worker 接入相应栅栏。
+
 ## Outbox 与后台消费
 
 需要异步外部动作的事实（Run dispatch、Sandbox cleanup 与生命周期 effect、记忆写入、标题生成、模型诊断清理等）都在产生事实的同一事务中登记 Outbox。消费者：

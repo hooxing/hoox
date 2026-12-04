@@ -97,3 +97,29 @@ export const SaveUserAppFeatureSettingsRequestSchema = Type.Object(
 export type SaveUserAppFeatureSettingsRequest = Static<
   typeof SaveUserAppFeatureSettingsRequestSchema
 >;
+
+export const TeamCreatorSearchQuerySchema = Type.Object(
+  {
+    query: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+  },
+  strict,
+);
+export type TeamCreatorSearchQuery = Static<typeof TeamCreatorSearchQuerySchema>;
+export const TeamCreatorSearchItemSchema = Type.Object(
+  {
+    userId: IdSchema,
+    displayName: Type.String({ minLength: 1, maxLength: 128 }),
+    email: Type.String({ minLength: 3, maxLength: 254 }),
+  },
+  strict,
+);
+export type TeamCreatorSearchItem = Static<typeof TeamCreatorSearchItemSchema>;
+export const TeamCreatorSearchSuccessEnvelopeSchema = successEnvelopeSchema(
+  Type.Object(
+    {
+      items: Type.Array(TeamCreatorSearchItemSchema, { maxItems: 200 }),
+    },
+    strict,
+  ),
+);

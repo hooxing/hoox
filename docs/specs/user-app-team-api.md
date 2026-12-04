@@ -1,6 +1,6 @@
 # 用户端功能与团队 API 契约
 
-**状态：已确认的联调契约。** 面向用户端、管理后台和 API 实现者。新路由尚未注册；现行团队机制见[团队协作](../architecture/team-collaboration.md)。请求和响应的字段以 [`@hoox/protocol`](../../runtime-ts/packages/protocol/src/index.ts) 为准，成功和失败均使用 `v1` 信封。客户端不得把新路由的 `404` 当作团队启用或升级成功。
+**状态：已确认的联调契约。** 面向用户端、管理后台和 API 实现者。创建者搜索路由可用，其余新增路由尚未开放；现行团队机制见[团队协作](../architecture/team-collaboration.md)。请求和响应的字段以 [`@hoox/protocol`](../../runtime-ts/packages/protocol/src/index.ts) 为准，成功和失败均使用 `v1` 信封。客户端不得把新路由的 `404` 当作团队启用或升级成功。
 
 ## 功能与团队策略
 
@@ -8,11 +8,13 @@
 | --- | --- |
 | `GET /v1/admin/control/user-app/features` | 无 → `AdminUserAppFeatureSettings` (`200`) |
 | `PUT /v1/admin/control/user-app/features` | `SaveUserAppFeatureSettingsRequest` → `AdminUserAppFeatureSettings` (`200`) |
-| `GET /v1/admin/control/user-app/features/team-creators` | 可选 `query`（搜索姓名、邮箱或 ID）、`limit`（1–200）→ `{ items: { userId, displayName, email }[] }` (`200`) |
+| `GET /v1/admin/control/user-app/features/team-creators` | 可选 `query`（搜索姓名、邮箱或 ID）、`limit`（1–200）→ `TeamCreatorSearchSuccessEnvelopeSchema` 的 data：`{ items: { userId, displayName, email }[] }` (`200`) |
 | `GET /v1/public/user-app/features` | 无 → `UserAppFeatures` (`200`) |
 | `GET /v1/me/team-capabilities` | 无 → `TeamCapabilities` (`200`) |
 
 功能配置 schema 见 [`user-app.ts`](../../runtime-ts/packages/protocol/src/user-app.ts)，独立于 Agent 绑定的代数。后台仅由活跃 `admin` / `operator` 读写；PUT 是完整替换，匹配 `expectedGeneration` 才能保存，同操作者以同一 `requestId` 重试相同内容不重复修改。名单只允许选入活跃 Hoox 登录账号；`all` 保留名单但不校验创建者是否在名单中，`allowlist` 的空名单不允许创建。五项默认开启；默认每人可创建 3 个未解散团队（即使之后离队），成员数默认不限（`null`），有限额时包含负责人。降低上限不删除现有团队或成员。
+
+已有部署升级时，品牌 `hiddenModules` 中的 `team_spaces`、`history_files`、`skills`、`automations` 分别转为关闭团队、云盘、技能中心、定时任务。只移除这四个旧条目，其他品牌数据与个性化设置保持不变；迁移后的旧客户端继续从公开品牌响应获得相同的入口显隐。
 
 后台创建者选择器使用专用 `team-creators` 路由；只返回可选的活跃登录账号，活跃 `admin` / `operator` 均可查询。现有 `GET /v1/admin/control/users` 仅管理员可用，而且包含禁用账号和 API 映射身份，不是选择器的数据源。
 

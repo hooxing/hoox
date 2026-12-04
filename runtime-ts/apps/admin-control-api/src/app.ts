@@ -62,6 +62,9 @@ import {
   RuntimeSettingsRevisionSuccessEnvelopeSchema,
   SandboxControlSuccessSchema,
   SandboxProbeSuccessSchema,
+  type TeamCreatorSearchQuery,
+  TeamCreatorSearchQuerySchema,
+  TeamCreatorSearchSuccessEnvelopeSchema,
   type SandboxProfilePath,
   SandboxProfilePathSchema,
   SandboxProfileSuccessSchema,
@@ -93,6 +96,8 @@ import {
   AdminAccessTokenQuotaError,
   UserAppSettingsError,
   type PgUserAppRepository,
+  type PgUserAppFeatureSettingsRepository,
+  UserAppFeatureSettingsError,
   type AdminAccessTokenScope,
   type PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
@@ -150,6 +155,7 @@ type ControlServiceContract = Pick<
 
 export interface AdminControlApiDependencies {
   readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
+  readonly teamCreatorDirectory?: Pick<PgUserAppFeatureSettingsRepository, "listTeamCreators">;
   readonly branding?: BrandingAdminPort;
   readonly integrations?: IntegrationAdminPort;
   readonly sandbox?: SandboxControlServicePort;
@@ -376,6 +382,22 @@ export function createAdminControlApiApp(
         },
       },
       async (request) => success(request, await userApp.save(await actor(request), request.body)),
+    );
+  }
+  if (dependencies.teamCreatorDirectory) {
+    const directory = dependencies.teamCreatorDirectory;
+    app.get<{ Querystring: TeamCreatorSearchQuery }>(
+      "/v1/admin/control/user-app/features/team-creators",
+      {
+        schema: {
+          querystring: TeamCreatorSearchQuerySchema,
+          response: responseSchemas(TeamCreatorSearchSuccessEnvelopeSchema),
+        },
+      },
+      async (request) =>
+        success(request, {
+          items: await directory.listTeamCreators(await actor(request), request.query),
+        }),
     );
   }
   if (dependencies.branding) {
@@ -980,6 +1002,11 @@ class AdminControlApiFailure extends Error {
 }
 
 function failureKind(error: unknown, request: FastifyRequest): FailureKind {
+  if (error instanceof UserAppFeatureSettingsError) {
+    if (error.kind === "forbidden") return "forbidden";
+    if (error.kind === "invalid_creator") return "bad_request";
+    return "conflict";
+  }
   if (error instanceof UserAppSettingsError) {
     if (error.kind === "bound") return "agent_bound_to_user_app";
     if (error.kind === "forbidden") return "forbidden";
@@ -1025,6 +1052,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (
     error instanceof PersistenceError &&
     (request.routeOptions.url === "/v1/admin/control/user-app" ||
+      request.routeOptions.url?.startsWith("/v1/admin/control/user-app/features") ||
       request.url.startsWith("/v1/admin/control/agent-definitions") ||
       request.routeOptions.url?.startsWith("/v1/admin/control/agent-metrics") ||
       request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX) ||

@@ -2106,20 +2106,30 @@ describe("Agent 工作台恢复接入", () => {
       downloadHistoryFile: vi.fn(async () => "https://example.invalid/file"),
     };
 
-    const allOff = mount(
-      apiFixture({
-        ...commonApis,
-        getPublicUserAppFeatures: vi.fn(async () => ({
-          status: "ready" as const,
-          features: {
+    const featuresApi = new RuntimeApi(
+      vi.fn(async () =>
+        Response.json({
+          version: "v1",
+          requestId: "request_feature_policy",
+          data: {
             teams: false,
             personalization: false,
             cloudDrive: false,
             scheduledTasks: false,
             skillCenter: false,
           },
-        })),
+        }),
+      ),
+    );
+    const allOff = mount(
+      apiFixture({
+        ...commonApis,
+        getPublicUserAppFeatures: featuresApi.getPublicUserAppFeatures.bind(featuresApi),
       }),
+      {
+        ...DEFAULT_BRANDING,
+        hiddenModules: [],
+      },
     );
     await settle();
 

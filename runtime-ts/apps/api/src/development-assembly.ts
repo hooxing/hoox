@@ -272,6 +272,9 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           ...(persistence.teamCollaboration === undefined
             ? {}
             : { teamCollaboration: persistence.teamCollaboration }),
+          ...(persistence.teamInvitations === undefined
+            ? {}
+            : { teamInvitations: persistence.teamInvitations }),
           threadForks: persistence.threadForks,
           createCapability: createApiCreateCapability({
             threadCreation: persistence.threadCreation,

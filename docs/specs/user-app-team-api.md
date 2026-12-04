@@ -1,6 +1,6 @@
 # 用户端功能与团队 API 契约
 
-**状态：已确认的联调契约。** 面向用户端、管理后台和 API 实现者。创建者搜索、团队能力、改名和退出路由可用；功能设置、公开开关投影与邀请路由尚未开放。现行团队机制见[团队协作](../architecture/team-collaboration.md)。请求和响应的字段以 [`@hoox/protocol`](../../runtime-ts/packages/protocol/src/index.ts) 为准，成功和失败均使用 `v1` 信封。客户端不得把新路由的 `404` 当作团队启用或升级成功。
+**状态：已确认的联调契约。** 面向用户端、管理后台和 API 实现者。创建者搜索、团队能力、改名、退出和普通链接邀请路由可用；功能设置、公开开关投影和邮箱邀请路由尚未开放。现行团队机制见[团队协作](../architecture/team-collaboration.md)。请求和响应的字段以 [`@hoox/protocol`](../../runtime-ts/packages/protocol/src/index.ts) 为准，成功和失败均使用 `v1` 信封。客户端不得把新路由的 `404` 当作团队启用或升级成功。
 
 ## 功能与团队策略
 

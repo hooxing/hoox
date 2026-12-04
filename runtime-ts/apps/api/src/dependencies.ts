@@ -15,6 +15,7 @@ import type {
   PgRunFeedbackRepository,
   RunExperienceReadPort,
   TeamCollaborationPort,
+  TeamInvitationPort,
   ThreadContextReadPort,
   ThreadContinuityReadPort,
   ThreadForkPort,
@@ -80,6 +81,7 @@ export interface ApiDependencies {
   readonly threadContext?: ThreadContextReadPort;
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;
+  readonly teamInvitations?: TeamInvitationPort;
   readonly personalizations?: PersonalizationSettingsPort;
   readonly scheduledTasks?: ScheduledTaskManagementPort;
   readonly threadForks?: ThreadForkPort;

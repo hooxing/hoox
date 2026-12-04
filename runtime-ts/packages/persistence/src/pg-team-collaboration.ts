@@ -54,7 +54,7 @@ async function lockTeamPolicy(client: PoolClient) {
   return policy;
 }
 
-async function requireTeamPolicy(client: PoolClient) {
+export async function requireTeamPolicy(client: PoolClient) {
   const policy = await lockTeamPolicy(client);
   if (!policy.enabled) throw new UserAppFeatureDisabledError("teams");
   return policy;
@@ -396,6 +396,8 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
           const owners = await activeOwnerCount(client, input.scope.tenantId);
           if (owners <= 1) return { outcome: "last_owner" } as const;
         }
+        if (current.role !== input.role && input.role !== "owner")
+          await revokeLinks(client, input.scope.tenantId, input.targetUserId, input.role);
         await client.query(
           `UPDATE team_member_directory SET role=$3,updated_at=clock_timestamp()
               WHERE team_id=$1 AND user_id=$2 AND status='active'`,
@@ -523,6 +525,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         await client.query("UPDATE tenants SET team_dissolved_at=clock_timestamp() WHERE id=$1", [
           input.scope.tenantId,
         ]);
+        await revokeLinks(client, input.scope.tenantId);
         await cancelTeamPendingWork(client, input.scope.tenantId);
         await client.query(
           `UPDATE team_member_directory SET status='revoked',updated_at=clock_timestamp()
@@ -542,7 +545,22 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
   }
 }
 
+async function revokeLinks(
+  client: PoolClient,
+  teamId: string,
+  userId?: string,
+  retainedRole?: "admin" | "member",
+) {
+  await client.query(
+    `UPDATE team_link_invitations SET revoked_at=statement_timestamp()
+      WHERE tenant_id=$1 AND revoked_at IS NULL
+        AND ($2::text IS NULL OR inviter_user_id=$2) AND ($3::text IS DISTINCT FROM 'admin' OR role='admin')`,
+    [teamId, userId ?? null, retainedRole ?? null],
+  );
+}
+
 async function revokeMember(client: PoolClient, teamId: string, memberId: string) {
+  await revokeLinks(client, teamId, memberId);
   await client.query(
     `UPDATE team_member_directory SET status='revoked',updated_at=clock_timestamp()
       WHERE team_id=$1 AND user_id=$2 AND status='active'`,

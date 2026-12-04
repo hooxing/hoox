@@ -66,6 +66,7 @@ import {
   PgAdminControlRepository,
   PgRuntimeControlConfigurationRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
 import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
@@ -10299,6 +10300,274 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("共享邀请只存摘要并在真实 PostgreSQL 上隔离权限、守住并发成员上限和回退边界", async () => {
+    const target = await createIsolatedMigrationTarget("team_links");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const [owner, manager, first, second, third] = await Promise.all([
+        createFixture("invite_owner", core),
+        createFixture("invite_manager", core),
+        createFixture("invite_first", core),
+        createFixture("invite_second", core),
+        createFixture("invite_third", core),
+      ]);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, maxMembersPerTeam: number, teams = true) =>
+        settings.save(owner.user.id, {
+          requestId: `invite_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam },
+          features: { ...initial.features, teams },
+        });
+      await save(0, 3);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const teamId = tenantId("team_link_integration");
+      const ownerScope = { tenantId: teamId, userId: owner.user.id };
+      const managerScope = { tenantId: teamId, userId: manager.user.id };
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          membershipId: membershipId("member_invite_owner"),
+          displayName: "设计团队",
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.addMember({
+          scope: ownerScope,
+          targetUserId: manager.user.id,
+          role: "admin",
+          membershipId: membershipId("member_invite_manager"),
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const create = { scope: ownerScope, role: "member", commandId: "invite_link_first" } as const;
+      const created = await invitations.createLink(create);
+      if (created.outcome !== "succeeded" || created.value.token === null)
+        throw new Error("未生成链接");
+      const { token, invitation } = created.value;
+      expect(Date.parse(invitation.expiresAt) - Date.parse(invitation.createdAt)).toBe(
+        168 * 60 * 60 * 1000,
+      );
+      const stored = await administrativePool.query<{ token_digest: Buffer }>(
+        `SELECT token_digest FROM "${schema}".team_link_invitations WHERE id=$1`,
+        [invitation.id],
+      );
+      expect(stored.rows[0]?.token_digest).toEqual(
+        createHash("sha256").update(Buffer.from(token, "base64url")).digest(),
+      );
+      await expect(invitations.createLink(create)).resolves.toMatchObject({
+        outcome: "replayed",
+        value: { token: null, invitation: { id: invitation.id } },
+      });
+      await expect(invitations.createLink({ ...create, role: "admin" })).resolves.toEqual({
+        outcome: "conflict",
+      });
+      await expect(
+        invitations.createLink({ ...create, scope: managerScope, role: "admin" }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(
+        invitations.revoke({ scope: managerScope, invitationId: invitation.id }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(invitations.list({ scope: managerScope, query: {} })).resolves.toEqual({
+        outcome: "succeeded",
+        value: { items: [], nextCursor: null },
+      });
+      await expect(
+        invitations.preview({ actorUserId: first.user.id, proof: { inviteId: invitation.id } }),
+      ).resolves.toEqual({ outcome: "not_found" });
+      await expect(appPool.query("SELECT * FROM team_link_invitations")).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(teamPool.query("SELECT * FROM team_link_invitations")).resolves.toMatchObject({
+        rows: [],
+      });
+      await administrativePool.query(
+        `INSERT INTO "${schema}".threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
+           VALUES ($1,'thread_invite_private',$2,'团队私有对话','active',now(),now())`,
+        [teamId, owner.user.id],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at)
+           VALUES ($1,'run_invite_private','thread_invite_private','queued',now(),now())`,
+        [teamId],
+      );
+      await administrativePool.query(
+        `INSERT INTO "${schema}".resources(tenant_id,id,name,normalized_name,origin,visibility)
+           VALUES ($1,'resource_invite_private','private','private','upload','pending_explicit_commit')`,
+        [teamId],
+      );
+      const readBusiness = async (client: PoolClient) => ({
+        threads: (await client.query("SELECT id FROM threads")).rows,
+        runs: (await client.query("SELECT id FROM runs")).rows,
+        resources: (await client.query("SELECT id FROM resources")).rows,
+      });
+      await expect(withTenantTransaction(teamPool, ownerScope, readBusiness)).resolves.toEqual({
+        threads: [{ id: "thread_invite_private" }],
+        runs: [{ id: "run_invite_private" }],
+        resources: [{ id: "resource_invite_private" }],
+      });
+      // 有效摘要仍只授权邀请，不授权受邀团队的业务数据或其他成员资料。
+      const proofScope = (otherTenant: typeof teamId, mode: "preview" | "accept") =>
+        withTenantTransaction(
+          teamPool,
+          { tenantId: otherTenant, userId: first.user.id },
+          async (client) => {
+            await client.query(
+              "SELECT set_config('app.team_link_mode',$1,true),set_config('app.team_link_digest',$2,true)",
+              [mode, stored.rows[0]?.token_digest.toString("hex")],
+            );
+            return {
+              teams: (await client.query("SELECT id FROM tenants")).rows,
+              members: (await client.query("SELECT user_id FROM memberships ORDER BY user_id"))
+                .rows,
+              ...(await readBusiness(client)),
+            };
+          },
+        );
+      const noBusiness = { threads: [], runs: [], resources: [] };
+      await expect(proofScope(manager.scope.tenantId, "preview")).resolves.toEqual({
+        teams: [],
+        members: [],
+        ...noBusiness,
+      });
+      for (const mode of ["preview", "accept"] as const) {
+        await expect(proofScope(teamId, mode)).resolves.toEqual({
+          teams: [{ id: teamId }],
+          members: [{ user_id: owner.user.id }],
+          ...noBusiness,
+        });
+      }
+      await expect(
+        invitations.preview({ actorUserId: first.user.id, proof: { token } }),
+      ).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { teamDisplayName: "设计团队", status: "can_accept" },
+      });
+      await expect(teams.listForUser({ scope: first.scope })).resolves.toEqual([]);
+      const attempts = [first, second].map(({ user }) => ({
+        actorUserId: user.id,
+        proof: { token },
+      })) as [
+        { actorUserId: User["id"]; proof: { token: string } },
+        { actorUserId: User["id"]; proof: { token: string } },
+      ];
+      const outcomes = await Promise.all(attempts.map((args) => invitations.accept(args)));
+      expect(outcomes.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      const [winner, waiting] =
+        outcomes[0]?.outcome === "succeeded" ? attempts : [attempts[1], attempts[0]];
+      await expect(invitations.accept(winner)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { membership: { role: "member" } },
+      });
+      await expect(invitations.preview(waiting)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { status: "team_full" },
+      });
+      await expect(
+        teams.leave({ scope: { tenantId: teamId, userId: winner.actorUserId } }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(invitations.accept(winner)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await expect(invitations.accept(waiting)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { membership: { role: "member" } },
+      });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(3);
+      const managerLink = await invitations.createLink({
+        ...create,
+        scope: managerScope,
+        commandId: "invite_link_manager",
+      });
+      if (managerLink.outcome !== "succeeded" || managerLink.value.token === null)
+        throw new Error("未生成管理员链接");
+      const managerProof = {
+        actorUserId: winner.actorUserId,
+        proof: { token: managerLink.value.token },
+      };
+      await expect(
+        teams.changeRole({ scope: ownerScope, targetUserId: manager.user.id, role: "member" }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.changeRole({ scope: ownerScope, targetUserId: manager.user.id, role: "admin" }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(invitations.preview(managerProof)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await administrativePool.query(
+        `UPDATE "${schema}".team_link_invitations
+        SET created_at=statement_timestamp()-interval '168 hours',expires_at=statement_timestamp() WHERE id=$1`,
+        [invitation.id],
+      );
+      await expect(invitations.preview(waiting)).resolves.toEqual({
+        outcome: "team_invitation_expired",
+      });
+      const otherLink = await invitations.createLink({
+        ...create,
+        commandId: "invite_another_link",
+      });
+      if (otherLink.outcome !== "succeeded" || otherLink.value.token === null)
+        throw new Error("未生成另一链接");
+      const otherProof = {
+        actorUserId: winner.actorUserId,
+        proof: { token: otherLink.value.token },
+      };
+      await save(1, 4, false);
+      await expect(invitations.accept(otherProof)).rejects.toMatchObject({ feature: "teams" });
+      await save(2, 4);
+      const integrations = new PgIntegrationAdminRepository(operatorPool);
+      const [invited, key] = await Promise.all([
+        invitations.accept({ actorUserId: third.user.id, proof: otherProof.proof }),
+        integrations
+          .createKey(owner.user.id, teamId, { name: "争夺团队最后席位", scopes: ["threads:read"] })
+          .then(() => ({ outcome: "succeeded" as const }))
+          .catch((error: unknown) => error),
+      ]);
+      expect(invited.outcome).toBe(
+        key instanceof Error ? "succeeded" : "team_member_limit_reached",
+      );
+      if (key instanceof Error) expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
+      else expect(key).toEqual({ outcome: "succeeded" });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(4);
+      const revoked = await invitations.revoke({
+        scope: ownerScope,
+        invitationId: otherLink.value.invitation.id,
+      });
+      expect(revoked).toEqual({ outcome: "succeeded", value: { revoked: true } });
+      await expect(invitations.accept(otherProof)).resolves.toEqual({
+        outcome: "team_invitation_revoked",
+      });
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: 58,
+          allowDestructive: true,
+          environment: "test",
+        }),
+      ).rejects.toMatchObject({ cause: { code: "P0001" } });
+    } finally {
+      await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
   it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
     const target = await createIsolatedMigrationTarget("team_policy");
     const schema = target.context.schema;

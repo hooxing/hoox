@@ -27,6 +27,7 @@ import type {
 } from "@hoox/run-contracts";
 import {
   type CubeGatewayOptions,
+  type CubeVolumeMount,
   CubeSandboxGateway,
   type E2BGatewayOptions,
   E2BSandboxGateway,
@@ -36,14 +37,19 @@ import {
   SandboxRuntimeError,
   type SandboxWorkspaceAdapterOptions,
   type SandboxWorkspacePort,
-  type TenantResourceVolumePort,
   type TencentAgsGatewayOptions,
   TencentAgsSandboxGateway,
   type TrustedSandboxSessionCapability,
   type UncertainLifecycleEvent,
 } from "@hoox/sandbox";
+import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
 import type { RunWorker, RunWorkerResult } from "./run-worker.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
+
+export interface ScopedCubeVolumePort {
+  ensure(scope: ExecutionScope, signal: AbortSignal): Promise<CubeVolumeMount>;
+  probe(): Promise<void>;
+}
 
 const SANDBOX_PREFLIGHT_SIGNAL = new AbortController().signal;
 
@@ -228,7 +234,6 @@ export class ProviderSandboxSessionRegistry
     private readonly templateId: string,
     private readonly ttlSeconds = 120,
     private readonly lifecycleTimeoutMs = 90_000,
-    private readonly resourceVolume?: TenantResourceVolumePort,
     private readonly resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
     private readonly sandboxInitializer?: SandboxSessionInitializerPort,
     private readonly uncertainEvents?: { current: UncertainLifecycleEvent | undefined },
@@ -236,6 +241,7 @@ export class ProviderSandboxSessionRegistry
       onTimeout: "pause",
       autoResume: true,
     },
+    private readonly scopedCubeVolume?: ScopedCubeVolumePort,
   ) {
     if (
       !Number.isSafeInteger(lifecycleTimeoutMs) ||
@@ -251,7 +257,7 @@ export class ProviderSandboxSessionRegistry
   }
 
   async probe(): Promise<void> {
-    await Promise.all([this.gateway.probe(), this.resourceVolume?.probe()]);
+    await Promise.all([this.gateway.probe(), this.scopedCubeVolume?.probe()]);
   }
 
   /** 开发预检必须覆盖真实模板调度与数据面命令，避免管理面健康掩盖不可执行节点。 */
@@ -283,22 +289,7 @@ export class ProviderSandboxSessionRegistry
     this.uncertainCreate = undefined;
     if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
     try {
-      if (
-        input.requiresResourceFilesystem &&
-        this.resourceVolume === undefined &&
-        this.resourceFilesystemMaterializer === undefined
-      ) {
-        throw new Error("ResourceFS provider 未配置");
-      }
-      const volume =
-        input.requiresResourceFilesystem && this.resourceVolume !== undefined
-          ? await measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", async () =>
-              this.resourceVolume?.ensure({
-                tenantId: input.scope.tenantId,
-                signal: input.signal,
-              }),
-            )
-          : undefined;
+      const volume = await this.prepareResourceVolume(input);
       const sandbox = await measureExecutionPhase(input.phaseTiming, "sandbox_create", async () =>
         this.gateway.create(
           {
@@ -313,7 +304,8 @@ export class ProviderSandboxSessionRegistry
         input.scope,
         sandbox,
         input.signal,
-        input.requiresResourceFilesystem,
+        input.requiresResourceFilesystem && volume === undefined,
+        volume !== undefined,
         input.phaseTiming,
       );
       const session = this.bindSession(input.scope, `registry-${randomUUID()}`, sandbox, "created");
@@ -342,29 +334,14 @@ export class ProviderSandboxSessionRegistry
     this.uncertainCreate = undefined;
     if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
     try {
-      if (
-        input.requiresResourceFilesystem &&
-        this.resourceVolume === undefined &&
-        this.resourceFilesystemMaterializer === undefined
-      ) {
-        throw new Error("ResourceFS provider 未配置");
-      }
-      const volume =
-        input.requiresResourceFilesystem && this.resourceVolume !== undefined
-          ? await measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", async () =>
-              this.resourceVolume?.ensure({
-                tenantId: input.scope.tenantId,
-                signal: input.signal,
-              }),
-            )
-          : undefined;
+      const volume = await this.prepareResourceVolume(input);
       const sandbox = await measureExecutionPhase(input.phaseTiming, "sandbox_create", async () =>
         this.gateway.create(
           {
             templateId: this.templateId,
             ttlSeconds: this.ttlSeconds,
-            lifecycle: this.threadLifecycle,
             ...(volume === undefined ? {} : { volumeMounts: [volume] }),
+            lifecycle: this.threadLifecycle,
           },
           { signal: input.signal, timeoutMs: this.lifecycleTimeoutMs },
         ),
@@ -373,7 +350,8 @@ export class ProviderSandboxSessionRegistry
         input.scope,
         sandbox,
         input.signal,
-        input.requiresResourceFilesystem,
+        input.requiresResourceFilesystem && volume === undefined,
+        volume !== undefined,
         input.phaseTiming,
       );
       return {
@@ -398,11 +376,30 @@ export class ProviderSandboxSessionRegistry
     }
   }
 
+  private async prepareResourceVolume(input: {
+    readonly scope: ExecutionScope;
+    readonly signal: AbortSignal;
+    readonly phaseTiming?: ExecutionPhaseTimingObserver;
+    readonly requiresResourceFilesystem: boolean;
+  }) {
+    if (!input.requiresResourceFilesystem) return undefined;
+    const volume = this.scopedCubeVolume;
+    if (volume !== undefined) {
+      return measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", () =>
+        volume.ensure(input.scope, input.signal),
+      );
+    }
+    if (this.resourceFilesystemMaterializer === undefined)
+      throw new Error("ResourceFS provider 未配置");
+    return undefined;
+  }
+
   private async prepareCreatedSandbox(
     scope: ExecutionScope,
     sandbox: SandboxSessionRef["sandbox"],
     signal: AbortSignal,
     requiresResourceFilesystem: boolean,
+    scopedMount: boolean,
     phaseTiming?: ExecutionPhaseTimingObserver,
   ): Promise<void> {
     try {
@@ -411,6 +408,7 @@ export class ProviderSandboxSessionRegistry
           this.sandboxInitializer?.initialize({ sandbox, signal }),
         );
       }
+      if (scopedMount) await prepareHistoryEntrypoints(sandbox, scope.threadId, signal);
       if (requiresResourceFilesystem && this.resourceFilesystemMaterializer !== undefined) {
         await measureExecutionPhase(phaseTiming, "sandbox_resource_prepare", async () =>
           this.resourceFilesystemMaterializer?.materialize({ scope, sandbox, signal }),
@@ -451,12 +449,17 @@ export class ProviderSandboxSessionRegistry
           timeoutMs: this.lifecycleTimeoutMs,
         }),
       );
-      if (this.sandboxInitializer !== undefined) {
+      if (!input.forCleanup && this.sandboxInitializer !== undefined) {
         await measureExecutionPhase(input.phaseTiming, "sandbox_initialize", async () =>
           this.sandboxInitializer?.initialize({ sandbox, signal: input.signal }),
         );
       }
-      if (this.resourceFilesystemMaterializer !== undefined) {
+      if (
+        !input.forCleanup &&
+        input.requiresResourceFilesystem !== false &&
+        this.scopedCubeVolume === undefined &&
+        this.resourceFilesystemMaterializer !== undefined
+      ) {
         await measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", async () =>
           this.resourceFilesystemMaterializer?.materialize({
             scope: input.scope,
@@ -588,7 +591,8 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     templateId: string,
     ttlSeconds = 120,
     lifecycleTimeoutMs = 90_000,
-    resourceVolume?: TenantResourceVolumePort,
+    resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
+    scopedVolume?: ScopedCubeVolumePort,
   ) {
     const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
       current: undefined,
@@ -606,10 +610,11 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       templateId,
       ttlSeconds,
       lifecycleTimeoutMs,
-      resourceVolume,
-      undefined,
+      resourceFilesystemMaterializer,
       undefined,
       uncertainEvents,
+      undefined,
+      scopedVolume,
     );
   }
 }
@@ -639,7 +644,6 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       templateId,
       ttlSeconds,
       lifecycleTimeoutMs,
-      undefined,
       resourceFilesystemMaterializer,
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
       uncertainEvents,
@@ -671,7 +675,6 @@ export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegi
       templateId,
       ttlSeconds,
       lifecycleTimeoutMs,
-      undefined,
       resourceFilesystemMaterializer,
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
       uncertainEvents,

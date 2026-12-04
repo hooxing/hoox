@@ -121,6 +121,7 @@ import {
   PgTeamRuntimeAccess,
   PgUserAppFeatureSettingsRepository,
   readSkillCenterGate,
+  readSandboxResourceAccess,
   readUserAppFeatures,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import {
@@ -12224,8 +12225,24 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       expect(updates.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
       expect(await repo.read(operatorId)).toEqual({ ...first, generation: 2 });
       await expect(readUserAppFeatures(appPool)).resolves.toEqual(command.features);
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "0",
+        cloudDrive: true,
+        skillCenter: true,
+      });
+      const narrowed = await repo.save(operatorId, {
+        ...command,
+        requestId: "features_command_04",
+        expectedGeneration: 2,
+        features: { ...command.features, cloudDrive: false, skillCenter: false },
+      });
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "1",
+        cloudDrive: false,
+        skillCenter: false,
+      });
       await expect(down()).rejects.toMatchObject({ cause: { code: "P0001" } });
-      await expect(repo.read(operatorId)).resolves.toEqual({ ...first, generation: 2 });
+      await expect(repo.read(operatorId)).resolves.toEqual(narrowed);
     } finally {
       await controlPool.end();
       await appPool.end();

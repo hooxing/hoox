@@ -1601,6 +1601,8 @@ export async function activeTablePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeTablePolicy);
+  if (await tableExists(client, schema, "sandbox_resource_volumes"))
+    policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.admin_access_tokens',$1::text)) IS NOT NULL AND to_regclass(format('%I.admin_access_token_audits',$1::text)) IS NOT NULL AS present",
     [schema],
@@ -2758,6 +2760,7 @@ async function activeTeamCoordinatorTablePolicy(
   // Outbox 只保留继承自 Runtime 的 INSERT。
   policy.delete("tenant_webhooks");
   policy.delete("thread_attachment_uploads");
+  policy.delete("sandbox_resource_volumes");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   policy.delete("better_auth_mailbox_proofs");
@@ -3290,6 +3293,9 @@ async function assertAdminControlBoundary(
         ...featureSettingsColumns,
         ...((await tableExists(client, context.schema, "user_app_scheduled_tasks_gate"))
           ? ["scheduled_tasks_resumed_at"]
+          : []),
+        ...((await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+          ? ["sandbox_resource_generation"]
           : []),
       ]),
     );
@@ -4036,6 +4042,10 @@ async function assertActiveRuntimeWhitelist(
       ["base_revision_id", "context_through_sequence"],
     );
   }
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_sandbox_resource_gate", [
+      context.runtimeRole,
+    ]);
   if (await tableExists(client, context.schema, "user_app_cloud_drive_gate"))
     await assertFeatureViewPrivileges(client, context, "user_app_cloud_drive_gate", [
       context.runtimeRole,
@@ -6234,6 +6244,13 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT SELECT ON ${schema}.user_app_scheduled_tasks_gate TO ${role};
       GRANT UPDATE(dispatch_claim_id) ON ${schema}.scheduled_task_occurrences TO ${role};
       GRANT UPDATE(scheduled_tasks_resumed_at) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "user_app_sandbox_resource_gate")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`ALTER VIEW ${schema}.user_app_sandbox_resource_gate OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.user_app_sandbox_resource_gate TO ${role};
+      GRANT SELECT, INSERT ON ${schema}.sandbox_resource_volumes TO ${role};
+      GRANT UPDATE(sandbox_resource_generation) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
   }
   if (await tableExists(client, context.schema, "user_app_cloud_drive_gate")) {
     await client.query(`ALTER VIEW ${schema}.user_app_cloud_drive_gate OWNER TO ${quoteIdentifier(context.migratorRole)};

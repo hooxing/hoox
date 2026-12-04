@@ -40,7 +40,8 @@ export interface SandboxResourceFilesystemMaterializerPort {
 
 interface SnapshotFile {
   readonly path: string;
-  readonly body: Uint8Array;
+  readonly sizeBytes: number;
+  readonly load: () => Promise<Uint8Array>;
   readonly digest: string;
 }
 
@@ -61,6 +62,7 @@ interface SnapshotLimits {
 }
 
 interface SnapshotAccess {
+  readonly generation: string;
   readonly cloudDrive: boolean;
   readonly skillCenter: boolean;
 }
@@ -79,7 +81,7 @@ interface ManagedResourceFilesystemDependencies {
 }
 
 /**
- * E2B 没有部署侧 Cube Volume 时，由 Worker 在 Tenant RLS 内构造一次不可变来源快照，再通过
+ * Worker 在 Tenant RLS 内构造不可变来源快照，再通过
  * Provider 文件 API 写入 Sandbox。Sandbox 只得到业务字节，不得到 PostgreSQL、S3 或签名密钥；
  * 本地副本即使被 Sandbox 内 root 修改，也不会回写持久 Resource/Skill 来源。
  */
@@ -192,7 +194,11 @@ export class ManagedResourceFilesystemSnapshotMaterializer
 
   private async assertAccessUnchanged(expected: SnapshotAccess): Promise<void> {
     const current = await this.dependencies.readAccess();
-    if (current.cloudDrive !== expected.cloudDrive || current.skillCenter !== expected.skillCenter)
+    if (
+      current.generation !== expected.generation ||
+      current.cloudDrive !== expected.cloudDrive ||
+      current.skillCenter !== expected.skillCenter
+    )
       throw new Error("ResourceFS 物化期间功能策略已变化");
   }
 
@@ -217,10 +223,13 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const file = pending.shift();
         if (file === undefined) return;
         try {
+          const body = await file.load();
+          if (file.sizeBytes !== body.byteLength || sha256(body) !== file.digest)
+            throw new Error("ResourceFS 快照摘要或大小不匹配");
           await this.writeSnapshotFile(
             sandbox,
             stagingPath(staging, file.path),
-            file.body,
+            body,
             signal,
             budget,
           );
@@ -267,7 +276,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         await this.removeChunks(sandbox, writes);
       }
     }
-    throw lastError ?? new Error("E2B ResourceFS 快照写入失败");
+    throw lastError ?? new Error("ResourceFS 快照写入失败");
   }
 
   private async mergeChunks(
@@ -283,7 +292,7 @@ cat ${quoted.join(" ")} > ${shellSingleQuote(path)}
 rm -f ${quoted.join(" ")}`,
       { signal, timeoutMs: this.commandTimeoutMs },
     );
-    if (assembled.exitCode !== 0) throw new Error("E2B ResourceFS 分块快照合并失败");
+    if (assembled.exitCode !== 0) throw new Error("ResourceFS 分块快照合并失败");
   }
 
   /** 失败档位留下的分块不能进入最终资源目录；清理是尽力而为，最终仍由 staging 兜底。 */
@@ -311,7 +320,7 @@ rm -f ${quoted.join(" ")}`,
         lastError = error;
       }
     }
-    throw lastError ?? new Error("E2B ResourceFS 快照写入失败");
+    throw lastError ?? new Error("ResourceFS 快照写入失败");
   }
 
   private async buildSnapshot(
@@ -324,37 +333,36 @@ rm -f ${quoted.join(" ")}`,
   }> {
     const aliases = new Map<string, SnapshotAlias>();
     const files = new Map<string, SnapshotFile>();
-    const resourceBytes = new Map<string, Promise<Uint8Array>>();
-    let totalBytes = 0;
-    const add = (file: SnapshotFile) => {
+    let optionalBytes = 0;
+    let optionalFiles = 0;
+    const add = (file: SnapshotFile, required: boolean) => {
       assertSnapshotPath(file.path);
-      if (file.body.byteLength > this.maxSingleFileBytes) {
-        throw new Error("E2B ResourceFS 快照单文件超过上限");
+      if (file.sizeBytes > this.maxSingleFileBytes) {
+        throw new Error("ResourceFS 快照单文件超过上限");
       }
-      if (sha256(file.body) !== file.digest) throw new Error("E2B ResourceFS 快照摘要不匹配");
       const existing = files.get(file.path);
       if (existing !== undefined) {
-        if (existing.digest !== file.digest || existing.body.byteLength !== file.body.byteLength) {
-          throw new Error("E2B ResourceFS 快照路径冲突");
+        if (existing.digest !== file.digest || existing.sizeBytes !== file.sizeBytes) {
+          throw new Error("ResourceFS 快照路径冲突");
         }
         return;
       }
-      if (files.size >= this.maxFiles) throw new Error("E2B ResourceFS 快照文件数量超过上限");
-      if (totalBytes + file.body.byteLength > this.maxTotalBytes) {
-        throw new Error("E2B ResourceFS 快照总字节数超过上限");
+      if (!required) {
+        if (optionalFiles >= this.maxFiles) throw new Error("ResourceFS 快照文件数量超过上限");
+        if (optionalBytes + file.sizeBytes > this.maxTotalBytes) {
+          throw new Error("ResourceFS 快照总字节数超过上限");
+        }
+        optionalFiles += 1;
+        optionalBytes += file.sizeBytes;
       }
       files.set(file.path, Object.freeze(file));
-      totalBytes += file.body.byteLength;
     };
-    const resourceBody = (file: ResourceFilesystemFile) => {
-      const key = `${file.object.sha256}:${file.object.size}:${file.object.incarnationId}`;
-      let pending = resourceBytes.get(key);
-      if (pending === undefined) {
-        pending = this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file));
-        resourceBytes.set(key, pending);
-      }
-      return pending;
-    };
+    const resourceFile = (file: ResourceFilesystemFile, path = file.path): SnapshotFile => ({
+      path,
+      digest: file.object.sha256,
+      sizeBytes: file.sizeBytes,
+      load: () => this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file)),
+    });
 
     const currentFiles = await this.dependencies.currentFiles.listCurrentThreadFiles({
       tenantId: scope.tenantId,
@@ -376,8 +384,7 @@ rm -f ${quoted.join(" ")}`,
           name = historyFilesystemEntryCollisionName(base, ++collision);
         currentNames.add(name);
       }
-      const body = await resourceBody(file);
-      add({ path: file.path, body, digest: file.object.sha256 });
+      add(resourceFile(file), true);
       const alias = `${RESOURCE_ROOT}/.thread-files/${scope.threadId}/files/${name}`;
       assertSnapshotPath(alias);
       if (aliases.has(alias) || files.has(alias))
@@ -387,7 +394,7 @@ rm -f ${quoted.join(" ")}`,
     if (access.cloudDrive) {
       for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
         assertNotAborted(signal);
-        add({ path: file.path, body: await resourceBody(file), digest: file.object.sha256 });
+        add(resourceFile(file), false);
       }
       const directories = await this.dependencies.history.listRecentDirectories({
         tenantId: scope.tenantId,
@@ -399,20 +406,31 @@ rm -f ${quoted.join(" ")}`,
           threadId: directory.threadId,
         });
         for (const file of historyFiles ?? []) {
-          add({
-            path: `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`,
-            body: await resourceBody(file),
-            digest: file.object.sha256,
-          });
+          add(
+            resourceFile(file, `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`),
+            false,
+          );
         }
       }
     }
 
     if (access.skillCenter) {
-      await this.collectSkillDirectory(scope.tenantId, [], files, add, signal);
+      await this.collectSkillDirectory(
+        scope.tenantId,
+        [],
+        files,
+        (file) => add(file, false),
+        signal,
+      );
     } else {
       for (const segments of await this.dependencies.listAgentSkillPackages(scope)) {
-        await this.collectSkillDirectory(scope.tenantId, segments, files, add, signal);
+        await this.collectSkillDirectory(
+          scope.tenantId,
+          segments,
+          files,
+          (file) => add(file, true),
+          signal,
+        );
       }
     }
     return Object.freeze({
@@ -445,15 +463,20 @@ rm -f ${quoted.join(" ")}`,
       if (files.has(path)) throw new Error("E2B Skill 快照路径冲突");
       const resolved = await this.dependencies.skills.resolveFile({ tenantId, segments: next });
       if (resolved === undefined) throw new Error("E2B Skill 快照文件在枚举后消失");
-      const body =
-        resolved.source.kind === "inline"
-          ? new Uint8Array(resolved.source.body)
-          : await this.dependencies.skillContents.read({
-              blobRef: resolved.source.blobRef,
-              expectedDigest: resolved.contentDigest,
-              expectedSizeBytes: resolved.sizeBytes,
-            });
-      add({ path, body, digest: resolved.contentDigest });
+      const { source, contentDigest, sizeBytes } = resolved;
+      add({
+        path,
+        digest: contentDigest,
+        sizeBytes,
+        load: async () =>
+          source.kind === "inline"
+            ? new Uint8Array(source.body)
+            : this.dependencies.skillContents.read({
+                blobRef: source.blobRef,
+                expectedDigest: contentDigest,
+                expectedSizeBytes: sizeBytes,
+              }),
+      });
     }
   }
 }
@@ -464,7 +487,7 @@ function stableBlob(file: ResourceFilesystemFile): StableBlobRef {
 
 function snapshotDirectories(paths: readonly string[], threadId: string): readonly string[] {
   if (threadId.length === 0 || threadId.includes("/") || CONTROL_CHARACTER.test(threadId)) {
-    throw new Error("E2B ResourceFS Thread ID 无效");
+    throw new Error("ResourceFS Thread ID 无效");
   }
   const directories = new Set<string>([
     RESOURCE_ROOT,
@@ -533,7 +556,7 @@ async function verifyFiles(
       return `actual=$(sha256sum -- ${path} | cut -d ' ' -f 1); [ "$actual" = ${shellSingleQuote(file.digest)} ] || exit 78`;
     });
     const result = await sandbox.command(["set -eu", ...checks].join("\n"), { signal, timeoutMs });
-    if (result.exitCode !== 0) throw new Error("E2B ResourceFS 快照远端摘要校验失败");
+    if (result.exitCode !== 0) throw new Error("ResourceFS 快照远端摘要校验失败");
   }
 }
 
@@ -544,15 +567,18 @@ function hardenAndSwapCommand(staging: string, threadId: string): string {
   const historyTarget = `${RESOURCE_ROOT}/history`;
   const threadTarget = `${RESOURCE_ROOT}/.thread-files/${threadId}/files`;
   return `set -eu
-sudo rm -rf -- ${quotedPrevious}
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n -- "$@"; fi
+}
+as_root rm -rf -- ${quotedPrevious}
 if [ -e ${shellSingleQuote(RESOURCE_ROOT)} ] || [ -L ${shellSingleQuote(RESOURCE_ROOT)} ]; then
-  sudo mv -- ${shellSingleQuote(RESOURCE_ROOT)} ${quotedPrevious}
+  as_root mv -- ${shellSingleQuote(RESOURCE_ROOT)} ${quotedPrevious}
 fi
-sudo chown -R root:root -- ${quotedStaging}
-sudo find ${quotedStaging} -type d -exec chmod 0555 {} +
-sudo find ${quotedStaging} -type f -exec chmod 0444 {} +
-sudo mv -- ${quotedStaging} ${shellSingleQuote(RESOURCE_ROOT)}
-sudo rm -rf -- ${quotedPrevious}
+as_root chown -R root:root -- ${quotedStaging}
+as_root find ${quotedStaging} -type d -exec chmod 0555 {} +
+as_root find ${quotedStaging} -type f -exec chmod 0444 {} +
+as_root mv -- ${quotedStaging} ${shellSingleQuote(RESOURCE_ROOT)}
+as_root rm -rf -- ${quotedPrevious}
 ensure_root_link() {
   link="$1"
   target="$2"
@@ -560,12 +586,12 @@ ensure_root_link() {
     [ "$(readlink "$link")" = "$target" ] || exit 79
   elif [ -d "$link" ]; then
     [ -z "$(find "$link" -mindepth 1 -maxdepth 1 -print -quit)" ] || exit 79
-    sudo rmdir -- "$link"
-    sudo ln -s -- "$target" "$link"
+    as_root rmdir -- "$link"
+    as_root ln -s -- "$target" "$link"
   elif [ -e "$link" ]; then
     exit 79
   else
-    sudo ln -s -- "$target" "$link"
+    as_root ln -s -- "$target" "$link"
   fi
 }
 ensure_root_link /history ${shellSingleQuote(historyTarget)}
@@ -618,18 +644,17 @@ function assertSnapshotPath(path: string): void {
     Buffer.byteLength(path, "utf8") > 4_096 ||
     CONTROL_CHARACTER.test(path)
   ) {
-    throw new Error("E2B ResourceFS 快照路径无效");
+    throw new Error("ResourceFS 快照路径无效");
   }
   const segments = path.slice(1).split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error("E2B ResourceFS 快照路径无效");
+    throw new Error("ResourceFS 快照路径无效");
   }
 }
 
 function positiveLimit(value: number | undefined, fallback: number, name: string): number {
   const actual = value ?? fallback;
-  if (!Number.isSafeInteger(actual) || actual < 1)
-    throw new TypeError(`E2B ResourceFS ${name}无效`);
+  if (!Number.isSafeInteger(actual) || actual < 1) throw new TypeError(`ResourceFS ${name}无效`);
   return actual;
 }
 
@@ -649,5 +674,5 @@ function chunks<T>(values: readonly T[], size: number): readonly (readonly T[])[
 }
 
 function assertNotAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason ?? new Error("E2B ResourceFS 快照已取消");
+  if (signal.aborted) throw signal.reason ?? new Error("ResourceFS 快照已取消");
 }

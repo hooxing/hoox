@@ -48,7 +48,11 @@ function harness(
     readonly writeAttempts?: number;
     readonly writeConcurrency?: number;
     readonly writeAttemptTimeoutMs?: number;
-    readonly readAccess?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>;
+    readonly readAccess?: () => Promise<{
+      generation: string;
+      cloudDrive: boolean;
+      skillCenter: boolean;
+    }>;
   } = {},
 ) {
   const resourceBody = input.attachmentBytes ?? new TextEncoder().encode("resource-body");
@@ -57,7 +61,9 @@ function harness(
   const commands: string[] = [];
   const materializer = new ManagedResourceFilesystemSnapshotMaterializer(
     {
-      readAccess: input.readAccess ?? (async () => ({ cloudDrive: true, skillCenter: true })),
+      readAccess:
+        input.readAccess ??
+        (async () => ({ generation: "0", cloudDrive: true, skillCenter: true })),
       currentFiles: {
         listCurrentThreadFiles: async () =>
           Array.from({ length: input.attachmentCount ?? 1 }, (_, index) => {
@@ -173,7 +179,9 @@ describe("E2B ResourceFS 受控快照物化", () => {
   });
 
   it("禁用历史和市场时只物化当前对话文件及 Agent 精确版本", async () => {
-    const h = harness({ readAccess: async () => ({ cloudDrive: false, skillCenter: false }) });
+    const h = harness({
+      readAccess: async () => ({ generation: "1", cloudDrive: false, skillCenter: false }),
+    });
     await h.materializer.materialize({
       scope,
       sandbox: h.sandbox,
@@ -194,34 +202,34 @@ describe("E2B ResourceFS 受控快照物化", () => {
     );
   });
 
-  it("历史关闭后五轮 16 MiB 附件只计 80 MiB，仍有对话别名", async () => {
+  it("历史关闭后九轮 16 MiB 合法附件不占历史预算并保留对话别名", async () => {
     const h = harness({
-      attachmentCount: 5,
+      attachmentCount: 9,
       attachmentBytes: Buffer.alloc(16 * 1024 * 1024),
       chunkBytes: 16 * 1024 * 1024,
       maxTotalBytes: 128 * 1024 * 1024,
-      readAccess: async () => ({ cloudDrive: false, skillCenter: false }),
+      readAccess: async () => ({ generation: "closed", cloudDrive: false, skillCenter: false }),
     });
     await h.materializer.materialize({
       scope,
       sandbox: h.sandbox,
       signal: new AbortController().signal,
     });
-    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(5);
+    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(9);
     expect(
       h.commands
         .flatMap((command) => command.split("\n"))
         .filter((line) => line.startsWith("ln -- ")),
-    ).toHaveLength(5);
+    ).toHaveLength(9);
   });
 
   it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {
     const changed = harness({
       readAccess: vi
         .fn()
-        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
-        .mockResolvedValueOnce({ cloudDrive: true, skillCenter: true })
-        .mockResolvedValueOnce({ cloudDrive: false, skillCenter: false }),
+        .mockResolvedValueOnce({ generation: "0", cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ generation: "0", cloudDrive: true, skillCenter: true })
+        .mockResolvedValueOnce({ generation: "2", cloudDrive: true, skillCenter: true }),
     });
     const signal = new AbortController().signal;
     await expect(

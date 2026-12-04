@@ -22,6 +22,8 @@ import type {
 import type { ModelWireTraceReadPort } from "@hoox/persistence/thread";
 import type { BrandConfiguration, PublicUserApp } from "@hoox/protocol";
 import type {
+  CurrentThreadResourceFilesystemCatalog,
+  ScopedResourceVolumeAccess,
   HistoryFileLibraryService,
   HistoryFilesystemCatalog,
   ResourceAttachmentResolverPort,
@@ -96,6 +98,8 @@ export interface ApiDependencies {
   readonly historyFiles?: HistoryFileLibraryService;
   readonly resourceFilesystem?: Readonly<{
     catalog: ResourceFilesystemCatalog;
+    currentFiles?: CurrentThreadResourceFilesystemCatalog;
+    scopedVolume?: { resolve(name: string): Promise<ScopedResourceVolumeAccess | undefined> };
     readFeaturePolicy?: () => Promise<Readonly<{ cloudDrive: boolean; skillCenter: boolean }>>;
     resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
     threadAttachments?: ThreadAttachmentFilesystemCatalog;

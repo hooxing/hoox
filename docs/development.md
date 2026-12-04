@@ -246,4 +246,4 @@ docker compose -f docker-compose.dev.yml --env-file .env down
 
 ### Sandbox 无法访问 `/resources`
 
-CubeSandbox 0.6+ 需要在 Cubelet 节点安装 `runtime-resourcefs` Volume driver，并通过受控 HTTPS ResourceFS 数据面访问 API。见 [`deploy/cube-resource-volume/README.md`](../deploy/cube-resource-volume/README.md) 和[维护者开发边界](maintainers/runtime-development-boundaries.md)。
+检查 Worker 是否能通过供应商文件 API 写入模板，并确认模板具备 [ResourceFS 快照所需的工具和执行权限](architecture/sandbox-providers.md#resourcefs)。旧 `runtime-resourcefs` Volume driver 不再是新会话的前置条件。

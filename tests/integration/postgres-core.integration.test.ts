@@ -8315,6 +8315,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       );
       if (cutover === undefined || commandCutover === undefined)
         throw new Error("缺少规范摘要迁移");
+      const expectedHead = migrations.map(({ version, name, checksum }) => ({
+        version,
+        name,
+        checksum,
+      }));
       for (const migration of migrations.filter(({ version }) => version < cutover.version)) {
         for (const direction of ["up", "down"]) {
           const filename = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
@@ -8426,9 +8431,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(snapshot?.revision_digest).toBe(
         "2797a0554a1733f1c0f48634fd0908b5e2e13bc66e480e15c61b21732547f302",
       );
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
-        commandCutover.version,
-      );
+      expect(await migrateUp(target.pool, target.context)).toEqual(expectedHead);
       const {
         rows: [persisted],
       } = await seed.query(`
@@ -8511,9 +8514,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         WHERE oid=ANY(ARRAY['agent_revisions'::regclass,'run_agent_snapshots'::regclass,
           'runtime_subagent_conversations'::regclass,'external_tool_versions'::regclass]);`);
       expect(flags.rows).toEqual([{ forced: true }]);
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
-        commandCutover.version,
-      );
+      await expect(migrateUpWithReport(target.pool, target.context)).resolves.toEqual({
+        records: expectedHead,
+        appliedCount: 0,
+      });
     } finally {
       await seed.end();
       await rm(previous, { recursive: true, force: true });

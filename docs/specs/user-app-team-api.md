@@ -44,7 +44,7 @@
 | `POST /v1/teams/:teamId/leave` | 无 → `{ left: true }` (`200`)；最后一位负责人不能退出 |
 | `GET /v1/teams/:teamId/members` | 无 → `{ items: TeamMemberDto[] }` (`200`) |
 
-成员契约见 [`team.ts`](../../runtime-ts/packages/protocol/src/team.ts)。成员资料只对活跃同队成员可见，`displayName`、`email`、`avatarRef` 缺失时返回 `null`；客户端也应接受尚未投影这些字段的兼容响应。`avatarRef` 为受控引用，不回传外部追踪地址；头像不可用时由客户端回退。改角色、移除和解散沿用已有接口；只有负责人可以授予管理员身份。已经部署的客户端也必须忽略未知的响应字段，否则新增成员资料字段会被旧的严格响应校验拒绝；这类客户端须在服务端开始返回资料前先升级。旧直加接口在前端切换之前保留，但不能绕过功能关停与成员限额。
+成员契约见 [`team.ts`](../../runtime-ts/packages/protocol/src/team.ts)。成员资料只对活跃同队成员可见，`displayName`、`email`、`avatarRef` 缺失时返回 `null`；客户端也应接受尚未投影这些字段的兼容响应。`avatarRef` 为受控引用，不回传外部追踪地址；头像不可用时由客户端回退。改角色、移除和解散沿用已有接口；只有负责人可以授予管理员身份。已经部署的客户端也必须忽略未知的响应字段，否则新增成员资料字段会被旧的严格响应校验拒绝；这类客户端须在服务端开始返回资料前先升级。`POST /v1/teams/:teamId/members` 不再提供；新成员必须通过[邀请](#团队邀请)加入。同路径的 `GET` 仍用于列出成员。
 
 ## 团队邀请
 

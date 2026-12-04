@@ -93,15 +93,6 @@ export function lockTeamMembership(client: PoolClient, teamId: string) {
   );
 }
 
-export async function teamHasMemberSlot(client: PoolClient, teamId: string, limit: number | null) {
-  if (limit === null) return true;
-  const { rows } = await client.query<{ count: number }>(
-    "SELECT count(*)::integer AS count FROM memberships WHERE tenant_id=$1 AND status='active'",
-    [teamId],
-  );
-  return (rows[0]?.count ?? 0) < limit;
-}
-
 async function creationEligibility(client: PoolClient, policy: TeamActorPolicyRow) {
   if (!policy.enabled) return "FEATURE_DISABLED" as const;
   if (policy.creation_mode === "allowlist" && !policy.allowlisted)
@@ -317,59 +308,6 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
       );
     } catch (error) {
       throw mapFeatureGatedPersistenceError(error, "列出团队成员");
-    }
-  }
-
-  async addMember(
-    input: Parameters<TeamCollaborationPort["addMember"]>[0],
-  ): Promise<TeamMutationResult<TeamMemberView>> {
-    try {
-      return await withTenantTransaction(this.pool, input.scope, async (client) => {
-        const policy = await requireTeamPolicy(client);
-        await lockTeamMembership(client, input.scope.tenantId);
-        const actor = await actorRole(client, input.scope.tenantId, input.scope.userId);
-        if (actor !== "owner" && !(actor === "admin" && input.role === "member"))
-          return { outcome: "not_authorized" } as const;
-        const team = await client.query<{ readonly display_name: string }>(
-          "SELECT display_name FROM tenants WHERE id=$1 AND kind='team' AND team_dissolved_at IS NULL",
-          [input.scope.tenantId],
-        );
-        const displayName = team.rows[0]?.display_name;
-        if (displayName === undefined) return { outcome: "not_found" } as const;
-        if (!(await teamHasMemberSlot(client, input.scope.tenantId, policy.max_members_per_team)))
-          return { outcome: "team_member_limit_reached" } as const;
-        const inserted = await client.query<TeamMemberRow>(
-          `INSERT INTO memberships(tenant_id,id,user_id,role,status,created_at)
-             VALUES ($1,$2,$3,$4,'active',$5)
-             ON CONFLICT (tenant_id,user_id) DO UPDATE
-               SET role=EXCLUDED.role,status='active'
-               WHERE memberships.status='revoked'
-             RETURNING id AS membership_id,user_id,role,created_at AS joined_at`,
-          [
-            input.scope.tenantId,
-            input.membershipId,
-            input.targetUserId,
-            input.role,
-            input.createdAt,
-          ],
-        );
-        const member = inserted.rows[0];
-        if (member === undefined) return { outcome: "conflict" } as const;
-        await client.query(
-          `INSERT INTO team_member_directory(
-               team_id,user_id,display_name,role,status,joined_at,updated_at
-             ) VALUES ($1,$2,$3,$4,'active',$5,$5)
-             ON CONFLICT (team_id,user_id) DO UPDATE
-               SET role=EXCLUDED.role,status='active',updated_at=EXCLUDED.updated_at
-               WHERE team_member_directory.status='revoked'`,
-          [input.scope.tenantId, input.targetUserId, displayName, input.role, input.createdAt],
-        );
-        return { outcome: "succeeded", value: mapMember(member) } as const;
-      });
-    } catch (error) {
-      if (isPgErrorCode(error, "23503")) return { outcome: "user_not_found" };
-      if (isPgUniqueViolation(error)) return { outcome: "conflict" };
-      throw mapFeatureGatedPersistenceError(error, "添加团队成员");
     }
   }
 

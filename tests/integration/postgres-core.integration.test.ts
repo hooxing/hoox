@@ -11100,15 +11100,19 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           createdAt: timestamp(0),
         }),
       ).resolves.toMatchObject({ outcome: "succeeded" });
+      const adminLink = await invitations.createLink({
+        scope: ownerScope,
+        role: "admin",
+        commandId: "invite_link_manager",
+      });
+      if (adminLink.outcome !== "succeeded" || adminLink.value.token === null)
+        throw new Error("未生成管理员邀请");
       await expect(
-        teams.addMember({
-          scope: ownerScope,
-          targetUserId: manager.user.id,
-          role: "admin",
-          membershipId: membershipId("member_invite_manager"),
-          createdAt: timestamp(0),
+        invitations.accept({
+          actorUserId: manager.user.id,
+          proof: { token: adminLink.value.token },
         }),
-      ).resolves.toMatchObject({ outcome: "succeeded" });
+      ).resolves.toMatchObject({ outcome: "succeeded", value: { membership: { role: "admin" } } });
       const create = { scope: ownerScope, role: "member", commandId: "invite_link_first" } as const;
       const created = await invitations.createLink(create);
       if (created.outcome !== "succeeded" || created.value.token === null)
@@ -11416,21 +11420,29 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(teams.create({ ...accepted, displayName: "不同请求" })).resolves.toEqual({
         outcome: "conflict",
       });
-      const add = (id: User["id"]) => ({
-        scope: ownerScope,
-        targetUserId: id,
-        role: "member" as const,
-        membershipId: membershipId(`member_${id}`),
-        createdAt: timestamp(0),
-      });
-      const adds = [add(candidateA.user.id), add(candidateB.user.id)] as const;
-      const joined = await Promise.all(adds.map((item) => teams.addMember(item)));
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const createLinkProof = async (
+        scope: typeof ownerScope,
+        role: "admin" | "member",
+        commandId: string,
+      ) => {
+        const link = await invitations.createLink({ scope, role, commandId });
+        if (link.outcome !== "succeeded" || link.value.token === null)
+          throw new Error(`未生成团队邀请：${link.outcome}`);
+        return { token: link.value.token };
+      };
+      const memberProof = await createLinkProof(ownerScope, "member", "policy_invite_member");
+      const claims = [candidateA.user.id, candidateB.user.id] as const;
+      const joined = await Promise.all(
+        claims.map((actorUserId) => invitations.accept({ actorUserId, proof: memberProof })),
+      );
       expect(joined.map(({ outcome }) => outcome).sort()).toEqual([
         "succeeded",
         "team_member_limit_reached",
       ]);
-      const admitted = joined[0]?.outcome === "succeeded" ? adds[0] : adds[1];
-      const memberScope = { tenantId: accepted.teamId, userId: admitted.targetUserId };
+      const [admitted, unadmitted] =
+        joined[0]?.outcome === "succeeded" ? claims : [claims[1], claims[0]];
+      const memberScope = { tenantId: accepted.teamId, userId: admitted };
       const outsider = { tenantId: accepted.teamId, userId: other.user.id };
       await expect(teams.listMembers({ scope: memberScope })).resolves.toEqual(
         expect.arrayContaining([
@@ -11441,7 +11453,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
             avatarRef: null,
           }),
           expect.objectContaining({
-            userId: admitted.targetUserId,
+            userId: admitted,
             displayName: null,
             email: null,
             avatarRef: null,
@@ -11466,20 +11478,23 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         value: undefined,
       });
       await expect(teams.listForUser({ scope: memberScope })).resolves.toEqual([]);
-      await expect(teams.addMember({ ...admitted, role: "admin" })).resolves.toMatchObject({
+      const adminProof = await createLinkProof(ownerScope, "admin", "policy_invite_admin");
+      await expect(
+        invitations.accept({ actorUserId: admitted, proof: adminProof }),
+      ).resolves.toMatchObject({
         outcome: "succeeded",
+        value: { membership: { role: "admin" } },
       });
       await expect(
-        teams.addMember({
-          ...admitted,
+        invitations.createLink({
           scope: memberScope,
-          targetUserId: other.user.id,
           role: "admin",
+          commandId: "policy_denied_admin",
         }),
-      ).resolves.toEqual({ outcome: "not_authorized" });
+      ).resolves.toEqual({ outcome: "not_found" });
       const promoted = {
         scope: ownerScope,
-        targetUserId: admitted.targetUserId,
+        targetUserId: unadmitted,
         role: "admin" as const,
       };
       await settings.save(other.user.id, {
@@ -11488,20 +11503,18 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         features: current.features,
         team: { ...policy, maxMembersPerTeam: 3 },
       });
-      const unadmitted = joined[0]?.outcome === "succeeded" ? adds[1] : adds[0];
-      await expect(teams.addMember(unadmitted)).resolves.toMatchObject({ outcome: "succeeded" });
       await expect(
-        teams.changeRole({
-          ...promoted,
-          scope: memberScope,
-          targetUserId: unadmitted.targetUserId,
-        }),
-      ).resolves.toEqual({ outcome: "not_authorized" });
+        invitations.accept({ actorUserId: unadmitted, proof: memberProof }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(teams.changeRole({ ...promoted, scope: memberScope })).resolves.toEqual({
+        outcome: "not_authorized",
+      });
+      await expect(teams.changeRole(promoted)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { role: "admin" },
+      });
       await expect(
-        teams.changeRole({ ...promoted, targetUserId: unadmitted.targetUserId }),
-      ).resolves.toMatchObject({ outcome: "succeeded", value: { role: "admin" } });
-      await expect(
-        teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId }),
+        teams.removeMember({ scope: ownerScope, targetUserId: unadmitted }),
       ).resolves.toMatchObject({ outcome: "succeeded" });
       const integrations = new PgIntegrationAdminRepository(operatorPool);
       const createKey = (target: string) =>
@@ -11509,16 +11522,20 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           name: "团队集成",
           scopes: ["threads:read"],
         });
-      const [direct, key] = await Promise.all([
-        teams.addMember(unadmitted),
+      const lastSeat = {
+        actorUserId: unadmitted,
+        proof: await createLinkProof(ownerScope, "member", "policy_invite_last_seat"),
+      };
+      const [invited, key] = await Promise.all([
+        invitations.accept(lastSeat),
         createKey(ownerScope.tenantId).catch((error: unknown) => error),
       ]);
       await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(3);
-      if (direct.outcome === "succeeded") {
+      if (invited.outcome === "succeeded") {
         expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
-        await teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId });
+        await teams.removeMember({ scope: ownerScope, targetUserId: unadmitted });
       } else {
-        expect(direct).toEqual({ outcome: "team_member_limit_reached" });
+        expect(invited).toEqual({ outcome: "team_member_limit_reached" });
         expect(key).toMatchObject({ key: { id: expect.any(String) } });
         const { key: created } = key as Awaited<ReturnType<typeof createKey>>;
         await integrations.revokeKey(other.user.id, ownerScope.tenantId, created.id);
@@ -11684,7 +11701,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(claimQueue()).resolves.toEqual([]);
       await expect(claimRun()).resolves.toEqual({ outcome: "busy" });
       await expect(teams.create(accepted)).rejects.toMatchObject({ feature: "teams" });
-      await expect(teams.addMember(admitted)).rejects.toMatchObject({ feature: "teams" });
+      await expect(invitations.accept(lastSeat)).rejects.toMatchObject({ feature: "teams" });
       await expect(teams.listMembers({ scope: ownerScope })).rejects.toMatchObject({
         feature: "teams",
       });
@@ -11729,9 +11746,16 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       ).resolves.toEqual({ outcome: "succeeded", value: undefined });
       await expect(createKey("team_legacy_active")).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(teams.create(retry)).resolves.toMatchObject({ outcome: "succeeded" });
+      const fullTeamProof = await createLinkProof(
+        { tenantId: retry.teamId, userId: owner.user.id },
+        "member",
+        "policy_invite_full_team",
+      );
       await expect(
-        teams.addMember({ ...admitted, scope: { tenantId: retry.teamId, userId: owner.user.id } }),
-      ).resolves.toEqual({ outcome: "team_member_limit_reached" });
+        invitations.accept({ actorUserId: admitted, proof: fullTeamProof }),
+      ).resolves.toEqual({
+        outcome: "team_member_limit_reached",
+      });
     } finally {
       await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
       await target.close();

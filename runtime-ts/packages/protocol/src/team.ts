@@ -55,12 +55,6 @@ export type TeamPath = Static<typeof TeamPathSchema>;
 export const TeamMemberPathSchema = Type.Object({ teamId: IdSchema, userId: IdSchema }, strict);
 export type TeamMemberPath = Static<typeof TeamMemberPathSchema>;
 
-export const AddTeamMemberRequestSchema = Type.Object(
-  { userId: IdSchema, role: TeamInviteRoleSchema },
-  strict,
-);
-export type AddTeamMemberRequest = Static<typeof AddTeamMemberRequestSchema>;
-
 export const ChangeTeamMemberRoleRequestSchema = Type.Object({ role: TeamRoleSchema }, strict);
 export type ChangeTeamMemberRoleRequest = Static<typeof ChangeTeamMemberRoleRequestSchema>;
 

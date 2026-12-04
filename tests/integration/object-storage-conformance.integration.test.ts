@@ -14,6 +14,7 @@ import type { SandboxHandle } from "@hoox/sandbox";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerResourceFilesystemHttp } from "../../runtime-ts/apps/api/src/resource-filesystem-http.js";
 import { ManagedResourceFilesystemSnapshotMaterializer } from "../../runtime-ts/apps/agent-worker/src/sandbox-resource-filesystem-materializer.js";
+import { safeDownloadName } from "../../runtime-ts/packages/artifact/src/index.js";
 import {
   BlobStoreError,
   descriptorFor,
@@ -225,7 +226,10 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
 
   conformance("公网预签名 GET 的媒体类型与 UTF-8 附件下载策略", async () => {
     const body = Buffer.from("presigned public download\n");
-    const downloadName = "中文 报告+% 👨\u200D👩\u200D👧\u200D👦 می\u200Cروم.txt";
+    const downloadName = safeDownloadName(
+      "中文\uD800报告+% 👨\u200D👩\u200D👧\u200D👦 می\u200Cروم\uDC00.txt",
+      "conformance",
+    );
     const stable = await stableResource(
       body,
       ossCompatibility ? "text/plain" : "application/octet-stream",
@@ -251,7 +255,9 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
     const disposition = response.headers.get("content-disposition") ?? "";
     expect(disposition).toContain("attachment;");
     expect(disposition).toContain("filename*=UTF-8''");
-    expect(decodeURIComponent(disposition.split("filename*=UTF-8''")[1] ?? "")).toBe(downloadName);
+    expect(decodeURIComponent(disposition.split("filename*=UTF-8''")[1] ?? "")).toBe(
+      "中文_报告+% 👨\u200D👩\u200D👧\u200D👦 می\u200Cروم_.txt",
+    );
     equalBytes(new Uint8Array(await response.arrayBuffer()), body);
     const mismatchUrl = await blobs.presignDownload({
       scope,

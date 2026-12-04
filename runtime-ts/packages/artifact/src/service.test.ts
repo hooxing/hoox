@@ -1347,7 +1347,7 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
       mediaType: "application/pdf",
     });
     expect(result.fileName).not.toMatch(/[\\/"?]/u);
-    expect(blobs.presignDownload).toHaveBeenCalledWith({
+    expect(blobs.presignDownload).toHaveBeenLastCalledWith({
       scope: { tenantId: scope.tenantId },
       blob: repository.download.binding.blob,
       ttlSeconds: 120,
@@ -1370,7 +1370,7 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
     await expect(
       service.createDownload({ request, artifactId: artifactOne }),
     ).resolves.toMatchObject({ artifactId: artifactOne });
-    expect(blobs.presignDownload).toHaveBeenCalledWith(
+    expect(blobs.presignDownload).toHaveBeenLastCalledWith(
       expect.objectContaining({ blob: workspaceBlob, delivery: "artifact-download" }),
     );
   });
@@ -1378,8 +1378,14 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
   it.each([
     ["Windows 保留名", "CON.txt", "_CON.txt"],
     ["NFKC 后的 Windows 保留名", "ＮＵＬ.txt", "_NUL.txt"],
+    ["Windows 控制台输入设备名", "CONIN$.txt", "_CONIN$.txt"],
+    ["Windows 控制台输出设备名", "conout$", "_conout$"],
     ["emoji 与截断边界相交", `${"a".repeat(179)}😀`, "a".repeat(179)],
     ["完整 emoji 恰好到截断边界", `${"a".repeat(178)}😀x`, `${"a".repeat(178)}😀`],
+    ["移除截断留下的点和空格", `${"a".repeat(176)}. . .txt`, "a".repeat(176)],
+    ["保护截断后形成的设备名", `CON${" ".repeat(177)}x`, "_CON"],
+    ["截断并清理后为空", `${".".repeat(180)}报告.txt`, `artifact-${artifactOne}`],
+    ["孤立的高低代理项", "报告\uD800😀\uDC00\uFFFD.txt", "报告_😀_\uFFFD.txt"],
     ["空名", "", `artifact-${artifactOne}`],
     ["清理后为空", " .. ", `artifact-${artifactOne}`],
     ["路径分隔符", "dir/子\\报告.txt", "dir_子_报告.txt"],
@@ -1401,7 +1407,7 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
     ).resolves.toMatchObject({
       fileName,
     });
-    expect(blobs.presignDownload).toHaveBeenCalledWith(
+    expect(blobs.presignDownload).toHaveBeenLastCalledWith(
       expect.objectContaining({ downloadName: fileName }),
     );
   });

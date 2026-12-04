@@ -146,6 +146,24 @@ export class PgTeamRuntimeAccess {
   }
 }
 
+export async function readCloudDriveGate(client: PoolClient, writes: boolean): Promise<boolean> {
+  await lockUserAppFeatures(client, ["cloudDrive"], "shared");
+  const {
+    rows: [gate],
+  } = await client.query<{ enabled: boolean }>(
+    writes
+      ? "SELECT enabled FROM user_app_cloud_drive_gate"
+      : "SELECT cloud_drive AS enabled FROM public_user_app_features",
+  );
+  if (!gate) throw new PersistenceError("UNAVAILABLE", "云盘功能策略缺失");
+  return gate.enabled;
+}
+
+export async function requireCloudDrive(client: PoolClient, writes: boolean): Promise<void> {
+  if (!(await readCloudDriveGate(client, writes)))
+    throw new UserAppFeatureDisabledError("cloudDrive");
+}
+
 export async function readScheduledTasksGate(client: PoolClient, writes: boolean) {
   await lockUserAppFeatures(client, ["scheduledTasks"], "shared");
   const {

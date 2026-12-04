@@ -10,6 +10,8 @@
 
 发送消息后，Thread 对话投影会保留附件的 Resource/ResourceVersion 身份、规范名称、媒体类型和大小，同时继续隐藏模型侧文件路径事实。当前对话图片使用 `GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview` 签发内联地址；接口验证当前 Tenant 的活跃 Membership 和指定对话已受理的附件关系，不使用云盘的跨对话索引，也不接受只有文件 ID 的请求。成功响应的 `data` 含 `resourceId`、`versionId`、`name`、`mediaType`、`sizeBytes`、`url` 和 `expiresInSeconds`（300）。其他类型显示文件卡片。图片预览生命周期以不可变的 ResourceVersion 身份为准，输入状态更新和内容相同的 Run 轮询不得清空图片或重复签发地址；切换版本或组件重新进入时重新解析。附件已删除或不再可见时只省略该附件，消息正文仍可读取。
 
+云盘功能关闭时，历史文件浏览、预览、下载、团队文件导入和无对话范围的 Resource 下载返回 `403 FEATURE_DISABLED`。旧目录关系保留，关闭期间新收的附件和新生成的交付物不登记到云盘；重新开启不补录。普通对话的自动标题仍由运行设置控制，不受云盘开关影响。当前对话已发送附件可通过带对话 ID 的 `GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/download` 下载，图片使用同路径的 `/preview`；两者都用该对话的输入凭据核对目标版本，不使用历史索引。正式交付物继续使用 Artifact 下载接口。关停前签发的链接最长仍可用 300 秒。
+
 ## Sandbox 目录
 
 当当前 Session 具备 ResourceFS 能力时，模型可以读取：

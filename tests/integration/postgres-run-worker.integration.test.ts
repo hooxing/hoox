@@ -125,6 +125,7 @@ import { PgSkillRuntimeRepository } from "../../runtime-ts/packages/persistence/
 import { PgThreadForkRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import { PgThreadSandboxLifecycleConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-thread-sandbox-lifecycle-consumer.js";
 import {
   PgWebhookOutboxStore,
@@ -6681,172 +6682,249 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(resumed).toMatchObject({ outcome: "claimed", snapshot: { answer: "只处理 Markdown" } });
   });
 
-  it.each([true, false])("deliver_file 按历史开关登记云盘且重放不补录（%s）", async (enabled) => {
-    const label = `delivery-history-${enabled}-${suffix}`;
-    const f = await fixture(label);
-    const claimed = await persistence.claim({
-      scope: f.scope,
-      workerId: "delivery-history-worker",
-      leaseDurationMs: 30_000,
+  it("关闭云盘时仍受理并结算普通对话的自动标题，不新建历史索引", async () => {
+    const f = await serialQueueFixture(`title-without-drive-${suffix}`);
+    const inputText = "给我一份下周的会议计划";
+    const run = createRun({
+      id: runId(`title-without-drive-${suffix}`),
+      thread: f.thread,
+      now: f.thread.createdAt,
     });
-    if (claimed.outcome !== "claimed") throw new Error("claim 失败");
-    const name = "执行报告.txt";
-    const call = {
-      callId: "history-delivery",
-      toolName: "deliver_file",
-      argsDigest: sha256Digest(requestDigest(label)),
-    };
-    await expect(
-      persistence.mutate(
-        signed({
-          idempotencyKey: `${label}/event`,
-          fence: claimed.fence,
-          expectedAttemptVersion: 0,
-          nextAttemptStatus: "running",
-          nextStage: "model_execution_started",
-          events: [
-            {
-              schemaVersion: 1,
-              kind: "agent_event",
-              sequence: 0,
-              payload: { type: "tool.started", callId: call.callId, name: call.toolName },
-            },
-          ],
-          outbox: [],
-          effectInvocation: { callId: call.callId, toolName: call.toolName },
+    const routing = new PgThreadInputRouting(runtime, {
+      historyFilesystemEnabled: true,
+      historyTitleGenerationEnabled: true,
+    });
+    const titles = new PgThreadTitleGenerationStore(runtime);
+    await admin.query(`UPDATE "${schema}".threads SET title_source='deterministic' WHERE id=$1`, [
+      f.thread.id,
+    ]);
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(
+        routing.submit({
+          scope: f.tenantScope,
+          thread: f.thread,
+          fallbackRun: run,
+          userApp: true,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: false,
+          idempotency: { key: run.id, requestHash: requestDigest(inputText) },
         }),
-      ),
-    ).resolves.toMatchObject({ outcome: "applied" });
-    const issued = await persistence.issueExternalEffectPermit({
-      fence: claimed.fence,
-      expectedAttemptVersion: 1,
-      effect: "tool_execution",
-      call,
-      permitDurationMs: 5_000,
-    });
-    if (issued.outcome !== "authorized") throw new Error("交付许可未签发");
-    const consumed = await persistence.consumeExternalEffectPermit({
-      fence: claimed.fence,
-      expectedAttemptVersion: 1,
-      permit: issued.permit,
-    });
-    if (consumed.outcome !== "consumed") throw new Error("交付许可未消费");
-    const authorization = createArtifactExecutionAuthorizationAuthority({
-      now: () => 0,
-    }).issuer.issue({
-      attemptId: claimed.snapshot.attempt.attemptId,
-      consumed: {
-        permit: issued.permit,
-        consumedAt: consumed.databaseNow,
-        consumedAtMonotonicMs: 0,
-        maxContinuationDelayMs: 250,
-      },
-    });
+      ).resolves.toMatchObject({ outcome: "accepted" });
+      const title = await titles.claimNext({
+        tenantId: f.tenantScope.tenantId,
+        workerId: "title-without-drive",
+        leaseMs: 30_000,
+      });
+      expect(title).toMatchObject({ threadId: f.thread.id, sourceText: inputText });
+      if (!title) throw new Error("自动标题没有入队");
+      await expect(
+        titles.complete(title, {
+          title: "下周会议计划",
+          modelKey: requestDigest("title-model"),
+          durationMs: 1,
+        }),
+      ).resolves.toBe(true);
+      const state = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT title,title_source,EXISTS(SELECT 1 FROM thread_history_directories directory
+          WHERE directory.tenant_id=thread.tenant_id AND directory.thread_id=thread.id) AS recorded
+          FROM threads thread WHERE thread.tenant_id=$1 AND thread.id=$2`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(state.rows).toEqual([
+        { title: "下周会议计划", title_source: "model", recorded: false },
+      ]);
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+    }
+  });
 
-    const { tenantId: tenant } = f.scope;
-    const lifecycleId = randomUUID();
-    const incarnationId = randomUUID();
-    const physicalObjectKey = `integration/${label}`;
-    const referenceId = `${label}-ref`;
-    const blob = {
-      kind: "stable",
-      tenantId: tenant,
-      purpose: "resource",
-      sha256: requestDigest(name),
-      size: 1,
-      mediaType: "text/plain",
-      incarnationId,
-      physicalObjectKey,
-    } as const;
-    await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
-      await client.query(
-        `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
+  it.each([
+    { deployment: true, cloudDrive: true, recorded: true },
+    { deployment: false, cloudDrive: true, recorded: false },
+    { deployment: true, cloudDrive: false, recorded: false },
+  ])(
+    "deliver_file 按历史部署和功能开关登记云盘且重放不补录（$deployment / $cloudDrive）",
+    async ({ deployment, cloudDrive, recorded }) => {
+      const label = `delivery-history-${deployment}-${cloudDrive}-${suffix}`;
+      const f = await fixture(label);
+      const claimed = await persistence.claim({
+        scope: f.scope,
+        workerId: "delivery-history-worker",
+        leaseDurationMs: 30_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("claim 失败");
+      const name = "执行报告.txt";
+      const call = {
+        callId: "history-delivery",
+        toolName: "deliver_file",
+        argsDigest: sha256Digest(requestDigest(label)),
+      };
+      await expect(
+        persistence.mutate(
+          signed({
+            idempotencyKey: `${label}/event`,
+            fence: claimed.fence,
+            expectedAttemptVersion: 0,
+            nextAttemptStatus: "running",
+            nextStage: "model_execution_started",
+            events: [
+              {
+                schemaVersion: 1,
+                kind: "agent_event",
+                sequence: 0,
+                payload: { type: "tool.started", callId: call.callId, name: call.toolName },
+              },
+            ],
+            outbox: [],
+            effectInvocation: { callId: call.callId, toolName: call.toolName },
+          }),
+        ),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      const issued = await persistence.issueExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        effect: "tool_execution",
+        call,
+        permitDurationMs: 5_000,
+      });
+      if (issued.outcome !== "authorized") throw new Error("交付许可未签发");
+      const consumed = await persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        permit: issued.permit,
+      });
+      if (consumed.outcome !== "consumed") throw new Error("交付许可未消费");
+      const authorization = createArtifactExecutionAuthorizationAuthority({
+        now: () => 0,
+      }).issuer.issue({
+        attemptId: claimed.snapshot.attempt.attemptId,
+        consumed: {
+          permit: issued.permit,
+          consumedAt: consumed.databaseNow,
+          consumedAtMonotonicMs: 0,
+          maxContinuationDelayMs: 250,
+        },
+      });
+
+      const { tenantId: tenant } = f.scope;
+      const lifecycleId = randomUUID();
+      const incarnationId = randomUUID();
+      const physicalObjectKey = `integration/${label}`;
+      const referenceId = `${label}-ref`;
+      const blob = {
+        kind: "stable",
+        tenantId: tenant,
+        purpose: "resource",
+        sha256: requestDigest(name),
+        size: 1,
+        mediaType: "text/plain",
+        incarnationId,
+        physicalObjectKey,
+      } as const;
+      await withTenantTransaction(runtime, { tenantId: tenant }, async (client) => {
+        await client.query(
+          `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
          VALUES($1,$2,'resource',$3,1,'active',$4)`,
-        [tenant, lifecycleId, blob.sha256, incarnationId],
-      );
-      await client.query(
-        `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
+          [tenant, lifecycleId, blob.sha256, incarnationId],
+        );
+        await client.query(
+          `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
          VALUES($1,$2,'resource',$3,1,$4,$5,'active')`,
-        [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
-      );
-      await client.query(
-        `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
+          [tenant, lifecycleId, blob.sha256, incarnationId, physicalObjectKey],
+        );
+        await client.query(
+          `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
          VALUES($1,$2,'completed',1,'{}'::jsonb)`,
-        [tenant, label],
-      );
-      await client.query(
-        `INSERT INTO blob_references(
+          [tenant, label],
+        );
+        await client.query(
+          `INSERT INTO blob_references(
            tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
            staging_upload_id,lifecycle_id,incarnation_id,physical_object_key
          ) VALUES($1,$2,$3,'stable','resource',$4,1,$5,$3,$6,$7,$8)`,
-        [
-          tenant,
-          referenceId,
-          label,
-          blob.sha256,
-          blob.mediaType,
-          lifecycleId,
-          incarnationId,
-          physicalObjectKey,
-        ],
-      );
-    });
-
-    const command = {
-      authorization,
-      idempotencyKey: call.callId,
-      commandDigest: call.argsDigest,
-      ids: {
-        artifactId: artifactId(`${label}-artifact`),
-        resourceId: `${label}-resource`,
-        resourceVersionId: resourceVersionId(`${label}-version`),
-        deliverableKey: `${label}-deliverable`,
-      },
-      name,
-      sourcePath: name,
-      mediaType: blob.mediaType,
-      persisted: { referenceId, blob },
-    };
-    const repository = new PgSimpleDeliveredFileRepository(runtime, {
-      historyFilesystemEnabled: enabled,
-    });
-    const delivery = await repository.commit(command);
-    expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
-    const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
-    const context = { tenantId: tenant, userId: f.user.id };
-    const recent = await library.list({ context });
-    if (enabled) {
-      expect(recent.items).toMatchObject([
-        {
-          threadId: f.scope.threadId,
-          fileCount: 1,
-          files: [
-            {
-              resourceId: command.ids.resourceId,
-              versionId: delivery.resourceVersionId,
-              entryName: name,
-            },
+          [
+            tenant,
+            referenceId,
+            label,
+            blob.sha256,
+            blob.mediaType,
+            lifecycleId,
+            incarnationId,
+            physicalObjectKey,
           ],
+        );
+      });
+
+      const command = {
+        authorization,
+        idempotencyKey: call.callId,
+        commandDigest: call.argsDigest,
+        ids: {
+          artifactId: artifactId(`${label}-artifact`),
+          resourceId: `${label}-resource`,
+          resourceVersionId: resourceVersionId(`${label}-version`),
+          deliverableKey: `${label}-deliverable`,
         },
-      ]);
-      const foreign = await fixture(`${label}-foreign`);
-      const foreignContext = { tenantId: foreign.scope.tenantId, userId: foreign.user.id };
-      await expect(library.list({ context: foreignContext })).resolves.toMatchObject({ items: [] });
-      await expect(
-        library.resolve({
-          context: foreignContext,
-          resourceId: command.ids.resourceId,
-          versionId: delivery.resourceVersionId,
-        }),
-      ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    } else {
-      expect(recent.items).toEqual([]);
-    }
-    // 关闭时已发布的旧交付物，在启用后按原调用重放也不补录。
-    const replay = new PgSimpleDeliveredFileRepository(runtime, { historyFilesystemEnabled: true });
-    await expect(replay.commit(command)).resolves.toEqual(delivery);
-    expect((await library.list({ context })).items).toEqual(recent.items);
-  });
+        name,
+        sourcePath: name,
+        mediaType: blob.mediaType,
+        persisted: { referenceId, blob },
+      };
+      const repository = new PgSimpleDeliveredFileRepository(runtime, {
+        historyFilesystemEnabled: deployment,
+      });
+      if (!cloudDrive)
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+      const delivery = await repository.commit(command).finally(async () => {
+        if (!cloudDrive)
+          await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+      });
+      expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
+      const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
+      const context = { tenantId: tenant, userId: f.user.id };
+      const recent = await library.list({ context });
+      if (recorded) {
+        expect(recent.items).toMatchObject([
+          {
+            threadId: f.scope.threadId,
+            fileCount: 1,
+            files: [
+              {
+                resourceId: command.ids.resourceId,
+                versionId: delivery.resourceVersionId,
+                entryName: name,
+              },
+            ],
+          },
+        ]);
+        const foreign = await fixture(`${label}-foreign`);
+        const foreignContext = { tenantId: foreign.scope.tenantId, userId: foreign.user.id };
+        await expect(library.list({ context: foreignContext })).resolves.toMatchObject({
+          items: [],
+        });
+        await expect(
+          library.resolve({
+            context: foreignContext,
+            resourceId: command.ids.resourceId,
+            versionId: delivery.resourceVersionId,
+          }),
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      } else {
+        expect(recent.items).toEqual([]);
+      }
+      // 关闭时已发布的旧交付物，在启用后按原调用重放也不补录。
+      const replay = new PgSimpleDeliveredFileRepository(runtime, {
+        historyFilesystemEnabled: true,
+      });
+      await expect(replay.commit(command)).resolves.toEqual(delivery);
+      expect((await library.list({ context })).items).toEqual(recent.items);
+    },
+  );
 
   it("评测工具只有消费真实许可才留取受限参数；普通 Run、拒绝、重放和超限不扩权", async () => {
     const f = await fixture(`eval-argument-${suffix}`);

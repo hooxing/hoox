@@ -265,6 +265,11 @@ export interface Operations {
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: ResourceDownloadDto };
   };
+  downloadThreadAttachment: {
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: ResourceDownloadDto };
+  };
   listArtifacts: {
     body: never;
     query: Record<string, never>;
@@ -305,6 +310,10 @@ export const routes = {
   previewThreadAttachment: {
     method: "GET",
     path: "/v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/preview",
+  },
+  downloadThreadAttachment: {
+    method: "GET",
+    path: "/v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/download",
   },
   listArtifacts: { method: "GET", path: "/v1/threads/{threadId}/runs/{runId}/artifacts" },
   previewArtifact: {

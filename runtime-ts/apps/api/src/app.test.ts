@@ -1528,6 +1528,7 @@ describe("API Key 路由授权", () => {
       },
     };
     let driftOnConfirmation = false;
+    let cloudEnabled = true;
     let resolveCount = 0;
     const resolve = vi.fn(async ({ tenantId }: { tenantId: string }) => {
       resolveCount += 1;
@@ -1560,6 +1561,14 @@ describe("API Key 路由授权", () => {
       resourceUploads: { upload },
       resourceFilesystem: {
         catalog: { list: async () => [], resolve },
+        resolveCloudDownload: async (input) => {
+          if (!cloudEnabled) throw new UserAppFeatureDisabledError("cloudDrive");
+          return resolve(input);
+        },
+        threadAttachments: {
+          resolveThreadAttachment: async (input) =>
+            input.threadId === "thread_own" ? resolve(input.context) : undefined,
+        },
         capabilities: {} as NonNullable<ApiDependencies["resourceFilesystem"]>["capabilities"],
       },
       historyBlobs: blobs,
@@ -1599,6 +1608,28 @@ describe("API Key 路由授权", () => {
         })
       ).statusCode,
     ).toBe(404);
+    cloudEnabled = false;
+    driftOnConfirmation = false;
+    const gated = await app.inject({
+      method: "GET",
+      url,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(gated.statusCode).toBe(403);
+    expect(gated.json().error.code).toBe("FEATURE_DISABLED");
+    const attachment = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_own/attachments/resource_public_1/versions/resource_version_public_1/download",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(attachment.statusCode).toBe(200);
+    const unrelated = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_other/attachments/resource_public_1/versions/resource_version_public_1/download",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(unrelated.statusCode).toBe(404);
+    cloudEnabled = true;
     grantedScopes = ["runs:create"];
     const uploadRequest = {
       method: "POST" as const,

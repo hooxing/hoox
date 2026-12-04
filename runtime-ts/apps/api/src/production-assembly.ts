@@ -266,6 +266,8 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           skillCenter: new SkillCenterService(persistence.skillCenter),
           resourceFilesystem: {
             catalog: persistence.resourceFilesystem,
+            resolveCloudDownload: (input) =>
+              persistence.resourceFilesystem.resolveCloudDownload(input),
             threadAttachments: persistence.resourceFilesystem,
             capabilities: resourceFilesystemCapabilities,
             ...(configuration.historyFilesystemEnabled

@@ -14,6 +14,11 @@ import {
 } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
+import {
+  requireCloudDrive,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
 
 interface UploadedResourceRow {
@@ -41,6 +46,8 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
   ): Promise<ResourceUploadCommitResult> {
     try {
       return await withTenantTransaction(this.pool, input.context, async (client) => {
+        await requireTeamTenantRuntime(client, input.context.tenantId, false);
+        if (input.source === "cloud-drive") await requireCloudDrive(client, true);
         if (!(await hasActiveMembership(client, input.context.tenantId, input.context.userId))) {
           return { outcome: "not_authorized" as const };
         }
@@ -57,6 +64,7 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
         });
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof TransactionCommitUnknownError) {
         const resolved = await this.resolveUnknown(input);
         if (resolved !== undefined) return resolved;
@@ -74,12 +82,15 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
         this.pool,
         input.context,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.context.tenantId, false);
+          if (input.source === "cloud-drive") await requireCloudDrive(client, false);
           const existing = await findUpload(client, input.context.tenantId, input.resourceId);
           return existing === undefined ? undefined : replay(input, existing);
         },
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "解析上传 Resource 提交结果");
     }
   }

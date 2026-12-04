@@ -1331,6 +1331,41 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
     await expect(
       filesystem.listRecentDirectories({ tenantId: tenantB.scope.tenantId }),
     ).resolves.toEqual([]);
+    const download = {
+      tenantId: tenantA.scope.tenantId,
+      resourceId: input.resourceId,
+      versionId: input.resourceVersionId,
+    };
+    await expect(filesystem.resolveCloudDownload(download)).resolves.toMatchObject({
+      resourceId: input.resourceId,
+    });
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=false`);
+    try {
+      await expect(filesystem.resolveCloudDownload(download)).rejects.toMatchObject({
+        feature: "cloudDrive",
+      });
+      await expect(filesystem.resolveLibraryFile(download)).rejects.toMatchObject({
+        feature: "cloudDrive",
+      });
+      await expect(filesystem.resolveThreadAttachment(attachment)).resolves.toMatchObject({
+        resourceId: input.resourceId,
+      });
+      await expect(
+        withTenantTransaction(runtime, tenantA.scope, (client) =>
+          client.query("SELECT enabled FROM user_app_cloud_drive_gate"),
+        ),
+      ).resolves.toMatchObject({ rows: [{ enabled: false }] });
+      await expect(
+        withTenantTransaction(runtime, tenantA.scope, (client) =>
+          client.query("UPDATE user_app_feature_settings SET cloud_drive=true"),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET cloud_drive=true`);
+    }
+    await expect(filesystem.resolveCloudDownload(download)).resolves.toMatchObject({
+      resourceId: input.resourceId,
+    });
     await admin.query(
       `UPDATE "${schema}".runs SET origin='evaluation' WHERE tenant_id=$1 AND id=$2`,
       [tenantA.scope.tenantId, tenantA.runId],

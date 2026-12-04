@@ -14,7 +14,11 @@ import {
 } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
-import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import {
+  requireCloudDrive,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { withTenantTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 
@@ -101,6 +105,26 @@ export class PgResourceFilesystemCatalog
     }
   }
 
+  async resolveCloudDownload(
+    input: Parameters<ResourceFilesystemCatalog["resolve"]>[0],
+  ): Promise<ResourceFilesystemFile | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
+          return findFile(client, input);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, "解析无对话范围的文件下载");
+    }
+  }
+
   async resolveThreadAttachment(
     input: Parameters<ThreadAttachmentFilesystemCatalog["resolveThreadAttachment"]>[0],
   ): Promise<ResourceFilesystemFile | undefined> {
@@ -182,6 +206,8 @@ export class PgResourceFilesystemCatalog
         this.pool,
         input,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
           if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
           const rows = await client.query<HistoryDirectoryRow>(
             `SELECT directory.thread_id,directory.directory_name,
@@ -330,6 +356,7 @@ export class PgResourceFilesystemCatalog
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "浏览历史文件");
     }
   }
@@ -342,6 +369,8 @@ export class PgResourceFilesystemCatalog
         this.pool,
         input,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.tenantId, false);
+          await requireCloudDrive(client, false);
           if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
           const result = await client.query<HistoryFileRow>(
             `${historyFileQuery}
@@ -356,6 +385,7 @@ export class PgResourceFilesystemCatalog
         { readOnly: true },
       );
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "解析历史文件下载");
     }
   }

@@ -1,5 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { glob, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parseS3ConditionalWrite } from "../runtime-ts/packages/persistence/src/s3-compatibility.js";
+import { objectStorageEnvironmentFields } from "../runtime-ts/packages/process-runtime/src/object-storage-environment.js";
 import {
   expectedEnvironmentKeys,
   optionalEnvironmentKeys,
@@ -73,7 +77,59 @@ function validExample(): string {
     .join("\n");
 }
 
+const objectStorageFields = objectStorageEnvironmentFields(parseS3ConditionalWrite);
+
+it("共用 S3 字段的键与必填范围符合开发部署契约", () => {
+  const processKeys = (keys: readonly string[]) =>
+    keys
+      .filter(
+        (key) =>
+          key.startsWith("S3_") && key !== "S3_DOCKER_ENDPOINT" && key !== "S3_PUBLIC_ENDPOINT",
+      )
+      .sort();
+  const fields = Object.entries(objectStorageFields);
+  expect(
+    fields
+      .filter(([, field]) => field.requiredIn.size > 0)
+      .map(([key, field]) => {
+        expect([...field.requiredIn].sort()).toEqual(["development", "production", "test"]);
+        return key;
+      })
+      .sort(),
+  ).toEqual(processKeys(expectedEnvironmentKeys));
+  expect(
+    fields
+      .filter(([, field]) => field.requiredIn.size === 0)
+      .map(([key]) => key)
+      .sort(),
+  ).toEqual(processKeys(optionalEnvironmentKeys));
+  expect(fields.filter(([, field]) => field.secret).map(([key]) => key)).toEqual([
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+  ]);
+});
+
+it("进程入口不得重复声明共用 S3 字段", async () => {
+  const apps = fileURLToPath(new URL("../runtime-ts/apps/", import.meta.url));
+  const fields = new RegExp(
+    `^\\s*(?:["'])?(?:${Object.keys(objectStorageFields).join("|")})(?:["'])?\\s*:`,
+    "mu",
+  );
+  const exceptions = new Set([
+    // 等 #176 合并后迁移后台 S3 schema 并删除本例外（E21）。
+    "admin-control-api/src/process-entry.ts",
+  ]);
+  let checked = 0;
+  for await (const entry of glob("*/src/process-entry.ts", { cwd: apps })) {
+    if (exceptions.has(entry.replaceAll("\\", "/"))) continue;
+    expect(await readFile(join(apps, entry), "utf8"), entry).not.toMatch(fields);
+    checked += 1;
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
 it.each(["if-none-match", "oss-forbid-overwrite"])("可选 S3 条件写入枚举：%s", (mode) => {
+  expect(objectStorageFields.S3_CONDITIONAL_WRITE.parse(mode)).toBe(mode);
   expect(
     validateEnvironmentExample(
       validExample().replace("S3_CONDITIONAL_WRITE=if-none-match", `S3_CONDITIONAL_WRITE=${mode}`),
@@ -82,6 +138,9 @@ it.each(["if-none-match", "oss-forbid-overwrite"])("可选 S3 条件写入枚举
 });
 
 it("S3 条件写入覆盖可省略但不能为无效值", () => {
+  expect(() => objectStorageFields.S3_CONDITIONAL_WRITE.parse("invalid-placeholder")).toThrow(
+    "S3 条件写入方式无效",
+  );
   expect(
     validateEnvironmentExample(validExample().replace("S3_CONDITIONAL_WRITE=if-none-match", "")),
   ).toEqual([]);

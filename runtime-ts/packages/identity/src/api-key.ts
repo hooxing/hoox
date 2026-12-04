@@ -1,5 +1,5 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ApiKeyScope, TenantId, UserId } from "@hoox/domain";
+import { createHash, randomBytes } from "node:crypto";
+import { type ApiKeyScope, bytesEqualConstantTime, type TenantId, type UserId } from "@hoox/domain";
 
 export type AuthPrincipalKind = "human" | "integration" | "end_user";
 
@@ -44,5 +44,5 @@ export function hashApiKey(token: string): Buffer {
 }
 
 export function apiKeyHashesMatch(left: Uint8Array, right: Uint8Array): boolean {
-  return left.byteLength === right.byteLength && timingSafeEqual(left, right);
+  return bytesEqualConstantTime(left, right);
 }

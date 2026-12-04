@@ -169,6 +169,26 @@ function sandboxHarness(
 }
 
 describe("Run Worker 双栅栏与恢复状态机", () => {
+  it("已受理的租户显式 Skill 停用时不会替换为普通会话", async () => {
+    const h = harness([new ScriptedAgentSession(successfulEvents)]);
+    const claim = h.persistence.claim.bind(h.persistence);
+    vi.spyOn(h.persistence, "claim").mockImplementation(async (input) => {
+      const result = await claim(input);
+      return result.outcome === "claimed"
+        ? { ...result, snapshot: { ...result.snapshot, explicitSkillDisabled: true } }
+        : result;
+    });
+
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "failed" });
+    expect(h.factory.createCount).toBe(0);
+    expect(h.persistence.permits).toEqual([]);
+    expect(h.persistence.mutationCommands.flatMap(({ events }) => events)).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({ code: "EXPLICIT_SKILL_DISABLED" }),
+      }),
+    );
+  });
+
   it("纯文本回答不 acquire、materialize、verify 或 settle Sandbox", async () => {
     const seed = fakeSeed("no-sandbox");
     const h = harness([new ScriptedAgentSession(successfulEvents)], seed);

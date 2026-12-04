@@ -109,13 +109,6 @@ const warning = {
   batchId: "batch_warning",
   passRate: 0.8,
 } satisfies EvaluationGateDecision;
-const staleRule = {
-  suiteId: summary.suiteId,
-  mode: "block",
-  minimumPassRateBps: 9500,
-  suiteVersion: 7,
-  state: "stale",
-} satisfies EvaluationGateDecision;
 
 export const evaluationRedesignFixtures = {
   suiteVisible: {
@@ -222,11 +215,6 @@ export const evaluationRedesignFixtures = {
       evaluationGateWarnings: [warning],
     },
   } satisfies EvaluationRedesignResponse<"publishRevision">,
-  publishBlocked: {
-    ...envelope,
-    error: { code: "EVALUATION_GATES_BLOCKED", message: "有阻断规则未满足", retryable: false },
-    details: { definitionId: "agent_refund", revisionId: "rev_draft", rules: [staleRule] },
-  } satisfies EvaluationRedesignErrorEnvelope,
   matrix: {
     ...envelope,
     data: {

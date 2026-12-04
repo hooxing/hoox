@@ -25,7 +25,6 @@ describe("评测改版接口契约", () => {
       [routes.getMatrix.response, fixtures.matrix],
       [routes.publishRevision.response, fixtures.publishWithWarnings],
       [EvaluationRedesignErrorEnvelopeSchema, fixtures.versionConflict],
-      [EvaluationRedesignErrorEnvelopeSchema, fixtures.publishBlocked],
     ] as const) {
       expect(TypeCompiler.Compile(schema).Check(JSON.parse(JSON.stringify(fixture)))).toBe(true);
     }

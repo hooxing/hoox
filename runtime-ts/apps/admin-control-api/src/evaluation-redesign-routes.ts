@@ -62,7 +62,6 @@ const failure = {
   FORBIDDEN: [403, "没有该评测操作所需的权限"],
   NOT_FOUND: [404, "评测对象不存在"],
   CONFLICT: [409, "评测对象版本、状态或请求键冲突"],
-  EVALUATION_GATES_BLOCKED: [409, "未达到 Agent 发布门槛"],
   PAYLOAD_TOO_LARGE: [413, "评测请求超过受理限制"],
   UNSUPPORTED_MEDIA_TYPE: [415, "不支持的评测请求媒体类型"],
   INTERNAL: [500, "评测操作失败"],

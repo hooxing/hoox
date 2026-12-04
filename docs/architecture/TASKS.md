@@ -37,7 +37,7 @@
 | F10 · 完成（前端分片） | 管理端 `AgentPublishGateModal`（别名）、`formatBpsAsPercent`、`gateStateInfo` 与用户端 `canCreateThread` 在定义后无引用；其余约 23 个 knip 导出仍被本文件内部使用 | 删除或去掉导出／保留 → 删除 4 个死符号及其别名；23 个内部辅助保留原样（去导出无收益）；`AgentPublishModal` 本体仍被发布页引用，只删别名 | 外观与行为零变化，无测试或样式引用；低/低，详见下方五问 |
 | F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
 | F12 · 价值不明（前端分片） | 用户端 `formatDate` 对非法时间戳会抛 `RangeError`（管理端同类显示“—”）；`lastFileAt` 在服务端 DTO 受 IsoTimestampSchema 约束，客户端不做解析，未观察到故障 | 加兜底／不改 → 不改；若需防御，作为独立缺陷另开评估 | 仅在数据异常时崩溃，无已发生证据；低/低 |
-| F13 · 待决定（前端分片，需协议与 owner 确认） | 协议和客户端仍识别 `EVALUATION_GATES_BLOCKED`（409）并提示“发布未生效”，`isGatesBlockedError` 只被 API 测试引用；仓库中未找到服务端发出该码的位置（门槛已下线，见 `agent-definition.md`） | 保留／删除错误码映射与测试 → 保留；删除需同步协议 schema 与测试断言，不在前端单独改 | 不改外部契约前不删；低/中 |
+| F13 · 完成 | 发布门槛已下线；服务端只剩旧阻断错误的类型和映射，没有发出路径 | 主人批准删除旧错误码，同步移除协议分支、客户端识别与文案、对应夹具 | 仍用 `409 CONFLICT` 报告真实发布冲突；评测只作参考，见[现状](agent-definition.md#发布与评测参考) |
 
 ## 待主人确认
 
@@ -106,7 +106,7 @@
 4. 更省的办法：去掉 23 个内部辅助的 `export` 只会减少 knip 报告，不影响运行或维护，本批不做。`AgentPublishGateModal` 保留为别名也可以，但它名字仍指向门槛，继续保留没有收益。
 5. 不做的后果：源码继续暗示“门槛仍存在”，读者可能恢复已下线的展示；运行行为本身不受影响。
 
-结论：删除 4 个死符号；`EvaluationGateDecision` 类型及 `isGatesBlockedError` 保留。后者只被 `evaluation-redesign-api.test.ts` 引用，但它识别的 `EVALUATION_GATES_BLOCKED`（409）仍在 `admin-control-api`、协议和客户端错误文案中存在，属于服务端与协议的待决定范围（候选 F13，本批不改）。
+结论：本批删除 4 个死符号，保留 `EvaluationGateDecision` 类型；旧阻断错误的客户端识别随后由 F13 删除。
 
 ### E13 开工前价值审查
 

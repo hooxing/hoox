@@ -1,7 +1,6 @@
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
-  EvaluationGateDecision,
   EvaluationRedesignAssertion,
   EvaluationSuiteDetail,
 } from "@hoox/protocol";
@@ -61,22 +60,6 @@ export function isAttachmentsConfirmConflict(
     error.details !== undefined &&
     "kind" in error.details &&
     error.details.kind === "attachments_require_confirmation"
-  );
-}
-
-export function isGatesBlockedError(error: unknown): error is EvaluationRedesignApiError & {
-  readonly details: {
-    readonly definitionId: string;
-    readonly revisionId: string;
-    readonly rules: readonly EvaluationGateDecision[];
-  };
-} {
-  return (
-    error instanceof EvaluationRedesignApiError &&
-    error.status === 409 &&
-    error.code === "EVALUATION_GATES_BLOCKED" &&
-    error.details !== undefined &&
-    "rules" in error.details
   );
 }
 

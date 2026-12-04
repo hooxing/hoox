@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 协议清理：F13 下线旧发布阻断错误（2026-12-03）
+
+- 从 `main@deb82964` 开工。核对旧错误码、`EvaluationRedesignError` 构造调用和实际发布事务：只有错误映射和类型残留，无服务端发出路径。删除协议结构、服务端映射、管理端专用提示与识别、旧夹具，不改迁移或其他错误码。
+- 发布冲突仍走通用 `409 CONFLICT`；管理端测试断言保留原错误码、不可重试标志和刷新提示。
+- 根目录 `format:check`、`lint`（仅既有诊断）、`typecheck` 与 `git diff --check` 通过；Protocol、Admin Control、Admin Control API 和 Admin Web 共 62 个测试文件、617 个用例通过。
+
 ## 前端分片：第 4 批（E12 开发代理归并价值审查，2026-12-03）
 
 - 从 `main@94c21425` 开工。核对 `apps/web` 与 `apps/admin-web` 的 `vite.config.ts`：内部 API 放行门控 `bypassInternalApi` 与安装来源标记 `preserveInstallationSource` 两处逐字一致。双份门控的修改记录只有 `878c578f` 与 `6002284c` 两次；生产由静态服务与 nginx 的 `/api/internal` 规则独立门控，代理只影响本地开发与 preview。
@@ -29,7 +35,7 @@
 ## 前端分片：第 3 批（F10 死符号删除，2026-12-03）
 
 - 从 `main@b0679e08` 开工。依据 `65a21f2f` 的“下线发布门槛”决定，核对 `AgentPublishGateModal`、`formatBpsAsPercent`、`gateStateInfo`、`canCreateThread` 在 `runtime-ts/apps` 全部源码与测试中无引用，并用 `git log -S` 确认各自最后一个调用方已移除。删除这 4 个符号（管理端 `agent-evaluation-gates.tsx`、`evaluation-redesign-session.tsx`，用户端 `workspace-view.tsx`），共 44 行；无样式、夹具或测试需同时删除。
-- 保留 `isGatesBlockedError` 与 `EvaluationGateDecision`：前者只被 API 测试引用，但对应的 `EVALUATION_GATES_BLOCKED` 仍在服务端错误映射与协议中，属于 F13 待决定范围；另 23 个仅因 `export` 被 knip 报告的内部辅助保持不变。
+- 本批保留 `EvaluationGateDecision` 及 23 个仅因 `export` 被 knip 报告的内部辅助；旧阻断错误的客户端识别随后由 F13 删除。
 - 验证：根目录 `format:check`、`lint`（仅既有警告，无错误）、`typecheck`（含递归构建）与 `git diff --check` 通过；admin-web 测试 29 个文件 298 个用例通过，web 测试 35 个文件 317 个用例通过，admin-web 生产构建通过。未改动测试断言。
 
 ## 第 3 批：Scheduler Sandbox 单飞轮询（2026-12-03）

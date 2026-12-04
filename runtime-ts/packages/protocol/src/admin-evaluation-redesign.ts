@@ -783,13 +783,8 @@ export const EvaluationVersionConflictEnvelopeSchema = detailedError(
     strict,
   ),
 );
-export const EvaluationGatesBlockedEnvelopeSchema = detailedError(
-  "EVALUATION_GATES_BLOCKED",
-  Type.Object({ ...Target.properties, rules: GateDecisions }, strict),
-);
 export const EvaluationRedesignErrorEnvelopeSchema = Type.Union([
   EvaluationVersionConflictEnvelopeSchema,
-  EvaluationGatesBlockedEnvelopeSchema,
   detailedError(
     "CONFLICT",
     Type.Object(

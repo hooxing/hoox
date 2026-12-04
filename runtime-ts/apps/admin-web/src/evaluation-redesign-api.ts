@@ -190,12 +190,7 @@ interface RawErrorEnvelope {
   readonly details?: EvaluationRedesignErrorDetails;
 }
 
-function safeStatusMessage(
-  status: number,
-  code?: string,
-  details?: EvaluationRedesignErrorDetails,
-): string {
-  if (code === "EVALUATION_GATES_BLOCKED") return "存在未满足的阻断发布门槛，发布未生效。";
+function safeStatusMessage(status: number, details?: EvaluationRedesignErrorDetails): string {
   if (details && typeof details === "object" && "kind" in details) {
     if (details.kind === "content_version") {
       return `评测集内容版本已更新至 v${details.currentContentVersion}，请先核对后再重试。`;
@@ -335,7 +330,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
         failure?.error?.message !== undefined &&
         !(details && "kind" in details && details.kind === "invalid_case_file")
           ? failure.error.message
-          : safeStatusMessage(response.status, code, details);
+          : safeStatusMessage(response.status, details);
       throw new EvaluationRedesignApiError(message, response.status, retryable, code, details);
     }
     if (typeof parsed !== "object" || parsed === null || !("data" in parsed)) {
@@ -450,7 +445,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       const details = failure?.details;
       const retryable = failure?.error?.retryable ?? response.status >= 500;
       throw new EvaluationRedesignApiError(
-        safeStatusMessage(response.status, code, details),
+        safeStatusMessage(response.status, details),
         response.status,
         retryable,
         code,
@@ -544,7 +539,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       const parsed: unknown = await response.json().catch(() => undefined);
       const failure = parsed as RawErrorEnvelope | undefined;
       throw new EvaluationRedesignApiError(
-        safeStatusMessage(response.status, failure?.error?.code, failure?.details),
+        safeStatusMessage(response.status, failure?.details),
         response.status,
         failure?.error?.retryable ?? response.status >= 500,
         failure?.error?.code,

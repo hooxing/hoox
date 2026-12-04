@@ -79,6 +79,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [72, "team_invitation_mail_configuration_projection"],
   [73, "unify_canonical_json"],
   [74, "canonical_command_digests"],
+  [75, "canonical_remaining_receipts"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

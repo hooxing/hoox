@@ -8239,7 +8239,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const migrations = await loadMigrations();
       const cutover = migrations.find((migration) => migration.name === "unify_canonical_json");
       const commandCutover = migrations.find(
-        (migration) => migration.name === "canonical_command_digests",
+        (migration) => migration.name === "canonical_remaining_receipts",
       );
       if (cutover === undefined || commandCutover === undefined)
         throw new Error("缺少规范摘要迁移");
@@ -8279,6 +8279,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run',1,now()+interval '5 minutes');
         INSERT INTO run_claims(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at)
           VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run','worker','canonical_claim',1,1,now()+interval '5 minutes');
+        INSERT INTO runtime_agent_threads(tenant_id,thread_id,run_id,attempt_id,agent_thread_id,canonical_path,kind)
+          VALUES ('canonical_tenant','canonical_thread','canonical_run','canonical_attempt','canonical_ptc_root','/root','root');
         INSERT INTO runtime_rollout_streams(tenant_id,thread_id,run_id,attempt_id,workspace_id,root_run_id,
           agent_thread_id,model_id,model_compatibility_hash,prompt_policy_hash,tool_schema_hash,skill_manifest_hash)
           VALUES ('canonical_tenant','canonical_thread','canonical_run','canonical_attempt','canonical_workspace',
@@ -8329,6 +8331,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           FROM agent_evaluation_suites WHERE id IN ('canonical_review','canonical_stale');
         INSERT INTO admin_control_commands(actor_user_id,idempotency_key,request_digest,response)
           VALUES ('canonical_user','legacy-control',repeat('a',64),'{}');
+        INSERT INTO identity_auth_commands(actor_user_id,idempotency_key,request_digest,response)
+          VALUES ('canonical_user','legacy-identity',repeat('a',64),'{}');
         INSERT INTO api_idempotency_records(tenant_id,user_id,operation,idempotency_key,request_hash,run_id)
           VALUES ('canonical_tenant','canonical_user','run.create','legacy-client',repeat('a',64),'canonical_run');
         INSERT INTO platform_branding_audits(request_id,actor_user_id,input_digest,generation)
@@ -8337,6 +8341,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           requested_mode,state,disposition,queued_run_id,queue_sequence,input_sequence,input_text,body_digest,body_size_bytes)
           VALUES ('canonical_tenant','canonical_thread','canonical_receipt','legacy-client',repeat('a',64),
             'follow_up','pending','queued','canonical_run',1,1,'demo text',repeat('b',64),9);
+        INSERT INTO thread_input_receipts(tenant_id,thread_id,receipt_id,client_request_id,request_digest,
+          requested_mode,state,disposition,target_run_id,target_turn_id,input_sequence,input_text,body_digest,body_size_bytes)
+          VALUES ('canonical_tenant','canonical_thread','canonical_steer','legacy-steer',repeat('a',64),
+            'steer','pending','pending_steer','canonical_run','turn-1',2,'demo steer',repeat('b',64),10);
       `);
       const {
         rows: [snapshot],
@@ -8396,9 +8404,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const commandState = await seed.query(`
         SELECT (SELECT count(*)::int FROM admin_control_commands) AS admin_commands,
           (SELECT count(*)::int FROM api_idempotency_records) AS api_receipts,
+          (SELECT count(*)::int FROM identity_auth_commands) AS identity_commands,
           (SELECT legacy_request_digest FROM platform_branding_audits WHERE request_id='legacy-brand') AS branding_legacy,
           (SELECT legacy_request_digest FROM thread_input_receipts WHERE receipt_id='canonical_receipt') AS input_legacy,
           (SELECT input_text FROM thread_input_receipts WHERE receipt_id='canonical_receipt') AS input_text,
+          (SELECT legacy_request_digest FROM thread_input_receipts WHERE receipt_id='canonical_steer') AS steer_legacy,
+          (SELECT disposition FROM thread_input_receipts WHERE receipt_id='canonical_steer') AS steer_disposition,
           configuration,configuration_digest,
           (SELECT count(*)::int FROM admin_control_config_revisions WHERE object_key='canonical-provider'
            AND configuration_digest=provider.configuration_digest) AS matching_revisions,
@@ -8410,8 +8421,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         {
           admin_commands: 0,
           api_receipts: 0,
+          identity_commands: 0,
           branding_legacy: true,
           input_legacy: true,
+          steer_legacy: true,
+          steer_disposition: "pending_steer",
           input_text: "demo text",
           configuration: provider,
           matching_revisions: 2,
@@ -11977,7 +11991,6 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       }
       await migrateUp(target.pool, { ...target.context, directory: previous });
       const core = new PgCoreRepositories(appPool);
-      const routing = new PgThreadInputRouting(appPool);
       const fixtures = [];
       for (const exact of [true, false]) {
         const f = await createThreadFixture(`schedule_upgrade_${exact}`, core);
@@ -12016,27 +12029,33 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           now: timestamp(5),
         });
         const inputText = scheduledTaskInputText({ name, instruction });
-        const accepted = await routing.submit({
-          scope: f.scope,
-          thread: f.thread,
-          fallbackRun: run,
-          inputText,
-          attachments: [],
-          mode: "follow_up",
-          fallbackToFollowUp: true,
-          idempotency: {
-            key: `automation.${occurrenceId}`,
-            requestHash: exact
-              ? digestCanonical([taskId, occurrenceId, inputText])
-              : "2".repeat(64),
-          },
-        });
-        if (accepted.outcome !== "accepted") throw new Error(`旧输入未受理：${accepted.outcome}`);
-        fixtures.push({ f, exact, run, receipt: accepted.receipt });
+        await expect(core.runs.create(f.scope, run)).resolves.toMatchObject({ outcome: "created" });
+        const receiptId = `receipt-schedule-upgrade-${exact}`;
+        // 夹具针对 0061；当前路由期望后续迁移新增的重放标记。
+        await withTenantTransaction(appPool, f.scope, (client) =>
+          client.query(
+            `INSERT INTO thread_input_receipts(tenant_id,thread_id,receipt_id,client_request_id,
+              request_digest,requested_mode,state,disposition,queued_run_id,queue_sequence,input_sequence,
+              input_text,body_digest,body_size_bytes)
+             VALUES($1,$2,$3,$4,$5,'follow_up','pending','queued',$6,1,1,$7,$8,$9)`,
+            [
+              f.tenant.id,
+              f.thread.id,
+              receiptId,
+              `automation.${occurrenceId}`,
+              exact ? digestCanonical([taskId, occurrenceId, inputText]) : "2".repeat(64),
+              run.id,
+              inputText,
+              "3".repeat(64),
+              Buffer.byteLength(inputText, "utf8"),
+            ],
+          ),
+        );
+        fixtures.push({ f, exact, run, receiptId });
       }
       await migrateUp(target.pool, target.context);
       await migrateUp(target.pool, target.context);
-      for (const { f, exact, run, receipt } of fixtures) {
+      for (const { f, exact, run, receiptId } of fixtures) {
         const linked = await withTenantTransaction(appPool, f.scope, (client) =>
           client.query(
             "SELECT state,run_id,receipt_id FROM scheduled_task_occurrences WHERE tenant_id=$1",
@@ -12045,9 +12064,16 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         );
         expect(linked.rows).toEqual([
           exact
-            ? { state: "enqueued", run_id: run.id, receipt_id: receipt.receiptId }
+            ? { state: "enqueued", run_id: run.id, receipt_id: receiptId }
             : { state: "dispatching", run_id: null, receipt_id: null },
         ]);
+        const storedReceipt = await withTenantTransaction(appPool, f.scope, (client) =>
+          client.query(
+            "SELECT legacy_request_digest FROM thread_input_receipts WHERE receipt_id=$1",
+            [receiptId],
+          ),
+        );
+        expect(storedReceipt.rows).toEqual([{ legacy_request_digest: !exact }]);
       }
     } finally {
       await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);

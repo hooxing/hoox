@@ -45,12 +45,25 @@ const serializerName =
   /^(?:canonical(?:Json(?:Stringify)?|Stringify|Value|ProtocolValue|Revision|Digest)?|stable(?:Json(?:Stringify)?|Stringify|Value|Digest)|digest(?:Canonical|ProtocolValue))$/iu;
 const hashName = /^(?:digest|sha(?:256|512)(?:Hex|Bytes)?|hash(?:String|Text|Bytes|Hex)?)$/iu;
 
-function* sources(directory: string): Iterable<string> {
+const ignoredDirectories = new Set([
+  ".git",
+  ".agents",
+  ".tmp",
+  ".next",
+  ".turbo",
+  "node_modules",
+  "dist",
+  "coverage",
+  "third_party",
+]);
+
+function* sources(directory = ""): Iterable<string> {
   for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
-    const path = `${directory}/${entry.name}`;
+    const path = directory === "" ? entry.name : `${directory}/${entry.name}`;
     if (
       entry.isDirectory() &&
-      !["node_modules", "dist", "coverage", ".next", ".turbo"].includes(entry.name)
+      !ignoredDirectories.has(entry.name) &&
+      path !== "runtime-ts/vendor"
     ) {
       yield* sources(path);
     } else if (entry.isFile() && /\.[cm]?[jt]sx?$/u.test(entry.name)) {
@@ -230,7 +243,7 @@ function duplicateSerializers(text: string, file = "source.ts"): string[] {
 }
 
 it("仅有 domain 负责规范 JSON 序列化和摘要", () => {
-  const files = ["runtime-ts", "scripts", "tests"].flatMap((directory) => [...sources(directory)]);
+  const files = [...sources()];
   expect(files).toContain(owner);
   const found = files
     .filter((file) => file !== owner)
@@ -250,7 +263,8 @@ it("拒绝改名的排序器、声明式摘要和直接或经中间变量的 JSO
     const order = (value) => Object.fromEntries(Object.entries(value).sort().map(([k, v]) => [k, order(v)]));
     function digestProtocolValue(value) { return hash(value); }
     function normalizeRequired(value) { return value.required.sort(); }
-    const raw = createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    import { createHash as checksum } from "node:crypto";
+    const raw = checksum("sha256").update(JSON.stringify(value)).digest("hex");
     const worker = { save(value) {
       const serialized = JSON.stringify(value);
       const bytes = Buffer.from(serialized);

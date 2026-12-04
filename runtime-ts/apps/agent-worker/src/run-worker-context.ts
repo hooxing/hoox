@@ -62,6 +62,7 @@ export interface ExecutionContext {
   abortPromise?: Promise<void>;
   abortSession?: () => Promise<void>;
   threadSandboxLease?: ThreadSandboxLeaseRefV1;
+  sandboxPreparation?: "pending" | "unknown";
 }
 
 export interface ToolStartedGate {

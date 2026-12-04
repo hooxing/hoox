@@ -630,7 +630,12 @@ export interface RuntimeMutation {
   readonly expectedProjectionVersion?: number;
   /** 只携带验证内容；Revision、Workspace 及时间均由事务内单次 DB now 构造。 */
   readonly workspaceChange?: ValidatedWorkspaceChange;
-  readonly nextRunStatus?: Extract<RunStatus, "waiting" | "succeeded" | "failed" | "cancelled">;
+  readonly nextRunStatus?: Extract<
+    RunStatus,
+    "queued" | "waiting" | "succeeded" | "failed" | "cancelled"
+  >;
+  /** 仅当数据库证明本 Attempt 尚未开始新外部动作时，原子释放栅栏并保留队列位置。 */
+  readonly pauseForFeaturePolicy?: true;
   readonly releaseFences?: boolean;
   /** 与 Attempt/Workspace/terminal 状态在同一 Thread writer 事务中追加。 */
   readonly threadContextAppend?: ThreadContextAppendCommandV1;
@@ -727,6 +732,7 @@ export type RuntimeMutationResult =
     }
   | {
       readonly outcome:
+        | "feature_pause_unsafe"
         | "fence_lost"
         | "conflict"
         | "unavailable"

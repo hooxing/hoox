@@ -953,6 +953,12 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             throw new Error("Sandbox create 的 Attempt 栅栏已失效");
           }
           const key = await this.resourcePolicyKey(client, input.scope);
+          // 并发暂停若用了创建意图提交前的 SERIALIZABLE 快照，必须重试再证明可回队。
+          await client.query(
+            `UPDATE execution_attempts SET updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND attempt_id=$2`,
+            [input.scope.tenantId, input.attemptId],
+          );
           await client.query(
             `INSERT INTO sandbox_lifecycle_effects(
                tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,

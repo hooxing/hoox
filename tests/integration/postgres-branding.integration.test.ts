@@ -139,7 +139,7 @@ describe("PostgreSQL 平台品牌", () => {
         ...DEFAULT_BRANDING,
         productName: "定制平台",
         primaryColor: "#ffff00",
-        hiddenModules: ["team_spaces" as const],
+        hiddenModules: ["team_spaces" as const, "artifacts" as const],
         footerLinks: [{ text: "支持", url: "https://example.invalid/help" }],
       },
     };
@@ -151,7 +151,10 @@ describe("PostgreSQL 平台品牌", () => {
     await expect(
       repository.save("brand_admin", { ...input, requestId: "branding_stale" }),
     ).rejects.toMatchObject({ kind: "conflict" });
-    expect(await new PgPublicBrandingRepository(runtime).read()).toEqual(input.configuration);
+    expect(await new PgPublicBrandingRepository(runtime).read()).toEqual({
+      ...input.configuration,
+      hiddenModules: ["artifacts"],
+    });
     const audit = await migrator.query(
       "SELECT actor_user_id,generation FROM platform_branding_audits",
     );

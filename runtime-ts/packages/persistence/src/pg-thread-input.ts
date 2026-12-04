@@ -14,6 +14,7 @@ import {
   requireUserAppEnabled,
 } from "./pg-run-agent-snapshot.js";
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
+import { bindDirectAttachmentUploads, hasCurrentThreadInputFiles } from "./pg-thread-file-scope.js";
 import {
   activateNextThreadRun,
   LegacyRunDrainRequiredError,
@@ -180,8 +181,10 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
         input.scope,
         async (client) => {
           await requireTeamTenantRuntime(client, input.scope.tenantId, true);
-          const recordHistory =
-            this.historyFilesystemEnabled && (await readCloudDriveGate(client, true));
+          const cloudDriveEnabled =
+            (this.historyFilesystemEnabled || input.attachments.length > 0) &&
+            (await readCloudDriveGate(client, true));
+          const recordHistory = this.historyFilesystemEnabled && cloudDriveEnabled;
           const membership = await client.query<{ readonly status: string }>(
             `SELECT status FROM memberships
               WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
@@ -234,6 +237,18 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             [input.scope.tenantId, input.thread.id],
           );
           if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;
+          if (
+            input.attachments.length > 0 &&
+            !cloudDriveEnabled &&
+            !(await hasCurrentThreadInputFiles(client, {
+              tenantId: input.scope.tenantId,
+              threadId: input.thread.id,
+              userId: input.scope.userId,
+              attachmentsJson,
+            }))
+          ) {
+            throw new UserAppFeatureDisabledError("cloudDrive");
+          }
           let head = await lockOrCreateThreadExecutionHead(
             client,
             input.scope.tenantId,
@@ -442,6 +457,13 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             });
           }
 
+          if (action !== "reject" && input.attachments.length > 0) {
+            await bindDirectAttachmentUploads(client, {
+              tenantId: input.scope.tenantId,
+              threadId: input.thread.id,
+              attachmentsJson,
+            });
+          }
           if (recordHistory && action !== "reject" && input.attachments.length > 0) {
             await upsertHistoryFiles(client, {
               tenantId: input.scope.tenantId,

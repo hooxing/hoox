@@ -179,6 +179,7 @@ export function projectAutomationUpdateError(error: unknown): Readonly<{
 export interface PromptImageLoaderPort {
   load(input: {
     readonly tenantId: TenantId;
+    readonly threadId: string;
     readonly attachments: readonly UserInputAttachmentReference[];
   }): Promise<PreparedAgentUserInput["images"]>;
 }
@@ -391,6 +392,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         }
         images = await this.promptImages.load({
           tenantId: input.scope.tenantId,
+          threadId: input.scope.threadId,
           attachments: userInput.attachments,
         });
       }

@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { bytesEqualConstantTime } from "@hoox/domain";
 
 export interface InstallationRepository {
   initialized(): Promise<boolean>;
@@ -19,7 +19,7 @@ export function installationAccessAllowed(input: {
   if (input.configuredToken !== undefined) {
     const expected = Buffer.from(input.configuredToken);
     const actual = Buffer.from(input.suppliedToken ?? "");
-    return expected.length === actual.length && timingSafeEqual(expected, actual);
+    return bytesEqualConstantTime(expected, actual);
   }
   // 本地自动初始化仅对直接回环访问开放；生产或经代理的安装必须证明部署令牌。
   if (input.runtimeEnvironment === "production" || input.forwarded) return false;

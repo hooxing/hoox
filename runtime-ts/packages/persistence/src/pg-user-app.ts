@@ -5,7 +5,7 @@ import type {
   SaveUserAppRequest,
 } from "@hoox/protocol";
 import type { Pool, PoolClient } from "pg";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { hasPgErrorCode, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTransaction } from "./postgres.js";
 
 export class UserAppSettingsError extends Error {
@@ -119,12 +119,7 @@ export class PgUserAppRepository {
 
 function mapUserAppError(error: unknown, operation: string): Error {
   if (error instanceof UserAppSettingsError) return error;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error.code === "55P03" || error.code === "57014")
-  ) {
+  if (hasPgErrorCode(error) && (error.code === "55P03" || error.code === "57014")) {
     return new PersistenceError("UNAVAILABLE", `${operation}暂时不可用`);
   }
   return mapPersistenceError(error, operation);

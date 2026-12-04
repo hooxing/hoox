@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { mapPersistenceError } from "./errors.js";
+import { isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 export type LocalAccountProfileRecord = {
@@ -91,15 +91,6 @@ function passwordRecord(row: AccountRow): LocalAccountPasswordRecord {
   };
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { readonly code?: unknown }).code === "23505"
-  );
-}
-
 async function setAuthenticationCandidate(
   client: PoolClient,
   name: "app.auth_email" | "app.auth_session_digest" | "app.auth_better_auth_user_id",
@@ -188,7 +179,7 @@ export class PgLocalAccountRepository implements LocalAccountRepository {
         },
       );
     } catch (error) {
-      if (isUniqueViolation(error)) return "conflict";
+      if (isPgUniqueViolation(error)) return "conflict";
       throw mapPersistenceError(error, "注册本地账号");
     }
   }
@@ -301,7 +292,7 @@ export class PgLocalAccountRepository implements LocalAccountRepository {
         });
       });
     } catch (error) {
-      if (isUniqueViolation(error)) return "conflict";
+      if (isPgUniqueViolation(error)) return "conflict";
       throw mapPersistenceError(error, "交换 Better Auth 身份");
     }
   }

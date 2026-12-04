@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import type { BlobStore, StableBlobGcPort, StableBlobRef } from "./blob-store.js";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { isPgUniqueViolation, mapPersistenceError, PersistenceError } from "./errors.js";
 import {
   type Pool,
   type PoolClient,
@@ -490,7 +490,7 @@ export class PgModelWireTraceRepository implements ModelWireTracePort {
     if (
       !(error instanceof TransactionCommitUnknownError) &&
       !committed &&
-      !isUniqueViolation(error)
+      !isPgUniqueViolation(error)
     ) {
       return undefined;
     }
@@ -773,7 +773,11 @@ export class PgModelWireTraceCleanupRepository {
       if (result.outcome === "replayed") return result;
       return await this.collectReleased(input, digest, result.deletedCount);
     } catch (error) {
-      if (error instanceof TransactionCommitUnknownError || committed || isUniqueViolation(error)) {
+      if (
+        error instanceof TransactionCommitUnknownError ||
+        committed ||
+        isPgUniqueViolation(error)
+      ) {
         try {
           const replay = await withTenantTransaction(
             this.pool,
@@ -1381,10 +1385,6 @@ function assertSameCommand(existing: PreparedCommand, expectedDigest: string): v
 
 function commandConflict(): PersistenceError {
   return new PersistenceError("CONFLICT", "模型网络诊断幂等键绑定了不同命令");
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
 function assertIdentity(input: {

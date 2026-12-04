@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
-import { mapPersistenceError, PersistenceUnavailableCause } from "./errors.js";
+import { coercedPgErrorCode, mapPersistenceError, PersistenceUnavailableCause } from "./errors.js";
 
 export interface PostgresPoolOptions {
   readonly connectionString: string;
@@ -206,15 +206,9 @@ export class TransactionCommitUnknownError extends PersistenceUnavailableCause {
   }
 }
 
-function postgresCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String(error.code)
-    : undefined;
-}
-
 /** 这些 SQLSTATE 明确表示数据库拒绝提交；连接/协议/超时错误一律保守视为结果未知。 */
 function commitWasDefinitelyRejected(error: unknown): boolean {
-  const code = postgresCode(error);
+  const code = coercedPgErrorCode(error);
   return (
     code !== undefined &&
     (/^23/u.test(code) || /^25/u.test(code) || code === "40001" || code === "40P01")
@@ -362,7 +356,7 @@ async function withRetriedTenantTransaction<T>(
       return await withTenantTransaction(pool, context, operation, { isolationLevel });
     } catch (error) {
       const retryDelay = transactionRetryDelaysMs[retry];
-      const code = postgresCode(error);
+      const code = coercedPgErrorCode(error);
       if ((code === "40001" || code === "40P01") && retryDelay !== undefined) {
         await new Promise<void>((resolve) => setTimeout(resolve, retryDelay));
         continue;

@@ -1,7 +1,7 @@
 import type { PromotionCapabilityVerifier, ResourceCatalog } from "@hoox/resource";
 import type { BlobStore } from "./blob-store.js";
-import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
 import { PersistenceError } from "./errors.js";
+import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
 import type { MigrationDownOptions, MigrationRecord } from "./migrations.js";
 import { migrateDown, migrateUp } from "./migrations.js";
 import {
@@ -62,6 +62,7 @@ import {
   probePostgres,
   withTenantTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 import { PgThreadContextReadRepository } from "./thread-context.js";
 import { PgThreadContinuityReadRepository } from "./thread-continuity.js";
 
@@ -288,10 +289,7 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
               sequence: Number(event.sequence),
               kind: event.kind,
               payload: event.payload,
-              occurredAt:
-                event.occurred_at instanceof Date
-                  ? event.occurred_at.toISOString()
-                  : new Date(event.occurred_at).toISOString(),
+              occurredAt: pgTimestamp(event.occurred_at),
             })),
           } as const;
         },
@@ -393,14 +391,8 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
               name: row.name,
               mediaType: row.media_type,
               sizeBytes: Number(row.size),
-              createdAt:
-                row.created_at instanceof Date
-                  ? row.created_at.toISOString()
-                  : new Date(row.created_at).toISOString(),
-              updatedAt:
-                row.updated_at instanceof Date
-                  ? row.updated_at.toISOString()
-                  : new Date(row.updated_at).toISOString(),
+              createdAt: pgTimestamp(row.created_at),
+              updatedAt: pgTimestamp(row.updated_at),
               authorizationRevision: row.authorization_revision,
               blob: {
                 kind: "stable" as const,

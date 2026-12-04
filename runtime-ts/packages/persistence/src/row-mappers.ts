@@ -15,9 +15,12 @@ import {
 import type { QueryResultRow } from "pg";
 import type { TenantBundle } from "./ports.js";
 
+export function pgTimestamp(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
 function iso(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") return new Date(value).toISOString();
+  if (value instanceof Date || typeof value === "string") return pgTimestamp(value);
   throw new TypeError("数据库时间字段无效");
 }
 

@@ -1,4 +1,3 @@
-import { withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { randomUUID } from "node:crypto";
 import {
   type AdminControlRepository,
@@ -37,7 +36,9 @@ import {
   isEncryptedModelProviderCredential,
   type ModelProviderCredentialCipher,
 } from "./model-provider-credential.js";
+import { withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 type Configuration =
   | ModelProviderConfiguration
@@ -109,10 +110,6 @@ interface PlatformUserRow extends QueryResultRow {
   readonly run_count: string;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function safeInteger(value: string, name: string, minimum = 0): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < minimum) throw new Error(`${name} 无效`);
@@ -155,9 +152,9 @@ function mapRevision<T extends Configuration>(row: RevisionRow): ControlRevision
     configuration: mapConfiguration(row.object_kind, row.configuration) as T,
     probeStatus: row.probe_status,
     createdBy: row.created_by,
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
-    ...(row.activated_at === null ? {} : { activatedAt: timestamp(row.activated_at) }),
+    createdAt: pgTimestamp(row.created_at),
+    updatedAt: pgTimestamp(row.updated_at),
+    ...(row.activated_at === null ? {} : { activatedAt: pgTimestamp(row.activated_at) }),
   });
 }
 
@@ -168,8 +165,8 @@ function mapPlatformUser(row: PlatformUserRow): PlatformUserSummary {
     displayName: row.display_name,
     ...(row.source === "api_mapping" ? { source: row.source } : {}),
     status: row.status,
-    createdAt: timestamp(row.created_at),
-    ...(row.last_active_at === null ? {} : { lastActiveAt: timestamp(row.last_active_at) }),
+    createdAt: pgTimestamp(row.created_at),
+    ...(row.last_active_at === null ? {} : { lastActiveAt: pgTimestamp(row.last_active_at) }),
     activeSessions: safeInteger(row.active_sessions, "活跃会话数"),
     conversationCount: safeInteger(row.conversation_count, "用户对话数"),
     runCount: safeInteger(row.run_count, "用户运行数"),
@@ -997,7 +994,7 @@ export class PgAdminControlRepository
         action: row.action,
         reason: row.reason,
         outcome: row.outcome,
-        createdAt: timestamp(row.created_at),
+        createdAt: pgTimestamp(row.created_at),
       }));
     });
   }
@@ -1143,7 +1140,7 @@ export class PgAdminControlRepository
         return Object.freeze(
           result.rows.map((row) =>
             Object.freeze({
-              windowStart: timestamp(row.window_start as Date | string),
+              windowStart: pgTimestamp(row.window_start as Date | string),
               agentDefinitionId: row.agent_definition_id as string | null,
               agentRevisionId: row.agent_revision_id as string | null,
               tenantId: String(row.tenant_id),
@@ -1198,7 +1195,7 @@ export class PgAdminControlRepository
         "模型生成时长",
       );
       return Object.freeze({
-        generatedAt: timestamp(row.generated_at),
+        generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
           total: count(row.users_total),
           registered24h: count(row.users_registered_24h),
@@ -1462,7 +1459,7 @@ function snapshotRevision<T extends Configuration>(input: {
   readonly createdBy: string;
   readonly createdAt: Date | string;
 }): ControlRevision<T> {
-  const createdAt = timestamp(input.createdAt);
+  const createdAt = pgTimestamp(input.createdAt);
   return Object.freeze({
     revision: input.revision,
     versionToken: 1,

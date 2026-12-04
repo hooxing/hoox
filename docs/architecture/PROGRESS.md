@@ -2,6 +2,13 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端分片：第 4 批（E12 开发代理归并价值审查，2026-12-03）
+
+- 从 `main@94c21425` 开工。核对 `apps/web` 与 `apps/admin-web` 的 `vite.config.ts`：内部 API 放行门控 `bypassInternalApi` 与安装来源标记 `preserveInstallationSource` 两处逐字一致。双份门控的修改记录只有 `878c578f` 与 `6002284c` 两次；生产由静态服务与 nginx 的 `/api/internal` 规则独立门控，代理只影响本地开发与 preview。
+- 结论：价值不明。跨应用共享需要违反 `runtime-ts/apps/README.md` 的边界，或新建包，代价超过收益；未改应用源码、测试、依赖或锁文件。E12 条目与五问记录见[任务池](TASKS.md)。
+- 验证：改动前的代理与品牌资产基线（`tests/development-proxy.test.ts`、`tests/brand-assets.test.ts`）58 个用例通过。本批只改文档，因此执行 `pnpm format:check`、`pnpm lint` 与 `git diff --check`；未运行 typecheck 与生产构建，因为没有源码改动。
+- 本批不触碰 #176 相关文件（团队、邀请、功能开关）。
+
 ## 第 5 批：CI 的 SeaweedFS 测试夹具（2026-12-03）
 
 - 从合并 E13 的 `main@2503b9c9` 开工。E10 删除 M4 和夜间 Blob 两处内联启动块，均调用 `.github/scripts/start-ci-seaweedfs.sh`；镜像摘要、端口、Bucket、重试和最终未签名请求的 403 判定保持不变。未合并工作流、改变套件归属或修改数据库、浏览器、Demo 过程。

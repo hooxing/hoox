@@ -10569,6 +10569,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
             clientId: "mailbox-fixture",
             scopes: ["openid", "email"],
             tokenEndpointAuth: "client_secret_post",
+            secretConfigured: true,
             disableBuiltinLogin: false,
           },
         },

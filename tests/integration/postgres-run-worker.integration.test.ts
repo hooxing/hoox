@@ -103,10 +103,9 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/src/pg-memory-ingestion.js";
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
-import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
-import { PgSandboxResourceVolumes } from "../../runtime-ts/packages/persistence/src/pg-sandbox-resource-volumes.js";
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
+import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import {
   PgRunDispatchCreation,
   PgRunDispatchOutbox,
@@ -123,13 +122,17 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import { PgSandboxCleanupConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-sandbox-cleanup-consumer.js";
-import { PgScheduledTaskRepository } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgSandboxResourceVolumes } from "../../runtime-ts/packages/persistence/src/pg-sandbox-resource-volumes.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillRuntimeRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgThreadForkRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
-import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import { PgThreadSandboxLifecycleConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-thread-sandbox-lifecycle-consumer.js";
+import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import {
   PgWebhookOutboxStore,
   PgWebhookRepository,
@@ -230,7 +233,7 @@ interface SerialQueueFixture {
     readonly userId: ReturnType<typeof userId>;
   };
   readonly user: ReturnType<typeof createUser>;
-  readonly tenant: ReturnType<typeof createPersonalTenant>["tenant"];
+  readonly tenant: ReturnType<typeof createPersonalTenant | typeof createTeamTenant>["tenant"];
   readonly membership: ReturnType<typeof createPersonalTenant>["ownerMembership"];
   readonly thread: ReturnType<typeof createThread>;
   readonly workspace: ReturnType<typeof createWorkspace>;
@@ -239,6 +242,7 @@ interface SerialQueueFixture {
 async function serialQueueFixture(
   label: string,
   clientTimeoutMs?: number,
+  kind: "personal" | "team" = "personal",
 ): Promise<SerialQueueFixture> {
   const now = isoTimestamp("2099-07-26T00:00:00.000Z");
   const user = createUser(userId(`serial-user-${label}`), now);
@@ -248,7 +252,6 @@ async function serialQueueFixture(
     owner: user,
     createdAt: now,
   });
-  const tenantScope = { tenantId: personal.tenant.id, userId: user.id } as const;
   expect(
     await repositories.tenants.createPersonal({
       user,
@@ -256,11 +259,13 @@ async function serialQueueFixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  const target = await executionTenant(kind, label, user, now, personal);
+  const tenantScope = { tenantId: target.tenant.id, userId: user.id } as const;
   let thread = createThread({
     id: threadId(`serial-thread-${label}`),
-    tenant: personal.tenant,
+    tenant: target.tenant,
     user,
-    membership: personal.ownerMembership,
+    membership: target.ownerMembership,
     title: "Thread 串行队列集成测试",
     now,
   });
@@ -299,9 +304,9 @@ async function serialQueueFixture(
     });
     thread = rehydrateThread(
       { ...thread, agentDefinitionId: id },
-      personal.tenant,
+      target.tenant,
       user,
-      personal.ownerMembership,
+      target.ownerMembership,
     );
   }
   expect(await repositories.threads.create(tenantScope, thread)).toMatchObject({
@@ -318,8 +323,8 @@ async function serialQueueFixture(
   return {
     tenantScope,
     user,
-    tenant: personal.tenant,
-    membership: personal.ownerMembership,
+    tenant: target.tenant,
+    membership: target.ownerMembership,
     thread,
     workspace,
   };
@@ -442,6 +447,39 @@ function fakeThreadSandboxProvider(
   };
 }
 
+async function executionTenant(
+  kind: "personal" | "team",
+  label: string,
+  user: ReturnType<typeof createUser>,
+  now: ReturnType<typeof isoTimestamp>,
+  personal: ReturnType<typeof createPersonalTenant>,
+) {
+  const target =
+    kind === "personal"
+      ? personal
+      : createTeamTenant({
+          id: tenantId(`rw-team-${label}`),
+          owner: user,
+          ownerMembershipId: membershipId(`rw-team-member-${label}`),
+          displayName: "运行功能开关测试团队",
+          createdAt: now,
+        });
+  if (target.tenant.kind === "team") {
+    await admin.query(
+      `INSERT INTO "${schema}".tenants
+      (id,kind,display_name,created_by_user_id,created_at,team_creation_name)
+      VALUES ($1,'team',$2,$3,$4,$2)`,
+      [target.tenant.id, target.tenant.displayName, user.id, now],
+    );
+    await admin.query(
+      `INSERT INTO "${schema}".memberships
+      (tenant_id,id,user_id,role,status,created_at) VALUES ($1,$2,$3,'owner','active',$4)`,
+      [target.tenant.id, target.ownerMembership.id, user.id, now],
+    );
+  }
+  return target;
+}
+
 async function fixture(
   label: string,
   rolloutProjection: ControlledRolloutProjection = {
@@ -466,29 +504,7 @@ async function fixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
-  const target =
-    kind === "personal"
-      ? personal
-      : createTeamTenant({
-          id: tenantId(`rw-team-${label}`),
-          owner: user,
-          ownerMembershipId: membershipId(`rw-team-member-${label}`),
-          displayName: "运行功能开关测试团队",
-          createdAt: now,
-        });
-  if (target.tenant.kind === "team") {
-    await admin.query(
-      `INSERT INTO "${schema}".tenants
-      (id,kind,display_name,created_by_user_id,created_at,team_creation_name)
-      VALUES ($1,'team',$2,$3,$4,$2)`,
-      [target.tenant.id, target.tenant.displayName, user.id, now],
-    );
-    await admin.query(
-      `INSERT INTO "${schema}".memberships
-      (tenant_id,id,user_id,role,status,created_at) VALUES ($1,$2,$3,'owner','active',$4)`,
-      [target.tenant.id, target.ownerMembership.id, user.id, now],
-    );
-  }
+  const target = await executionTenant(kind, label, user, now, personal);
   const tenantScope = { tenantId: target.tenant.id, userId: user.id };
   const thread = createThread({
     id: threadId(`rw-thread-${label}`),
@@ -5533,6 +5549,124 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     await expect(start(approved.permit)).resolves.toEqual({ outcome: "started", value: "started" });
     expect(invoke).toHaveBeenCalledOnce();
   });
+
+  it.each(["teams", "scheduled_tasks"] as const)(
+    "已领取的 Run 在实际模型请求前遇到关停，恢复同一个 Run（%s）",
+    async (column) => {
+      const scheduled = column === "scheduled_tasks";
+      const f = await serialQueueFixture(
+        `active-gate-${column}-${suffix}`,
+        undefined,
+        scheduled ? "personal" : "team",
+      );
+      if (scheduled) {
+        const mutation = {
+          action: "create",
+          sourceThreadId: f.thread.id,
+          targetThreadId: f.thread.id,
+          name: "关停回归",
+          instruction: "仅发起一次",
+          firstRunAt: new Date(Date.now() - 60_000).toISOString(),
+          timezone: "UTC",
+        } as const;
+        await expect(
+          new PgScheduledTaskRepository(runtime).mutate({
+            scope: f.tenantScope,
+            commandId: f.thread.id,
+            requestDigest: requestDigest(JSON.stringify(mutation)),
+            mutation,
+          }),
+        ).resolves.toMatchObject({ outcome: "applied" });
+        await expect(
+          new PgScheduledTaskDueConsumer(runtime).drainTenant(f.tenant.id),
+        ).resolves.toBe(1);
+      } else {
+        const run = createRun({
+          id: runId(`active-gate-${suffix}`),
+          thread: f.thread,
+          now: f.thread.createdAt,
+        });
+        await expect(
+          new PgRunDispatchCreation(runtime, { serialQueueV2Enabled: true }).createQueuedRun({
+            scope: f.tenantScope,
+            run,
+            thread: f.thread,
+            inputText: "受控团队 Run",
+            idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+          }),
+        ).resolves.toMatchObject({ outcome: "created" });
+      }
+      const claimDispatch = () =>
+        runDispatchOutbox.claim({
+          tenantId: f.tenantScope.tenantId,
+          dispatcherId: "active-gate-dispatch",
+          limit: 1,
+          leaseMilliseconds: 30_000,
+        });
+      const [first] = await claimDispatch();
+      if (!first) throw new Error("未派发受控 Run");
+      const execution = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+      const successful = () =>
+        new ScriptedAgentSession([
+          { type: "agent.started" },
+          { type: "message.delta", delta: "完成" },
+          { type: "message.completed", stopReason: "stop" },
+          { type: "agent.settled" },
+        ]);
+      const interrupted = successful();
+      const resumed = successful();
+      const forbiddenPrompt = vi.spyOn(interrupted, "runPrompt");
+      const restoredPrompt = vi.spyOn(resumed, "runPrompt");
+      const prepare = interrupted.prepareInput.bind(interrupted);
+      vi.spyOn(interrupted, "prepareInput").mockImplementation(async (input) => {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=false`);
+        return await prepare(input);
+      });
+      const sandboxes = new FakeSandboxRegistry();
+      const worker = new RunWorker(
+        {
+          persistence: execution,
+          revisions: new FakeRevisionVerifier(),
+          sandboxes,
+          orphanSandboxes: sandboxes,
+          sessions: new FakeSessionFactory([interrupted, resumed]),
+          cancellation: new FakeCancellationPort(),
+          clock: new FakeClock(),
+          metrics: new FakeRecoveryMetrics(),
+          threadContextBodies: new FakeThreadContextBodies(),
+        },
+        {
+          workerId: "active-feature-worker",
+          leaseDurationMs: 30_000,
+          heartbeatMs: 10_000,
+          threadContextWriteEnabled: true,
+        },
+      );
+      try {
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "feature_paused",
+        });
+        expect(forbiddenPrompt).not.toHaveBeenCalled();
+        await runDispatchOutbox.acknowledge({ claim: first, outcome: "dispatched" });
+        await expect(claimDispatch()).resolves.toEqual([]);
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "ignored",
+          reason: "busy",
+        });
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=true`);
+        const deliveries = (await Promise.all([claimDispatch(), claimDispatch()])).flat();
+        expect(deliveries).toMatchObject([
+          { outboxId: first.outboxId, scope: first.scope, generation: first.generation + 1 },
+        ]);
+        await expect(worker.execute(first.scope as ExecutionScope)).resolves.toEqual({
+          outcome: "succeeded",
+        });
+        expect(restoredPrompt).toHaveBeenCalledOnce();
+      } finally {
+        await admin.query(`UPDATE "${schema}".user_app_feature_settings SET ${column}=true`);
+      }
+    },
+  );
 
   it("功能策略变化时可安全回队，保持 FIFO、释放双栅栏且不重复写入用户上下文", async () => {
     const f = await serialQueueFixture(`feature-pause-${suffix}`);

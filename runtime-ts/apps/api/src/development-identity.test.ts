@@ -65,6 +65,27 @@ describe("显式开发身份初始化", () => {
     expect(parsed.principals).toEqual(principals);
   });
 
+  it("生产初始化拒绝全部开发身份键，包括空值和显式禁用", () => {
+    const production = {
+      RUNTIME_ENV: "production",
+      DATABASE_URL: "postgresql://database/runtime",
+      DATABASE_SCHEMA: "runtime",
+    };
+    expect(parseDevelopmentIdentityEnvironment(production).principals).toBeUndefined();
+    expect(() =>
+      parseDevelopmentIdentityEnvironment({
+        ...production,
+        DEV_AUTH_ENABLED: "false",
+        DEV_AUTH_USER_A_ID: "",
+        DEV_AUTH_USER_A_TENANT_ID: principals[0].tenantId,
+        DEV_AUTH_USER_B_ID: principals[1].userId,
+        DEV_AUTH_USER_B_TENANT_ID: principals[1].tenantId,
+      }),
+    ).toThrow(
+      "FORBIDDEN_IN_PRODUCTION:DEV_AUTH_ENABLED,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_A_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_A_TENANT_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_B_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_B_TENANT_ID",
+    );
+  });
+
   it.each([
     { DEV_AUTH_USER_B_ID: principals[0].userId },
     { DEV_AUTH_USER_B_TENANT_ID: principals[0].tenantId },

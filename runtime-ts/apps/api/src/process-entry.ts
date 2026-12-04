@@ -4,6 +4,7 @@ import {
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
+  objectStorageEnvironmentFields,
   type ProcessSignalSource,
   parseStrictEnvironment,
   parseProductionPostgresTransport,
@@ -35,6 +36,8 @@ import { parseProductionApiTransport, type ProductionApiTransport } from "@hoox/
 const optionalEnvironments = [] as const;
 const developmentAndTestEnvironments = ["development", "test"] as const;
 const productionEnvironment = ["production"] as const;
+const { S3_ENDPOINT, ...otherObjectStorageFields } =
+  objectStorageEnvironmentFields(parseS3ConditionalWrite);
 const apiEnvironmentSchema = Object.freeze({
   DATABASE_URL: urlEnvironmentField({
     secret: true,
@@ -127,17 +130,9 @@ const apiEnvironmentSchema = Object.freeze({
     requiredIn: optionalEnvironments,
     maxLength: 4_096,
   }),
-  S3_ENDPOINT: urlEnvironmentField(),
+  S3_ENDPOINT,
   S3_PUBLIC_ENDPOINT: urlEnvironmentField(),
-  S3_BUCKET: stringEnvironmentField({ maxLength: 255 }),
-  S3_REGION: stringEnvironmentField({ maxLength: 128 }),
-  S3_ACCESS_KEY_ID: stringEnvironmentField({ secret: true, maxLength: 1_024 }),
-  S3_SECRET_ACCESS_KEY: stringEnvironmentField({ secret: true, maxLength: 4_096 }),
-  S3_FORCE_PATH_STYLE: booleanEnvironmentField(),
-  S3_CONDITIONAL_WRITE: {
-    ...stringEnvironmentField({ requiredIn: optionalEnvironments }),
-    parse: parseS3ConditionalWrite,
-  },
+  ...otherObjectStorageFields,
   RESOURCE_FILESYSTEM_SIGNING_KEY: stringEnvironmentField({ secret: true, maxLength: 256 }),
   HISTORY_FILESYSTEM_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   HISTORY_TITLE_GENERATION_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),

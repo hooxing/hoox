@@ -46,11 +46,11 @@ describe("项目模型报文本地镜像", () => {
     };
     await mirror.persist(phase);
     await mirror.persist(phase);
-    expect(
-      JSON.parse(
-        await readFile(join(root, "run_1", "attempt_1", "phase-timing-00000001.json"), "utf8"),
-      ),
-    ).toEqual(phase);
+    const body = await readFile(join(root, "run_1", "attempt_1", "phase-timing-00000001.json"));
+    expect(JSON.parse(body.toString("utf8"))).toEqual(phase);
+    expect(createHash("sha256").update(body).digest("hex")).toBe(
+      "4bf6fb2c0ebaa91acce02afc1293d2fcef5c0376efec8242bd4f8eab05f92508",
+    );
     await expect(mirror.persist({ ...phase, durationMs: 8 })).rejects.toThrow(
       "LOCAL_MODEL_WIRE_TRACE_CONFLICT",
     );
@@ -371,6 +371,55 @@ describe("项目模型报文本地镜像", () => {
     expect(JSON.parse(await readFile(subagentFile, "utf8"))).toEqual(event);
   });
 
+  it("内部轨迹镜像固定规范 JSON 的字节，包括缩进和文件末行", async () => {
+    const root = await temporaryRoot();
+    const event = {
+      schemaVersion: 1,
+      sequence: 1,
+      occurredAt: "2026-08-28T09:30:00.000Z",
+      monotonicOffsetMs: -0,
+      source: "pi",
+      type: "test",
+      missing: undefined,
+      extra: [undefined, null],
+      event: {
+        Å: null,
+        z: [Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21, NaN, Infinity],
+        a: { Z: 1, A: 0 },
+        Z: false,
+      },
+    } as const;
+    await new ProjectInternalTrajectoryMirror(root).persist({ context: record().context, event });
+    const path = join(root, "run_dev_1", "attempt_dev_1", "trajectory-event-00000001.json");
+    expect(await readFile(path, "utf8")).toBe(`{
+  "event": {
+    "Z": false,
+    "a": {
+      "A": 0,
+      "Z": 1
+    },
+    "z": [
+      5e-324,
+      9007199254740991,
+      1e+21,
+      null,
+      null
+    ],
+    "Å": null
+  },
+  "extra": [
+    null,
+    null
+  ],
+  "monotonicOffsetMs": 0,
+  "occurredAt": "2026-08-28T09:30:00.000Z",
+  "schemaVersion": 1,
+  "sequence": 1,
+  "source": "pi",
+  "type": "test"
+}\n`);
+  });
+
   it("将首模前分段耗时写成可幂等重放的规范 JSON", async () => {
     const root = await temporaryRoot();
     const mirror = new ProjectRunStartupTimingMirror(root);
@@ -388,7 +437,11 @@ describe("项目模型报文本地镜像", () => {
     await mirror.persist(timing);
 
     const path = join(root, "run_dev_1", "attempt_dev_1", "startup-timings.json");
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(timing);
+    const body = await readFile(path);
+    expect(JSON.parse(body.toString("utf8"))).toEqual(timing);
+    expect(createHash("sha256").update(body).digest("hex")).toBe(
+      "21efe01a82da848ab2a93fab0277c7fb0ddc93fbf678d2c4acdf00ef8c502358",
+    );
     await expect(mirror.persist({ ...timing, totalDurationMs: 19 })).rejects.toThrow(
       "LOCAL_MODEL_WIRE_TRACE_CONFLICT",
     );

@@ -5989,7 +5989,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
               scope: f.tenantScope,
               thread: f.thread,
               fallbackRun: followUp,
-              userApp: false,
               inputText: "不要注入旧参数",
               attachments: [],
               mode: "auto",

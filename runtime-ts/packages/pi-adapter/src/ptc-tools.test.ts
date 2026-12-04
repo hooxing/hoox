@@ -1,6 +1,6 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RuntimeAgentEvent } from "./events.js";
 import { projectToolPresentation } from "./events.js";
 import { buildPtcSdk, createPtcTool } from "./ptc-tools.js";
@@ -253,5 +253,64 @@ describe("PTC 子调用的用户展示", () => {
       isError: true,
       failure: { code: "PTC_TOOL_INVALID_ARGUMENTS" },
     });
+  });
+});
+
+describe("PTC SDK Schema 黄金字节", () => {
+  const { tool } = harness();
+  const tools = [
+    { ...tool, name: "z", description: "z", parameters: Type.Object({}) },
+    {
+      ...tool,
+      name: "Å",
+      description: "Å",
+      parameters: Type.Object(
+        {},
+        {
+          properties: {
+            z: [
+              Number.MIN_VALUE,
+              -0,
+              Number.MAX_SAFE_INTEGER,
+              1e21,
+              null,
+              undefined,
+              NaN,
+              Infinity,
+            ],
+            Z: { missing: undefined, keep: null },
+            Å: true,
+            a: false,
+          },
+          required: ["Å", "z", "a", "Z"],
+        },
+      ),
+    },
+  ];
+  const golden = `[{"name":"Å","description":"Å","parameters":{"properties":{"a":false,"Å":true,"z":[5e-324,0,9007199254740991,1e+21,null,null,null,null],"Z":{"keep":null}},"required":["Z","a","z","Å"],"type":"object"}},{"name":"z","description":"z","parameters":{"properties":{},"type":"object"}}]`;
+
+  it("固定工具和 Schema 的英文排序、required 的码元序与 JSON 边界", () => {
+    expect(buildPtcSdk(tools).split("\n").at(-1)).toBe(golden);
+  });
+
+  it("显式 en 隔离宿主默认 locale，但工具和 Schema 排序仍由 ICU 提供", () => {
+    const compare = String.prototype.localeCompare;
+    expect(compare.call("Å", "z", "sv")).toBeGreaterThan(0);
+    expect(compare.call("Å", "z", "en")).toBeLessThan(0);
+    const spy = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
+      this: string,
+      other,
+      locales,
+      options,
+    ) {
+      return compare.call(this, other, locales ?? "sv", options);
+    });
+    try {
+      expect(buildPtcSdk(tools).split("\n").at(-1)).toBe(golden);
+      expect(spy).toHaveBeenCalledWith(expect.any(String), "en");
+      expect(spy.mock.calls.every(([, locale]) => locale === "en")).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

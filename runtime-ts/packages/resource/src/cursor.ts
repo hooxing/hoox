@@ -1,5 +1,12 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { type IsoTimestamp, isoTimestamp, resourceId, tenantId, userId } from "@hoox/domain";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import {
+  bytesEqualConstantTime,
+  type IsoTimestamp,
+  isoTimestamp,
+  resourceId,
+  tenantId,
+  userId,
+} from "@hoox/domain";
 import type { ResourceCursorCodec } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
 
@@ -105,8 +112,7 @@ export function createResourceCursorCodec(config: ResourceCursorKeyRing): Resour
         const secret = keys.get(payload.kid) ?? unknownKidSecret;
         const actual = Buffer.from(encodedSignature, "base64url");
         const expected = sign(encodedPayload, secret);
-        const signatureMatches =
-          actual.byteLength === expected.byteLength && timingSafeEqual(actual, expected);
+        const signatureMatches = bytesEqualConstantTime(actual, expected);
         resourceInvariant(
           signatureMatches && keys.has(payload.kid),
           "INVALID_REQUEST",

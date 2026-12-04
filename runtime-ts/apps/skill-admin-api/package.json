@@ -11,6 +11,7 @@
   "dependencies": {
     "@hoox/domain": "workspace:*",
     "@hoox/identity": "workspace:*",
+    "@hoox/process-runtime": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/skill": "workspace:*",
     "@sinclair/typebox": "0.34.52",

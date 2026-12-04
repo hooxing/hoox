@@ -148,3 +148,8 @@
 - 防回归契约测试禁止其他源文件声明 `errorMessage`、`formatTimestamp`、`formatAgentTimestamp`，并禁止重新出现通用失败文案字面量；反例用例覆盖 `function` 与 `const` 声明形式。
 - 验证：根目录 `format:check`、`lint`、`typecheck` 通过；admin-web `tsc`、`vite build` 与受影响的 12 个测试文件（182 个用例）通过。整套 admin-web 测试在此主机并行运行时仍有与本改动无关的超时失败，main 上同样出现。
 - 待办见任务池 F03 至 F08；前端台账 `frontend-entropy.md` 已并入此处并删除。
+
+## #176 后端权限路径复核：E03b、E06、E08、E11（2026-12-04）
+
+- API 与 Worker 的生产开发身份拒绝、API 与 Skill Admin 的原始头读取迁入 `process-runtime`。各调用方的诊断顺序、路由授权和幂等规则不变。入口与读取器改前基线 111 项通过。
+- 团队和邀请的等价错误映射收口；Outbox 暂缓、Worker 代数栅栏、后台 SMTP 布尔投影和 API 有效功能展示仍独立。未改 SQL、团队前端或迁移。未发现值得搬迁的类型回边；扫描取舍见[任务池](TASKS.md#e11-价值审查)。

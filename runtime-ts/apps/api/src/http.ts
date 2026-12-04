@@ -7,23 +7,6 @@ export function requestId(request: FastifyRequest): string {
   return String(request.id);
 }
 
-export function headerValues(request: FastifyRequest, name: string): readonly string[] {
-  const rawHeaders = request.raw.rawHeaders;
-  if (Array.isArray(rawHeaders)) {
-    const values: string[] = [];
-    for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
-      if (rawHeaders[index]?.toLowerCase() === name) {
-        const value = rawHeaders[index + 1];
-        if (value !== undefined) values.push(value);
-      }
-    }
-    return values;
-  }
-  const value = request.headers[name];
-  if (typeof value === "string") return [value];
-  return Array.isArray(value) ? value : [];
-}
-
 export function requireIdempotencyKey(request: FastifyRequest): string {
   const value = request.headers["idempotency-key"];
   if (typeof value !== "string" || !idempotencyKeyPattern.test(value)) {

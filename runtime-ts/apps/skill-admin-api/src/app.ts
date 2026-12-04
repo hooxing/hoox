@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import type { UserId } from "@hoox/domain";
+import { headerValues } from "@hoox/process-runtime";
 import {
   CreateSkillSubmissionRequestSchema,
   CreateSkillSubmissionSuccessEnvelopeSchema,
@@ -266,23 +267,6 @@ function singleHeader(request: FastifyRequest, name: string): string | undefined
   const values = headerValues(request, name);
   if (values.length > 1) throw new AdminApiFailure("bad_request");
   return values[0];
-}
-
-function headerValues(request: FastifyRequest, name: string): readonly string[] {
-  const rawHeaders = request.raw.rawHeaders;
-  if (Array.isArray(rawHeaders)) {
-    const values: string[] = [];
-    for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
-      if (rawHeaders[index]?.toLowerCase() === name) {
-        const value = rawHeaders[index + 1];
-        if (value !== undefined) values.push(value);
-      }
-    }
-    return values;
-  }
-  const value = request.headers[name];
-  if (typeof value === "string") return [value];
-  return Array.isArray(value) ? value : [];
 }
 
 function success<T>(request: FastifyRequest, data: T) {

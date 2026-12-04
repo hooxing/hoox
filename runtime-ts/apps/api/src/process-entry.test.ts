@@ -427,6 +427,20 @@ describe("API 进程入口", () => {
     }
   });
 
+  it("production 按键报告全部已提供的开发身份配置，包括空字符串", () => {
+    expect(() =>
+      parseApiProcessEnvironment({
+        ...productionEnvironment(),
+        DEMO_ADMIN_USER_ID: "",
+        DEV_AUTH_USER_B_TENANT_ID: "example-tenant",
+        DEV_AUTH_USER_A_ID: "",
+        DEV_AUTH_ENABLED: "false",
+      }),
+    ).toThrow(
+      "环境配置无效：FORBIDDEN_IN_PRODUCTION:DEMO_ADMIN_USER_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_ENABLED,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_A_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_B_TENANT_ID",
+    );
+  });
+
   it("production 明确拒绝任何 DEV_AUTH 变量，并在解析期校验 JWT/PG/对象存储边界", () => {
     expect(() =>
       parseApiProcessEnvironment({ ...productionEnvironment(), DEV_AUTH_ENABLED: "false" }),

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  artifactId,
   type ArtifactId,
-  resourceVersionId,
+  artifactId,
   type ResourceVersionId,
   type RunId,
+  resourceVersionId,
   type Sha256Digest,
 } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
@@ -663,28 +663,34 @@ function validateMediaType(mediaType: string): string {
   return mediaType;
 }
 
-function safeDownloadName(name: string, artifactId: ArtifactId): string {
-  if (containsUnicodeControlOrFormat(name)) throw dependencyUnavailable();
+export function safeDownloadName(name: string, fallbackId: string): string {
   const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) =>
-      containsControl(character) || '/\\"*:<>?|'.includes(character) ? "_" : character,
-    )
+    .map((character) => {
+      // 连接符影响组合 emoji 和文字连写，不按其他格式字符替换。
+      if (character === "\u200C" || character === "\u200D") return character;
+      return containsUnicodeControlOrFormat(character) ||
+        /\p{Cs}/u.test(character) ||
+        '/\\"*:<>?|'.includes(character)
+        ? "_"
+        : character;
+    })
     .join("")
-    .replace(/[. ]+$/gu, "")
     .trim();
-  const fallback = `artifact-${artifactId}`;
-  const candidate = protectWindowsDeviceName(normalized.length === 0 ? fallback : normalized);
+  const candidate = protectWindowsDeviceName(normalized);
   let safe = "";
   for (const character of candidate) {
     if (safe.length + character.length > 180) break;
     safe += character;
   }
-  return safe;
+  // 截断后去尾可能留下新的设备名，例如只剩 CON。
+  return protectWindowsDeviceName(safe.replace(/[.\s]+$/u, "") || `artifact-${fallbackId}`);
 }
 
 function protectWindowsDeviceName(value: string): string {
   const baseName = value.split(".", 1)[0]?.trim().toUpperCase() ?? "";
-  return /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/u.test(baseName) ? `_${value}` : value;
+  return /^(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/u.test(baseName)
+    ? `_${value}`
+    : value;
 }
 
 function validateDownloadUrl(value: string, allowInsecureHttp: boolean): void {

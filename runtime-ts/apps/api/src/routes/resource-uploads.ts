@@ -1,4 +1,6 @@
+import { safeDownloadName } from "@hoox/artifact";
 import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
+import type { BlobStore } from "@hoox/persistence/blob";
 import {
   ErrorEnvelopeSchema,
   type ResourceDownloadPath,
@@ -8,22 +10,17 @@ import {
   ThreadAttachmentPreviewPathSchema,
   UploadedResourceSuccessEnvelopeSchema,
 } from "@hoox/protocol";
-import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
 import type {
   ResourceFilesystemCatalog,
   ResourceFilesystemFile,
   ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
-import type { BlobStore } from "@hoox/persistence/blob";
+import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { headerValues, requireIdempotencyKey, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
-import {
-  isInlineBinaryPreviewMediaType,
-  safeDownloadName,
-  validateFileDeliveryUrl,
-} from "../file-delivery.js";
 
 export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
 

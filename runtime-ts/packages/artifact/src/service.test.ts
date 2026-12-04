@@ -1347,7 +1347,7 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
       mediaType: "application/pdf",
     });
     expect(result.fileName).not.toMatch(/[\\/"?]/u);
-    expect(blobs.presignDownload).toHaveBeenCalledWith({
+    expect(blobs.presignDownload).toHaveBeenLastCalledWith({
       scope: { tenantId: scope.tenantId },
       blob: repository.download.binding.blob,
       ttlSeconds: 120,
@@ -1370,34 +1370,45 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
     await expect(
       service.createDownload({ request, artifactId: artifactOne }),
     ).resolves.toMatchObject({ artifactId: artifactOne });
-    expect(blobs.presignDownload).toHaveBeenCalledWith(
+    expect(blobs.presignDownload).toHaveBeenLastCalledWith(
       expect.objectContaining({ blob: workspaceBlob, delivery: "artifact-download" }),
     );
   });
 
-  it("下载拒绝持久快照中的 Cc/Cf，并防御 Windows 保留设备名", async () => {
-    for (const character of ["\u0000", "\u202E", "\u2066", "\u2069", "\u200B"]) {
-      repository.download = {
-        ...repository.download,
-        publication: publication({ name: `报告${character}.txt`, status: "published" }),
-      };
-      await expect(service.createDownload({ request, artifactId: artifactOne })).rejects.toSatisfy(
-        (error) => expectCode(error, "ARTIFACT_DEPENDENCY_UNAVAILABLE"),
-      );
-    }
-    expect(blobs.presignDownload).not.toHaveBeenCalled();
-
+  it.each([
+    ["Windows 保留名", "CON.txt", "_CON.txt"],
+    ["NFKC 后的 Windows 保留名", "ＮＵＬ.txt", "_NUL.txt"],
+    ["Windows 控制台输入设备名", "CONIN$.txt", "_CONIN$.txt"],
+    ["Windows 控制台输出设备名", "conout$", "_conout$"],
+    ["emoji 与截断边界相交", `${"a".repeat(179)}😀`, "a".repeat(179)],
+    ["完整 emoji 恰好到截断边界", `${"a".repeat(178)}😀x`, `${"a".repeat(178)}😀`],
+    ["移除截断留下的点和空格", `${"a".repeat(176)}. . .txt`, "a".repeat(176)],
+    ["保护截断后形成的设备名", `CON${" ".repeat(177)}x`, "_CON"],
+    ["截断并清理后为空", `${".".repeat(180)}报告.txt`, `artifact-${artifactOne}`],
+    ["孤立的高低代理项", "报告\uD800😀\uDC00\uFFFD.txt", "报告_😀_\uFFFD.txt"],
+    ["空名", "", `artifact-${artifactOne}`],
+    ["清理后为空", " .. ", `artifact-${artifactOne}`],
+    ["路径分隔符", "dir/子\\报告.txt", "dir_子_报告.txt"],
+    ["NFKC 后的路径分隔符", "dir／子＼报告.txt", "dir_子_报告.txt"],
+    ["保留家庭 emoji 的 ZWJ", "👨\u200D👩\u200D👧\u200D👦.txt", "👨\u200D👩\u200D👧\u200D👦.txt"],
+    ["保留波斯语的 ZWNJ", "می\u200Cروم.txt", "می\u200Cروم.txt"],
+    [
+      "替换控制字符与双向格式字符",
+      "报告\u0000\u001B\u0085\u202E\u2066\u2069\u200B.txt",
+      "报告_______.txt",
+    ],
+  ])("下载名：%s", async (_case, name, fileName) => {
     repository.download = {
       ...repository.download,
-      publication: publication({ name: "CON.txt", status: "published" }),
+      publication: publication({ name, status: "published" }),
     };
     await expect(
       service.createDownload({ request, artifactId: artifactOne }),
     ).resolves.toMatchObject({
-      fileName: "_CON.txt",
+      fileName,
     });
     expect(blobs.presignDownload).toHaveBeenLastCalledWith(
-      expect.objectContaining({ downloadName: "_CON.txt" }),
+      expect.objectContaining({ downloadName: fileName }),
     );
   });
 

@@ -1,3 +1,4 @@
+import { safeDownloadName } from "@hoox/artifact";
 import {
   ErrorEnvelopeSchema,
   type HistoryFileDownloadPath,
@@ -14,11 +15,7 @@ import {
 import type { HistoryFileLibraryFile } from "@hoox/resource";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
-import {
-  isInlineBinaryPreviewMediaType,
-  safeDownloadName,
-  validateFileDeliveryUrl,
-} from "../file-delivery.js";
+import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { requireIdempotencyKey, requireJsonContentType, success } from "../http.js";
 import type { AuthenticateRequest, AuthenticateSelectedTenant } from "../request-auth.js";
 import { ApiFailure } from "../service.js";

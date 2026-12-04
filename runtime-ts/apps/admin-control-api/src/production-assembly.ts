@@ -8,7 +8,7 @@ import {
   createAdminAccessTokenAuthResolver,
   createAdminSessionAuthResolver,
 } from "./session-auth.js";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   AdminControlService,
   ExternalToolAdminService,
@@ -18,7 +18,7 @@ import {
   type ProviderProbePort,
   RunExplorerService,
 } from "@hoox/admin-control";
-import { userId } from "@hoox/domain";
+import { bytesEqualConstantTime, userId } from "@hoox/domain";
 import { readTeamInvitationPublicOrigin } from "@hoox/identity";
 import { type AuthContextResolver, createProductionJwtAuthResolver } from "@hoox/identity/auth";
 import {
@@ -579,9 +579,7 @@ function developmentAuth(configuration: AdminControlApiProcessConfiguration): Au
     resolve: async (request: { readonly authorization: string | undefined }) => {
       if (request.authorization === undefined) return undefined;
       const presented = Buffer.from(request.authorization, "utf8");
-      return presented.byteLength === accepted.byteLength && timingSafeEqual(presented, accepted)
-        ? principal
-        : undefined;
+      return bytesEqualConstantTime(presented, accepted) ? principal : undefined;
     },
   });
 }

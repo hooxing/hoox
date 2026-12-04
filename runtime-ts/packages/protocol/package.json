@@ -15,6 +15,10 @@
     "./pi-model-catalog": {
       "types": "./src/pi-model-catalog.ts",
       "default": "./dist/pi-model-catalog.js"
+    },
+    "./testing": {
+      "types": "./src/testing/evaluation-redesign-fixtures.ts",
+      "default": "./dist/testing/evaluation-redesign-fixtures.js"
     }
   },
   "types": "./src/index.ts",

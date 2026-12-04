@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 协议清理：E09 隔离评测测试夹具（2026-12-03）
+
+- 沿用 Sandbox 的 `/testing` 子入口约定。`evaluationRedesignFixtures` 仅从 `@hoox/protocol/testing` 导出；迁移协议契约测试与管理端 API、页面、安全三个测试文件。构建后用原生 Node 验证两个入口的导出边界。
+- 契约测试断言生产根入口不导出夹具；临时恢复根导出时断言按预期失败，撤销反例后协议契约测试通过。
+- 根目录 `format:check`、`lint`（仅既有诊断）、`deps:check`、`typecheck` 与 `git diff --check` 通过；Protocol、Admin Control、Admin Control API 和 Admin Web 共 62 个测试文件、618 个用例通过。F13 与 E09 最终改动在隔离 PostgreSQL 17 上验证评测集成，27 个用例通过，1 个需显式启用的矩阵执行计划用例跳过。
+
 ## 协议清理：F13 下线旧发布阻断错误（2026-12-03）
 
 - 从 `main@deb82964` 开工。核对旧错误码、`EvaluationRedesignError` 构造调用和实际发布事务：只有错误映射和类型残留，无服务端发出路径。删除协议结构、服务端映射、管理端专用提示与识别、旧夹具，不改迁移或其他错误码。

@@ -52,4 +52,4 @@
 - **成本与预检**：使用 `missingTools`、`estimate`、`runUsage`、`reviewUsage`、`averageLatencyMs` 与各项覆盖状态；金额为按币种分组的十进制字符串，空/缺失/部分覆盖不可补零或跨币种求和。发起前的预警不代替断言。首批不接受临时评审模型、Mock 或重复次数。
 - **发布评测参考**：评测结果只作参考，不得依据工作台通过率或旧预检决定是否发布。
 
-确定性夹具见 [`evaluationRedesignFixtures`](../../runtime-ts/packages/protocol/src/testing/evaluation-redesign-fixtures.ts)，Admin Web 的测试可直接 `import { evaluationRedesignFixtures } from "@hoox/protocol"`。含正文、脱敏、版本冲突、告警、历史无证据及矩阵样例；夹具是已封装的 HTTP JSON，不是后端状态或生产数据。
+确定性夹具见 [`evaluationRedesignFixtures`](../../runtime-ts/packages/protocol/src/testing/evaluation-redesign-fixtures.ts)，协议和 Admin Web 的测试使用 `import { evaluationRedesignFixtures } from "@hoox/protocol/testing"`，生产根入口不导出夹具。含正文、脱敏、版本冲突、告警、历史无证据及矩阵样例；夹具是已封装的 HTTP JSON，不是后端状态或生产数据。

@@ -1,4 +1,4 @@
-import { evaluationRedesignFixtures } from "@hoox/protocol";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { describe, expect, it, vi } from "vitest";
 import { EvaluationRedesignApi, EvaluationRedesignApiError } from "./evaluation-redesign-api.js";
 import {

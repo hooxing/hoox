@@ -10428,6 +10428,78 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
+  it("功能策略升级逐项迁移旧品牌隐项，保留其他品牌设置和旧公开投影", async () => {
+    const target = await createIsolatedMigrationTarget("feature_legacy_branding");
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema: target.context.schema,
+    });
+    const down = () =>
+      migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 55,
+        allowDestructive: true,
+        environment: "test",
+      });
+    const defaults = {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const branding = `"${target.context.schema}".platform_branding`;
+    const storedBranding = async () =>
+      (await administrativePool.query(`SELECT configuration,generation FROM ${branding}`)).rows[0];
+    try {
+      await migrateUp(target.pool, target.context);
+      await down();
+      for (const [legacy, feature] of [
+        ["team_spaces", "teams"],
+        ["history_files", "cloudDrive"],
+        ["skills", "skillCenter"],
+        ["automations", "scheduledTasks"],
+      ] as const) {
+        const preserved = ["artifacts", "legacy_extension", "artifacts"];
+        const configuration = {
+          productName: "旧品牌",
+          logoDataUrl: null,
+          primaryColor: null,
+          footerLinks: [],
+          hiddenModules: [preserved[0], legacy, ...preserved.slice(1), legacy],
+        };
+        await administrativePool.query(
+          `UPDATE ${branding} SET configuration=$1,generation=3 WHERE singleton`,
+          [configuration],
+        );
+        await migrateUp(target.pool, target.context);
+        await migrateUp(target.pool, target.context);
+        await expect(readUserAppFeatures(appPool)).resolves.toEqual({
+          ...defaults,
+          [feature]: false,
+        });
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 4,
+          configuration: { ...configuration, hiddenModules: preserved },
+        });
+        const projected = [...preserved, legacy];
+        await expect(
+          appPool.query("SELECT configuration FROM public_branding"),
+        ).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: projected } }],
+        });
+        await down();
+        await expect(storedBranding()).resolves.toEqual({
+          generation: 5,
+          configuration: { ...configuration, hiddenModules: projected },
+        });
+      }
+    } finally {
+      await appPool.end();
+      await target.close();
+    }
+  });
+
   async function createConfigurationFixture(suffix: string) {
     const fixture = await createFixture(suffix);
     const tenants = [fixture.scope.tenantId];

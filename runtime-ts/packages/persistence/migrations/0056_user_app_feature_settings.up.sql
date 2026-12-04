@@ -14,7 +14,22 @@ CREATE TABLE user_app_feature_settings (
   updated_by text REFERENCES app_users(id) ON DELETE RESTRICT,
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-INSERT INTO user_app_feature_settings DEFAULT VALUES;
+-- 品牌显隐随数据库切换一次性转入功能策略，不能和旧品牌保存交错。
+LOCK TABLE platform_branding IN SHARE ROW EXCLUSIVE MODE;
+WITH legacy AS (
+  SELECT COALESCE((SELECT configuration->'hiddenModules' FROM platform_branding
+                    WHERE jsonb_typeof(configuration->'hiddenModules')='array'),'[]'::jsonb) AS hidden
+)
+INSERT INTO user_app_feature_settings(teams,cloud_drive,skill_center,scheduled_tasks)
+SELECT NOT (hidden ? 'team_spaces'),NOT (hidden ? 'history_files'),
+       NOT (hidden ? 'skills'),NOT (hidden ? 'automations') FROM legacy;
+
+UPDATE platform_branding
+   SET configuration=jsonb_set(configuration,'{hiddenModules}',
+         (configuration->'hiddenModules') - ARRAY['team_spaces','history_files','skills','automations']),
+       generation=generation+1,updated_at=statement_timestamp()
+ WHERE jsonb_typeof(configuration->'hiddenModules')='array'
+   AND (configuration->'hiddenModules') ?| ARRAY['team_spaces','history_files','skills','automations'];
 
 CREATE TABLE team_creator_allowlist (
   user_id text PRIMARY KEY REFERENCES user_accounts(user_id) ON DELETE CASCADE
@@ -39,6 +54,20 @@ ALTER TABLE user_app_feature_settings_audits FORCE ROW LEVEL SECURITY;
 CREATE VIEW public_user_app_features WITH (security_barrier=true) AS
 SELECT teams,personalization,cloud_drive,scheduled_tasks,skill_center
   FROM user_app_feature_settings;
+
+-- 旧客户端在本层部署后仍读品牌投影，不能因清理存量字段而重新显示隐藏入口。
+CREATE OR REPLACE VIEW public_branding WITH (security_barrier=true) AS
+SELECT jsonb_build_object('productName',configuration->'productName','logoDataUrl',configuration->'logoDataUrl',
+  'primaryColor',configuration->'primaryColor','footerLinks',configuration->'footerLinks',
+  'hiddenModules',legacy.hidden || COALESCE((
+    SELECT jsonb_agg(mapped.module ORDER BY mapped.ordinal)
+      FROM (VALUES (1,'team_spaces',settings.teams),(2,'history_files',settings.cloud_drive),
+                   (3,'skills',settings.skill_center),(4,'automations',settings.scheduled_tasks)) mapped(ordinal,module,enabled)
+     WHERE NOT mapped.enabled AND NOT (legacy.hidden ? mapped.module)
+  ),'[]'::jsonb)) AS configuration
+FROM platform_branding CROSS JOIN user_app_feature_settings settings
+CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(configuration->'hiddenModules')='array'
+  THEN configuration->'hiddenModules' ELSE '[]'::jsonb END AS hidden) legacy;
 
 -- 后台选人只需要核实账号状态，不扩大 Control 对身份表的列权限。
 CREATE VIEW feature_team_creator_accounts WITH (security_barrier=true) AS

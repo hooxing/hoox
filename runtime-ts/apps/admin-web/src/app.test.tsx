@@ -10,6 +10,7 @@ import type { AdminControlAccess, AdminControlApiContract } from "./control-api.
 import { App, browserRouterBasename } from "./app.js";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
+import { prefillFromSkillMarkdown } from "./skill-metadata.js";
 import { settle } from "./testing/query-client-registry.js";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -359,6 +360,47 @@ describe("技能发布管理界面", () => {
     );
     expect(container.querySelector('[aria-label="驳回原因"]')?.textContent).toContain(
       "入口说明不完整",
+    );
+  });
+
+  it.each([
+    {
+      name: "HTTP 来源保持可点击",
+      sourceUrl: "http://example.invalid/repo",
+      href: "http://example.invalid/repo",
+      prefill: "http://example.invalid/repo",
+    },
+    {
+      name: "恰好 2048 字符的 HTTPS 来源保持可点击",
+      sourceUrl: "https://example.invalid/".padEnd(2_048, "a"),
+      href: "https://example.invalid/".padEnd(2_048, "a"),
+      prefill: "https://example.invalid/".padEnd(2_048, "a"),
+    },
+    {
+      name: "详情保持原有转义路径，预填仍做 NFC 规范化",
+      sourceUrl: "https://EXAMPLE.invalid:443/e\u0301",
+      href: "https://example.invalid/e%CC%81",
+      prefill: "https://EXAMPLE.invalid:443/é",
+    },
+    { name: "含用户名的来源只显示文本", sourceUrl: "https://user@example.invalid/repo" },
+    { name: "含密码的来源只显示文本", sourceUrl: "https://:placeholder@example.invalid/repo" },
+    {
+      name: "超过 2048 字符的来源只显示文本",
+      sourceUrl: "https://example.invalid/".padEnd(2_049, "a"),
+    },
+    { name: "非 HTTP(S) 来源只显示文本", sourceUrl: "file:///example" },
+    { name: "相对地址只显示文本", sourceUrl: "/example" },
+  ])("$name", async ({ sourceUrl, href, prefill }) => {
+    const container = mount(apiFixture({ ...submission(), sourceUrl }));
+    await settle();
+    const detail = container.querySelector('[aria-label="申请元数据"]');
+    const source = [...(detail?.querySelectorAll("dt") ?? [])].find(
+      (term) => term.textContent === "来源地址",
+    )?.nextElementSibling;
+    expect(source?.textContent).toBe(sourceUrl);
+    expect(source?.querySelector("a")?.getAttribute("href")).toBe(href);
+    expect(prefillFromSkillMarkdown(`---\nsource_url: ${sourceUrl}\n---`).values.sourceUrl).toBe(
+      prefill,
     );
   });
 

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   extractSkillMetadataPrefill,
@@ -73,4 +75,12 @@ license: Apache-2.0
       "SKILL.md 未包含可识别的 YAML Front Matter。",
     );
   });
+});
+
+it("申请详情必须调用元数据模块持有的来源地址判定", () => {
+  const source = readFileSync(join(import.meta.dirname, "app.tsx"), "utf8");
+  expect(source).toMatch(
+    /import\s*\{[^}]*\bsafeSourceUrl\b[^}]*\}\s*from "\.\/skill-metadata\.js"/u,
+  );
+  expect(source).toMatch(/\bsafeSourceUrl\(submission\.sourceUrl\)/u);
 });

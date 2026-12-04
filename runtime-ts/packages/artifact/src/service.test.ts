@@ -1384,6 +1384,13 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
     ["清理后为空", " .. ", `artifact-${artifactOne}`],
     ["路径分隔符", "dir/子\\报告.txt", "dir_子_报告.txt"],
     ["NFKC 后的路径分隔符", "dir／子＼报告.txt", "dir_子_报告.txt"],
+    ["保留家庭 emoji 的 ZWJ", "👨\u200D👩\u200D👧\u200D👦.txt", "👨\u200D👩\u200D👧\u200D👦.txt"],
+    ["保留波斯语的 ZWNJ", "می\u200Cروم.txt", "می\u200Cروم.txt"],
+    [
+      "替换控制字符与双向格式字符",
+      "报告\u0000\u001B\u0085\u202E\u2066\u2069\u200B.txt",
+      "报告_______.txt",
+    ],
   ])("下载名：%s", async (_case, name, fileName) => {
     repository.download = {
       ...repository.download,
@@ -1398,21 +1405,6 @@ describe("ArtifactDeliveryService 用户投影与授权下载", () => {
       expect.objectContaining({ downloadName: fileName }),
     );
   });
-
-  it.each(["\u0000", "\u0085", "\u202E", "\u2066", "\u2069", "\u200B"])(
-    "下载拒绝持久快照中的 Cc/Cf：%j",
-    async (character) => {
-      const name = `报告${character}.txt`;
-      repository.download = {
-        ...repository.download,
-        publication: publication({ name, status: "published" }),
-      };
-      await expect(service.createDownload({ request, artifactId: artifactOne })).rejects.toSatisfy(
-        (error) => expectCode(error, "ARTIFACT_DEPENDENCY_UNAVAILABLE"),
-      );
-      expect(blobs.presignDownload).not.toHaveBeenCalled();
-    },
-  );
 
   it("猜 ID、跨 Tenant、用户错配都返回同一不泄漏存在性的错误", async () => {
     repository.downloadOutcome = "not_found";

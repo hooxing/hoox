@@ -1,4 +1,3 @@
-import { ArtifactDeliveryError } from "@hoox/artifact";
 import { BlobStoreError } from "@hoox/persistence/blob";
 import { PersistenceError, UserAppFeatureDisabledError } from "@hoox/persistence/postgres";
 import { createErrorEnvelope, type ErrorEnvelope } from "@hoox/protocol";
@@ -62,10 +61,7 @@ export function registerHttpMiddleware(app: FastifyInstance): void {
       if (error.code === "AGENT_REVISION_UNAVAILABLE") {
         envelope = createErrorEnvelope(requestId(request), { kind: "agent_revision_unavailable" });
       }
-    } else if (
-      error instanceof BlobStoreError ||
-      (error instanceof ArtifactDeliveryError && error.code === "ARTIFACT_DEPENDENCY_UNAVAILABLE")
-    ) {
+    } else if (error instanceof BlobStoreError) {
       // 对象已经通过业务授权后，签名、完整性或 provider 失败都是依赖异常，不能泄漏内部对象状态。
       kind = "dependency_unavailable";
     } else {

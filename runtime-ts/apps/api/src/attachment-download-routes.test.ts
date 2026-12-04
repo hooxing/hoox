@@ -14,7 +14,7 @@ import type { BlobStore } from "@hoox/persistence/blob";
 import type { RunExperienceReadPort } from "@hoox/persistence/postgres";
 import { HistoryFileLibraryService, type ResourceFilesystemFile } from "@hoox/resource";
 import Fastify from "fastify";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerHttpMiddleware } from "./http-middleware.js";
 import { registerArtifactRoutes } from "./routes/artifacts.js";
 import { registerHistoryFileRoutes } from "./routes/history-files.js";
@@ -125,27 +125,24 @@ function fixture(name: string) {
   return { app, presignDownload };
 }
 
-it.each(downloads)("下载向签名器传递统一的附件名：%s", async (url) => {
-  const { app, presignDownload } = fixture("ＮＵＬ.png");
-  try {
-    const response = await app.inject({ url });
-    expect(response.statusCode).toBe(200);
-    expect(presignDownload).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ delivery: "artifact-download", downloadName: "_NUL.png" }),
-    );
-  } finally {
-    await app.close();
-  }
-});
-
-it.each(downloads)("不安全的附件名返回 503，不签发下载地址：%s", async (url) => {
-  const { app, presignDownload } = fixture("报告\u202E.png");
-  try {
-    const response = await app.inject({ url });
-    expect(response.statusCode).toBe(503);
-    expect(response.json()).toMatchObject({ error: { code: "DEPENDENCY_UNAVAILABLE" } });
-    expect(presignDownload).not.toHaveBeenCalled();
-  } finally {
-    await app.close();
-  }
+describe.each(downloads)("附件下载：%s", (url) => {
+  it.each([
+    ["Windows 保留名", "ＮＵＬ.png", "_NUL.png"],
+    ["家庭 emoji", "👨\u200D👩\u200D👧\u200D👦.png", "👨\u200D👩\u200D👧\u200D👦.png"],
+    ["含有 ZWNJ 的波斯语", "می\u200Cروم.png", "می\u200Cروم.png"],
+    ["空字符", "报告\u0000.png", "报告_.png"],
+    ["转义控制字符", "报告\u001B.png", "报告_.png"],
+    ["从右到左覆盖符", "报告\u202E.png", "报告_.png"],
+  ])("可下载并向签名器传递清理后的名称：%s", async (_case, name, downloadName) => {
+    const { app, presignDownload } = fixture(name);
+    try {
+      const response = await app.inject({ url });
+      expect(response.statusCode).toBe(200);
+      expect(presignDownload).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ delivery: "artifact-download", downloadName }),
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });

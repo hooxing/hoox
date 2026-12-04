@@ -664,11 +664,14 @@ function validateMediaType(mediaType: string): string {
 }
 
 export function safeDownloadName(name: string, fallbackId: string): string {
-  if (containsUnicodeControlOrFormat(name)) throw dependencyUnavailable();
   const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) =>
-      containsControl(character) || '/\\"*:<>?|'.includes(character) ? "_" : character,
-    )
+    .map((character) => {
+      // 连接符影响组合 emoji 和文字连写，不按其他格式字符替换。
+      if (character === "\u200C" || character === "\u200D") return character;
+      return containsUnicodeControlOrFormat(character) || '/\\"*:<>?|'.includes(character)
+        ? "_"
+        : character;
+    })
     .join("")
     .replace(/[. ]+$/gu, "")
     .trim();

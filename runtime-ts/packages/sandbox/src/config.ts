@@ -5,16 +5,16 @@ import { validateBaseUrl, validateTemplateId } from "./validation.js";
 export function cubeConfigFromEnv(
   env: NodeJS.ProcessEnv,
 ): CubeGatewayOptions & { templateId: string } {
-  const apiUrl = env.CUBESANDBOX_API_URL ?? env.CUBE_API_URL;
-  const templateId = env.CUBESANDBOX_TEMPLATE_ID ?? env.CUBE_TEMPLATE_ID;
+  const apiUrl = env.CUBESANDBOX_API_URL;
+  const templateId = env.CUBESANDBOX_TEMPLATE_ID;
   if (!apiUrl || !templateId) {
     throw new SandboxRuntimeError("INVALID_ARGUMENT", "缺少 CubeSandbox API URL 或模板 ID");
   }
   const normalizedApiUrl = validateBaseUrl(apiUrl);
   validateTemplateId(templateId);
-  const proxyNodeIp = env.CUBESANDBOX_PROXY_NODE_IP ?? env.CUBE_PROXY_NODE_IP;
-  const proxyPort = parseOptionalInt(env.CUBESANDBOX_PROXY_PORT ?? env.CUBE_PROXY_PORT_HTTP);
-  const proxyScheme = env.CUBESANDBOX_PROXY_SCHEME ?? env.CUBE_PROXY_SCHEME;
+  const proxyNodeIp = env.CUBESANDBOX_PROXY_NODE_IP;
+  const proxyPort = parseOptionalInt(env.CUBESANDBOX_PROXY_PORT);
+  const proxyScheme = env.CUBESANDBOX_PROXY_SCHEME;
   const proxyRouting = resolveCubeProxyRouting({
     apiUrl: normalizedApiUrl,
     ...(proxyNodeIp === undefined ? {} : { proxyNodeIp }),
@@ -24,7 +24,7 @@ export function cubeConfigFromEnv(
   return {
     apiUrl: normalizedApiUrl,
     templateId,
-    apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY ?? env.CUBE_API_KEY) ?? null,
+    apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY) ?? null,
     ...proxyRouting,
   };
 }

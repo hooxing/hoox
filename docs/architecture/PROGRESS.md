@@ -9,6 +9,11 @@
 - 移除 `tests/deployment/demo-remote-deploy.test.ts` 与 `demo-deploy-mocks.sh` 的 `legacy-*` 和 `trajectory` 回滚夹具，补充首次安装成功、接管前失败、接管后迁移前失败及迁移后前向修复用例；在 `tests/deployment/demo-cd-contract.test.ts` 禁止恢复 `config --services` 与旧拓扑恢复分支。
 - 验证：`bash -n` 语法检查、`pnpm deps:check`、`pnpm format:check`、`pnpm lint`（仅仓库既有诊断）、`pnpm config:check:production`、`git diff --check` 与 `tests/deployment/` 全套 5 个测试文件共 146 个用例全部通过。未连接 Demo 服务器或执行真实部署。
 
+## D03 第 2 批：删除本地开发旧入口参数（2026-12-04）
+
+- 以 `main@68924c2e` 为基线。删除 Web 代理的 `WEB_API_TARGET` 回退，Vite 配置只经 `loadEnv` 读取 `.env` 与进程环境中的 `VITE_WEB_API_TARGET`；删除 `cubeConfigFromEnv` 的 6 个 `CUBE_*` 回退；删除启动器的 `--include-skill`、PowerShell `-IncludeSkill` 与互斥校验。`.cmd` 不转发参数，未改。
+- 测试改为断言旧名称不再生效：旧 Web 变量回落默认地址，只有 `CUBE_*` 时报缺配置、旧 Proxy／API key 键被忽略，旧启动参数按未知参数拒绝；保留显式 Proxy 配置优先与非法端口拒绝的用例。开发文档、命令参考、维护者边界与变更记录同步。价值审查见[任务池](TASKS.md#d03-第-2-批本地开发旧入口参数价值审查)。
+
 ## 附件下载名：H 复用 Artifact 规则（2026-12-04）
 
 - 在 `main@a9c96948` 上先验证 API 与 Artifact 服务两份基线：API 不保护 Windows 设备名，可能截断 emoji 的代理对，并把 `Cc`／`Cf` 替换为 `_`；Artifact 服务保护保留名、完整保留码点，但拒绝 `Cc`／`Cf`。两者的空名回退与路径分隔符替换一致。两条路径的上限都是 180 个 UTF-16 码元。

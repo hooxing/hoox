@@ -152,7 +152,7 @@ Scheduler 是完整开发拓扑的必需进程，负责 Sandbox cleanup、生命
 corepack pnpm dev:up -- --core-only
 ```
 
-Windows PowerShell 也可运行 `./scripts/start-development.ps1`。启动器支持 `--skip-build`、`--core-only`、`--include-skill`、`--no-browser`；只复用健康服务并启动缺失进程，不会启动或修改数据库、对象存储、Sandbox、模型或代理。
+Windows PowerShell 也可运行 `./scripts/start-development.ps1`（参数为 `-SkipBuild`、`-CoreOnly`、`-NoBrowser`）。启动器支持 `--skip-build`、`--core-only`、`--no-browser`，默认已启动统一 Admin API 和 Admin Web；只复用健康服务并启动缺失进程，不会启动或修改数据库、对象存储、Sandbox、模型或代理。
 
 其他参数：
 
@@ -175,7 +175,7 @@ corepack pnpm dev:up -- --no-browser
 | Admin API ready | `http://127.0.0.1:3003/ready` |
 | Trajectory Viewer | `http://127.0.0.1:4188` |
 
-监听端口可由 `.env` 或命令参数覆盖。development 服务应保持回环监听。
+监听端口可由 `.env` 或命令参数覆盖。development 服务应保持回环监听。用户 Web 的 Vite 代理默认转发到 `http://127.0.0.1:3001`；API 改用其他地址时设置 `VITE_WEB_API_TARGET`（`.env` 或进程环境均可）。
 
 ## 手动启动
 

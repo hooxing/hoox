@@ -37,17 +37,13 @@ docker() {
     if [[ ! ${HOOX_DEMO_RELEASE_ID+x} ]]; then resolved_release="$(sed -n 's/^HOOX_DEMO_RELEASE_ID=//p' "$env_file" | tail -n 1)"; fi
     if [[ ! ${DEMO_TENANT_ID+x} ]]; then resolved_tenant="$(sed -n 's/^DEMO_TENANT_ID=//p' "$env_file" | tail -n 1)"; fi
     if [[ ! ${DEMO_ADMIN_USER_ID+x} ]]; then resolved_admin="$(sed -n 's/^DEMO_ADMIN_USER_ID=//p' "$env_file" | tail -n 1)"; fi
-    if [[ "$*" == *' config --services'* ]]; then
-      printf '%s\n' "$declared_services"
-      return 0
-    fi
     if [[ "$*" == *' pull '* ]]; then
       printf 'pull image=%s\n' "$resolved_image" >>"$MOCK_LOG"
     fi
     if [[ "$*" == *' stop '* && "$MOCK_MODE" != candidate-stop-failure ]]; then
       for service in "$@"; do
         case "$service" in
-          api|web|admin-control|admin-web|scheduler|worker|trajectory)
+          api|web|admin-control|admin-web|scheduler|worker)
             command rm -f "$FIXTURE_ROOT/$service.image" ;;
         esac
       done
@@ -56,7 +52,7 @@ docker() {
       printf 'up image=%s\n' "$resolved_image" >>"$MOCK_LOG"
       for service in "$@"; do
         case "$service" in
-          api|web|admin-control|admin-web|scheduler|worker|trajectory)
+          api|web|admin-control|admin-web|scheduler|worker)
             if ! printf '%s\n' "$declared_services" | grep -Fxq "$service"; then
               printf 'rejected missing service=%s compose=%s\n' "$service" "$compose_file" >>"$MOCK_LOG"
               return 1
@@ -94,7 +90,7 @@ docker() {
     fi
     printf 'migrate schema=%s\n' "$(sed -n 's/^DATABASE_SCHEMA=//p' "$FIXTURE_ROOT/shared/migration.env")" >>"$MOCK_LOG"
     case "$MOCK_MODE" in
-      *with-new-migration*|fresh-db-new-migration-failure|mismatched-migration-target-startup-failure)
+      *with-new-migration*|first-install-success|fresh-db-new-migration-failure|mismatched-migration-target-startup-failure)
         printf 'HOOX_MIGRATIONS_APPLIED=1\n' ;;
       migration-report-malformed-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=invalid\n' ;;
       migration-report-duplicate-startup-failure) printf 'HOOX_MIGRATIONS_APPLIED=0\nHOOX_MIGRATIONS_APPLIED=0\n' ;;
@@ -267,7 +263,7 @@ mock_sudo() {
       esac ;;
     systemctl:reload)
       printf 'nginx reload\n' >>"$MOCK_LOG"
-      if grep -q 'old config' "$configuration"; then
+      if [[ ! -f "$configuration" ]] || grep -q 'old config' "$configuration"; then
         command rm -f "$FIXTURE_ROOT/nginx-active"
       else
         : >"$FIXTURE_ROOT/nginx-active"

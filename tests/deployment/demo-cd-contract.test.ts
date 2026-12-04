@@ -234,9 +234,14 @@ describe("Demo 持续部署契约", () => {
     expect(deploy).not.toContain(
       "UPDATE :\\\"runtime_schema\\\".installation_state SET administrator_user_id=:'demo_user_id' WHERE singleton=true;",
     );
-    expect(deploy).toContain("restore_services=(postgres minio api web scheduler worker)");
+    expect(deploy).toContain(
+      "restore_services=(postgres minio api web scheduler worker admin-control admin-web)",
+    );
     expect(deploy).toContain('up -d --force-recreate "' + "$" + '{restore_services[@]}"');
-    expect(deploy).toContain("restore_services+=(admin-control admin-web)");
+    expect(deploy).not.toContain("config --services");
+    expect(deploy).not.toContain("previous_services");
+    expect(deploy).not.toContain("restore_services+=(admin-control admin-web)");
+    expect(deploy).not.toContain("restore_services+=(trajectory)");
     expect(deploy).toContain("for service in api web admin-control admin-web scheduler worker");
     expect(deploy).toContain("rollback()");
     expect(deploy).toContain("数据库迁移不会自动回退");

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { canonicalJson, digestCanonical } from "./canonical-json.js";
 
 export type ExternalToolSource = "mcp" | "http";
 export type ExternalToolSideEffect = "read_only" | "write" | "destructive";
@@ -62,18 +62,6 @@ export function normalizeExternalToolName(
   return name;
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
 export function normalizeExternalToolSchema(input: unknown): {
   schema: ExternalToolJsonSchema;
   digest: string;
@@ -131,7 +119,7 @@ export function normalizeExternalToolSchema(input: unknown): {
       if (obj.enum.some((value) => !matchesType(value)))
         throw new TypeError("EXTERNAL_TOOL_SCHEMA_ENUM_TYPE_MISMATCH");
       result.enum = [...new Set(obj.enum)].sort((a, b) =>
-        canonical(a) < canonical(b) ? -1 : canonical(a) > canonical(b) ? 1 : 0,
+        canonicalJson(a) < canonicalJson(b) ? -1 : canonicalJson(a) > canonicalJson(b) ? 1 : 0,
       );
     }
     if (type === "object") {
@@ -160,11 +148,11 @@ export function normalizeExternalToolSchema(input: unknown): {
     return result;
   };
   const schema = visit(input, 0);
-  if (schema.type !== "object" || Buffer.byteLength(canonical(schema)) > LIMITS.maxSchemaBytes)
+  if (schema.type !== "object" || Buffer.byteLength(canonicalJson(schema)) > LIMITS.maxSchemaBytes)
     throw new TypeError("EXTERNAL_TOOL_SCHEMA_INVALID");
   return Object.freeze({
     schema: deepFreeze(schema),
-    digest: createHash("sha256").update(canonical(schema)).digest("hex"),
+    digest: digestCanonical(schema),
   });
 }
 

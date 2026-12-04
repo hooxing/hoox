@@ -301,7 +301,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         readonly queued_run_id: string;
       }>(
         `SELECT request_digest,queued_run_id FROM thread_input_receipts
-          WHERE tenant_id=$1 AND thread_id=$2 AND client_request_id=$3`,
+          WHERE tenant_id=$1 AND thread_id=$2 AND client_request_id=$3 AND NOT legacy_request_digest`,
         [input.scope.tenantId, input.thread.id, input.idempotency.key],
       );
       const receiptRow = receipt.rows[0];

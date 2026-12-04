@@ -419,6 +419,7 @@ export function createResourceFilesystemCapabilityCodec(input: {
         expiresAt: now() + request.ttlSeconds * 1_000,
       };
       const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+      // Capability 签名覆盖令牌中的字节，而非解析后的字段。
       return `${body}.${sign(body).toString("base64url")}`;
     },
     issueHostVolume(request: { readonly tenantId: TenantId }) {

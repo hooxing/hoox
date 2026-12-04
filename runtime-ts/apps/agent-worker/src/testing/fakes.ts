@@ -5,6 +5,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   expireWorkspaceLease,
   type IsoTimestamp,
   isoTimestamp,
@@ -31,7 +32,6 @@ import { FakeSandboxHandle } from "@hoox/sandbox/testing";
 import type { RunSkillSnapshot } from "@hoox/skill";
 import { createWorkspaceManifest } from "@hoox/workspace";
 import {
-  digestCanonical,
   isExternalCancellationFinalizationMutation,
   outboxPayloadDigest,
   rolloutProjectionDigest,

@@ -109,14 +109,15 @@ describe("客户端 Playground Mock 规范 JSON", () => {
     return tool.execute("golden", { key: "x" });
   }
 
-  it("固定 Mock 文本字节，整数索引也按码元排序，且不检查对象原型", async () => {
-    class Fixture {
-      readonly Å = null;
-      readonly z = [null, -0, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21];
-      readonly a = { Z: true, A: false };
-      readonly Z = { 2: "two", 10: "ten" };
-    }
-    expect((await execute(new Fixture())).content).toEqual([
+  it("固定 Mock 文本字节，整数索引也按码元排序", async () => {
+    const fixture = {
+      Å: null,
+      z: [null, -0, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21],
+      a: { Z: true, A: false },
+      Z: { 2: "two", 10: "ten" },
+      omitted: undefined,
+    };
+    expect((await execute(fixture)).content).toEqual([
       {
         type: "text",
         text: `[Playground Mock] {"Z":{"10":"ten","2":"two"},"a":{"A":false,"Z":true},"z":[null,0,5e-324,9007199254740991,1e+21],"Å":null}`,
@@ -125,10 +126,10 @@ describe("客户端 Playground Mock 规范 JSON", () => {
   });
 
   it.each(
-    [{ omitted: undefined }, [undefined], [NaN], [Infinity], [-Infinity]].map((value) => ({
+    [[undefined], [NaN], [Infinity], [-Infinity], new Date(0)].map((value) => ({
       value,
     })),
   )("拒绝不可编码值 %#", async ({ value }) => {
-    await expect(execute(value)).rejects.toThrow("PLAYGROUND_MOCK_INVALID");
+    await expect(execute(value)).rejects.toThrow(TypeError);
   });
 });

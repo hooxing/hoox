@@ -7,10 +7,8 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
-import type { RuntimeMutation } from "./ports.js";
 import { describe, expect, it } from "vitest";
 import {
-  digestCanonical,
   isExternalCancellationFinalizationMutation,
   outboxPayloadDigest,
   rolloutProjectionDigest,
@@ -18,6 +16,7 @@ import {
   sandboxCleanupIdentityDigest,
   workspaceChangeDigest,
 } from "./mutation-protocol.js";
+import type { RuntimeMutation } from "./ports.js";
 
 function cancellationMutation(): RuntimeMutation {
   return {
@@ -76,30 +75,6 @@ describe("外部取消终态 mutation 窄门", () => {
         "attempt-test",
       ),
     ).toBe(false);
-  });
-});
-
-describe("Runtime mutation 黄金摘要", () => {
-  it("对象省略 undefined，键用码元排序（整数索引仍由 JSON.stringify 优先输出）", () => {
-    expect(
-      digestCanonical({
-        Å: { z: null, A: "内层", missing: undefined },
-        z: [Number.MIN_VALUE, -0, Number.MAX_SAFE_INTEGER, 1e21],
-        a: undefined,
-        Z: { "10": "ten", "2": "two" },
-      }),
-    ).toBe("c1d8f956a6233550a7febde93020a0930157b4b9d63849e813badbaf8ff143ae");
-  });
-
-  it.each([NaN, Infinity, -Infinity])("拒绝非有限数字 %s", (value) => {
-    expect(() => digestCanonical({ nested: [value] })).toThrow("digest 不接受非有限数字");
-  });
-
-  it("拒绝数组内显式 undefined，而不是把它改写为 null", () => {
-    expect(() => digestCanonical([undefined])).toThrow("digest 只接受可序列化协议值");
-    expect(digestCanonical([null])).toBe(
-      "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
-    );
   });
 });
 

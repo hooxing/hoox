@@ -773,7 +773,11 @@ importers:
         specifier: 19.1.1
         version: 19.1.1(react@19.1.1)
 
-  runtime-ts/packages/workspace: {}
+  runtime-ts/packages/workspace:
+    dependencies:
+      '@hoox/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   runtime-ts/vendor/cubesandbox-sdk:
     dependencies:

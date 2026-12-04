@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Sha256Digest, sha256Digest } from "@hoox/domain";
+import { digestCanonical, type Sha256Digest, sha256Digest } from "@hoox/domain";
 
 /** 只接受可信 Provider/Pi 元数据投影；调用方不能用任意窗口数字伪造模型能力。 */
 export interface ModelBudgetDescriptor {
@@ -302,19 +302,4 @@ function checkedSum(values: readonly number[], name: string): number {
 }
 function digest(value: string): Sha256Digest {
   return sha256Digest(createHash("sha256").update(value, "utf8").digest("hex"));
-}
-function digestCanonical(value: unknown): Sha256Digest {
-  return digest(JSON.stringify(canonical(value)));
-}
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") return value;
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, canonical(item)]),
-    );
-  throw new TypeError("策略 hash 含非法值");
 }

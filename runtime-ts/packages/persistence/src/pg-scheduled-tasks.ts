@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   nextScheduledRunAt,
   normalizeRrule,
@@ -13,6 +13,7 @@ import {
 } from "@hoox/automation";
 import {
   createRun,
+  digestCanonical,
   tenantId as domainTenantId,
   isoTimestamp,
   runId,
@@ -71,10 +72,6 @@ function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
     createdAt: pgTimestamp(row.created_at),
     updatedAt: pgTimestamp(row.updated_at),
   });
-}
-
-function digestMutation(mutation: ScheduledTaskMutation): string {
-  return createHash("sha256").update(JSON.stringify(mutation)).digest("hex");
 }
 
 function validDigest(value: string): string {
@@ -143,7 +140,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
     input: Parameters<ScheduledTaskManagementPort["mutate"]>[0],
   ): Promise<ScheduledTaskMutationResult> {
     const requestDigest = validDigest(input.requestDigest);
-    if (requestDigest !== digestMutation(input.mutation))
+    if (requestDigest !== digestCanonical(input.mutation))
       throw new TypeError("定时任务请求摘要不匹配");
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
@@ -236,7 +233,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
     return this.mutate({
       scope: { tenantId: input.tenantId, userId: actor.created_by_user_id },
       commandId: input.commandId,
-      requestDigest: digestMutation(input.mutation),
+      requestDigest: digestCanonical(input.mutation),
       mutation: input.mutation,
       createdByRunId: input.runId,
     });
@@ -485,9 +482,7 @@ export class PgScheduledTaskDueConsumer {
         name: claim.name,
         instruction: claim.instruction,
       });
-      const requestHash = createHash("sha256")
-        .update(JSON.stringify([claim.taskId, claim.occurrenceId, inputText]))
-        .digest("hex");
+      const requestHash = digestCanonical([claim.taskId, claim.occurrenceId, inputText]);
       const result = await this.routing.submit(
         {
           scope,

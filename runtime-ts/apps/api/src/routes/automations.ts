@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import type { ScheduledTaskManagementPort, ScheduledTaskMutation } from "@hoox/automation";
+import { digestCanonical } from "@hoox/domain";
 import {
   type CreateScheduledTaskRequest,
   CreateScheduledTaskRequestSchema,
@@ -30,7 +30,7 @@ export function registerAutomationRoutes(
       const result = await scheduledTasks.mutate({
         scope: auth.scope,
         commandId: requireIdempotencyKey(request),
-        requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+        requestDigest: digestCanonical(mutation),
         mutation,
       });
       if (result.outcome === "applied" || result.outcome === "replayed") return result.task;

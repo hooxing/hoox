@@ -1,25 +1,25 @@
-import { createHash } from "node:crypto";
 import { Resolver } from "node:dns";
 import { isIP } from "node:net";
-import { type TSchema, Type } from "typebox";
-import { Value } from "typebox/value";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { encodeControlledToolReceipt } from "@hoox/context-policy";
 import {
-  sha256Digest,
-  validateExternalToolVersion,
+  canonicalJson,
+  digestCanonical,
   type ExternalToolVersion,
   type Sha256Digest,
+  validateExternalToolVersion,
 } from "@hoox/domain";
 import {
-  ExternalToolTransportError,
   type ExternalEffectPermit,
   type ExternalToolCallContext,
-  type ValidatedExternalTarget,
   type ExternalToolReconciliationPort,
   type ExternalToolTransport,
+  ExternalToolTransportError,
   type ExternalToolTransportResponse,
+  type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
-import { encodeControlledToolReceipt } from "@hoox/context-policy";
+import { type TSchema, Type } from "typebox";
+import { Value } from "typebox/value";
 
 export type ExternalAddressResolver = (hostname: string) => Promise<readonly string[]>;
 
@@ -395,8 +395,7 @@ export function createExternalToolAgentTool(
           details: { executionMode: "mock", mockResult: mockValue },
         };
       }
-      const serialized = canonicalJson(args);
-      const argsDigest = sha256Digest(createHash("sha256").update(serialized).digest("hex"));
+      const argsDigest = digestCanonical(args);
       const failed = async (code: string) => {
         await ports.recordReceipt({ callId, receipt: receipt("failed") });
         return {
@@ -642,23 +641,4 @@ function decodeUtf8Prefix(bytes: Uint8Array, maxBytes: number): string {
     }
   }
   return "";
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value === "object") {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null)
-      throw new TypeError("EXTERNAL_TOOL_ARGUMENTS_INVALID");
-    return `{${Object.keys(value)
-      .sort()
-      .map(
-        (key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`,
-      )
-      .join(",")}}`;
-  }
-  throw new TypeError("EXTERNAL_TOOL_ARGUMENTS_INVALID");
 }

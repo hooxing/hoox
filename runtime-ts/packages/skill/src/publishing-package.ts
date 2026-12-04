@@ -109,6 +109,7 @@ export function validateSkillPublicationPackage(input: {
       })),
     }),
   );
+  // 发布对象库以 manifest 文件的实际字节校验引用。
   const packageDigest = sha256(packageManifest);
   skillInvariant(digestPattern.test(packageDigest), "INVALID_REQUEST", "Skill 包摘要无效");
   return Object.freeze({

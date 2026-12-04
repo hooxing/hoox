@@ -97,6 +97,7 @@ export class SimpleArtifactDeliveryService {
       input.authorization.attemptId,
       input.idempotencyKey,
     );
+    // 按固定字段顺序重放已交付 Artifact 的命令；不重新解释旧许可或文件字节。
     const commandDigest = sha256Digest(
       createHash("sha256")
         .update(

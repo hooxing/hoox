@@ -625,7 +625,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     const result = deploy("explicit-failure");
     expect(result.status).toBe(1);
     expect(result.log).toMatch(
-      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*up -d --force-recreate postgres minio[\s\S]*run --rm migrate[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
+      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*up -d --force-recreate postgres minio[\s\S]*stop api admin-control scheduler worker[\s\S]*run --rm migrate[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
     );
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
   });
@@ -912,7 +912,9 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     const result = deploy("success");
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
-    expect(result.log).not.toContain(" stop ");
+    expect(result.log.match(/ stop [^\n]+/gu)).toEqual([
+      " stop api admin-control scheduler worker",
+    ]);
     expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
     expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
     expect(result.log).toContain("curl signup");
@@ -924,7 +926,9 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.log).not.toContain("curl signup");
     expect(result.log).toContain("curl signin");
-    expect(result.log).not.toContain(" stop ");
+    expect(result.log.match(/ stop [^\n]+/gu)).toEqual([
+      " stop api admin-control scheduler worker",
+    ]);
     expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
   });
 

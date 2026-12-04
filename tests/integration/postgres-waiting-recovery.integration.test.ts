@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import {
   agentThreadId,
+  digestCanonical,
   runId,
   sha256Digest,
   tenantId,
@@ -14,7 +15,6 @@ import {
   decideWaitingRecovery,
   type WaitingRecoveryStorePort,
 } from "../../runtime-ts/apps/agent-worker/src/waiting-recovery.js";
-import { digestCanonical } from "../../runtime-ts/packages/run-contracts/src/mutation-protocol.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import {
@@ -487,6 +487,56 @@ afterAll(async () => {
 });
 
 describe("waiting recovery PostgreSQL 事实源", () => {
+  it("旧规范摘要的 Rollout 既不能领取 waiting 恢复，也不能授权已有领取的副作用", async () => {
+    const claimed = await store.claim({
+      scope,
+      attemptId,
+      checkpointId,
+      workerId: "before-upgrade",
+    });
+    if (claimed.outcome !== "claimed") throw new Error("测试需要升级前的 claim");
+    const setLegacy = (legacy: boolean) =>
+      withTenantTransaction(migrator, databaseContext, (client) =>
+        client.query(
+          "UPDATE runtime_rollout_streams SET legacy_compatibility_digest=$3 WHERE tenant_id=$1 AND attempt_id=$2",
+          [scope.tenantId, attemptId, legacy],
+        ),
+      );
+    await setLegacy(true);
+    try {
+      expect(
+        await store.claim({ scope, attemptId, checkpointId, workerId: "after-upgrade" }),
+      ).toEqual({
+        outcome: "resolved",
+      });
+      expect(
+        await store.beginEffect({
+          claim: claimed.claim,
+          decision: {
+            outcome: "resume",
+            workspace: "unchanged",
+            sandbox: { kind: "sandbox_rebuilt", reason: "missing" },
+          },
+          effect: "create",
+        }),
+      ).toEqual({ outcome: "claim_lost" });
+      expect(
+        await store.resolve({
+          claim: claimed.claim,
+          decision: { outcome: "workspace_head_unavailable", requestAutomaticRetry: false },
+        }),
+      ).toBe("claim_lost");
+    } finally {
+      await setLegacy(false);
+      await withTenantTransaction(migrator, databaseContext, (client) =>
+        client.query(
+          "UPDATE waiting_recovery_checkpoints SET claim_expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=$1 AND checkpoint_id=$2",
+          [scope.tenantId, checkpointId],
+        ),
+      );
+    }
+  });
+
   it("完整 Scope 并发 claim 只有一个胜者，错误 Scope 与跨租户均不可见", async () => {
     const [left, right] = await Promise.all([
       store.claim({ scope, attemptId, checkpointId, workerId: "worker-left" }),

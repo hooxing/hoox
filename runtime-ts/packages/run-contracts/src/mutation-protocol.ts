@@ -1,12 +1,11 @@
-import { createHash } from "node:crypto";
 import {
   assertControlledToolObservation,
   encodeControlledToolReceipt,
   parseControlledToolReceipt,
 } from "@hoox/context-policy";
-import { type IsoTimestamp, type Sha256Digest, sha256Digest } from "@hoox/domain";
-import type { ControlledRolloutProjection } from "./rollout-projection.js";
+import { digestCanonical, type IsoTimestamp, type Sha256Digest } from "@hoox/domain";
 import type { RuntimeMutation, RuntimeOutboxV1, ValidatedWorkspaceChange } from "./ports.js";
+import type { ControlledRolloutProjection } from "./rollout-projection.js";
 
 /**
  * 幂等 digest 排除会随续租变化的 expiresAt，只绑定 scope、栅栏身份、版本和业务 payload。
@@ -15,7 +14,7 @@ import type { RuntimeMutation, RuntimeOutboxV1, ValidatedWorkspaceChange } from 
 export function runtimeMutationDigest(
   command: Omit<RuntimeMutation, "commandDigest">,
 ): Sha256Digest {
-  return digest({
+  return digestCanonical({
     ...command,
     fence: {
       scope: command.fence.scope,
@@ -74,7 +73,7 @@ export function outboxPayloadDigest(outbox: RuntimeOutboxV1, armedAt?: IsoTimest
   if (outbox.kind === "sandbox_cleanup" && armedAt === undefined) {
     throw new Error("cleanup receipt digest 必须包含 armedAt");
   }
-  return digest({
+  return digestCanonical({
     schemaVersion: outbox.schemaVersion,
     kind: outbox.kind,
     idempotencyKey: outbox.idempotencyKey,
@@ -87,7 +86,7 @@ export function outboxPayloadDigest(outbox: RuntimeOutboxV1, armedAt?: IsoTimest
 export function sandboxCleanupIdentityDigest(
   outbox: Extract<RuntimeOutboxV1, { kind: "sandbox_cleanup" }>,
 ): Sha256Digest {
-  return digest({
+  return digestCanonical({
     registryId: outbox.payload.registryId,
     providerKey: outbox.payload.providerKey,
     providerSandboxId: outbox.payload.providerSandboxId,
@@ -96,7 +95,7 @@ export function sandboxCleanupIdentityDigest(
 
 export function rolloutProjectionDigest(projection: ControlledRolloutProjection): Sha256Digest {
   assertControlledRolloutProjection(projection);
-  return digest(projection);
+  return digestCanonical(projection);
 }
 
 /**
@@ -153,32 +152,5 @@ export function assertControlledRolloutProjection(projection: ControlledRolloutP
 }
 
 export function workspaceChangeDigest(change: ValidatedWorkspaceChange): Sha256Digest {
-  return digest(change);
-}
-
-export function digestCanonical(value: unknown): Sha256Digest {
-  return digest(value);
-}
-
-function digest(value: unknown): Sha256Digest {
-  const encoded = JSON.stringify(canonical(value));
-  return sha256Digest(createHash("sha256").update(encoded).digest("hex"));
-}
-
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("digest 不接受非有限数字");
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, item]) => [key, canonical(item)]),
-    );
-  }
-  throw new Error("digest 只接受可序列化协议值");
+  return digestCanonical(change);
 }

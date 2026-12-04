@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   type AcceptedMcpProbeTool,
   type AdminExternalToolBatchDto,
@@ -12,7 +12,11 @@ import {
   type ExternalToolCommandContext,
   externalToolAccess,
 } from "@hoox/admin-control";
-import { type ExternalToolVersion, validateExternalToolVersion } from "@hoox/domain";
+import {
+  digestCanonical,
+  type ExternalToolVersion,
+  validateExternalToolVersion,
+} from "@hoox/domain";
 import type { QueryResultRow } from "pg";
 import { coercedPgErrorCode, mapPersistenceError, pgUniqueViolationCode } from "./errors.js";
 import type {
@@ -70,18 +74,6 @@ interface VersionRow extends QueryResultRow {
   revocation_reason: string | null;
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  return `{${Object.entries(value as Record<string, unknown>)
-    .filter(([, item]) => item !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-    .join(",")}}`;
-}
-function digest(value: unknown): string {
-  return createHash("sha256").update(canonical(value)).digest("hex");
-}
 function generatedId(prefix: "etb" | "etv"): string {
   return `${prefix}_${randomBytes(16).toString("hex")}`;
 }
@@ -248,11 +240,11 @@ async function readCommand(
       "SELECT request_digest FROM external_tool_admin_publish_claims WHERE actor_user_id=$1 AND idempotency_key=$2",
       [context.actorUserId, context.idempotencyKey],
     );
-    if (claim.rows[0] !== undefined && claim.rows[0].request_digest !== digest(request))
+    if (claim.rows[0] !== undefined && claim.rows[0].request_digest !== digestCanonical(request))
       throw new ExternalToolAdminError("CONFLICT", "幂等键已用于不同请求");
     return undefined;
   }
-  if (prior.request_digest !== digest(request))
+  if (prior.request_digest !== digestCanonical(request))
     throw new ExternalToolAdminError("CONFLICT", "幂等键已用于不同请求");
   return prior.response;
 }
@@ -265,7 +257,12 @@ async function recordCommand(
 ): Promise<void> {
   await client.query(
     "INSERT INTO external_tool_admin_commands(actor_user_id,idempotency_key,request_digest,response) VALUES($1,$2,$3,$4)",
-    [context.actorUserId, context.idempotencyKey, digest(request), JSON.stringify(response)],
+    [
+      context.actorUserId,
+      context.idempotencyKey,
+      digestCanonical(request),
+      JSON.stringify(response),
+    ],
   );
 }
 
@@ -548,7 +545,7 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
     execute: (leaseOwner: string) => Promise<AdminExternalToolBatchDto>,
   ): Promise<AdminExternalToolBatchDto> {
     const request = publishRequest(input);
-    const requestDigest = digest(request);
+    const requestDigest = digestCanonical(request);
     const owner = randomBytes(16).toString("hex");
     const waitUntil = Date.now() + 170_000;
     let acquired = false;
@@ -670,7 +667,7 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
       const claim = await client.query<{ lease_owner: string }>(
         `SELECT lease_owner FROM external_tool_admin_publish_claims
           WHERE actor_user_id=$1 AND idempotency_key=$2 AND request_digest=$3 FOR UPDATE`,
-        [input.actorUserId, input.idempotencyKey, digest(request)],
+        [input.actorUserId, input.idempotencyKey, digestCanonical(request)],
       );
       if (claim.rows[0]?.lease_owner !== input.leaseOwner)
         throw new ExternalToolAdminError("CONFLICT", "发布已被接管，请使用原幂等键重试");

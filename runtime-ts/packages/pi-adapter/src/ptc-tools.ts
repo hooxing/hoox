@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ToolObservationResult } from "@hoox/context-policy";
+import { canonicalJson } from "@hoox/domain";
+import {
+  createSchemaInvalidArgumentsBridge,
+  PtcToolCallError,
+  projectToolFailure,
+  type ToolFailure,
+} from "@hoox/tool-router";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { projectToolPresentation, type RuntimeAgentEvent } from "./events.js";
-import { PtcToolCallError, projectToolFailure, type ToolFailure } from "@hoox/tool-router";
 import { runPtcProgram } from "./ptc-runtime.js";
-import { createSchemaInvalidArgumentsBridge } from "@hoox/tool-router";
 
 export type ToolCallingMode = "native" | "ptc";
 export type PtcToolEvent = Extract<
@@ -38,14 +43,14 @@ export function buildPtcSdk(
     "内部调用按提交顺序串行执行。不要把未 await 的调用当作后台任务。只打印或返回解决任务所需的结果，避免把全部中间数据放回模型上下文。",
     "默认执行上限为 30 秒、64 次工具调用、64 KiB 程序输出；执行时间包含等待工具的时间。超时后等待已开始调用收束，不会自动重跑。",
     "以下是 tools 命名空间的固定能力说明与参数 JSON Schema：",
-    JSON.stringify(
+    canonicalJson(
       tools
         .map((tool) => ({
           name: tool.name,
           description: tool.description,
-          parameters: canonical(tool.parameters),
+          parameters: normalizeSdkRequired(tool.parameters),
         }))
-        .sort((a, b) => a.name.localeCompare(b.name, "en")),
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     ),
   ].join("\n");
 }
@@ -195,16 +200,16 @@ export function createPtcTool(input: {
   };
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
+function normalizeSdkRequired(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeSdkRequired);
   if (value !== null && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b, "en"))
-        .map(([key, child]) => [
-          key,
-          canonical(key === "required" && Array.isArray(child) ? [...child].sort() : child),
-        ]),
+      Object.entries(value).map(([key, child]) => [
+        key,
+        normalizeSdkRequired(
+          key === "required" && Array.isArray(child) ? [...child].sort() : child,
+        ),
+      ]),
     );
   return value;
 }

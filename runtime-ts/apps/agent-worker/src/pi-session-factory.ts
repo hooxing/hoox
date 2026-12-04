@@ -1,15 +1,6 @@
-import { normalizeRuntimeToolSelection, type RuntimeToolName } from "@hoox/protocol";
-import { measureExecutionPhase } from "@hoox/domain";
 import { createHash } from "node:crypto";
-import { createExternalToolFactory } from "@hoox/pi-adapter";
-import { ExternalToolSnapshotError } from "@hoox/run-contracts";
-import type {
-  ClientToolAction,
-  ExternalToolRuntimeSnapshot,
-  ExternalToolSnapshotReader,
-  ExternalToolTransport,
-} from "@hoox/run-contracts";
-import type { ThreadActiveHistoryV1 } from "@hoox/run-contracts/thread-history";
+import type { Models } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@earendil-works/pi-ai/compat";
 import type { ArtifactExecutionAuthorizationIssuerPort } from "@hoox/artifact";
 import type { ScheduledTask, ScheduledTaskMutation } from "@hoox/automation";
 import {
@@ -24,6 +15,8 @@ import {
 import {
   assertRunPersonalizationSnapshot,
   DomainError,
+  digestCanonical,
+  measureExecutionPhase,
   sha256Digest,
   type TenantId,
   type TodoWriteCommand,
@@ -33,24 +26,24 @@ import {
   bindTrustedPiModelContextCapability,
   ContextBudgetAdmissionError,
   type ControlledRolloutProjection,
+  createExternalToolFactory,
   createSafePiSession,
   deriveSafePiSessionCompatibility,
   ModelContinuationRejectedError,
   type PiSessionController,
   providerVisibleUserInputTokens,
-  type TrustedPiModelContextCapability,
   type ToolCallingMode,
+  type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
-import {
-  createHttpExternalToolTransport,
-  McpExternalToolTransport,
-  AutomationUpdateArgumentError,
-  automationToolMutation,
-  createPlaygroundClientToolMocks,
-  createClientTools,
-  clientToolsForSession,
-  type AutomationUpdateToolArguments,
-} from "@hoox/tool-router";
+import { normalizeRuntimeToolSelection, type RuntimeToolName } from "@hoox/protocol";
+import type {
+  ClientToolAction,
+  ExternalToolRuntimeSnapshot,
+  ExternalToolSnapshotReader,
+  ExternalToolTransport,
+} from "@hoox/run-contracts";
+import { ExternalToolSnapshotError } from "@hoox/run-contracts";
+import type { ThreadActiveHistoryV1 } from "@hoox/run-contracts/thread-history";
 import {
   assertRunSkillSnapshot,
   digestRunSkillSnapshot,
@@ -61,14 +54,20 @@ import {
 } from "@hoox/skill";
 import type { DeliverFileToolRouterFactoryPort } from "@hoox/tool-router";
 import {
+  AutomationUpdateArgumentError,
+  type AutomationUpdateToolArguments,
+  automationToolMutation,
+  clientToolsForSession,
+  createClientTools,
+  createHttpExternalToolTransport,
+  createPlaygroundClientToolMocks,
+  McpExternalToolTransport,
+} from "@hoox/tool-router";
+import {
   InternalTrajectoryAttemptRecorder,
   type InternalTrajectoryDiagnosticsPort,
 } from "@hoox/trajectory";
-import type { Api, Model } from "@earendil-works/pi-ai/compat";
-import type { Models } from "@earendil-works/pi-ai";
-import type { WorkerTelemetry } from "./telemetry/runtime.js";
 import type { ModelWireTraceSession } from "./model-wire-trace.js";
-import { digestCanonical } from "./mutation-protocol.js";
 import type {
   AgentSessionFactoryPort,
   AgentTurnOutcome,
@@ -79,6 +78,7 @@ import type {
   UserInputAttachmentReference,
   WorkerAgentSessionPort,
 } from "./ports.js";
+import type { WorkerTelemetry } from "./telemetry/runtime.js";
 
 const AGENT_CONTROL_ERROR_MESSAGES = Object.freeze({
   AGENT_NOT_FOUND: "目标子 Agent 不存在，请检查 target 或先调用 list_agents。",
@@ -767,9 +767,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     };
     // Provider 只保证本次对话中的 ID；公开回调可能迟到，不能把旧 Attempt 的结果交给新调用。
     const clientCallId = (providerId: string) =>
-      `client_${createHash("sha256")
-        .update(JSON.stringify([input.attemptId, providerId]))
-        .digest("hex")}`;
+      `client_${digestCanonical([input.attemptId, providerId])}`;
     const clientDefinitions = clientToolsForSession(
       configuredTools.mode === "configured" ? configuredTools.clientTools : [],
       input.agent?.agentKind ?? "root",

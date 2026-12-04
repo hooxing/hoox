@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import { tenantId } from "@hoox/domain";
 import {
   SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
@@ -23,11 +23,13 @@ export class PgSandboxResourceVolumes {
       await lockUserAppFeatures(client, ["cloudDrive", "skillCenter"], "shared");
       const { generation, skillCenter } = await readSandboxResourceAccess(client);
       const packages = skillCenter ? null : await readRunAgentSkillPackages(client, scope);
-      const key = createHash("sha256")
-        .update(
-          JSON.stringify([scope.tenantId, scope.threadId, generation, historyEnabled, packages]),
-        )
-        .digest("hex");
+      const key = digestCanonical([
+        scope.tenantId,
+        scope.threadId,
+        generation,
+        historyEnabled,
+        packages,
+      ]);
       const name = `rfs3-${key}`;
       const found = await client.query(
         `SELECT 1 FROM run_execution_inputs WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3

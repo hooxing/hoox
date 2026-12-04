@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   agentBuiltinToolLimit,
   agentDefinitionAccess,
@@ -10,6 +9,7 @@ import {
   type AgentRevisionContent,
   DomainError,
   decodeStoredAgentRevisionContent,
+  digestCanonical,
   validateAgentRevisionContent,
   validateAgentVersionNotes,
 } from "@hoox/domain";
@@ -61,17 +61,6 @@ interface RevisionRow extends QueryResultRow {
   created_by_display_name?: string;
   created_at: Date | string;
 }
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  return `{${Object.entries(value as Record<string, unknown>)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-    .join(",")}}`;
-}
-function digest(value: unknown): string {
-  return createHash("sha256").update(canonical(value)).digest("hex");
-}
 function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
   return Object.freeze({
     id: row.id,
@@ -83,7 +72,8 @@ function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
   });
 }
 function decodeRevisionContent(row: RevisionRow): AgentRevisionContent {
-  if (digest(row.content) !== row.content_digest) throw new TypeError("AgentRevision 摘要不匹配");
+  if (digestCanonical(row.content) !== row.content_digest)
+    throw new TypeError("AgentRevision 摘要不匹配");
   const { longTermMemoryEnabled, ...contentWithMemory } = row.content as AgentRevisionContent & {
     readonly longTermMemoryEnabled?: boolean;
   };
@@ -388,7 +378,7 @@ async function lockIdempotency(
   );
   const prior = found.rows[0];
   if (prior === undefined) return undefined;
-  if (prior.request_digest !== digest(request))
+  if (prior.request_digest !== digestCanonical(request))
     throw new PersistenceError("CONFLICT", "Agent 幂等键已用于不同请求");
   return prior.response;
 }
@@ -400,7 +390,7 @@ async function recordCommand(
 ): Promise<void> {
   await client.query(
     "INSERT INTO agent_definition_commands(idempotency_key,request_digest,response) VALUES($1,$2,$3)",
-    [key, digest(request), JSON.stringify(response)],
+    [key, digestCanonical(request), JSON.stringify(response)],
   );
 }
 async function readDefinition(
@@ -691,7 +681,7 @@ export class PgAgentDefinitionRepository
         if (input.expectedGeneration !== 0)
           throw new PersistenceError("CONFLICT", "Agent generation 已变化");
         const normalizedContent = await validateDraft(client, input.content);
-        const digestValue = digest(normalizedContent);
+        const digestValue = digestCanonical(normalizedContent);
         const hasCreatorName = await hasRevisionCreatorDisplayNameColumn(client);
         const displayName = hasCreatorName ? await actorDisplayName(client, input.actorUserId) : "";
 
@@ -785,7 +775,7 @@ export class PgAgentDefinitionRepository
             input.definitionId,
             revisionNumber,
             JSON.stringify(content),
-            digest(content),
+            digestCanonical(content),
             input.actorUserId,
             versionNotes(input.versionNotes),
             ...(hasCreatorName ? [displayName] : []),

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { Sha256Digest } from "@hoox/domain";
 import type { Models } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai/compat";
+import type { Sha256Digest } from "@hoox/domain";
+import { digestCanonical } from "@hoox/domain";
 import {
   buildRuntimeCompactionReplacement,
   decideRuntimeCompaction,
@@ -18,7 +19,6 @@ import {
   type ThreadActiveHistoryV1,
   threadActiveHistoryDigest,
 } from "@hoox/run-contracts/thread-history";
-import { digestCanonical } from "./mutation-protocol.js";
 
 type StartCompactionRequest = <T>(digest: Sha256Digest, invoke: () => T) => Promise<T>;
 

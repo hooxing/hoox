@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import type { QueryResultRow } from "pg";
 import type { BlobStore, StableBlobGcPort, StableBlobRef } from "./blob-store.js";
 import { isPgUniqueViolation, mapPersistenceError, PersistenceError } from "./errors.js";
@@ -1155,7 +1156,7 @@ export class PgModelWireTraceCleanupRepository {
 
 function capturedCommand(input: ModelWireTracePersistInput): CapturedCommand {
   const identity = identityOfInput(input);
-  const commandDigest = digest([
+  const commandDigest = digestCanonical([
     1,
     input.context.tenantId,
     input.context.threadId,
@@ -1185,7 +1186,7 @@ function failedCommand(input: ModelWireTraceCaptureFailedInput) {
   const identity = identityOfInput(input);
   return {
     ...identity,
-    commandDigest: digest([
+    commandDigest: digestCanonical([
       1,
       input.context.tenantId,
       input.context.threadId,
@@ -1366,17 +1367,13 @@ function releasedCleanupReplay(
 }
 
 function cleanupDigest(input: ModelWireTraceCleanupCommand): string {
-  return digest([
+  return digestCanonical([
     1,
     input.tenantId,
     input.commandId,
     input.expiresBefore.toISOString(),
     input.batchSize,
   ]);
-}
-
-function digest(value: readonly unknown[]): string {
-  return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
 }
 
 function assertSameCommand(existing: PreparedCommand, expectedDigest: string): void {

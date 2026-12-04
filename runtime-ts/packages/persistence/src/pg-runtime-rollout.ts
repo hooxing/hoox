@@ -13,9 +13,9 @@ import type {
   Sha256Digest,
   UserId,
 } from "@hoox/domain";
-import { agentThreadId, isoTimestamp, sha256Digest, userId } from "@hoox/domain";
+import { agentThreadId, digestCanonical, isoTimestamp, sha256Digest, userId } from "@hoox/domain";
 import type { ExecutionFence } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import {
@@ -182,6 +182,7 @@ interface CheckpointRow extends QueryResultRow {
 
 interface RecoveryRow extends QueryResultRow {
   readonly model_id: string;
+  readonly legacy_compatibility_digest: boolean;
   readonly model_compatibility_hash: string;
   readonly prompt_policy_hash: string;
   readonly tool_schema_hash: string;
@@ -197,6 +198,7 @@ interface RecoveryRow extends QueryResultRow {
 }
 
 export type RolloutCompatibilityField =
+  | "legacyCompatibility"
   | "modelId"
   | "modelCompatibilityHash"
   | "promptPolicyHash"
@@ -334,6 +336,11 @@ async function lockActiveExecutionFence(
         AND claim.expires_at > clock_timestamp()
         AND lease.thread_id=attempt.thread_id
         AND lease.expires_at > clock_timestamp()
+        AND NOT EXISTS (
+          SELECT 1 FROM runtime_rollout_streams stream
+           WHERE stream.tenant_id=attempt.tenant_id AND stream.attempt_id=attempt.attempt_id
+             AND stream.agent_thread_id=$12 AND stream.legacy_compatibility_digest
+        )
       FOR SHARE OF attempt,claim,lease,membership
     `,
     [
@@ -348,6 +355,7 @@ async function lockActiveExecutionFence(
       context.fence.runClaim.token,
       context.fence.runClaim.epoch,
       context.fence.workspaceLease.epoch,
+      context.scope.agentThreadId,
     ],
   );
   return result.rowCount === 1;
@@ -1599,7 +1607,7 @@ export class PgRuntimeRolloutRepository {
                   AND stream.agent_thread_id=checkpoint.agent_thread_id
                 ORDER BY checkpoint.checkpoint_sequence DESC LIMIT 1
              )
-             SELECT stream.model_id, stream.model_compatibility_hash,
+             SELECT stream.model_id, stream.model_compatibility_hash, stream.legacy_compatibility_digest,
                     stream.prompt_policy_hash, stream.tool_schema_hash,
                     stream.skill_manifest_hash,
                     checkpoint.checkpoint_id, checkpoint.window_start_sequence,
@@ -1656,6 +1664,7 @@ export class PgRuntimeRolloutRepository {
           if (row.model_compatibility_hash !== input.compatibility.modelCompatibilityHash) {
             mismatches.push("modelCompatibilityHash");
           }
+          if (row.legacy_compatibility_digest) mismatches.push("legacyCompatibility");
           if (row.prompt_policy_hash !== input.compatibility.promptPolicyHash) {
             mismatches.push("promptPolicyHash");
           }

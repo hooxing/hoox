@@ -135,7 +135,7 @@ node scripts/integration-suites.mjs check
 node scripts/integration-suites.mjs run postgres-installation
 ```
 
-安装套件需要先由 `corepack pnpm --filter @hoox/persistence prepare:ci:setup` 创建 `hoox_setup_ci` 空库（需 `SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE=true` 与 `SETUP_CI_DATABASE_PASSWORD`，且只能指向一次性测试库）；其余套件的环境变量与 CI 的 `m4-development-blackbox` 与 `postgres-integration` 任务一致。
+安装套件需要先运行 `corepack pnpm --filter @hoox/domain build` 构建迁移依赖，再由 `corepack pnpm --filter @hoox/persistence prepare:ci:setup` 创建 `hoox_setup_ci` 空库（需 `SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE=true` 与 `SETUP_CI_DATABASE_PASSWORD`，且只能指向一次性测试库）；其余套件的环境变量与 CI 的 `m4-development-blackbox` 与 `postgres-integration` 任务一致。
 
 ### MinIO 集成
 

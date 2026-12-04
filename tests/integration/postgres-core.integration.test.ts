@@ -12646,7 +12646,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
-  it("功能策略升级逐项迁移旧品牌隐项，保留其他品牌设置和旧公开投影", async () => {
+  it("功能策略升级保留品牌数据，独立公开视图不回显功能开关", async () => {
     const target = await createIsolatedMigrationTarget("feature_legacy_branding");
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
@@ -12659,6 +12659,13 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         allowDestructive: true,
         environment: "test",
       });
+    const migrations = await loadMigrations();
+    const beforeCutover =
+      migrations.findIndex(
+        (migration) => migration.name === "public_branding_without_feature_echo",
+      ) - 1;
+    const prior = migrations[beforeCutover];
+    if (prior === undefined) throw new Error("缺少品牌视图切换前版本");
     const defaults = {
       teams: true,
       personalization: true,
@@ -12700,11 +12707,23 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           generation: 4,
           configuration: { ...configuration, hiddenModules: preserved },
         });
+        const publicBranding = () => appPool.query("SELECT configuration FROM public_branding");
+        await expect(publicBranding()).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: preserved } }],
+        });
         const projected = [...preserved, legacy];
-        await expect(
-          appPool.query("SELECT configuration FROM public_branding"),
-        ).resolves.toMatchObject({
+        await migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: prior.version,
+          allowDestructive: true,
+          environment: "test",
+        });
+        await expect(publicBranding()).resolves.toMatchObject({
           rows: [{ configuration: { ...configuration, hiddenModules: projected } }],
+        });
+        await migrateUp(target.pool, target.context);
+        await expect(publicBranding()).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: preserved } }],
         });
         await down();
         await expect(storedBranding()).resolves.toEqual({

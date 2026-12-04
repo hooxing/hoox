@@ -1,13 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 
 export const MAX_BRAND_LOGO_BYTES = 48 * 1024;
-export const BRAND_MODULES = [
-  "team_spaces",
-  "artifacts",
-  "history_files",
-  "skills",
-  "automations",
-] as const;
 const strict = { additionalProperties: false } as const;
 export const BrandConfigurationSchema = Type.Object(
   {
@@ -24,9 +17,9 @@ export const BrandConfigurationSchema = Type.Object(
       ),
       { maxItems: 5 },
     ),
-    hiddenModules: Type.Array(Type.Union(BRAND_MODULES.map((module) => Type.Literal(module))), {
+    hiddenModules: Type.Array(Type.Literal("artifacts"), {
       uniqueItems: true,
-      maxItems: BRAND_MODULES.length,
+      maxItems: 1,
     }),
   },
   strict,
@@ -101,8 +94,8 @@ export function normalizeBranding(input: unknown): BrandConfiguration {
   });
   if (
     !Array.isArray(value.hiddenModules) ||
-    value.hiddenModules.some((module: unknown) => !BRAND_MODULES.includes(module as BrandModule)) ||
-    new Set(value.hiddenModules).size !== value.hiddenModules.length
+    value.hiddenModules.length > 1 ||
+    value.hiddenModules.some((module: unknown) => module !== "artifacts")
   )
     invalid();
   return {

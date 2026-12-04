@@ -200,7 +200,7 @@ describe("Agent 工作台恢复接入", () => {
     expect(api.cancelRun).toHaveBeenCalledWith(activeThread.id, interrupted.id);
     expect(container.querySelector('[data-run-id="run_queued"]')).not.toBeNull();
   });
-  it("隐藏交付物面板不改变数据权限，旧品牌 team_spaces 不再覆盖团队功能开关", async () => {
+  it("品牌隐藏交付物面板不改变数据权限或团队入口", async () => {
     const personalThread = thread("branding_personal");
     const latest = run("branding_run", personalThread.id);
     const team = {
@@ -228,16 +228,15 @@ describe("Agent 工作台恢复接入", () => {
     expect(baseline.container.textContent).toContain("发布到团队");
     const hidden = mount(apiClient, {
       ...DEFAULT_BRANDING,
-      hiddenModules: ["team_spaces", "artifacts"],
+      hiddenModules: ["artifacts"],
     });
     await settle();
     expect(hidden.container.querySelector(".inline-artifact-delivery")).toBeNull();
-    // 团队入口改由用户端功能开关控制，旧品牌 hiddenModules 中的 team_spaces 不再隐藏团队能力。
     expect(hidden.container.textContent).toContain("发布到团队");
     expect(hidden.container.textContent).toContain("品牌测试团队");
     expect(apiClient.listArtifacts).toHaveBeenCalledWith(personalThread.id, latest.id);
   });
-  it("默认品牌关键 DOM 不变；定制品牌及页脚生效，旧隐藏模块不再覆盖四项功能开关", async () => {
+  it("默认品牌关键 DOM 不变；定制品牌及页脚不影响功能入口", async () => {
     const apiClient = apiFixture({
       listSkills: vi.fn(async () => ({ items: [] })),
       listInstalledSkills: vi.fn(async () => []),
@@ -281,14 +280,13 @@ describe("Agent 工作台恢复接入", () => {
       productName: "定制工作台",
       primaryColor: "#ffff00",
       footerLinks: [{ text: "支持中心", url: "https://example.invalid/support" }],
-      hiddenModules: ["team_spaces", "skills", "automations", "history_files", "artifacts"],
+      hiddenModules: ["artifacts"],
     });
     await settle();
     expect(custom.container.textContent).toContain("定制工作台");
     expect(
       custom.container.querySelector('a[href="https://example.invalid/support"]'),
     ).not.toBeNull();
-    // 四项模块入口只由功能开关决定，旧 hiddenModules 不会在功能开启时隐藏入口。
     expect(
       Array.from(custom.container.querySelectorAll("button")).some(
         (btn) => btn.textContent?.trim() === "技能中心",
@@ -2026,10 +2024,9 @@ describe("Agent 工作台恢复接入", () => {
     };
     const listAvailableAgents = vi.fn(async () => [firstAgent]);
 
-    // 1. 公开用户端接口返回 unavailable（如旧后端未注册路由）时，不请求 listAvailableAgents
     const unavailableApi = apiFixture({
       listThreads: vi.fn(async () => []),
-      getPublicUserApp: vi.fn(async () => ({ status: "unavailable" as const })),
+      getPublicUserApp: vi.fn().mockRejectedValue(new ApiError("依赖暂不可用", 503, true)),
       listAvailableAgents,
     });
     const unavailable = mount(unavailableApi);
@@ -2041,6 +2038,8 @@ describe("Agent 工作台恢复接入", () => {
     );
     expect(unavailable.container.querySelector(".empty.primary > p")).toBeNull();
     expect(unavailable.container.querySelector(".new-thread-agent-welcome")).toBeNull();
+    expect(unavailable.container.textContent).toContain("依赖暂不可用");
+    expect(unavailable.container.querySelector('[aria-label="用户端未开启"]')).toBeNull();
     expect(unavailable.container.textContent).not.toContain(firstAgent.displayName);
     expect(unavailable.container.textContent).not.toContain(firstAgent.description);
     expect(unavailable.container.textContent).not.toContain("不应误展示的首项推荐问题");

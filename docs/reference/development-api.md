@@ -36,7 +36,7 @@
 
 ## 用户端设置
 
-`GET /v1/public/user-app` 不要求登录；开启时 `data` 为 `{ enabled: true, agent }`。`agent` 含 `id`、`displayName`、`description`、`suggestedQuestions` 和可选的 `avatarRef`、`welcomeMessage`。关闭时该接口与 `/`、`/app` 页面返回 404；后台和 API Key 调用不受影响。
+`GET /v1/public/user-app` 不要求登录；开启时 `data` 为 `{ enabled: true, agent }`。`agent` 含 `id`、`displayName`、`description`、`suggestedQuestions` 和可选的 `avatarRef`、`welcomeMessage`。关闭时该接口返回 `404 NOT_FOUND`，`/`、`/app` 页面也返回 404；配置或绑定不可用属于依赖故障，不表示已关闭。后台和 API Key 调用不受开关影响。
 
 后台 `GET /v1/admin/control/user-app` 返回 `{ enabled, agentDefinitionId, generation, agent? }`。`PUT` 接受 `{ enabled, agentDefinitionId, expectedGeneration, requestId }`，返回相同结构。首次安装默认开启并绑定 `agent_default`。启用或改绑必须指向已发布的 Agent。关闭可以保留现有绑定。重试须使用相同请求 ID 与原始请求；代数过期或复用同一 ID 提交不同内容返回 409。开启时停用绑定 Agent 或撤销其当前版本返回 `409 AGENT_BOUND_TO_USER_APP`；先改绑或关闭用户端。
 

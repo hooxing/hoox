@@ -141,26 +141,14 @@ describe("实时正文消费", () => {
     expect(result.onPage).toHaveBeenCalledExactlyOnceWith(page([0]));
   });
 
-  it("旧服务降级轮询时正文不等待 Run 状态接口", async () => {
-    let resolveRun!: (value: Run) => void;
-    const getRun = vi.fn(
-      () =>
-        new Promise<Run>((resolve) => {
-          resolveRun = resolve;
-        }),
-    );
-    const onPage = vi.fn();
-    const api = {
-      streamEvents: vi.fn(async () => {
-        throw new ApiError("not found", 404, false);
-      }),
-      listEvents: vi.fn(async () => page([0])),
-      getRun,
-    };
-    const result = follow(api.streamEvents, { api, onPage });
-    await vi.waitFor(() => expect(getRun).toHaveBeenCalledOnce());
-    expect(onPage).toHaveBeenCalledOnce();
-    resolveRun({ ...run, status: "succeeded" });
+  it("实时路由 404 直接报告失败，不查询另一条输出路径", async () => {
+    const error = new ApiError("not found", 404, false);
+    const stream = vi.fn<RuntimeApi["streamEvents"]>().mockRejectedValue(error);
+    const result = follow(stream);
     await result.done;
+    expect(stream).toHaveBeenCalledOnce();
+    expect(result.api.listEvents).not.toHaveBeenCalled();
+    expect(result.api.getRun).not.toHaveBeenCalled();
+    expect(result.onError).toHaveBeenCalledWith(error);
   });
 });

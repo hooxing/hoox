@@ -1,6 +1,6 @@
 # 评测改版第一批接口契约
 
-状态：**进行中（接口冻结，待接通实现）**。本页供 Admin Web 和后端实现、联测使用，不描述现网行为。边界与迁移见[实施计划](20261129-evaluation-redesign.md)。精确字段、边界值和响应形状以 [`evaluationRedesignRoutes`](../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.ts) 为准；它与旧评测 Schema 并存到同版切换，不为旧路由增加别名。发布门槛设计已被[当前发布契约](../reference/admin-evaluations.md#agent-发布与旧门槛接口)替代。
+状态：**进行中（接口冻结，待接通实现）**。本页供 Admin Web 和后端实现、联测使用，不描述现网行为。边界与迁移见[实施计划](20261129-evaluation-redesign.md)。精确字段、边界值和响应形状以 [`evaluationRedesignRoutes`](../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.ts) 为准；它与旧评测 Schema 并存到同版切换，不为旧路由增加别名。发布门槛设计已被[当前发布契约](../reference/admin-evaluations.md#agent-发布)替代。
 
 ## 通用约定
 

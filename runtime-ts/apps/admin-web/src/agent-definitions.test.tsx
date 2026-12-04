@@ -202,25 +202,6 @@ function evaluationFixture(): EvaluationRedesignApiContract {
     })),
     cancelBatch: vi.fn(async () => ({})),
     listBatches: vi.fn(async () => ({ items: [] })),
-    getGates: vi.fn(async () => ({
-      definitionId: definition.id,
-      generation: definition.generation,
-      canManageGates: true,
-      rules: [],
-    })),
-    replaceGates: vi.fn(async (_id, body) => ({
-      definitionId: definition.id,
-      generation: body.expectedGeneration + 1,
-      canManageGates: true,
-      rules: body.rules,
-    })),
-    precheckGates: vi.fn(async (_defId, revisionId) => ({
-      definitionId: definition.id,
-      revisionId,
-      generation: definition.generation,
-      decision: "allow" as const,
-      rules: [],
-    })),
     publishRevision: vi.fn(async () => ({
       ...definition,
     })),
@@ -239,7 +220,7 @@ function inlineEvaluationFixture() {
         status: "active",
         contentVersion: 3,
         caseCount: 4,
-        gateDefinitionIds: [],
+        usedDefinitionIds: [],
         updatedAt: "2026-11-30T10:00:00.000Z",
       },
     ],
@@ -486,8 +467,6 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(evalApi.getGates).not.toHaveBeenCalled();
-    expect(evalApi.precheckGates).not.toHaveBeenCalled();
     expect(list.textContent).toContain("可通过 API Key 调用");
     expect(list.textContent).toContain("第 2 版");
     expect(list.textContent).not.toContain("新建 Agent");
@@ -1109,7 +1088,6 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(document.body.textContent).toContain("评测参考：");
     expect(document.body.textContent).toContain("评测是推荐步骤而非强制门槛");
-    expect(evalApi.precheckGates).not.toHaveBeenCalled();
     expect(button(document.body, "确认发布").disabled).toBe(false);
   });
 
@@ -3194,7 +3172,6 @@ describe("后台 Agent 管理", () => {
     evalApi.publishRevision = vi.fn(async () => ({
       ...pubDefinition,
       currentRevisionId: supersededV1.id,
-      evaluationGateWarnings: [],
     }));
 
     const container = render(
@@ -3467,7 +3444,6 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     expect(document.body.textContent).toContain("确认重新发布第 1 版");
-    expect(evalApi.precheckGates).not.toHaveBeenCalled();
     act(() => button(document.body, "确认发布").click());
     await settle();
 

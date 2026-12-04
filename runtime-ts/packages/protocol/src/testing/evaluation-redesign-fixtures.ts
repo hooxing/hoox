@@ -1,7 +1,6 @@
 import { evaluationRedactedImportedCaseName } from "../admin-evaluation-redesign.js";
 import type {
   EvaluationBatchSummary,
-  EvaluationGateDecision,
   EvaluationRedesignErrorEnvelope,
   EvaluationRedesignResponse,
 } from "../admin-evaluation-redesign.js";
@@ -66,7 +65,7 @@ const summary = {
   contentVersion: 7,
   status: "active",
   caseCount: 1,
-  gateDefinitionIds: ["agent_refund"],
+  usedDefinitionIds: ["agent_refund"],
   updatedAt: recordedAt,
 } as const;
 const batch = {
@@ -100,22 +99,12 @@ const detail = {
   outcome: "passed",
   metrics,
 } as const;
-const warning = {
-  suiteId: summary.suiteId,
-  mode: "warn",
-  minimumPassRateBps: 9500,
-  suiteVersion: 7,
-  state: "below_threshold",
-  batchId: "batch_warning",
-  passRate: 0.8,
-} satisfies EvaluationGateDecision;
-
 export const evaluationRedesignFixtures = {
   suiteVisible: {
     ...envelope,
     data: {
       ...summary,
-      gateDefinitionIds: [...summary.gateDefinitionIds],
+      usedDefinitionIds: [...summary.usedDefinitionIds],
       contentAccess: true,
       permissions: { canWrite: true, canExport: true, canLaunch: true },
       reviewer: null,
@@ -202,7 +191,7 @@ export const evaluationRedesignFixtures = {
     error: { code: "CONFLICT", message: "评测集内容版本已变化", retryable: false },
     details: { kind: "content_version", suiteId: summary.suiteId, currentContentVersion: 8 },
   } satisfies EvaluationRedesignErrorEnvelope,
-  publishWithWarnings: {
+  publishedAgent: {
     ...envelope,
     data: {
       id: "agent_refund",
@@ -212,7 +201,6 @@ export const evaluationRedesignFixtures = {
       currentRevisionId: "rev_draft",
       createdAt: recordedAt,
       updatedAt: recordedAt,
-      evaluationGateWarnings: [warning],
     },
   } satisfies EvaluationRedesignResponse<"publishRevision">,
   matrix: {

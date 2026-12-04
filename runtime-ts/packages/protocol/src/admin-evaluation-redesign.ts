@@ -190,7 +190,7 @@ export const EvaluationSuiteSummarySchema = Type.Object(
     status: suiteStatus,
     caseCount: Count,
     recentBatch: Type.Optional(BatchHeadline),
-    gateDefinitionIds: Type.Array(IdSchema, { uniqueItems: true }),
+    usedDefinitionIds: Type.Array(IdSchema, { uniqueItems: true }),
     updatedAt: IsoTimestampSchema,
   },
   strict,
@@ -201,7 +201,6 @@ const SuiteListQuery = Type.Object(
     ...pageQuery,
     search: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     definitionId: Type.Optional(IdSchema),
-    gatedOnly: Type.Optional(Type.Boolean()),
     includeArchived: Type.Optional(Type.Boolean()),
   },
   strict,
@@ -700,68 +699,6 @@ const TrajectoryPage = Type.Union([
   ),
 ]);
 
-export const EvaluationGateRuleSchema = Type.Object(
-  {
-    suiteId: IdSchema,
-    minimumPassRateBps: Type.Integer({ minimum: 0, maximum: 10000 }),
-    mode: literals("block", "warn"),
-  },
-  strict,
-);
-export type EvaluationGateRule = Static<typeof EvaluationGateRuleSchema>;
-const GateRules = Type.Array(EvaluationGateRuleSchema, { maxItems: 100 });
-const GateConfiguration = Type.Object(
-  { definitionId: IdSchema, generation: Count, canManageGates: Type.Boolean(), rules: GateRules },
-  strict,
-);
-const GateReplace = Type.Object({ expectedGeneration: Count, rules: GateRules }, strict);
-export const EvaluationGateDecisionSchema = Type.Object(
-  {
-    ...EvaluationGateRuleSchema.properties,
-    suiteVersion: Version,
-    state: literals("met", "below_threshold", "missing", "stale", "incomplete"),
-    batchId: Type.Optional(IdSchema),
-    passRate: Type.Optional(Rate),
-  },
-  strict,
-);
-export type EvaluationGateDecision = Static<typeof EvaluationGateDecisionSchema>;
-const GateDecisions = Type.Array(EvaluationGateDecisionSchema, { maxItems: 100 });
-const GatePrecheck = Type.Object(
-  {
-    ...Target.properties,
-    generation: Count,
-    decision: literals("allow", "allow_with_warnings", "block"),
-    rules: GateDecisions,
-  },
-  strict,
-);
-export const AdminPublishAgentRevisionWithGatesSchema = AdminAgentGenerationSchema;
-export type AdminPublishAgentRevisionWithGates = Static<
-  typeof AdminPublishAgentRevisionWithGatesSchema
->;
-/** @deprecated 保留兼容旧前端；服务端不再评估或阻断发布，warnings 恒为空。 */
-export const AdminPublishAgentRevisionWithGatesResultSchema = Type.Object(
-  {
-    ...AgentDefinitionDtoSchema.properties,
-    evaluationGateWarnings: Type.Array(
-      Type.Object(
-        {
-          ...EvaluationGateDecisionSchema.properties,
-          mode: Type.Literal("warn"),
-          state: literals("below_threshold", "missing", "stale", "incomplete"),
-        },
-        strict,
-      ),
-      { maxItems: 100 },
-    ),
-  },
-  strict,
-);
-export type AdminPublishAgentRevisionWithGatesResult = Static<
-  typeof AdminPublishAgentRevisionWithGatesResultSchema
->;
-
 const { error: baseError, ...envelope } = ErrorEnvelopeSchema.properties;
 function detailedError<TCode extends string, TDetails extends TSchema>(
   code: TCode,
@@ -807,7 +744,6 @@ const AttachmentPath = Type.Object(
   { ...SuitePath.properties, caseId: IdSchema, copyId: IdSchema },
   strict,
 );
-const DefinitionPath = Type.Object({ definitionId: IdSchema }, strict);
 const RevisionPath = Target;
 const ImportThreadPath = Type.Object({ tenantId: IdSchema, threadId: IdSchema }, strict);
 const IdempotencyKey = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$" });
@@ -1026,37 +962,14 @@ export const evaluationRedesignRoutes = {
     status: 200,
     response: response(TrajectoryPage),
   },
-  getGates: {
-    method: "GET",
-    path: `${agent}/evaluation-gates`,
-    params: DefinitionPath,
-    status: 200,
-    response: response(GateConfiguration),
-  },
-  replaceGates: {
-    method: "PUT",
-    path: `${agent}/evaluation-gates`,
-    params: DefinitionPath,
-    headers: IdempotencyHeader,
-    body: GateReplace,
-    status: 200,
-    response: response(GateConfiguration),
-  },
-  precheckGates: {
-    method: "GET",
-    path: `${revision}/evaluation-gates`,
-    params: RevisionPath,
-    status: 200,
-    response: response(GatePrecheck),
-  },
   publishRevision: {
     method: "POST",
     path: `${revision}/publish`,
     params: RevisionPath,
     headers: IdempotencyHeader,
-    body: AdminPublishAgentRevisionWithGatesSchema,
+    body: AdminAgentGenerationSchema,
     status: 200,
-    response: response(AdminPublishAgentRevisionWithGatesResultSchema),
+    response: response(AgentDefinitionDtoSchema),
   },
 } as const;
 

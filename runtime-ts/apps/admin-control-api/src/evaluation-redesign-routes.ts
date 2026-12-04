@@ -46,11 +46,6 @@ export type IndependentEvaluationAdminPort = Pick<
   >;
 };
 
-type AgentGatePort = Pick<
-  AgentDefinitionAdminRepositoryPort,
-  "getEvaluationGates" | "replaceEvaluationGates" | "precheckEvaluationGates" | "publish"
->;
-
 type ImplementedRoute = EvaluationRedesignRoute;
 type Request<R extends ImplementedRoute> = EvaluationRedesignRequest<R>;
 type Response<R extends ImplementedRoute> = EvaluationRedesignResponse<R>;
@@ -107,7 +102,10 @@ function rejectUnless<T>(value: T | undefined): T {
 
 export function registerEvaluationRedesignRoutes(
   app: FastifyInstance,
-  ports: { evaluations?: IndependentEvaluationAdminPort; agents?: AgentGatePort },
+  ports: {
+    evaluations?: IndependentEvaluationAdminPort;
+    agents?: Pick<AgentDefinitionAdminRepositoryPort, "publish">;
+  },
   helpers: {
     actor(request: FastifyRequest): Promise<string>;
     requireJson(request: FastifyRequest): void;
@@ -210,31 +208,14 @@ export function registerEvaluationRedesignRoutes(
     }
     const agents = ports.agents;
     if (agents) {
-      route("getGates", (actor, { params }) =>
-        agents.getEvaluationGates(actor, params.definitionId),
-      );
-      route("replaceGates", (actor, { params, headers, body }) =>
-        agents.replaceEvaluationGates({
+      route("publishRevision", (actor, { params, headers, body }) =>
+        agents.publish({
           ...params,
           ...body,
           actorUserId: actor,
           idempotencyKey: headers["idempotency-key"],
         }),
       );
-      route("precheckGates", (actor, { params }) =>
-        agents.precheckEvaluationGates(actor, params.definitionId, params.revisionId),
-      );
-      route("publishRevision", async (actor, { params, headers, body }) => {
-        const result = await agents.publish({
-          ...params,
-          ...body,
-          actorUserId: actor,
-          idempotencyKey: headers["idempotency-key"],
-        });
-        return {
-          ...result,
-        };
-      });
     }
     const repo = ports.evaluations;
     if (!repo) return;

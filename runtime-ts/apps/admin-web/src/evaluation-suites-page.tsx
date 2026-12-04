@@ -17,7 +17,6 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
-  EvaluationSuiteP2Summary,
 } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
@@ -56,18 +55,6 @@ export interface EvaluationSuitesPageProps {
   ) => void;
   readonly onOpenLaunch: (suiteId?: string, context?: EvaluationAgentContext) => void;
   readonly onOpenAgent?: (definitionId: string) => void;
-}
-
-function resolveSharedAgentIds(suite: EvaluationSuiteSummary): readonly string[] {
-  const extended = suite as EvaluationSuiteSummary & EvaluationSuiteP2Summary;
-  if (Array.isArray(extended.usedDefinitionIds)) {
-    return extended.usedDefinitionIds;
-  }
-  const unique = new Set<string>(suite.gateDefinitionIds);
-  if (suite.recentBatch?.target.definitionId) {
-    unique.add(suite.recentBatch.target.definitionId);
-  }
-  return [...unique];
 }
 
 export function EvaluationSuitesPage(props: EvaluationSuitesPageProps) {
@@ -370,7 +357,7 @@ function SessionSuitesPage({
               <tbody>
                 {items.map((suite) => {
                   const recent = suite.recentBatch;
-                  const sharedAgentIds = resolveSharedAgentIds(suite);
+                  const sharedAgentIds = suite.usedDefinitionIds;
                   return (
                     <tr key={suite.suiteId}>
                       <td>

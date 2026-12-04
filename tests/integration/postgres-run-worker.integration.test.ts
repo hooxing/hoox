@@ -1816,6 +1816,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(execution).toMatchObject({
       outcome: "claimed",
       snapshot: {
+        requestedByUserId: user.id,
         input: command.inputText,
         rolloutProjection: { schemaVersion: 2, checkpointId: "initial", items: [] },
       },
@@ -5294,6 +5295,23 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseDurationMs: 30_000,
       }),
     ).resolves.toMatchObject({ outcome: "claimed" });
+  });
+
+  it("没有 Skill 快照的 Run 领取仍返回发起者", async () => {
+    const f = await fixture(`claim-no-skill-snapshot-${suffix}`);
+    // 当前初始化会写入 Skill 快照；移除它以重现历史领取形状。
+    const removed = await admin.query(
+      `DELETE FROM "${schema}".run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
+      [f.scope.tenantId, f.scope.runId],
+    );
+    expect(removed.rowCount).toBe(1);
+    await expect(
+      persistence.claim({
+        scope: f.scope,
+        workerId: "historical-requester",
+        leaseDurationMs: 30_000,
+      }),
+    ).resolves.toMatchObject({ outcome: "claimed", snapshot: { requestedByUserId: f.user.id } });
   });
 
   it("Runtime 受限 SQL 直写也拒绝只含 tab/newline 的输入", async () => {

@@ -2843,6 +2843,84 @@ describe("Fastify API 契约", () => {
     expect(presignDownload).toHaveBeenCalledTimes(2);
   });
 
+  it("仅给已受理的当前对话图片签发内联地址，且不依赖云盘路由", async () => {
+    const tenant = personalBundle("owner_a").tenant.id;
+    const file = {
+      resourceId: resourceId("resource_attachment"),
+      versionId: resourceVersionId("version_attachment"),
+      name: "采购单.png",
+      path: "/resources/resource_attachment/version_attachment/采购单.png",
+      sizeBytes: 4,
+      object: {
+        tenantId: tenant,
+        purpose: "resource" as const,
+        sha256: "a".repeat(64),
+        size: 4,
+        mediaType: "image/png",
+        incarnationId: "incarnation_attachment",
+        physicalObjectKey: "resources/attachment",
+      },
+    };
+    let mediaType = "image/png";
+    let visible = true;
+    const catalog = {
+      resolveThreadAttachment: vi.fn<
+        NonNullable<
+          NonNullable<ApiDependencies["resourceFilesystem"]>["threadAttachments"]
+        >["resolveThreadAttachment"]
+      >(async (input) =>
+        visible &&
+        input.context.tenantId === tenant &&
+        input.threadId === "thread_attachment" &&
+        input.resourceId === file.resourceId &&
+        input.versionId === file.versionId
+          ? { ...file, mediaType }
+          : undefined,
+      ),
+    };
+    const presignDownload = vi.fn(async () => "https://objects.example.test/attachment");
+    const { app } = fixture({
+      resourceFilesystem: {
+        catalog: { list: async () => [], resolve: async () => undefined },
+        capabilities: {} as NonNullable<ApiDependencies["resourceFilesystem"]>["capabilities"],
+        threadAttachments: catalog,
+      },
+      historyBlobs: { presignDownload } as unknown as BlobStore,
+    });
+    openApps.push(app);
+    const preview = (thread: string, token = "token-a") =>
+      app.inject({
+        method: "GET",
+        url: `/v1/threads/${thread}/attachments/resource_attachment/versions/version_attachment/preview`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const response = await preview("thread_attachment");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.json().data).toMatchObject({
+      resourceId: file.resourceId,
+      versionId: file.versionId,
+      url: "https://objects.example.test/attachment",
+      expiresInSeconds: 300,
+    });
+    expect(presignDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ delivery: "inline-preview", scope: { tenantId: tenant } }),
+    );
+    expect((await preview("thread_other")).statusCode).toBe(404);
+    expect((await preview("thread_attachment", "token-b")).statusCode).toBe(404);
+    mediaType = "image/svg+xml";
+    expect((await preview("thread_attachment")).statusCode).toBe(422);
+    expect(presignDownload).toHaveBeenCalledTimes(1);
+    mediaType = "image/png";
+    presignDownload.mockImplementationOnce(async () => {
+      visible = false;
+      return "https://objects.example.test/no-longer-authorized";
+    });
+    const denied = await preview("thread_attachment");
+    expect(denied.statusCode).toBe(404);
+    expect(denied.body).not.toContain("no-longer-authorized");
+  });
+
   it("团队文件先复制为个人快照；退出后旧副本保留但不能再次读取团队源文件", async () => {
     const sourceTeamId = tenantId("tenant_file_team");
     const sourceFile: HistoryFileLibraryFile = {

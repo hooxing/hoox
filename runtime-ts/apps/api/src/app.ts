@@ -174,6 +174,9 @@ export function createApiApp(
       ? undefined
       : {
           catalog: normalizedDependencies.resourceFilesystem.catalog,
+          ...(normalizedDependencies.resourceFilesystem.threadAttachments === undefined
+            ? {}
+            : { threadAttachments: normalizedDependencies.resourceFilesystem.threadAttachments }),
           blobs: normalizedDependencies.blobs,
         },
   );

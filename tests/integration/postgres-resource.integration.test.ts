@@ -1235,6 +1235,38 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
           Buffer.byteLength(inputText, "utf8"),
         ],
       );
+    });
+
+    const attachment = {
+      context: tenantA.scope,
+      threadId: tenantA.threadId,
+      resourceId: input.resourceId,
+      versionId: input.resourceVersionId,
+    };
+    await expect(filesystem.resolveThreadAttachment(attachment)).resolves.toMatchObject({
+      resourceId: input.resourceId,
+      object: { physicalObjectKey: promotion.physicalObjectKey },
+    });
+    await expect(
+      filesystem.resolveThreadAttachment({ ...attachment, threadId: tenantB.threadId }),
+    ).resolves.toBeUndefined();
+    await expect(
+      filesystem.resolveThreadAttachment({ ...attachment, context: tenantB.scope }),
+    ).resolves.toBeUndefined();
+    await expect(
+      filesystem.resolveThreadAttachment({
+        ...attachment,
+        context: { ...tenantA.scope, userId: tenantB.scope.userId },
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      filesystem.resolveThreadAttachment({
+        ...attachment,
+        versionId: resourceVersionId("version_unknown"),
+      }),
+    ).resolves.toBeUndefined();
+
+    await withTenantTransaction(runtime, tenantA.scope, async (client) => {
       await client.query(
         `INSERT INTO thread_history_directories(
            tenant_id,thread_id,directory_name,directory_timestamp,directory_time_zone,naming_state,
@@ -1307,6 +1339,7 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
       `UPDATE "${schema}".threads SET is_evaluation=true WHERE tenant_id=$1 AND id=$2`,
       [tenantA.scope.tenantId, tenantA.threadId],
     );
+    await expect(filesystem.resolveThreadAttachment(attachment)).resolves.toBeUndefined();
     await expect(
       filesystem.listThreadFiles({ tenantId: tenantA.scope.tenantId, threadId: tenantA.threadId }),
     ).resolves.toBeUndefined();

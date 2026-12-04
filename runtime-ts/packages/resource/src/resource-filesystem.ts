@@ -93,6 +93,15 @@ export interface ResourceFilesystemCatalog {
   }): Promise<ResourceFilesystemFile | undefined>;
 }
 
+export interface ThreadAttachmentFilesystemCatalog {
+  resolveThreadAttachment(input: {
+    readonly context: TrustedResourceContext;
+    readonly threadId: string;
+    readonly resourceId: ResourceId;
+    readonly versionId: ResourceVersionId;
+  }): Promise<ResourceFilesystemFile | undefined>;
+}
+
 export interface ResourceAttachmentResolverPort {
   resolve(input: {
     readonly context: TrustedResourceContext;

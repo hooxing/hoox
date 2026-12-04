@@ -1,19 +1,29 @@
-import { resourceId, resourceVersionId } from "@hoox/domain";
+import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import {
   ErrorEnvelopeSchema,
   type ResourceDownloadPath,
   ResourceDownloadPathSchema,
   ResourceDownloadSuccessEnvelopeSchema,
+  type ThreadAttachmentPreviewPath,
+  ThreadAttachmentPreviewPathSchema,
   UploadedResourceSuccessEnvelopeSchema,
 } from "@hoox/protocol";
 import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
-import type { ResourceFilesystemCatalog, ResourceFilesystemFile } from "@hoox/resource";
+import type {
+  ResourceFilesystemCatalog,
+  ResourceFilesystemFile,
+  ThreadAttachmentFilesystemCatalog,
+} from "@hoox/resource";
 import type { BlobStore } from "@hoox/persistence/blob";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { headerValues, requireIdempotencyKey, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
-import { safeDownloadName, validateFileDeliveryUrl } from "../file-delivery.js";
+import {
+  isInlineBinaryPreviewMediaType,
+  safeDownloadName,
+  validateFileDeliveryUrl,
+} from "../file-delivery.js";
 
 export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
 
@@ -21,7 +31,11 @@ export function registerResourceUploadRoutes(
   app: FastifyInstance,
   resourceUploads: ResourceUploadPort | undefined,
   authenticate: AuthenticateRequest,
-  downloads?: Readonly<{ catalog: ResourceFilesystemCatalog; blobs: BlobStore }>,
+  downloads?: Readonly<{
+    catalog: ResourceFilesystemCatalog;
+    threadAttachments?: ThreadAttachmentFilesystemCatalog;
+    blobs: BlobStore;
+  }>,
 ): void {
   if (resourceUploads !== undefined) {
     app.post<{ Body: Buffer }>(
@@ -94,32 +108,93 @@ export function registerResourceUploadRoutes(
           resourceId: resourceId(request.params.resourceId),
           versionId: resourceVersionId(request.params.versionId),
         };
-        const file = await downloads.catalog.resolve(identity);
-        if (file === undefined) throw new ApiFailure("not_found");
-        const url = await downloads.blobs.presignDownload({
-          scope: { tenantId: auth.scope.tenantId },
-          blob: { kind: "stable", ...file.object },
-          ttlSeconds: 300,
-          responseMediaType: file.mediaType,
-          delivery: "artifact-download",
-          downloadName: safeDownloadName(file.name, file.resourceId),
-        });
-        const confirmed = await downloads.catalog.resolve(identity);
-        if (confirmed === undefined || !sameResourceFile(file, confirmed)) {
-          throw new ApiFailure("not_found");
-        }
-        return success(request, {
-          resourceId: file.resourceId,
-          versionId: file.versionId,
-          name: file.name,
-          mediaType: file.mediaType,
-          sizeBytes: file.sizeBytes,
-          url: validateFileDeliveryUrl(url),
-          expiresInSeconds: 300,
-        });
+        const delivery = await resolveDelivery(
+          downloads.blobs,
+          identity.tenantId,
+          "artifact-download",
+          () => downloads.catalog.resolve(identity),
+        );
+        return success(request, delivery);
       },
     );
+    const threadAttachments = downloads.threadAttachments;
+    if (threadAttachments !== undefined) {
+      app.get<{ Params: ThreadAttachmentPreviewPath }>(
+        "/v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview",
+        {
+          schema: {
+            params: ThreadAttachmentPreviewPathSchema,
+            response: {
+              200: ResourceDownloadSuccessEnvelopeSchema,
+              400: ErrorEnvelopeSchema,
+              401: ErrorEnvelopeSchema,
+              403: ErrorEnvelopeSchema,
+              404: ErrorEnvelopeSchema,
+              422: ErrorEnvelopeSchema,
+              500: ErrorEnvelopeSchema,
+              503: ErrorEnvelopeSchema,
+            },
+          },
+        },
+        async (request, reply) => {
+          void reply.header("cache-control", "private, no-store");
+          void reply.header("pragma", "no-cache");
+          void reply.header("x-content-type-options", "nosniff");
+          const auth = await authenticate(request, "runs:read");
+          const lookup = {
+            context: auth.scope,
+            threadId: request.params.threadId,
+            resourceId: resourceId(request.params.resourceId),
+            versionId: resourceVersionId(request.params.versionId),
+          };
+          const delivery = await resolveDelivery(
+            downloads.blobs,
+            auth.scope.tenantId,
+            "inline-preview",
+            () => threadAttachments.resolveThreadAttachment(lookup),
+          );
+          return success(request, delivery);
+        },
+      );
+    }
   }
+}
+
+async function resolveDelivery(
+  blobs: BlobStore,
+  tenantId: TenantId,
+  delivery: "inline-preview" | "artifact-download",
+  resolve: () => Promise<ResourceFilesystemFile | undefined>,
+) {
+  const file = await resolve();
+  if (file === undefined || file.object.tenantId !== tenantId) throw new ApiFailure("not_found");
+  if (delivery === "inline-preview" && !isInlineBinaryPreviewMediaType(file.mediaType)) {
+    throw new ApiFailure("invalid_state");
+  }
+  const ttlSeconds = 300;
+  const url = await blobs.presignDownload({
+    scope: { tenantId },
+    blob: { kind: "stable", ...file.object },
+    ttlSeconds,
+    responseMediaType: file.mediaType,
+    delivery,
+    ...(delivery === "artifact-download"
+      ? { downloadName: safeDownloadName(file.name, file.resourceId) }
+      : {}),
+  });
+  const confirmed = await resolve();
+  if (confirmed === undefined || !sameResourceFile(file, confirmed)) {
+    throw new ApiFailure("not_found");
+  }
+  return {
+    resourceId: file.resourceId,
+    versionId: file.versionId,
+    name: file.name,
+    mediaType: file.mediaType,
+    sizeBytes: file.sizeBytes,
+    url: validateFileDeliveryUrl(url),
+    expiresInSeconds: ttlSeconds,
+  };
 }
 
 function sameResourceFile(left: ResourceFilesystemFile, right: ResourceFilesystemFile): boolean {

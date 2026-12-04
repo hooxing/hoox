@@ -30,6 +30,7 @@ import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
 import { PgPlaygroundRepository } from "./pg-playground.js";
 import { PgResourceFilesystemCatalog } from "./pg-resource-filesystem.js";
+import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import {
   PgResourceCatalog,
   PgResourcePromotionRepository,
@@ -135,6 +136,7 @@ export interface ApiPersistenceRuntime {
   readonly resourceCatalog: PgResourceCatalog;
   readonly resourceUploads: PgResourceUploadRepository;
   readonly resourceFilesystem: PgResourceFilesystemCatalog;
+  readonly sandboxResourceVolumes: PgSandboxResourceVolumes;
   readonly threadContinuity: ThreadContinuityReadPort;
   readonly skillCenter: PgSkillCenterRepository;
   readonly skillFilesystem: PgSkillFilesystemCatalog;
@@ -215,6 +217,7 @@ export function createApiPersistenceRuntime(
     resourceCatalog: new PgResourceCatalog(pool),
     resourceUploads: new PgResourceUploadRepository(pool),
     resourceFilesystem: new PgResourceFilesystemCatalog(pool),
+    sandboxResourceVolumes: new PgSandboxResourceVolumes(pool),
     threadContinuity: new PgThreadContinuityReadRepository(pool),
     skillCenter: new PgSkillCenterRepository(pool),
     skillFilesystem: new PgSkillFilesystemCatalog(pool),

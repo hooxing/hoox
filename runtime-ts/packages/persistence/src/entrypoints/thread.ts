@@ -23,3 +23,4 @@ export * from "../pg-thread-input.js";
 export * from "../pg-thread-title-generation.js";
 export * from "../resource-upload-adapter.js";
 export * from "../thread-continuity.js";
+export * from "../pg-sandbox-resource-volumes.js";

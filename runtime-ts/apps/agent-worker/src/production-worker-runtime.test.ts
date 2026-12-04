@@ -641,14 +641,17 @@ describe("Sandbox 开发执行预检", () => {
 });
 
 describe("生产 Workspace revision 安全下限", () => {
-  it("Cube 新建和恢复只物化受控快照，不挂 Tenant Volume；清理不装配数据", async () => {
+  it("Cube 新建和恢复挂载按需受限卷，不预加载文件或在清理时装配数据", async () => {
     const materialize = vi.fn(async () => undefined);
+    const mount = { name: `rfs3-${"a".repeat(64)}`, path: "/resources" as const };
+    const ensure = vi.fn(async () => mount);
     const registry = new CubeSandboxSessionRegistry(
       { apiUrl: "http://127.0.0.1:18080" },
       "template-resource-snapshot",
       120,
       90_000,
       { materialize },
+      { ensure, probe: async () => undefined },
     );
     const sandbox = {
       id: "sandbox-resource-snapshot",
@@ -672,8 +675,9 @@ describe("生产 Workspace revision 安全下限", () => {
     await expect(
       registry.create({ ...input, requiresResourceFilesystem: true }),
     ).resolves.toMatchObject({ outcome: "ready" });
-    expect(create.mock.calls.map(([call]) => call.volumeMounts)).toEqual([undefined, undefined]);
-    expect(materialize).toHaveBeenCalledWith({ scope, sandbox, signal });
+    expect(create.mock.calls.map(([call]) => call.volumeMounts)).toEqual([undefined, [mount]]);
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(scope, signal);
+    expect(materialize).not.toHaveBeenCalled();
     const resume = {
       ...input,
       providerKey: "cube" as const,
@@ -681,11 +685,11 @@ describe("生产 Workspace revision 安全下限", () => {
       requiresResourceFilesystem: true,
     };
     await expect(registry.connect(resume)).resolves.toMatchObject({ outcome: "ready" });
-    expect(materialize).toHaveBeenCalledTimes(2);
+    expect(materialize).not.toHaveBeenCalled();
     await expect(registry.connect({ ...resume, forCleanup: true })).resolves.toMatchObject({
       outcome: "ready",
     });
-    expect(materialize).toHaveBeenCalledTimes(2);
+    expect(materialize).not.toHaveBeenCalled();
   });
 
   it("Sandbox 创建显式使用 lifecycle 超时，不被 Gateway 的五秒普通操作上限截断", async () => {

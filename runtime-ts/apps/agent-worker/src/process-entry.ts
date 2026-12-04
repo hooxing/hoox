@@ -70,6 +70,7 @@ import {
   DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
   PgPersonalizationSettingsRepository,
   PgResourceFilesystemCatalog,
+  PgSandboxResourceVolumes,
   PgSkillFilesystemCatalog,
   PgSkillRuntimeRepository,
   PgThreadContinuityMetrics,
@@ -102,7 +103,12 @@ import {
   urlEnvironmentField,
 } from "@hoox/process-runtime";
 import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
-import { parseSandboxProviderSelection, resolveCubeProxyRouting, type SandboxProviderKey } from "@hoox/sandbox";
+import {
+  CubeTenantResourceVolume,
+  parseSandboxProviderSelection,
+  resolveCubeProxyRouting,
+  type SandboxProviderKey,
+} from "@hoox/sandbox";
 import { SkillRuntimeService } from "@hoox/skill";
 import {
   OpenAiCompatibleThreadTitleGenerator,
@@ -117,6 +123,7 @@ import { createPgDurableObservationSession } from "./pg-observation-assembly.js"
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
 import {
   AgentWorkerPollingLoop,
+  type ScopedCubeVolumePort,
   CubeSandboxSessionRegistry,
   DatabaseRunCancellation,
   E2BSandboxSessionRegistry,
@@ -369,6 +376,7 @@ export interface WorkerProcessConfiguration {
   readonly sandbox: Readonly<{
     defaultProviderKey: SandboxProviderKey;
     enabledProviderKeys: readonly SandboxProviderKey[];
+    resourceVolumeDriver: string;
     e2b?: Readonly<{
       apiKey: string;
       templateId: string;
@@ -700,6 +708,8 @@ export function parseWorkerProcessEnvironment(
     sandbox: Object.freeze({
       defaultProviderKey,
       enabledProviderKeys,
+      resourceVolumeDriver:
+        parsed.values.CUBESANDBOX_RESOURCE_VOLUME_DRIVER ?? "runtime-resourcefs",
       ...(e2b === undefined ? {} : { e2b }),
       ...(tencentAgs === undefined ? {} : { tencentAgs }),
       ...(sandboxApiUrl === undefined ? {} : { apiUrl: sandboxApiUrl }),
@@ -1139,6 +1149,7 @@ async function assembleWorkerRuntime(
         pool,
         new ModelProviderCredentialCipher(configuration.model.credentialEncryptionKey),
       ),
+      new PgSandboxResourceVolumes(pool),
     );
     const sandboxes = new PgBackedSandboxSessionRegistry(pool, upstreamSandboxes);
     const threadSandboxes = new PgThreadSandboxSessionLifecycle(
@@ -1646,8 +1657,27 @@ function createConfiguredSandboxRouter(
   configuration: WorkerProcessConfiguration,
   resourceFilesystemMaterializer?: ManagedResourceFilesystemSnapshotMaterializer,
   managedResolver?: PgSandboxConfigurationResolver,
+  scopedVolumes?: PgSandboxResourceVolumes,
 ): SandboxSessionRegistryRouter {
   const registries = [];
+  const createCubeVolume =
+    scopedVolumes === undefined
+      ? undefined
+      : (options: { apiUrl: string; apiKey: string | null }): ScopedCubeVolumePort => {
+          const volume = new CubeTenantResourceVolume({
+            ...options,
+            driver: configuration.sandbox.resourceVolumeDriver,
+            requestTimeoutMs: 5_000,
+          });
+          return {
+            ensure: async (scope, signal) =>
+              volume.ensureScoped(
+                await scopedVolumes.register(scope, configuration.historyFilesystemEnabled),
+                signal,
+              ),
+            probe: () => volume.probe(),
+          };
+        };
   if (configuration.sandbox.enabledProviderKeys.includes("cube")) {
     if (!configuration.sandbox.apiUrl || !configuration.sandbox.templateId)
       throw new Error("SANDBOX_CONFIGURATION_REQUIRED");
@@ -1671,6 +1701,10 @@ function createConfiguredSandboxRouter(
         configuration.threadSandbox.sessionTtlSeconds,
         configuration.threadSandbox.lifecycleTimeoutMs,
         resourceFilesystemMaterializer,
+        createCubeVolume?.({
+          apiUrl: configuration.sandbox.apiUrl,
+          apiKey: configuration.sandbox.apiKey ?? null,
+        }),
       ),
     );
   }
@@ -1714,7 +1748,7 @@ function createConfiguredSandboxRouter(
       : {
           resolver: managedResolver,
           createRegistry: (profile) =>
-            createManagedSandboxRegistry(profile, resourceFilesystemMaterializer),
+            createManagedSandboxRegistry(profile, resourceFilesystemMaterializer, createCubeVolume),
         },
   );
 }

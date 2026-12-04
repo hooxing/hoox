@@ -40,7 +40,8 @@ export interface SandboxResourceFilesystemMaterializerPort {
 
 interface SnapshotFile {
   readonly path: string;
-  readonly body: Uint8Array;
+  readonly sizeBytes: number;
+  readonly load: () => Promise<Uint8Array>;
   readonly digest: string;
 }
 
@@ -222,10 +223,13 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const file = pending.shift();
         if (file === undefined) return;
         try {
+          const body = await file.load();
+          if (file.sizeBytes !== body.byteLength || sha256(body) !== file.digest)
+            throw new Error("ResourceFS 快照摘要或大小不匹配");
           await this.writeSnapshotFile(
             sandbox,
             stagingPath(staging, file.path),
-            file.body,
+            body,
             signal,
             budget,
           );
@@ -329,37 +333,36 @@ rm -f ${quoted.join(" ")}`,
   }> {
     const aliases = new Map<string, SnapshotAlias>();
     const files = new Map<string, SnapshotFile>();
-    const resourceBytes = new Map<string, Promise<Uint8Array>>();
-    let totalBytes = 0;
-    const add = (file: SnapshotFile) => {
+    let optionalBytes = 0;
+    let optionalFiles = 0;
+    const add = (file: SnapshotFile, required: boolean) => {
       assertSnapshotPath(file.path);
-      if (file.body.byteLength > this.maxSingleFileBytes) {
+      if (file.sizeBytes > this.maxSingleFileBytes) {
         throw new Error("ResourceFS 快照单文件超过上限");
       }
-      if (sha256(file.body) !== file.digest) throw new Error("ResourceFS 快照摘要不匹配");
       const existing = files.get(file.path);
       if (existing !== undefined) {
-        if (existing.digest !== file.digest || existing.body.byteLength !== file.body.byteLength) {
+        if (existing.digest !== file.digest || existing.sizeBytes !== file.sizeBytes) {
           throw new Error("ResourceFS 快照路径冲突");
         }
         return;
       }
-      if (files.size >= this.maxFiles) throw new Error("ResourceFS 快照文件数量超过上限");
-      if (totalBytes + file.body.byteLength > this.maxTotalBytes) {
-        throw new Error("ResourceFS 快照总字节数超过上限");
+      if (!required) {
+        if (optionalFiles >= this.maxFiles) throw new Error("ResourceFS 快照文件数量超过上限");
+        if (optionalBytes + file.sizeBytes > this.maxTotalBytes) {
+          throw new Error("ResourceFS 快照总字节数超过上限");
+        }
+        optionalFiles += 1;
+        optionalBytes += file.sizeBytes;
       }
       files.set(file.path, Object.freeze(file));
-      totalBytes += file.body.byteLength;
     };
-    const resourceBody = (file: ResourceFilesystemFile) => {
-      const key = `${file.object.sha256}:${file.object.size}:${file.object.incarnationId}`;
-      let pending = resourceBytes.get(key);
-      if (pending === undefined) {
-        pending = this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file));
-        resourceBytes.set(key, pending);
-      }
-      return pending;
-    };
+    const resourceFile = (file: ResourceFilesystemFile, path = file.path): SnapshotFile => ({
+      path,
+      digest: file.object.sha256,
+      sizeBytes: file.sizeBytes,
+      load: () => this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file)),
+    });
 
     const currentFiles = await this.dependencies.currentFiles.listCurrentThreadFiles({
       tenantId: scope.tenantId,
@@ -381,8 +384,7 @@ rm -f ${quoted.join(" ")}`,
           name = historyFilesystemEntryCollisionName(base, ++collision);
         currentNames.add(name);
       }
-      const body = await resourceBody(file);
-      add({ path: file.path, body, digest: file.object.sha256 });
+      add(resourceFile(file), true);
       const alias = `${RESOURCE_ROOT}/.thread-files/${scope.threadId}/files/${name}`;
       assertSnapshotPath(alias);
       if (aliases.has(alias) || files.has(alias))
@@ -392,7 +394,7 @@ rm -f ${quoted.join(" ")}`,
     if (access.cloudDrive) {
       for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
         assertNotAborted(signal);
-        add({ path: file.path, body: await resourceBody(file), digest: file.object.sha256 });
+        add(resourceFile(file), false);
       }
       const directories = await this.dependencies.history.listRecentDirectories({
         tenantId: scope.tenantId,
@@ -404,20 +406,31 @@ rm -f ${quoted.join(" ")}`,
           threadId: directory.threadId,
         });
         for (const file of historyFiles ?? []) {
-          add({
-            path: `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`,
-            body: await resourceBody(file),
-            digest: file.object.sha256,
-          });
+          add(
+            resourceFile(file, `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`),
+            false,
+          );
         }
       }
     }
 
     if (access.skillCenter) {
-      await this.collectSkillDirectory(scope.tenantId, [], files, add, signal);
+      await this.collectSkillDirectory(
+        scope.tenantId,
+        [],
+        files,
+        (file) => add(file, false),
+        signal,
+      );
     } else {
       for (const segments of await this.dependencies.listAgentSkillPackages(scope)) {
-        await this.collectSkillDirectory(scope.tenantId, segments, files, add, signal);
+        await this.collectSkillDirectory(
+          scope.tenantId,
+          segments,
+          files,
+          (file) => add(file, true),
+          signal,
+        );
       }
     }
     return Object.freeze({
@@ -450,15 +463,20 @@ rm -f ${quoted.join(" ")}`,
       if (files.has(path)) throw new Error("E2B Skill 快照路径冲突");
       const resolved = await this.dependencies.skills.resolveFile({ tenantId, segments: next });
       if (resolved === undefined) throw new Error("E2B Skill 快照文件在枚举后消失");
-      const body =
-        resolved.source.kind === "inline"
-          ? new Uint8Array(resolved.source.body)
-          : await this.dependencies.skillContents.read({
-              blobRef: resolved.source.blobRef,
-              expectedDigest: resolved.contentDigest,
-              expectedSizeBytes: resolved.sizeBytes,
-            });
-      add({ path, body, digest: resolved.contentDigest });
+      const { source, contentDigest, sizeBytes } = resolved;
+      add({
+        path,
+        digest: contentDigest,
+        sizeBytes,
+        load: async () =>
+          source.kind === "inline"
+            ? new Uint8Array(source.body)
+            : this.dependencies.skillContents.read({
+                blobRef: source.blobRef,
+                expectedDigest: contentDigest,
+                expectedSizeBytes: sizeBytes,
+              }),
+      });
     }
   }
 }

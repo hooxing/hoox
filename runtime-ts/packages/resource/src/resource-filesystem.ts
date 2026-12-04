@@ -330,9 +330,21 @@ export interface HostVolumeResourceFilesystemCapability {
   readonly tenantId: TenantId;
 }
 
+export interface ScopedResourceVolumeAccess {
+  readonly tenantId: TenantId;
+  readonly threadId: string;
+  readonly cloudDrive: boolean;
+  readonly historyEnabled: boolean;
+  /** 未定义表示市场开放，否则仅这些 Agent 快照中的精确版本可见。 */
+  readonly agentSkillPackages?: readonly (readonly [string, string])[];
+}
+
+export const SCOPED_RESOURCE_VOLUME_NAME_PATTERN = /^rfs3-[0-9a-f]{64}$/u;
+
 export type ResourceFilesystemCapability =
   | SandboxResourceFilesystemCapability
-  | HostVolumeResourceFilesystemCapability;
+  | HostVolumeResourceFilesystemCapability
+  | { readonly kind: "scoped_host_volume"; readonly name: string };
 
 export interface ResourceFilesystemCapabilityCodec {
   issue(input: {
@@ -341,6 +353,7 @@ export interface ResourceFilesystemCapabilityCodec {
     readonly ttlSeconds: number;
   }): string;
   issueHostVolume(input: { readonly tenantId: TenantId }): string;
+  issueScopedHostVolume(input: { readonly name: string }): string;
   verify(token: string): ResourceFilesystemCapability | undefined;
 }
 
@@ -409,6 +422,15 @@ export function createResourceFilesystemCapabilityCodec(input: {
       const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
       return `${body}.${sign(body).toString("base64url")}`;
     },
+    issueScopedHostVolume({ name }: { readonly name: string }) {
+      resourceInvariant(
+        SCOPED_RESOURCE_VOLUME_NAME_PATTERN.test(name),
+        "INVALID_REQUEST",
+        "Resource 卷名无效",
+      );
+      const body = Buffer.from(JSON.stringify({ v: 3, name }), "utf8").toString("base64url");
+      return `${body}.${sign(body).toString("base64url")}`;
+    },
     verify(token: string) {
       if (token.length > 2_048 || !CAPABILITY_PATTERN.test(token)) return undefined;
       const [body, rawSignature] = token.split(".");
@@ -432,6 +454,17 @@ export function createResourceFilesystemCapabilityCodec(input: {
           sandboxId: payload.sandboxId,
           expiresAt: payload.expiresAt,
         });
+      }
+      if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
+        const record = payload as Record<string, unknown>;
+        if (
+          Object.keys(record).length === 2 &&
+          record.v === 3 &&
+          typeof record.name === "string" &&
+          SCOPED_RESOURCE_VOLUME_NAME_PATTERN.test(record.name)
+        ) {
+          return Object.freeze({ kind: "scoped_host_volume" as const, name: record.name });
+        }
       }
       if (!isHostVolumeCapabilityPayload(payload)) return undefined;
       return Object.freeze({

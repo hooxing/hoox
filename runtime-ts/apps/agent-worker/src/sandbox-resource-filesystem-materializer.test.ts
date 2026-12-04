@@ -202,25 +202,25 @@ describe("E2B ResourceFS 受控快照物化", () => {
     );
   });
 
-  it("历史关闭后五轮 16 MiB 附件只计 80 MiB，仍有对话别名", async () => {
+  it("历史关闭后九轮 16 MiB 合法附件不占历史预算并保留对话别名", async () => {
     const h = harness({
-      attachmentCount: 5,
+      attachmentCount: 9,
       attachmentBytes: Buffer.alloc(16 * 1024 * 1024),
       chunkBytes: 16 * 1024 * 1024,
       maxTotalBytes: 128 * 1024 * 1024,
-      readAccess: async () => ({ cloudDrive: false, skillCenter: false }),
+      readAccess: async () => ({ generation: "closed", cloudDrive: false, skillCenter: false }),
     });
     await h.materializer.materialize({
       scope,
       sandbox: h.sandbox,
       signal: new AbortController().signal,
     });
-    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(5);
+    expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(9);
     expect(
       h.commands
         .flatMap((command) => command.split("\n"))
         .filter((line) => line.startsWith("ln -- ")),
-    ).toHaveLength(5);
+    ).toHaveLength(9);
   });
 
   it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {

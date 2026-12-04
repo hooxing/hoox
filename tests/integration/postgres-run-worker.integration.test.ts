@@ -104,6 +104,7 @@ import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/sr
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
+import { PgSandboxResourceVolumes } from "../../runtime-ts/packages/persistence/src/pg-sandbox-resource-volumes.js";
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
 import {
   PgRunDispatchCreation,
@@ -2702,6 +2703,25 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       if (result.outcome !== "ready") throw new Error(`Sandbox policy acquire ${result.outcome}`);
       return result;
     };
+    const volumes = new PgSandboxResourceVolumes(runtime);
+    const firstVolume = await volumes.register(input.scope, true);
+    await expect(volumes.resolve(firstVolume)).resolves.toEqual({
+      tenantId: input.scope.tenantId,
+      threadId: input.scope.threadId,
+      cloudDrive: true,
+      historyEnabled: true,
+    });
+    await expect(
+      volumes.register({ ...input.scope, threadId: threadId("different-thread") }, true),
+    ).rejects.toThrow("Run 范围无效");
+    const otherTenant = await serialQueueFixture(`scope-other-${suffix}`);
+    await withTenantTransaction(runtime, otherTenant.tenantScope, async (client) => {
+      await client.query("SELECT set_config('app.resource_volume_name',$1,true)", [firstVolume]);
+      const denied = await client.query("SELECT 1 FROM sandbox_resource_volumes WHERE name=$1", [
+        firstVolume,
+      ]);
+      expect(denied.rowCount).toBe(0);
+    });
     const first = await acquire();
     await admin.query(
       `UPDATE "${schema}".thread_sandbox_sessions SET resource_policy_key=NULL
@@ -2726,6 +2746,12 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         return fakeProvider.connect(request);
       });
       const third = await acquire();
+      await expect(volumes.resolve(firstVolume)).resolves.toBeUndefined();
+      const replacement = await volumes.register(input.scope, true);
+      expect(replacement).not.toBe(firstVolume);
+      await expect(volumes.resolve(replacement)).resolves.toMatchObject({
+        threadId: input.scope.threadId,
+      });
       expect(third.lease.generation).toBe(second.lease.generation + 1);
       expect(connect).toHaveBeenCalledTimes(1);
       const facts = await withTenantTransaction(runtime, f.tenantScope, (client) =>

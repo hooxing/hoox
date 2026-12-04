@@ -1096,39 +1096,6 @@ a:focus-visible {
   font-size: 12px;
 }
 
-/* 工作区空态待处理邀请提示条 */
-.workspace-pending-invite-banner {
-  display: flex;
-  width: min(560px, 100%);
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border: 1px solid #b7d7c8;
-  border-radius: 12px;
-  color: #155c42;
-  background: #f3f9f6;
-  text-align: left;
-}
-.workspace-pending-invite-copy {
-  min-width: 0;
-  flex: 1;
-}
-.workspace-pending-invite-copy strong {
-  display: block;
-  font-size: 13.5px;
-}
-.workspace-pending-invite-copy p {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-}
-.workspace-pending-invite-actions {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-}
-
 /* 邀请确认页（/join） */
 .invite-landing-shell {
   display: grid;

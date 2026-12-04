@@ -243,7 +243,6 @@ export function TeamSidebarSection({
           </span>
           <div className="team-sidebar-copy">
             <strong title={team.displayName}>{team.displayName}</strong>
-            <span className={teamRoleBadgeClass(team.role)}>{teamRoleLabel(team.role)}</span>
           </div>
         </div>
         <div className="team-sidebar-actions">

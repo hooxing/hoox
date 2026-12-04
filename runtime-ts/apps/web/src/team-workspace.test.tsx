@@ -165,8 +165,10 @@ describe("团队改版界面组件", () => {
     );
 
     expect(container.textContent).toContain("华东渠道运营部");
-    expect(container.textContent).toContain("负责人");
     expect(container.textContent).toContain("华东 Q4 渠道返利复盘");
+    // 对话界面侧栏不展示个人在团队里的角色标签
+    expect(container.textContent).not.toContain("负责人");
+    expect(container.textContent).not.toContain("管理员");
     expect(container.textContent).not.toContain("我的团队");
     expect(container.textContent).not.toContain("刷新");
     expect(container.querySelector("select")).toBeNull();

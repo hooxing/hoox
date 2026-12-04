@@ -479,12 +479,17 @@ describe("侧栏用户设置菜单", () => {
     expect(popover?.textContent).toContain("lin.zhixia@qinghe-ops.cn");
     expect(popover?.textContent).not.toContain("团队中心");
     expect(popover?.textContent).not.toContain("user_lin");
-    expect(popover?.textContent).toContain("华东渠道运营部");
-    expect(popover?.textContent).toContain("负责人");
-    expect(popover?.textContent).toContain("华南供应链协同组");
-    expect(popover?.textContent).toContain("管理员");
-    expect(popover?.textContent).toContain("沈青松");
-    expect(popover?.textContent).toContain("华南零售拓展组");
+    const teamList = container.querySelector(".account-menu-team-list");
+    expect(teamList?.textContent).toContain("华东渠道运营部");
+    expect(teamList?.textContent).toContain("华南供应链协同组");
+    // 账号菜单「我的团队」列表不显示自己在团队里的角色标签
+    expect(teamList?.textContent).not.toContain("负责人");
+    expect(teamList?.textContent).not.toContain("管理员");
+    // 待处理邀请卡片保留加入后角色提示
+    const pendingBlock = container.querySelector(".account-menu-pending-block");
+    expect(pendingBlock?.textContent).toContain("沈青松");
+    expect(pendingBlock?.textContent).toContain("华南零售拓展组");
+    expect(pendingBlock?.textContent).toContain("管理员");
 
     // 切换团队
     const selectSupply = Array.from(

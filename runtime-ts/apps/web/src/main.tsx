@@ -3,7 +3,6 @@ import {
   CalendarClock,
   Cloud,
   LoaderCircle,
-  Mail,
   Pencil,
   PanelLeftOpen,
   Puzzle,
@@ -81,7 +80,6 @@ import {
   CreateTeamDialog,
   TeamManagementDialog,
   TeamSidebarSection,
-  teamRoleLabel,
   type TeamWorkspaceApi,
 } from "./team-workspace.js";
 import { DEFAULT_USER_APP_FEATURES } from "./user-app-client.js";
@@ -503,7 +501,6 @@ function AuthenticatedWorkspace({
   const [cloudTeamId, setCloudTeamId] = useState<string | undefined>(initialTeamId);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
-  const [pendingInviteActionId, setPendingInviteActionId] = useState<string>();
   const lastTeamSyncAtRef = useRef(0);
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
@@ -2084,60 +2081,6 @@ function AuthenticatedWorkspace({
                 aria-hidden="true"
               />
               <h1>准备好协作了吗？</h1>
-              {teamsEnabled && pendingInvitations.length > 0 && (
-                <section className="workspace-pending-invite-banner" aria-label="待处理团队邀请">
-                  <Mail size={16} aria-hidden="true" />
-                  <div className="workspace-pending-invite-copy">
-                    <strong>你有 {pendingInvitations.length} 条待处理的团队邀请</strong>
-                    <p>
-                      {pendingInvitations[0]?.inviterDisplayName ?? "团队负责人"} 邀请你加入「
-                      {pendingInvitations[0]?.teamDisplayName}」（
-                      {pendingInvitations[0] ? teamRoleLabel(pendingInvitations[0].role) : "成员"}）
-                    </p>
-                  </div>
-                  {pendingInvitations[0] !== undefined && (
-                    <div className="workspace-pending-invite-actions">
-                      <button
-                        type="button"
-                        className="team-btn is-brand is-sm"
-                        disabled={
-                          pendingInviteActionId !== undefined ||
-                          pendingInvitations[0].status === "team_full"
-                        }
-                        onClick={() => {
-                          const first = pendingInvitations[0];
-                          if (!first) return;
-                          setPendingInviteActionId(first.id);
-                          void acceptPendingInvitation(first.id)
-                            .catch((reason: unknown) =>
-                              setError(workspaceError(reason, "接受团队邀请失败")),
-                            )
-                            .finally(() => setPendingInviteActionId(undefined));
-                        }}
-                      >
-                        接受并加入
-                      </button>
-                      <button
-                        type="button"
-                        className="team-btn is-sm"
-                        disabled={pendingInviteActionId !== undefined}
-                        onClick={() => {
-                          const first = pendingInvitations[0];
-                          if (!first) return;
-                          setPendingInviteActionId(first.id);
-                          void ignorePendingInvitation(first.id)
-                            .catch((reason: unknown) =>
-                              setError(workspaceError(reason, "忽略团队邀请失败")),
-                            )
-                            .finally(() => setPendingInviteActionId(undefined));
-                        }}
-                      >
-                        忽略
-                      </button>
-                    </div>
-                  )}
-                </section>
-              )}
               {activeTeam !== undefined && (
                 <p>
                   当前将在「{activeTeam.displayName}」中创建新会话，发送首条消息后团队成员可见。

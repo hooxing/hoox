@@ -259,25 +259,32 @@ test("账号菜单承接团队切换与待处理邀请，侧栏仅展示当前�
 
   await page.goto("/app");
 
-  // 侧栏只展示当前团队对话，不展开「我的团队」列表，不展示内部助手名或用户 ID
+  // 侧栏只展示当前团队对话，不展开「我的团队」列表、不显示个人角色标签、不展示内部助手名或用户 ID
   const sidebarTeam = page.locator(".team-sidebar-section");
   await expect(sidebarTeam).toContainText("华东渠道运营部");
   await expect(sidebarTeam).toContainText("华东 Q4 经销商返利核对");
+  await expect(sidebarTeam).not.toContainText("负责人");
+  await expect(sidebarTeam).not.toContainText("管理员");
   await expect(sidebarTeam.locator("select")).toHaveCount(0);
+  await expect(page.getByText("待处理的团队邀请")).toHaveCount(0);
   await expect(page.getByText("内部默认助手名")).toHaveCount(0);
   await expect(page.getByText("user_lin")).toHaveCount(0);
   await expect(page.getByText("刷新")).toHaveCount(0);
 
-  // 打开左下角账号菜单：展示待处理邀请、我的团队与创建团队入口，无团队中心
+  // 打开左下角账号菜单：待处理邀请仅在此提示，我的团队不展示个人角色标签，无团队中心
   const accountTrigger = page.locator(".account-menu-trigger");
   await expect(accountTrigger).toContainText("1 邀请");
   await accountTrigger.click();
   const menu = page.locator(".account-menu-popover");
-  await expect(menu).toContainText("待处理邀请");
-  await expect(menu).toContainText("华南零售拓展组");
+  await expect(menu.locator(".account-menu-pending-block")).toContainText("待处理邀请");
+  await expect(menu.locator(".account-menu-pending-block")).toContainText("华南零售拓展组");
+  await expect(menu.locator(".account-menu-pending-block")).toContainText("管理员");
   await expect(menu).toContainText("我的团队");
-  await expect(menu).toContainText("华东渠道运营部");
-  await expect(menu).toContainText("华南供应链协同组");
+  const teamList = menu.locator(".account-menu-team-list");
+  await expect(teamList).toContainText("华东渠道运营部");
+  await expect(teamList).toContainText("华南供应链协同组");
+  await expect(teamList).not.toContainText("负责人");
+  await expect(teamList).not.toContainText("管理员");
   await expect(menu).not.toContainText("团队中心");
   await saveScreenshot(page, info, "01-web-sidebar-and-account-menu.png");
 

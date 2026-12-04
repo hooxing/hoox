@@ -1,9 +1,38 @@
+import type {
+  AcceptTeamInvitationResult,
+  CreateTeamLinkInvitationResult,
+  PendingTeamEmailInvitationDto,
+  TeamCapabilities,
+  TeamInvitationDto,
+  TeamInvitationPreviewDto,
+  TeamInvitationProof,
+  TeamInviteRole,
+  UserAppFeatures,
+} from "@hoox/protocol";
 import { readServerEvents } from "./server-events.js";
 import {
+  normalizePublicUserAppFeaturesResponse,
   normalizePublicUserAppResponse,
+  PUBLIC_USER_APP_FEATURES_PATH,
   PUBLIC_USER_APP_PATH,
+  type PublicUserAppFeaturesResult,
   type PublicUserAppResult,
 } from "./user-app-client.js";
+
+export type TeamEmailInvitationDto = Extract<TeamInvitationDto, { readonly kind: "email" }>;
+
+export type {
+  AcceptTeamInvitationResult,
+  CreateTeamLinkInvitationResult,
+  PendingTeamEmailInvitationDto,
+  PublicUserAppFeaturesResult,
+  TeamCapabilities,
+  TeamInvitationDto,
+  TeamInvitationPreviewDto,
+  TeamInvitationProof,
+  TeamInviteRole,
+  UserAppFeatures,
+};
 
 export type AccountProfile = {
   readonly id: string;
@@ -109,6 +138,19 @@ export type TeamMember = {
   readonly userId: string;
   readonly role: "owner" | "admin" | "member";
   readonly joinedAt: string;
+  readonly displayName?: string | null;
+  readonly email?: string | null;
+  readonly avatarRef?: string | null;
+};
+
+export type TeamInvitationPage = {
+  readonly items: readonly TeamInvitationDto[];
+  readonly nextCursor: string | null;
+};
+
+export type PendingTeamInvitationPage = {
+  readonly items: readonly PendingTeamEmailInvitationDto[];
+  readonly nextCursor: string | null;
 };
 
 export type PersonalPersonalization = {
@@ -686,23 +728,24 @@ export class RuntimeApi {
 
   async listTeamMembers(teamId: string): Promise<readonly TeamMember[]> {
     return asArray(
-      await this.request<unknown>(`/v1/teams/${encodeURIComponent(teamId)}/members`, {}, teamId),
+      await this.request<unknown>(
+        `/v1/teams/${encodeURIComponent(teamId)}/members`,
+        { cache: "no-store" },
+        teamId,
+      ),
     ) as readonly TeamMember[];
   }
 
-  addTeamMember(
-    teamId: string,
-    userId: string,
-    role: "admin" | "member" = "member",
-  ): Promise<TeamMember> {
+  renameTeam(teamId: string, displayName: string): Promise<TeamSummary> {
     return this.request(
-      `/v1/teams/${encodeURIComponent(teamId)}/members`,
-      {
-        method: "POST",
-        body: JSON.stringify({ userId, role }),
-      },
+      `/v1/teams/${encodeURIComponent(teamId)}`,
+      { method: "PATCH", body: JSON.stringify({ displayName }) },
       teamId,
     );
+  }
+
+  async leaveTeam(teamId: string): Promise<void> {
+    await this.request(`/v1/teams/${encodeURIComponent(teamId)}/leave`, { method: "POST" }, teamId);
   }
 
   changeTeamMemberRole(
@@ -727,6 +770,126 @@ export class RuntimeApi {
 
   async dissolveTeam(teamId: string): Promise<void> {
     await this.request(`/v1/teams/${encodeURIComponent(teamId)}`, { method: "DELETE" }, teamId);
+  }
+
+  async getTeamCapabilities(): Promise<TeamCapabilities | undefined> {
+    try {
+      return await this.request<TeamCapabilities>(
+        "/v1/me/team-capabilities",
+        { cache: "no-store" },
+        null,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  createTeamLinkInvitation(
+    teamId: string,
+    role: TeamInviteRole,
+  ): Promise<CreateTeamLinkInvitationResult> {
+    return this.request(
+      `/v1/teams/${encodeURIComponent(teamId)}/invitations`,
+      {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify({ role }),
+      },
+      teamId,
+    );
+  }
+
+  listTeamInvitations(
+    teamId: string,
+    options: { readonly cursor?: string; readonly limit?: number } = {},
+  ): Promise<TeamInvitationPage> {
+    const query = new URLSearchParams();
+    if (options.cursor !== undefined) query.set("cursor", options.cursor);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const suffix = query.size === 0 ? "" : `?${query.toString()}`;
+    return this.request(
+      `/v1/teams/${encodeURIComponent(teamId)}/invitations${suffix}`,
+      { cache: "no-store" },
+      teamId,
+    );
+  }
+
+  async revokeTeamInvitation(teamId: string, inviteId: string): Promise<void> {
+    await this.request(
+      `/v1/teams/${encodeURIComponent(teamId)}/invitations/${encodeURIComponent(inviteId)}`,
+      { method: "DELETE", cache: "no-store" },
+      teamId,
+    );
+  }
+
+  createTeamEmailInvitation(
+    teamId: string,
+    input: { readonly email: string; readonly role: TeamInviteRole },
+  ): Promise<TeamEmailInvitationDto> {
+    return this.request(
+      `/v1/teams/${encodeURIComponent(teamId)}/email-invitations`,
+      {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify(input),
+      },
+      teamId,
+    );
+  }
+
+  resendTeamEmailInvitation(teamId: string, inviteId: string): Promise<TeamEmailInvitationDto> {
+    return this.request(
+      `/v1/teams/${encodeURIComponent(teamId)}/email-invitations/${encodeURIComponent(inviteId)}/resend`,
+      { method: "POST", cache: "no-store" },
+      teamId,
+    );
+  }
+
+  listPendingTeamInvitations(
+    options: { readonly cursor?: string; readonly limit?: number } = {},
+  ): Promise<PendingTeamInvitationPage> {
+    const query = new URLSearchParams();
+    if (options.cursor !== undefined) query.set("cursor", options.cursor);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const suffix = query.size === 0 ? "" : `?${query.toString()}`;
+    return this.request(`/v1/me/team-invitations${suffix}`, { cache: "no-store" }, null);
+  }
+
+  previewTeamInvitation(proof: TeamInvitationProof): Promise<TeamInvitationPreviewDto> {
+    return this.request(
+      "/v1/team-invitations/preview",
+      {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify(proof),
+      },
+      null,
+    );
+  }
+
+  acceptTeamInvitation(proof: TeamInvitationProof): Promise<AcceptTeamInvitationResult> {
+    return this.request(
+      "/v1/team-invitations/accept",
+      {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify(proof),
+      },
+      null,
+    );
+  }
+
+  async ignoreTeamEmailInvitation(inviteId: string): Promise<void> {
+    await this.request(
+      "/v1/team-invitations/ignore",
+      {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify({ inviteId }),
+      },
+      null,
+    );
   }
   getThread(threadId: string): Promise<Thread> {
     return this.request(`/v1/threads/${encodeURIComponent(threadId)}`);
@@ -904,6 +1067,22 @@ export class RuntimeApi {
         return error.code === "route_not_registered"
           ? { status: "unavailable" }
           : { status: "disabled" };
+      }
+      throw error;
+    }
+  }
+  async getPublicUserAppFeatures(): Promise<PublicUserAppFeaturesResult> {
+    try {
+      const raw = await this.request<unknown>(
+        PUBLIC_USER_APP_FEATURES_PATH,
+        { cache: "no-store" },
+        null,
+        false,
+      );
+      return normalizePublicUserAppFeaturesResponse(raw);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return { status: "unavailable" };
       }
       throw error;
     }

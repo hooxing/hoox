@@ -53,9 +53,17 @@ function resolveRequestPath(url) {
     return undefined;
   }
   const isLandingPath = url.pathname === "/" || url.pathname === "/index.html";
+  // /app 与 /join（团队邀请确认页）始终由工作台入口 workspace.html 承载。
+  const isWorkspaceEntryPath =
+    url.pathname === "/app" ||
+    url.pathname === "/app/" ||
+    url.pathname === "/join" ||
+    url.pathname === "/join/";
   if (
     hasWorkspace &&
-    ((isLandingPath && url.searchParams.has("error")) || (!isLandingPath && candidate === index))
+    (isWorkspaceEntryPath ||
+      (isLandingPath && url.searchParams.has("error")) ||
+      (!isLandingPath && candidate === index))
   )
     return workspace;
   if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;

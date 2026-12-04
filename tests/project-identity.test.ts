@@ -49,8 +49,8 @@ describe("Hoox 项目身份契约", () => {
     expect(readText("runtime-ts/packages/protocol/src/schemas.ts")).toContain(
       '"hoox-iso-utc-timestamp-v1"',
     );
-    expect(readText("runtime-ts/apps/web/src/team-workspace.tsx")).toContain(
-      '"hoox.team-switcher.expanded"',
+    expect(readText("runtime-ts/apps/web/src/site-route.ts")).toContain(
+      '"hoox.team-invite.token.v1"',
     );
     expect(readText("runtime-ts/packages/persistence/src/postgres.ts")).toContain('"hoox"');
     expect(readText("scripts/start-development.mjs")).toContain("Hoox 开发环境已全部启动");

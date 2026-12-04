@@ -54,14 +54,22 @@ import {
   listLocalPiModelCatalogProviders,
 } from "./pi-model-catalog.js";
 import {
+  createDegradedUserAppFeatureSettings,
   createDegradedUserAppSettings,
   formatBoundAgentConflictMessage,
+  normalizeTeamCreatorCandidates,
+  normalizeUserAppFeatureSettings,
   normalizeUserAppSettings,
   serializeUserAppUpdatePayload,
+  type SaveUserAppFeatureSettingsRequest,
+  type TeamCreatorCandidateDto,
   USER_APP_BOUND_ERROR_CODE,
+  USER_APP_FEATURES_PATH,
   USER_APP_SETTINGS_PATH,
+  USER_APP_TEAM_CREATORS_PATH,
   type UpdateIdentityWithCustomOidcRequest,
   type UpdateUserAppSettingsInput,
+  type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 
@@ -413,6 +421,45 @@ export class AdminControlApi {
     return normalizeUserAppSettings(raw);
   }
 
+  async getUserAppFeatureSettings(): Promise<UserAppFeatureSettingsDto> {
+    try {
+      const raw = await this.request<unknown>(USER_APP_FEATURES_PATH, { cache: "no-store" });
+      return normalizeUserAppFeatureSettings(raw);
+    } catch (reason) {
+      if (reason instanceof AdminApiError && reason.status === 404) {
+        return createDegradedUserAppFeatureSettings();
+      }
+      throw reason;
+    }
+  }
+
+  async updateUserAppFeatureSettings(
+    input: SaveUserAppFeatureSettingsRequest,
+  ): Promise<UserAppFeatureSettingsDto> {
+    const raw = await this.request<unknown>(USER_APP_FEATURES_PATH, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+    return normalizeUserAppFeatureSettings(raw);
+  }
+
+  async listTeamCreatorCandidates(
+    input: { readonly query?: string; readonly limit?: number } = {},
+  ): Promise<readonly TeamCreatorCandidateDto[]> {
+    const params = new URLSearchParams();
+    if (input.query !== undefined && input.query.trim().length > 0) {
+      params.set("query", input.query.trim());
+    }
+    if (input.limit !== undefined) {
+      params.set("limit", String(input.limit));
+    }
+    const suffix = params.size === 0 ? "" : `?${params.toString()}`;
+    const raw = await this.request<unknown>(`${USER_APP_TEAM_CREATORS_PATH}${suffix}`, {
+      cache: "no-store",
+    });
+    return normalizeTeamCreatorCandidates(raw);
+  }
+
   overview(): Promise<AdminControlOverviewDto> {
     return this.request("/overview");
   }
@@ -655,7 +702,13 @@ export type AdminControlApiContract = Pick<
   Partial<
     Pick<
       AdminControlApi,
-      "getUserAppSettings" | "updateUserAppSettings" | "getBranding" | "saveBranding"
+      | "getUserAppSettings"
+      | "updateUserAppSettings"
+      | "getUserAppFeatureSettings"
+      | "updateUserAppFeatureSettings"
+      | "listTeamCreatorCandidates"
+      | "getBranding"
+      | "saveBranding"
     >
   >;
 

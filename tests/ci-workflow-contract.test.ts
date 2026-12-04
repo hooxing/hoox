@@ -150,9 +150,15 @@ describe("CI 工作流效率契约", () => {
     expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
       job.indexOf("run: pnpm test:web:file-preview"),
     );
+    expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
+      job.indexOf("run: pnpm test:admin-web:browser"),
+    );
     const config = source("playwright.file-preview.config.ts");
     expect(config).toContain("reuseExistingServer: false");
     expect(config).not.toContain("reuseExistingServer: true");
+    const adminConfig = source("playwright.admin-web.config.ts");
+    expect(adminConfig).toContain("reuseExistingServer: false");
+    expect(adminConfig).not.toContain("reuseExistingServer: true");
   });
 
   it("完整工程 Gate 只构建一次并复用构建结果", () => {

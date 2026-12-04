@@ -94,6 +94,14 @@ async function mockWorkspace(page: Page) {
             suggestedQuestions: [],
           },
         });
+      case "GET /api/v1/public/user-app/features":
+        return data({
+          teams: true,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        });
       case "GET /api/v1/auth/me":
         return data({
           id: "user_fixture",
@@ -103,6 +111,14 @@ async function mockWorkspace(page: Page) {
         });
       case "GET /api/v1/me/teams":
         return data({ items: [team] });
+      case "GET /api/v1/me/team-capabilities":
+        return data({
+          creation: { canCreate: true },
+          limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+          emailInvitesAvailable: false,
+        });
+      case "GET /api/v1/me/team-invitations":
+        return data({ items: [], nextCursor: null });
       case "GET /api/v1/me/history-files":
         return data({ items: [], range: {}, hasOlder: false });
       case "GET /api/v1/threads":
@@ -191,7 +207,7 @@ test("欢迎区不展示创建到选择器，通过侧栏团队新增对话入�
   await page.getByRole("button", { name: "新建会话" }).click();
   await expect(page.getByLabel("创建到")).toHaveCount(0);
   await expect(page.getByText("描述任务后会自动创建会话")).toHaveCount(0);
-  await page.getByRole("button", { name: `在${team.displayName}新增对话` }).click();
+  await page.getByRole("button", { name: `在「${team.displayName}」新建对话` }).click();
   await expect(page.getByText(`当前将在「${team.displayName}」中创建新会话`)).toBeVisible();
   await capture(page, "03-team-destination");
   await page.getByRole("textbox", { name: "发送给 Hoox 的任务" }).fill(teamThread.title);

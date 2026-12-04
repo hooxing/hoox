@@ -1,19 +1,38 @@
 import type {
+  AdminUserAppFeatureSettings,
   IdentityAdminConfigurationDto,
+  SaveUserAppFeatureSettingsRequest,
+  TeamPolicy,
   UpdateIdentityAdminConfigurationRequest,
+  UserAppFeatures,
 } from "@hoox/protocol";
 import { AdminApiError } from "./api.js";
 
 /**
- * P3 自带用户端与自定义 OIDC / OAuth 2.0 前端适配层。
+ * 自带用户端、功能开关与自定义 OIDC / OAuth 2.0 前端适配层。
  *
- * 将控制面路径、请求/响应字段归一化、错误码与优雅降级集中在单处，
- * 便于与后端契约文档（docs/plans/20261202-p3-user-app-contract.md）逐项核对同步。
+ * 将控制面路径、请求/响应字段归一化、错误码与优雅降级集中在单处。
  */
 export const USER_APP_SETTINGS_PATH = "/user-app";
+export const USER_APP_FEATURES_PATH = "/user-app/features";
+export const USER_APP_TEAM_CREATORS_PATH = "/user-app/features/team-creators";
 export const USER_APP_BOUND_ERROR_CODE = "AGENT_BOUND_TO_USER_APP";
+export const USER_APP_FEATURE_CONFLICT_ERROR_CODE = "USER_APP_FEATURE_SETTINGS_CONFLICT";
 export const USER_APP_FALLBACK_AGENT_ID = "agent_default";
 export const CUSTOM_OIDC_CALLBACK_PATH = "/api/auth/callback/custom";
+
+export interface TeamCreatorCandidateDto {
+  readonly userId: string;
+  readonly displayName: string | null;
+  readonly email: string | null;
+}
+
+export type UserAppFeatureSettingsDto = AdminUserAppFeatureSettings & {
+  /** 控制面尚未启用 /v1/admin/control/user-app/features 时标记为只读降级态。 */
+  readonly degraded?: boolean;
+};
+
+export type { SaveUserAppFeatureSettingsRequest, TeamPolicy, UserAppFeatures };
 
 export interface UserAppBoundAgentSummary {
   readonly id: string;
@@ -311,4 +330,132 @@ export function isValidOidcIssuerUrl(value: string): boolean {
 export function publicUserAppUrl(): string {
   if (typeof window === "undefined" || !window.location?.origin) return "/app";
   return `${window.location.origin}/app`;
+}
+
+export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
+  teams: true,
+  personalization: true,
+  cloudDrive: true,
+  scheduledTasks: true,
+  skillCenter: true,
+});
+
+export const DEFAULT_TEAM_POLICY: TeamPolicy = Object.freeze({
+  creationMode: "all",
+  creatorUserIds: [],
+  maxTeamsPerCreator: 3,
+  maxMembersPerTeam: null,
+});
+
+export function createDegradedUserAppFeatureSettings(): UserAppFeatureSettingsDto {
+  return {
+    generation: 0,
+    features: { ...DEFAULT_ADMIN_USER_APP_FEATURES },
+    team: { ...DEFAULT_TEAM_POLICY, creatorUserIds: [] },
+    mail: { configured: false, configurationPath: "/user-app?tab=auth" },
+    degraded: true,
+  };
+}
+
+export function normalizeUserAppFeatureSettings(raw: unknown): UserAppFeatureSettingsDto {
+  const record = asRecord(raw);
+  if (record === undefined) return createDegradedUserAppFeatureSettings();
+  const rawFeatures = asRecord(record.features);
+  const rawTeam = asRecord(record.team);
+  const rawMail = asRecord(record.mail);
+  if (rawFeatures === undefined || rawTeam === undefined || rawMail === undefined) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    typeof record.generation !== "number" ||
+    !Number.isSafeInteger(record.generation) ||
+    record.generation < 0
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    typeof rawFeatures.teams !== "boolean" ||
+    typeof rawFeatures.personalization !== "boolean" ||
+    typeof rawFeatures.cloudDrive !== "boolean" ||
+    typeof rawFeatures.scheduledTasks !== "boolean" ||
+    typeof rawFeatures.skillCenter !== "boolean"
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (rawTeam.creationMode !== "all" && rawTeam.creationMode !== "allowlist") {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    typeof rawTeam.maxTeamsPerCreator !== "number" ||
+    !Number.isSafeInteger(rawTeam.maxTeamsPerCreator) ||
+    rawTeam.maxTeamsPerCreator < 0 ||
+    rawTeam.maxTeamsPerCreator > 100
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  const validMaxMembers =
+    rawTeam.maxMembersPerTeam === null ||
+    (typeof rawTeam.maxMembersPerTeam === "number" &&
+      Number.isSafeInteger(rawTeam.maxMembersPerTeam) &&
+      rawTeam.maxMembersPerTeam >= 1 &&
+      rawTeam.maxMembersPerTeam <= 10000);
+  if (!validMaxMembers) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    !Array.isArray(rawTeam.creatorUserIds) ||
+    rawTeam.creatorUserIds.some((id) => typeof id !== "string" || id.trim().length === 0)
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (typeof rawMail.configured !== "boolean") {
+    return createDegradedUserAppFeatureSettings();
+  }
+  const creatorUserIds = [
+    ...new Set((rawTeam.creatorUserIds as readonly string[]).map((id) => id.trim())),
+  ];
+  return {
+    generation: record.generation,
+    features: {
+      teams: rawFeatures.teams,
+      personalization: rawFeatures.personalization,
+      cloudDrive: rawFeatures.cloudDrive,
+      scheduledTasks: rawFeatures.scheduledTasks,
+      skillCenter: rawFeatures.skillCenter,
+    },
+    team: {
+      creationMode: rawTeam.creationMode,
+      creatorUserIds,
+      maxTeamsPerCreator: rawTeam.maxTeamsPerCreator,
+      maxMembersPerTeam: rawTeam.maxMembersPerTeam as number | null,
+    },
+    mail: {
+      configured: rawMail.configured,
+      configurationPath: "/user-app?tab=auth",
+    },
+  };
+}
+
+export function normalizeTeamCreatorCandidates(raw: unknown): readonly TeamCreatorCandidateDto[] {
+  const record = asRecord(raw);
+  const items = Array.isArray(raw) ? raw : Array.isArray(record?.items) ? record.items : [];
+  const results: TeamCreatorCandidateDto[] = [];
+  for (const entry of items) {
+    const item = asRecord(entry);
+    if (item === undefined) continue;
+    const userId = readString(item.userId);
+    if (userId === undefined) continue;
+    const displayName = readString(item.displayName) ?? null;
+    const email = readString(item.email) ?? null;
+    results.push({ userId, displayName, email });
+  }
+  return results;
+}
+
+export function isFeatureSettingsConflict(error: unknown): boolean {
+  return (
+    error instanceof AdminApiError &&
+    error.status === 409 &&
+    error.code === USER_APP_FEATURE_CONFLICT_ERROR_CODE
+  );
 }

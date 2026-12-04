@@ -26,6 +26,7 @@
   },
   "scripts": {
     "test:web:file-preview": "playwright test --config playwright.file-preview.config.ts",
+    "test:admin-web:browser": "playwright test --config playwright.admin-web.config.ts",
     "build": "corepack pnpm --recursive --sort --if-present build",
     "admin:pi-catalog:generate": "node scripts/generate-admin-pi-model-catalog.mjs",
     "admin:pi-catalog:check": "node scripts/generate-admin-pi-model-catalog.mjs --check",

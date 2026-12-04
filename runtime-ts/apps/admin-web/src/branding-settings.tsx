@@ -1,5 +1,4 @@
 import {
-  BRAND_MODULES,
   DEFAULT_BRANDING,
   MAX_BRAND_LOGO_BYTES,
   normalizeBranding,
@@ -15,13 +14,22 @@ import type { UserAppBoundAgentSummary } from "./user-app-api.js";
 
 const defaultApi = new AdminControlApi();
 type BrandingApi = Pick<AdminControlApi, "getBranding" | "saveBranding">;
-const moduleLabels = {
-  team_spaces: "团队空间",
-  artifacts: "交付物面板",
-  history_files: "历史文件与云盘",
-  skills: "技能中心",
-  automations: "定时任务",
-};
+// 这四项模块入口已并入用户端功能开关，后台保存品牌设置时不再写回旧 hiddenModules 值。
+const MIGRATED_FEATURE_MODULES: ReadonlySet<string> = new Set([
+  "team_spaces",
+  "history_files",
+  "skills",
+  "automations",
+]);
+
+function stripMigratedHiddenModules(configuration: BrandConfiguration): BrandConfiguration {
+  return {
+    ...configuration,
+    hiddenModules: configuration.hiddenModules.filter(
+      (moduleKey) => !MIGRATED_FEATURE_MODULES.has(moduleKey),
+    ),
+  };
+}
 export function BrandingSettings({
   api = defaultApi,
   boundAgent,
@@ -44,7 +52,7 @@ export function BrandingSettings({
       .then((value) => {
         if (!active) return;
         linkIds.current = value.configuration.footerLinks.map(() => crypto.randomUUID());
-        setDraft(normalizeBranding(value.configuration));
+        setDraft(stripMigratedHiddenModules(normalizeBranding(value.configuration)));
         setGeneration(value.generation);
       })
       .catch(() => {
@@ -56,7 +64,7 @@ export function BrandingSettings({
   }, [api]);
   const validate = () => {
     try {
-      const configuration = normalizeBranding(draft);
+      const configuration = stripMigratedHiddenModules(normalizeBranding(draft));
       setPreview(configuration);
       setMessage("");
       return configuration;
@@ -80,7 +88,7 @@ export function BrandingSettings({
     setBusy(true);
     try {
       const result = await api.saveBranding(request);
-      const saved = normalizeBranding(result.configuration);
+      const saved = stripMigratedHiddenModules(normalizeBranding(result.configuration));
       setDraft(saved);
       setGeneration(result.generation);
       update(saved);
@@ -123,7 +131,7 @@ export function BrandingSettings({
   return (
     <section className="branding-settings" aria-label="品牌设置">
       <h1>品牌设置</h1>
-      <p>整个平台共用一份品牌设置，不按空间区分。隐藏模块只改变界面，不撤销后端权限。</p>
+      <p>整个平台共用一份品牌设置，不按空间区分。功能入口开关已统一收口至「功能」标签页。</p>
       {message && <p role="status">{message}</p>}
       <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
@@ -217,24 +225,6 @@ export function BrandingSettings({
           >
             添加页脚链接
           </button>
-          <h2>隐藏工作台模块</h2>
-          {BRAND_MODULES.map((module) => (
-            <label key={module}>
-              <input
-                type="checkbox"
-                checked={draft.hiddenModules.includes(module)}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    hiddenModules: event.target.checked
-                      ? [...draft.hiddenModules, module]
-                      : draft.hiddenModules.filter((entry) => entry !== module),
-                  })
-                }
-              />
-              {moduleLabels[module]}
-            </label>
-          ))}
           <div className="branding-actions">
             <button type="button" onClick={validate}>
               预览
@@ -275,9 +265,6 @@ export function BrandingSettings({
             </div>
           )}
           <button type="button">主色按钮预览</button>
-          <p>
-            隐藏：{preview.hiddenModules.map((module) => moduleLabels[module]).join("、") || "无"}
-          </p>
           {preview.footerLinks.map((link) => (
             <a
               key={`${link.text}:${link.url}`}

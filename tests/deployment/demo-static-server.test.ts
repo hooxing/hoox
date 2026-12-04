@@ -127,6 +127,8 @@ it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不�
         "/app",
         "/app/",
         "/app/thread/123",
+        "/join",
+        "/join/",
         "/?error=access_denied",
         "/index.html?error=",
       ]) {
@@ -160,6 +162,8 @@ it("用户端开关控制营销首页和全部工作台入口，不控制静态�
           "/?error=access_denied",
           "/app",
           "/app/thread_orders",
+          "/join",
+          "/join/",
           "/workspace.html",
         ]) {
           expect((await fetch(`${origin}${path}`)).status).toBe(404);
@@ -169,6 +173,7 @@ it("用户端开关控制营销首页和全部工作台入口，不控制静态�
         disabled = false;
         expect(await (await fetch(`${origin}/`)).text()).toBe("Hoox 首页");
         expect(await (await fetch(`${origin}/app/thread_orders`)).text()).toBe("Hoox 工作台");
+        expect(await (await fetch(`${origin}/join`)).text()).toBe("Hoox 工作台");
       },
       apiOrigin,
     );

@@ -1,18 +1,21 @@
 import {
   ArrowUpRight,
-  Building2,
+  Check,
   ChevronUp,
   LogOut,
   MailCheck,
+  Plus,
   RefreshCw,
+  Settings,
   ShieldCheck,
   UserRound,
-  UsersRound,
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import type { PendingTeamEmailInvitationDto, TeamCapabilities, TeamSummary } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { BrandLogo, BrandingFooter, useBranding } from "@hoox/ui-theme/branding";
+import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-workspace.js";
 
 const SESSION_STORAGE_KEY = "hoox.auth-session.v2";
 export type AccountProfile = {
@@ -179,10 +182,18 @@ function accountErrorMessage(error: unknown, mode: "login" | "register"): string
 export function AccountAccess({
   api,
   storage = window.localStorage,
+  headingOverride,
+  socialCallbackPath,
   onAuthenticated,
 }: {
   readonly api: AccountAccessApi;
   readonly storage?: Storage;
+  readonly headingOverride?: {
+    readonly badge?: string;
+    readonly title: string;
+    readonly subtitle: string;
+  };
+  readonly socialCallbackPath?: string;
   readonly onAuthenticated: (session: AccountSession) => void;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -397,8 +408,12 @@ export function AccountAccess({
     setSubmitting(true);
     setError(undefined);
     try {
-      const callbackURL = new URL(window.location.href);
+      const callbackURL =
+        socialCallbackPath !== undefined
+          ? new URL(socialCallbackPath, window.location.origin)
+          : new URL(window.location.href);
       callbackURL.searchParams.delete("error");
+      callbackURL.hash = "";
       window.location.assign(await api.beginSocialSignIn(provider, callbackURL.href));
     } catch (reason) {
       setError(accountErrorMessage(reason, "login"));
@@ -429,12 +444,18 @@ export function AccountAccess({
         />
         <div className="account-access-heading">
           <span>
-            {branding.productName === "Hoox"
-              ? "HOOX WORKSPACE"
-              : `${branding.productName} WORKSPACE`}
+            {headingOverride?.badge ??
+              (branding.productName === "Hoox"
+                ? "HOOX WORKSPACE"
+                : `${branding.productName} WORKSPACE`)}
           </span>
-          <h1 id="account-access-title">{mode === "login" ? "欢迎回来" : "创建你的账号"}</h1>
-          <p>{mode === "login" ? "登录后继续处理你的任务。" : "注册后会创建独立的个人空间。"}</p>
+          <h1 id="account-access-title">
+            {headingOverride?.title ?? (mode === "login" ? "欢迎回来" : "创建你的账号")}
+          </h1>
+          <p>
+            {headingOverride?.subtitle ??
+              (mode === "login" ? "登录后继续处理你的任务。" : "注册后会创建独立的个人空间。")}
+          </p>
         </div>
         <div className="account-access-tabs" role="tablist" aria-label="账号操作">
           <button
@@ -678,23 +699,39 @@ export function AccountAccess({
 export function AccountMenu({
   profile,
   canAccessAdmin = false,
-  activeTeamName,
-  canManageActiveTeam,
-  onOpenTeamCenter,
-  onOpenTeamManagement,
+  teamsEnabled = false,
+  teams = [],
+  selectedTeamId,
+  teamCapabilities,
+  pendingInvitations = [],
+  onMenuOpen,
+  onSelectTeam,
+  onOpenTeamSettings,
+  onOpenCreateTeam,
+  onAcceptPendingInvitation,
+  onIgnorePendingInvitation,
   onSignOut,
   navigationReturnFocusRef,
 }: {
   readonly profile: AccountProfile;
   readonly canAccessAdmin?: boolean;
-  readonly activeTeamName?: string;
-  readonly canManageActiveTeam: boolean;
-  readonly onOpenTeamCenter?: () => void;
-  readonly onOpenTeamManagement?: () => void;
+  readonly teamsEnabled?: boolean;
+  readonly teams?: readonly TeamSummary[];
+  readonly selectedTeamId?: string;
+  readonly teamCapabilities?: TeamCapabilities;
+  readonly pendingInvitations?: readonly PendingTeamEmailInvitationDto[];
+  readonly onMenuOpen?: () => void;
+  readonly onSelectTeam?: (teamId: string) => void;
+  readonly onOpenTeamSettings?: (teamId: string) => void;
+  readonly onOpenCreateTeam?: () => void;
+  readonly onAcceptPendingInvitation?: (inviteId: string) => Promise<void>;
+  readonly onIgnorePendingInvitation?: (inviteId: string) => Promise<void>;
   readonly onSignOut: () => void;
   readonly navigationReturnFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = useState(false);
+  const [inviteBusyId, setInviteBusyId] = useState<string>();
+  const [inviteError, setInviteError] = useState<string>();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -721,6 +758,49 @@ export function AccountMenu({
     setOpen(false);
     action?.();
   };
+
+  const toggleOpen = () => {
+    setInviteError(undefined);
+    setOpen((value) => {
+      const next = !value;
+      if (next) onMenuOpen?.();
+      return next;
+    });
+  };
+
+  const handleAcceptInvite = async (inviteId: string) => {
+    if (onAcceptPendingInvitation === undefined || inviteBusyId !== undefined) return;
+    setInviteBusyId(inviteId);
+    setInviteError(undefined);
+    try {
+      await onAcceptPendingInvitation(inviteId);
+      setOpen(false);
+    } catch (reason) {
+      setInviteError(teamErrorMessage(reason, "接受邀请失败，请稍后重试。"));
+    } finally {
+      setInviteBusyId(undefined);
+    }
+  };
+
+  const handleIgnoreInvite = async (inviteId: string) => {
+    if (onIgnorePendingInvitation === undefined || inviteBusyId !== undefined) return;
+    setInviteBusyId(inviteId);
+    setInviteError(undefined);
+    try {
+      await onIgnorePendingInvitation(inviteId);
+    } catch (reason) {
+      setInviteError(teamErrorMessage(reason, "忽略邀请失败，请稍后重试。"));
+    } finally {
+      setInviteBusyId(undefined);
+    }
+  };
+
+  const creation = teamCapabilities?.creation;
+  const maxTeams = teamCapabilities?.limits.maxTeamsPerCreator;
+  const creationForbidden =
+    creation?.canCreate === false && creation.reason === "TEAM_CREATION_FORBIDDEN";
+  const creationLimitReached =
+    creation?.canCreate === false && creation.reason === "TEAM_CREATION_LIMIT_REACHED";
 
   return (
     <div className="account-menu" ref={rootRef}>
@@ -760,28 +840,149 @@ export function AccountMenu({
               </a>
             </div>
           )}
-          {onOpenTeamCenter !== undefined && (
-            <div className="account-menu-section">
-              <span>团队</span>
-              <button type="button" onClick={() => runAction(onOpenTeamCenter)}>
-                <UsersRound size={17} />
-                <span>
-                  <strong>团队中心</strong>
-                  <small>新建、加入和切换团队</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={!canManageActiveTeam || onOpenTeamManagement === undefined}
-                onClick={() => runAction(onOpenTeamManagement)}
-              >
-                <Building2 size={17} />
-                <span>
-                  <strong>管理当前团队</strong>
-                  <small>{activeTeamName ?? "请先选择一个团队"}</small>
-                </span>
-              </button>
-            </div>
+          {teamsEnabled && (
+            <section
+              className="account-menu-section account-menu-teams"
+              aria-label="我的团队与邀请"
+            >
+              {pendingInvitations.length > 0 && (
+                <div className="account-menu-pending-block">
+                  <div className="account-menu-section-head">
+                    <span>待处理邀请</span>
+                    <span className="team-badge is-green">{pendingInvitations.length} 条</span>
+                  </div>
+                  {inviteError !== undefined && (
+                    <div className="account-menu-inline-error" role="alert">
+                      {inviteError}
+                    </div>
+                  )}
+                  <div className="account-menu-pending-list">
+                    {pendingInvitations.map((inv) => {
+                      const busy = inviteBusyId === inv.id;
+                      const isFull = inv.status === "team_full";
+                      return (
+                        <div className="account-pending-invite-card" key={inv.id}>
+                          <p>
+                            <strong>{inv.inviterDisplayName ?? "团队负责人"}</strong> 邀请你加入「
+                            <strong>{inv.teamDisplayName}</strong>」· {teamRoleLabel(inv.role)}
+                          </p>
+                          {isFull && (
+                            <small className="account-pending-invite-warn">
+                              该团队成员已达上限，暂无法加入
+                            </small>
+                          )}
+                          <div className="account-pending-invite-actions">
+                            <button
+                              type="button"
+                              className="team-btn is-brand is-sm"
+                              disabled={busy || isFull || onAcceptPendingInvitation === undefined}
+                              onClick={() => void handleAcceptInvite(inv.id)}
+                            >
+                              {busy ? "处理中…" : "接受并加入"}
+                            </button>
+                            <button
+                              type="button"
+                              className="team-btn is-sm"
+                              disabled={busy || onIgnorePendingInvitation === undefined}
+                              onClick={() => void handleIgnoreInvite(inv.id)}
+                            >
+                              忽略
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="account-menu-section-head">
+                <span>我的团队</span>
+                <small>{teams.length} 个</small>
+              </div>
+              {teams.length === 0 ? (
+                <p className="account-menu-empty-teams">尚未加入任何团队</p>
+              ) : (
+                <ul className="account-menu-team-list" aria-label="我的团队">
+                  {teams.map((team) => {
+                    const isSelected = team.id === selectedTeamId;
+                    return (
+                      <li
+                        className={`account-menu-team-row${isSelected ? " is-selected" : ""}`}
+                        key={team.id}
+                      >
+                        <button
+                          type="button"
+                          className="account-menu-team-select"
+                          aria-current={isSelected ? "true" : undefined}
+                          onClick={() => {
+                            setOpen(false);
+                            onSelectTeam?.(team.id);
+                          }}
+                        >
+                          <span className="team-monogram" aria-hidden="true">
+                            {teamMonogram(team.displayName)}
+                          </span>
+                          <span className="account-menu-team-name" title={team.displayName}>
+                            {team.displayName}
+                          </span>
+                          {isSelected && (
+                            <Check
+                              size={14}
+                              className="account-menu-team-check"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                        {onOpenTeamSettings !== undefined && (
+                          <button
+                            type="button"
+                            className="account-menu-team-settings-btn"
+                            title="打开团队设置"
+                            aria-label={`打开「${team.displayName}」设置`}
+                            onClick={() => {
+                              setOpen(false);
+                              onOpenTeamSettings(team.id);
+                            }}
+                          >
+                            <Settings size={14} />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {onOpenCreateTeam !== undefined && (
+                <div className="account-menu-create-team">
+                  {creationForbidden ? (
+                    <p className="account-menu-create-hint">
+                      仅指定用户可创建团队，你仍可通过邀请加入
+                    </p>
+                  ) : creationLimitReached ? (
+                    <>
+                      <button type="button" className="account-menu-create-btn" disabled>
+                        <Plus size={14} aria-hidden="true" /> 创建团队
+                      </button>
+                      <p className="account-menu-create-hint">
+                        {maxTeams !== undefined
+                          ? `已达创建上限（每人最多 ${maxTeams} 个团队）`
+                          : "已达创建团队数量上限"}
+                      </p>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="account-menu-create-btn"
+                      onClick={() => runAction(onOpenCreateTeam)}
+                    >
+                      <Plus size={14} aria-hidden="true" /> 创建团队
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
           )}
           <div className="account-menu-section account-menu-session">
             <button type="button" onClick={() => runAction(onSignOut)}>
@@ -799,7 +1000,7 @@ export function AccountMenu({
         className="account-menu-trigger"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggleOpen}
         ref={navigationReturnFocusRef}
       >
         <span className="account-avatar" aria-hidden="true">
@@ -809,6 +1010,9 @@ export function AccountMenu({
           <strong>{profile.displayName}</strong>
           <small>{profile.email}</small>
         </span>
+        {teamsEnabled && pendingInvitations.length > 0 && (
+          <span className="account-invite-pill">{pendingInvitations.length} 邀请</span>
+        )}
         {open ? <ChevronUp size={16} /> : <UserRound size={16} />}
       </button>
     </div>

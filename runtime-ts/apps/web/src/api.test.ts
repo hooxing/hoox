@@ -1025,4 +1025,74 @@ describe("RuntimeApi", () => {
       "/api/v1/me/history-files/resource_history/versions/version_history/download",
     );
   });
+
+  it("团队功能开关、团队能力、改名退出与邀请接口严格按契约发送请求，且移除 addTeamMember", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          version: "v1",
+          requestId: "req-1",
+          data: {
+            creation: { canCreate: true },
+            limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: 20 },
+            emailInvitesAvailable: true,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          version: "v1",
+          requestId: "req-2",
+          data: {
+            id: "team_east",
+            displayName: "华东渠道运营部",
+            role: "owner",
+            joinedAt: "2026-10-12T08:00:00.000Z",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ version: "v1", requestId: "req-3", data: { left: true } }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          version: "v1",
+          requestId: "req-4",
+          data: {
+            teamDisplayName: "华东渠道运营部",
+            inviterDisplayName: "林知夏",
+            role: "member",
+            expiresAt: "2026-12-10T08:00:00.000Z",
+            status: "can_accept",
+          },
+        }),
+      );
+    const api = new RuntimeApi(fetcher, "/api");
+    api.setTenantId("team_other");
+
+    expect("addTeamMember" in api).toBe(false);
+    await expect(api.getPublicUserAppFeatures()).resolves.toEqual({ status: "unavailable" });
+
+    const caps = await api.getTeamCapabilities();
+    expect(caps?.emailInvitesAvailable).toBe(true);
+    const capInit = fetcher.mock.calls[1]?.[1];
+    expect(new Headers(capInit?.headers).get("X-Tenant-ID")).toBeNull();
+    expect(capInit?.cache).toBe("no-store");
+
+    await api.renameTeam("team_east", "华东渠道运营部");
+    expect(fetcher.mock.calls[2]?.[0]).toBe("/api/v1/teams/team_east");
+    expect(fetcher.mock.calls[2]?.[1]?.method).toBe("PATCH");
+
+    await api.leaveTeam("team_east");
+    expect(fetcher.mock.calls[3]?.[0]).toBe("/api/v1/teams/team_east/leave");
+
+    await api.previewTeamInvitation({ token: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA" });
+    const previewInit = fetcher.mock.calls[4]?.[1];
+    expect(new Headers(previewInit?.headers).get("X-Tenant-ID")).toBeNull();
+    expect(previewInit?.cache).toBe("no-store");
+  });
 });

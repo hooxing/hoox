@@ -2,7 +2,7 @@ import { parseControlledToolReceipt } from "@hoox/context-policy";
 import { type SandboxHandle, SandboxRuntimeError } from "@hoox/sandbox";
 import { Value } from "typebox/value";
 import { describe, expect, it, vi } from "vitest";
-import { createObservedSandboxTools, SANDBOX_TOOL_NAMES } from "./tools.js";
+import { createObservedSandboxTools, createSandboxTools, SANDBOX_TOOL_NAMES } from "./tools.js";
 
 type ToolExecute = (
   id: string,
@@ -370,4 +370,32 @@ describe("exec_command", () => {
     expect(sandboxCalls).toBe(0);
     expect(parseControlledToolReceipt(receipts[0] ?? "").outcome).toBe("failed");
   });
+});
+
+it("准备 Sandbox 和消费副作用许可使用同一个参数黄金摘要", async () => {
+  const command = vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 }));
+  const prepareSandboxTool = vi.fn(async () => ({ command }) as unknown as SandboxHandle);
+  const authorizeToolEffect = vi.fn(async () => ({
+    consumedAtMonotonicMs: performance.now(),
+    maxContinuationDelayMs: 1000,
+  }));
+  const tool = createSandboxTools({ prepareSandboxTool }, { authorizeToolEffect })[0];
+  if (!tool) throw new Error("测试缺少 exec_command");
+  // 直接调用准备/许可路径，固定已到达该层的参数，而非声明这些额外键能通过工具 Schema。
+  const args = {
+    cmd: "true",
+    Å: null,
+    z: [undefined, null, -0, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE, 1e21, NaN, Infinity],
+    Z: { b: 2, A: 1, missing: undefined },
+    a: undefined,
+  };
+  const execute = tool.execute as unknown as ToolExecute;
+  await execute("golden", args, undefined, () => undefined);
+  for (const port of [prepareSandboxTool, authorizeToolEffect]) {
+    expect(port).toHaveBeenCalledExactlyOnceWith({
+      callId: "golden",
+      toolName: "exec_command",
+      argsDigest: "917521768d3dc2e441609d6307829ac32c8ea29019f86a8e916419927dc15819",
+    });
+  }
 });

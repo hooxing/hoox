@@ -5,8 +5,8 @@ import {
   createHmac,
   hkdfSync,
   randomBytes,
-  timingSafeEqual,
 } from "node:crypto";
+import { bytesEqualConstantTime } from "@hoox/domain";
 
 export interface EncryptedWebhookSecret {
   readonly version: 1;
@@ -84,5 +84,5 @@ export function verifyWebhookSignature(
 ): boolean {
   const expected = Buffer.from(signWebhook(secret, timestamp, eventId, body));
   const provided = Buffer.from(signature);
-  return expected.length === provided.length && timingSafeEqual(expected, provided);
+  return bytesEqualConstantTime(expected, provided);
 }

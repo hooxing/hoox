@@ -16,6 +16,7 @@ const v53 = m(53, "admin_published_skill_count");
 const v54 = m(54, "admin_statistics_skill_rls");
 const v75 = m(75, "canonical_remaining_receipts");
 const v76 = m(76, "retire_thread_legacy_anchor_access");
+const v77 = m(77, "public_branding_without_feature_echo");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -32,6 +33,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["仅 0054 待执行（0053 已应用）", { migrations: all, pending: [v54] }, "verify"],
     ["无待执行迁移，最新为 0054", { migrations: all, pending: [] }, "verify"],
     ["从 0075 升级并撤销旧 anchor 权限", { migrations: [v75, v76], pending: [v76] }, "verify"],
+    ["品牌投影升级不触发 ACL 收敛", { migrations: [v76, v77], pending: [v77] }, "verify"],
+    ["品牌投影重复部署只校验 ACL", { migrations: [v76, v77], pending: [] }, "verify"],
     ["全新建库：43 与后续迁移同批", { migrations: all, pending: all }, "bootstrap"],
     [
       "待执行包含集合外的 43",

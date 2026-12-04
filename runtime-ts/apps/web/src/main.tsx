@@ -539,7 +539,6 @@ function AuthenticatedWorkspace({
     () => apiClient.previewHistoryFile?.bind(apiClient),
     [apiClient],
   );
-  // 五项模块入口完全由用户端功能开关控制，旧品牌 hiddenModules 不再做二次 AND 过滤。
   const teamsEnabled = userAppFeatures.teams;
   const personalizationEnabled = userAppFeatures.personalization;
   const cloudDriveEnabled = userAppFeatures.cloudDrive;
@@ -842,6 +841,7 @@ function AuthenticatedWorkspace({
   useEffect(() => {
     let stopped = false;
     if (apiClient.getPublicUserApp === undefined) {
+      setUserAppDisabled(false);
       setBoundAgent(undefined);
       return () => {
         stopped = true;
@@ -852,24 +852,14 @@ function AuthenticatedWorkspace({
       .getPublicUserApp()
       .then((result) => {
         if (stopped) return;
-        if (result.status === "disabled") {
-          setUserAppDisabled(true);
-          setBoundAgent(undefined);
-          return;
-        }
-        setUserAppDisabled(false);
-        if (result.status === "enabled") {
-          setBoundAgent(result.agent);
-          return;
-        }
-        setBoundAgent(undefined);
+        setUserAppDisabled(result.status === "disabled");
+        setBoundAgent(result.status === "enabled" ? result.agent : undefined);
       })
       .catch((reason: unknown) => {
         if (stopped) return;
+        setUserAppDisabled(false);
         setBoundAgent(undefined);
-        if (!isUnavailableResource(reason)) {
-          setError(workspaceError(reason, "加载用户端配置失败"));
-        }
+        setError(workspaceError(reason, "加载用户端配置失败"));
       });
 
     return () => {
@@ -1243,8 +1233,6 @@ function AuthenticatedWorkspace({
       void followRunOutput({
         api: {
           streamEvents: apiClient.streamEvents.bind(apiClient),
-          listEvents: apiClient.listEvents.bind(apiClient),
-          getRun: apiClient.getRun.bind(apiClient),
         },
         threadId,
         runId,

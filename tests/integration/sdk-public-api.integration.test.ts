@@ -12,6 +12,7 @@ import {
   workspaceId,
 } from "@hoox/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RuntimeApi } from "../../runtime-ts/apps/web/src/api.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
@@ -22,6 +23,7 @@ import {
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
+import { PgPublicBrandingRepository } from "../../runtime-ts/packages/persistence/src/pg-branding.js";
 import { PgClientToolResults } from "../../runtime-ts/packages/persistence/src/pg-client-tool-calls.js";
 import {
   PgArchiveThreadCommand,
@@ -29,6 +31,8 @@ import {
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import {
   createPostgresPool,
@@ -120,6 +124,9 @@ beforeAll(async () => {
     {
       auth: { resolve: async () => undefined },
       repositories,
+      publicUserApp: new PgPublicUserAppRepository(runtime),
+      publicBranding: new PgPublicBrandingRepository(runtime),
+      readUserAppFeaturePolicy: () => readUserAppFeatures(runtime),
       apiKeys: new PgApiKeyRepository(runtime),
       clientToolResults: new PgClientToolResults(runtime),
       experience: new PgRunExperienceReadRepository(runtime),
@@ -215,6 +222,71 @@ async function waitingRun(
 }
 
 describe("SDK 与本地公开 API / PostgreSQL", () => {
+  it("Web 读取真实独立公开开关和绑定，并按实际分页、SSE 信封消费事件", async () => {
+    const endUser = "Customer:Web";
+    const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
+    const api = new RuntimeApi((input, init) => {
+      const headers = new Headers(init?.headers);
+      if (headers.has("Authorization")) headers.set("Hoox-End-User", endUser);
+      return fetch(input, { ...init, headers });
+    }, origin);
+    api.setAccessToken(apiKey);
+    await expect(api.getPublicUserApp()).resolves.toMatchObject({
+      status: "enabled",
+      agent: { id: "agent_default", suggestedQuestions: [] },
+    });
+    await expect(api.getPublicUserAppFeatures()).resolves.toEqual({
+      status: "ready",
+      features: {
+        teams: false,
+        personalization: false,
+        cloudDrive: false,
+        scheduledTasks: false,
+        skillCenter: false,
+      },
+    });
+    const branding = await fetch(`${origin}/v1/public/branding`);
+    expect(branding.status).toBe(200);
+    expect(await branding.json()).toMatchObject({ data: { hiddenModules: [] } });
+
+    const thread = await client.createThread(
+      { title: "Web 事件信封" },
+      { idempotencyKey: "web-events-thread" },
+    );
+    const run = await client.createRun(
+      thread.id,
+      { input: "检查事件" },
+      { idempotencyKey: "web-events-run" },
+    );
+    const { attempt } = await waitingRun(thread, run, 1);
+    const payload = { type: "provider.internal", detail: null };
+    await admin.query(
+      "UPDATE run_events SET payload=$3 WHERE tenant_id=$1 AND attempt_id=$2 AND sequence=0",
+      [thread.tenantId, attempt, payload],
+    );
+    const page = await api.listEvents(thread.id, run.id);
+    expect(page.items[0]).toEqual({
+      eventId: `${attempt}-0`,
+      sequence: 0,
+      kind: "agent_event",
+      type: "agent_event",
+      payload,
+      occurredAt: expect.any(String),
+    });
+    expect(page.items[1]).toMatchObject({ type: "requires_action" });
+    const frames: Array<typeof page> = [];
+    await expect(
+      api.streamEvents(
+        thread.id,
+        run.id,
+        { after: -1, attemptId: undefined },
+        AbortSignal.timeout(5_000),
+        (frame) => frames.push(frame),
+      ),
+    ).resolves.toBe("settled");
+    expect(frames).toEqual([page]);
+  });
+
   it.each([false, true])(
     "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）",
     async (disconnect) => {

@@ -127,11 +127,11 @@ describe("品牌设置页", () => {
       expect(host.querySelector('[role="status"]')?.textContent).toContain("不支持 SVG");
     }
   });
-  it("保存品牌设置时剔除已并入功能开关的四项旧 hiddenModules，不原样写回", async () => {
+  it("保存品牌设置时保留交付物显隐", async () => {
     const { host, api } = await mount({
       ...DEFAULT_BRANDING,
       productName: "青禾工作台",
-      hiddenModules: ["team_spaces", "history_files", "skills", "automations", "artifacts"],
+      hiddenModules: ["artifacts"],
     });
     await act(async () =>
       host

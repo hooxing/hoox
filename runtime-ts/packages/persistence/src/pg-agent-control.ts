@@ -8,6 +8,7 @@ import {
   type SubAgentConversationSnapshot,
 } from "@hoox/run-contracts";
 import type { Pool, PoolClient } from "pg";
+import { lockRunFeatureGate, runFeatureGateRejects } from "./pg-run-feature-policy.js";
 import { withRetriedSerializableTenantTransaction, withTenantTransaction } from "./postgres.js";
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u;
@@ -84,9 +85,11 @@ async function lockActiveFence(
   client: PoolClient,
   fence: ExecutionFence,
   attemptId: string,
+  startsUserAction = false,
 ): Promise<boolean> {
+  const gate = startsUserAction ? await lockRunFeatureGate(client, fence.scope) : undefined;
   const result = await client.query(
-    `SELECT 1
+    `SELECT ${gate === undefined ? "1" : "attempt.feature_resource_generation::text AS feature_resource_generation,attempt.feature_personalization"}
        FROM execution_attempts attempt
        JOIN run_claims claim
          ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
@@ -115,7 +118,7 @@ async function lockActiveFence(
       fence.runClaim.epoch,
     ],
   );
-  return result.rowCount === 1;
+  return result.rowCount === 1 && !runFeatureGateRejects(gate, result.rows[0]);
 }
 
 /** PostgreSQL 只保存控制面事实；模型 Session、等待器与 AbortController 仍属于当前 Worker。 */
@@ -213,7 +216,7 @@ export class PgAgentControlRepository implements AgentControlPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          if (!(await lockActiveFence(client, input.fence, input.attemptId))) {
+          if (!(await lockActiveFence(client, input.fence, input.attemptId, true))) {
             return { outcome: "not_authorized" } as const;
           }
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
@@ -340,7 +343,7 @@ export class PgAgentControlRepository implements AgentControlPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          if (!(await lockActiveFence(client, input.fence, input.attemptId))) {
+          if (!(await lockActiveFence(client, input.fence, input.attemptId, true))) {
             return "not_authorized" as const;
           }
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
@@ -463,7 +466,7 @@ export class PgAgentControlRepository implements AgentControlPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          if (!(await lockActiveFence(client, input.fence, input.attemptId))) {
+          if (!(await lockActiveFence(client, input.fence, input.attemptId, true))) {
             return "not_authorized" as const;
           }
           const updated = await client.query(
@@ -583,7 +586,9 @@ export class PgAgentControlRepository implements AgentControlPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          if (!(await lockActiveFence(client, input.fence, input.attemptId))) {
+          if (
+            !(await lockActiveFence(client, input.fence, input.attemptId, input.kind === "message"))
+          ) {
             return { outcome: "not_authorized" } as const;
           }
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
@@ -654,7 +659,14 @@ export class PgAgentControlRepository implements AgentControlPersistencePort {
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
-          if (!(await lockActiveFence(client, input.fence, input.attemptId))) {
+          if (
+            !(await lockActiveFence(
+              client,
+              input.fence,
+              input.attemptId,
+              input.kind === "send_message",
+            ))
+          ) {
             return "not_authorized" as const;
           }
           const inserted = await client.query(

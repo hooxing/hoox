@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { Value } from "@sinclair/typebox/value";
 import {
   BrandingError,
   type BrandingAdminPort,
   EvaluationRedesignError,
 } from "@hoox/admin-control";
-import { SaveBrandingRequestSchema, type SaveBrandingRequest } from "@hoox/protocol";
+import {
+  AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
+  SaveUserAppFeatureSettingsRequestSchema,
+  type SaveUserAppFeatureSettingsRequest,
+  SaveBrandingRequestSchema,
+  type SaveBrandingRequest,
+} from "@hoox/protocol";
 import { DomainError } from "@hoox/domain";
 import {
   type AdminControlService,
@@ -155,6 +162,9 @@ type ControlServiceContract = Pick<
 
 export interface AdminControlApiDependencies {
   readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
+  readonly userAppFeatures?: Pick<PgUserAppFeatureSettingsRepository, "read" | "save"> & {
+    mailConfigured(userId: string): Promise<boolean>;
+  };
   readonly teamCreatorDirectory?: Pick<PgUserAppFeatureSettingsRepository, "listTeamCreators">;
   readonly branding?: BrandingAdminPort;
   readonly integrations?: IntegrationAdminPort;
@@ -382,6 +392,39 @@ export function createAdminControlApiApp(
         },
       },
       async (request) => success(request, await userApp.save(await actor(request), request.body)),
+    );
+  }
+  if (dependencies.userAppFeatures) {
+    const features = dependencies.userAppFeatures;
+    const path = "/v1/admin/control/user-app/features";
+    const mail = async (userId: string) => ({
+      configured: await features.mailConfigured(userId).catch(() => false),
+      configurationPath: "/user-app?tab=auth" as const,
+    });
+    const response = responseSchemas(AdminUserAppFeatureSettingsSuccessEnvelopeSchema);
+    app.get(path, { schema: { response } }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const userId = await actor(request);
+      const settings = await features.read(userId);
+      return success(request, { ...settings, mail: await mail(userId) });
+    });
+    app.put<{ Body: SaveUserAppFeatureSettingsRequest }>(
+      path,
+      {
+        preValidation: async (request) => {
+          requireJson(request);
+          if (!Value.Check(SaveUserAppFeatureSettingsRequestSchema, request.body)) {
+            throw new AdminControlApiFailure("bad_request");
+          }
+        },
+        schema: { body: SaveUserAppFeatureSettingsRequestSchema, response },
+      },
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const userId = await actor(request);
+        const settings = await features.save(userId, request.body);
+        return success(request, { ...settings, mail: await mail(userId) });
+      },
     );
   }
   if (dependencies.teamCreatorDirectory) {

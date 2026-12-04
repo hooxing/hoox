@@ -12206,6 +12206,39 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(repo.listTeamCreators("user_features_viewer", {})).rejects.toMatchObject({
         kind: "forbidden",
       });
+      await expect(repo.isInvitationMailConfigured(operatorId)).resolves.toBe(false);
+      await expect(repo.isInvitationMailConfigured("user_features_viewer")).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      await target.pool.query(
+        `INSERT INTO identity_auth_configuration(
+        singleton,version_token,configuration,secrets_ciphertext,secrets_nonce,secrets_tag,updated_by
+      ) VALUES ('global',1,$1,decode('00','hex'),decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'),$2)`,
+        [
+          {
+            smtpHost: "smtp.example.invalid",
+            smtpUsername: "placeholder",
+            emailFromAddress: "sender@example.invalid",
+            smtpPasswordConfigured: true,
+            emailVerificationEnabled: false,
+          },
+          operatorId,
+        ],
+      );
+      await expect(repo.isInvitationMailConfigured(operatorId)).resolves.toBe(true);
+      await expect(
+        appPool.query("SELECT * FROM feature_team_invitation_mail_configuration"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        controlPool.query("SELECT * FROM feature_team_invitation_mail_configuration"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        withTransaction(controlPool, async (client) => {
+          await client.query("SELECT set_config('app.user_id',$1,true)", [operatorId]);
+          return (await client.query("SELECT secrets_ciphertext FROM identity_auth_configuration"))
+            .rows;
+        }),
+      ).resolves.toEqual([]);
       await expect(appPool.query("SELECT * FROM team_creator_allowlist")).rejects.toMatchObject({
         code: "42501",
       });

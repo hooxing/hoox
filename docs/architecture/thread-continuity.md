@@ -28,7 +28,7 @@ Runtime 在完整 `turn_end` 后提交事实并准备下一轮历史，Provider 
 
 Sandbox 是可复用缓存，不是业务事实源。Run 完成且没有待执行 follow-up 时，Thread Sandbox Session 进入 pause；新输入优先 resume。用户端改绑后，已取消的旧等待或不确定恢复 Attempt 的 Sandbox 不交给后续用户端 Run，即使已切回原 Agent；Runtime 隔离会话并登记清理意图。Sandbox 不存在、超过保留策略或无法安全复用时，Runtime 创建新 Sandbox，并从最新 Workspace Revision 和 ResourceFS 能力重建环境。即使队列中已有 follow-up，也先核验 [Workspace 快照](workspace-and-files.md#快照时机与采集)，再原子提交终态和交接，使策略变化触发的冷建不依赖旧 Sandbox 内的未提交改动。
 
-普通和 API Run 的 Attempt 在领取时记录偏好开关与 Sandbox 资源策略代数。模型/工具许可签发及首次消费、Pi 的每次真实 Provider 请求和 Sandbox 准备前按持久策略复核；串行化事务不能用更新前的策略快照签发新许可。团队或定时 Run 对应功能关闭、偏好开关与领取时不一致或资源策略代数变更时，不开始新的动作；已确定的回执仍可结算，未知动作不得自动重放。显式指定的用户/团队技能已停用时，Run 明确要求重新提交，不尝试同名替代。 尚无已消费许可、工具启动登记、用户工具回答或后续持久上下文的 Attempt 可安全回队；暂停原因、旧栅栏和 Sandbox 回收、原 Run 的重新投递须在同一事务提交，不插入第二条用户消息。关闭团队或定时功能时，暂停的 Run 不会被领取；恢复后通过原投递和 Worker 轮询重新领取，仍按原 Thread 顺序运行。不能证明安全的 Attempt 保留待核对状态。
+普通和 API Run 的 Attempt 在领取时记录偏好开关与 Sandbox 资源策略代数。模型/工具许可签发及首次消费、Pi 的每次真实 Provider 请求、Sandbox 准备与开启子 Agent 轮次、写入清单或领取 steer 前按持久策略复核；串行化事务不能用更新前的策略快照签发新许可。团队或定时 Run 对应功能关闭、偏好开关与领取时不一致或资源策略代数变更时，不开始新的动作；已确定的回执仍可结算，未知动作不得自动重放。显式指定的用户/团队技能已停用时，Run 明确要求重新提交，不尝试同名替代。尚无已消费许可、工具启动登记、用户工具回答或后续持久上下文的 Attempt 可安全回队；暂停原因、旧栅栏和 Sandbox 回收、原 Run 的重新投递须在同一事务提交，不插入第二条用户消息。关闭团队或定时功能时，暂停的 Run 不会被领取；恢复后通过原投递和 Worker 轮询重新领取，仍按原 Thread 顺序运行。不能证明安全的 Attempt 保留待核对状态。
 
 Run 交接必须在 Context、Workspace、租约和 Session 身份完成持久提交后发生。失去租约、generation 或 capability 的 Worker 不能继续复用或提交结果。
 

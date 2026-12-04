@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
     publisherClose: vi.fn(),
     adminRepositoryConstructed: vi.fn(),
     featureSettingsConstructed: vi.fn(),
+    invitationMailConfigured: vi.fn(async () => true),
     identityRepositoryConstructed: vi.fn(),
     authorizationConstructed: vi.fn(),
     publicationRepositoryConstructed: vi.fn(),
@@ -40,6 +41,9 @@ vi.mock("@hoox/persistence/admin", () => ({
     constructor(pool: unknown) {
       mocks.featureSettingsConstructed(pool);
     }
+    read = vi.fn();
+    save = vi.fn();
+    isInvitationMailConfigured = mocks.invitationMailConfigured;
   },
   PgEvaluationDriver: class {},
   PgEvaluationRepository: class {},
@@ -273,6 +277,8 @@ describe("统一后台 API 固定装配", () => {
       expect(dependencies.skills.publications).toBeDefined();
       expect(dependencies.agents).toBeDefined();
       expect(dependencies.branding).toBeDefined();
+      await expect(dependencies.userAppFeatures?.mailConfigured("user_admin")).resolves.toBe(false);
+      expect(mocks.invitationMailConfigured).not.toHaveBeenCalled();
       await dependencies.externalTools?.probe({
         actorUserId: "user_admin",
         draftId: "draft_1",
@@ -306,7 +312,10 @@ describe("统一后台 API 固定装配", () => {
   });
 
   it("生产用同一套管理 JWT/TLS listener 装配两组带 SSL 的数据库连接", async () => {
-    const running = await startProductionAdminControlApiProcess(productionConfiguration());
+    const running = await startProductionAdminControlApiProcess({
+      ...productionConfiguration(),
+      invitationPublicOrigin: "https://app.example.invalid",
+    });
     try {
       expect(mocks.createPool).toHaveBeenNthCalledWith(
         1,
@@ -320,6 +329,8 @@ describe("统一后台 API 固定装配", () => {
         | [AdminControlApiDependencies, { readonly logger?: boolean }]
         | undefined;
       if (firstCall === undefined) throw new Error("未创建生产统一后台应用");
+      await expect(firstCall[0].userAppFeatures?.mailConfigured("user_admin")).resolves.toBe(true);
+      expect(mocks.invitationMailConfigured).toHaveBeenCalledExactlyOnceWith("user_admin");
       await expect(firstCall[0].control.overview("user_admin")).resolves.toMatchObject({
         runtimeEnvironment: "production",
       });

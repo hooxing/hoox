@@ -926,5 +926,6 @@ export {
   createTeamInvitationMailSender,
   type IdentityMailDelivery,
   normalizeTeamInvitationEmail,
+  readTeamInvitationPublicOrigin,
   type TeamInvitationMailSender,
 } from "./mail-delivery.js";

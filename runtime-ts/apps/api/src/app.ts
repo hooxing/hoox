@@ -3,6 +3,7 @@ import {
   DEFAULT_BRANDING,
   MAX_RUN_INPUT_UTF8_BYTES,
   normalizeBranding,
+  PublicUserAppFeaturesSuccessEnvelopeSchema,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
@@ -111,12 +112,44 @@ export function createApiApp(
       return success(request, settings);
     },
   );
+  const readEffectiveUserAppFeatures = async () => {
+    const policy = await normalizedDependencies.readUserAppFeaturePolicy?.();
+    if (policy === undefined) return undefined;
+    return {
+      teams: policy.teams && normalizedDependencies.teamCollaboration !== undefined,
+      personalization:
+        policy.personalization && normalizedDependencies.personalizations !== undefined,
+      cloudDrive: policy.cloudDrive && normalizedDependencies.historyFiles !== undefined,
+      scheduledTasks: policy.scheduledTasks && normalizedDependencies.scheduledTasks !== undefined,
+      skillCenter: policy.skillCenter && normalizedDependencies.skillCenter !== undefined,
+    };
+  };
+  app.get(
+    "/v1/public/user-app/features",
+    { schema: { response: { 200: PublicUserAppFeaturesSuccessEnvelopeSchema } } },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const features = await readEffectiveUserAppFeatures();
+      if (features === undefined) throw new ApiFailure("not_found");
+      return success(request, features);
+    },
+  );
   app.get("/v1/public/branding", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    return success(
-      request,
-      normalizeBranding((await normalizedDependencies.publicBranding?.read()) ?? DEFAULT_BRANDING),
+    const branding = normalizeBranding(
+      (await normalizedDependencies.publicBranding?.read()) ?? DEFAULT_BRANDING,
     );
+    const features = await readEffectiveUserAppFeatures();
+    if (features === undefined) return success(request, branding);
+    // 旧客户端仍从品牌入口读取导航显隐；旧品牌值不得成为第二套业务策略。
+    const hiddenModules: typeof branding.hiddenModules = branding.hiddenModules.filter(
+      (name) => name === "artifacts",
+    );
+    if (!features.teams) hiddenModules.push("team_spaces");
+    if (!features.cloudDrive) hiddenModules.push("history_files");
+    if (!features.skillCenter) hiddenModules.push("skills");
+    if (!features.scheduledTasks) hiddenModules.push("automations");
+    return success(request, { ...branding, hiddenModules });
   });
   const { authenticate, authenticateSelectedTenant, identifyHuman } =
     createRequestAuthentication(service);

@@ -72,6 +72,7 @@ import {
   closeEventAcceptance,
   refreshLocalStop,
   stopReasonForPendingSteers,
+  stopReasonForFailedMutation,
 } from "./run-worker-execution-state.js";
 import {
   acceptInspection,
@@ -1021,6 +1022,13 @@ export class RunWorker {
       if (item === undefined) throw new Error("Thread steer 批次不能为空");
       const applied = await this.applyThreadSteer(context, item);
       if (!isApplied(applied)) {
+        if (applied.outcome === "feature_disabled") {
+          context.stopped = applied.outcome;
+          return {
+            kind: "result",
+            result: await this.finishStopped(context, applied.outcome, run.sandboxes?.current),
+          };
+        }
         return { kind: "result", result: await this.handleMutationFailure(applied) };
       }
       return {
@@ -1461,10 +1469,7 @@ export class RunWorker {
     });
     if (!isApplied(persisted)) {
       closeEventAcceptance(context);
-      context.stopped =
-        persisted.outcome === "fence_lost" || persisted.outcome === "scope_mismatch"
-          ? "fence_lost"
-          : "unavailable";
+      context.stopped = stopReasonForFailedMutation(persisted.outcome);
       throw new Error("TODO_PERSISTENCE_UNAVAILABLE");
     }
     context.todo = snapshot;

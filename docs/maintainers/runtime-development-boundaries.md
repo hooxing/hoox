@@ -188,8 +188,7 @@ TanStack Query 协调控制面读取、去重和失效。页面按工作台、�
 
 运营分组下的“运行记录”页（`/runs`，详情 `/runs/:tenantId/:runId`）读取 `GET /v1/admin/control/runs`（支持问题关键词、Tenant、状态、时间、Agent、Revision、来源筛选与游标分页）和 `GET /v1/admin/control/runs/:tenantId/:runId?attemptId=`。管理员详情直接展示问题、完整持久事件正文、工具参数/结果与错误；每次读取均在同一事务写入正文审计。非管理员不能读取正文，且列表与详情不返回用户问题或 Thread 标题。权限与审计边界见[后台控制面与运行配置](../architecture/admin-control-plane.md#run-浏览器与正文访问)。
 
-使用一键开发脚本时，既有 `-IncludeSkill` 兼容开关会启动统一 Admin API 与 Admin Web；默认核心拓扑仍不启动任何
-管理服务。
+一键开发脚本默认启动统一 Admin API 与 Admin Web；`--core-only`（PowerShell `-CoreOnly`）省略管理服务。
 
 PPTX Skill 宣称预装的 Node.js、`pptxgenjs`、图标渲染和 LibreOffice/Poppler 依赖必须由 Sandbox 模板提供，不能在 Run 内临时安装。开发模板从 `deploy/cubesandbox/agent-sandbox-pptx.Dockerfile` 构建；发布镜像后用 CubeSandbox `Template.build({ image })` 创建不可变模板，并把返回的模板 ID 写入本地 `.env` 的 `CUBESANDBOX_TEMPLATE_ID`。基础镜像使用摘要固定，Node 模块使用精确版本；每次发布使用新的不可变镜像标签，不在既有标签上依赖 `Template.rebuild` 刷新。命令服务会净化进程环境，因此模板同时提供根级 `/node_modules` 解析路径，不能只依赖镜像中的 `NODE_PATH`。旧模板保留到新模板完成真实 `.pptx` 生成及 pause/resume 冒烟后再回收。
 

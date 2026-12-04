@@ -21,19 +21,16 @@ function parseDotEnv(source) {
 }
 
 export function parseArgs(args) {
-  const options = { skipBuild: false, coreOnly: false, includeSkill: false, noBrowser: false };
+  const options = { skipBuild: false, coreOnly: false, noBrowser: false };
   for (const arg of args) {
     const key = {
       "--skip-build": "skipBuild",
       "--core-only": "coreOnly",
-      "--include-skill": "includeSkill",
       "--no-browser": "noBrowser",
     }[arg];
     if (!key) throw new Error(`未知启动参数：${arg}`);
     options[key] = true;
   }
-  if (options.coreOnly && options.includeSkill)
-    throw new Error("--core-only 与 --include-skill 不能同时使用");
   return options;
 }
 

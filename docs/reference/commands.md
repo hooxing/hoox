@@ -56,7 +56,7 @@
 
 | 命令 | 进程 |
 | --- | --- |
-| `corepack pnpm dev:up` | 预检并启动 API、Worker、Scheduler、Web 和默认 Admin 服务；支持 `-- --skip-build`、`-- --core-only`、`-- --include-skill`、`-- --no-browser` |
+| `corepack pnpm dev:up` | 预检并启动 API、Worker、Scheduler、Web 和默认 Admin 服务；支持 `-- --skip-build`、`-- --core-only`、`-- --no-browser` |
 | `corepack pnpm dev:api` | API，默认 `127.0.0.1:3001` |
 | `corepack pnpm dev:worker:check` | 只读探测 PostgreSQL、S3、Sandbox 和模型后退出 |
 | `corepack pnpm dev:worker` | Agent Worker |
@@ -68,12 +68,11 @@
 
 跨平台一键启动推荐使用 `corepack pnpm dev:up`。Windows 兼容入口为 `./scripts/start-development.ps1`。
 
-PowerShell 兼容入口参数对应跨平台选项：
+默认拓扑已包含统一 Admin API 和 Admin Web。跨平台选项及对应的 PowerShell 参数：
 
-- `-- --include-skill`：启动统一 Admin API 和 Admin Web（默认已包含）。
-- `-- --core-only`：省略管理服务。
-- `-- --skip-build`：跳过工作区构建，只适用于已有最新 `dist`。
-- `-- --no-browser`：服务就绪后不打开浏览器。
+- `-- --core-only`（`-CoreOnly`）：省略管理服务。
+- `-- --skip-build`（`-SkipBuild`）：跳过工作区构建，只适用于已有最新 `dist`。
+- `-- --no-browser`（`-NoBrowser`）：服务就绪后不打开浏览器。
 
 启动器不会启动或修改 PostgreSQL、MinIO、CubeSandbox、模型服务和代理，只会复用已有服务并启动缺失的应用进程。
 
@@ -88,6 +87,8 @@ $env:REAL_CUBE_SMOKE = "1"
 corepack pnpm test:cube:real
 Remove-Item Env:REAL_CUBE_SMOKE
 ```
+
+CubeSandbox 冒烟（含下方 Pi+Cube 纵向链路与 Scheduler `smoke:cleanup:real`）只读取 `CUBESANDBOX_API_URL`、`CUBESANDBOX_TEMPLATE_ID`，以及可选的 `CUBESANDBOX_API_KEY`、`CUBESANDBOX_PROXY_NODE_IP`、`CUBESANDBOX_PROXY_PORT`、`CUBESANDBOX_PROXY_SCHEME`；未设置 Proxy 节点时从 API URL 推导。
 
 ### E2B 生命周期
 

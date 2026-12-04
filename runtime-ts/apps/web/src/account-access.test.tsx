@@ -413,49 +413,171 @@ describe("内嵌身份登录方式", () => {
 });
 
 describe("侧栏用户设置菜单", () => {
-  it("展示用户信息，并从弹出菜单进入团队管理或退出登录", () => {
-    const openTeamCenter = vi.fn();
-    const openTeamManagement = vi.fn();
+  it("在账号菜单中展示我的团队、切换团队、待处理邀请、创建团队与退出登录，不出现团队中心", async () => {
+    const onSelectTeam = vi.fn();
+    const onOpenTeamSettings = vi.fn();
+    const onOpenCreateTeam = vi.fn();
+    const onAcceptPendingInvitation = vi.fn(async () => undefined);
+    const onIgnorePendingInvitation = vi.fn(async () => undefined);
+    const onMenuOpen = vi.fn();
     const signOut = vi.fn();
     const container = mount(
       <AccountMenu
-        profile={developmentAccount}
-        activeTeamName="测试团队"
-        canManageActiveTeam
-        onOpenTeamCenter={openTeamCenter}
-        onOpenTeamManagement={openTeamManagement}
+        profile={{
+          id: "user_lin",
+          displayName: "林知夏",
+          email: "lin.zhixia@qinghe-ops.cn",
+        }}
+        teamsEnabled
+        teams={[
+          {
+            id: "team_east",
+            displayName: "华东渠道运营部",
+            role: "owner",
+            joinedAt: "2026-10-12T08:00:00.000Z",
+          },
+          {
+            id: "team_supply",
+            displayName: "华南供应链协同组",
+            role: "admin",
+            joinedAt: "2026-11-01T08:00:00.000Z",
+          },
+        ]}
+        selectedTeamId="team_east"
+        teamCapabilities={{
+          creation: { canCreate: true },
+          limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: 20 },
+          emailInvitesAvailable: true,
+        }}
+        pendingInvitations={[
+          {
+            id: "inv_south",
+            teamDisplayName: "华南零售拓展组",
+            inviterDisplayName: "沈青松",
+            role: "admin",
+            expiresAt: "2026-12-10T08:00:00.000Z",
+            status: "can_accept",
+          },
+        ]}
+        onMenuOpen={onMenuOpen}
+        onSelectTeam={onSelectTeam}
+        onOpenTeamSettings={onOpenTeamSettings}
+        onOpenCreateTeam={onOpenCreateTeam}
+        onAcceptPendingInvitation={onAcceptPendingInvitation}
+        onIgnorePendingInvitation={onIgnorePendingInvitation}
         onSignOut={signOut}
       />,
     );
 
-    expect(container.querySelector(".account-menu-trigger")?.textContent).toContain("Hoox");
-    act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
-    expect(container.querySelector('[aria-label="用户设置菜单"]')?.textContent).toContain(
-      "dev-user-a@local.hoox",
-    );
+    const trigger = container.querySelector<HTMLButtonElement>(".account-menu-trigger");
+    expect(trigger?.textContent).toContain("林知夏");
+    expect(trigger?.textContent).toContain("1 邀请");
+    act(() => trigger?.click());
+    expect(onMenuOpen).toHaveBeenCalledTimes(1);
 
-    const actions = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".account-menu-section button"),
-    );
-    act(() => actions.find((button) => button.textContent?.includes("管理当前团队"))?.click());
-    expect(openTeamManagement).toHaveBeenCalledTimes(1);
+    const popover = container.querySelector('[aria-label="用户设置菜单"]');
+    expect(popover?.textContent).toContain("lin.zhixia@qinghe-ops.cn");
+    expect(popover?.textContent).not.toContain("团队中心");
+    expect(popover?.textContent).not.toContain("user_lin");
+    expect(popover?.textContent).toContain("华东渠道运营部");
+    expect(popover?.textContent).toContain("负责人");
+    expect(popover?.textContent).toContain("华南供应链协同组");
+    expect(popover?.textContent).toContain("管理员");
+    expect(popover?.textContent).toContain("沈青松");
+    expect(popover?.textContent).toContain("华南零售拓展组");
 
-    act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
-    const reopenedActions = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".account-menu-section button"),
+    // 切换团队
+    const selectSupply = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".account-menu-team-select"),
+    ).find((button) => button.textContent?.includes("华南供应链协同组"));
+    act(() => selectSupply?.click());
+    expect(onSelectTeam).toHaveBeenCalledWith("team_supply");
+
+    // 打开团队设置
+    act(() => trigger?.click());
+    const settingsBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="打开「华东渠道运营部」设置"]',
     );
-    act(() => reopenedActions.find((button) => button.textContent?.includes("退出登录"))?.click());
+    act(() => settingsBtn?.click());
+    expect(onOpenTeamSettings).toHaveBeenCalledWith("team_east");
+
+    // 点击创建团队
+    act(() => trigger?.click());
+    act(() => container.querySelector<HTMLButtonElement>(".account-menu-create-btn")?.click());
+    expect(onOpenCreateTeam).toHaveBeenCalledTimes(1);
+
+    // 接受待处理邀请
+    act(() => trigger?.click());
+    const acceptBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".account-pending-invite-actions button"),
+    ).find((button) => button.textContent?.includes("接受并加入"));
+    await act(async () => acceptBtn?.click());
+    expect(onAcceptPendingInvitation).toHaveBeenCalledWith("inv_south");
+
+    // 退出登录
+    act(() => trigger?.click());
+    const signOutBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".account-menu-session button"),
+    ).find((button) => button.textContent?.includes("退出登录"));
+    act(() => signOutBtn?.click());
     expect(signOut).toHaveBeenCalledTimes(1);
-    expect(openTeamCenter).not.toHaveBeenCalled();
+  });
+
+  it("无创建权限或达到创建上限时在账号菜单明确反馈，且团队关闭时隐藏团队区", () => {
+    const forbidden = mount(
+      <AccountMenu
+        profile={developmentAccount}
+        teamsEnabled
+        teams={[]}
+        teamCapabilities={{
+          creation: { canCreate: false, reason: "TEAM_CREATION_FORBIDDEN" },
+          limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+          emailInvitesAvailable: false,
+        }}
+        onOpenCreateTeam={vi.fn()}
+        onSignOut={vi.fn()}
+      />,
+    );
+    act(() => forbidden.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    expect(forbidden.textContent).toContain("仅指定用户可创建团队，你仍可通过邀请加入");
+    expect(forbidden.querySelector(".account-menu-create-btn")).toBeNull();
+
+    const limited = mount(
+      <AccountMenu
+        profile={developmentAccount}
+        teamsEnabled
+        teams={[]}
+        teamCapabilities={{
+          creation: { canCreate: false, reason: "TEAM_CREATION_LIMIT_REACHED" },
+          limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+          emailInvitesAvailable: false,
+        }}
+        onOpenCreateTeam={vi.fn()}
+        onSignOut={vi.fn()}
+      />,
+    );
+    act(() => limited.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    const createBtn = limited.querySelector<HTMLButtonElement>(".account-menu-create-btn");
+    expect(createBtn?.disabled).toBe(true);
+    expect(limited.textContent).toContain("已达创建上限（每人最多 3 个团队）");
+
+    const disabled = mount(
+      <AccountMenu
+        profile={developmentAccount}
+        teamsEnabled={false}
+        teams={[]}
+        onSignOut={vi.fn()}
+      />,
+    );
+    act(() => disabled.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    expect(disabled.querySelector(".account-menu-teams")).toBeNull();
   });
 
   it("仅当服务端明确授予 canAccessAdmin 时在用户菜单显示「进入管理后台」入口", () => {
     const commonProps = {
       profile: developmentAccount,
-      activeTeamName: "研发空间",
-      canManageActiveTeam: false,
-      onOpenTeamCenter: vi.fn(),
-      onOpenTeamManagement: vi.fn(),
+      teamsEnabled: true,
+      teams: [],
       onSignOut: vi.fn(),
     };
 

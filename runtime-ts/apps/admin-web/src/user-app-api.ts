@@ -1,19 +1,38 @@
 import type {
+  AdminUserAppFeatureSettings,
   IdentityAdminConfigurationDto,
+  SaveUserAppFeatureSettingsRequest,
+  TeamPolicy,
   UpdateIdentityAdminConfigurationRequest,
+  UserAppFeatures,
 } from "@hoox/protocol";
 import { AdminApiError } from "./api.js";
 
 /**
- * P3 自带用户端与自定义 OIDC / OAuth 2.0 前端适配层。
+ * 自带用户端、功能开关与自定义 OIDC / OAuth 2.0 前端适配层。
  *
- * 将控制面路径、请求/响应字段归一化、错误码与优雅降级集中在单处，
- * 便于与后端契约文档（docs/plans/20261202-p3-user-app-contract.md）逐项核对同步。
+ * 将控制面路径、请求/响应字段归一化、错误码与优雅降级集中在单处。
  */
 export const USER_APP_SETTINGS_PATH = "/user-app";
+export const USER_APP_FEATURES_PATH = "/user-app/features";
+export const USER_APP_TEAM_CREATORS_PATH = "/user-app/features/team-creators";
 export const USER_APP_BOUND_ERROR_CODE = "AGENT_BOUND_TO_USER_APP";
+export const USER_APP_FEATURE_CONFLICT_ERROR_CODE = "USER_APP_FEATURE_SETTINGS_CONFLICT";
 export const USER_APP_FALLBACK_AGENT_ID = "agent_default";
 export const CUSTOM_OIDC_CALLBACK_PATH = "/api/auth/callback/custom";
+
+export interface TeamCreatorCandidateDto {
+  readonly userId: string;
+  readonly displayName: string | null;
+  readonly email: string | null;
+}
+
+export type UserAppFeatureSettingsDto = AdminUserAppFeatureSettings & {
+  /** 控制面尚未启用 /v1/admin/control/user-app/features 时标记为只读降级态。 */
+  readonly degraded?: boolean;
+};
+
+export type { SaveUserAppFeatureSettingsRequest, TeamPolicy, UserAppFeatures };
 
 export interface UserAppBoundAgentSummary {
   readonly id: string;
@@ -311,4 +330,117 @@ export function isValidOidcIssuerUrl(value: string): boolean {
 export function publicUserAppUrl(): string {
   if (typeof window === "undefined" || !window.location?.origin) return "/app";
   return `${window.location.origin}/app`;
+}
+
+export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
+  teams: true,
+  personalization: true,
+  cloudDrive: true,
+  scheduledTasks: true,
+  skillCenter: true,
+});
+
+export const DEFAULT_TEAM_POLICY: TeamPolicy = Object.freeze({
+  creationMode: "all",
+  creatorUserIds: [],
+  maxTeamsPerCreator: 3,
+  maxMembersPerTeam: null,
+});
+
+export function createDegradedUserAppFeatureSettings(): UserAppFeatureSettingsDto {
+  return {
+    generation: 0,
+    features: { ...DEFAULT_ADMIN_USER_APP_FEATURES },
+    team: { ...DEFAULT_TEAM_POLICY, creatorUserIds: [] },
+    mail: { configured: false, configurationPath: "/user-app?tab=auth" },
+    degraded: true,
+  };
+}
+
+export function normalizeUserAppFeatureSettings(raw: unknown): UserAppFeatureSettingsDto {
+  const record = asRecord(raw);
+  if (record === undefined) return createDegradedUserAppFeatureSettings();
+  const rawFeatures = asRecord(record.features);
+  const rawTeam = asRecord(record.team);
+  const rawMail = asRecord(record.mail);
+  if (rawFeatures === undefined || rawTeam === undefined) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  const generation =
+    typeof record.generation === "number" &&
+    Number.isSafeInteger(record.generation) &&
+    record.generation >= 0
+      ? record.generation
+      : 0;
+  const maxTeamsPerCreator =
+    typeof rawTeam.maxTeamsPerCreator === "number" &&
+    Number.isSafeInteger(rawTeam.maxTeamsPerCreator) &&
+    rawTeam.maxTeamsPerCreator >= 0 &&
+    rawTeam.maxTeamsPerCreator <= 100
+      ? rawTeam.maxTeamsPerCreator
+      : 3;
+  const maxMembersPerTeam =
+    rawTeam.maxMembersPerTeam === null
+      ? null
+      : typeof rawTeam.maxMembersPerTeam === "number" &&
+          Number.isSafeInteger(rawTeam.maxMembersPerTeam) &&
+          rawTeam.maxMembersPerTeam >= 1 &&
+          rawTeam.maxMembersPerTeam <= 10000
+        ? rawTeam.maxMembersPerTeam
+        : null;
+  const creatorUserIds = Array.isArray(rawTeam.creatorUserIds)
+    ? [
+        ...new Set(
+          rawTeam.creatorUserIds.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          ),
+        ),
+      ]
+    : [];
+  return {
+    generation,
+    features: {
+      teams: typeof rawFeatures.teams === "boolean" ? rawFeatures.teams : true,
+      personalization:
+        typeof rawFeatures.personalization === "boolean" ? rawFeatures.personalization : true,
+      cloudDrive: typeof rawFeatures.cloudDrive === "boolean" ? rawFeatures.cloudDrive : true,
+      scheduledTasks:
+        typeof rawFeatures.scheduledTasks === "boolean" ? rawFeatures.scheduledTasks : true,
+      skillCenter: typeof rawFeatures.skillCenter === "boolean" ? rawFeatures.skillCenter : true,
+    },
+    team: {
+      creationMode: rawTeam.creationMode === "allowlist" ? "allowlist" : "all",
+      creatorUserIds,
+      maxTeamsPerCreator,
+      maxMembersPerTeam,
+    },
+    mail: {
+      configured: rawMail?.configured === true,
+      configurationPath: "/user-app?tab=auth",
+    },
+  };
+}
+
+export function normalizeTeamCreatorCandidates(raw: unknown): readonly TeamCreatorCandidateDto[] {
+  const record = asRecord(raw);
+  const items = Array.isArray(raw) ? raw : Array.isArray(record?.items) ? record.items : [];
+  const results: TeamCreatorCandidateDto[] = [];
+  for (const entry of items) {
+    const item = asRecord(entry);
+    if (item === undefined) continue;
+    const userId = readString(item.userId);
+    if (userId === undefined) continue;
+    const displayName = readString(item.displayName) ?? null;
+    const email = readString(item.email) ?? null;
+    results.push({ userId, displayName, email });
+  }
+  return results;
+}
+
+export function isFeatureSettingsConflict(error: unknown): boolean {
+  return (
+    error instanceof AdminApiError &&
+    error.status === 409 &&
+    error.code === USER_APP_FEATURE_CONFLICT_ERROR_CODE
+  );
 }

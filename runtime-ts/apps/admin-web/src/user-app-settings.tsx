@@ -26,6 +26,7 @@ import {
   type CustomOidcConfigurationDto,
   type CustomOidcProtocol,
   type CustomOidcTokenEndpointAuth,
+  createDegradedUserAppFeatureSettings,
   createDegradedUserAppSettings,
   defaultCustomOidcRedirectUri,
   isValidCustomOidcScope,
@@ -36,11 +37,13 @@ import {
   readCustomOidcConfiguration,
   USER_APP_FALLBACK_AGENT_ID,
   type UserAppBoundAgentSummary,
+  type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
 } from "./user-app-api.js";
+import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
 
-export type UserAppSettingsTab = "binding" | "auth" | "branding";
+export type UserAppSettingsTab = "binding" | "auth" | "features" | "branding";
 
 const defaultControlApi = new AdminControlApi();
 
@@ -436,6 +439,8 @@ export function UserAppSettingsPage({
   const { configuration: branding } = useBranding();
   const [activeTab, setActiveTab] = useState<UserAppSettingsTab>(initialTab);
   const [settings, setSettings] = useState<UserAppSettingsDto | undefined>(userAppSettings);
+  const [featureSettings, setFeatureSettings] = useState<UserAppFeatureSettingsDto>();
+  const [highlightMailSettings, setHighlightMailSettings] = useState(false);
   const [agentsData, setAgentsData] = useState<AdminAgentDefinitionList>();
   const [identity, setIdentity] = useState<IdentityAdminConfigurationDto>();
   const [authMode, setAuthMode] = useState<"builtin" | "external">("builtin");
@@ -469,10 +474,15 @@ export function UserAppSettingsPage({
     setLoading(true);
     setLoadError(undefined);
     try {
-      const [nextSettings, nextAgents, nextIdentity] = await Promise.all([
+      const [nextSettings, nextFeatures, nextAgents, nextIdentity] = await Promise.all([
         typeof controlApi.getUserAppSettings === "function"
           ? controlApi.getUserAppSettings()
           : Promise.resolve(userAppSettings ?? createDegradedUserAppSettings()),
+        typeof controlApi.getUserAppFeatureSettings === "function"
+          ? controlApi
+              .getUserAppFeatureSettings()
+              .catch(() => createDegradedUserAppFeatureSettings())
+          : Promise.resolve(createDegradedUserAppFeatureSettings()),
         typeof agentApi.listAgentDefinitions === "function"
           ? agentApi.listAgentDefinitions().catch(() => undefined)
           : Promise.resolve(undefined),
@@ -481,6 +491,7 @@ export function UserAppSettingsPage({
           : Promise.resolve(undefined),
       ]);
       setSettings(nextSettings);
+      setFeatureSettings(nextFeatures);
       if (nextAgents !== undefined) setAgentsData(nextAgents);
       if (nextIdentity !== undefined) {
         setIdentity(nextIdentity);
@@ -501,6 +512,20 @@ export function UserAppSettingsPage({
   }, [loadAll]);
 
   const effectiveSettings = settings ?? createDegradedUserAppSettings();
+  const effectiveFeatures = featureSettings ?? createDegradedUserAppFeatureSettings();
+  const enabledFeatureCount =
+    Number(effectiveFeatures.features.teams) +
+    Number(effectiveFeatures.features.personalization) +
+    Number(effectiveFeatures.features.cloudDrive) +
+    Number(effectiveFeatures.features.scheduledTasks) +
+    Number(effectiveFeatures.features.skillCenter);
+  const disabledFeatureNames = [
+    !effectiveFeatures.features.teams ? "团队" : null,
+    !effectiveFeatures.features.personalization ? "个性化" : null,
+    !effectiveFeatures.features.cloudDrive ? "云盘" : null,
+    !effectiveFeatures.features.scheduledTasks ? "定时任务" : null,
+    !effectiveFeatures.features.skillCenter ? "技能中心" : null,
+  ].filter((name): name is string => name !== null);
   const agentItems = agentsData?.items ?? [];
   const publishedAgents = useMemo(
     () => agentItems.filter((item) => item.definition.status === "published"),
@@ -561,8 +586,16 @@ export function UserAppSettingsPage({
   }, [customOidc, identity]);
 
   const switchTab = (nextTab: UserAppSettingsTab) => {
+    if (nextTab !== "auth") setHighlightMailSettings(false);
     setActiveTab(nextTab);
     onTabChange?.(nextTab);
+  };
+
+  const goToMailSettings = () => {
+    setAuthMode("builtin");
+    setHighlightMailSettings(true);
+    setActiveTab("auth");
+    onTabChange?.("auth");
   };
 
   const persistUserApp = async (
@@ -618,6 +651,12 @@ export function UserAppSettingsPage({
     try {
       const updated = await controlApi.updateIdentityConfiguration(input);
       setIdentity(updated);
+      if (typeof controlApi.getUserAppFeatureSettings === "function") {
+        void controlApi
+          .getUserAppFeatureSettings()
+          .then((refreshed) => setFeatureSettings(refreshed))
+          .catch(() => undefined);
+      }
       setNotice("用户端账号方式已保存并立即生效。");
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "保存账号方式失败，请重试。");
@@ -689,6 +728,20 @@ export function UserAppSettingsPage({
           </span>
         </div>
         <div className="user-app-summary-tile">
+          <span className="user-app-summary-label">功能开关</span>
+          <div className="user-app-summary-value">
+            <span
+              className={`user-app-live-dot${enabledFeatureCount === 5 ? "" : enabledFeatureCount === 0 ? " is-muted" : " is-warn"}`}
+            />
+            <span>{enabledFeatureCount} / 5 已开启</span>
+          </div>
+          <span className="user-app-summary-sub">
+            {disabledFeatureNames.length === 0
+              ? "全部功能正常运行"
+              : `已关闭：${disabledFeatureNames.join("、")}`}
+          </span>
+        </div>
+        <div className="user-app-summary-tile">
           <span className="user-app-summary-label">账号方式</span>
           <div className="user-app-summary-value">{authSummary.title}</div>
           <span className="user-app-summary-sub">{authSummary.detail}</span>
@@ -696,9 +749,7 @@ export function UserAppSettingsPage({
         <div className="user-app-summary-tile">
           <span className="user-app-summary-label">品牌外观</span>
           <div className="user-app-summary-value">{branding.productName}</div>
-          <span className="user-app-summary-sub">
-            主色 {branding.primaryColor ?? "默认深绿"} · 隐藏 {branding.hiddenModules.length} 个模块
-          </span>
+          <span className="user-app-summary-sub">主色 {branding.primaryColor ?? "默认深绿"}</span>
         </div>
       </section>
 
@@ -707,6 +758,7 @@ export function UserAppSettingsPage({
           [
             ["binding", "基本与绑定"],
             ["auth", "账号方式"],
+            ["features", "功能"],
             ["branding", "品牌外观"],
           ] as const
         ).map(([key, label]) => (
@@ -966,11 +1018,10 @@ export function UserAppSettingsPage({
             >
               <p className="user-app-quick-value">
                 产品名「<strong>{branding.productName}</strong>」 · 主色{" "}
-                <code>{branding.primaryColor ?? "#176b4d"}</code> · 隐藏{" "}
-                {branding.hiddenModules.length} 个模块
+                <code>{branding.primaryColor ?? "#176b4d"}</code>
               </p>
               <p className="user-app-muted">
-                复用现有品牌设置，定制用户端名称、Logo、主题色、页脚链接以及需要隐藏的侧栏模块。
+                复用现有品牌设置，定制用户端名称、Logo、主题色与页脚链接。
               </p>
             </Card>
           </div>
@@ -1021,6 +1072,8 @@ export function UserAppSettingsPage({
             <IdentityConfigurationPanel
               {...(identity === undefined ? {} : { value: identity })}
               busy={savingIdentity}
+              highlightMailSettings={highlightMailSettings}
+              onBackToFeatures={() => switchTab("features")}
               onSave={handleSaveIdentity}
             />
           ) : (
@@ -1031,6 +1084,20 @@ export function UserAppSettingsPage({
             />
           )}
         </div>
+      )}
+
+      {activeTab === "features" && (
+        <UserAppFeaturesPanel
+          controlApi={controlApi}
+          settings={effectiveFeatures}
+          onSaved={(updated) => setFeatureSettings(updated)}
+          onReload={async () => {
+            if (typeof controlApi.getUserAppFeatureSettings === "function") {
+              setFeatureSettings(await controlApi.getUserAppFeatureSettings());
+            }
+          }}
+          onGoToMailSettings={goToMailSettings}
+        />
       )}
 
       {activeTab === "branding" && (

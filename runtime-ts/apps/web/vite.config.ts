@@ -29,7 +29,11 @@ export function serveWorkspaceShell(apiOrigin: string) {
           /* Vite 处理非法编码。 */
         }
         const isApp =
-          pathname === "/app" || pathname.startsWith("/app/") || pathname === "/workspace.html";
+          pathname === "/app" ||
+          pathname.startsWith("/app/") ||
+          pathname === "/join" ||
+          pathname === "/join/" ||
+          pathname === "/workspace.html";
         const isLanding = pathname === "/" || pathname === "/index.html";
         if ((isApp || isLanding) && (await userAppClosed(apiOrigin))) {
           response.writeHead(404, { "Cache-Control": "no-store" }).end();

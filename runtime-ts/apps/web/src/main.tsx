@@ -3,6 +3,7 @@ import {
   CalendarClock,
   Cloud,
   LoaderCircle,
+  Mail,
   Pencil,
   PanelLeftOpen,
   Puzzle,
@@ -37,14 +38,17 @@ import {
   ApiError,
   type ArtifactPreview,
   type HistoryFile,
+  type PendingTeamEmailInvitationDto,
   type Run,
   type RunStatus,
   RuntimeApi,
+  type TeamCapabilities,
   type TeamSummary,
   type Thread,
   type ThreadInputReceipt,
   type AvailableAgent,
   type UploadedResource,
+  type UserAppFeatures,
 } from "./api.js";
 import {
   AccountAccess,
@@ -67,12 +71,16 @@ import { openResolvedUrl, PopupBlockedError } from "./popup.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, workspaceReducer } from "./state.js";
+import { consumeInviteTokenFromWindow, isTeamJoinRoute } from "./site-route.js";
+import { TeamInvitePage } from "./team-invite-page.js";
 import {
-  TeamCenterDialog,
+  CreateTeamDialog,
   TeamManagementDialog,
-  TeamSwitcher,
+  TeamSidebarSection,
+  teamRoleLabel,
   type TeamWorkspaceApi,
 } from "./team-workspace.js";
+import { DEFAULT_USER_APP_FEATURES } from "./user-app-client.js";
 import "@hoox/ui-theme/theme.css";
 import "@hoox/chat-ui/styles.css";
 import "./styles.css";
@@ -167,6 +175,7 @@ type WorkspaceApi = Pick<
   | "uploadResource"
 > & {
   readonly getPublicUserApp?: RuntimeApi["getPublicUserApp"];
+  readonly getPublicUserAppFeatures?: RuntimeApi["getPublicUserAppFeatures"];
   readonly getRunFeedback?: RuntimeApi["getRunFeedback"];
   readonly putRunFeedback?: RuntimeApi["putRunFeedback"];
   readonly deleteRunFeedback?: RuntimeApi["deleteRunFeedback"];
@@ -269,19 +278,29 @@ function resolveTeamWorkspaceApi(client: TeamAwareWorkspaceApi): TeamWorkspaceAp
   const {
     listTeams,
     createTeam,
+    renameTeam,
+    leaveTeam,
     listTeamMembers,
-    addTeamMember,
     changeTeamMemberRole,
     removeTeamMember,
     dissolveTeam,
     getTeamPersonalization,
     updateTeamPersonalization,
+    getTeamCapabilities,
+    createTeamLinkInvitation,
+    listTeamInvitations,
+    revokeTeamInvitation,
+    createTeamEmailInvitation,
+    resendTeamEmailInvitation,
+    listPendingTeamInvitations,
+    previewTeamInvitation,
+    acceptTeamInvitation,
+    ignoreTeamEmailInvitation,
   } = client;
   if (
     listTeams === undefined ||
     createTeam === undefined ||
     listTeamMembers === undefined ||
-    addTeamMember === undefined ||
     changeTeamMemberRole === undefined ||
     removeTeamMember === undefined ||
     dissolveTeam === undefined
@@ -292,16 +311,47 @@ function resolveTeamWorkspaceApi(client: TeamAwareWorkspaceApi): TeamWorkspaceAp
     listTeams: listTeams.bind(client),
     createTeam: createTeam.bind(client),
     listTeamMembers: listTeamMembers.bind(client),
-    addTeamMember: addTeamMember.bind(client),
     changeTeamMemberRole: changeTeamMemberRole.bind(client),
     removeTeamMember: removeTeamMember.bind(client),
     dissolveTeam: dissolveTeam.bind(client),
+    ...(renameTeam === undefined ? {} : { renameTeam: renameTeam.bind(client) }),
+    ...(leaveTeam === undefined ? {} : { leaveTeam: leaveTeam.bind(client) }),
     ...(getTeamPersonalization === undefined
       ? {}
       : { getTeamPersonalization: getTeamPersonalization.bind(client) }),
     ...(updateTeamPersonalization === undefined
       ? {}
       : { updateTeamPersonalization: updateTeamPersonalization.bind(client) }),
+    ...(getTeamCapabilities === undefined
+      ? {}
+      : { getTeamCapabilities: getTeamCapabilities.bind(client) }),
+    ...(createTeamLinkInvitation === undefined
+      ? {}
+      : { createTeamLinkInvitation: createTeamLinkInvitation.bind(client) }),
+    ...(listTeamInvitations === undefined
+      ? {}
+      : { listTeamInvitations: listTeamInvitations.bind(client) }),
+    ...(revokeTeamInvitation === undefined
+      ? {}
+      : { revokeTeamInvitation: revokeTeamInvitation.bind(client) }),
+    ...(createTeamEmailInvitation === undefined
+      ? {}
+      : { createTeamEmailInvitation: createTeamEmailInvitation.bind(client) }),
+    ...(resendTeamEmailInvitation === undefined
+      ? {}
+      : { resendTeamEmailInvitation: resendTeamEmailInvitation.bind(client) }),
+    ...(listPendingTeamInvitations === undefined
+      ? {}
+      : { listPendingTeamInvitations: listPendingTeamInvitations.bind(client) }),
+    ...(previewTeamInvitation === undefined
+      ? {}
+      : { previewTeamInvitation: previewTeamInvitation.bind(client) }),
+    ...(acceptTeamInvitation === undefined
+      ? {}
+      : { acceptTeamInvitation: acceptTeamInvitation.bind(client) }),
+    ...(ignoreTeamEmailInvitation === undefined
+      ? {}
+      : { ignoreTeamEmailInvitation: ignoreTeamEmailInvitation.bind(client) }),
   };
 }
 
@@ -366,10 +416,12 @@ function isUnavailableResource(reason: unknown): boolean {
 function AuthenticatedWorkspace({
   apiClient,
   accountProfile,
+  initialTeamId,
   onSignOut,
 }: {
   readonly apiClient: TeamAwareWorkspaceApi;
   readonly accountProfile: AccountProfile;
+  readonly initialTeamId?: string;
   readonly onSignOut: () => void;
 }) {
   const initialCompact = window.matchMedia(compactWorkspaceMedia).matches;
@@ -394,9 +446,23 @@ function AuthenticatedWorkspace({
   const [cloudDriveOpen, setCloudDriveOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [teams, setTeams] = useState<readonly TeamSummary[]>([]);
-  const [teamsLoading, setTeamsLoading] = useState(false);
-  const [activeTeamId, setActiveTeamId] = useState<string>();
-  const workspaceTenantRef = useRef<string | undefined>(undefined);
+  const [teamCapabilities, setTeamCapabilities] = useState<TeamCapabilities>();
+  const [pendingInvitations, setPendingInvitations] = useState<
+    readonly PendingTeamEmailInvitationDto[]
+  >([]);
+  const [userAppFeatures, setUserAppFeatures] = useState<UserAppFeatures>(() =>
+    apiClient.getPublicUserAppFeatures === undefined
+      ? DEFAULT_USER_APP_FEATURES
+      : {
+          teams: false,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        },
+  );
+  const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
+  const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
   const threadListRequestRef = useRef(0);
   const { input, setInput, moveInputTo, clearSentInput, draftPersistenceFailed } =
     useConversationDraft(accountProfile.id, activeTeamId, state.selectedThreadId);
@@ -419,7 +485,7 @@ function AuthenticatedWorkspace({
     [],
   );
   const { ask, dialog } = useActionDialog();
-  const [selectedTeamId, setSelectedTeamId] = useState<string>();
+  const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>(initialTeamId);
   const [personalThreads, setPersonalThreads] = useState<readonly Thread[]>([]);
   const [browsedTeamThreads, setBrowsedTeamThreads] = useState<{
     readonly teamId: string;
@@ -430,9 +496,11 @@ function AuthenticatedWorkspace({
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [personalThreadsLoading, setPersonalThreadsLoading] = useState(false);
   const [teamThreadsLoading, setTeamThreadsLoading] = useState(false);
-  const [cloudTeamId, setCloudTeamId] = useState<string>();
-  const [teamCenterOpen, setTeamCenterOpen] = useState(false);
+  const [cloudTeamId, setCloudTeamId] = useState<string | undefined>(initialTeamId);
+  const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
+  const [pendingInviteActionId, setPendingInviteActionId] = useState<string>();
+  const lastTeamSyncAtRef = useRef(0);
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
@@ -470,8 +538,16 @@ function AuthenticatedWorkspace({
     () => apiClient.previewHistoryFile?.bind(apiClient),
     [apiClient],
   );
-  const activeTeam = teams.find((team) => team.id === activeTeamId);
-  const selectedTeam = teams.find((team) => team.id === selectedTeamId) ?? teams[0];
+  const teamsEnabled = userAppFeatures.teams && moduleVisible(branding, "team_spaces");
+  const personalizationEnabled = userAppFeatures.personalization;
+  const cloudDriveEnabled = userAppFeatures.cloudDrive && moduleVisible(branding, "history_files");
+  const scheduledTasksEnabled =
+    userAppFeatures.scheduledTasks && moduleVisible(branding, "automations");
+  const skillCenterEnabled = userAppFeatures.skillCenter && moduleVisible(branding, "skills");
+  const activeTeam = teamsEnabled ? teams.find((team) => team.id === activeTeamId) : undefined;
+  const selectedTeam = teamsEnabled
+    ? (teams.find((team) => team.id === selectedTeamId) ?? teams[0])
+    : undefined;
   const browsedTeamId = selectedTeam?.id;
   const teamThreads =
     browsedTeamId === activeTeamId && activeTeamId !== undefined
@@ -575,13 +651,75 @@ function AuthenticatedWorkspace({
     return () => media.removeEventListener("change", updateLayout);
   }, []);
 
-  const refreshTeams = useCallback(async () => {
-    if (teamWorkspaceApi === undefined) return;
-    setTeamsLoading(true);
+  const syncUserAppFeatures = useCallback(async () => {
+    if (apiClient.getPublicUserAppFeatures === undefined) {
+      setUserAppFeatures(DEFAULT_USER_APP_FEATURES);
+      return;
+    }
     try {
-      const items = await teamWorkspaceApi.listTeams();
+      const result = await apiClient.getPublicUserAppFeatures();
+      if (result.status === "ready") {
+        setUserAppFeatures(result.features);
+      } else {
+        // 契约约定：新路由 404 或不可用时绝不把 404 当作团队已启用。
+        setUserAppFeatures({
+          teams: false,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        });
+      }
+    } catch {
+      // 网络抖动时保留上次已确认的功能状态，不误删用户当前视图。
+    }
+  }, [apiClient]);
+
+  useEffect(() => {
+    void syncUserAppFeatures();
+  }, [syncUserAppFeatures]);
+
+  useEffect(() => {
+    if (!personalizationEnabled) setPersonalizationOpen(false);
+    if (!cloudDriveEnabled) setCloudDriveOpen(false);
+    if (!scheduledTasksEnabled) setAutomationCenterOpen(false);
+    if (!skillCenterEnabled) setSkillCenterOpen(false);
+    if (!teamsEnabled) {
+      setCreateTeamOpen(false);
+      setTeamManagementOpen(false);
+      if (workspaceTenantRef.current !== undefined) {
+        switchWorkspace(undefined);
+      }
+    }
+  }, [
+    cloudDriveEnabled,
+    personalizationEnabled,
+    scheduledTasksEnabled,
+    skillCenterEnabled,
+    switchWorkspace,
+    teamsEnabled,
+  ]);
+
+  const refreshTeams = useCallback(async () => {
+    if (teamWorkspaceApi === undefined || !teamsEnabled) {
+      setTeams([]);
+      setTeamCapabilities(undefined);
+      setPendingInvitations([]);
+      return;
+    }
+    lastTeamSyncAtRef.current = Date.now();
+    try {
+      const [items, capabilities, pendingPage] = await Promise.all([
+        teamWorkspaceApi.listTeams(),
+        teamWorkspaceApi.getTeamCapabilities?.().catch(() => undefined) ??
+          Promise.resolve(undefined),
+        teamWorkspaceApi.listPendingTeamInvitations?.().catch(() => undefined) ??
+          Promise.resolve(undefined),
+      ]);
       setTeams(items);
-      // 团队目录属于个人身份；退出、解散或测试库重建后，旧活动 Tenant 必须立即失效，
+      if (capabilities !== undefined) setTeamCapabilities(capabilities);
+      if (pendingPage !== undefined) setPendingInvitations(pendingPage.items);
+      // 团队目录属于个人身份；退出、解散或库重建后，旧活动 Tenant 必须立即失效，
       // 否则后续全局请求会继续携带不可恢复的 X-Tenant-ID。
       const currentTeamId = workspaceTenantRef.current;
       if (currentTeamId !== undefined && !items.some((team) => team.id === currentTeamId)) {
@@ -595,15 +733,39 @@ function AuthenticatedWorkspace({
       );
       setError(undefined);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "FEATURE_DISABLED") {
+        setUserAppFeatures((current) => ({ ...current, teams: false }));
+        return;
+      }
       setError(reason instanceof ApiError ? reason : new ApiError("加载团队失败", 0, true));
-    } finally {
-      setTeamsLoading(false);
     }
-  }, [switchWorkspace, teamWorkspaceApi]);
+  }, [switchWorkspace, teamWorkspaceApi, teamsEnabled]);
+
+  useEffect(() => {
+    if (initialTeamId !== undefined) {
+      apiClient.setTenantId?.(initialTeamId);
+    }
+  }, [apiClient, initialTeamId]);
 
   useEffect(() => {
     void refreshTeams();
   }, [refreshTeams]);
+
+  // 窗口重新聚焦或标签页恢复可见时自动同步功能开关、团队列表与待处理邀请，无需手动刷新按钮。
+  useEffect(() => {
+    const syncOnResume = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastTeamSyncAtRef.current < 3_000) return;
+      void syncUserAppFeatures();
+      void refreshTeams();
+    };
+    window.addEventListener("focus", syncOnResume);
+    document.addEventListener("visibilitychange", syncOnResume);
+    return () => {
+      window.removeEventListener("focus", syncOnResume);
+      document.removeEventListener("visibilitychange", syncOnResume);
+    };
+  }, [refreshTeams, syncUserAppFeatures]);
 
   useEffect(() => {
     if (apiClient.listThreadsForTenant === undefined || activeTeamId === undefined) {
@@ -1201,18 +1363,25 @@ function AuthenticatedWorkspace({
     if (activeTeamId !== undefined) switchWorkspace(undefined);
     else selectThread(undefined);
   };
-  const createTeam = async (displayName: string) => {
-    if (teamWorkspaceApi === undefined) return;
-    try {
-      const team = await teamWorkspaceApi.createTeam(displayName);
-      setTeams((current) => [...current.filter((item) => item.id !== team.id), team]);
-      setSelectedTeamId(team.id);
-      setCloudTeamId(team.id);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason : new ApiError("创建团队失败", 0, true));
-      throw reason;
-    }
-  };
+  const acceptPendingInvitation = useCallback(
+    async (inviteId: string) => {
+      if (teamWorkspaceApi?.acceptTeamInvitation === undefined) return;
+      const result = await teamWorkspaceApi.acceptTeamInvitation({ inviteId });
+      setTeams((current) => [...current.filter((item) => item.id !== result.team.id), result.team]);
+      setPendingInvitations((current) => current.filter((item) => item.id !== inviteId));
+      switchWorkspace(result.team.id);
+      void refreshTeams();
+    },
+    [refreshTeams, switchWorkspace, teamWorkspaceApi],
+  );
+  const ignorePendingInvitation = useCallback(
+    async (inviteId: string) => {
+      if (teamWorkspaceApi?.ignoreTeamEmailInvitation === undefined) return;
+      await teamWorkspaceApi.ignoreTeamEmailInvitation(inviteId);
+      setPendingInvitations((current) => current.filter((item) => item.id !== inviteId));
+    },
+    [teamWorkspaceApi],
+  );
   const send = async (mode: "auto" | "follow_up" = "auto") => {
     if (
       (!input.trim() &&
@@ -1663,7 +1832,7 @@ function AuthenticatedWorkspace({
           onClose={() => setNavigationOpen(false)}
         >
           <ThreadCreate actionLoading={actionLoading} onCreate={createConversation} />
-          {personalizationApi !== undefined && (
+          {personalizationEnabled && personalizationApi !== undefined && (
             <button
               type="button"
               className="personalization-entry"
@@ -1676,7 +1845,7 @@ function AuthenticatedWorkspace({
               个性化
             </button>
           )}
-          {moduleVisible(branding, "skills") && skillCenterApi !== undefined && (
+          {skillCenterEnabled && skillCenterApi !== undefined && (
             <button
               type="button"
               className="skill-center-entry"
@@ -1689,7 +1858,7 @@ function AuthenticatedWorkspace({
               {activeTeam === undefined ? "技能中心" : "团队技能"}
             </button>
           )}
-          {moduleVisible(branding, "automations") && automationCenterApi !== undefined && (
+          {scheduledTasksEnabled && automationCenterApi !== undefined && (
             <button
               type="button"
               className="automation-entry"
@@ -1702,7 +1871,7 @@ function AuthenticatedWorkspace({
               定时任务
             </button>
           )}
-          {moduleVisible(branding, "history_files") && cloudDriveApi !== undefined && (
+          {cloudDriveEnabled && cloudDriveApi !== undefined && (
             <button
               type="button"
               className="cloud-drive-entry"
@@ -1716,58 +1885,52 @@ function AuthenticatedWorkspace({
               云盘
             </button>
           )}
-          {moduleVisible(branding, "team_spaces") &&
-            teamWorkspaceApi !== undefined &&
-            teams.length > 0 && (
-              <TeamSwitcher
-                teams={teams}
-                {...(selectedTeam === undefined ? {} : { selectedTeamId: selectedTeam.id })}
-                loading={teamsLoading}
-                onSwitch={(teamId) => {
-                  setSelectedTeamId(teamId);
-                  setCloudTeamId(teamId);
-                }}
-                onNewTeamThread={() => {
-                  if (selectedTeam !== undefined) switchWorkspace(selectedTeam.id);
-                }}
-                onOpenTeamCenter={() => setTeamCenterOpen(true)}
-                taskCount={teamThreads.length}
-              >
-                <ThreadNavigation ariaLabel="团队任务列表">
-                  {(browsedTeamId === activeTeamId ? loading : teamThreadsLoading) ? (
-                    <div className="empty compact">
-                      <LoaderCircle className="spin" size={18} />
-                      正在加载团队任务
-                    </div>
-                  ) : teamThreads.length === 0 ? (
-                    <div className="empty compact">还没有团队任务。</div>
-                  ) : (
-                    teamThreads.map((thread) => (
-                      <button
-                        type="button"
-                        className={
-                          activeTeamId === selectedTeam?.id && thread.id === state.selectedThreadId
-                            ? "thread selected"
-                            : "thread"
-                        }
-                        key={thread.id}
-                        onClick={() => selectWorkspaceThread(selectedTeam?.id, thread.id)}
-                        aria-label={`${thread.title}${thread.status === "archived" ? "，已归档" : ""}`}
-                      >
-                        <span className="thread-title" title={thread.title}>
-                          {thread.title}
+          {teamsEnabled && teamWorkspaceApi !== undefined && selectedTeam !== undefined && (
+            <TeamSidebarSection
+              team={selectedTeam}
+              taskCount={teamThreads.length}
+              onOpenSettings={() => {
+                setSelectedTeamId(selectedTeam.id);
+                setTeamManagementOpen(true);
+                if (isCompact) setNavigationOpen(false);
+              }}
+              onNewTeamThread={() => switchWorkspace(selectedTeam.id)}
+            >
+              <ThreadNavigation ariaLabel="团队对话列表">
+                {(browsedTeamId === activeTeamId ? loading : teamThreadsLoading) ? (
+                  <div className="empty compact">
+                    <LoaderCircle className="spin" size={18} />
+                    正在加载团队对话
+                  </div>
+                ) : teamThreads.length === 0 ? (
+                  <div className="empty compact">还没有团队对话。</div>
+                ) : (
+                  teamThreads.map((thread) => (
+                    <button
+                      type="button"
+                      className={
+                        activeTeamId === selectedTeam.id && thread.id === state.selectedThreadId
+                          ? "thread selected"
+                          : "thread"
+                      }
+                      key={thread.id}
+                      onClick={() => selectWorkspaceThread(selectedTeam.id, thread.id)}
+                      aria-label={`${thread.title}${thread.status === "archived" ? "，已归档" : ""}`}
+                    >
+                      <span className="thread-title" title={thread.title}>
+                        {thread.title}
+                      </span>
+                      {thread.status === "archived" && (
+                        <span className="thread-meta">
+                          <small>已归档</small>
                         </span>
-                        {thread.status === "archived" && (
-                          <span className="thread-meta">
-                            <small>已归档</small>
-                          </span>
-                        )}
-                      </button>
-                    ))
-                  )}
-                </ThreadNavigation>
-              </TeamSwitcher>
-            )}
+                      )}
+                    </button>
+                  ))
+                )}
+              </ThreadNavigation>
+            </TeamSidebarSection>
+          )}
           <div className="thread-heading">
             <span>个人任务</span>
             <span>{visiblePersonalThreads.length}</span>
@@ -1837,29 +2000,37 @@ function AuthenticatedWorkspace({
           <AccountMenu
             profile={accountProfile}
             canAccessAdmin={canAccessAdmin}
-            {...(selectedTeam === undefined || !moduleVisible(branding, "team_spaces")
+            teamsEnabled={teamsEnabled && teamWorkspaceApi !== undefined}
+            teams={teams}
+            {...(selectedTeam === undefined ? {} : { selectedTeamId: selectedTeam.id })}
+            {...(teamCapabilities === undefined ? {} : { teamCapabilities })}
+            pendingInvitations={pendingInvitations}
+            onMenuOpen={() => {
+              void syncUserAppFeatures();
+              void refreshTeams();
+            }}
+            onSelectTeam={(teamId) => {
+              setSelectedTeamId(teamId);
+              setCloudTeamId(teamId);
+              if (activeTeamId !== undefined && activeTeamId !== teamId) {
+                switchWorkspace(teamId);
+              }
+            }}
+            onOpenTeamSettings={(teamId) => {
+              setSelectedTeamId(teamId);
+              setTeamManagementOpen(true);
+              if (isCompact) setNavigationOpen(false);
+            }}
+            onOpenCreateTeam={() => {
+              setCreateTeamOpen(true);
+              if (isCompact) setNavigationOpen(false);
+            }}
+            {...(teamWorkspaceApi?.acceptTeamInvitation === undefined
               ? {}
-              : { activeTeamName: selectedTeam.displayName })}
-            canManageActiveTeam={
-              selectedTeam !== undefined &&
-              (selectedTeam.role === "owner" || selectedTeam.role === "admin")
-            }
-            {...(teamWorkspaceApi === undefined || !moduleVisible(branding, "team_spaces")
+              : { onAcceptPendingInvitation: acceptPendingInvitation })}
+            {...(teamWorkspaceApi?.ignoreTeamEmailInvitation === undefined
               ? {}
-              : {
-                  onOpenTeamCenter: () => {
-                    setTeamCenterOpen(true);
-                    if (isCompact) setNavigationOpen(false);
-                  },
-                  ...(selectedTeam === undefined
-                    ? {}
-                    : {
-                        onOpenTeamManagement: () => {
-                          setTeamManagementOpen(true);
-                          if (isCompact) setNavigationOpen(false);
-                        },
-                      }),
-                })}
+              : { onIgnorePendingInvitation: ignorePendingInvitation })}
             onSignOut={onSignOut}
           />
           <BrandingFooter />
@@ -1909,6 +2080,60 @@ function AuthenticatedWorkspace({
                 aria-hidden="true"
               />
               <h1>准备好协作了吗？</h1>
+              {teamsEnabled && pendingInvitations.length > 0 && (
+                <section className="workspace-pending-invite-banner" aria-label="待处理团队邀请">
+                  <Mail size={16} aria-hidden="true" />
+                  <div className="workspace-pending-invite-copy">
+                    <strong>你有 {pendingInvitations.length} 条待处理的团队邀请</strong>
+                    <p>
+                      {pendingInvitations[0]?.inviterDisplayName ?? "团队负责人"} 邀请你加入「
+                      {pendingInvitations[0]?.teamDisplayName}」（
+                      {pendingInvitations[0] ? teamRoleLabel(pendingInvitations[0].role) : "成员"}）
+                    </p>
+                  </div>
+                  {pendingInvitations[0] !== undefined && (
+                    <div className="workspace-pending-invite-actions">
+                      <button
+                        type="button"
+                        className="team-btn is-brand is-sm"
+                        disabled={
+                          pendingInviteActionId !== undefined ||
+                          pendingInvitations[0].status === "team_full"
+                        }
+                        onClick={() => {
+                          const first = pendingInvitations[0];
+                          if (!first) return;
+                          setPendingInviteActionId(first.id);
+                          void acceptPendingInvitation(first.id)
+                            .catch((reason: unknown) =>
+                              setError(workspaceError(reason, "接受团队邀请失败")),
+                            )
+                            .finally(() => setPendingInviteActionId(undefined));
+                        }}
+                      >
+                        接受并加入
+                      </button>
+                      <button
+                        type="button"
+                        className="team-btn is-sm"
+                        disabled={pendingInviteActionId !== undefined}
+                        onClick={() => {
+                          const first = pendingInvitations[0];
+                          if (!first) return;
+                          setPendingInviteActionId(first.id);
+                          void ignorePendingInvitation(first.id)
+                            .catch((reason: unknown) =>
+                              setError(workspaceError(reason, "忽略团队邀请失败")),
+                            )
+                            .finally(() => setPendingInviteActionId(undefined));
+                        }}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
               {activeTeam !== undefined && (
                 <p>
                   当前将在「{activeTeam.displayName}」中创建新会话，发送首条消息后团队成员可见。
@@ -1925,7 +2150,7 @@ function AuthenticatedWorkspace({
                 actionLoading={actionLoading}
                 onArchive={() => void archive()}
                 onCancel={() => void cancel()}
-                {...(apiClient.forkThread === undefined || !moduleVisible(branding, "team_spaces")
+                {...(apiClient.forkThread === undefined || !teamsEnabled
                   ? {}
                   : activeTeam === undefined
                     ? teams.length > 0
@@ -2009,8 +2234,7 @@ function AuthenticatedWorkspace({
             files={uploadFiles}
             selectedHistoryFiles={historyFiles}
             onHistoryFilesChange={setHistoryFiles}
-            {...(apiClient.listHistoryFiles === undefined ||
-            !moduleVisible(branding, "history_files")
+            {...(apiClient.listHistoryFiles === undefined || !cloudDriveEnabled
               ? {}
               : {
                   historyFileApi: {
@@ -2098,7 +2322,7 @@ function AuthenticatedWorkspace({
             <pre>{textPreview.text}</pre>
           </dialog>
         )}
-        {moduleVisible(branding, "skills") && skillCenterOpen && skillCenterApi !== undefined && (
+        {skillCenterEnabled && skillCenterOpen && skillCenterApi !== undefined && (
           <SkillCenterDialog
             api={skillCenterApi}
             {...(activeTeam === undefined
@@ -2107,72 +2331,81 @@ function AuthenticatedWorkspace({
             onClose={() => setSkillCenterOpen(false)}
           />
         )}
-        {moduleVisible(branding, "automations") &&
-          automationCenterOpen &&
-          automationCenterApi !== undefined && (
-            <AutomationCenterDialog
-              api={automationCenterApi}
-              threads={state.threads}
-              {...(state.selectedThreadId === undefined
-                ? {}
-                : { initialThreadId: state.selectedThreadId })}
-              onClose={() => setAutomationCenterOpen(false)}
-            />
-          )}
-        {personalizationOpen && personalizationApi !== undefined && (
+        {scheduledTasksEnabled && automationCenterOpen && automationCenterApi !== undefined && (
+          <AutomationCenterDialog
+            api={automationCenterApi}
+            threads={state.threads}
+            {...(state.selectedThreadId === undefined
+              ? {}
+              : { initialThreadId: state.selectedThreadId })}
+            onClose={() => setAutomationCenterOpen(false)}
+          />
+        )}
+        {personalizationEnabled && personalizationOpen && personalizationApi !== undefined && (
           <PersonalizationDialog
             api={personalizationApi}
-            hasTeams={moduleVisible(branding, "team_spaces") && teams.length > 0}
+            hasTeams={teamsEnabled && teams.length > 0}
             onClose={() => setPersonalizationOpen(false)}
           />
         )}
-        {moduleVisible(branding, "history_files") &&
-          cloudDriveOpen &&
-          personalCloudDriveApi !== undefined && (
-            <CloudDriveDialog
-              api={personalCloudDriveApi}
-              selectedFiles={historyFiles}
-              {...(activeTeamId === undefined
-                ? {
-                    onSelectFile: selectPersonalCloudFile,
-                  }
-                : {})}
-              teams={moduleVisible(branding, "team_spaces") ? teamCloudDriveSources : []}
-              {...(cloudTeamId === undefined ? {} : { selectedTeamId: cloudTeamId })}
-              onSwitchTeam={setCloudTeamId}
-              onSelectTeamFile={selectTeamCloudFile}
-              onClose={() => setCloudDriveOpen(false)}
-            />
-          )}
-        {moduleVisible(branding, "team_spaces") &&
-          teamCenterOpen &&
-          teamWorkspaceApi !== undefined && (
-            <TeamCenterDialog
-              userId={accountProfile.id}
-              teams={teams}
-              {...(selectedTeam === undefined ? {} : { selectedTeamId: selectedTeam.id })}
-              loading={teamsLoading}
-              onSelectTeam={(teamId) => {
-                setSelectedTeamId(teamId);
-                setCloudTeamId(teamId);
-              }}
-              onCreate={createTeam}
-              onRefresh={refreshTeams}
-              onManage={(teamId) => {
-                setSelectedTeamId(teamId);
-                setTeamCenterOpen(false);
-                setTeamManagementOpen(true);
-              }}
-              onClose={() => setTeamCenterOpen(false)}
-            />
-          )}
-        {moduleVisible(branding, "team_spaces") &&
+        {cloudDriveEnabled && cloudDriveOpen && personalCloudDriveApi !== undefined && (
+          <CloudDriveDialog
+            api={personalCloudDriveApi}
+            selectedFiles={historyFiles}
+            {...(activeTeamId === undefined
+              ? {
+                  onSelectFile: selectPersonalCloudFile,
+                }
+              : {})}
+            teams={teamsEnabled ? teamCloudDriveSources : []}
+            {...(cloudTeamId === undefined ? {} : { selectedTeamId: cloudTeamId })}
+            onSwitchTeam={setCloudTeamId}
+            onSelectTeamFile={selectTeamCloudFile}
+            onClose={() => setCloudDriveOpen(false)}
+          />
+        )}
+        {teamsEnabled && createTeamOpen && teamWorkspaceApi !== undefined && (
+          <CreateTeamDialog
+            api={teamWorkspaceApi}
+            {...(teamCapabilities === undefined ? {} : { capabilities: teamCapabilities })}
+            onCreated={(team) => {
+              setTeams((current) => [...current.filter((item) => item.id !== team.id), team]);
+              setSelectedTeamId(team.id);
+              setCloudTeamId(team.id);
+              void refreshTeams();
+            }}
+            onFinish={(team) => {
+              setCreateTeamOpen(false);
+              switchWorkspace(team.id);
+            }}
+            onClose={() => setCreateTeamOpen(false)}
+          />
+        )}
+        {teamsEnabled &&
           teamManagementOpen &&
           managedTeam !== undefined &&
           teamWorkspaceApi !== undefined && (
             <TeamManagementDialog
               api={teamWorkspaceApi}
               team={managedTeam}
+              currentUserId={accountProfile.id}
+              {...(teamCapabilities === undefined ? {} : { capabilities: teamCapabilities })}
+              personalizationEnabled={personalizationEnabled}
+              onRenamed={(updated) => {
+                setTeams((current) =>
+                  current.map((team) => (team.id === updated.id ? updated : team)),
+                );
+              }}
+              onLeft={() => {
+                setTeamManagementOpen(false);
+                setTeams((current) => {
+                  const remaining = current.filter((team) => team.id !== managedTeam.id);
+                  setSelectedTeamId(remaining[0]?.id);
+                  return remaining;
+                });
+                if (activeTeamId === managedTeam.id) switchWorkspace(undefined);
+                void refreshTeams();
+              }}
               onDissolved={() => {
                 setTeamManagementOpen(false);
                 setTeams((current) => {
@@ -2181,6 +2414,7 @@ function AuthenticatedWorkspace({
                   return remaining;
                 });
                 if (activeTeamId === managedTeam.id) switchWorkspace(undefined);
+                void refreshTeams();
               }}
               onClose={() => setTeamManagementOpen(false)}
             />
@@ -2191,6 +2425,12 @@ function AuthenticatedWorkspace({
 }
 
 export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspaceApi }) {
+  const [joinRoute, setJoinRoute] = useState(() => isTeamJoinRoute(window.location));
+  const [joinNonce, setJoinNonce] = useState(0);
+  const [inviteToken, setInviteToken] = useState<string | undefined>(() =>
+    isTeamJoinRoute(window.location) ? consumeInviteTokenFromWindow(window) : undefined,
+  );
+  const [initialTeamId, setInitialTeamId] = useState<string>();
   const [accountSession, setAccountSession] = useState<AccountSession | undefined>(() =>
     readAccountSession(window.localStorage),
   );
@@ -2198,6 +2438,22 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
   const [identityRecoveryPending, setIdentityRecoveryPending] = useState(
     accountSession === undefined && apiClient.exchangeIdentitySession !== undefined,
   );
+  useEffect(() => {
+    const syncRoute = () => {
+      const isJoin = isTeamJoinRoute(window.location);
+      setJoinRoute(isJoin);
+      if (isJoin) {
+        setInviteToken(consumeInviteTokenFromWindow(window));
+        setJoinNonce((value) => value + 1);
+      }
+    };
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("hashchange", syncRoute);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener("hashchange", syncRoute);
+    };
+  }, []);
   useEffect(() => {
     if (
       sessionEnded ||
@@ -2253,6 +2509,67 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     };
   }, [accountSession, apiClient]);
 
+  const authApi = useMemo(
+    () => ({
+      ...(apiClient.getIdentityConfiguration === undefined
+        ? {}
+        : { getIdentityConfiguration: apiClient.getIdentityConfiguration.bind(apiClient) }),
+      ...(apiClient.signUpWithEmail === undefined
+        ? {}
+        : { signUpWithEmail: apiClient.signUpWithEmail.bind(apiClient) }),
+      ...(apiClient.signInWithEmail === undefined
+        ? {}
+        : { signInWithEmail: apiClient.signInWithEmail.bind(apiClient) }),
+      ...(apiClient.resendEmailVerificationOtp === undefined
+        ? {}
+        : {
+            resendEmailVerificationOtp: apiClient.resendEmailVerificationOtp.bind(apiClient),
+          }),
+      ...(apiClient.verifyEmailOtp === undefined
+        ? {}
+        : { verifyEmailOtp: apiClient.verifyEmailOtp.bind(apiClient) }),
+      ...(apiClient.beginSocialSignIn === undefined
+        ? {}
+        : { beginSocialSignIn: apiClient.beginSocialSignIn.bind(apiClient) }),
+      ...(apiClient.sendPhoneOtp === undefined
+        ? {}
+        : { sendPhoneOtp: apiClient.sendPhoneOtp.bind(apiClient) }),
+      ...(apiClient.verifyPhoneOtp === undefined
+        ? {}
+        : { verifyPhoneOtp: apiClient.verifyPhoneOtp.bind(apiClient) }),
+      registerAccount: (input: {
+        readonly displayName: string;
+        readonly email: string;
+        readonly password: string;
+      }) => {
+        if (apiClient.registerAccount === undefined) {
+          return Promise.reject(new Error("ACCOUNT_API_UNAVAILABLE"));
+        }
+        return apiClient.registerAccount(input);
+      },
+      loginAccount: (input: { readonly email: string; readonly password: string }) => {
+        if (apiClient.loginAccount === undefined) {
+          return Promise.reject(new Error("ACCOUNT_API_UNAVAILABLE"));
+        }
+        return apiClient.loginAccount(input);
+      },
+    }),
+    [apiClient],
+  );
+
+  const handleSignOut = () => {
+    const logout = apiClient.logoutAccount?.();
+    clearAccountSession(window.localStorage);
+    if (accountSession !== undefined) {
+      clearAccountDrafts(accountSession.profile.id);
+    }
+    apiClient.setAccessToken?.(undefined);
+    apiClient.setTenantId?.(undefined);
+    setSessionEnded(true);
+    setAccountSession(undefined);
+    void logout?.catch(() => undefined);
+  };
+
   if (accountSession === undefined && identityRecoveryPending) {
     return (
       <main className="account-access-shell">
@@ -2261,49 +2578,47 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     );
   }
 
+  if (joinRoute) {
+    return (
+      <TeamInvitePage
+        key={joinNonce}
+        api={{
+          ...authApi,
+          ...(apiClient.getPublicUserAppFeatures === undefined
+            ? {}
+            : { getPublicUserAppFeatures: apiClient.getPublicUserAppFeatures.bind(apiClient) }),
+          ...(apiClient.previewTeamInvitation === undefined
+            ? {}
+            : { previewTeamInvitation: apiClient.previewTeamInvitation.bind(apiClient) }),
+          ...(apiClient.acceptTeamInvitation === undefined
+            ? {}
+            : { acceptTeamInvitation: apiClient.acceptTeamInvitation.bind(apiClient) }),
+        }}
+        token={inviteToken}
+        accountProfile={accountSession?.profile}
+        onAuthenticated={(session) => {
+          setSessionEnded(false);
+          setAccountSession(session);
+        }}
+        onSwitchAccount={handleSignOut}
+        onNavigateWorkspace={(teamId) => {
+          setInitialTeamId(teamId);
+          setInviteToken(undefined);
+          setJoinRoute(false);
+          try {
+            window.history.replaceState(null, "", "/app");
+          } catch {
+            // 忽略受限历史栈错误。
+          }
+        }}
+      />
+    );
+  }
+
   if (accountSession === undefined) {
     return (
       <AccountAccess
-        api={{
-          ...(apiClient.getIdentityConfiguration === undefined
-            ? {}
-            : { getIdentityConfiguration: apiClient.getIdentityConfiguration.bind(apiClient) }),
-          ...(apiClient.signUpWithEmail === undefined
-            ? {}
-            : { signUpWithEmail: apiClient.signUpWithEmail.bind(apiClient) }),
-          ...(apiClient.signInWithEmail === undefined
-            ? {}
-            : { signInWithEmail: apiClient.signInWithEmail.bind(apiClient) }),
-          ...(apiClient.resendEmailVerificationOtp === undefined
-            ? {}
-            : {
-                resendEmailVerificationOtp: apiClient.resendEmailVerificationOtp.bind(apiClient),
-              }),
-          ...(apiClient.verifyEmailOtp === undefined
-            ? {}
-            : { verifyEmailOtp: apiClient.verifyEmailOtp.bind(apiClient) }),
-          ...(apiClient.beginSocialSignIn === undefined
-            ? {}
-            : { beginSocialSignIn: apiClient.beginSocialSignIn.bind(apiClient) }),
-          ...(apiClient.sendPhoneOtp === undefined
-            ? {}
-            : { sendPhoneOtp: apiClient.sendPhoneOtp.bind(apiClient) }),
-          ...(apiClient.verifyPhoneOtp === undefined
-            ? {}
-            : { verifyPhoneOtp: apiClient.verifyPhoneOtp.bind(apiClient) }),
-          registerAccount: (input) => {
-            if (apiClient.registerAccount === undefined) {
-              return Promise.reject(new Error("ACCOUNT_API_UNAVAILABLE"));
-            }
-            return apiClient.registerAccount(input);
-          },
-          loginAccount: (input) => {
-            if (apiClient.loginAccount === undefined) {
-              return Promise.reject(new Error("ACCOUNT_API_UNAVAILABLE"));
-            }
-            return apiClient.loginAccount(input);
-          },
-        }}
+        api={authApi}
         onAuthenticated={(session) => {
           setSessionEnded(false);
           setAccountSession(session);
@@ -2316,16 +2631,8 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     <AuthenticatedWorkspace
       apiClient={apiClient}
       accountProfile={accountSession.profile}
-      onSignOut={() => {
-        const logout = apiClient.logoutAccount?.();
-        clearAccountSession(window.localStorage);
-        clearAccountDrafts(accountSession.profile.id);
-        apiClient.setAccessToken?.(undefined);
-        apiClient.setTenantId?.(undefined);
-        setSessionEnded(true);
-        setAccountSession(undefined);
-        void logout?.catch(() => undefined);
-      }}
+      {...(initialTeamId === undefined ? {} : { initialTeamId })}
+      onSignOut={handleSignOut}
     />
   );
 }

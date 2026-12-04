@@ -11,7 +11,7 @@ import type {
   IdentityAdminConfigurationDto,
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 const providerMetadata = Object.freeze({
   google: {
@@ -114,12 +114,17 @@ function MethodCard({
 export function IdentityConfigurationPanel({
   value,
   busy,
+  highlightMailSettings = false,
+  onBackToFeatures,
   onSave,
 }: {
   readonly value?: IdentityAdminConfigurationDto;
   readonly busy: boolean;
+  readonly highlightMailSettings?: boolean;
+  readonly onBackToFeatures?: () => void;
   readonly onSave: (input: UpdateIdentityAdminConfigurationRequest) => Promise<void>;
 }) {
+  const mailSettingsRef = useRef<HTMLDivElement>(null);
   const [emailPasswordEnabled, setEmailPasswordEnabled] = useState(true);
   const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
   const [emailFromAddress, setEmailFromAddress] = useState("");
@@ -152,6 +157,14 @@ export function IdentityConfigurationPanel({
     setSmsWebhookSecret("");
     setProviders(providersFrom(value));
   }, [value]);
+
+  useEffect(() => {
+    if (!highlightMailSettings || value === undefined) return;
+    const node = mailSettingsRef.current;
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightMailSettings, value]);
 
   if (value === undefined) {
     return (
@@ -290,7 +303,21 @@ export function IdentityConfigurationPanel({
             onChange={setPhoneEnabled}
           />
         </div>
-        <div className={`identity-mail-settings${emailVerificationEnabled ? " active" : ""}`}>
+        <div
+          id="identity-mail-settings"
+          ref={mailSettingsRef}
+          className={`identity-mail-settings${emailVerificationEnabled ? " active" : ""}${highlightMailSettings ? " is-highlighted" : ""}`}
+        >
+          {highlightMailSettings && onBackToFeatures !== undefined && (
+            <div className="identity-mail-anchor-banner">
+              <span>
+                已定位至「发信邮箱与 SMTP」：保存完整配置后，团队「按邮箱邀请」将立即可用。
+              </span>
+              <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
+                ← 返回「功能」设置
+              </button>
+            </div>
+          )}
           <div className="identity-inline-heading">
             <span className="identity-inline-icon">
               <MailOutlined />
@@ -300,7 +327,7 @@ export function IdentityConfigurationPanel({
               <small>
                 {emailVerificationEnabled
                   ? "开启邮箱验证需要完整的 SMTP 发信配置，保存后生效。"
-                  : "可提前保存发信邮箱，开启邮箱验证码后生效。"}
+                  : "配置并保存发信邮箱与 SMTP 后，邮箱验证码与团队按邮箱邀请即可使用。"}
               </small>
             </span>
             <span className={`identity-state${value.emailVerificationEnabled ? " active" : ""}`}>

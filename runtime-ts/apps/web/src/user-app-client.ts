@@ -1,14 +1,32 @@
+import type { UserAppFeatures } from "@hoox/protocol";
 import type { AvailableAgent } from "./api.js";
 
 /**
- * 终端用户端（/app）读取唯一绑定 Agent 的适配层。
+ * 终端用户端（/app）读取唯一绑定 Agent 与功能开关的适配层。
  *
- * 公开接口约定：GET /v1/public/user-app
- * - 用户端已开启：返回绑定 Agent 的展示信息（支持 { enabled: true, agent: {...} } 或顶层平铺字段）。
- * - 用户端已关闭：返回 404 或 { enabled: false }。
- * - 旧后端尚未注册该路由：返回 404 + code === "route_not_registered"，前端优雅降级。
+ * 公开接口约定：
+ * - GET /v1/public/user-app：读取唯一绑定 Agent 的展示信息与总开关。
+ * - GET /v1/public/user-app/features：读取五项用户端功能开关；404 不得当作团队已启用。
  */
 export const PUBLIC_USER_APP_PATH = "/v1/public/user-app";
+export const PUBLIC_USER_APP_FEATURES_PATH = "/v1/public/user-app/features";
+
+export const DEFAULT_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
+  teams: true,
+  personalization: true,
+  cloudDrive: true,
+  scheduledTasks: true,
+  skillCenter: true,
+});
+
+export type PublicUserAppFeaturesResult =
+  | {
+      readonly status: "ready";
+      readonly features: UserAppFeatures;
+    }
+  | {
+      readonly status: "unavailable";
+    };
 
 export type PublicUserAppResult =
   | {
@@ -68,4 +86,28 @@ export function normalizePublicUserAppResponse(raw: unknown): PublicUserAppResul
   const flat = normalizeBoundAgent(record);
   if (flat !== undefined) return { status: "enabled", agent: flat };
   return { status: "unavailable" };
+}
+
+export function normalizePublicUserAppFeaturesResponse(raw: unknown): PublicUserAppFeaturesResult {
+  const record = asRecord(raw);
+  if (
+    record === undefined ||
+    typeof record.teams !== "boolean" ||
+    typeof record.personalization !== "boolean" ||
+    typeof record.cloudDrive !== "boolean" ||
+    typeof record.scheduledTasks !== "boolean" ||
+    typeof record.skillCenter !== "boolean"
+  ) {
+    return { status: "unavailable" };
+  }
+  return {
+    status: "ready",
+    features: {
+      teams: record.teams,
+      personalization: record.personalization,
+      cloudDrive: record.cloudDrive,
+      scheduledTasks: record.scheduledTasks,
+      skillCenter: record.skillCenter,
+    },
+  };
 }

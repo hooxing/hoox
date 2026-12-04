@@ -217,7 +217,6 @@ describe("Agent 工作台恢复接入", () => {
       listTeams: vi.fn(async () => [team]),
       createTeam: vi.fn(async () => team),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(),
       changeTeamMemberRole: vi.fn(),
       removeTeamMember: vi.fn(),
       dissolveTeam: vi.fn(),
@@ -739,7 +738,6 @@ describe("Agent 工作台恢复接入", () => {
           })),
         createTeam: vi.fn(),
         listTeamMembers: async () => [],
-        addTeamMember: vi.fn(),
         changeTeamMemberRole: vi.fn(),
         removeTeamMember: vi.fn(),
         dissolveTeam: vi.fn(),
@@ -781,9 +779,6 @@ describe("Agent 工作台恢复接入", () => {
         throw new Error("本测试不创建团队");
       }),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(async () => {
-        throw new Error("本测试不添加成员");
-      }),
       changeTeamMemberRole: vi.fn(async () => {
         throw new Error("本测试不修改角色");
       }),
@@ -824,7 +819,6 @@ describe("Agent 工作台恢复接入", () => {
       listTeams: vi.fn(async () => [team]),
       createTeam: vi.fn(async () => team),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(),
       changeTeamMemberRole: vi.fn(),
       removeTeamMember: vi.fn(),
       dissolveTeam: vi.fn(),
@@ -844,7 +838,9 @@ describe("Agent 工作台恢复接入", () => {
       1,
     );
 
-    const newTeamButton = container.querySelector<HTMLButtonElement>(".team-new-thread-shortcut");
+    const newTeamButton = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="在「${team.displayName}」新建对话"]`,
+    );
     if (newTeamButton === null) throw new Error("未找到侧栏团队新增对话按钮");
     await act(async () => newTeamButton.click());
     await settle();
@@ -896,9 +892,6 @@ describe("Agent 工作台恢复接入", () => {
       listTeams: vi.fn(async () => [teamSummary]),
       createTeam: vi.fn(async () => teamSummary),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(async () => {
-        throw new Error("本测试不添加成员");
-      }),
       changeTeamMemberRole: vi.fn(async () => {
         throw new Error("本测试不修改角色");
       }),
@@ -913,10 +906,7 @@ describe("Agent 工作台恢复接入", () => {
     );
     expect(personalNavigation?.textContent).toContain("会话 personal_task");
 
-    const teamSummaryButton = container.querySelector<HTMLButtonElement>(".team-switcher-summary");
-    await act(async () => teamSummaryButton?.click());
-    await settle();
-    const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队任务列表"]');
+    const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队对话列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
     expect(container.querySelectorAll(".thread-heading")[0]?.textContent).toContain("个人任务");
 
@@ -1050,9 +1040,6 @@ describe("Agent 工作台恢复接入", () => {
       listTeams: vi.fn(async () => [teamSummary]),
       createTeam: vi.fn(async () => teamSummary),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(async () => {
-        throw new Error("本测试不添加成员");
-      }),
       changeTeamMemberRole: vi.fn(async () => {
         throw new Error("本测试不修改角色");
       }),
@@ -1062,14 +1049,12 @@ describe("Agent 工作台恢复接入", () => {
     const { container } = mount(apiClient);
     await settle();
 
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(".team-switcher-summary")?.click(),
-    );
-    await settle();
-    const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队任务列表"]');
+    const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队对话列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
 
-    const create = container.querySelector<HTMLButtonElement>(".team-new-thread-shortcut");
+    const create = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="在「${teamSummary.displayName}」新建对话"]`,
+    );
     await act(async () => create?.click());
     await settle();
     await act(async () => create?.click());
@@ -1078,7 +1063,7 @@ describe("Agent 工作台恢复接入", () => {
     expect(teamNavigation?.textContent).toContain("会话 team_task");
   });
 
-  it("团队目录刷新会清除已经退出或解散的活动 Tenant", async () => {
+  it("打开账号菜单自动同步团队目录，清除已经退出或解散的活动 Tenant", async () => {
     const oldTeam = {
       id: "tenant_removed",
       displayName: "旧团队",
@@ -1101,9 +1086,6 @@ describe("Agent 工作台恢复接入", () => {
       listTeams: vi.fn(async () => directory),
       createTeam: vi.fn(async () => replacementTeam),
       listTeamMembers: vi.fn(async () => []),
-      addTeamMember: vi.fn(async () => {
-        throw new Error("本测试不添加成员");
-      }),
       changeTeamMemberRole: vi.fn(async () => {
         throw new Error("本测试不修改角色");
       }),
@@ -1114,12 +1096,8 @@ describe("Agent 工作台恢复接入", () => {
     await settle();
 
     await act(async () =>
-      container.querySelector<HTMLButtonElement>(".team-switcher-summary")?.click(),
-    );
-    await settle();
-    await act(async () =>
       container
-        .querySelector<HTMLElement>('nav[aria-label="团队任务列表"]')
+        .querySelector<HTMLElement>('nav[aria-label="团队对话列表"]')
         ?.querySelector<HTMLButtonElement>(".thread")
         ?.click(),
     );
@@ -1129,21 +1107,11 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click(),
     );
-    await act(async () => {
-      const teamCenterEntry = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".account-menu-section button"),
-      ).find((button) => button.textContent?.includes("团队中心"));
-      teamCenterEntry?.click();
-    });
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(".team-center-refresh")?.click(),
-    );
     await settle();
 
     expect(setTenantId).toHaveBeenLastCalledWith(undefined);
-    expect(
-      container.querySelector<HTMLSelectElement>(".team-switcher-controls select")?.value,
-    ).toBe(replacementTeam.id);
+    expect(container.querySelector(".team-sidebar-section")?.textContent).toContain("新团队");
+    expect(container.querySelector(".account-menu-team-list")?.textContent).toContain("新团队");
   });
 
   it("重复文本只计算尚未落入 Thread 上下文的消息，拒绝项不占用序号", () => {
@@ -1971,7 +1939,6 @@ describe("Agent 工作台恢复接入", () => {
         listTeams: vi.fn(async () => [team]),
         createTeam: vi.fn(async () => team),
         listTeamMembers: vi.fn(async () => []),
-        addTeamMember: vi.fn(),
         changeTeamMemberRole: vi.fn(),
         removeTeamMember: vi.fn(),
         dissolveTeam: vi.fn(),
@@ -2004,11 +1971,7 @@ describe("Agent 工作台恢复接入", () => {
       );
       expect(container.textContent).not.toContain("法务合规顾问");
 
-      // 展开团队空间检查归档标识仍保留，但无 Agent 名称
-      const teamToggle = container.querySelector<HTMLButtonElement>(".team-switcher-summary");
-      if (teamToggle?.getAttribute("aria-expanded") === "false") {
-        act(() => teamToggle.click());
-      }
+      // 团队对话列表直接展示当前团队的归档标识，但无 Agent 名称
       const teamThreadRow = container.querySelector(".team-task-list .thread");
       expect(teamThreadRow?.querySelector(".thread-meta")?.textContent).toBe("已归档");
     } finally {
@@ -2079,5 +2042,79 @@ describe("Agent 工作台恢复接入", () => {
     );
     expect(legacy.container.querySelector(".empty.primary > p")).toBeNull();
     expect(legacy.container.querySelector(".new-thread-agent-welcome")).toBeNull();
+  });
+
+  it("五个用户端功能开关关闭时隐藏对应入口，且功能路由 404 不被当作团队已启用", async () => {
+    const team: TeamSummary = {
+      id: "team_east",
+      displayName: "华东渠道运营部",
+      role: "owner",
+      joinedAt: "2026-10-12T08:00:00.000Z",
+    };
+    const commonApis = {
+      listTeams: vi.fn(async () => [team]),
+      createTeam: vi.fn(async () => team),
+      listTeamMembers: vi.fn(async () => []),
+      changeTeamMemberRole: vi.fn(),
+      removeTeamMember: vi.fn(),
+      dissolveTeam: vi.fn(),
+      getPersonalPersonalization: vi.fn(async () => ({
+        content: "",
+        applyToTeamTasks: true,
+        version: 1,
+      })),
+      updatePersonalPersonalization: vi.fn(),
+      listSkills: vi.fn(async () => ({ items: [] })),
+      listInstalledSkills: vi.fn(async () => []),
+      installSkill: vi.fn(),
+      setSkillEnabled: vi.fn(),
+      uninstallSkill: vi.fn(),
+      listScheduledTasks: vi.fn(async () => []),
+      createScheduledTask: vi.fn(),
+      updateScheduledTask: vi.fn(),
+      listHistoryFiles: vi.fn(async () => ({
+        items: [],
+        range: {},
+        hasMore: false,
+        hasOlder: false,
+      })),
+      downloadHistoryFile: vi.fn(async () => "https://example.invalid/file"),
+    };
+
+    const allOff = mount(
+      apiFixture({
+        ...commonApis,
+        getPublicUserAppFeatures: vi.fn(async () => ({
+          status: "ready" as const,
+          features: {
+            teams: false,
+            personalization: false,
+            cloudDrive: false,
+            scheduledTasks: false,
+            skillCenter: false,
+          },
+        })),
+      }),
+    );
+    await settle();
+
+    expect(allOff.container.querySelector(".personalization-entry")).toBeNull();
+    expect(allOff.container.querySelector(".skill-center-entry")).toBeNull();
+    expect(allOff.container.querySelector(".automation-entry")).toBeNull();
+    expect(allOff.container.querySelector(".cloud-drive-entry")).toBeNull();
+    expect(allOff.container.querySelector(".team-sidebar-section")).toBeNull();
+    act(() => allOff.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    expect(allOff.container.querySelector(".account-menu-teams")).toBeNull();
+
+    // 新路由返回 unavailable（例如 404）时不得把团队当作已启用
+    const unavailable = mount(
+      apiFixture({
+        ...commonApis,
+        getPublicUserAppFeatures: vi.fn(async () => ({ status: "unavailable" as const })),
+      }),
+    );
+    await settle();
+    expect(unavailable.container.querySelector(".team-sidebar-section")).toBeNull();
+    expect(unavailable.container.querySelector(".personalization-entry")).not.toBeNull();
   });
 });

@@ -450,18 +450,20 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 构建浏览器测试依赖
-        # 先完整构建被 Web 直接依赖的工作区包，避免 Vite 在依赖产物尚未生成时启动。
-        run: pnpm --filter "@hoox/web^..." build
+        # 先完整构建被 Web / Admin Web 直接依赖的工作区包，避免 Vite 在依赖产物尚未生成时启动。
+        run: pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build
 
       - name: 安装 Chromium 与系统依赖
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: 运行文件预览浏览器用例
-        # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
-        run: pnpm test:web:file-preview
+      - name: 运行浏览器回归用例
+        # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的前端服务。
+        run: |
+          pnpm test:web:file-preview
+          pnpm test:admin-web:browser
 
       - name: 输出失败用例的页面快照（仅文本）
         if: ${{ failure() }}
         # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。
         run: |
-          find .tmp/file-preview-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true
+          find .tmp/file-preview-results .tmp/admin-web-browser-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true

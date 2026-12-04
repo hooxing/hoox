@@ -1183,7 +1183,7 @@ const pageMetadata: Readonly<
   },
   "/user-app": {
     title: "用户端",
-    description: "管理自带用户端（/app）的开关、唯一绑定 Agent、账号方式与品牌外观",
+    description: "管理自带用户端（/app）的开关、唯一绑定 Agent、账号方式、功能开关与品牌外观",
   },
   "/overview": {
     title: "概览驾驶舱",
@@ -1469,7 +1469,7 @@ function UserAppSettingsRoute({
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
   const initialTab: UserAppSettingsTab =
-    rawTab === "auth" || rawTab === "branding" ? rawTab : "binding";
+    rawTab === "auth" || rawTab === "features" || rawTab === "branding" ? rawTab : "binding";
   return (
     <UserAppSettingsPage
       controlApi={controlApi}

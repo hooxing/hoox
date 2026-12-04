@@ -565,4 +565,164 @@ describe("P3 后台用户端设置与导航收敛", () => {
       message: "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。",
     });
   });
+
+  it("功能标签页支持五个功能开关、团队细项、team-creators 选人器与未配置发信跳转", async () => {
+    const featureSettings = {
+      generation: 2,
+      features: {
+        teams: true,
+        personalization: true,
+        cloudDrive: true,
+        scheduledTasks: true,
+        skillCenter: true,
+      },
+      team: {
+        creationMode: "all" as const,
+        creatorUserIds: [],
+        maxTeamsPerCreator: 3,
+        maxMembersPerTeam: null,
+      },
+      mail: {
+        configured: false,
+        configurationPath: "/user-app?tab=auth" as const,
+      },
+    };
+    const updateUserAppFeatureSettings = vi.fn(async (input) => ({
+      generation: input.expectedGeneration + 1,
+      features: input.features,
+      team: input.team,
+      mail: featureSettings.mail,
+    }));
+    const listTeamCreatorCandidates = vi.fn(async () => [
+      { userId: "user_lin", displayName: "林知夏", email: "lin.zhixia@qinghe-ops.cn" },
+      { userId: "user_shen", displayName: "沈青松", email: "shen.qingsong@qinghe-ops.cn" },
+    ]);
+    const listUsers = vi.fn();
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+      updateUserAppSettings: vi.fn(),
+      getUserAppFeatureSettings: vi.fn(async () => featureSettings),
+      updateUserAppFeatureSettings,
+      listTeamCreatorCandidates,
+      listUsers,
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+      updateIdentityConfiguration: vi.fn(async () => makeIdentity()),
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = mount(
+      <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} initialTab="features" />,
+    );
+    await settle();
+
+    // 发信未配置提示与五项开关默认全开
+    expect(container.textContent).toContain("5 / 5 已开启");
+    expect(container.textContent).toContain("按邮箱邀请需要先配置发信服务才能使用");
+
+    // 切换到「只有指定用户能创建」并通过 team-creators 接口选人，不调用 /users
+    const allowlistCard = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("只有指定用户能创建"),
+    );
+    act(() => allowlistCard?.click());
+    await waitForAssertion(() => expect(listTeamCreatorCandidates).toHaveBeenCalled());
+    expect(listUsers).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("林知夏");
+
+    const addButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (btn) => btn.textContent?.trim() === "添加",
+    );
+    act(() => addButtons[0]?.click());
+    expect(container.textContent).toContain("已选 1 人");
+
+    // 关闭定时任务开关并修改成员上限，然后保存
+    const scheduledSwitch = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="关闭定时任务"]',
+    );
+    act(() => scheduledSwitch?.click());
+    const maxMembersInput = container.querySelector<HTMLInputElement>(
+      'input[placeholder="留空表示不限制"]',
+    );
+    if (maxMembersInput === null) throw new Error("expected max members input");
+    act(() => setInputValue(maxMembersInput, "25"));
+
+    const saveBtn = findButton(container, "保存功能设置");
+    await act(async () => saveBtn.click());
+    await settle();
+
+    expect(updateUserAppFeatureSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedGeneration: 2,
+        features: expect.objectContaining({ teams: true, scheduledTasks: false }),
+        team: expect.objectContaining({
+          creationMode: "allowlist",
+          creatorUserIds: ["user_lin"],
+          maxTeamsPerCreator: 3,
+          maxMembersPerTeam: 25,
+        }),
+      }),
+    );
+
+    // 点击「前往配置发信服务」跳转到账号方式并高亮发信设置
+    const goMailBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("前往配置发信服务"),
+    );
+    act(() => goMailBtn?.click());
+    await settle();
+    expect(container.querySelector("#identity-mail-settings.is-highlighted")).not.toBeNull();
+  });
+
+  it("品牌外观页签不再保留旧的「隐藏工作台模块」复选框", async () => {
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+      getUserAppFeatureSettings: vi.fn(async () => ({
+        generation: 1,
+        features: {
+          teams: true,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        },
+        team: {
+          creationMode: "all" as const,
+          creatorUserIds: [],
+          maxTeamsPerCreator: 3,
+          maxMembersPerTeam: null,
+        },
+        mail: { configured: true, configurationPath: "/user-app?tab=auth" as const },
+      })),
+      getBranding: vi.fn(async () => ({
+        generation: 1,
+        configuration: {
+          productName: "青禾工作台",
+          logoDataUrl: null,
+          primaryColor: null,
+          footerLinks: [],
+          hiddenModules: [],
+        },
+      })),
+      saveBranding: vi.fn(),
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = mount(
+      <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} initialTab="branding" />,
+    );
+    await settle();
+
+    expect(container.textContent).not.toContain("隐藏工作台模块");
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+  });
 });

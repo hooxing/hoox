@@ -424,4 +424,72 @@ describe("后台控制 Web API", () => {
       "Bearer hoox_session_demo-token",
     );
   });
+
+  it("读取、保存用户端功能开关与查询 team-creators 候选人严格按契约路径请求", async () => {
+    const featurePayload = {
+      generation: 4,
+      features: {
+        teams: true,
+        personalization: true,
+        cloudDrive: false,
+        scheduledTasks: true,
+        skillCenter: true,
+      },
+      team: {
+        creationMode: "allowlist" as const,
+        creatorUserIds: ["user_lin"],
+        maxTeamsPerCreator: 5,
+        maxMembersPerTeam: 30,
+      },
+      mail: { configured: true, configurationPath: "/user-app?tab=auth" as const },
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }),
+      )
+      .mockResolvedValueOnce(response({ data: featurePayload }))
+      .mockResolvedValueOnce(
+        response({
+          data: {
+            items: [
+              { userId: "user_lin", displayName: "林知夏", email: "lin.zhixia@qinghe-ops.cn" },
+            ],
+          },
+        }),
+      )
+      .mockResolvedValueOnce(response({ data: { ...featurePayload, generation: 5 } }));
+    const api = new AdminControlApi(
+      fetcher,
+      "/v1/admin/control",
+      () => "idem-key",
+      () => undefined,
+    );
+
+    const degraded = await api.getUserAppFeatureSettings();
+    expect(degraded.degraded).toBe(true);
+
+    const current = await api.getUserAppFeatureSettings();
+    expect(current.generation).toBe(4);
+    expect(current.features.cloudDrive).toBe(false);
+    expect(fetcher.mock.calls[1]?.[0]).toBe("/v1/admin/control/user-app/features");
+
+    const creators = await api.listTeamCreatorCandidates({ query: "林", limit: 20 });
+    expect(creators).toEqual([
+      { userId: "user_lin", displayName: "林知夏", email: "lin.zhixia@qinghe-ops.cn" },
+    ]);
+    expect(fetcher.mock.calls[2]?.[0]).toBe(
+      "/v1/admin/control/user-app/features/team-creators?query=%E6%9E%97&limit=20",
+    );
+
+    const updated = await api.updateUserAppFeatureSettings({
+      features: featurePayload.features,
+      team: featurePayload.team,
+      expectedGeneration: 4,
+      requestId: "req_feature_save_1",
+    });
+    expect(updated.generation).toBe(5);
+    expect(fetcher.mock.calls[3]?.[0]).toBe("/v1/admin/control/user-app/features");
+    expect(fetcher.mock.calls[3]?.[1]?.method).toBe("PUT");
+  });
 });

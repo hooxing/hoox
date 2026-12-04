@@ -14,13 +14,13 @@
 
 功能配置 schema 见 [`user-app.ts`](../../runtime-ts/packages/protocol/src/user-app.ts)，独立于 Agent 绑定的代数。后台仅由活跃 `admin` / `operator` 读写；PUT 是完整替换，匹配 `expectedGeneration` 才能保存，同操作者以同一 `requestId` 重试相同内容不重复修改。名单只允许选入活跃 Hoox 登录账号；`all` 保留名单但不校验创建者是否在名单中，`allowlist` 的空名单不允许创建。五项默认开启；默认每人可创建 3 个未解散团队（即使之后离队），成员数默认不限（`null`），有限额时包含所有活跃成员，包括负责人和团队 API Key 的集成主体。降低上限不删除现有团队或成员。
 
-已有部署升级时，品牌 `hiddenModules` 中的 `team_spaces`、`history_files`、`skills`、`automations` 分别转为关闭团队、云盘、技能中心、定时任务。只移除这四个旧条目，其他品牌数据与个性化设置保持不变；迁移后的旧客户端继续从公开品牌响应获得相同的入口显隐。
+已有部署升级时，品牌 `hiddenModules` 中的 `team_spaces`、`history_files`、`skills`、`automations` 分别转为关闭团队、云盘、技能中心、定时任务。只移除这四个旧条目，其他品牌数据与个性化设置保持不变；工作台和邀请页从 `/v1/public/user-app/features` 获取入口显隐。
 
 后台创建者选择器使用专用 `team-creators` 路由；只返回可选的活跃登录账号，活跃 `admin` / `operator` 均可查询。现有 `GET /v1/admin/control/users` 仅管理员可用，而且包含禁用账号和 API 映射身份，不是选择器的数据源。
 
 公开投影无缓存，只包含有效开关，不返回设置代数、策略、账号、邮件或 Agent 数据。团队能力按当前登录个人账号解析，不因 `X-Tenant-ID` 改变，不公开名单。`emailInvitesAvailable` 只决定是否可发起邮件邀请；已有有效邀请不因 SMTP 配置移除而失效。后台的 `mail.configured` 表示发件配置和可信邀请链接来源齐备，不表示健康检测通过，不依赖邮箱验证码开关，不返回 SMTP 参数。生产环境后台与 API 应配置相同的 `API_PUBLIC_ORIGIN`，演示环境使用 `DEMO_PUBLIC_ORIGIN`；缺少可信 HTTPS 来源时返回 `false`。公开开关同时受本部署装配约束：未装配 Team Coordinator 或历史文件入口时，即使保存值开启，对应的用户端开关也返回 `false`。
 
-品牌配置的 `hiddenModules` 只接受交付物开关作为持久设置。为兼容旧客户端，公开品牌响应中的团队、云盘、技能和定时任务入口显隐从有效功能开关派生；存量隐项仅在升级时转为初始功能策略；之后修改品牌设置不会改变功能授权。
+品牌配置的 `hiddenModules` 只接受交付物开关；公开品牌接口不回显功能开关。修改品牌设置不会改变功能授权。
 
 ### 关闭后的作用范围
 

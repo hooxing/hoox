@@ -405,7 +405,7 @@ describe("Agent Worker 进程入口", () => {
     }
   });
 
-  it("Thread Context flags 强制 read→shadow→write→serial，默认开启且阈值可配置", () => {
+  it("Thread V2 默认开启，接受显式 true 且阈值可配置", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).threadContext).toEqual({
       serialQueueV2Enabled: true,
       writeEnabled: true,
@@ -423,37 +423,6 @@ describe("Agent Worker 进程入口", () => {
         timeoutMs: 60000,
       },
     });
-    expect(() =>
-      parseWorkerProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_CONTEXT_V2_READ_ENABLED: "true",
-        THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "false",
-      }),
-    ).toThrow("依赖 shadow read");
-    expect(() =>
-      parseWorkerProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
-        THREAD_SERIAL_QUEUE_V2_ENABLED: "false",
-      }),
-    ).toThrow("依赖 Thread 串行队列");
-    expect(() =>
-      parseWorkerProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-        THREAD_CONTEXT_V2_READ_ENABLED: "false",
-      }),
-    ).toThrow("依赖串行队列与 V2 Context read");
-    expect(() =>
-      parseWorkerProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_CONTEXT_COMPACTION_ENABLED: "true",
-        THREAD_CONTEXT_V2_WRITE_ENABLED: "false",
-        THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "false",
-        THREAD_CONTEXT_V2_READ_ENABLED: "false",
-        THREAD_INPUT_ROUTING_V2_ENABLED: "false",
-      }),
-    ).toThrow("依赖串行队列与 V2 Context write/read");
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),
@@ -482,7 +451,24 @@ describe("Agent Worker 进程入口", () => {
     });
   });
 
-  it("Thread Sandbox reuse 默认开启，显式配置仍校验依赖并保持策略参数可配置", () => {
+  it.each([
+    "THREAD_SERIAL_QUEUE_V2_ENABLED",
+    "THREAD_CONTEXT_V2_WRITE_ENABLED",
+    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+    "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
+  ])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
+    const assembler = { assemble: vi.fn() };
+    await expect(
+      startWorkerProcess({
+        environment: { ...productionEnvironment(), [key]: "false" },
+        assembler,
+      }),
+    ).rejects.toThrow(`Thread V2 不再支持设为 false：${key}；请设为 true 或移除这些配置`);
+    expect(assembler.assemble).not.toHaveBeenCalled();
+  });
+
+  it("Thread Sandbox reuse 默认开启且策略参数可配置", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).threadSandbox).toEqual({
       reuseEnabled: true,
       sessionTtlSeconds: 43_800,
@@ -507,15 +493,6 @@ describe("Agent Worker 进程入口", () => {
         CUBESANDBOX_SESSION_TTL_SECONDS: "120",
       }),
     ).toThrow("必须覆盖 AGENT_WORKER_RUN_TIMEOUT_MS 与 Sandbox 收敛窗口");
-    expect(() =>
-      parseWorkerProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_SANDBOX_SESSION_REUSE_ENABLED: "true",
-        THREAD_CONTEXT_V2_READ_ENABLED: "false",
-        THREAD_INPUT_ROUTING_V2_ENABLED: "false",
-        THREAD_CONTEXT_COMPACTION_ENABLED: "false",
-      }),
-    ).toThrow("依赖串行队列与 V2 Context write/read");
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),

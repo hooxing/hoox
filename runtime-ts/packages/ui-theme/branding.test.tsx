@@ -101,7 +101,7 @@ describe("共享品牌主题", () => {
       ),
     ).toBe(renderToStaticMarkup(<img src="/brand/hoox.png" className="logo" alt="Hoox" />));
     expect(brandingTokens(null)).toEqual({});
-    expect(moduleVisible(DEFAULT_BRANDING, "team_spaces")).toBe(true);
+    expect(moduleVisible(DEFAULT_BRANDING, "artifacts")).toBe(true);
   });
   it.each(["#ffffff", "#000000", "#ffff00", "#336699", "#808080", "#ff0000", "#00ff00"])(
     "主色 %s 的默认、悬停和按下前景对比度均达 4.5",

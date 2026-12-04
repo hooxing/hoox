@@ -340,7 +340,7 @@ test("账号菜单承接团队切换与待处理邀请，侧栏仅展示当前�
   expect(emailInvitesAvailable).toBe(true);
 });
 
-test("邀请确认页清理地址栏令牌并正确处理正常加入、过期、作废与功能关闭状态", async ({
+test("邀请确认页清理地址栏令牌并正确处理正常加入、过期、作废、功能关闭与策略不可用", async ({
   page,
 }, info) => {
   await seedSession(page, {
@@ -349,7 +349,7 @@ test("邀请确认页清理地址栏令牌并正确处理正常加入、过期�
     email: "chen.siyu@qinghe-ops.cn",
   });
 
-  let previewMode: "can_accept" | "expired" | "revoked" | "disabled" = "can_accept";
+  let previewMode: "can_accept" | "expired" | "revoked" | "disabled" | "unavailable" = "can_accept";
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -360,6 +360,9 @@ test("邀请确认页清理地址栏令牌并正确处理正常加入、过期�
     if (pathname === "/api/v1/installation") return data({ initialized: true });
     if (pathname === "/api/v1/public/branding") return data({});
     if (pathname === "/api/v1/public/user-app/features") {
+      if (previewMode === "unavailable") {
+        return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+      }
       return data({
         teams: previewMode !== "disabled",
         personalization: true,
@@ -436,6 +439,13 @@ test("邀请确认页清理地址栏令牌并正确处理正常加入、过期�
   previewMode = "disabled";
   await page.goto(`/join#invite=${SAMPLE_TOKEN}`);
   await expect(page.getByText("团队功能当前未开启")).toBeVisible();
+  await saveScreenshot(page, info, "web-join-team-disabled.png");
+
+  previewMode = "unavailable";
+  await page.goto(`/join#invite=${SAMPLE_TOKEN}`);
+  await expect(page.getByText("暂时无法确认邀请")).toBeVisible();
+  await expect(page.getByText("团队功能当前未开启")).toHaveCount(0);
+  await saveScreenshot(page, info, "web-join-policy-unavailable.png");
 });
 
 test("五个功能开关全部关闭时用户端隐藏所有对应入口", async ({ page }, info) => {

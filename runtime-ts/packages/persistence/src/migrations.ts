@@ -80,6 +80,9 @@ const verifyOnlyMigrations = new Map<number, string>([
   [73, "unify_canonical_json"],
   [74, "canonical_command_digests"],
   [75, "canonical_remaining_receipts"],
+  [76, "retire_thread_legacy_anchor_access"],
+  // CREATE OR REPLACE VIEW 只改投影，保留视图所有者及 ACL。
+  [77, "public_branding_without_feature_echo"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

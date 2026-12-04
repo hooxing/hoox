@@ -326,8 +326,7 @@ export type ThreadContextEntryKindV1 =
   | "workspace_unchanged"
   | "run_terminal"
   | "compaction_checkpoint"
-  | "legacy_history_gap"
-  | "legacy_v2_anchor";
+  | "legacy_history_gap";
 
 export type ThreadContextBodyV1 =
   | {

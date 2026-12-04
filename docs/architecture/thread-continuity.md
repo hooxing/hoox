@@ -39,7 +39,7 @@ Web 的未发送文字草稿保存在当前标签页的 sessionStorage，按账�
 - steer 作为真实用户输入持久化，在模型安全点按顺序接纳；结束竞态会原子转入 follow-up。
 - follow-up 按 FIFO 逐项创建后续 Run，Worker 崩溃或当前 Run 取消不能丢失它。
 - 所有通过 Thread 创建入口建立的 Thread 都直接使用持久 Context 读取路径；无法恢复的历史以明确 gap 表达，不伪造 Assistant 内容。
-- 全局功能开关用于紧急回退，不删除 checkpoint 或输入事实。
+- API 与 Agent Worker 拒绝用启动配置关闭 Thread V2；可独立关闭的功能见[运维手册](../operations/thread-continuity.md#启动配置与紧急回退)。恢复和回退不得删除 checkpoint 或输入事实。
 
 当前行为由 `runtime-ts/packages/persistence`、`runtime-ts/apps/agent-worker`、`runtime-ts/apps/api` 和 `runtime-ts/apps/scheduler` 共同实现。
 

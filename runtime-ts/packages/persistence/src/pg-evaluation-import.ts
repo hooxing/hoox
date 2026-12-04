@@ -1193,7 +1193,6 @@ export async function readProtectedEvaluationAttachment(
   attachmentProxy: EvaluationAttachmentProxyPort | undefined,
   actorUserId: string,
   input: {
-    readonly definitionId?: string;
     readonly suiteId: string;
     readonly caseId: string;
     readonly copyId: string;
@@ -1240,11 +1239,11 @@ export async function readProtectedEvaluationAttachment(
                   att.source_resource_id, att.source_version_id
              FROM agent_evaluation_case_attachments att
              JOIN agent_evaluation_suites suite ON suite.id = att.suite_id
-            WHERE ($1::text IS NULL OR suite.definition_id=$1) AND suite.archived_at IS NULL
-              AND att.suite_id = $2
-              AND att.case_id = $3
-              AND att.copy_id = $4`,
-          [input.definitionId ?? null, input.suiteId, input.caseId, input.copyId],
+            WHERE suite.archived_at IS NULL
+              AND att.suite_id = $1
+              AND att.case_id = $2
+              AND att.copy_id = $3`,
+          [input.suiteId, input.caseId, input.copyId],
         )
       ).rows[0];
       if (row === undefined) return undefined;
@@ -1256,7 +1255,6 @@ export async function readProtectedEvaluationAttachment(
         returnedRunCount: 1,
         summary: {
           reason: "评测附件读取",
-          ...(input.definitionId === undefined ? {} : { definitionId: input.definitionId }),
           suiteId: input.suiteId,
           caseId: input.caseId,
           copyId: input.copyId,

@@ -259,7 +259,6 @@ async function assembleRealService(
         },
       ),
       agents: new PgAgentDefinitionRepository(controlPool),
-      evaluations,
       independentEvaluations: evaluations,
       runs: new RunExplorerService(
         explorer,
@@ -338,7 +337,7 @@ async function assembleRealService(
             signal,
           });
         },
-        () => dependencies.evaluations?.cleanupReleasedAttachments?.() ?? Promise.resolve(0),
+        () => evaluations.cleanupReleasedAttachments(),
       ),
       pollMs,
     );
@@ -350,7 +349,7 @@ async function assembleRealService(
         {
           name: "evaluation-attachments",
           close: async () => {
-            (dependencies.evaluations as { close?: () => void } | undefined)?.close?.();
+            evaluations.close();
           },
         },
         { name: "object-storage", close: async () => activePublisher.close() },

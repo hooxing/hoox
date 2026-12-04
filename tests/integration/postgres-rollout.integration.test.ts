@@ -1,8 +1,16 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { agentThreadId, runId, sha256Digest, tenantId, threadId, userId } from "@hoox/domain";
+import {
+  agentThreadId,
+  digestCanonical,
+  runId,
+  sha256Digest,
+  tenantId,
+  threadId,
+  userId,
+} from "@hoox/domain";
 import { threadActiveHistoryDigest } from "@hoox/pi-adapter";
 import type { ExecutionFence } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgAgentControlRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-control.js";
@@ -734,6 +742,29 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
       action: "rebuild_attempt",
       mismatches: ["modelId"],
     });
+    await admin.query(
+      `UPDATE "${schema}".runtime_rollout_streams SET legacy_compatibility_digest=true WHERE tenant_id=$1 AND attempt_id=$2`,
+      [scope.tenantId, scope.attemptId],
+    );
+    try {
+      await expect(repository.loadRecovery({ context, compatibility })).resolves.toEqual({
+        outcome: "compatibility_mismatch",
+        action: "rebuild_attempt",
+        mismatches: ["promptPolicyHash"],
+      });
+      await expect(
+        repository.append({
+          context,
+          idempotencyKey: `legacy-${unique}`,
+          entries: [draft("user")],
+        }),
+      ).resolves.toMatchObject({ outcome: "not_authorized" });
+    } finally {
+      await admin.query(
+        `UPDATE "${schema}".runtime_rollout_streams SET legacy_compatibility_digest=false WHERE tenant_id=$1 AND attempt_id=$2`,
+        [scope.tenantId, scope.attemptId],
+      );
+    }
     const otherRootContext = {
       ...context,
       scope: { ...scope, agentThreadId: agentThreadId(`rollout_other_agent_${unique}`) },

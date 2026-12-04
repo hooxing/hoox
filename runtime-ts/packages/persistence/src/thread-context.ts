@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
-import { sha256Digest } from "@hoox/domain";
+import { digestCanonical, sha256Digest } from "@hoox/domain";
 import type {
   ExecutionScope,
   ThreadContextAppendCommandV1,
@@ -15,7 +15,7 @@ import {
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
 } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type { Pool, PoolClient } from "pg";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import type { ThreadContextMessageView, ThreadContextReadPort } from "./ports.js";

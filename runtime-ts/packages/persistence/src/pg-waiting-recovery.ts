@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  digestCanonical,
   isoTimestamp,
   runId,
   tenantId,
@@ -8,7 +9,7 @@ import {
   workspaceRevisionId,
 } from "@hoox/domain";
 import type { ExecutionScope } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type { Pool, PoolClient } from "pg";
 import { isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import { withTenantTransaction } from "./postgres.js";
@@ -633,6 +634,9 @@ class PgWaitingRecoveryStoreImpl {
             ON attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id
            WHERE run.tenant_id=$1 AND run.id=$2 AND run.status='waiting'
              AND attempt.attempt_id=$3 AND attempt.status='waiting'
+             AND NOT EXISTS(SELECT 1 FROM runtime_rollout_streams stream
+               WHERE stream.tenant_id=attempt.tenant_id AND stream.attempt_id=attempt.attempt_id
+                 AND stream.legacy_compatibility_digest)
              AND EXISTS(SELECT 1 FROM run_claims attempt_claim
                WHERE attempt_claim.tenant_id=attempt.tenant_id
                  AND attempt_claim.run_id=attempt.run_id AND attempt_claim.attempt_id=attempt.attempt_id
@@ -1612,6 +1616,9 @@ class PgWaitingRecoveryStoreImpl {
           AND attempt_claim.attempt_id=attempt.attempt_id
         WHERE attempt.tenant_id=$1 AND attempt.attempt_id=$2 AND attempt.run_id=$3
           AND attempt.status='waiting' AND run.status='waiting'
+          AND NOT EXISTS(SELECT 1 FROM runtime_rollout_streams stream
+            WHERE stream.tenant_id=attempt.tenant_id AND stream.attempt_id=attempt.attempt_id
+              AND stream.legacy_compatibility_digest)
           AND attempt_claim.claim_epoch=$4
           AND attempt_claim.claim_epoch=(SELECT max(latest.claim_epoch) FROM run_claims latest
             WHERE latest.tenant_id=attempt.tenant_id AND latest.run_id=attempt.run_id)

@@ -437,6 +437,8 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
   }
 '
 compose --profile ops run --rm minio-init
+# 业务迁移可能更新持久化契约；旧写入者不得跨越迁移提交。
+compose stop api admin-control scheduler worker
 # 在迁移启动前持久化不确定状态，覆盖迁移提交后、结果返回前进程中断的窗口。
 inherited_forward_repair=false
 if [[ -f "$forward_repair" ]]; then

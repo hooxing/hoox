@@ -7,20 +7,20 @@ import {
   SimpleDeliveryCommitResultUnknownError,
 } from "@hoox/artifact";
 import {
-  measureExecutionPhase,
-  type ExecutionPhaseTimingObserver,
   type ArtifactId,
+  digestCanonical,
+  type ExecutionPhaseTimingObserver,
+  measureExecutionPhase,
   type ResourceVersionId,
   type Sha256Digest,
 } from "@hoox/domain";
+import type { ExecutionScope, ExternalEffectCall, SandboxSessionRef } from "@hoox/run-contracts";
+import { workspaceRelativePath } from "@hoox/workspace";
+import { Value } from "typebox/value";
 import {
   type DeliverFileToolArguments,
   DeliverFileToolArgumentsSchema,
 } from "./deliver-file-tool.js";
-import type { ExecutionScope, ExternalEffectCall, SandboxSessionRef } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
-import { workspaceRelativePath } from "@hoox/workspace";
-import { Value } from "typebox/value";
 
 export interface DeliverFileSessionBinding {
   readonly scope: ExecutionScope;

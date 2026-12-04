@@ -1,5 +1,5 @@
 import { sha256Digest } from "@hoox/domain";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   compareRecordedContextBudget,
   decideModelAwareContextBudget,
@@ -133,41 +133,16 @@ describe("模型感知 Context Budget", () => {
 const policyModel = {
   ...MODEL,
   z: { inner: null, A: -0 },
-  Z: [Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21, NaN, Infinity, -Infinity],
+  Z: [Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21],
   Å: null,
   a: true,
+  omitted: undefined,
 };
 
 describe("Context Budget policyHash 黄金摘要", () => {
-  it.each([
-    ["en", "95ad037c3244f54b93d1face3479f2bc545fc6a8486955d6dada3dbd4d00f9d2"],
-    ["sv", "4c2ea27ce36071d05e6fe48e4ebf993937247a328a9f2d662c48e56145d871a8"],
-  ])("使用运行时 ICU 默认 locale=%s，模型字段排序可能改变 policyHash", (locale, expected) => {
-    const compare = String.prototype.localeCompare;
-    const spy = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
-      this: string,
-      other,
-      locales,
-      options,
-    ) {
-      return compare.call(this, other, locales ?? locale, options);
-    });
-    try {
-      expect(
-        deriveModelAwareContextBudgetPolicy({ ...base(), model: policyModel }).policyHash,
-      ).toBe(expected);
-    } finally {
-      spy.mockRestore();
-    }
+  it("以码元键序编码模型及可选字段", () => {
+    expect(deriveModelAwareContextBudgetPolicy({ ...base(), model: policyModel }).policyHash).toBe(
+      "b79f3fc58ce6742b0f5ecc42465c8474d49e460e5c52d46d3179e58cc69b0064",
+    );
   });
-
-  it.each([{ nested: { key: undefined } }, { nested: [undefined] }])(
-    "拒绝嵌套的显式 undefined：%j",
-    ({ nested }) => {
-      const model = { ...MODEL, nested };
-      expect(() => deriveModelAwareContextBudgetPolicy({ ...base(), model })).toThrow(
-        "策略 hash 含非法值",
-      );
-    },
-  );
 });

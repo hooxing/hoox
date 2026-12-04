@@ -55,6 +55,12 @@ Thread 创建时记录平台拥有的 AgentDefinition；迁移为既有 Thread �
 
 `run_playground_mocks` 通过包含来源值的复合外键只能关联 Playground Run，并按 Tenant RLS 隔离。当前 Playground 受理请求可携带 `mocks` 对象，与 Run 在同一事务写入；仅当前有效管理员本人在自己的个人 Tenant 中创建的 Playground Run 可以配置。键为外部工具版本 ID 或该 Revision 中客户端工具的精确名称，值为任意合法 JSON 值；缺省为空对象。Run 创建后的 Mock 不可变，修改配置需重新受理新 Run。Worker 领取快照仅在持久化 `origin=playground` 时读取 Mock；其他来源强制投影空配置。工具执行边界再次检查可信领取快照中的来源，只有 Playground 外部工具/客户端工具可命中；Mock 命中不发起网络请求、不消费外部工具凭据许可，成功回执和轨迹标记 `playground_mock`。缺少配置时按既定工具失败语义结束，不回退到真实执行。Mock 结果只进入工具执行结果，不进入 system prompt、工具 schema 或轨迹安全视图的正文投影。数据库外键、领取投影及执行层共同保证普通、API 与评测 Run 永不读取或应用 Mock。统计视图与用户目录显式排除 Playground 数据。 Playground 的来源隔离也覆盖事务副作用：终态转换不为其创建业务 Webhook 或长期记忆任务；记忆领取器与 Tenant 调度即使遇到遗留待消费任务，也必须按关联 Run 的持久化来源跳过。Playground 交付 Artifact 保留在 Run/Artifact 事实中供受限运行详情使用，但不设为普通可搜索 Resource、不写入历史文件目录；ResourceFS、个人历史列表及按 ID/路径的直接解析都必须关联 Artifact 来源 Run 并排除 `origin=playground`，不能依赖管理身份或 UI 隐藏。
 
+## 规范 JSON 与摘要
+
+结构化身份使用 `@hoox/domain` 的 `canonicalJson` 或 `digestCanonical`，禁止另行实现排序序列化。编码以 UTF-16 码元排序对象键（整数键也参与同一排序），忽略对象中值为 `undefined` 的字段；保留数组顺序和 `null`，拒绝空槽、数组中或顶层的 `undefined`、非有限数字及非 JSON 类型。只读取普通对象和无原型对象的自有可枚举字符串键。摘要是规范 JSON UTF-8 字节的 SHA-256 十六进制值。调用方先做领域校验或预处理，例如工具 Schema 的 `required` 和枚举规范化；文件、签名和原始报文仍使用各自的原始字节契约。
+
+摘要规则变化时停止旧写入者，再由迁移原子完成切换。可重算的身份使用持久化原文；只有摘要的短期命令回执失效，不从新请求推断旧摘要。不能重算的旧授权证明和 Rollout 兼容身份不再用于授权或恢复；保留其历史记录，不从当前配置补认旧授权。Thread 压缩兼容身份不匹配时从原始日志恢复；无法恢复的旧 Attempt 必须新建，不能沿用旧许可。
+
 ## 事务与幂等
 
 - 命令式写入使用显式幂等键，并以 canonical JSON 摘要绑定完整请求；同键异摘要稳定冲突。

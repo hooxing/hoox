@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { Equal } from "@sinclair/typebox/value";
 import { IdSchema, IsoTimestampSchema, Sha256DigestSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
@@ -79,15 +80,6 @@ export const AgentRevisionContentSchema = Type.Object(
 export type AgentRevisionContentDto = Static<typeof AgentRevisionContentSchema>;
 export const AgentVersionNotesSchema = Type.String({ maxLength: 2000 });
 
-function comparable(value: unknown): string | undefined {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(comparable).join(",")}]`;
-  return `{${Object.entries(value)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, item]) => `${JSON.stringify(key)}:${comparable(item)}`)
-    .join(",")}}`;
-}
-
 type ComparableAgentContent = { readonly [Field in keyof AgentRevisionContentDto]: unknown };
 export function agentRevisionChangedFields(
   current: ComparableAgentContent,
@@ -95,7 +87,7 @@ export function agentRevisionChangedFields(
 ): (keyof AgentRevisionContentDto)[] {
   return (
     Object.keys(AgentRevisionContentSchema.properties) as (keyof AgentRevisionContentDto)[]
-  ).filter((field) => comparable(current[field]) !== comparable(previous[field]));
+  ).filter((field) => !Equal(current[field], previous[field]));
 }
 
 const sectionFields = {

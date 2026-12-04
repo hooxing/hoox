@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-import { normalizeExternalToolSchema, type ExternalToolVersion } from "@hoox/domain";
-import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { encodeControlledToolReceipt, parseControlledToolReceipt } from "@hoox/context-policy";
+import { type ExternalToolVersion, normalizeExternalToolSchema } from "@hoox/domain";
+import { ExternalToolTransportError } from "@hoox/run-contracts";
+import { describe, expect, it, vi } from "vitest";
 import {
   createExternalToolAgentTool,
   externalTargetConnection,
@@ -983,9 +983,12 @@ describe("外部工具参数摘要和 Playground Mock 黄金输出", () => {
   }
 
   it("固定 Mock 对 null、普通对象与数组的紧凑编码", async () => {
-    const result = await mockTool({ ...args, nested: { value: null } }).execute("golden", {
-      value: "ok",
-    });
+    const result = await mockTool({ ...args, nested: { value: null, omitted: undefined } }).execute(
+      "golden",
+      {
+        value: "ok",
+      },
+    );
     expect(result.content).toEqual([
       {
         type: "text",
@@ -995,15 +998,12 @@ describe("外部工具参数摘要和 Playground Mock 黄金输出", () => {
   });
 
   it.each([
-    { value: { omitted: undefined } },
     { value: [undefined] },
     { value: [NaN] },
     { value: [Infinity] },
     { value: [-Infinity] },
     { value: new Date(0) },
   ])("拒绝不可编码值及非普通对象 %#", async ({ value }) => {
-    await expect(mockTool(value).execute("golden", { value: "ok" })).rejects.toThrow(
-      "EXTERNAL_TOOL_ARGUMENTS_INVALID",
-    );
+    await expect(mockTool(value).execute("golden", { value: "ok" })).rejects.toThrow(TypeError);
   });
 });

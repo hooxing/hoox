@@ -11,6 +11,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   isoTimestamp,
   type Membership,
   membershipId,
@@ -41,11 +42,11 @@ import type {
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { WebhookDispatcher } from "../../runtime-ts/apps/scheduler/src/webhook-dispatcher.js";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
+import { WebhookDispatcher } from "../../runtime-ts/apps/scheduler/src/webhook-dispatcher.js";
 import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
 import {
@@ -104,8 +105,8 @@ import {
   PgScheduledTaskRepository,
   scheduledTaskInputText,
 } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
-import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
+import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
@@ -120,8 +121,8 @@ import {
   lockUserAppFeatures,
   PgTeamRuntimeAccess,
   PgUserAppFeatureSettingsRepository,
-  readSkillCenterGate,
   readSandboxResourceAccess,
+  readSkillCenterGate,
   readUserAppFeatures,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import {
@@ -281,15 +282,6 @@ interface Fixture {
   readonly thread: Thread;
   readonly run: Run;
   readonly workspace: Workspace;
-}
-
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  return `{${Object.entries(value as Record<string, unknown>)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-    .join(",")}}`;
 }
 
 async function readDefaultAgentRevision() {
@@ -4240,9 +4232,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         ...unchangedContent,
         memory: { mode: "platform_default" },
       });
-      expect(revision.rows[0]?.content_digest).toBe(
-        createHash("sha256").update(canonical(revision.rows[0]?.content)).digest("hex"),
-      );
+      expect(revision.rows[0]?.content_digest).toBe(digestCanonical(revision.rows[0]?.content));
       expect(
         (
           await seedPool.query(
@@ -4250,7 +4240,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
             [originalRevisions.rows.map((row) => row.id)],
           )
         ).rows,
-      ).toEqual(originalRevisions.rows);
+      ).toEqual(
+        originalRevisions.rows.map((row) => ({
+          ...row,
+          content_digest: digestCanonical(row.content),
+        })),
+      );
       expect(
         (
           await seedPool.query(
@@ -4312,9 +4307,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       [revision.id],
     );
     expect(stored.rows[0]?.content).toMatchObject({ replyLanguage: "zh-CN" });
-    expect(createHash("sha256").update(canonical(stored.rows[0]?.content)).digest("hex")).toBe(
-      revision.digest,
-    );
+    expect(digestCanonical(stored.rows[0]?.content)).toBe(revision.digest);
   });
 
   it("默认 Agent Revision 的工具配置跟随平台运行设置", async () => {
@@ -8232,6 +8225,124 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         control_insert: true,
       },
     ]);
+  });
+
+  it("规范摘要升级保留 Agent、工具和历史正文，清除旧回执并撤销旧许可", async () => {
+    const target = await createIsolatedMigrationTarget("canonical_digest");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-canonical-old-"));
+    const seed = createPostgresPool({
+      connectionString: bootstrapDatabaseUrl,
+      schema: target.context.schema,
+      maxConnections: 1,
+    });
+    try {
+      const migrations = await loadMigrations();
+      const cutover = migrations.find((migration) => migration.name === "unify_canonical_json");
+      if (cutover === undefined) throw new Error("缺少规范摘要迁移");
+      for (const migration of migrations.filter(({ version }) => version < cutover.version)) {
+        for (const direction of ["up", "down"]) {
+          const filename = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, filename), join(previous, filename));
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      await seed.query(`
+        INSERT INTO app_users(id,created_at) VALUES ('canonical_user',now());
+        INSERT INTO tenants(id,kind,owner_user_id,created_at) VALUES ('canonical_tenant','personal','canonical_user',now());
+        INSERT INTO memberships(tenant_id,id,user_id,role,status,created_at)
+          VALUES ('canonical_tenant','canonical_member','canonical_user','owner','active',now());
+        INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at,agent_definition_id)
+          VALUES ('canonical_tenant','canonical_thread','canonical_user','示例对话','active',now(),now(),'agent_default');
+        INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
+          VALUES ('canonical_tenant','canonical_run','canonical_thread','running',now(),now());
+        INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content)
+          SELECT 'canonical_tenant','canonical_run','canonical_thread',definition_id,id,content_digest,content
+          FROM agent_revisions WHERE id='agent_default_revision_1';
+        INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by)
+          VALUES ('canonical_tool','http','https://tools.example.invalid/','http__example__tool','示例工具',
+            '{"type":"object","properties":{"10":{"type":"string"},"2":{"type":"string"}},"required":["10","2"],"additionalProperties":false}',repeat('b',64),1000,512,'read_only',true,'canonical_user');
+        INSERT INTO agent_definition_commands(idempotency_key,request_digest,response)
+          VALUES ('legacy-create',repeat('a',64),'{}');
+        INSERT INTO external_tool_admin_commands(actor_user_id,idempotency_key,request_digest,response)
+          VALUES ('canonical_user','legacy-tool',repeat('a',64),'{}');
+        INSERT INTO workspaces(tenant_id,id,thread_id,lease_epoch,created_at,updated_at)
+          VALUES ('canonical_tenant','canonical_workspace','canonical_thread',1,now(),now());
+        INSERT INTO run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,initial_projection,initial_projection_digest)
+          VALUES ('canonical_tenant','canonical_run','canonical_thread','canonical_workspace','canonical_run','示例输入','{"items":[],"schemaVersion":2,"checkpointId":"initial"}',repeat('a',64));
+        INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,version)
+          VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run','running','model_execution_started',1);
+        INSERT INTO execution_workspace_fences(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,lease_epoch,initial_expires_at)
+          VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run',1,now()+interval '5 minutes');
+        INSERT INTO run_claims(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at)
+          VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run','worker','canonical_claim',1,1,now()+interval '5 minutes');
+        INSERT INTO external_effect_permits(tenant_id,permit_id,attempt_id,effect,call_id,tool_name,args_digest,attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,expires_at)
+          VALUES ('canonical_tenant','canonical_permit','canonical_attempt','model_start','model','model',repeat('a',64),1,'canonical_claim',1,'canonical_run',1,now()+interval '5 minutes');
+        INSERT INTO mutation_receipts(tenant_id,attempt_id,run_id,idempotency_key,command_digest,previous_attempt_version,attempt_version,receipt,result_snapshot,database_now)
+          VALUES ('canonical_tenant','canonical_attempt','canonical_run','legacy-mutation',repeat('a',64),0,1,'{}','{}',now());
+        INSERT INTO runtime_subagent_conversations(tenant_id,thread_id,agent_thread_id,canonical_path,task,current_task,enabled_tools,tool_manifest_digest,fork_turns,turn_ordinal,history,history_digest)
+          VALUES ('canonical_tenant','canonical_thread','canonical_child','/root/child','示例任务','示例任务','[]',repeat('c',64),'none',1,
+            jsonb_build_object('schemaVersion',1,'projectionSchemaVersion',1,'throughSequence',1,'messages','[{"sequence":1,"role":"user","text":"示例历史","timestamp":1}]'::jsonb,'digest',repeat('a',64)),repeat('a',64));
+      `);
+      const {
+        rows: [snapshot],
+      } = await seed.query<{ content: unknown; revision_digest: string }>(
+        "SELECT content,revision_digest FROM run_agent_snapshots",
+      );
+      expect(snapshot?.revision_digest).toBe(
+        "2797a0554a1733f1c0f48634fd0908b5e2e13bc66e480e15c61b21732547f302",
+      );
+      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(cutover.version);
+      const {
+        rows: [persisted],
+      } = await seed.query(`
+        SELECT s.content,s.revision_digest,r.content_digest,t.title,t.created_by_user_id,
+          v.input_schema,v.input_schema_digest,x.initial_projection,x.initial_projection_digest,
+          c.history,c.history_digest,p.args_digest,p.legacy_args_digest,
+          (SELECT count(*)::int FROM mutation_receipts) AS mutation_receipts,
+          (SELECT count(*)::int FROM agent_definition_commands) AS agent_definition_commands,
+          (SELECT count(*)::int FROM external_tool_admin_commands) AS external_tool_admin_commands
+        FROM run_agent_snapshots s
+        JOIN agent_revisions r ON r.id=s.revision_id
+        JOIN threads t ON t.tenant_id=s.tenant_id AND t.id=s.thread_id
+        JOIN run_execution_inputs x ON x.tenant_id=s.tenant_id AND x.run_id=s.run_id
+        JOIN runtime_subagent_conversations c ON c.tenant_id=t.tenant_id AND c.thread_id=t.id
+        CROSS JOIN external_tool_versions v CROSS JOIN external_effect_permits p
+      `);
+      expect(persisted).toMatchObject({
+        content: snapshot?.content,
+        revision_digest: digestCanonical(snapshot?.content),
+        content_digest: digestCanonical(snapshot?.content),
+        title: "示例对话",
+        created_by_user_id: "canonical_user",
+        input_schema_digest: normalizeExternalToolSchema(persisted?.input_schema).digest,
+        initial_projection_digest: digestCanonical(persisted?.initial_projection),
+        history: {
+          messages: [{ sequence: 1, role: "user", text: "示例历史", timestamp: 1 }],
+          digest: persisted?.history_digest,
+        },
+        history_digest: digestCanonical({
+          schemaVersion: 1,
+          projectionSchemaVersion: 1,
+          throughSequence: 1,
+          messages: [{ sequence: 1, role: "user", text: "示例历史", timestamp: 1 }],
+        }),
+        args_digest: "a".repeat(64),
+        legacy_args_digest: true,
+        mutation_receipts: 0,
+        agent_definition_commands: 0,
+        external_tool_admin_commands: 0,
+      });
+      const flags = await seed.query(`
+        SELECT bool_and(relforcerowsecurity) AS forced FROM pg_class
+        WHERE oid=ANY(ARRAY['agent_revisions'::regclass,'run_agent_snapshots'::regclass,
+          'runtime_subagent_conversations'::regclass,'external_tool_versions'::regclass]);`);
+      expect(flags.rows).toEqual([{ forced: true }]);
+      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(cutover.version);
+    } finally {
+      await seed.end();
+      await rm(previous, { recursive: true, force: true });
+      await target.close();
+    }
   });
 
   it("checksum 同时绑定 down SQL，并拒绝孤立和重复版本", async () => {

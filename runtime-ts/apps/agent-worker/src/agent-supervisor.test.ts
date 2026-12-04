@@ -1,4 +1,12 @@
-import { agentThreadId, isoTimestamp, runId, tenantId, threadId, workspaceId } from "@hoox/domain";
+import {
+  agentThreadId,
+  digestCanonical,
+  isoTimestamp,
+  runId,
+  tenantId,
+  threadId,
+  workspaceId,
+} from "@hoox/domain";
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
 import {
   type ThreadActiveHistoryV1,
@@ -6,7 +14,7 @@ import {
 } from "@hoox/run-contracts/thread-history";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSupervisor } from "./agent-supervisor.js";
-import { digestCanonical } from "./mutation-protocol.js";
+
 import type {
   AgentControlPersistencePort,
   ConsumedExternalEffectAuthorization,

@@ -15,6 +15,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   isoTimestamp,
   membershipId,
   rehydrateThread,
@@ -40,11 +41,7 @@ import type {
   ThreadSandboxProviderPort,
 } from "@hoox/run-contracts";
 import { assertProtocolSize, threadActiveHistoryDigest } from "@hoox/run-contracts";
-import {
-  digestCanonical,
-  outboxPayloadDigest,
-  runtimeMutationDigest,
-} from "@hoox/run-contracts/mutation-protocol";
+import { outboxPayloadDigest, runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
@@ -8109,6 +8106,17 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         permit: permit.permit,
       }),
     ).resolves.toMatchObject({ outcome: "consumed" });
+    await admin.query(
+      `UPDATE "${schema}".external_effect_permits SET legacy_args_digest=true WHERE permit_id=$1`,
+      [permit.permit.permitId],
+    );
+    await expect(
+      persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 1,
+        permit: permit.permit,
+      }),
+    ).resolves.toEqual({ outcome: "conflict" });
     await expect(
       persistence.issueExternalEffectPermit({
         fence: claimed.fence,

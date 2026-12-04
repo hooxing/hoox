@@ -16,7 +16,7 @@ function poolWithQuery(
 const timestamp = "2026-01-01T00:00:00.000Z";
 
 describe("外部工具管理命令 request_digest", () => {
-  it("黄金摘要固定码元排序、对象省略 undefined、数组显式 undefined 留空", async () => {
+  it("黄金摘要按码元排序并省略对象的 undefined", async () => {
     const context = { actorUserId: "admin", idempotencyKey: "create", draftId: "draft" };
     const settings = {
       displayName: "示例",
@@ -28,7 +28,7 @@ describe("外部工具管理命令 request_digest", () => {
       idempotent: true,
       // 额外字段只从仓储入口探测摘要原语，不代表管理 API 接受它们。
       Å: null,
-      z: [null, undefined, -0, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21, NaN, Infinity],
+      z: [null, -0, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, 1e21],
       Z: { 2: "two", 10: "ten", missing: undefined },
       a: undefined,
     };
@@ -68,7 +68,7 @@ describe("外部工具管理命令 request_digest", () => {
       [
         "admin",
         "create",
-        "31fb004e55ad1f6cdd6efacddcffdc8611d419fab8a0c918d7f1c9453328f0e4",
+        "e3b2dd030af221c3ebc529903e8d7e66e78c634c9835c483121540e5bfc5c0d5",
         expect.any(String),
       ],
     );
@@ -76,15 +76,19 @@ describe("外部工具管理命令 request_digest", () => {
 });
 
 describe("Agent Definition 持久摘要", () => {
-  it.each([
-    ["en", "0eaf1e5c71138e8c204b656a34305ddfd796c529921647fed00899688ff9c8cc"],
-    ["sv", "1bad8938c3709bfb60c2506e24fb87bb03ff872d7a148213ecba04f4ddaed2da"],
-  ])("运行时 ICU 默认 locale=%s 决定是否匹配持久化命令摘要", async (locale, requestDigest) => {
+  it("按统一字节识别同键精确重放，拒绝异请求", async () => {
     const response = { id: "agent", status: "published", generation: 1 };
     const pool = poolWithQuery(async (sql) => {
       if (sql.includes("FROM platform_control_operators")) return { rows: [{ role: "admin" }] };
       if (sql.includes("FROM agent_definition_commands"))
-        return { rows: [{ request_digest: requestDigest, response }] };
+        return {
+          rows: [
+            {
+              request_digest: "d9c0e9ee33e92a5f84f43f9751da89129a721a7ed90d171f0ddc3e2be6fa76bf",
+              response,
+            },
+          ],
+        };
       return { rows: [] };
     });
     const repo = new PgAgentDefinitionRepository(pool);
@@ -96,35 +100,17 @@ describe("Agent Definition 持久摘要", () => {
       expectedGeneration: Number.MAX_SAFE_INTEGER,
       // 仓储直接摘要命令对象；这些探针不经过 HTTP Schema。
       Å: null,
-      z: [null, undefined, -0, Number.MIN_VALUE, 1e21, NaN, Infinity],
+      z: [null, -0, Number.MIN_VALUE, 1e21],
       Z: { missing: undefined, 2: "two", 10: "ten" },
       a: undefined,
     };
-    const compare = String.prototype.localeCompare;
-    const spy = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
-      this: string,
-      other,
-      locales,
-      options,
-    ) {
-      return compare.call(this, other, locales ?? locale, options);
+    await expect(repo.publish(input)).resolves.toEqual({ ...response, evaluationGateWarnings: [] });
+    await expect(repo.publish({ ...input, expectedGeneration: 2 })).rejects.toMatchObject({
+      code: "CONFLICT",
     });
-    try {
-      await expect(repo.publish(input)).resolves.toEqual({
-        ...response,
-        evaluationGateWarnings: [],
-      });
-      const otherLocale = locale === "en" ? "sv" : "en";
-      spy.mockImplementation(function (this: string, other, locales, options) {
-        return compare.call(this, other, locales ?? otherLocale, options);
-      });
-      await expect(repo.publish(input)).rejects.toMatchObject({ code: "CONFLICT" });
-    } finally {
-      spy.mockRestore();
-    }
   });
 
-  it("迁移 0004 已保存的默认 Revision 正文和摘要仍能被读取", async () => {
+  it("按统一摘要读取默认 Revision 并解码正文", async () => {
     const content = {
       tools: { mode: "platform_default" },
       longTermMemoryEnabled: false,

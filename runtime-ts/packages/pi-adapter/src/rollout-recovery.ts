@@ -10,10 +10,10 @@ import {
   type RecordedContextBudgetIdentity,
 } from "@hoox/context-policy";
 import {
+  digestCanonical,
   type RolloutCompatibilityIdentity,
   type RuntimeRolloutCheckpoint,
   type RuntimeRolloutEntry,
-  sha256Digest,
 } from "@hoox/domain";
 import {
   assessSafePiSessionContext,
@@ -319,11 +319,11 @@ function checkpointItems(
     !Number.isSafeInteger(checkpoint.windowStartSequence) ||
     !Number.isSafeInteger(checkpoint.throughSequence) ||
     checkpoint.windowStartSequence < 0 ||
-    checkpoint.throughSequence < checkpoint.windowStartSequence ||
-    canonicalDigest(checkpoint.projection) !== checkpoint.projectionDigest
+    checkpoint.throughSequence < checkpoint.windowStartSequence
   ) {
     malformed();
   }
+  assertDigestMatches(checkpoint.projection, checkpoint.projectionDigest);
   validateReplacementHistory(checkpoint);
   const projection = checkpoint.projection;
   if (
@@ -378,7 +378,7 @@ function validateReplacementHistory(checkpoint: RuntimeRolloutCheckpoint): void 
 }
 
 function validateEntryDigest(entry: RuntimeRolloutEntry): void {
-  if (canonicalDigest(entry.body) !== entry.bodyDigest) malformed();
+  assertDigestMatches(entry.body, entry.bodyDigest);
 }
 
 function entryText(entry: RuntimeRolloutEntry): string {
@@ -407,25 +407,11 @@ function assertCompatibility(
   }
 }
 
-function canonicalDigest(value: unknown) {
-  const encoded = JSON.stringify(canonicalValue(value));
-  return sha256Digest(createHash("sha256").update(encoded, "utf8").digest("hex"));
-}
-
-function canonicalValue(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) malformed();
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, item]) => [key, canonicalValue(item)]),
-    );
+function assertDigestMatches(value: unknown, expected: string): void {
+  try {
+    if (digestCanonical(value) === expected) return;
+  } catch {
+    // 恢复入口只暴露既有的事实损坏错误，不泄露正文或编码异常。
   }
   malformed();
 }

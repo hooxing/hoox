@@ -1,9 +1,13 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ControlledToolReceiptSource, ToolObservationResult } from "@hoox/context-policy";
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
-import { type ExecutionPhaseTimingObserver, measureExecutionPhase } from "@hoox/domain";
+import {
+  digestCanonical,
+  type ExecutionPhaseTimingObserver,
+  measureExecutionPhase,
+} from "@hoox/domain";
 import { type SandboxHandle, SandboxRuntimeError } from "@hoox/sandbox";
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -655,7 +659,7 @@ async function prepareSandboxTool(
     return await target.prepareSandboxTool({
       callId,
       toolName,
-      argsDigest: createHash("sha256").update(canonicalJson(args)).digest("hex"),
+      argsDigest: digestCanonical(args),
       ...(signal === undefined ? {} : { signal }),
     });
   } catch {
@@ -674,7 +678,7 @@ async function authorizeTool(
       ...(authorizer.captureEvaluationArguments === true ? { evaluationArguments: args } : {}),
       callId,
       toolName,
-      argsDigest: createHash("sha256").update(canonicalJson(args)).digest("hex"),
+      argsDigest: digestCanonical(args),
     });
   } catch {
     throw new ToolEffectRejectedError("Runtime 已拒绝本次工具副作用");
@@ -1098,20 +1102,6 @@ function createSandboxInfrastructureCircuit(): SandboxInfrastructureCircuit {
 function isSandboxInfrastructureFailure(error: unknown): boolean {
   if (!(error instanceof SandboxRuntimeError)) return true;
   return !["TIMEOUT", "CANCELLED", "INVALID_ARGUMENT"].includes(error.code);
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonical(value));
-}
-
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(canonical);
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, item]) => [key, canonical(item)]),
-  );
 }
 
 function signalControl(signal: AbortSignal | undefined): { signal?: AbortSignal } {

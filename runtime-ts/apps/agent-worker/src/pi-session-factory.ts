@@ -1529,8 +1529,6 @@ function skillErrorMessage(code: SkillRuntimeError["code"]): string {
       return "该 Skill 不在本次 Run 的可用目录中";
     case "SKILL_REVOKED":
       return "该 Skill 版本已撤销";
-    case "SKILL_INCOMPATIBLE":
-      return "该 Skill 与当前 Runtime 不兼容";
     case "SKILL_ARGUMENTS_INVALID":
       return "Skill 参数无效";
     case "SKILL_CONTEXT_LIMIT":

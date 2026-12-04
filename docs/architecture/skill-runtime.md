@@ -51,6 +51,8 @@ System Prompt 契约由 `@hoox/prompt-builder` 的 `RUNTIME_PROMPT_VERSION` 和 
 1. **显式调用**：Slash 或请求中的结构化 `skillInvocation` 在首次模型请求前加载固定版本，并注入 `runtime.skill_instruction.v1`；加载失败不能退化为普通请求继续执行。
 2. **自然语言触发**：模型只能把 `AVAILABLE_SKILLS` 中的精确名称传给固定 `skill` 工具。工具从同一 Run 快照读取正文，失败时返回受控错误，模型不能根据目录描述猜测完整工作流。
 
+Tool Router 只投影允许的工具错误码和固定提示，不转发宿主诊断。已停用的 `SKILL_INCOMPATIBLE` 不再有专用提示，输入该码与其他未知错误一样投影为 `TOOL_FAILED`。历史调用记录不重写。
+
 读取 Skill 指令只经过数据库和 BlobStore，不领取 Sandbox。Skill 也不能修改 Platform Harness、工具 Schema、Tenant 身份、用户授权或外部副作用许可。
 
 ## 公开市场与 Sandbox

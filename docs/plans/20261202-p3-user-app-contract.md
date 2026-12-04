@@ -17,7 +17,7 @@
 
 ## Agent 可用范围
 
-后台 Agent CRUD 不再接收或返回 `availability`，删除 `/availability` 设置路由。`GET /v1/agents` 不再按空间限制已发布目录。导入忽略旧 YAML 中 `definition.availability`，导出不包含该字段；其余字段仍按严格格式校验。
+后台 Agent CRUD 不再接收或返回 `availability`，删除 `/availability` 设置路由。`GET /v1/agents` 不再按空间限制已发布目录。旧 YAML 的导入规则见 [Agent 配置文件参考](../reference/agent-configuration.md#管理接口)。
 
 ## 自定义身份源
 

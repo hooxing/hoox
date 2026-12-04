@@ -125,7 +125,6 @@ export interface SkillInvocationTarget {
 export type SkillInvocationFailureCode =
   | "SKILL_NOT_INSTALLED"
   | "SKILL_REVOKED"
-  | "SKILL_INCOMPATIBLE"
   | "SKILL_CONTENT_UNAVAILABLE"
   | "SKILL_ARGUMENTS_INVALID"
   | "SKILL_CONTEXT_LIMIT"

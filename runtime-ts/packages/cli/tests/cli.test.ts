@@ -85,6 +85,22 @@ describe("hoox 命令行", () => {
     expect(context.fetcher).not.toHaveBeenCalled();
   });
 
+  it("旧 Definition 可用范围在发送导入请求前被拒绝", async () => {
+    const context = fixture({
+      readFile: async () =>
+        yaml.replace("  id: agent_example", "  id: agent_example\n  availability: {}"),
+    });
+    expect(await context.run(["push", "agent.yaml", "--json"])).toBe(2);
+    expect(context.result()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "validation",
+        errors: [{ path: "配置", code: "INVALID_VALUE" }],
+      },
+    });
+    expect(context.fetcher).not.toHaveBeenCalled();
+  });
+
   it.each([
     [],
     ["unknown", "agent.yaml"],

@@ -119,7 +119,7 @@ function fixture(name: string) {
   registerArtifactRoutes(app, { experience, blobs }, { getRun: async () => run }, authenticate);
   registerHistoryFileRoutes(app, { blobs, historyFiles }, authenticate, authenticate);
   registerResourceUploadRoutes(app, undefined, authenticate, {
-    catalog: { list: vi.fn(), resolve: async () => file },
+    resolveCloudDownload: async () => file,
     blobs,
   });
   return { app, presignDownload };

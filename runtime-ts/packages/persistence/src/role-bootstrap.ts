@@ -2775,6 +2775,12 @@ async function grantTeamCoordinatorAccess(
       `GRANT ${[...privileges].join(", ")} ON TABLE ${schema}.${quoteIdentifier(table)} TO ${role}`,
     );
   }
+  if (await tableExists(client, context.schema, "user_app_personalization_gate")) {
+    const runtime = quoteIdentifier(context.runtimeRole);
+    await client.query(
+      `GRANT SELECT ON ${schema}.user_app_personalization_gate TO ${role},${runtime}`,
+    );
+  }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
     if (columns.size === 0) continue;
@@ -3806,34 +3812,15 @@ async function assertActiveRuntimeWhitelist(
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
-  if (tablePolicy.has("user_app_feature_settings")) {
-    const privileges = await client.query<{ valid: boolean }>(
-      `SELECT bool_and(
-        has_table_privilege(role_name,relation.oid,'SELECT')=(role_name=$1)
-        AND has_any_column_privilege(role_name,relation.oid,'SELECT')=(role_name=$1)
-        AND NOT has_table_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-        AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,REFERENCES')
-      ) AS valid
-      FROM unnest($3::text[]) role_name
-      JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
-        AND relation.relkind='v' AND relation.relname='feature_team_creator_accounts'`,
-      [
-        context.adminControlRole,
-        context.schema,
-        [
-          context.adminControlRole,
-          context.runtimeRole,
-          context.skillPublisherRole,
-          context.workerCoordinatorRole,
-          context.teamCoordinatorRole,
-          context.trajectoryDirectoryRole,
-          context.webhookDispatcherRole,
-        ].filter((role) => role !== undefined),
-      ],
-    );
-    if (!privileges.rows[0]?.valid)
-      throw new PersistenceError("CONSTRAINT_VIOLATION", "团队创建者检索视图权限偏离白名单");
-  }
+  if (tablePolicy.has("user_app_feature_settings"))
+    await assertFeatureViewPrivileges(client, context, "feature_team_creator_accounts", [
+      context.adminControlRole,
+    ]);
+  if (await tableExists(client, context.schema, "user_app_personalization_gate"))
+    await assertFeatureViewPrivileges(client, context, "user_app_personalization_gate", [
+      context.runtimeRole,
+      context.teamCoordinatorRole,
+    ]);
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -3869,6 +3856,47 @@ async function assertActiveRuntimeWhitelist(
     context,
     await hasAdminControlState(client, context.schema),
   );
+}
+
+async function assertFeatureViewPrivileges(
+  client: PoolClient,
+  context: MigrationSecurityContext,
+  view: string,
+  readers: readonly string[],
+): Promise<void> {
+  const privileges = await client.query<{ valid: boolean }>(
+    `SELECT bool_and(
+      has_table_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
+      AND has_any_column_privilege(role_name,relation.oid,'SELECT')=(role_name=ANY($1::text[]))
+      AND NOT has_table_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      AND NOT has_any_column_privilege(role_name,relation.oid,'SELECT WITH GRANT OPTION,INSERT,UPDATE,REFERENCES')
+    ) AS valid
+    FROM unnest($3::text[]) role_name
+    JOIN pg_class relation ON relation.relnamespace=$2::regnamespace
+      AND relation.relkind='v' AND relation.relname=$4::text`,
+    [
+      readers,
+      context.schema,
+      [
+        context.adminControlRole,
+        context.runtimeRole,
+        context.skillPublisherRole,
+        context.workerCoordinatorRole,
+        context.teamCoordinatorRole,
+        context.trajectoryDirectoryRole,
+        context.webhookDispatcherRole,
+      ].filter((role) => role !== undefined),
+      view,
+    ],
+  );
+  if (!privileges.rows[0]?.valid) {
+    throw new PersistenceError(
+      "CONSTRAINT_VIOLATION",
+      view === "feature_team_creator_accounts"
+        ? "团队创建者检索视图权限偏离白名单"
+        : `用户端功能栅栏视图权限偏离白名单：${view}`,
+    );
+  }
 }
 
 async function assertRuntimeAccessRemoved(

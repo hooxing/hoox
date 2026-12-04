@@ -1147,6 +1147,8 @@ export interface AgentSessionFactoryPort {
     readonly playgroundMocks: ClaimedExecutionSnapshot["playgroundMocks"];
     /** Worker 在领取 Run 后读取一次；Root 与所有子 Agent 共用该不可变快照。 */
     readonly personalizationSnapshot?: RunPersonalizationSnapshot;
+    readonly checkProviderFeaturePolicy?: () => Promise<void>;
+    readonly withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;
     readonly contextThroughSequence?: number;
     readonly threadActiveHistory?: ThreadActiveHistoryV1;
     /**

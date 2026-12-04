@@ -60,6 +60,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [54, "admin_statistics_skill_rls"],
   [55, "user_app_settings"],
   [56, "user_app_feature_settings"],
+  [57, "personalization_feature_gate"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -195,6 +196,9 @@ export async function migrateUpWithReport(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
+        options.teamCoordinatorRole,
+      ]);
       await client.query("SELECT set_config('app.worker_coordinator_role', $1, true)", [
         options.workerCoordinatorRole,
       ]);

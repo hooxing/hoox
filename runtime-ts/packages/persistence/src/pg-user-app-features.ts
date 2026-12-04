@@ -21,6 +21,13 @@ export class UserAppFeatureSettingsError extends Error {
   }
 }
 
+export class UserAppFeatureDisabledError extends Error {
+  constructor(readonly feature: UserAppFeature) {
+    super(feature);
+    this.name = "UserAppFeatureDisabledError";
+  }
+}
+
 const orderedFeatures = [
   "teams",
   "personalization",

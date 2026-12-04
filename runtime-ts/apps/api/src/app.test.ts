@@ -28,6 +28,7 @@ import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
   PersistenceError,
+  UserAppFeatureDisabledError,
   type RenamePersonalThreadCommandPort,
   type RunReadSnapshot,
   type RunExperienceReadPort,
@@ -2284,6 +2285,29 @@ describe("Fastify API 契约", () => {
     const exchange = await app.inject({ method: "POST", url: "/v1/auth/exchange" });
     expect(exchange.statusCode).toBe(200);
     expect(exchange.json().data).toEqual(session);
+  });
+
+  it("用户端个性化关闭时已认证请求获得稳定拒绝，未登录仍返回 401", async () => {
+    const disabled = async () => {
+      throw new UserAppFeatureDisabledError("personalization");
+    };
+    const { app } = fixture({
+      personalizations: {
+        getPersonal: disabled,
+        updatePersonal: disabled,
+        getTeam: disabled,
+        updateTeam: disabled,
+      },
+    });
+    const url = "/v1/me/personalization";
+    try {
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      const response = await app.inject({ url, headers: { authorization: "Bearer token-a" } });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error.code).toBe("FEATURE_DISABLED");
+    } finally {
+      await app.close();
+    }
   });
 
   it("个人与团队个性化执行版本冲突、作用域和可编辑权限契约", async () => {

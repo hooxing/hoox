@@ -86,6 +86,7 @@ import {
   PgUserAppFeatureSettingsRepository,
   readUserAppFeatures,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
+import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
@@ -10297,6 +10298,83 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("个性化关停使真实 Runtime 与 Team Coordinator 拒绝设置，并省略 Worker 的既有偏好", async () => {
+    const target = await createIsolatedMigrationTarget("feature_personalization");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const fixture = await createFixture("feature_per", new PgCoreRepositories(appPool));
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [fixture.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const preferences = new PgPersonalizationSettingsRepository(appPool, teamPool);
+      const worker = new PgPersonalizationSettingsRepository(appPool);
+      const personal = {
+        scope: fixture.scope,
+        content: "优先用中文回答",
+        expectedVersion: 0,
+        applyToTeamTasks: true,
+      };
+      await expect(preferences.updatePersonal(personal)).resolves.toMatchObject({
+        outcome: "succeeded",
+      });
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({
+        user: { content: personal.content, version: 1 },
+      });
+      let providerStarts = 0;
+      const invoke = () => ({ started: ++providerStarts });
+      await expect(worker.withRunPersonalizationFeature(invoke)).resolves.toEqual({ started: 1 });
+      const initial = await settings.read(fixture.user.id);
+      await settings.save(fixture.user.id, {
+        requestId: "disable_personalization",
+        expectedGeneration: 0,
+        team: initial.team,
+        features: { ...initial.features, personalization: false },
+      });
+      await expect(preferences.getPersonal(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(preferences.updatePersonal(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(preferences.updateTeam(personal)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(worker.withRunPersonalizationFeature(invoke)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      expect(providerStarts).toBe(1);
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({});
+      await settings.save(fixture.user.id, {
+        requestId: "enable_personalization",
+        expectedGeneration: 1,
+        team: initial.team,
+        features: initial.features,
+      });
+      await expect(preferences.getPersonal(personal)).resolves.toMatchObject({
+        content: personal.content,
+        version: 1,
+      });
+      await expect(worker.resolveForRun(personal)).resolves.toEqual({
+        user: { content: personal.content, version: 1 },
+      });
+    } finally {
+      await operatorPool.end();
+      await teamPool.end();
+      await dispatcher.end();
+      await appPool.end();
+      await target.close();
+    }
+  });
+
   it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
     const target = await createIsolatedMigrationTarget("features");
     const targetSchema = target.context.schema;

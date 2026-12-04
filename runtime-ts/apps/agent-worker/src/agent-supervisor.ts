@@ -50,6 +50,7 @@ interface AgentSupervisorDependencies {
   readonly maxThreads?: number;
   readonly maxConcurrentAgents?: number;
   readonly allowedExternalToolVersionIds?: readonly string[];
+  readonly checkProviderFeaturePolicy?: () => Promise<void>;
   readonly onExternalToolResultUnknown?: () => Promise<void>;
   readonly now?: () => number;
   readonly createSession: (input: {
@@ -206,6 +207,8 @@ export class AgentSupervisor implements AgentControlPort {
   }
 
   async spawn(input: Parameters<AgentControlPort["spawn"]>[0]): Promise<AgentSummary> {
+    if (this.dependencies.checkProviderFeaturePolicy !== undefined)
+      await this.dependencies.checkProviderFeaturePolicy();
     if (this.#stopping) throw new Error("AGENT_SUPERVISOR_STOPPING");
     if (
       typeof input.forkTurns === "number" &&
@@ -301,6 +304,8 @@ export class AgentSupervisor implements AgentControlPort {
   }
 
   async sendMessage(input: Parameters<AgentControlPort["sendMessage"]>[0]): Promise<void> {
+    if (this.dependencies.checkProviderFeaturePolicy !== undefined)
+      await this.dependencies.checkProviderFeaturePolicy();
     const child = this.#requireChild(input.target);
     if (child.status !== "running") {
       throw new Error("AGENT_NOT_RUNNING");
@@ -346,6 +351,8 @@ export class AgentSupervisor implements AgentControlPort {
   }
 
   async followUp(input: Parameters<AgentControlPort["followUp"]>[0]): Promise<AgentSummary> {
+    if (this.dependencies.checkProviderFeaturePolicy !== undefined)
+      await this.dependencies.checkProviderFeaturePolicy();
     if (this.#stopping) throw new Error("AGENT_SUPERVISOR_STOPPING");
     const child = this.#requireChild(input.target);
     if (child.status === "running" || child.session !== undefined) {
@@ -480,6 +487,8 @@ export class AgentSupervisor implements AgentControlPort {
     let externalToolResultUnknown = false;
     const pendingToolEvents = new Set<Promise<void>>();
     try {
+      if (this.dependencies.checkProviderFeaturePolicy !== undefined)
+        await this.dependencies.checkProviderFeaturePolicy();
       const started = await this.dependencies.persistence.startTurn({
         fence: this.dependencies.fence,
         attemptId: this.dependencies.attemptId,

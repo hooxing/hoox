@@ -13,6 +13,8 @@ import type {
 import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
 import type { Pool, PoolClient } from "pg";
 import { readSessionSandboxPolicy } from "./pg-sandbox-configuration.js";
+import { readRunAgentSkillPackages } from "./pg-skill-filesystem.js";
+import { readSandboxResourceAccess } from "./pg-user-app-features.js";
 import { withRetriedSerializableTenantTransaction, withTenantTransaction } from "./postgres.js";
 
 interface SessionRow {
@@ -25,6 +27,7 @@ interface SessionRow {
   readonly materialized_revision_id: string | null;
   readonly materialization_attested: boolean;
   readonly resource_filesystem_mounted: boolean;
+  readonly resource_policy_key: string | null;
   readonly paused_at: Date | null;
   readonly retention_expires_at: Date | null;
   readonly updated_at: Date;
@@ -66,6 +69,7 @@ type PreparedReusable = Extract<PreparedAcquisition, { readonly row: SessionRow 
 export interface ThreadSandboxSessionOptions {
   readonly pausedRetentionSeconds: number;
   readonly transitionWaitMs: number;
+  readonly historyFilesystemEnabled?: boolean;
 }
 
 /** 必须在 Run terminal、Workspace/Context 写入和队列激活所在的同一事务调用。 */
@@ -145,8 +149,6 @@ export async function applyThreadSandboxTerminal(
         input.handoffLeaseMs,
       ],
     );
-    // 交接时 Worker 可能推迟了 Workspace 快照：materialized_revision_id 是 Sandbox 的基线 head，
-    // Sandbox 内可能还有该基线之后未快照的改动，由最终暂停前的 Run 一并提交。
     const session = await client.query(
       `UPDATE thread_sandbox_sessions
           SET materialized_revision_id=$4,materialization_attested=true,updated_at=$5
@@ -229,6 +231,7 @@ export async function applyThreadSandboxTerminal(
 export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLifecyclePort {
   readonly #pausedRetentionSeconds: number;
   readonly #transitionWaitMs: number;
+  readonly #historyFilesystemEnabled: boolean;
 
   constructor(
     private readonly pool: Pool,
@@ -236,6 +239,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     options: ThreadSandboxSessionOptions,
     private readonly metrics?: ThreadContinuityMetricsPort,
   ) {
+    this.#historyFilesystemEnabled = options.historyFilesystemEnabled ?? false;
     this.#pausedRetentionSeconds = boundedInteger(
       options.pausedRetentionSeconds,
       1,
@@ -248,22 +252,6 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
       600_000,
       "transitionWaitMs",
     );
-  }
-
-  async hasQueuedFollowUp(input: { readonly scope: ExecutionScope }): Promise<boolean> {
-    // 与 activateNextThreadRun 的选择条件一致：queued 且 Run 未被取消才会在终态被激活。
-    return withTenantTransaction(this.pool, { tenantId: input.scope.tenantId }, async (client) => {
-      const result = await client.query<{ readonly queued: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM thread_follow_up_queue queue
-             JOIN runs run ON run.tenant_id=queue.tenant_id AND run.id=queue.run_id
-            WHERE queue.tenant_id=$1 AND queue.thread_id=$2 AND queue.state='queued'
-              AND queue.run_id<>$3 AND run.status<>'cancelled'
-         ) AS queued`,
-        [input.scope.tenantId, input.scope.threadId, input.scope.runId],
-      );
-      return result.rows[0]?.queued === true;
-    });
   }
 
   async acquire(
@@ -306,6 +294,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
           registryId: prepared.row.registry_id,
           providerKey: prepared.row.provider_key,
           providerSandboxId: prepared.row.provider_sandbox_id,
+          forCleanup: true,
           signal: input.signal,
         });
         if (connected.outcome === "not_found") {
@@ -359,6 +348,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
         registryId: prepared.row.registry_id,
         providerKey: prepared.row.provider_key,
         providerSandboxId: prepared.row.provider_sandbox_id,
+        requiresResourceFilesystem: prepared.row.resource_filesystem_mounted,
         signal: input.signal,
       });
       if (connected.outcome === "not_found") {
@@ -380,9 +370,16 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
         await this.finishUnknownConnect(input.scope, prepared).catch(() => undefined);
         return this.observeAcquire(input, { outcome: "unknown" }, startedAt);
       }
-      if (prepared.effectId !== undefined) {
-        const committed = await this.finishResume(input.scope, prepared).catch(() => false);
-        if (!committed) {
+      const committed = await this.finishConnected(input, prepared).catch(() => "unknown" as const);
+      if (committed === "retired") {
+        return this.observeAcquire(
+          input,
+          await this.coldCreate(input, Number(prepared.row.generation) + 1),
+          startedAt,
+        );
+      }
+      if (committed === "unknown") {
+        if (prepared.effectId !== undefined) {
           await this.provider
             .settle({
               scope: input.scope,
@@ -391,8 +388,8 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               disposition: "close",
             })
             .catch(() => undefined);
-          return this.observeAcquire(input, { outcome: "unknown" }, startedAt);
         }
+        return this.observeAcquire(input, { outcome: "unknown" }, startedAt);
       }
       return this.observeAcquire(
         input,
@@ -690,7 +687,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     }
     const result = await client.query<SessionRow>(
       `SELECT session_id,registry_id,provider_key,provider_sandbox_id,generation::text,state,
-              materialized_revision_id,materialization_attested,resource_filesystem_mounted,paused_at,
+              materialized_revision_id,materialization_attested,resource_filesystem_mounted,resource_policy_key,paused_at,
               retention_expires_at,updated_at
          FROM thread_sandbox_sessions
         WHERE tenant_id=$1 AND thread_id=$2 AND workspace_id=$3
@@ -702,6 +699,12 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     if (row === undefined) return this.prepareColdGeneration(client, input);
     if (row.state === "pausing" || row.state === "resuming") return { kind: "wait" };
     if (await this.retireParkedPredecessor(client, input.scope, row)) {
+      return this.prepareColdGeneration(client, input);
+    }
+    if (row.resource_policy_key !== (await this.resourcePolicyKey(client, input.scope))) {
+      const lease = await attachLease(client, input, row);
+      if (lease === undefined) return { kind: "lease_conflict" };
+      await this.retireResourcePolicyGeneration(client, input, row, lease);
       return this.prepareColdGeneration(client, input);
     }
     if (row.state === "paused" && row.retention_expires_at !== null) {
@@ -785,6 +788,53 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     );
     if (transitioned.rowCount !== 1) throw new Error("Sandbox resume CAS 冲突");
     return { kind: "connect", row, lease, effectId, source: "paused_resumed" };
+  }
+
+  private async resourcePolicyKey(client: PoolClient, scope: ExecutionScope): Promise<string> {
+    const { generation, skillCenter } = await readSandboxResourceAccess(client);
+    const key = `snapshot-v1:${this.#historyFilesystemEnabled ? 1 : 0}:${generation}`;
+    // 停用市场时，上一轮 Agent 的私有技能文件也不得跟着旧 Sandbox 进入不同的技能集合。
+    return skillCenter
+      ? key
+      : `${key}:${digestCanonical(await readRunAgentSkillPackages(client, scope))}`;
+  }
+
+  private async retireResourcePolicyGeneration(
+    client: PoolClient,
+    input: Parameters<ThreadSandboxSessionLifecyclePort["acquire"]>[0],
+    row: Pick<SessionRow, "session_id" | "provider_key" | "provider_sandbox_id" | "state">,
+    lease: ThreadSandboxLeaseRefV1,
+  ): Promise<void> {
+    // Sandbox 可能已把旧文件复制到资源树之外；不能用重刷快照代替隔离。
+    const effectId = `sandbox-effect-${randomUUID()}`;
+    const operationId = `resource-policy/${row.session_id}/${lease.generation}`;
+    await client.query(
+      `INSERT INTO sandbox_lifecycle_effects(
+         tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,state,
+         run_id,attempt_id,provider_key,provider_sandbox_id,expected_session_state
+       ) VALUES ($1,$2,$3,$4,$5,$6,'terminate','pending',$7,$8,$9,$10,$11)`,
+      [
+        input.scope.tenantId,
+        effectId,
+        operationId,
+        digestCanonical({ operationId }),
+        row.session_id,
+        lease.generation,
+        input.scope.runId,
+        input.attemptId,
+        row.provider_key,
+        row.provider_sandbox_id,
+        row.state,
+      ],
+    );
+    const isolated = await client.query(
+      `UPDATE thread_sandbox_sessions
+          SET state='unknown',current_effect_id=$4,paused_at=NULL,retention_expires_at=NULL,updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND session_id=$2 AND generation=$3 AND state=$5`,
+      [input.scope.tenantId, row.session_id, lease.generation, effectId, row.state],
+    );
+    if (isolated.rowCount !== 1) throw new Error("Sandbox 资源策略隔离 CAS 冲突");
+    await releaseLease(client, input.scope.tenantId, lease);
   }
 
   private async retireParkedPredecessor(
@@ -892,15 +942,17 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     const registryId = `thread-registry-${randomUUID()}`;
     const effectId = `sandbox-effect-${randomUUID()}`;
     const operationId = `${input.attemptId}/sandbox/create/${generation}`;
+    let policyKey: string;
     try {
       const selection = await this.provider.prepareCreate?.({ scope: input.scope, registryId });
-      await withRetriedSerializableTenantTransaction(
+      policyKey = await withRetriedSerializableTenantTransaction(
         this.pool,
         { tenantId: input.scope.tenantId },
         async (client) => {
           if (!(await activeAttemptExists(client, input.scope, input.attemptId))) {
             throw new Error("Sandbox create 的 Attempt 栅栏已失效");
           }
+          const key = await this.resourcePolicyKey(client, input.scope);
           await client.query(
             `INSERT INTO sandbox_lifecycle_effects(
                tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,
@@ -912,7 +964,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               input.scope.tenantId,
               effectId,
               operationId,
-              digestCanonical({ operationId, registryId }),
+              digestCanonical({ operationId, registryId, resourcePolicyKey: key }),
               sessionId,
               generation,
               input.scope.runId,
@@ -923,6 +975,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               Math.max(this.#transitionWaitMs, selection?.lifecycleTimeoutMs ?? 0),
             ],
           );
+          return key;
         },
       );
     } catch {
@@ -960,8 +1013,8 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
           await client.query(
             `INSERT INTO thread_sandbox_sessions(
                tenant_id,session_id,thread_id,workspace_id,registry_id,provider_key,provider_sandbox_id,
-               generation,state,materialization_attested,resource_filesystem_mounted
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'running',false,$9)`,
+               generation,state,materialization_attested,resource_filesystem_mounted,resource_policy_key
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'running',false,$9,$10)`,
             [
               input.scope.tenantId,
               sessionId,
@@ -972,6 +1025,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               created.session.providerSandboxId,
               generation,
               input.requiresResourceFilesystem,
+              policyKey,
             ],
           );
           const lease = await insertLease(client, input, sessionId, generation, 1);
@@ -993,9 +1047,24 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             ],
           );
           if (effect.rowCount !== 1) throw new Error("Sandbox create receipt CAS 冲突");
+          if (policyKey !== (await this.resourcePolicyKey(client, input.scope))) {
+            await this.retireResourcePolicyGeneration(
+              client,
+              input,
+              {
+                session_id: sessionId,
+                provider_key: created.session.providerKey,
+                provider_sandbox_id: created.session.providerSandboxId,
+                state: "running",
+              },
+              lease,
+            );
+            return undefined;
+          }
           return lease;
         },
       );
+      if (lease === undefined) return { outcome: "failed", code: "SANDBOX_FAILED" };
       return {
         outcome: "ready",
         session: created.session,
@@ -1020,39 +1089,52 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     }
   }
 
-  private async finishResume(
-    scope: ExecutionScope,
+  private async finishConnected(
+    input: Parameters<ThreadSandboxSessionLifecyclePort["acquire"]>[0],
     prepared: Extract<PreparedAcquisition, { kind: "connect" }>,
-  ): Promise<boolean> {
-    if (prepared.effectId === undefined) return true;
+  ): Promise<"ready" | "retired" | "unknown"> {
+    const { scope } = input;
     return withRetriedSerializableTenantTransaction(
       this.pool,
       { tenantId: scope.tenantId },
       async (client) => {
-        const effect = await client.query(
-          `UPDATE sandbox_lifecycle_effects
-              SET state='succeeded',resulting_session_state='running',
-                  provider_receipt_digest=$3,claim_token=NULL,claimed_by=NULL,
-                  claim_expires_at=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp()
-            WHERE tenant_id=$1 AND effect_id=$2 AND state='started'
-            RETURNING 1`,
-          [scope.tenantId, prepared.effectId, digestCanonical({ outcome: "connected" })],
+        if (!(await lockLease(client, scope, input.attemptId, prepared.lease))) return "unknown";
+        if (prepared.effectId !== undefined) {
+          const effect = await client.query(
+            `UPDATE sandbox_lifecycle_effects
+                SET state='succeeded',resulting_session_state='running',
+                    provider_receipt_digest=$3,claim_token=NULL,claimed_by=NULL,
+                    claim_expires_at=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND effect_id=$2 AND state='started'
+              RETURNING 1`,
+            [scope.tenantId, prepared.effectId, digestCanonical({ outcome: "connected" })],
+          );
+          const session = await client.query(
+            `UPDATE thread_sandbox_sessions
+                SET state='running',current_effect_id=NULL,updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND session_id=$2 AND generation=$3
+                AND state='resuming' AND current_effect_id=$4`,
+            [
+              scope.tenantId,
+              prepared.row.session_id,
+              Number(prepared.row.generation),
+              prepared.effectId,
+            ],
+          );
+          if (effect.rowCount !== 1 || session.rowCount !== 1)
+            throw new Error("Sandbox resume receipt CAS 冲突");
+        }
+        if (
+          prepared.row.resource_policy_key === (await this.resourcePolicyKey(client, input.scope))
+        )
+          return "ready";
+        await this.retireResourcePolicyGeneration(
+          client,
+          input,
+          { ...prepared.row, state: "running" },
+          prepared.lease,
         );
-        const session = await client.query(
-          `UPDATE thread_sandbox_sessions
-              SET state='running',current_effect_id=NULL,updated_at=clock_timestamp()
-            WHERE tenant_id=$1 AND session_id=$2 AND generation=$3
-              AND state='resuming' AND current_effect_id=$4`,
-          [
-            scope.tenantId,
-            prepared.row.session_id,
-            Number(prepared.row.generation),
-            prepared.effectId,
-          ],
-        );
-        if (effect.rowCount !== 1 || session.rowCount !== 1)
-          throw new Error("Sandbox resume receipt CAS 冲突");
-        return true;
+        return "retired";
       },
     );
   }

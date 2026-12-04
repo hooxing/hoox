@@ -3,6 +3,11 @@ import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
   HISTORY_FILESYSTEM_ROOT_SEGMENT,
+  SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
+  historyFilesystemEntryCollisionName,
+  historyFilesystemEntryName,
+  type CurrentThreadResourceFilesystemCatalog,
+  type ScopedResourceVolumeAccess,
   RESOURCE_FILESYSTEM_ROOT,
   THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT,
   type HistoryFilesystemCatalog,
@@ -23,8 +28,21 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, HTTPMethods } from 
 
 const HTTP_ROOT = "/v1/resource-filesystem";
 
+interface ResourceFilesystemPolicy {
+  readonly cloudDrive: boolean;
+  readonly skillCenter: boolean;
+}
+
 interface ResourceFilesystemHttpDependencies {
+  readonly readFeaturePolicy?: () => Promise<ResourceFilesystemPolicy>;
   readonly catalog: ResourceFilesystemCatalog;
+  readonly currentFiles?: CurrentThreadResourceFilesystemCatalog;
+  readonly scopedVolume?: {
+    resolve(name: string): Promise<ScopedResourceVolumeAccess | undefined>;
+  };
+  readonly scopedThreadId?: string;
+  readonly threadAliases?: ThreadAliases;
+  readonly recheckScopedVolume?: () => Promise<void>;
   readonly blobs: BlobStore;
   readonly capabilities: ResourceFilesystemCapabilityCodec;
   readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
@@ -73,13 +91,17 @@ export function registerResourceFilesystemHttp(
   });
 }
 
+type ThreadAliases = Pick<
+  HistoryFilesystemCatalog,
+  "listThreadIds" | "listThreadFiles" | "resolveThreadFile"
+>;
+
 async function handlePropfind(
   request: FastifyRequest,
   reply: FastifyReply,
-  dependencies: ResourceFilesystemHttpDependencies,
+  configured: ResourceFilesystemHttpDependencies,
 ): Promise<void> {
-  const capability = authorize(request, dependencies.capabilities);
-  await dependencies.teamRuntimeAccess?.requireEnabled(capability.tenantId);
+  const { tenantId, dependencies } = await resolveAccess(request, configured);
   const depth = request.headers.depth ?? "infinity";
   if (depth !== "0" && depth !== "1") {
     void reply
@@ -91,18 +113,28 @@ async function handlePropfind(
     return;
   }
   const segments = requestSegments(request.url);
+  if (
+    segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT &&
+    segments[1] !== undefined &&
+    dependencies.scopedThreadId !== undefined &&
+    segments[1] !== dependencies.scopedThreadId
+  ) {
+    void reply.code(404).send();
+    return;
+  }
+  const policy = await readAccess(dependencies, segments);
   let target: FilesystemNode | undefined;
   let children: readonly FilesystemNode[] = [];
   if (segments.length === 0) {
     target = directoryNode([]);
     if (depth === "1") {
       const [files, history] = await Promise.all([
-        dependencies.catalog.list({ tenantId: capability.tenantId }),
-        dependencies.history?.listRecentDirectories({ tenantId: capability.tenantId }),
+        policy.cloudDrive ? dependencies.catalog.list({ tenantId }) : [],
+        policy.cloudDrive ? dependencies.history?.listRecentDirectories({ tenantId }) : undefined,
       ]);
       children = [
         ...resourceRootChildren(files),
-        ...(dependencies.skills === undefined
+        ...(!policy.skillCenter || dependencies.skills === undefined
           ? []
           : [directoryNode([SKILL_FILESYSTEM_ROOT_SEGMENT])]),
         ...(history === undefined
@@ -116,7 +148,7 @@ async function handlePropfind(
   } else if (segments[0] === SKILL_FILESYSTEM_ROOT_SEGMENT) {
     const resolved = await resolveSkillNode(
       dependencies.skills?.catalog,
-      capability.tenantId,
+      tenantId,
       segments,
       depth === "1",
     );
@@ -125,7 +157,7 @@ async function handlePropfind(
   } else if (segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT) {
     const resolved = await resolveHistoryNode(
       dependencies.history,
-      capability.tenantId,
+      tenantId,
       segments,
       depth === "1",
     );
@@ -133,15 +165,15 @@ async function handlePropfind(
     children = resolved?.children ?? [];
   } else if (segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT) {
     const resolved = await resolveInternalThreadNode(
-      dependencies.history,
-      capability.tenantId,
+      dependencies.threadAliases ?? dependencies.history,
+      tenantId,
       segments,
       depth === "1",
     );
     target = resolved?.target;
     children = resolved?.children ?? [];
   } else {
-    const files = await dependencies.catalog.list({ tenantId: capability.tenantId });
+    const files = await dependencies.catalog.list({ tenantId });
     target = resolveResourceNode(files, segments);
     if (target !== undefined && depth === "1") children = resourceChildren(files, target);
   }
@@ -149,6 +181,7 @@ async function handlePropfind(
     void reply.code(404).send();
     return;
   }
+  await dependencies.recheckScopedVolume?.();
   const nodes = depth === "0" ? [target] : [target, ...children];
   const xml = `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">${nodes
     .map(propfindResponse)
@@ -163,24 +196,40 @@ async function handlePropfind(
 async function handleRead(
   request: FastifyRequest,
   reply: FastifyReply,
-  dependencies: ResourceFilesystemHttpDependencies,
+  configured: ResourceFilesystemHttpDependencies,
 ): Promise<void> {
-  const capability = authorize(request, dependencies.capabilities);
-  await dependencies.teamRuntimeAccess?.requireEnabled(capability.tenantId);
+  const { tenantId, dependencies } = await resolveAccess(request, configured);
   if (request.method === "OPTIONS") {
     void reply.code(204).header("allow", "OPTIONS, PROPFIND, GET, HEAD").header("dav", "1").send();
     return;
   }
   const segments = requestSegments(request.url);
+  if (
+    segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT &&
+    segments[1] !== undefined &&
+    dependencies.scopedThreadId !== undefined &&
+    segments[1] !== dependencies.scopedThreadId
+  ) {
+    void reply.code(404).send();
+    return;
+  }
+  await readAccess(dependencies, segments);
   if (segments[0] === SKILL_FILESYSTEM_ROOT_SEGMENT) {
-    await handleSkillRead(request, reply, dependencies.skills, capability.tenantId, segments);
+    await handleSkillRead(
+      request,
+      reply,
+      dependencies.skills,
+      tenantId,
+      segments,
+      dependencies.recheckScopedVolume,
+    );
     return;
   }
   if (
     segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT ||
     segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT
   ) {
-    await handleHistoryRead(request, reply, dependencies, capability.tenantId, segments);
+    await handleHistoryRead(request, reply, dependencies, tenantId, segments);
     return;
   }
   if (segments.length !== 3) {
@@ -197,7 +246,7 @@ async function handleRead(
     return;
   }
   const file = await dependencies.catalog.resolve({
-    tenantId: capability.tenantId,
+    tenantId,
     resourceId: resource,
     versionId: version,
   });
@@ -205,7 +254,141 @@ async function handleRead(
     void reply.code(404).send();
     return;
   }
-  await sendResourceFile(request, reply, dependencies.blobs, capability.tenantId, file);
+  await sendResourceFile(
+    request,
+    reply,
+    dependencies.blobs,
+    tenantId,
+    file,
+    dependencies.recheckScopedVolume,
+  );
+}
+
+async function resolveAccess(
+  request: FastifyRequest,
+  configured: ResourceFilesystemHttpDependencies,
+) {
+  const capability = authorize(request, configured.capabilities);
+  if (!("kind" in capability) || capability.kind === "host_volume") {
+    if (SCOPED_RESOURCE_VOLUME_NAME_PATTERN.test(capability.tenantId))
+      throw new ResourceFilesystemHttpError(403);
+    await configured.teamRuntimeAccess?.requireEnabled(capability.tenantId);
+    return { tenantId: capability.tenantId, dependencies: configured };
+  }
+  const active = async () => {
+    const value = await configured.scopedVolume?.resolve(capability.name);
+    if (!value) throw new ResourceFilesystemHttpError(403);
+    return value;
+  };
+  const scope = await active();
+  if (!configured.currentFiles) throw new ResourceFilesystemHttpError(403);
+  const current = configured.currentFiles;
+  const { tenantId, threadId } = scope;
+  const scoped = { tenantId, threadId };
+  const history = scope.cloudDrive && scope.historyEnabled ? configured.history : undefined;
+  const readCurrentAliases = async (): Promise<readonly HistoryFilesystemFile[]> => {
+    const files = await current.listCurrentThreadFiles(scoped);
+    const names = new Set(
+      files.flatMap((file) => (file.historyEntryName ? [file.historyEntryName] : [])),
+    );
+    return files.map((file) => {
+      let name = file.historyEntryName;
+      if (name === undefined) {
+        const base = historyFilesystemEntryName(file);
+        let collision = 1;
+        name = base;
+        while (names.has(name)) name = historyFilesystemEntryCollisionName(base, ++collision);
+        names.add(name);
+      }
+      return { ...file, threadId, directoryName: "", entryName: name };
+    });
+  };
+  const catalog: ResourceFilesystemCatalog = scope.cloudDrive
+    ? configured.catalog
+    : {
+        list: () => current.listCurrentThreadFiles(scoped),
+        resolve: (file) => current.resolveCurrentThreadFile({ ...file, ...scoped }),
+      };
+  const skills = configured.skills;
+  const required = scope.agentSkillPackages;
+  const skillProjection: ResourceFilesystemHttpDependencies["skills"] =
+    skills === undefined || required === undefined
+      ? skills
+      : {
+          contents: skills.contents,
+          catalog: {
+            listDirectory: async ({ segments }) => {
+              const [key, version] = segments;
+              if (key === undefined)
+                return [...new Set(required.map(([name]) => name))].map((name) => ({
+                  kind: "directory" as const,
+                  name,
+                }));
+              const versions = required.filter(([name]) => name === key).map(([, value]) => value);
+              if (version === undefined)
+                return versions.length
+                  ? versions.map((name) => ({ kind: "directory" as const, name }))
+                  : undefined;
+              if (!versions.includes(version)) return undefined;
+              return skills.catalog.listDirectory({ tenantId, segments });
+            },
+            resolveFile: ({ segments }) =>
+              required.some(([key, version]) => segments[0] === key && segments[1] === version)
+                ? skills.catalog.resolveFile({ tenantId, segments })
+                : Promise.resolve(undefined),
+          },
+        };
+  const dependencies: ResourceFilesystemHttpDependencies = {
+    ...configured,
+    catalog,
+    scopedThreadId: threadId,
+    readFeaturePolicy: () => Promise.resolve({ cloudDrive: true, skillCenter: true }),
+    recheckScopedVolume: async () => {
+      await active();
+    },
+    ...(skillProjection === undefined ? {} : { skills: skillProjection }),
+    history: {
+      listRecentDirectories: async () => (await history?.listRecentDirectories({ tenantId })) ?? [],
+      resolveDirectory: async ({ directoryName }) =>
+        history?.resolveDirectory({ tenantId, directoryName }),
+      resolveHistoryFile: async ({ directoryName, entryName }) =>
+        history?.resolveHistoryFile({ tenantId, directoryName, entryName }),
+      listThreadIds: async () => history?.listThreadIds({ tenantId }),
+      listThreadFiles: async ({ threadId: candidate }) =>
+        history?.listThreadFiles({ tenantId, threadId: candidate }),
+      resolveThreadFile: async ({ threadId: candidate, entryName }) =>
+        history?.resolveThreadFile({ tenantId, threadId: candidate, entryName }),
+    },
+    threadAliases: {
+      listThreadIds: async () => [threadId],
+      listThreadFiles: async ({ threadId: candidate }) =>
+        candidate === threadId ? readCurrentAliases() : undefined,
+      resolveThreadFile: async ({ threadId: candidate, entryName }) =>
+        candidate === threadId
+          ? (await readCurrentAliases()).find((item) => item.entryName === entryName)
+          : undefined,
+    },
+  };
+  return { tenantId, dependencies };
+}
+
+async function readAccess(
+  dependencies: ResourceFilesystemHttpDependencies,
+  segments: readonly string[],
+): Promise<ResourceFilesystemPolicy> {
+  const policy = (await dependencies.readFeaturePolicy?.()) ?? {
+    cloudDrive: true,
+    skillCenter: true,
+  };
+  const root = segments[0];
+  // 旧 Tenant 凭据不包含 Thread/Agent，不能用请求路径自行声明更窄权限。
+  if (
+    root === SKILL_FILESYSTEM_ROOT_SEGMENT
+      ? !policy.skillCenter
+      : root !== undefined && !policy.cloudDrive
+  )
+    throw new ResourceFilesystemHttpError(403);
+  return policy;
 }
 
 async function handleHistoryRead(
@@ -236,7 +419,7 @@ async function handleHistoryRead(
     segments.length === 4 &&
     segments[2] === "files"
   ) {
-    file = await history.resolveThreadFile({
+    file = await (dependencies.threadAliases ?? history).resolveThreadFile({
       tenantId,
       threadId: segments[1] ?? "",
       entryName: segments[3] ?? "",
@@ -245,7 +428,12 @@ async function handleHistoryRead(
     const resolved =
       segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT
         ? await resolveHistoryNode(history, tenantId, segments, false)
-        : await resolveInternalThreadNode(history, tenantId, segments, false);
+        : await resolveInternalThreadNode(
+            dependencies.threadAliases ?? history,
+            tenantId,
+            segments,
+            false,
+          );
     void reply.code(resolved === undefined ? 404 : 405).send();
     return;
   }
@@ -253,7 +441,14 @@ async function handleHistoryRead(
     void reply.code(404).send();
     return;
   }
-  await sendResourceFile(request, reply, dependencies.blobs, tenantId, file);
+  await sendResourceFile(
+    request,
+    reply,
+    dependencies.blobs,
+    tenantId,
+    file,
+    dependencies.recheckScopedVolume,
+  );
 }
 
 async function sendResourceFile(
@@ -262,12 +457,19 @@ async function sendResourceFile(
   blobs: BlobStore,
   tenantId: TenantId,
   file: ResourceFilesystemFile,
+  recheck?: () => Promise<void>,
 ): Promise<void> {
-  await sendFile(request, reply, fileMetadata(file), async () => {
-    const bytes = await blobs.getBytes({ tenantId }, stableBlob(file));
-    if (bytes.byteLength !== file.sizeBytes) throw new Error("Resource 文件内容大小不一致");
-    return bytes;
-  });
+  await sendFile(
+    request,
+    reply,
+    fileMetadata(file),
+    async () => {
+      const bytes = await blobs.getBytes({ tenantId }, stableBlob(file));
+      if (bytes.byteLength !== file.sizeBytes) throw new Error("Resource 文件内容大小不一致");
+      return bytes;
+    },
+    recheck,
+  );
 }
 async function handleSkillRead(
   request: FastifyRequest,
@@ -275,6 +477,7 @@ async function handleSkillRead(
   dependencies: ResourceFilesystemHttpDependencies["skills"],
   tenantId: TenantId,
   segments: readonly string[],
+  recheck?: () => Promise<void>,
 ): Promise<void> {
   if (dependencies === undefined) {
     void reply.code(404).send();
@@ -291,20 +494,26 @@ async function handleSkillRead(
     return;
   }
   assertSkillFilesystemFile(file);
-  await sendFile(request, reply, file, async () => {
-    const bytes =
-      file.source.kind === "inline"
-        ? file.source.body
-        : await dependencies.contents.read({
-            blobRef: file.source.blobRef,
-            expectedDigest: file.contentDigest,
-            expectedSizeBytes: file.sizeBytes,
-          });
-    if (bytes.byteLength !== file.sizeBytes || sha256(bytes) !== file.contentDigest) {
-      throw new Error("Skill 文件内容完整性校验失败");
-    }
-    return bytes;
-  });
+  await sendFile(
+    request,
+    reply,
+    file,
+    async () => {
+      const bytes =
+        file.source.kind === "inline"
+          ? file.source.body
+          : await dependencies.contents.read({
+              blobRef: file.source.blobRef,
+              expectedDigest: file.contentDigest,
+              expectedSizeBytes: file.sizeBytes,
+            });
+      if (bytes.byteLength !== file.sizeBytes || sha256(bytes) !== file.contentDigest) {
+        throw new Error("Skill 文件内容完整性校验失败");
+      }
+      return bytes;
+    },
+    recheck,
+  );
 }
 
 async function sendFile(
@@ -312,12 +521,16 @@ async function sendFile(
   reply: FastifyReply,
   file: FilesystemFileMetadata,
   read: () => Promise<Uint8Array>,
+  recheck?: () => Promise<void>,
 ): Promise<void> {
   const range = parseRange(request.headers.range, file.sizeBytes);
   if (range === "invalid") {
     void reply.code(416).header("content-range", `bytes */${file.sizeBytes}`).send();
     return;
   }
+  await recheck?.();
+  const bytes = request.method === "HEAD" ? undefined : await read();
+  if (bytes !== undefined) await recheck?.();
   const start = range?.start ?? 0;
   const end = range?.end ?? Math.max(0, file.sizeBytes - 1);
   const length = file.sizeBytes === 0 ? 0 : end - start + 1;
@@ -331,11 +544,10 @@ async function sendFile(
     .type(file.mediaType);
   if (range !== undefined)
     void reply.header("content-range", `bytes ${start}-${end}/${file.sizeBytes}`);
-  if (request.method === "HEAD") {
+  if (bytes === undefined) {
     void reply.send();
     return;
   }
-  const bytes = await read();
   void reply.send(Buffer.from(bytes.subarray(start, start + length)));
 }
 
@@ -356,7 +568,7 @@ function authorize(request: FastifyRequest, codec: ResourceFilesystemCapabilityC
 }
 
 export class ResourceFilesystemHttpError extends Error {
-  constructor(readonly statusCode: 401 | 404) {
+  constructor(readonly statusCode: 401 | 403 | 404) {
     super("RESOURCE_FILESYSTEM_HTTP_ERROR");
     this.name = "ResourceFilesystemHttpError";
   }
@@ -493,7 +705,7 @@ async function resolveHistoryNode(
 }
 
 async function resolveInternalThreadNode(
-  catalog: HistoryFilesystemCatalog | undefined,
+  catalog: ThreadAliases | undefined,
   tenantId: TenantId,
   segments: readonly string[],
   includeChildren: boolean,

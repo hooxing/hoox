@@ -2,7 +2,11 @@
 export * from "../model-wire-trace-read.js";
 export * from "../pg-local-account.js";
 export * from "../pg-personal-history.js";
-export { readCloudDriveGate } from "../pg-user-app-features.js";
+export {
+  readCloudDriveGate,
+  readSandboxResourceAccess,
+  readUserAppFeatures,
+} from "../pg-user-app-features.js";
 export * from "../pg-personalization-settings.js";
 export * from "../pg-resource-filesystem.js";
 export type {
@@ -19,3 +23,4 @@ export * from "../pg-thread-input.js";
 export * from "../pg-thread-title-generation.js";
 export * from "../resource-upload-adapter.js";
 export * from "../thread-continuity.js";
+export * from "../pg-sandbox-resource-volumes.js";

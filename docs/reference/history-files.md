@@ -33,7 +33,7 @@
 
 ## 数据与 Provider
 
-PostgreSQL 保存目录、所有权和不可变版本事实，S3 兼容存储保存 Blob。CubeSandbox 通过受控 Volume 读取 ResourceFS；E2B 由 Worker 物化同一能力范围的固定快照。Sandbox 不是文件事实源，丢失或重建后必须从持久事实恢复。
+PostgreSQL 保存目录、所有权和不可变版本事实，S3 兼容存储保存 Blob。CubeSandbox 通过受控 Volume 读取 ResourceFS；没有对话身份的旧 Tenant Volume 在云盘或技能中心关闭时，会拒绝对应类别的目录和文件读取请求。E2B 与腾讯云 AGS 由 Worker 物化固定快照：云盘不开放时仅物化当前对话附件和交付物；技能中心关闭时只物化 Agent 快照中的精确技能版本，不物化市场目录。Sandbox 不是文件事实源，丢失或重建后必须从持久事实恢复。
 
 ## 跨空间规则
 

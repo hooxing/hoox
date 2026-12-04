@@ -11,7 +11,10 @@ export const MAX_DIRECT_IMAGE_INPUT_BYTES = 32 * 1024 * 1024;
  */
 export class BlobPromptImageLoader implements PromptImageLoaderPort {
   constructor(
-    private readonly catalog: CurrentThreadResourceFilesystemCatalog,
+    private readonly catalog: Pick<
+      CurrentThreadResourceFilesystemCatalog,
+      "resolveCurrentThreadFile"
+    >,
     private readonly blobs: BlobStore,
     private readonly maxTotalBytes = MAX_DIRECT_IMAGE_INPUT_BYTES,
   ) {

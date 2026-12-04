@@ -104,6 +104,7 @@ import {
   PgScheduledTaskRepository,
   scheduledTaskInputText,
 } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
@@ -120,6 +121,7 @@ import {
   PgTeamRuntimeAccess,
   PgUserAppFeatureSettingsRepository,
   readSkillCenterGate,
+  readSandboxResourceAccess,
   readUserAppFeatures,
 } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import {
@@ -6114,6 +6116,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await expect(
         enqueue("run_disabled_tenant_skill", { invocationName: "notes", args: "" }),
       ).rejects.toMatchObject({ feature: "skillCenter" });
+      const filesystem = new PgSkillFilesystemCatalog(runtimePool);
+      await expect(filesystem.listAgentPackages(scope)).resolves.toEqual([["review", "1.0.0"]]);
+      await expect(
+        filesystem.listAgentPackages({ ...scope, threadId: "another-thread" }),
+      ).resolves.toEqual([]);
       const visible = await readSkills(scope.runId);
       expect(visible).toMatchObject({
         items: skills.items.filter(({ source }) => source === "agent"),
@@ -12218,8 +12225,24 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       expect(updates.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
       expect(await repo.read(operatorId)).toEqual({ ...first, generation: 2 });
       await expect(readUserAppFeatures(appPool)).resolves.toEqual(command.features);
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "0",
+        cloudDrive: true,
+        skillCenter: true,
+      });
+      const narrowed = await repo.save(operatorId, {
+        ...command,
+        requestId: "features_command_04",
+        expectedGeneration: 2,
+        features: { ...command.features, cloudDrive: false, skillCenter: false },
+      });
+      await expect(readSandboxResourceAccess(appPool)).resolves.toEqual({
+        generation: "1",
+        cloudDrive: false,
+        skillCenter: false,
+      });
       await expect(down()).rejects.toMatchObject({ cause: { code: "P0001" } });
-      await expect(repo.read(operatorId)).resolves.toEqual({ ...first, generation: 2 });
+      await expect(repo.read(operatorId)).resolves.toEqual(narrowed);
     } finally {
       await controlPool.end();
       await appPool.end();

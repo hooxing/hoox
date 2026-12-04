@@ -30,6 +30,7 @@ import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
 import { PgPlaygroundRepository } from "./pg-playground.js";
 import { PgResourceFilesystemCatalog } from "./pg-resource-filesystem.js";
+import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import {
   PgResourceCatalog,
   PgResourcePromotionRepository,
@@ -48,7 +49,7 @@ import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js"
 import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
-import { PgTeamRuntimeAccess } from "./pg-user-app-features.js";
+import { PgTeamRuntimeAccess, readUserAppFeatures } from "./pg-user-app-features.js";
 import type {
   ArchiveThreadCommandPort,
   CoreRepositories,
@@ -125,6 +126,7 @@ export interface ApiPersistenceRuntime {
   readonly teamInvitations?: PgTeamLinkInvitationRepository;
   readonly teamInvitationMailOutbox?: PgTeamInvitationMailOutbox;
   readonly teamRuntimeAccess: PgTeamRuntimeAccess;
+  userAppFeatures(): ReturnType<typeof readUserAppFeatures>;
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
@@ -134,6 +136,7 @@ export interface ApiPersistenceRuntime {
   readonly resourceCatalog: PgResourceCatalog;
   readonly resourceUploads: PgResourceUploadRepository;
   readonly resourceFilesystem: PgResourceFilesystemCatalog;
+  readonly sandboxResourceVolumes: PgSandboxResourceVolumes;
   readonly threadContinuity: ThreadContinuityReadPort;
   readonly skillCenter: PgSkillCenterRepository;
   readonly skillFilesystem: PgSkillFilesystemCatalog;
@@ -167,6 +170,7 @@ export function createApiPersistenceRuntime(
   return Object.freeze({
     repositories: new PgCoreRepositories(pool),
     teamRuntimeAccess: new PgTeamRuntimeAccess(pool),
+    userAppFeatures: () => readUserAppFeatures(pool),
     clientToolResults: new PgClientToolResults(pool),
     evaluationCommand: new PgEvaluationCommand(pool),
     evaluationCommandWithAttachments(attachments: EvaluationProtectedAttachmentMaterializer) {
@@ -213,6 +217,7 @@ export function createApiPersistenceRuntime(
     resourceCatalog: new PgResourceCatalog(pool),
     resourceUploads: new PgResourceUploadRepository(pool),
     resourceFilesystem: new PgResourceFilesystemCatalog(pool),
+    sandboxResourceVolumes: new PgSandboxResourceVolumes(pool),
     threadContinuity: new PgThreadContinuityReadRepository(pool),
     skillCenter: new PgSkillCenterRepository(pool),
     skillFilesystem: new PgSkillFilesystemCatalog(pool),

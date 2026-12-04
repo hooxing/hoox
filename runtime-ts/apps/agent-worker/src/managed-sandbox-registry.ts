@@ -1,16 +1,16 @@
 import type { ResolvedSandboxProfile } from "@hoox/admin-control";
-import { CubeTenantResourceVolume } from "@hoox/sandbox";
 import {
   CubeSandboxSessionRegistry,
   E2BSandboxSessionRegistry,
   TencentAgsSandboxSessionRegistry,
+  type ScopedCubeVolumePort,
 } from "./production-worker-runtime.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
 
 export function createManagedSandboxRegistry(
   profile: ResolvedSandboxProfile,
-  resourceVolumeDriver: string,
   materializer?: SandboxResourceFilesystemMaterializerPort,
+  createCubeVolume?: (options: { apiUrl: string; apiKey: string | null }) => ScopedCubeVolumePort,
 ) {
   const { providerKey, endpoint, policy } = profile.configuration;
   if (providerKey === "cube") {
@@ -26,12 +26,8 @@ export function createManagedSandboxRegistry(
       policy.templateId,
       policy.sessionTtlSeconds,
       policy.lifecycleTimeoutMs,
-      new CubeTenantResourceVolume({
-        apiUrl: endpoint,
-        apiKey: profile.apiKey ?? null,
-        driver: resourceVolumeDriver,
-        requestTimeoutMs: policy.operationTimeoutMs,
-      }),
+      materializer,
+      createCubeVolume?.({ apiUrl: endpoint, apiKey: profile.apiKey ?? null }),
     );
   }
   if (!profile.apiKey) throw new Error("托管沙箱凭据缺失");

@@ -771,7 +771,6 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       { threadSandboxSessionReuseEnabled: true },
     );
     h.persistence.threadSandboxHandoffRunId = runId("agent-kill-follow-up");
-    h.threadSandboxes.queuedFollowUp = true;
     await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
     expect(h.revisions.verifyCount).toBe(1);
     expect(h.threadSandboxes.terminalReceipts).toEqual([
@@ -810,7 +809,6 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
 
-    expect(h.threadSandboxes.queuedFollowUpChecks).toBe(1);
     expect(h.revisions.verifyCount).toBe(1);
     expect(
       h.persistence.mutationCommands.some((mutation) =>
@@ -819,38 +817,26 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     ).toBe(true);
   });
 
-  it("已有排队 follow-up 时推迟快照，Sandbox 连同文件交接给下一个 Run", async () => {
+  it("已有排队 follow-up 也先快照 Workspace，再交接 Sandbox", async () => {
     const h = sandboxHarness([new ScriptedAgentSession(successfulEvents)], fakeSeed(), {
       threadSandboxSessionReuseEnabled: true,
     });
-    h.threadSandboxes.queuedFollowUp = true;
 
+    h.persistence.threadSandboxHandoffRunId = runId("snapshot-follow-up");
     await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
 
-    expect(h.revisions.verifyCount).toBe(0);
+    expect(h.revisions.verifyCount).toBe(1);
     expect(
       h.persistence.mutationCommands.some((mutation) =>
         mutation.idempotencyKey.endsWith("/stage/workspace-verified"),
       ),
-    ).toBe(false);
+    ).toBe(true);
     const terminal = h.persistence.mutationCommands.find((mutation) =>
       mutation.idempotencyKey.endsWith("/final/succeeded"),
     );
-    expect(terminal?.workspaceChange).toBeUndefined();
     expect(terminal?.threadSandboxTerminal).toMatchObject({
       sessionId: h.threadSandboxes.lease.sessionId,
     });
-  });
-
-  it("follow-up 查询失败时照常快照，不因性能提示丢失 Workspace", async () => {
-    const h = sandboxHarness([new ScriptedAgentSession(successfulEvents)], fakeSeed(), {
-      threadSandboxSessionReuseEnabled: true,
-    });
-    h.threadSandboxes.queuedFollowUp = "unavailable";
-
-    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
-
-    expect(h.revisions.verifyCount).toBe(1);
   });
 
   it("主模型命中输出上限后只续跑一次，并以独立 model_continue 许可完成任务", async () => {

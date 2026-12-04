@@ -587,7 +587,6 @@ describe("Sandbox 开发执行预检", () => {
       "template-development-preflight",
       120,
       90_000,
-      { ensure: vi.fn(), probe: vi.fn(async () => undefined) },
     );
     const probe = vi.spyOn(registry.gateway, "probe").mockResolvedValue();
     const command = vi.fn(async () => ({
@@ -642,20 +641,20 @@ describe("Sandbox 开发执行预检", () => {
 });
 
 describe("生产 Workspace revision 安全下限", () => {
-  it("Sandbox 只在附件要求 ResourceFS 时确保 Tenant Cube Volume 并绑定 /resources", async () => {
-    const ensure = vi.fn(async () => ({
-      name: "tenant-worker-loop",
-      path: "/resources" as const,
-    }));
+  it("Cube 新建和恢复挂载按需受限卷，不预加载文件或在清理时装配数据", async () => {
+    const materialize = vi.fn(async () => undefined);
+    const mount = { name: `rfs3-${"a".repeat(64)}`, path: "/resources" as const };
+    const ensure = vi.fn(async () => mount);
     const registry = new CubeSandboxSessionRegistry(
       { apiUrl: "http://127.0.0.1:18080" },
-      "template-resource-volume",
+      "template-resource-snapshot",
       120,
       90_000,
+      { materialize },
       { ensure, probe: async () => undefined },
     );
     const sandbox = {
-      id: "sandbox-resource-volume",
+      id: "sandbox-resource-snapshot",
       command: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
       runCode: async () => ({ stdout: [], stderr: [] }),
       readFile: async () => "",
@@ -664,38 +663,33 @@ describe("生产 Workspace revision 安全下限", () => {
       kill: async () => undefined,
     };
     const create = vi.spyOn(registry.gateway, "create").mockResolvedValue(sandbox);
+    vi.spyOn(registry.gateway, "connect").mockResolvedValue(sandbox);
     const scope = claim().scope as ExecutionScope;
+    const signal = new AbortController().signal;
+    const input = { scope, signal, registryId: "registry-snapshot" };
 
     await expect(
-      registry.acquire({
-        scope,
-        signal: new AbortController().signal,
-        requiresResourceFilesystem: true,
-      }),
+      registry.create({ ...input, requiresResourceFilesystem: false }),
     ).resolves.toMatchObject({ outcome: "ready" });
-
-    expect(ensure).toHaveBeenCalledWith({ tenantId: scope.tenantId, signal: expect.anything() });
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        volumeMounts: [{ name: "tenant-worker-loop", path: "/resources" }],
-      }),
-      expect.objectContaining({ timeoutMs: 90_000 }),
-    );
-
-    ensure.mockClear();
-    create.mockClear();
+    expect(materialize).not.toHaveBeenCalled();
     await expect(
-      registry.acquire({
-        scope,
-        signal: new AbortController().signal,
-        requiresResourceFilesystem: false,
-      }),
+      registry.create({ ...input, requiresResourceFilesystem: true }),
     ).resolves.toMatchObject({ outcome: "ready" });
-    expect(ensure).not.toHaveBeenCalled();
-    expect(create).toHaveBeenCalledWith(
-      expect.not.objectContaining({ volumeMounts: expect.anything() }),
-      expect.objectContaining({ timeoutMs: 90_000 }),
-    );
+    expect(create.mock.calls.map(([call]) => call.volumeMounts)).toEqual([undefined, [mount]]);
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(scope, signal);
+    expect(materialize).not.toHaveBeenCalled();
+    const resume = {
+      ...input,
+      providerKey: "cube" as const,
+      providerSandboxId: sandbox.id,
+      requiresResourceFilesystem: true,
+    };
+    await expect(registry.connect(resume)).resolves.toMatchObject({ outcome: "ready" });
+    expect(materialize).not.toHaveBeenCalled();
+    await expect(registry.connect({ ...resume, forCleanup: true })).resolves.toMatchObject({
+      outcome: "ready",
+    });
+    expect(materialize).not.toHaveBeenCalled();
   });
 
   it("Sandbox 创建显式使用 lifecycle 超时，不被 Gateway 的五秒普通操作上限截断", async () => {
@@ -728,62 +722,7 @@ describe("生产 Workspace revision 安全下限", () => {
     expect(create).toHaveBeenCalledWith(expect.anything(), { signal, timeoutMs: 90_000 });
   });
 
-  it("Thread Sandbox 仅按显式附件需求挂载 ResourceFS", async () => {
-    const ensure = vi.fn(async () => ({
-      name: "tenant-thread-resource",
-      path: "/resources" as const,
-    }));
-    const registry = new CubeSandboxSessionRegistry(
-      { apiUrl: "http://127.0.0.1:18080" },
-      "template-thread-resource",
-      120,
-      90_000,
-      { ensure, probe: async () => undefined },
-    );
-    const create = vi.spyOn(registry.gateway, "create").mockImplementation(async () => ({
-      id: `sandbox-thread-resource-${create.mock.calls.length}`,
-      command: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
-      runCode: async () => ({ stdout: [], stderr: [] }),
-      readFile: async () => "",
-      writeFile: async () => undefined,
-      pause: async () => undefined,
-      kill: async () => undefined,
-    }));
-    const scope = claim().scope as ExecutionScope;
-    const signal = new AbortController().signal;
-
-    await expect(
-      registry.create({
-        scope,
-        registryId: "thread-registry-without-resource",
-        signal,
-        requiresResourceFilesystem: false,
-      }),
-    ).resolves.toMatchObject({ outcome: "ready" });
-    expect(ensure).not.toHaveBeenCalled();
-    expect(create).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ volumeMounts: expect.anything() }),
-      expect.anything(),
-    );
-
-    await expect(
-      registry.create({
-        scope,
-        registryId: "thread-registry-with-resource",
-        signal,
-        requiresResourceFilesystem: true,
-      }),
-    ).resolves.toMatchObject({ outcome: "ready" });
-    expect(ensure).toHaveBeenCalledTimes(1);
-    expect(create).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        volumeMounts: [{ name: "tenant-thread-resource", path: "/resources" }],
-      }),
-      expect.anything(),
-    );
-  });
-
-  it("附件要求 ResourceFS 但未配置 Volume provider 时失败关闭", async () => {
+  it("附件要求 ResourceFS 但未配置快照物化器 时失败关闭", async () => {
     const registry = new CubeSandboxSessionRegistry(
       { apiUrl: "http://127.0.0.1:18080" },
       "template-resource-required",
@@ -1160,7 +1099,6 @@ describe("生产 Workspace revision 安全下限", () => {
       "base",
       3600,
       90000,
-      undefined,
       { materialize: async () => undefined },
       { initialize: async () => undefined },
     );
@@ -1216,7 +1154,6 @@ describe("生产 Workspace revision 安全下限", () => {
       "base",
       3_600,
       90_000,
-      undefined,
       undefined,
       {
         initialize: async () => {
@@ -1278,7 +1215,6 @@ describe("生产 Workspace revision 安全下限", () => {
       "base",
       120,
       90_000,
-      undefined,
       { materialize },
     );
     const signal = new AbortController().signal;

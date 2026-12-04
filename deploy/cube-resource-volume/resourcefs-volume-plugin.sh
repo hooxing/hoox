@@ -151,7 +151,16 @@ case "$OP" in
     ensure_directory "$log_base"
     ensure_directory "$log_root"
 
-    capability_body="$(printf '{"v":2,"tenantId":"%s"}' "$VOLUME_ID" | base64 | tr -d '\n=' | tr '+/' '-_')"
+    if [[ "$VOLUME_ID" =~ ^rfs3-[0-9a-f]{64}$ ]]; then
+      capability_json="$(printf '{"v":3,"name":"%s"}' "$VOLUME_ID")"
+      dir_cache_time=0s
+      vfs_cache_mode=off
+    else
+      capability_json="$(printf '{"v":2,"tenantId":"%s"}' "$VOLUME_ID")"
+      dir_cache_time=30s
+      vfs_cache_mode=full
+    fi
+    capability_body="$(printf '%s' "$capability_json" | base64 | tr -d '\n=' | tr '+/' '-_')"
     capability_signature="$(printf '%s' "$capability_body" | openssl dgst -sha256 -hmac "$RESOURCE_FILESYSTEM_SIGNING_KEY" -binary | base64 | tr -d '\n=' | tr '+/' '-_')"
     capability="${capability_body}.${capability_signature}"
     endpoint="${RESOURCE_FILESYSTEM_ENDPOINT%/}"
@@ -176,9 +185,9 @@ case "$OP" in
         "$RESOURCEFS_RCLONE_BIN" mount resourcefs: "$volume_root" \
           --read-only \
           --allow-other \
-          --dir-cache-time 30s \
+          --dir-cache-time "$dir_cache_time" \
           --poll-interval 0 \
-          --vfs-cache-mode full \
+          --vfs-cache-mode "$vfs_cache_mode" \
           --vfs-cache-max-size 2G \
           --vfs-cache-max-age 24h \
           --cache-dir "$cache_root" \

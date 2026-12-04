@@ -27,9 +27,9 @@
 
 ## D05：统一规范 JSON 摘要（2026-12-04）
 
-- [当前契约](persistence-and-database.md#规范-json-与摘要)以 `@hoox/domain` 负责唯一通用编码；#195 的黄金向量改为固定统一字节，保留外部工具 Schema 和 PTC 的字段预处理，并新增源码归属检查。
-- 追加数据库迁移回填可重算的摘要，清理临时幂等回执，阻止旧许可重新授权和旧 Rollout 恢复，不改历史迁移。Demo 保留管理员、示例 Agent、对话与文件；升级可见变化见[保留数据卷升级](../operations/demo-cd.md#保留数据卷升级)。
-- 本地 PostgreSQL 17 受限角色验证核心持久化、Rollout、Run Worker、waiting 恢复和 Artifact，共 279 个用例通过。升级夹具验证 Agent、外部工具与历史摘要回填、回执失效、旧许可拒绝及 `FORCE RLS` 恢复；waiting 恢复同时拒绝取得新领取和使用升级前领取。
+- [当前契约](persistence-and-database.md#规范-json-与摘要)以 `@hoox/domain` 负责唯一通用编码；#195 的黄金向量改为固定统一字节，保留外部工具 Schema 和 PTC 的字段预处理，并新增覆盖 TS、JS 和脚本中 `JSON.stringify` 摘要数据流的源码归属检查。
+- 追加数据库迁移回填可重算的摘要，清理临时幂等回执，阻止旧许可重新授权和旧 Rollout 恢复，不改历史迁移。追加配置修订及有效评审钉选的回填，保留品牌审计和已提交的 Thread 输入，只淘汰旧 API 重放键。Demo 保留管理员、示例 Agent、对话与文件；升级可见变化见[保留数据卷升级](../operations/demo-cd.md#保留数据卷升级)。
+- 本地 PostgreSQL 17 受限角色验证核心持久化、Rollout、Run Worker、waiting 恢复和 Artifact，共 279 个用例通过。升级夹具验证 Agent、外部工具与历史摘要回填、回执失效、旧许可拒绝及 `FORCE RLS` 恢复；waiting 恢复同时拒绝取得新领取和使用升级前领取。PTC 黄金用例固定混合大小写 SDK 序列；旧工具身份明确报告需重建 Attempt。
 
 ## D03 第 1 批：内部包入口（2026-12-04）
 

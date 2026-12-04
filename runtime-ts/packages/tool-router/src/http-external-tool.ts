@@ -231,6 +231,7 @@ export function createHttpExternalToolTransport(
         opaqueId(identityKey, "run", input.callContext.runId),
       ];
       const timestamp = String(Date.now());
+      // 线上签名绑定实际请求体的 SHA-256，不重新编码 JSON。
       const signature = createHmac(
         "sha256",
         deriveHttpToolSigningKey(input.credential, input.tool.toolVersionId),

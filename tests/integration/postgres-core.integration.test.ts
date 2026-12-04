@@ -8238,7 +8238,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     try {
       const migrations = await loadMigrations();
       const cutover = migrations.find((migration) => migration.name === "unify_canonical_json");
-      if (cutover === undefined) throw new Error("缺少规范摘要迁移");
+      const commandCutover = migrations.find(
+        (migration) => migration.name === "canonical_command_digests",
+      );
+      if (cutover === undefined || commandCutover === undefined)
+        throw new Error("缺少规范摘要迁移");
       for (const migration of migrations.filter(({ version }) => version < cutover.version)) {
         for (const direction of ["up", "down"]) {
           const filename = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
@@ -8275,6 +8279,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run',1,now()+interval '5 minutes');
         INSERT INTO run_claims(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at)
           VALUES ('canonical_tenant','canonical_attempt','canonical_run','canonical_thread','canonical_workspace','canonical_run','worker','canonical_claim',1,1,now()+interval '5 minutes');
+        INSERT INTO runtime_rollout_streams(tenant_id,thread_id,run_id,attempt_id,workspace_id,root_run_id,
+          agent_thread_id,model_id,model_compatibility_hash,prompt_policy_hash,tool_schema_hash,skill_manifest_hash)
+          VALUES ('canonical_tenant','canonical_thread','canonical_run','canonical_attempt','canonical_workspace',
+            'canonical_run','canonical_ptc_root','canonical-model',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64));
         INSERT INTO external_effect_permits(tenant_id,permit_id,attempt_id,effect,call_id,tool_name,args_digest,attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,expires_at)
           VALUES ('canonical_tenant','canonical_permit','canonical_attempt','model_start','model','model',repeat('a',64),1,'canonical_claim',1,'canonical_run',1,now()+interval '5 minutes');
         INSERT INTO mutation_receipts(tenant_id,attempt_id,run_id,idempotency_key,command_digest,previous_attempt_version,attempt_version,receipt,result_snapshot,database_now)
@@ -8282,6 +8290,53 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         INSERT INTO runtime_subagent_conversations(tenant_id,thread_id,agent_thread_id,canonical_path,task,current_task,enabled_tools,tool_manifest_digest,fork_turns,turn_ordinal,history,history_digest)
           VALUES ('canonical_tenant','canonical_thread','canonical_child','/root/child','示例任务','示例任务','[]',repeat('c',64),'none',1,
             jsonb_build_object('schemaVersion',1,'projectionSchemaVersion',1,'throughSequence',1,'messages','[{"sequence":1,"role":"user","text":"示例历史","timestamp":1}]'::jsonb,'digest',repeat('a',64)),repeat('a',64));
+      `);
+      const provider = {
+        providerKey: "canonical-provider",
+        displayName: "评审 Provider",
+        protocol: "openai-compatible",
+        baseUrl: "https://review.example.invalid/v1",
+        defaultModelId: "canonical-model",
+        credential: new ModelProviderCredentialCipher(
+          "placeholder-test-key-at-least-32-characters",
+        ).encrypt("canonical-provider", "placeholder-key"),
+        models: [
+          {
+            id: "canonical-model",
+            name: "模型",
+            enabled: true,
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 8192,
+            maxTokens: 256,
+          },
+        ],
+      };
+      await seed.query(
+        `INSERT INTO admin_control_config_revisions(object_kind,object_key,revision,configuration,configuration_digest,created_by)
+          VALUES('model_provider','canonical-provider',1,$1::jsonb,repeat('a',64),'canonical_user'),
+                ('model_provider','canonical-provider',2,$1::jsonb,repeat('d',64),'canonical_user')`,
+        [JSON.stringify(provider)],
+      );
+      await seed.query(`
+        INSERT INTO agent_evaluation_suites(id,definition_id,name,created_by)
+          VALUES ('canonical_review','agent_default','评审','canonical_user'),
+                 ('canonical_stale','agent_default','旧钉选','canonical_user');
+        INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
+          SELECT id,jsonb_build_object('providerKey','canonical-provider','providerRevision',1,
+            'providerDigest',repeat(CASE WHEN id='canonical_review' THEN 'a' ELSE 'b' END,64),
+            'modelId','canonical-model'),'保持原评审规则'
+          FROM agent_evaluation_suites WHERE id IN ('canonical_review','canonical_stale');
+        INSERT INTO admin_control_commands(actor_user_id,idempotency_key,request_digest,response)
+          VALUES ('canonical_user','legacy-control',repeat('a',64),'{}');
+        INSERT INTO api_idempotency_records(tenant_id,user_id,operation,idempotency_key,request_hash,run_id)
+          VALUES ('canonical_tenant','canonical_user','run.create','legacy-client',repeat('a',64),'canonical_run');
+        INSERT INTO platform_branding_audits(request_id,actor_user_id,input_digest,generation)
+          VALUES ('legacy-brand','canonical_user',repeat('a',64),0);
+        INSERT INTO thread_input_receipts(tenant_id,thread_id,receipt_id,client_request_id,request_digest,
+          requested_mode,state,disposition,queued_run_id,queue_sequence,input_sequence,input_text,body_digest,body_size_bytes)
+          VALUES ('canonical_tenant','canonical_thread','canonical_receipt','legacy-client',repeat('a',64),
+            'follow_up','pending','queued','canonical_run',1,1,'demo text',repeat('b',64),9);
       `);
       const {
         rows: [snapshot],
@@ -8291,13 +8346,17 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(snapshot?.revision_digest).toBe(
         "2797a0554a1733f1c0f48634fd0908b5e2e13bc66e480e15c61b21732547f302",
       );
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(cutover.version);
+      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
+        commandCutover.version,
+      );
       const {
         rows: [persisted],
       } = await seed.query(`
         SELECT s.content,s.revision_digest,r.content_digest,t.title,t.created_by_user_id,
           v.input_schema,v.input_schema_digest,x.initial_projection,x.initial_projection_digest,
           c.history,c.history_digest,p.args_digest,p.legacy_args_digest,
+          (SELECT legacy_compatibility_digest FROM runtime_rollout_streams WHERE attempt_id='canonical_attempt') AS rollout_legacy,
+          (SELECT tool_schema_hash FROM runtime_rollout_streams WHERE attempt_id='canonical_attempt') AS old_tool_schema_hash,
           (SELECT count(*)::int FROM mutation_receipts) AS mutation_receipts,
           (SELECT count(*)::int FROM agent_definition_commands) AS agent_definition_commands,
           (SELECT count(*)::int FROM external_tool_admin_commands) AS external_tool_admin_commands
@@ -8328,16 +8387,47 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         }),
         args_digest: "a".repeat(64),
         legacy_args_digest: true,
+        rollout_legacy: true,
+        old_tool_schema_hash: "c".repeat(64),
         mutation_receipts: 0,
         agent_definition_commands: 0,
         external_tool_admin_commands: 0,
       });
+      const commandState = await seed.query(`
+        SELECT (SELECT count(*)::int FROM admin_control_commands) AS admin_commands,
+          (SELECT count(*)::int FROM api_idempotency_records) AS api_receipts,
+          (SELECT legacy_request_digest FROM platform_branding_audits WHERE request_id='legacy-brand') AS branding_legacy,
+          (SELECT legacy_request_digest FROM thread_input_receipts WHERE receipt_id='canonical_receipt') AS input_legacy,
+          (SELECT input_text FROM thread_input_receipts WHERE receipt_id='canonical_receipt') AS input_text,
+          configuration,configuration_digest,
+          (SELECT count(*)::int FROM admin_control_config_revisions WHERE object_key='canonical-provider'
+           AND configuration_digest=provider.configuration_digest) AS matching_revisions,
+          (SELECT reviewer_model->>'providerDigest' FROM agent_evaluation_review_configs WHERE suite_id='canonical_review') AS reviewer_digest,
+          (SELECT reviewer_model->>'providerDigest' FROM agent_evaluation_review_configs WHERE suite_id='canonical_stale') AS stale_digest
+        FROM admin_control_config_revisions provider WHERE object_key='canonical-provider' AND revision=1
+      `);
+      expect(commandState.rows).toEqual([
+        {
+          admin_commands: 0,
+          api_receipts: 0,
+          branding_legacy: true,
+          input_legacy: true,
+          input_text: "demo text",
+          configuration: provider,
+          matching_revisions: 2,
+          configuration_digest: digestCanonical(provider),
+          reviewer_digest: digestCanonical(provider),
+          stale_digest: "b".repeat(64),
+        },
+      ]);
       const flags = await seed.query(`
         SELECT bool_and(relforcerowsecurity) AS forced FROM pg_class
         WHERE oid=ANY(ARRAY['agent_revisions'::regclass,'run_agent_snapshots'::regclass,
           'runtime_subagent_conversations'::regclass,'external_tool_versions'::regclass]);`);
       expect(flags.rows).toEqual([{ forced: true }]);
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(cutover.version);
+      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
+        commandCutover.version,
+      );
     } finally {
       await seed.end();
       await rm(previous, { recursive: true, force: true });
@@ -11937,9 +12027,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           idempotency: {
             key: `automation.${occurrenceId}`,
             requestHash: exact
-              ? createHash("sha256")
-                  .update(JSON.stringify([taskId, occurrenceId, inputText]))
-                  .digest("hex")
+              ? digestCanonical([taskId, occurrenceId, inputText])
               : "2".repeat(64),
           },
         });
@@ -12017,7 +12105,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         return repository.mutate({
           scope: fixture.scope,
           commandId: `scheduled_${name}`,
-          requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+          requestDigest: digestCanonical(mutation),
           mutation,
         });
       };

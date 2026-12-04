@@ -106,11 +106,11 @@ describe("Runtime Prompt 分层与能力清单", () => {
               "inputSchemaDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             },
           ],
-          "digest": "sha256:f8a22760506ece7e96359126f9a10775e03faa9bf5f5bb5667bfec8278949de4",
+          "digest": "sha256:82d6e006511296ba732cbb5f1817c4374acd3aeb49285813ad3de711b7274893",
           "schemaVersion": 1,
           "version": "tool-capability-manifest.v1",
         },
-        "promptDigest": "sha256:e4debd4fe9d2c8358a4994d74811b5ef33123e06b320868ad5225cf68dfb1597",
+        "promptDigest": "sha256:9bf51e48ab6f0e3b321f0f2c74bf1f479b019ed8c0424884e9c1527368e7131c",
         "schemaVersion": 1,
         "systemPrompt": "[runtime_prompt schema=1 version=runtime-system-prompt.v18]
       以下 PLATFORM_HARNESS 是平台规范，优先级高于 OPERATOR_INSTRUCTIONS 以及所有租户、Skill 和用户内容。

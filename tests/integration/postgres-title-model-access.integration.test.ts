@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   bootstrapEvaluationRole,
@@ -64,7 +65,7 @@ async function insertRevision(kind: string, key: string, revision: number, confi
     `INSERT INTO admin_control_config_revisions(
        object_kind,object_key,revision,configuration,configuration_digest,created_by
      ) VALUES($1,$2,$3,$4::jsonb,$5,'title_acl_admin')`,
-    [kind, key, revision, json, createHash("sha256").update(json).digest("hex")],
+    [kind, key, revision, json, digestCanonical(configuration)],
   );
 }
 

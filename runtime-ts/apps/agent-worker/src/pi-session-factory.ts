@@ -767,9 +767,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     };
     // Provider 只保证本次对话中的 ID；公开回调可能迟到，不能把旧 Attempt 的结果交给新调用。
     const clientCallId = (providerId: string) =>
-      `client_${createHash("sha256")
-        .update(JSON.stringify([input.attemptId, providerId]))
-        .digest("hex")}`;
+      `client_${digestCanonical([input.attemptId, providerId])}`;
     const clientDefinitions = clientToolsForSession(
       configuredTools.mode === "configured" ? configuredTools.clientTools : [],
       input.agent?.agentKind ?? "root",

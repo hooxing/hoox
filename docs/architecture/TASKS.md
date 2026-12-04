@@ -47,7 +47,7 @@
 | F14 · 保留共享（载荷待决定） | 独立核查 A：用户工作台与后台共用浏览器会话键，最小可读载荷不一致 | 按 [Demo 同源登录契约](../operations/demo-cd.md#当前拓扑) 保留共享键；记录双向读写及拒绝场景，不禁用共享 | 不改认证运行逻辑；是否收紧载荷与清理语义待主人决定 |
 | F15 · 完成 | 独立核查 F：管理端 Skill 元数据预填与申请详情的来源地址判定分叉 | 在既有 `skill-metadata.ts` 收口 HTTP(S)、凭据与长度规则，保持链接目标；与团队前端 PR #191 仅交叉 `app.tsx` 的迁移 | 不改样式、接口或配置；中／低，详见下方五问 |
 | H · 完成（附件下载名） | Artifact 服务与 API 各有一份规则，API 副本供交付物、历史文件及资源下载路由使用；Windows 保留名、emoji 边界与控制字符的结果不同 | 共用 `@hoox/artifact` 导出并删除 API 副本；沿用服务的保留名与截断规则，清理 Cc／Cf 而不拒绝下载 | 仅改变附件下载名；不改头编码与授权，见[下载与预览](workspace-and-files.md#下载与预览) |
-| D05 · 完成 | 幂等、Revision／Snapshot、Tool Permit、历史恢复及诊断曾分别编码规范 JSON | 归并至 `@hoox/domain`；允许摘要破坏性切换，旧库保留业务数据并按证据分类迁移 | [当前契约](persistence-and-database.md#规范-json-与摘要)及[验证记录](PROGRESS.md#d05统一规范-json-摘要2026-12-04) |
+| D05 · 完成 | 幂等、Revision／Snapshot、Tool Permit、历史恢复及诊断曾分别编码规范 JSON | 归并至 `@hoox/domain`；允许摘要破坏性切换，旧库保留业务数据并按证据分类迁移（#198） | [当前契约](persistence-and-database.md#规范-json-与摘要)及[验证记录](PROGRESS.md#d05统一规范-json-摘要2026-12-04) |
 
 ## 待主人确认
 

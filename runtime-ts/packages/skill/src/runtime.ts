@@ -59,6 +59,7 @@ export interface RunSkillSnapshot {
   readonly explicitInvocation?: ExplicitSkillInvocation;
 }
 
+// 已持久化的 Skill 快照以此固定字段顺序绑定加载内容；旧快照没有 Agent 来源字段。
 export function digestRunSkillSnapshot(
   value: Pick<RunSkillSnapshot, "items" | "explicitInvocation">,
 ): string {

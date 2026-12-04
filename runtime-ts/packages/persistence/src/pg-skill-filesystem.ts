@@ -219,6 +219,7 @@ async function readMarketMetadata(
       securityStatus: row.security_status,
     })}\n`,
   );
+  // 文件摘要覆盖资源系统实际返回的 metadata.json 字节。
   return Object.freeze({ row, versions, body, digest: sha256(body) });
 }
 

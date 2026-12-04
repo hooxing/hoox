@@ -153,3 +153,45 @@ async function forEachRow<Row extends object>(
   }
   await client.query("CLOSE canonical_digest_rows");
 }
+
+/** 在 0074 的同一事务更新配置与已验证的评审钉选；不把原本不匹配的钉选变成可用。 */
+export async function migrateCanonicalCommandDigests(client: PoolClient): Promise<void> {
+  const tables = [
+    "admin_control_config_revisions",
+    "agent_evaluation_review_configs",
+    "agent_evaluation_case_jobs",
+  ];
+  for (const table of tables)
+    await client.query(`ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY`);
+  await forEachRow<{
+    object_kind: string;
+    object_key: string;
+    revision: string;
+    configuration: unknown;
+    configuration_digest: string;
+  }>(
+    client,
+    `SELECT object_kind,object_key,revision::text,configuration,configuration_digest
+      FROM admin_control_config_revisions`,
+    async ({ object_kind, object_key, revision, configuration, configuration_digest }) => {
+      const digest = digestCanonical(configuration);
+      if (digest === configuration_digest) return;
+      if (object_kind === "model_provider") {
+        for (const table of ["agent_evaluation_review_configs", "agent_evaluation_case_jobs"]) {
+          await client.query(
+            `UPDATE ${table} SET reviewer_model=jsonb_set(reviewer_model,'{providerDigest}',to_jsonb($4::text))
+              WHERE reviewer_model->>'providerKey'=$1 AND reviewer_model->>'providerRevision'=$2
+                AND reviewer_model->>'providerDigest'=$3`,
+            [object_key, revision, configuration_digest, digest],
+          );
+        }
+      }
+      await client.query(
+        `UPDATE admin_control_config_revisions SET configuration_digest=$4
+          WHERE (object_kind,object_key,revision)=($1,$2,$3)`,
+        [object_kind, object_key, revision, digest],
+      );
+    },
+  );
+  for (const table of tables) await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+}

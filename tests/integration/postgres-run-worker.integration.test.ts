@@ -68,10 +68,7 @@ import {
   CubeSandboxCleanupResolver,
   SandboxCleanupConsumer,
 } from "../../runtime-ts/apps/scheduler/src/sandbox-cleanup-consumer.js";
-import {
-  AdminControlService,
-  digestControlRequest,
-} from "../../runtime-ts/packages/admin-control/src/index.js";
+import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import {
   createArtifactExecutionAuthorizationAuthority,
   PgSimpleDeliveredFileRepository,
@@ -983,19 +980,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const task = await repository.mutate({
       scope: { tenantId: f.scope.tenantId, userId: f.user.id },
       commandId: `normal-task-${suffix}`,
-      requestDigest: createHash("sha256")
-        .update(
-          JSON.stringify({
-            action: "create",
-            sourceThreadId: f.thread.id,
-            targetThreadId: f.thread.id,
-            name: "正式任务",
-            instruction: "保持正式任务不变",
-            firstRunAt: "2099-07-27T00:00:00.000Z",
-            timezone: "UTC",
-          }),
-        )
-        .digest("hex"),
+      requestDigest: digestCanonical({
+        action: "create",
+        sourceThreadId: f.thread.id,
+        targetThreadId: f.thread.id,
+        name: "正式任务",
+        instruction: "保持正式任务不变",
+        firstRunAt: "2099-07-27T00:00:00.000Z",
+        timezone: "UTC",
+      }),
       mutation: {
         action: "create",
         sourceThreadId: f.thread.id,
@@ -1027,7 +1020,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       await repository.mutate({
         scope: { tenantId: f.scope.tenantId, userId: f.user.id },
         commandId: `direct-playground-pause-${suffix}`,
-        requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+        requestDigest: digestCanonical(mutation),
         mutation,
         createdByRunId: f.scope.runId,
       }),
@@ -1323,7 +1316,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         await client.query(insertRevisionSql, [
           1,
           JSON.stringify(historicalConfiguration),
-          digestControlRequest(historicalConfiguration),
+          digestCanonical(historicalConfiguration),
           actorUserId,
         ]);
       });
@@ -1395,7 +1388,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
               client.query(insertRevisionSql, [
                 100,
                 JSON.stringify(configuration),
-                digestControlRequest(configuration),
+                digestCanonical(configuration),
                 actorUserId,
               ]),
             ).rejects.toMatchObject({
@@ -5598,7 +5591,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           new PgScheduledTaskRepository(runtime).mutate({
             scope: f.tenantScope,
             commandId: f.thread.id,
-            requestDigest: requestDigest(JSON.stringify(mutation)),
+            requestDigest: digestCanonical(mutation),
             mutation,
           }),
         ).resolves.toMatchObject({ outcome: "applied" });

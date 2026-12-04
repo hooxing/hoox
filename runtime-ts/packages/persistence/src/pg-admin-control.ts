@@ -11,7 +11,6 @@ import {
   type ControlOperatorRole,
   type ControlRevision,
   defaultModelConfiguration,
-  digestControlRequest,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
   normalizeRuntimeSettingsConfiguration,
@@ -29,6 +28,7 @@ import {
   type RuntimeSettingsConfiguration,
   type RuntimeStatistics,
 } from "@hoox/admin-control";
+import { digestCanonical } from "@hoox/domain";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import {
@@ -502,7 +502,6 @@ export class PgAdminControlRepository
           const key = command.providerKey;
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${kind}:${key}`]);
           let stored: object;
-          let configurationDigest: string;
           if (kind === "model_provider") {
             const { apiKey, reuseCredentialFromRevision, ...configuration } = command as Omit<
               Parameters<AdminControlRepository["saveModelConfiguration"]>[0]["command"],
@@ -525,10 +524,6 @@ export class PgAdminControlRepository
             }
             if (credential === undefined) return { outcome: "conflict" };
             stored = { ...configuration, credential };
-            configurationDigest = digestControlRequest({
-              configuration,
-              credentialFingerprint: credential.ciphertext,
-            });
           } else {
             const { apiKey, reuseCredentialFromRevision, ...configuration } = command as Omit<
               Parameters<AdminControlRepository["saveMemoryConfiguration"]>[0]["command"],
@@ -550,10 +545,10 @@ export class PgAdminControlRepository
             if (configuration.apiSecretRef === "managed:memory-api" && credential === undefined)
               return { outcome: "conflict" };
             stored = { ...configuration, ...(credential === undefined ? {} : { credential }) };
-            configurationDigest = digestControlRequest(stored);
           }
+          const configurationDigest = digestCanonical(stored);
           const duplicate = await client.query<{ readonly revision: string }>(
-            "SELECT revision::text FROM admin_control_config_revisions WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3",
+            "SELECT revision::text FROM admin_control_config_revisions WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3 ORDER BY revision DESC LIMIT 1",
             [kind, key, configurationDigest],
           );
           let revision = duplicate.rows[0]?.revision;
@@ -624,10 +619,7 @@ export class PgAdminControlRepository
               ...configuration,
               credential,
             };
-            const configurationDigest = digestControlRequest({
-              configuration,
-              credentialFingerprint: credential.ciphertext,
-            });
+            const configurationDigest = digestCanonical(storedConfiguration);
             const duplicate = await client.query(
               `SELECT 1 FROM admin_control_config_revisions
                 WHERE object_kind='model_provider' AND object_key=$1 AND configuration_digest=$2`,
@@ -781,9 +773,9 @@ export class PgAdminControlRepository
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
             "runtime_settings:global",
           ]);
-          const digest = digestControlRequest(configuration);
+          const digest = digestCanonical(configuration);
           const duplicate = await client.query<{ readonly revision: string }>(
-            "SELECT revision::text FROM admin_control_config_revisions WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3",
+            "SELECT revision::text FROM admin_control_config_revisions WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3 ORDER BY revision DESC LIMIT 1",
             ["runtime_settings", "global", digest],
           );
           let revision = duplicate.rows[0]?.revision;
@@ -1303,10 +1295,10 @@ export class PgAdminControlRepository
         async (client) =>
           await idempotentMutation(client, context, async () => {
             await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${kind}:${key}`]);
-            const configurationDigest = digestControlRequest(configuration);
+            const configurationDigest = digestCanonical(configuration);
             const duplicate = await client.query(
               `SELECT 1 FROM admin_control_config_revisions
-              WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3`,
+              WHERE object_kind=$1 AND object_key=$2 AND configuration_digest=$3 ORDER BY revision DESC LIMIT 1`,
               [kind, key, configurationDigest],
             );
             if ((duplicate.rowCount ?? 0) > 0) return { outcome: "conflict" };

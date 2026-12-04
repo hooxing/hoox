@@ -33,8 +33,34 @@ describe("规范 JSON 字节契约", () => {
     expect(canonicalJson(Object.assign(Object.create(null), { a: 1 }))).toBe('{"a":1}');
   });
 
-  it.each([undefined, [undefined], Array(1), NaN, Infinity, -Infinity, 1n, new Date(0)])(
-    "拒绝空槽、非有限数字与非 JSON 值 %#",
-    (input) => expect(() => canonicalJson(input)).toThrow(TypeError),
+  it("忽略对象的 Symbol 键、不可枚举字段和数组的非索引属性，不依赖数组原型", () => {
+    const object = Object.defineProperty({ a: 1, [Symbol("ignored")]: NaN }, "hidden", {
+      value: NaN,
+    });
+    const array = Object.setPrototypeOf(Object.assign([object], { extra: NaN }), null);
+    expect(canonicalJson(array)).toBe('[{"a":1}]');
+  });
+
+  it("拒绝环，但允许无环的重复引用", () => {
+    const cycle: unknown[] = [];
+    cycle.push({ cycle });
+    expect(() => canonicalJson(cycle)).toThrow(new TypeError("规范 JSON 不接受循环引用"));
+    const shared = { a: 1 };
+    expect(canonicalJson([shared, shared])).toBe('[{"a":1},{"a":1}]');
+  });
+
+  it.each([
+    undefined,
+    [undefined],
+    Array(1),
+    NaN,
+    Infinity,
+    -Infinity,
+    1n,
+    new Date(0),
+    Symbol(),
+    () => null,
+  ])("拒绝空槽、非有限数字与非 JSON 值 %#", (input) =>
+    expect(() => canonicalJson(input)).toThrow(TypeError),
   );
 });

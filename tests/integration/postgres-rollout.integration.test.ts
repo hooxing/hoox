@@ -750,7 +750,18 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
       await expect(repository.loadRecovery({ context, compatibility })).resolves.toEqual({
         outcome: "compatibility_mismatch",
         action: "rebuild_attempt",
-        mismatches: ["promptPolicyHash"],
+        mismatches: ["legacyCompatibility"],
+      });
+      // PTC 的 SDK 名称和 Schema 键改用码元序；旧 Attempt 不能接受新工具身份。
+      await expect(
+        repository.loadRecovery({
+          context,
+          compatibility: { ...compatibility, toolSchemaHash: hash("7") },
+        }),
+      ).resolves.toEqual({
+        outcome: "compatibility_mismatch",
+        action: "rebuild_attempt",
+        mismatches: ["legacyCompatibility", "toolSchemaHash"],
       });
       await expect(
         repository.append({

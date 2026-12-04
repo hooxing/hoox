@@ -198,6 +198,7 @@ interface RecoveryRow extends QueryResultRow {
 }
 
 export type RolloutCompatibilityField =
+  | "legacyCompatibility"
   | "modelId"
   | "modelCompatibilityHash"
   | "promptPolicyHash"
@@ -1663,10 +1664,8 @@ export class PgRuntimeRolloutRepository {
           if (row.model_compatibility_hash !== input.compatibility.modelCompatibilityHash) {
             mismatches.push("modelCompatibilityHash");
           }
-          if (
-            row.legacy_compatibility_digest ||
-            row.prompt_policy_hash !== input.compatibility.promptPolicyHash
-          ) {
+          if (row.legacy_compatibility_digest) mismatches.push("legacyCompatibility");
+          if (row.prompt_policy_hash !== input.compatibility.promptPolicyHash) {
             mismatches.push("promptPolicyHash");
           }
           if (row.tool_schema_hash !== input.compatibility.toolSchemaHash) {

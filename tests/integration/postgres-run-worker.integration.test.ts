@@ -974,6 +974,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
     const webhookStorePool = createPostgresPool({ connectionString: adminUrl, schema });
     const store = new PgWebhookOutboxStore(webhookStorePool);
+    const startSend = vi.fn();
     await admin.query(
       `INSERT INTO "${schema}".webhook_outbox(
          tenant_id,id,webhook_id,event_id,event_type,payload,source_run_origin
@@ -1022,7 +1023,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ],
     );
     expect(
-      await store.permitSend(
+      await store.startSend(
         {
           tenantId: f.scope.tenantId,
           id: unknownPermitId,
@@ -1034,6 +1035,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           claimToken: unknownToken,
         },
         100,
+        startSend,
       ),
     ).toEqual({ outcome: "skip" });
     const unresolvedPermit = await admin.query<{
@@ -1067,7 +1069,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ],
     );
     expect(
-      await store.permitSend(
+      await store.startSend(
         {
           tenantId: f.scope.tenantId,
           id: permitId,
@@ -1079,8 +1081,10 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           claimToken: token,
         },
         100,
+        startSend,
       ),
     ).toEqual({ outcome: "skip" });
+    expect(startSend).not.toHaveBeenCalled();
     const result = await admin.query<{ readonly state: string; readonly last_error_code: string }>(
       `SELECT state,last_error_code FROM "${schema}".webhook_outbox
         WHERE tenant_id=$1 AND id=$2`,

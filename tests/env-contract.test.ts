@@ -124,7 +124,7 @@ it("共用 S3 字段只能在 process-runtime 中声明", () => {
     if (![...fields].some((field) => text.includes(field))) continue;
     const found: string[] = [];
     const visit = (node: ts.Node) => {
-      if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+      if (ts.isPropertyAssignment(node) || (ts.isVariableDeclaration(node) && node.initializer)) {
         const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
         if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && fields.has(name.text)) {
           found.push(name.text);

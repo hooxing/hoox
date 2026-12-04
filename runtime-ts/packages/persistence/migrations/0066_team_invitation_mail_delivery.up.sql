@@ -101,4 +101,3 @@ SELECT invite.id,account.display_name,
    -- Membership RLS 不能通过 Outbox 反向查询邀请。投递先用租约取得精确行证明，再用该摘要读取关联资料。
    AND (current_setting('app.team_link_mode',true)<>'mail_send'
      OR invite.email_scope_digest=decode(NULLIF(current_setting('app.team_email_scope_digest',true),''),'hex'));
-

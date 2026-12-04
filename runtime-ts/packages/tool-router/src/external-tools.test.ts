@@ -925,3 +925,85 @@ describe("外部工具运行骨架", () => {
     });
   });
 });
+
+describe("外部工具参数摘要和 Playground Mock 黄金输出", () => {
+  const args = {
+    Å: 1e21,
+    z: [-0, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER],
+    Z: { 2: "two", 10: "ten" },
+    a: true,
+  };
+  const inputSchema = normalizeExternalToolSchema({
+    type: "object",
+    properties: {
+      Å: { type: "number" },
+      z: { type: "array", items: { type: "number" } },
+      Z: {
+        type: "object",
+        properties: { 2: { type: "string" }, 10: { type: "string" } },
+        additionalProperties: false,
+      },
+      a: { type: "boolean" },
+    },
+    required: ["Å", "z", "Z", "a"],
+    additionalProperties: false,
+  });
+  const ports = {
+    getCallContext: () => ({ tenantId: "tenant", threadId: "thread", runId: "run" }),
+    persistStarted: async () => undefined,
+    authorizeAndConsume: consumePermit,
+    transport: {
+      invoke: async () => ({ body: new TextEncoder().encode("ok"), contentType: "text/plain" }),
+    },
+    recordReceipt: async () => undefined,
+    requireRecovery: async () => undefined,
+  };
+
+  it("给许可端口的 argsDigest 按码元排序（包括整数属性名）", async () => {
+    const authorizeAndConsume = vi.fn(consumePermit);
+    const tool = createExternalToolAgentTool(
+      { ...toolVersion, inputSchema: inputSchema.schema, inputSchemaDigest: inputSchema.digest },
+      { ...ports, authorizeAndConsume },
+    );
+    await tool.execute("golden", args);
+    expect(authorizeAndConsume).toHaveBeenCalledExactlyOnceWith({
+      callId: "golden",
+      toolName: toolVersion.modelToolName,
+      toolVersionId: toolVersion.toolVersionId,
+      argsDigest: "7cde69e51fb8a93e2e4806b1020ba58737e7bd943677c78815b21c6748233708",
+    });
+  });
+
+  function mockTool(value: unknown) {
+    return createExternalToolAgentTool(toolVersion, {
+      ...ports,
+      runOrigin: "playground",
+      playgroundMocks: { tv1: value },
+    });
+  }
+
+  it("固定 Mock 对 null、普通对象与数组的紧凑编码", async () => {
+    const result = await mockTool({ ...args, nested: { value: null } }).execute("golden", {
+      value: "ok",
+    });
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: `[Playground Mock] {"Z":{"10":"ten","2":"two"},"a":true,"nested":{"value":null},"z":[0,5e-324,9007199254740991],"Å":1e+21}`,
+      },
+    ]);
+  });
+
+  it.each([
+    { value: { omitted: undefined } },
+    { value: [undefined] },
+    { value: [NaN] },
+    { value: [Infinity] },
+    { value: [-Infinity] },
+    { value: new Date(0) },
+  ])("拒绝不可编码值及非普通对象 %#", async ({ value }) => {
+    await expect(mockTool(value).execute("golden", { value: "ok" })).rejects.toThrow(
+      "EXTERNAL_TOOL_ARGUMENTS_INVALID",
+    );
+  });
+});

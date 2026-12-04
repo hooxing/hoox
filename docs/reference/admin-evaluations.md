@@ -33,7 +33,7 @@
 | --- | --- |
 | `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates: false` 和 `rules: []`。 |
 | `PUT /evaluation-gates` | 在通过原有管理权限检查后返回 `409 CONFLICT`，不再接受替换或清空；权限不足仍返回 `403`。 |
-| `GET /revisions/:revisionId/evaluation-gates` | 核对 Revision 归属后返回 `decision: allow` 和 `rules: []`；不代表该版本可发布。 |
+| `GET /revisions/:revisionId/evaluation-gates` | 核对 Revision 归属后返回当前 `generation`、`decision: allow` 和 `rules: []`。不读取旧绑定或评测结果，也不代表该版本可发布。 |
 | `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。未撤销的历史 Revision 可重新发布，即使 Agent 已停用或当前版本已撤销。评测不阻断发布；兼容字段 `evaluationGateWarnings` 恒为 `[]`。同键成功重试回放原响应，不再次发布。 |
 
 归档不要求解除旧门槛绑定。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。

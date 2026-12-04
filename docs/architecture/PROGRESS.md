@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 第 5 批：CI 的 SeaweedFS 测试夹具（2026-12-03）
+
+- 从合并 E13 的 `main@2503b9c9` 开工。E10 删除 M4 和夜间 Blob 两处内联启动块，均调用 `.github/scripts/start-ci-seaweedfs.sh`；镜像摘要、端口、Bucket、重试和最终未签名请求的 403 判定保持不变。未合并工作流、改变套件归属或修改数据库、浏览器、Demo 过程。
+- 改动前两个旧启动块的 17 行运行命令逐字一致，工作流契约和集成清单 26 个用例通过；迁移后的脚本保留这 17 行命令，`bash -n` 通过。重构后 28 个用例通过，15 个套件（19 个集成文件）清单验证通过；格式、lint（仅既有诊断）、根 TypeScript 检查和 `git diff --check` 通过。新增契约分别防止两个实际 Job 绕过共享入口或把启动移到下游套件之后；恢复旧工作流时接点断言失败。真实 Docker 和 S3 验证见 PR Checks 与该分支的夜间工作流运行。
+- 其它候选完成价值复核：E05、E08 价值不明；E06 等 #176；E09、F06 须先确认兼容或可见契约。未改任何应用源码。
+
 ## 第 4 批：外部工具版本与凭据写入（2026-12-03）
 
 - 从 `main@c6ef8ac9` 开工，复审前同步包含 #183、#185 的 `main@f5adb853`。[PR #181](https://github.com/hooxing/hoox/pull/181) 将既有单版本适配器迁到生产 MCP 批量发布使用的 `insertExternalToolVersion`，删除该适配器内联的版本与凭据两条 INSERT；各入口仍拥有事务与授权，未改变 HTTP API、数据库、加密格式、环境变量和 Demo 部署。取舍见 [ADR 0004](adr/0004-external-tool-version-write.md)。

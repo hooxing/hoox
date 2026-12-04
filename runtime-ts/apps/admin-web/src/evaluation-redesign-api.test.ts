@@ -1,10 +1,9 @@
-import { evaluationRedesignFixtures } from "@hoox/protocol";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { describe, expect, it, vi } from "vitest";
 import { EvaluationRedesignApi, EvaluationRedesignApiError } from "./evaluation-redesign-api.js";
 import {
   isAttachmentsConfirmConflict,
   isContentVersionConflict,
-  isGatesBlockedError,
 } from "./evaluation-redesign-session.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -114,11 +113,20 @@ describe("评测改版客户端 API", () => {
     expect(commitCall?.[1]?.body).toBe(rawJsonl);
   });
 
-  it("解析冻结夹具的版本冲突、门槛阻断、导出附件确认与响应头", async () => {
+  it("解析冻结夹具的版本冲突、发布冲突、导出附件确认与响应头", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(evaluationRedesignFixtures.versionConflict, 409))
-      .mockResolvedValueOnce(jsonResponse(evaluationRedesignFixtures.publishBlocked, 409))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            version: "v1",
+            requestId: "req_publish_conflict",
+            error: { code: "CONFLICT", message: "generation conflict", retryable: false },
+          },
+          409,
+        ),
+      )
       .mockResolvedValueOnce(
         jsonResponse(
           {
@@ -168,13 +176,14 @@ describe("评测改版客户端 API", () => {
       expect(conflictErr.details.currentContentVersion).toBe(8);
     }
 
-    const blockedErr = await api
-      .publishRevision("agent_refund", "rev_draft", { expectedGeneration: 3 })
-      .catch((reason: unknown) => reason);
-    expect(isGatesBlockedError(blockedErr)).toBe(true);
-    if (isGatesBlockedError(blockedErr)) {
-      expect(blockedErr.details.rules[0]?.state).toBe("stale");
-    }
+    await expect(
+      api.publishRevision("agent_refund", "rev_draft", { expectedGeneration: 3 }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "CONFLICT",
+      retryable: false,
+      message: "资源状态或版本已发生变化，请刷新后重试。",
+    });
 
     const confirmErr = await api
       .exportCaseFile("suite_refund", { format: "csv", contentVersion: 7 })

@@ -54,15 +54,9 @@
 
 **批量文件**：首批是可移植的用例内容交换，不是套件备份或 D5 导入。UTF-8 JSONL 每行仅 `{name, inputText, assertions}`；CSV v1 固定表头 `name_json,input_text_json,assertions_json`，三列分别为 JSON 字符串、JSON 字符串和 JSON 数组，再按 CSV 引号规则编码。导出数据单元格均以 JSON 引号或 `[` 开头，公式文本留在字符串内；测试通过 CSV 解码仍不可触发电子表格公式。服务端按行和累计字节做预算（建议每次 1,000 行、8 MiB，仍受用例/断言字段上限约束）；预检返回行号、字段和代码，不回显敏感值。提交重新验证同一文件与预期版本，以追加方式生成新 ID，全包原子写入并递增一次版本。导出某固定版本前先审计和校验权限，`private, no-store`、以附件下载；存在附件时要求显式确认仅导出文本、名称和断言，并提示数据不完整。绝不导出源审计、附件引用、附件字节、评审凭据或可恢复副本的标识。大套件可选行/分批导出，每次读取校验同一版本。正文导出是新的外流面，须经安全审查。
 
-## 4. Agent 发布门槛
+## 4. Agent 发布门槛（已替代）
 
-新增 `agent_evaluation_gates(definition_id, suite_id, minimum_pass_rate_bps, mode, updated_by, updated_at)`：联合主键 `(definition_id, suite_id)`，两个 ID 分别有 FK，套件 FK `ON DELETE RESTRICT`；`mode` 只允许 `block` / `warn`；阈值为 `0..10000` 整数基点（例如 95% 为 9500）。加反向 `suite_id` 索引用于归档检查。新增规则只接受未归档评测集；归档与绑定使用同一套件锁。写入沿用 Agent generation 乐观锁，以结构化审计记录前后配置、操作者和新 generation；空配置是管理员显式决定，不是调用方在发布时的可选字段。策略与 Agent Revision 内容分开，不随 Agent YAML 意外导出、导入或覆盖。
-
-**发布事务**：仍用既有权限、幂等保护、`expectedGeneration` 和草稿/依赖验证；锁 Agent 行，再按套件 ID 排序锁所绑套件，所有批量套件操作按同序加锁，不允许持有套件锁的路径再争用 Agent 行。套件版本变更、归档及策略更新与此串行；在持锁后的同一条结构查询中为所有规则选择最新**完整、非空、未取消、同 Agent + Revision + 当前套件版本**的已完成批次，以 `(finished_at, id)` 稳定倒序，并核对结果数等于 `total_cases`。新排队/执行中或未完整结算的运行不能替代已有证据。发布以该查询快照为决策时点；之后才提交的批次终态只影响下一次发布，不延长锁来等待评分。普通诊断批次如允许覆盖评审配置，不参与门槛选择。成功数为 `passed`，未知等不计通过但纳入分母，使用 `passed * 10000 >= total * threshold`（实际精度不受 UI 四舍五入影响）。门槛只读汇总，不读取用例正文、附件或模型理由。
-
-- 每条规则返回 `suiteId, mode, minimumPassRateBps, suiteVersion, state, batchId?, passRate?`；`state` 区分 `met`、`below_threshold`、`missing`、`stale` 和 `incomplete`。没有可用批次而只有旧版本历史，报 `stale`；同版仅有未完成、不完整、空或取消的历史，报 `incomplete`。读预检和提交之间如有变化，以事务实际决策为准。
-- 有任何 `block` 未满足：返回 `409 EVALUATION_GATES_BLOCKED` 与结构化规则结果，发布、可用范围、generation 和成功幂等事实均不写入。只有 `warn` 未满足：正常发布，成功响应附 `evaluationGateWarnings`（无警告为 `[]`），同事务在发布审计/幂等事实保存规则模式、版本、来源批次、阈值及判定，不回显正文；只告警不要求确认字段，也不是临时绕过。成功响应丢失后的同键重试回放原决策，不能用重试重新发布。
-- 新发布请求只包含 `expectedGeneration`，旧 `evaluationGate` 必须报显式 `400`，不能被 Schema 清洗或静默忽略，否则调用方以为临时门槛仍生效。原先已省略该字段的请求无需改结构，但必经持久策略。历史临时门槛不推断为默认策略；已有 Agent 初始无规则，由管理员在上线前清点并配置，或接受与此前无持久门槛相同的初始状态。不追溯阻断已发布 Revision；版本变更只影响下一次发布验证。
+发布门槛已下线，评测不再决定发布结果。旧门槛接口、历史记录及发布请求的兼容边界见[评测管理 API](../reference/admin-evaluations.md#agent-发布与旧门槛接口)。其余章节提及的门槛属于改版时的原设计，不代表当前发布契约。
 
 ## 5. 结果矩阵、详情和资源开销
 

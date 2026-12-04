@@ -1,3 +1,5 @@
+import * as protocol from "@hoox/protocol";
+import { evaluationRedesignFixtures as fixtures } from "@hoox/protocol/testing";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import { describe, expect, it } from "vitest";
@@ -8,11 +10,14 @@ import {
   EvaluationRedesignErrorEnvelopeSchema,
   evaluationRedesignRoutes as routes,
 } from "./admin-evaluation-redesign.js";
-import { evaluationRedesignFixtures as fixtures } from "./index.js";
 
 const target = { definitionId: "agent_demo", revisionId: "rev_demo" };
 
 describe("评测改版接口契约", () => {
+  it("生产根入口不导出评测夹具", () => {
+    expect(protocol).not.toHaveProperty("evaluationRedesignFixtures");
+  });
+
   it("夹具通过响应信封校验", () => {
     for (const [schema, fixture] of [
       [routes.getSuite.response, fixtures.suiteVisible],
@@ -25,7 +30,6 @@ describe("评测改版接口契约", () => {
       [routes.getMatrix.response, fixtures.matrix],
       [routes.publishRevision.response, fixtures.publishWithWarnings],
       [EvaluationRedesignErrorEnvelopeSchema, fixtures.versionConflict],
-      [EvaluationRedesignErrorEnvelopeSchema, fixtures.publishBlocked],
     ] as const) {
       expect(TypeCompiler.Compile(schema).Check(JSON.parse(JSON.stringify(fixture)))).toBe(true);
     }

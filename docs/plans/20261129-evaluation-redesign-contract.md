@@ -1,6 +1,6 @@
 # 评测改版第一批接口契约
 
-状态：**进行中（接口冻结，待接通实现）**。本页供 Admin Web 和后端实现、联测使用，不描述现网行为。边界与迁移见[实施计划](20261129-evaluation-redesign.md)。精确字段、边界值和响应形状以 [`evaluationRedesignRoutes`](../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.ts) 为准；它与旧评测 Schema 并存到同版切换，不为旧路由增加别名。
+状态：**进行中（接口冻结，待接通实现）**。本页供 Admin Web 和后端实现、联测使用，不描述现网行为。边界与迁移见[实施计划](20261129-evaluation-redesign.md)。精确字段、边界值和响应形状以 [`evaluationRedesignRoutes`](../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.ts) 为准；它与旧评测 Schema 并存到同版切换，不为旧路由增加别名。发布门槛设计已被[当前发布契约](../reference/admin-evaluations.md#agent-发布与旧门槛接口)替代。
 
 ## 通用约定
 
@@ -39,9 +39,9 @@
 | `getGates` | `GET A/evaluation-gates` | — | `200 {definitionId,generation,canManageGates,rules}`。 |
 | `replaceGates` | `PUT A/evaluation-gates` | 幂等键，`{expectedGeneration,rules:[{suiteId,minimumPassRateBps,mode}]}`；规则整体替换，可显式传空数组 | `200` 新配置；`409` generation 不符或已归档。 |
 | `precheckGates` | `GET R/evaluation-gates` | — | `200 {definitionId,revisionId,generation,decision,rules}`；仅预检，不授权发布。 |
-| `publishRevision` | `POST R/publish` | 幂等键，`{expectedGeneration}`；传旧 `evaluationGate` 一律 `400` | `200` Agent 定义字段和 `evaluationGateWarnings`（无告警为 `[]`）；`409 EVALUATION_GATES_BLOCKED` 附 `details:{definitionId,revisionId,rules}`，发布未生效。 |
+| `publishRevision` | `POST R/publish` | 幂等键，`{expectedGeneration}`；传旧 `evaluationGate` 一律 `400` | `200` Agent 定义字段和空 `evaluationGateWarnings`；generation 或状态冲突仍为 `409 CONFLICT`，评测不阻断发布。 |
 
-版本冲突用 `details:{kind:"content_version",suiteId,currentContentVersion}`，`error.retryable` 为 `false`；前端重新读取并保留未提交编辑，不能用原幂等键重试或自动覆盖新版本。阻断错误与无关的 `409 CONFLICT` 不混用。`412` 不用于归档版本冲突。
+版本冲突用 `details:{kind:"content_version",suiteId,currentContentVersion}`，`error.retryable` 为 `false`；前端重新读取并保留未提交编辑，不能用原幂等键重试或自动覆盖新版本。`412` 不用于归档版本冲突。
 
 文件上传 `Content-Type` 为 `text/csv` 或 `application/x-ndjson`，与 `format` 一致；最多 1000 条、8 MiB。JSONL 每行 `{name,inputText,assertions}`；CSV 表头 `name_json,input_text_json,assertions_json`，各单元格先 JSON 编码、再 CSV 引号转义。`report` 给行号、字段和错误代码，不回显原始值。文件不包含来源、附件引用或字节；导出需审计；所选范围内存在附件时，调用方必须显式确认仅导出文本和断言。下载均为 `private, no-store`、`nosniff`、附件下载；导出额外返回 `X-Evaluation-Content-Version`、可选 `X-Evaluation-Next-Cursor` 和对应媒体类型（含 `charset=utf-8`）。
 
@@ -50,6 +50,6 @@
 - **权限**：用 `canCreate`、`permissions.canWrite/canExport/canLaunch`、`canCancel`、`canManageGates` 控制入口；`contentAccess` 描述当前响应，不是角色开关或通行令。无权时省略正文而非返回空正文；导入用例名为 `[已脱敏导入用例]`，矩阵总用此占位。发现失权时取消正文请求并清理旧缓存。应用不能通过通用 Run 浏览器绕开评测正文审计。
 - **矩阵与取证**：使用返回的 `baselineBatchId`、`change`、`changeReason`、`passRateDelta`、`suiteVersionDiffers`、`reviewerConfigDiffers`；不在客户端算颜色或跨页筛选。服务端默认最近四列，优先已发布 Revision 为基线；同为通过时分数下降严格大于 `0.15` 才标退步。`not_in_batch` 不是失败，`evidenceStatus:not_recorded/expired/not_started` 不是新结论；不要用当前用例覆盖历史断言快照。`tool_called_args` 顶层按键包含、值递归精确，单次调用满足全部键；解析还须拒绝重复键、危险嵌套键、超字节/深度限制及不可无损比较数字，不能只依赖结构 Schema。
 - **成本与预检**：使用 `missingTools`、`estimate`、`runUsage`、`reviewUsage`、`averageLatencyMs` 与各项覆盖状态；金额为按币种分组的十进制字符串，空/缺失/部分覆盖不可补零或跨币种求和。发起前的预警不代替断言。首批不接受临时评审模型、Mock 或重复次数。
-- **门槛**：只展示预检 `decision` 和规则 `state`、发布成功的 `evaluationGateWarnings` 或发布失败的结构化阻断。不得依据工作台显示的通过率重算门槛，也不得用预检替代提交；`minimumPassRateBps` 只是配置值（9500 = 95%）。
+- **发布评测参考**：评测结果只作参考，不得依据工作台通过率或旧预检决定是否发布。
 
-确定性夹具见 [`evaluationRedesignFixtures`](../../runtime-ts/packages/protocol/src/testing/evaluation-redesign-fixtures.ts)，Admin Web 的测试可直接 `import { evaluationRedesignFixtures } from "@hoox/protocol"`。含正文、脱敏、版本冲突、告警、拦截、历史无证据及矩阵样例；夹具是已封装的 HTTP JSON，不是后端状态或生产数据。
+确定性夹具见 [`evaluationRedesignFixtures`](../../runtime-ts/packages/protocol/src/testing/evaluation-redesign-fixtures.ts)，协议和 Admin Web 的测试使用 `import { evaluationRedesignFixtures } from "@hoox/protocol/testing"`，生产根入口不导出夹具。含正文、脱敏、版本冲突、告警、历史无证据及矩阵样例；夹具是已封装的 HTTP JSON，不是后端状态或生产数据。

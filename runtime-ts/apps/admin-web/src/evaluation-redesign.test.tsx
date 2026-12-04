@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { evaluationRedesignFixtures } from "@hoox/protocol";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, useState } from "react";
 import { MemoryRouter } from "react-router-dom";

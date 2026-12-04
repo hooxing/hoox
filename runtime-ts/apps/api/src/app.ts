@@ -1,31 +1,31 @@
 import { randomUUID } from "node:crypto";
-import { MAX_RUN_INPUT_UTF8_BYTES } from "@hoox/protocol";
 import {
   DEFAULT_BRANDING,
+  MAX_RUN_INPUT_UTF8_BYTES,
   normalizeBranding,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
-import { success } from "./http.js";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
 import type { ApiDependencies } from "./dependencies.js";
+import { success } from "./http.js";
 import { registerHttpMiddleware } from "./http-middleware.js";
 import { beijingPinoTimestamp } from "./logging.js";
 import { createRequestAuthentication } from "./request-auth.js";
 import { registerResourceFilesystemHttp } from "./resource-filesystem-http.js";
-import { registerArtifactRoutes } from "./routes/artifacts.js";
-import {
-  registerEvaluationAttachmentCommandRoute,
-  registerEvaluationCommandRoute,
-  registerPlaygroundRoutes,
-} from "./routes/playground.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerArtifactRoutes } from "./routes/artifacts.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerAutomationRoutes } from "./routes/automations.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerHistoryFileRoutes } from "./routes/history-files.js";
 import { registerModelWireTraceRoutes } from "./routes/model-wire-traces.js";
 import { registerPersonalizationRoutes } from "./routes/personalization.js";
+import {
+  registerEvaluationAttachmentCommandRoute,
+  registerEvaluationCommandRoute,
+  registerPlaygroundRoutes,
+} from "./routes/playground.js";
 import {
   MAX_RESOURCE_UPLOAD_BYTES,
   registerResourceUploadRoutes,
@@ -145,6 +145,7 @@ export function createApiApp(
     normalizedDependencies.teamInvitations,
     authenticateSelectedTenant,
     identifyHuman,
+    normalizedDependencies.teamEmailInvitations,
   );
   registerSkillRoutes(app, normalizedDependencies.skillCenter, authenticate);
   registerEvaluationCommandRoute(app, normalizedDependencies.evaluationCommand);

@@ -98,6 +98,7 @@ const statusByFailure: Readonly<Record<ApiFailureKind, number>> = {
   team_last_owner: 409,
   team_invitation_expired: 410,
   team_invitation_revoked: 410,
+  team_email_invites_unavailable: 503,
   rate_limited: 429,
   not_found: 404,
   conflict: 409,

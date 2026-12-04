@@ -1,5 +1,9 @@
 import { tenantId, userId } from "@hoox/domain";
-import type { TeamInvitationPort } from "@hoox/persistence/postgres";
+import {
+  type TeamEmailInvitationPort,
+  type TeamInvitationPort,
+  UserAppFeatureDisabledError,
+} from "@hoox/persistence/postgres";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerHttpMiddleware } from "../http-middleware.js";
@@ -11,7 +15,7 @@ const actorId = userId("user_team_inviter");
 const teamId = tenantId("tenant_team_invitation");
 const token = Buffer.alloc(32, 42).toString("base64url");
 
-function fixture() {
+function fixture(mailConfigured?: boolean) {
   const invite = {
     id: "invitation_creative",
     kind: "link",
@@ -45,12 +49,38 @@ function fixture() {
     scope: { tenantId: teamId, userId: actorId },
     tenant: { tenant: { kind: "team", id: teamId } },
   } as Awaited<ReturnType<AuthenticateSelectedTenant>>);
-  registerTeamInvitationRoutes(app, repository, auth, async (request) => {
-    if (request.headers.authorization !== "Bearer invited-account")
-      throw new ApiFailure("unauthorized");
-    return actorId;
-  });
-  return { app, auth, repository };
+  const mailRepository = {
+    createEmail: vi.fn<TeamEmailInvitationPort["createEmail"]>().mockResolvedValue({
+      outcome: "succeeded",
+      value: {
+        ...invite,
+        kind: "email",
+        maskedEmail: "u***@example.invalid",
+        deliveryStatus: "queued",
+      },
+    }),
+    resendEmail: vi.fn<TeamEmailInvitationPort["resendEmail"]>(),
+    listPendingEmail: vi
+      .fn<TeamEmailInvitationPort["listPendingEmail"]>()
+      .mockResolvedValue({ outcome: "succeeded", value: { items: [], nextCursor: null } }),
+    ignoreEmail: vi
+      .fn<TeamEmailInvitationPort["ignoreEmail"]>()
+      .mockRejectedValue(new UserAppFeatureDisabledError("teams")),
+  };
+  registerTeamInvitationRoutes(
+    app,
+    repository,
+    auth,
+    async (request) => {
+      if (request.headers.authorization !== "Bearer invited-account")
+        throw new ApiFailure("unauthorized");
+      return actorId;
+    },
+    mailConfigured === undefined
+      ? undefined
+      : { repository: mailRepository, configured: async () => mailConfigured },
+  );
+  return { app, auth, repository, mailRepository };
 }
 
 describe("团队共享邀请 HTTP 边界", () => {
@@ -110,6 +140,67 @@ describe("团队共享邀请 HTTP 边界", () => {
       expect(absent.statusCode).toBe(404);
       expect(absent.json().error.code).toBe("NOT_FOUND");
       expect(auth).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("团队邮箱邀请 HTTP 边界", () => {
+  const request = {
+    method: "POST",
+    url: `/v1/teams/${teamId}/email-invitations`,
+    headers: { "idempotency-key": "email_command_01" },
+    payload: { email: "user@example.invalid", role: "member" },
+  } as const;
+
+  it("统一接收发送请求但不回传完整邮箱或令牌", async () => {
+    const { app, mailRepository } = fixture(true);
+    try {
+      const response = await app.inject(request);
+      expect(response.statusCode).toBe(202);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json().data).toMatchObject({
+        maskedEmail: "u***@example.invalid",
+        deliveryStatus: "queued",
+      });
+      expect(response.body).not.toContain("user@example.invalid");
+      expect(response.json().data).not.toHaveProperty("token");
+      expect(mailRepository.createEmail).toHaveBeenCalledWith({
+        scope: { tenantId: teamId, userId: actorId },
+        commandId: "email_command_01",
+        email: "user@example.invalid",
+        role: "member",
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("缺配置不排队但仍可访问个人待办，团队关停使用稳定错误", async () => {
+    const { app, mailRepository } = fixture(false);
+    try {
+      const unavailable = await app.inject(request);
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.json().error.code).toBe("TEAM_EMAIL_INVITES_UNAVAILABLE");
+      expect(mailRepository.createEmail).not.toHaveBeenCalled();
+      const inbox = { method: "GET", url: "/v1/me/team-invitations" } as const;
+      expect((await app.inject(inbox)).statusCode).toBe(401);
+      const headers = { authorization: "Bearer invited-account", "x-tenant-id": "foreign-team" };
+      const available = await app.inject({ ...inbox, headers });
+      expect(available.statusCode).toBe(200);
+      expect(mailRepository.listPendingEmail).toHaveBeenCalledWith({
+        actorUserId: actorId,
+        query: {},
+      });
+      const ignore = await app.inject({
+        method: "POST",
+        url: "/v1/team-invitations/ignore",
+        headers,
+        payload: { inviteId: "invitation_test" },
+      });
+      expect(ignore.statusCode).toBe(403);
+      expect(ignore.json().error.code).toBe("FEATURE_DISABLED");
     } finally {
       await app.close();
     }

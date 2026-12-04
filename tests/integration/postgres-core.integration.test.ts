@@ -107,6 +107,7 @@ import {
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
+import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
@@ -10773,12 +10774,92 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           },
         ),
       ).resolves.toMatchObject({ rows: [] });
-      const tokenBytes = randomBytes(32);
-      const token = tokenBytes.toString("base64url");
-      await administrativePool.query(
-        `UPDATE "${schema}".team_link_invitations SET token_digest=$2 WHERE id=$1`,
-        [id, createHash("sha256").update(tokenBytes).digest()],
+      const worker = new PgTeamInvitationMailOutbox(teamPool);
+      await expect(worker.deliverOne(async () => undefined)).resolves.toBe(false);
+      const sent: string[] = [];
+      const loadSender = async () => ({
+        send: async (message: { token: string; recipient: string }) => {
+          expect(message.recipient).toBe("recipient@example.invalid");
+          const delivery = await administrativePool.query(
+            `SELECT invite.token_digest,job.status FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id AND job.invitation_id=invite.id WHERE invite.id=$1`,
+            [id],
+          );
+          expect(delivery.rows[0]).toMatchObject({
+            status: "sending",
+            token_digest: createHash("sha256")
+              .update(Buffer.from(message.token, "base64url"))
+              .digest(),
+          });
+          sent.push(message.token);
+          return "sent" as const;
+        },
+      });
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
+        [owner.user.id],
       );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      const save = (generation: number, enabled: boolean) =>
+        settings.save(owner.user.id, {
+          requestId: `mail_settings_${generation}`,
+          expectedGeneration: generation,
+          team: { ...initial.team, maxMembersPerTeam: 2 },
+          features: { ...initial.features, teams: enabled },
+        });
+      const expectUnpublished = async () => {
+        const state = await administrativePool.query(
+          `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+            JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+             AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+          [teamId, id],
+        );
+        expect(state.rows).toEqual([{ token_digest: null, status: "queued", lease_id: null }]);
+        expect(sent).toEqual([]);
+      };
+      let loads = 0;
+      await expect(
+        worker.deliverOne(async () => (++loads === 1 ? loadSender() : undefined)),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) await save(0, false);
+          return loadSender();
+        }),
+      ).resolves.toBe(false);
+      await expectUnpublished();
+      await expect(worker.deliverOne(loadSender)).resolves.toBe(false);
+      await save(1, true);
+      for (const change of [
+        `UPDATE "${schema}".team_invitation_mail_outbox
+           SET lease_until=statement_timestamp()-interval '1 minute' WHERE tenant_id=$1 AND invitation_id=$2`,
+        `UPDATE "${schema}".team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2`,
+      ]) {
+        loads = 0;
+        await expect(
+          worker.deliverOne(async () => {
+            if (++loads === 2) {
+              expect((await administrativePool.query(change, [teamId, id])).rowCount).toBe(1);
+            }
+            return loadSender();
+          }),
+        ).resolves.toBe(false);
+        await expectUnpublished();
+      }
+      const deliveries = await Promise.all([
+        worker.deliverOne(loadSender),
+        worker.deliverOne(loadSender),
+      ]);
+      expect(deliveries.sort()).toEqual([false, true]);
+      const [token] = sent;
+      if (!token) throw new Error("SMTP 未获得已提交的邀请");
+      expect(sent).toHaveLength(1);
+      await expect(invitations.list({ scope: ownerScope, query: {} })).resolves.toMatchObject({
+        value: { items: [{ deliveryStatus: "sent" }] },
+      });
       await expect(
         invitations.accept({ actorUserId: outsider.user.id, proof: { token } }),
       ).resolves.toEqual({ outcome: "not_found" });
@@ -10825,20 +10906,6 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(pending(recipient.user.id)).resolves.toMatchObject({ value: { items: [] } });
       const last = await invitations.createEmail({ ...command, commandId: "mail_create_three" });
       if (last.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${last.outcome}`);
-      await target.pool.query(
-        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'operator','active')",
-        [owner.user.id],
-      );
-      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
-      const initial = await settings.read(owner.user.id);
-      const save = (generation: number, enabled: boolean) =>
-        settings.save(owner.user.id, {
-          requestId: `mail_settings_${generation}`,
-          expectedGeneration: generation,
-          team: { ...initial.team, maxMembersPerTeam: 2 },
-          features: { ...initial.features, teams: enabled },
-        });
-      await save(0, true);
       const shared = await invitations.createLink({ ...command, commandId: "mail_create_link" });
       if (shared.outcome !== "succeeded" || !shared.value.token) throw new Error("共享链接未创建");
       const joins = await Promise.all([
@@ -10849,7 +10916,24 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         "succeeded",
         "team_member_limit_reached",
       ]);
-      await save(1, false);
+      const mail = await invitations.createEmail({
+        ...command,
+        email: "unregistered@example.invalid",
+        commandId: "mail_unregistered",
+      });
+      if (mail.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mail.outcome}`);
+      const unknown = await invitations.createEmail({
+        ...command,
+        email: "timeout@example.invalid",
+        commandId: "mail_expired_lease",
+      });
+      if (unknown.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${unknown.outcome}`);
+      await administrativePool.query(
+        `UPDATE "${schema}".team_invitation_mail_outbox SET status='sending',
+        lease_id=gen_random_uuid(),lease_until=statement_timestamp()-interval '1 minute' WHERE invitation_id=$1`,
+        [unknown.value.id],
+      );
+      await save(2, false);
       await expect(
         invitations.createEmail({ ...command, commandId: "mail_create_disabled" }),
       ).rejects.toMatchObject({ feature: "teams" });
@@ -10857,6 +10941,61 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expect(
         invitations.accept({ actorUserId: recipient.user.id, proof: { inviteId: last.value.id } }),
       ).rejects.toMatchObject({ feature: "teams" });
+      const destinations: string[] = [];
+      const deliver = () =>
+        worker.deliverOne(async () => ({
+          send: async (message) => {
+            destinations.push(message.recipient);
+            return message.recipient === "unregistered@example.invalid" ? "unknown" : "sent";
+          },
+        }));
+      await expect(deliver()).resolves.toBe(false);
+      expect(destinations).toEqual([]);
+      await save(3, true);
+      for (let i = 0; i < 10 && (await deliver()); i++) {
+        /* 领取批次有界。 */
+      }
+      expect(destinations).toContain("unregistered@example.invalid");
+      expect(destinations).not.toContain("timeout@example.invalid");
+      const statuses = await administrativePool.query(
+        `SELECT invitation_id,status FROM "${schema}".team_invitation_mail_outbox WHERE invitation_id IN ($1,$2) ORDER BY invitation_id`,
+        [mail.value.id, unknown.value.id],
+      );
+      expect(statuses.rows.map(({ status }) => status)).toEqual(["unknown", "unknown"]);
+      const mismatch = await invitations.createEmail({
+        ...command,
+        email: "mismatch@example.invalid",
+        commandId: "mail_digest_changed",
+      });
+      if (mismatch.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mismatch.outcome}`);
+      const otherDigest = createHash("sha256").update("different-test-token").digest();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) {
+            await administrativePool.query(
+              `UPDATE "${schema}".team_link_invitations SET token_digest=$3 WHERE tenant_id=$1 AND id=$2`,
+              [teamId, mismatch.value.id, otherDigest],
+            );
+          }
+          return {
+            send: async () => {
+              throw new Error("摘要不匹配时不能发信");
+            },
+          };
+        }),
+      ).resolves.toBe(false);
+      const mismatchedState = await administrativePool.query(
+        `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+          JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+            AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+        [teamId, mismatch.value.id],
+      );
+      expect(mismatchedState.rows).toEqual([
+        { token_digest: otherDigest, status: "queued", lease_id: null },
+      ]);
+      await expect(deliver()).resolves.toBe(true);
+      expect(destinations).not.toContain("mismatch@example.invalid");
       await expect(
         migrateDown(target.pool, {
           ...target.context,

@@ -2,7 +2,10 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
-## 第 4 批：外部工具版本与凭据写入（2026-12-03）
+## 前端小清理：删除已下线发布门槛的废弃样式（2026-12-03）
+
+- 以 `main@2503b9c9` 为基线，删除 `admin-web` `styles.css` 中“Agent 发布门槛”一节（`.eval-gate-add-row`、`.eval-gate-check-item` 及 `.is-met`／`.is-warn`／`.is-block` 变体）与文件头注释中的该字样。搜索 admin-web 与 web 的 tsx、ts、测试及动态拼接，无任何引用；外观零变化。
+- 验证：根目录 `format:check` 通过，`lint` 无错误（仅既有警告）；admin-web 测试 29 个文件、298 个用例通过；admin-web 生产构建通过。
 
 - 从 `main@c6ef8ac9` 开工，复审前同步包含 #183、#185 的 `main@f5adb853`。[PR #181](https://github.com/hooxing/hoox/pull/181) 将既有单版本适配器迁到生产 MCP 批量发布使用的 `insertExternalToolVersion`，删除该适配器内联的版本与凭据两条 INSERT；各入口仍拥有事务与授权，未改变 HTTP API、数据库、加密格式、环境变量和 Demo 部署。取舍见 [ADR 0004](adr/0004-external-tool-version-write.md)。
 - 开工时同一外部工具专项改动前后均为 22 个单测、27 个真实 PostgreSQL 用例通过。新增的两个接点断言分别在临时恢复对应内联写入时失败，反例已撤销。契约覆盖 HTTP 方法、MCP 空方法、凭据写入失败时回滚，以及幂等回执重放不再次写入。

@@ -10653,7 +10653,9 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         ).resolves.toMatchObject({
           outcome: "succeeded",
           value: {
-            items: emailVerified ? [{ id: invitation.value.id, teamDisplayName: "组织邀请测试团队" }] : [],
+            items: emailVerified
+              ? [{ id: invitation.value.id, teamDisplayName: "组织邀请测试团队" }]
+              : [],
           },
         });
       }

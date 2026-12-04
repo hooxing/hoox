@@ -2,6 +2,13 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端分片：第 4 批（E12 开发代理归并价值审查，2026-12-03）
+
+- 从 `main@94c21425` 开工。核对 `apps/web` 与 `apps/admin-web` 的 `vite.config.ts`：内部 API 放行门控 `bypassInternalApi` 与安装来源标记 `preserveInstallationSource` 两处逐字一致。双份门控的修改记录只有 `878c578f` 与 `6002284c` 两次；生产由静态服务与 nginx 的 `/api/internal` 规则独立门控，代理只影响本地开发与 preview。
+- 结论：价值不明。跨应用共享需要违反 `runtime-ts/apps/README.md` 的边界，或新建包，代价超过收益；未改应用源码、测试、依赖或锁文件。E12 条目与五问记录见[任务池](TASKS.md)。
+- 验证：改动前的代理与品牌资产基线（`tests/development-proxy.test.ts`、`tests/brand-assets.test.ts`）58 个用例通过。本批只改文档，因此执行 `pnpm format:check`、`pnpm lint` 与 `git diff --check`；未运行 typecheck 与生产构建，因为没有源码改动。
+- 本批不触碰 #176 相关文件（团队、邀请、功能开关）。
+
 ## 前端小清理：删除已下线发布门槛的废弃样式（2026-12-03）
 
 - 以 `main@2503b9c9` 为基线，删除 `admin-web` `styles.css` 中“Agent 发布门槛”一节（`.eval-gate-add-row`、`.eval-gate-check-item` 及 `.is-met`／`.is-warn`／`.is-block` 变体）与文件头注释中的该字样。搜索 admin-web 与 web 的 tsx、ts、测试及动态拼接，无任何引用；外观零变化。

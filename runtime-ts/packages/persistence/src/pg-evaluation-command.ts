@@ -343,6 +343,7 @@ export class PgEvaluationCommand {
             tenantId: scope.tenantId,
             threadId: threadId(id),
             runId: runId(id),
+            evaluationOnly: true,
           });
         }
         return { outcome: "cancelled" };

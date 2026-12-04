@@ -458,6 +458,7 @@ export async function settleActiveThreadRun(
     readonly runId: string;
     readonly runStatus: "succeeded" | "failed" | "cancelled";
     readonly databaseNow: string;
+    readonly evaluationOnly?: true;
   },
 ): Promise<boolean> {
   const head = await lockThreadExecutionHead(client, input.tenantId, input.threadId);
@@ -542,7 +543,7 @@ export async function settleActiveThreadRun(
       WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3`,
     [input.tenantId, input.threadId, input.runId, input.databaseNow],
   );
-  await activateNextThreadRun(client, input.tenantId, input.threadId);
+  await activateNextThreadRun(client, input.tenantId, input.threadId, input.evaluationOnly);
   return true;
 }
 
@@ -671,7 +672,12 @@ async function convertTerminalPendingSteers(
 /** 已由 Run Repository 把状态更新为 cancelled；这里只同步不可删除的 V2 queue 事实。 */
 export async function cancelThreadQueuedRun(
   client: PoolClient,
-  input: { readonly tenantId: string; readonly threadId: string; readonly runId: string },
+  input: {
+    readonly tenantId: string;
+    readonly threadId: string;
+    readonly runId: string;
+    readonly evaluationOnly?: true;
+  },
 ): Promise<void> {
   const head = await lockThreadExecutionHead(client, input.tenantId, input.threadId);
   if (head?.active_run_id === input.runId) {

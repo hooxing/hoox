@@ -14,3 +14,4 @@ export * from "./workspace-commit-port.js";
 export * from "./api-key.js";
 export * from "./external-tool.js";
 export * from "./agent-definition.js";
+export * from "./byte-comparison.js";

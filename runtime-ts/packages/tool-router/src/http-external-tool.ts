@@ -1,15 +1,19 @@
-import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, hkdfSync } from "node:crypto";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { request } from "node:https";
 import { isIP } from "node:net";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
 import {
-  ExternalToolTransportError,
+  bytesEqualConstantTime,
+  normalizeExternalToolName,
+  normalizeExternalToolSchema,
+} from "@hoox/domain";
+import {
   type ExternalToolTransport,
+  ExternalToolTransportError,
   type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
-import { normalizeExternalToolName, normalizeExternalToolSchema } from "@hoox/domain";
 
 export interface HttpToolDefinition {
   readonly endpoint: string;
@@ -148,7 +152,7 @@ export function verifyHttpToolSignature(input: {
     )
     .digest();
   const received = Buffer.from(signature.slice(SIGNATURE_PREFIX.length), "hex");
-  return received.length === expected.length && timingSafeEqual(received, expected);
+  return bytesEqualConstantTime(received, expected);
 }
 
 export interface HttpExternalToolTransportOptions {

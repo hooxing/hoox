@@ -123,7 +123,7 @@ function makeSuite(completed: boolean): EvaluationSuiteSummary {
     contentVersion: 1,
     status: "active",
     caseCount: 5,
-    gateDefinitionIds: ["agent_ops_helper"],
+    usedDefinitionIds: ["agent_ops_helper"],
     updatedAt: "2026-11-30T10:00:00.000Z",
     ...(completed
       ? {

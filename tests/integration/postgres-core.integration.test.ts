@@ -5662,7 +5662,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(republishedHistory).toMatchObject({
       currentRevisionId: draft.revision.id,
       generation: secondPublish.generation + 1,
-      evaluationGateWarnings: [],
     });
     await expect(
       administrativePool.query<{ reason: string }>(

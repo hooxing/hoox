@@ -154,7 +154,7 @@ const suiteColumns = `suite.id, jsonb_strip_nulls(jsonb_build_object(
   'suiteId',suite.id,'name',suite.name,'description',suite.description,'contentVersion',suite.content_version,
   'status',CASE WHEN suite.archived_at IS NULL THEN 'active' ELSE 'archived' END,
   'caseCount',(SELECT count(*) FROM agent_evaluation_cases c WHERE c.suite_id=suite.id AND c.removed_at IS NULL),
-  'recentBatch',recent.info,'gateDefinitionIds',COALESCE((SELECT jsonb_agg(g.definition_id ORDER BY g.definition_id) FROM agent_evaluation_gates g WHERE g.suite_id=suite.id),'[]'::jsonb),'updatedAt',suite.updated_at
+  'recentBatch',recent.info,'usedDefinitionIds',COALESCE((SELECT jsonb_agg(DISTINCT b.definition_id ORDER BY b.definition_id) FROM agent_evaluation_runs b WHERE b.suite_id=suite.id),'[]'::jsonb),'updatedAt',suite.updated_at
 )) AS info`;
 const suiteSource = `FROM agent_evaluation_suites suite
 LEFT JOIN LATERAL (
@@ -374,11 +374,10 @@ export class PgIndependentEvaluationSuites {
   ): Promise<EvaluationData<"listSuites">> {
     return withTransaction(this.pool, async (client) => {
       await requireEvaluationRole(client, actor);
-      const { cursor, limit = 50, search, definitionId, gatedOnly, includeArchived } = query;
+      const { cursor, limit = 50, search, definitionId, includeArchived } = query;
       const page = evaluationPage(cursor, [
         search ?? null,
         definitionId ?? null,
-        gatedOnly ?? false,
         includeArchived ?? false,
       ]);
       const rows = (
@@ -386,19 +385,10 @@ export class PgIndependentEvaluationSuites {
           `SELECT ${suiteColumns} ${suiteSource}
         WHERE ($1::text IS NULL OR (suite.created_at,suite.id)<(SELECT prior.created_at,prior.id FROM agent_evaluation_suites prior WHERE prior.id=$1))
           AND ($2 OR suite.archived_at IS NULL)
-          AND (NOT $3::boolean OR EXISTS(SELECT 1 FROM agent_evaluation_gates g WHERE g.suite_id=suite.id AND ($5::text IS NULL OR g.definition_id=$5)))
-          AND ($4::text IS NULL OR strpos(lower(suite.name),lower($4))>0 OR strpos(lower(suite.description),lower($4))>0)
-          AND ($5::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$5)
-            OR EXISTS(SELECT 1 FROM agent_evaluation_gates g WHERE g.suite_id=suite.id AND g.definition_id=$5))
-        ORDER BY suite.created_at DESC,suite.id DESC LIMIT $6`,
-          [
-            page.after,
-            includeArchived ?? false,
-            gatedOnly ?? false,
-            search ?? null,
-            definitionId ?? null,
-            limit + 1,
-          ],
+          AND ($3::text IS NULL OR strpos(lower(suite.name),lower($3))>0 OR strpos(lower(suite.description),lower($3))>0)
+          AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$4))
+        ORDER BY suite.created_at DESC,suite.id DESC LIMIT $5`,
+          [page.after, includeArchived ?? false, search ?? null, definitionId ?? null, limit + 1],
         )
       ).rows;
       const nextCursor = page.next(rows, limit);

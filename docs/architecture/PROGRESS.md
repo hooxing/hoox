@@ -2,6 +2,11 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端小清理：删除已下线发布门槛的废弃样式（2026-12-03）
+
+- 以 `main@2503b9c9` 为基线，删除 `admin-web` `styles.css` 中“Agent 发布门槛”一节（`.eval-gate-add-row`、`.eval-gate-check-item` 及 `.is-met`／`.is-warn`／`.is-block` 变体）与文件头注释中的该字样。搜索 admin-web 与 web 的 tsx、ts、测试及动态拼接，无任何引用；外观零变化。
+- 验证：根目录 `format:check` 通过，`lint` 无错误（仅既有警告）；admin-web 测试 29 个文件、298 个用例通过；admin-web 生产构建通过。
+
 ## 第 5 批：CI 的 SeaweedFS 测试夹具（2026-12-03）
 
 - 从合并 E13 的 `main@2503b9c9` 开工。E10 删除 M4 和夜间 Blob 两处内联启动块，均调用 `.github/scripts/start-ci-seaweedfs.sh`；镜像摘要、端口、Bucket、重试和最终未签名请求的 403 判定保持不变。未合并工作流、改变套件归属或修改数据库、浏览器、Demo 过程。

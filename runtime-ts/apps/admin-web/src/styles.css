@@ -5265,7 +5265,7 @@ button:disabled {
 }
 
 /* ==========================================================================
- * 评测改版第一批（独立评测集、结果矩阵、结果抽屉、发起运行、Agent 发布门槛）
+ * 评测改版第一批（独立评测集、结果矩阵、结果抽屉、发起运行）
  * 严格沿用 @hoox/ui-theme 语义令牌，兼容亮暗主题与窄屏布局。
  * ========================================================================== */
 
@@ -6149,37 +6149,6 @@ thead .eval-matrix-sticky-col {
   margin: 0;
   text-align: right;
   font-weight: var(--weight-semibold);
-}
-
-/* Agent 发布门槛 */
-.eval-gate-add-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.eval-gate-check-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-
-.eval-gate-check-item.is-met {
-  background: color-mix(in srgb, var(--status-success-surface) 55%, var(--surface-raised));
-}
-
-.eval-gate-check-item.is-warn {
-  background: color-mix(in srgb, var(--status-warning-surface) 55%, var(--surface-raised));
-}
-
-.eval-gate-check-item.is-block {
-  background: color-mix(in srgb, var(--status-error-surface) 55%, var(--surface-raised));
 }
 
 @media (max-width: 1024px) {

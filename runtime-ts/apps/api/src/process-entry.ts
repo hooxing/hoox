@@ -1,5 +1,6 @@
 import { parseS3ConditionalWrite, type S3ConditionalWrite } from "@hoox/persistence/blob";
 import {
+  assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
@@ -239,7 +240,11 @@ export function parseApiProcessEnvironment(
   assertProductionInheritedEnvironment(source);
   const parsed = parseStrictEnvironment(source, apiEnvironmentSchema);
   if (parsed.runtimeEnvironment === "production") {
-    assertProductionHasNoDevelopmentIdentity(source);
+    assertProductionHasNoDevelopmentIdentity(source, [
+      "DEMO_PUBLIC_ACCESS_ENABLED",
+      "DEMO_PUBLIC_ORIGIN",
+      "DEMO_ADMIN_USER_ID",
+    ]);
     assertProductionHasNoDevelopmentResourceFilesystemProxy(source);
   }
   const developmentAuthEnabled =
@@ -518,17 +523,6 @@ export async function startApiProcess(input: {
   });
 }
 
-const developmentIdentityEnvironmentKeys = Object.freeze([
-  "DEMO_PUBLIC_ACCESS_ENABLED",
-  "DEMO_PUBLIC_ORIGIN",
-  "DEMO_ADMIN_USER_ID",
-  "DEV_AUTH_ENABLED",
-  "DEV_AUTH_USER_A_ID",
-  "DEV_AUTH_USER_A_TENANT_ID",
-  "DEV_AUTH_USER_B_ID",
-  "DEV_AUTH_USER_B_TENANT_ID",
-] as const);
-
 const developmentResourceFilesystemProxyEnvironmentKeys = Object.freeze([
   "RESOURCEFS_PROXY_ENABLED",
   "RESOURCEFS_PROXY_LISTEN_HOST",
@@ -536,17 +530,6 @@ const developmentResourceFilesystemProxyEnvironmentKeys = Object.freeze([
   "RESOURCEFS_PROXY_TLS_KEY_PATH",
   "RESOURCEFS_PROXY_TLS_CERT_PATH",
 ] as const);
-
-function assertProductionHasNoDevelopmentIdentity(
-  source: Readonly<Record<string, string | undefined>>,
-): void {
-  const configured = developmentIdentityEnvironmentKeys.filter((key) => source[key] !== undefined);
-  if (configured.length > 0) {
-    throw new EnvironmentConfigurationError(
-      configured.map((key) => ({ code: "FORBIDDEN_IN_PRODUCTION" as const, key })),
-    );
-  }
-}
 
 function assertProductionHasNoDevelopmentResourceFilesystemProxy(
   source: Readonly<Record<string, string | undefined>>,

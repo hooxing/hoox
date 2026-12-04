@@ -733,6 +733,19 @@ describe("Agent Worker 进程入口", () => {
     });
   });
 
+  it("production 按键报告全部已提供的开发身份配置，包括空字符串", () => {
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        DEV_AUTH_USER_B_TENANT_ID: "example-tenant",
+        DEV_AUTH_USER_A_ID: "",
+        DEV_AUTH_ENABLED: "false",
+      }),
+    ).toThrow(
+      "环境配置无效：FORBIDDEN_IN_PRODUCTION:DEV_AUTH_ENABLED,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_A_ID,FORBIDDEN_IN_PRODUCTION:DEV_AUTH_USER_B_TENANT_ID",
+    );
+  });
+
   it("production 拒绝任何 development 身份变量，即使值为 false 或并未被 Worker 使用", () => {
     expect(() =>
       parseWorkerProcessEnvironment({ ...productionEnvironment(), DEV_AUTH_ENABLED: "false" }),

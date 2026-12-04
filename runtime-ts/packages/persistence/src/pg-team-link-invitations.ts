@@ -11,9 +11,9 @@ import type {
   TeamInviteRole,
 } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { PersistenceError } from "./errors.js";
 import { lockTeamMembership, requireTeamPolicy } from "./pg-team-collaboration.js";
-import { UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import { mapFeatureGatedPersistenceError } from "./pg-user-app-features.js";
 import type {
   TeamEmailInvitationPort,
   TeamInvitationPort,
@@ -105,11 +105,6 @@ function projectEmail(
 function permittedRole(actor: Role | undefined, invited: TeamInviteRole) {
   return actor === "owner" || (actor === "admin" && invited === "member");
 }
-function fail(error: unknown, operation: string): never {
-  if (error instanceof UserAppFeatureDisabledError) throw error;
-  throw mapPersistenceError(error, operation);
-}
-
 function tokenDigest(token: string) {
   const bytes = Buffer.from(token, "base64url");
   if (bytes.length !== 32 || bytes.toString("base64url") !== token) return undefined;
@@ -241,7 +236,7 @@ export class PgTeamLinkInvitationRepository implements TeamInvitationPort, TeamE
         };
       });
     } catch (error) {
-      fail(error, "生成团队邀请");
+      throw mapFeatureGatedPersistenceError(error, "生成团队邀请");
     }
   }
 
@@ -429,7 +424,7 @@ export class PgTeamLinkInvitationRepository implements TeamInvitationPort, TeamE
         return handler(client, actor);
       });
     } catch (error) {
-      fail(error, action);
+      throw mapFeatureGatedPersistenceError(error, action);
     }
   }
 
@@ -502,7 +497,7 @@ export class PgTeamLinkInvitationRepository implements TeamInvitationPort, TeamE
         },
       );
     } catch (error) {
-      fail(error, "读取邮箱邀请待办");
+      throw mapFeatureGatedPersistenceError(error, "读取邮箱邀请待办");
     }
   }
 
@@ -639,7 +634,7 @@ export class PgTeamLinkInvitationRepository implements TeamInvitationPort, TeamE
         return result.outcome === "succeeded" ? handler(result.value) : result;
       });
     } catch (error) {
-      fail(error, "处理团队邀请");
+      throw mapFeatureGatedPersistenceError(error, "处理团队邀请");
     }
   }
 

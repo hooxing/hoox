@@ -1,7 +1,8 @@
+import { headerValues } from "@hoox/process-runtime";
 import type { ApiKeyScope, UserId } from "@hoox/domain";
 import { isExternalEndUserId } from "@hoox/identity";
 import type { FastifyRequest } from "fastify";
-import { headerValues, requestId } from "./http.js";
+import { requestId } from "./http.js";
 import type { TenantSelector } from "./ports.js";
 import { ApiFailure, type ApiService, type AuthContext } from "./service.js";
 

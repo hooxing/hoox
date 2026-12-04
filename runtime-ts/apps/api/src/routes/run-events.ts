@@ -1,3 +1,4 @@
+import { headerValues } from "@hoox/process-runtime";
 import { runId } from "@hoox/domain";
 import {
   ErrorEnvelopeSchema,
@@ -11,7 +12,7 @@ import {
 } from "@hoox/protocol";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
-import { headerValues, success } from "../http.js";
+import { success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { openRunEventStream } from "../run-event-stream.js";
 import { ApiFailure, type ApiService } from "../service.js";

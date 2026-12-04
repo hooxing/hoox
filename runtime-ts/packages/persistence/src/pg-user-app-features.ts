@@ -28,6 +28,12 @@ export class UserAppFeatureDisabledError extends Error {
   }
 }
 
+export function mapFeatureGatedPersistenceError(error: unknown, operation: string) {
+  return error instanceof UserAppFeatureDisabledError
+    ? error
+    : mapPersistenceError(error, operation);
+}
+
 const orderedFeatures = [
   "teams",
   "personalization",

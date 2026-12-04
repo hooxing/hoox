@@ -86,6 +86,7 @@ import {
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
 import {
+  assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
@@ -1876,25 +1877,6 @@ export async function probeOpenAiCompatibleModel(
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
-  }
-}
-
-const developmentIdentityEnvironmentKeys = Object.freeze([
-  "DEV_AUTH_ENABLED",
-  "DEV_AUTH_USER_A_ID",
-  "DEV_AUTH_USER_A_TENANT_ID",
-  "DEV_AUTH_USER_B_ID",
-  "DEV_AUTH_USER_B_TENANT_ID",
-] as const);
-
-function assertProductionHasNoDevelopmentIdentity(
-  source: Readonly<Record<string, string | undefined>>,
-): void {
-  const configured = developmentIdentityEnvironmentKeys.filter((key) => source[key] !== undefined);
-  if (configured.length > 0) {
-    throw new EnvironmentConfigurationError(
-      configured.map((key) => ({ code: "FORBIDDEN_IN_PRODUCTION" as const, key })),
-    );
   }
 }
 

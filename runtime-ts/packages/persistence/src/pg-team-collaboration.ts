@@ -9,6 +9,7 @@ import {
 import { cancelThreadQueuedRun, lockThreadExecutionHead } from "./pg-thread-run-queue.js";
 import {
   lockUserAppFeatures,
+  mapFeatureGatedPersistenceError,
   teamRuntimeEnabled,
   UserAppFeatureDisabledError,
 } from "./pg-user-app-features.js";
@@ -113,10 +114,6 @@ async function creationEligibility(client: PoolClient, policy: TeamActorPolicyRo
   return undefined;
 }
 
-function mapTeamError(error: unknown, action: string) {
-  return error instanceof UserAppFeatureDisabledError ? error : mapPersistenceError(error, action);
-}
-
 function mapSummary(row: TeamDirectoryRow): TeamSummaryView {
   return Object.freeze({
     id: row.team_id as TeamSummaryView["id"],
@@ -180,7 +177,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         { readOnly: true },
       );
     } catch (error) {
-      throw mapTeamError(error, "列出用户团队");
+      throw mapFeatureGatedPersistenceError(error, "列出用户团队");
     }
   }
 
@@ -218,7 +215,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         { readOnly: true },
       );
     } catch (error) {
-      throw mapTeamError(error, "读取团队创建能力");
+      throw mapFeatureGatedPersistenceError(error, "读取团队创建能力");
     }
   }
 
@@ -285,7 +282,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
       });
     } catch (error) {
       if (isPgUniqueViolation(error)) return { outcome: "conflict" };
-      throw mapTeamError(error, "创建团队");
+      throw mapFeatureGatedPersistenceError(error, "创建团队");
     }
   }
 
@@ -319,7 +316,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         { readOnly: true },
       );
     } catch (error) {
-      throw mapTeamError(error, "列出团队成员");
+      throw mapFeatureGatedPersistenceError(error, "列出团队成员");
     }
   }
 
@@ -372,7 +369,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
     } catch (error) {
       if (isPgErrorCode(error, "23503")) return { outcome: "user_not_found" };
       if (isPgUniqueViolation(error)) return { outcome: "conflict" };
-      throw mapTeamError(error, "添加团队成员");
+      throw mapFeatureGatedPersistenceError(error, "添加团队成员");
     }
   }
 
@@ -417,7 +414,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         } as const;
       });
     } catch (error) {
-      throw mapTeamError(error, "修改团队成员角色");
+      throw mapFeatureGatedPersistenceError(error, "修改团队成员角色");
     }
   }
 
@@ -447,7 +444,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         return { outcome: "succeeded", value: undefined } as const;
       });
     } catch (error) {
-      throw mapTeamError(error, "移除团队成员");
+      throw mapFeatureGatedPersistenceError(error, "移除团队成员");
     }
   }
 
@@ -480,7 +477,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         return { outcome: "succeeded", value: mapSummary(actorDirectory) } as const;
       });
     } catch (error) {
-      throw mapTeamError(error, "重命名团队");
+      throw mapFeatureGatedPersistenceError(error, "重命名团队");
     }
   }
 
@@ -499,7 +496,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         return { outcome: "succeeded", value: undefined } as const;
       });
     } catch (error) {
-      throw mapTeamError(error, "退出团队");
+      throw mapFeatureGatedPersistenceError(error, "退出团队");
     }
   }
 
@@ -544,7 +541,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         return { outcome: "succeeded", value: undefined } as const;
       });
     } catch (error) {
-      throw mapTeamError(error, "解散团队");
+      throw mapFeatureGatedPersistenceError(error, "解散团队");
     }
   }
 }

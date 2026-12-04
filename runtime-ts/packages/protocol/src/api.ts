@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import { ArtifactDtoSchema, RunDtoSchema, ThreadDtoSchema } from "./dto.js";
 import { successEnvelopeSchema } from "./envelopes.js";
 import { FileReferenceSchema, MAX_FILE_REFERENCES } from "./file-references.js";
@@ -243,6 +244,12 @@ export const RunEventPageDtoSchema = Type.Object(
   { ...strict, $id: "v1.RunEventPageDto" },
 );
 export type RunEventPageDto = Static<typeof RunEventPageDtoSchema>;
+export function isRunEventPage(value: unknown): value is RunEventPageDto {
+  return (
+    Value.Check(RunEventPageDtoSchema, value) &&
+    value.items.every((event) => Number.isSafeInteger(event.sequence))
+  );
+}
 
 export const ThreadContextAttachmentDtoSchema = Type.Object(
   {

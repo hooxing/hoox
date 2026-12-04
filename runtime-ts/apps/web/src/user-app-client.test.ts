@@ -1,94 +1,68 @@
 import { describe, expect, it, vi } from "vitest";
 import { RuntimeApi } from "./api.js";
-import { normalizePublicUserAppResponse } from "./user-app-client.js";
 
-describe("公开用户端配置适配层", () => {
-  it("归一化嵌套与平铺响应，缺失可选字段时优雅降级", () => {
-    expect(
-      normalizePublicUserAppResponse({
-        enabled: true,
-        agent: {
-          id: "agent_legal",
-          displayName: "法务合规顾问",
-          description: "审阅采购与保密协议条款",
-          welcomeMessage: "请发送合同文本",
-          suggestedQuestions: ["核查违约责任上限"],
-        },
-      }),
-    ).toEqual({
-      status: "enabled",
-      agent: {
-        id: "agent_legal",
-        displayName: "法务合规顾问",
-        description: "审阅采购与保密协议条款",
-        welcomeMessage: "请发送合同文本",
-        suggestedQuestions: ["核查违约责任上限"],
-      },
-    });
+const agent = {
+  id: "agent_legal",
+  displayName: "法务合规顾问",
+  description: "",
+  suggestedQuestions: ["核查违约上限"],
+};
+const response = (data: unknown) => Response.json({ version: "v1", requestId: "req_1", data });
 
-    expect(
-      normalizePublicUserAppResponse({
-        id: "agent_support",
-        displayName: "客户支持工程师",
-      }),
-    ).toEqual({
-      status: "enabled",
-      agent: {
-        id: "agent_support",
-        displayName: "客户支持工程师",
-        description: "",
-        suggestedQuestions: [],
-      },
-    });
-
-    expect(normalizePublicUserAppResponse({ enabled: false })).toEqual({ status: "disabled" });
-  });
-
-  it("RuntimeApi.getPublicUserApp 区分用户端关闭 404 与旧后端未注册路由 404", async () => {
+describe("自带用户端公开配置", () => {
+  it("读取现行嵌套响应，只有明确的 NOT_FOUND 才表示停用", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ enabled: true, agent }))
+      .mockResolvedValueOnce(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }))
       .mockResolvedValueOnce(
-        Response.json({
-          version: "v1",
-          requestId: "req_1",
-          data: {
-            enabled: true,
-            agent: {
-              id: "agent_legal",
-              displayName: "法务合规顾问",
-              description: "审阅合同条款",
-              suggestedQuestions: ["核查违约上限"],
-            },
-          },
-        }),
+        Response.json({ message: "Route GET:/v1/public/user-app not found" }, { status: 404 }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: { code: "USER_APP_DISABLED", message: "closed" } }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: "Route GET:/v1/public/user-app not found" }), {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        }),
+        Response.json({ error: { code: "DEPENDENCY_UNAVAILABLE" } }, { status: 503 }),
       );
     const api = new RuntimeApi(fetcher, "/api");
-
-    const enabled = await api.getPublicUserApp();
-    expect(enabled).toEqual({
-      status: "enabled",
-      agent: {
-        id: "agent_legal",
-        displayName: "法务合规顾问",
-        description: "审阅合同条款",
-        suggestedQuestions: ["核查违约上限"],
-      },
-    });
+    await expect(api.getPublicUserApp()).resolves.toEqual({ status: "enabled", agent });
     expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/public/user-app");
-
     await expect(api.getPublicUserApp()).resolves.toEqual({ status: "disabled" });
-    await expect(api.getPublicUserApp()).resolves.toEqual({ status: "unavailable" });
+    await expect(api.getPublicUserApp()).rejects.toMatchObject({ status: 404 });
+    await expect(api.getPublicUserApp()).rejects.toMatchObject({
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+    });
+  });
+
+  it.each([
+    { enabled: false },
+    { enabled: true },
+    agent,
+    { enabled: true, agent: { ...agent, id: undefined, agentDefinitionId: agent.id } },
+  ])("拒绝不符合绑定响应契约的数据 %#", async (data) => {
+    const api = new RuntimeApi(vi.fn(async () => response(data)));
+    await expect(api.getPublicUserApp()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("区分未提供功能策略、关闭功能与异常数据", async () => {
+    const features = {
+      teams: false,
+      personalization: true,
+      cloudDrive: false,
+      scheduledTasks: true,
+      skillCenter: true,
+    };
+    const api = new RuntimeApi(
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(response(features))
+        .mockResolvedValueOnce(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }))
+        .mockResolvedValueOnce(response(null))
+        .mockResolvedValueOnce(
+          Response.json({ error: { code: "DEPENDENCY_UNAVAILABLE" } }, { status: 503 }),
+        ),
+    );
+    await expect(api.getPublicUserAppFeatures()).resolves.toEqual({ status: "ready", features });
+    await expect(api.getPublicUserAppFeatures()).resolves.toEqual({ status: "unavailable" });
+    await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 502 });
+    await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 503 });
   });
 });

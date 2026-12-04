@@ -1,9 +1,10 @@
+import { parseEnv } from "node:util";
 import {
   validateExternalToolsPrivateAddressesExample,
   validateOtelEnvironmentExample,
   validateS3EnvironmentExample,
+  validateThreadV2EnvironmentExample,
 } from "./env-contract.mjs";
-import { parseEnv } from "node:util";
 
 export const expectedProductionEnvironmentKeys = Object.freeze([
   "RUNTIME_ENV",
@@ -254,14 +255,8 @@ export function validateProductionEnvironmentExample(source) {
   ) {
     issues.push("RUN_TRAJECTORY_RETENTION_DAYS 必须为 1–365 天的整数");
   }
-  if (values.get("THREAD_SERIAL_QUEUE_V2_ENABLED") !== "true") {
-    issues.push("生产样例 THREAD_SERIAL_QUEUE_V2_ENABLED 必须为 true");
-  }
+  issues.push(...validateThreadV2EnvironmentExample(values, "生产样例"));
   for (const key of [
-    "THREAD_CONTEXT_V2_WRITE_ENABLED",
-    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-    "THREAD_CONTEXT_V2_READ_ENABLED",
-    "THREAD_INPUT_ROUTING_V2_ENABLED",
     "THREAD_CONTEXT_COMPACTION_ENABLED",
     "THREAD_SANDBOX_SESSION_REUSE_ENABLED",
     "SUBAGENTS_ENABLED",

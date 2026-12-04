@@ -1038,6 +1038,69 @@ async function seedWebhookRun(
 }
 
 describe("PostgreSQL 迁移与强权限边界", () => {
+  it("历史 anchor 授权在升级与 bootstrap 后均撤销，保留连续性表权限", async () => {
+    const target = await createIsolatedMigrationTarget("legacy_anchor_acl");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-legacy-anchor-acl-"));
+    const archived = ["thread_context_legacy_anchors", "thread_context_legacy_backfill_items"];
+    const current = [
+      "tenant_thread_continuity_policies",
+      "thread_continuity_profiles",
+      "thread_continuity_metric_observations",
+    ];
+    const grants = async () =>
+      (
+        await target.pool.query(
+          `SELECT has_table_privilege($1, format('%I.%I', current_schema(), table_name), 'SELECT') AS read,
+                  has_table_privilege($1, format('%I.%I', current_schema(), table_name), 'INSERT') AS write
+             FROM unnest($2::text[]) WITH ORDINALITY AS tables(table_name, ordinal)
+            ORDER BY ordinal`,
+          [target.context.runtimeRole, [...archived, ...current]],
+        )
+      ).rows;
+    const expectGrants = async (legacyAllowed: boolean) => {
+      expect(await grants()).toEqual([
+        { read: legacyAllowed, write: legacyAllowed },
+        { read: legacyAllowed, write: legacyAllowed },
+        { read: true, write: false },
+        { read: true, write: true },
+        { read: true, write: true },
+      ]);
+    };
+    const restoreLegacyGrants = () =>
+      target.pool.query(
+        `GRANT SELECT, INSERT ON TABLE thread_context_legacy_anchors, thread_context_legacy_backfill_items
+           TO "${target.context.runtimeRole}"`,
+      );
+    try {
+      const cutoff = 76;
+      const migrations = await loadMigrations();
+      for (const migration of migrations.filter((item) => item.version < cutoff)) {
+        for (const direction of ["up", "down"] as const) {
+          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
+        }
+      }
+      const preUpgrade = await migrateUp(target.pool, { ...target.context, directory: previous });
+      // 用现行工具安装旧 Schema，再模拟旧二进制 bootstrap 留下的 ACL。
+      await restoreLegacyGrants();
+      await expectGrants(true);
+      const after = await migrateUpWithReport(target.pool, target.context);
+      expect(after.appliedCount).toBe(migrations.length - preUpgrade.length);
+      expect(after.records).toContainEqual(expect.objectContaining({ version: cutoff }));
+      await expectGrants(false);
+      await expect(migrateUpWithReport(target.pool, target.context)).resolves.toEqual({
+        records: after.records,
+        appliedCount: 0,
+      });
+      await restoreLegacyGrants();
+      await bootstrapRuntimeAccess(target.pool, target.context);
+      await expectGrants(false);
+    } finally {
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
   it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
     const target = await createIsolatedMigrationTarget("creator_name_acl");
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
@@ -8252,6 +8315,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       );
       if (cutover === undefined || commandCutover === undefined)
         throw new Error("缺少规范摘要迁移");
+      const expectedHead = migrations.map(({ version, name, checksum }) => ({
+        version,
+        name,
+        checksum,
+      }));
       for (const migration of migrations.filter(({ version }) => version < cutover.version)) {
         for (const direction of ["up", "down"]) {
           const filename = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
@@ -8363,9 +8431,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(snapshot?.revision_digest).toBe(
         "2797a0554a1733f1c0f48634fd0908b5e2e13bc66e480e15c61b21732547f302",
       );
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
-        commandCutover.version,
-      );
+      expect(await migrateUp(target.pool, target.context)).toEqual(expectedHead);
       const {
         rows: [persisted],
       } = await seed.query(`
@@ -8448,9 +8514,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         WHERE oid=ANY(ARRAY['agent_revisions'::regclass,'run_agent_snapshots'::regclass,
           'runtime_subagent_conversations'::regclass,'external_tool_versions'::regclass]);`);
       expect(flags.rows).toEqual([{ forced: true }]);
-      expect((await migrateUp(target.pool, target.context)).at(-1)?.version).toBe(
-        commandCutover.version,
-      );
+      await expect(migrateUpWithReport(target.pool, target.context)).resolves.toEqual({
+        records: expectedHead,
+        appliedCount: 0,
+      });
     } finally {
       await seed.end();
       await rm(previous, { recursive: true, force: true });
@@ -12579,7 +12646,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
-  it("功能策略升级逐项迁移旧品牌隐项，保留其他品牌设置和旧公开投影", async () => {
+  it("功能策略升级保留品牌数据，独立公开视图不回显功能开关", async () => {
     const target = await createIsolatedMigrationTarget("feature_legacy_branding");
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
@@ -12592,6 +12659,13 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         allowDestructive: true,
         environment: "test",
       });
+    const migrations = await loadMigrations();
+    const beforeCutover =
+      migrations.findIndex(
+        (migration) => migration.name === "public_branding_without_feature_echo",
+      ) - 1;
+    const prior = migrations[beforeCutover];
+    if (prior === undefined) throw new Error("缺少品牌视图切换前版本");
     const defaults = {
       teams: true,
       personalization: true,
@@ -12633,11 +12707,23 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           generation: 4,
           configuration: { ...configuration, hiddenModules: preserved },
         });
+        const publicBranding = () => appPool.query("SELECT configuration FROM public_branding");
+        await expect(publicBranding()).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: preserved } }],
+        });
         const projected = [...preserved, legacy];
-        await expect(
-          appPool.query("SELECT configuration FROM public_branding"),
-        ).resolves.toMatchObject({
+        await migrateDown(target.pool, {
+          ...target.context,
+          targetVersion: prior.version,
+          allowDestructive: true,
+          environment: "test",
+        });
+        await expect(publicBranding()).resolves.toMatchObject({
           rows: [{ configuration: { ...configuration, hiddenModules: projected } }],
+        });
+        await migrateUp(target.pool, target.context);
+        await expect(publicBranding()).resolves.toMatchObject({
+          rows: [{ configuration: { ...configuration, hiddenModules: preserved } }],
         });
         await down();
         await expect(storedBranding()).resolves.toEqual({

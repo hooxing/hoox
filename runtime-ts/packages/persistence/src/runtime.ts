@@ -197,7 +197,7 @@ export function createApiPersistenceRuntime(
         }),
     threadForks: new PgThreadForkRepository(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool, {
-      serialQueueV2Enabled: options.serialQueueV2Enabled ?? false,
+      serialQueueV2Enabled: options.serialQueueV2Enabled ?? true,
       historyTitleGenerationEnabled: options.historyTitleGenerationEnabled ?? false,
     }),
     threadInputs: new PgThreadInputRouting(pool, {

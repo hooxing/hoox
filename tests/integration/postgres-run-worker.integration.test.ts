@@ -128,6 +128,10 @@ import { PgSkillRuntimeRepository } from "../../runtime-ts/packages/persistence/
 import { PgThreadForkRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import {
+  enqueueThreadFollowUp,
+  LegacyRunDrainRequiredError,
+} from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import { PgThreadSandboxLifecycleConsumerStore } from "../../runtime-ts/packages/persistence/src/pg-thread-sandbox-lifecycle-consumer.js";
 import { PgThreadTitleGenerationStore } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import {
@@ -151,7 +155,10 @@ import {
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
-import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
+import {
+  createApiPersistenceRuntime,
+  PgRunExperienceReadRepository,
+} from "../../runtime-ts/packages/persistence/src/runtime.js";
 import {
   PgThreadContextCompactionRepository,
   PgThreadContextHistoryRepository,
@@ -1816,6 +1823,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(execution).toMatchObject({
       outcome: "claimed",
       snapshot: {
+        requestedByUserId: user.id,
         input: command.inputText,
         rolloutProjection: { schemaVersion: 2, checkpointId: "initial", items: [] },
       },
@@ -1839,6 +1847,110 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseMilliseconds: 30_000,
       }),
     ).resolves.toEqual([]);
+  });
+
+  it("盘点无队列行的 queued/running/waiting 历史 Run，V2 接纳前要求排空", async () => {
+    const statuses = ["queued", "running", "waiting", "succeeded"] as const;
+    const historical: Fixture[] = [];
+    for (const status of statuses) {
+      const f = await fixture(`drain-${status}-${suffix}`);
+      await admin.query(`UPDATE "${schema}".runs SET status=$3 WHERE tenant_id=$1 AND id=$2`, [
+        f.scope.tenantId,
+        f.scope.runId,
+        status,
+      ]);
+      historical.push(f);
+    }
+    const [queued, running, waiting, terminal] = historical;
+    if (
+      queued === undefined ||
+      running === undefined ||
+      waiting === undefined ||
+      terminal === undefined
+    ) {
+      throw new Error("缺少历史 Run 夹具");
+    }
+    const apiRuntime = createApiPersistenceRuntime({
+      connectionString: runtimeConnectionString,
+      schema,
+      expectedRuntimeRole: runtimeRole,
+    });
+    const createCommand = (f: Fixture) => ({
+      scope: { tenantId: f.scope.tenantId, userId: f.user.id },
+      thread: f.thread,
+      run: createRun({
+        id: runId(`new-${f.scope.runId}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+      inputText: "跟进任务",
+      idempotency: { key: "follow-up", requestHash: requestDigest("跟进任务") },
+    });
+    try {
+      const next = createCommand(terminal);
+      await expect(apiRuntime.runDispatchCreation.createQueuedRun(next)).resolves.toMatchObject({
+        outcome: "created",
+      });
+      const audit = await admin.query<{ id: string; status: string }>(
+        `SELECT r.id,r.status FROM "${schema}".runs r
+          WHERE r.tenant_id=ANY($1::text[]) AND r.status IN ('queued','running','waiting')
+            AND NOT EXISTS (SELECT 1 FROM "${schema}".thread_follow_up_queue q
+                             WHERE q.tenant_id=r.tenant_id AND q.run_id=r.id)
+          ORDER BY r.status`,
+        [historical.map((f) => f.scope.tenantId)],
+      );
+      expect(audit.rowCount).toBe(3);
+      expect(audit.rows).toEqual([
+        { id: queued.scope.runId, status: "queued" },
+        { id: running.scope.runId, status: "running" },
+        { id: waiting.scope.runId, status: "waiting" },
+      ]);
+
+      for (const f of [queued, running, waiting]) {
+        const command = createCommand(f);
+        await expect(apiRuntime.runDispatchCreation.createQueuedRun(command)).resolves.toEqual({
+          outcome: "legacy_drain_required",
+        });
+        await expect(
+          apiRuntime.threadInputs.submit({
+            scope: command.scope,
+            thread: f.thread,
+            fallbackRun: command.run,
+            inputText: command.inputText,
+            idempotency: command.idempotency,
+            mode: "follow_up",
+            fallbackToFollowUp: false,
+            attachments: [],
+          }),
+        ).resolves.toEqual({ outcome: "legacy_drain_required" });
+        expect(
+          (await repositories.runs.get(command.scope, command.run.id))?.entity,
+        ).toBeUndefined();
+      }
+
+      const candidate = createCommand(queued);
+      await repositories.runs.create(candidate.scope, candidate.run);
+      await expect(
+        withTenantTransaction(runtime, candidate.scope, (client) =>
+          enqueueThreadFollowUp(client, {
+            tenantId: candidate.scope.tenantId,
+            threadId: queued.thread.id,
+            runId: candidate.run.id,
+            clientRequestId: candidate.idempotency.key,
+            requestDigest: candidate.idempotency.requestHash,
+            inputText: candidate.inputText,
+            inputDigest: requestDigest(candidate.inputText),
+          }),
+        ),
+      ).rejects.toBeInstanceOf(LegacyRunDrainRequiredError);
+      const queue = await admin.query(
+        `SELECT 1 FROM "${schema}".thread_follow_up_queue WHERE tenant_id=$1 AND run_id=$2`,
+        [next.scope.tenantId, next.run.id],
+      );
+      expect(queue.rowCount).toBe(1);
+    } finally {
+      await apiRuntime.close();
+    }
   });
 
   it("输入回执和 dispatch 重放从同一 PG Run 行恢复领域值与 UTC 时间", async () => {
@@ -5294,6 +5406,23 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseDurationMs: 30_000,
       }),
     ).resolves.toMatchObject({ outcome: "claimed" });
+  });
+
+  it("没有 Skill 快照的 Run 领取仍返回发起者", async () => {
+    const f = await fixture(`claim-no-skill-snapshot-${suffix}`);
+    // 当前初始化会写入 Skill 快照；移除它以重现历史领取形状。
+    const removed = await admin.query(
+      `DELETE FROM "${schema}".run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
+      [f.scope.tenantId, f.scope.runId],
+    );
+    expect(removed.rowCount).toBe(1);
+    await expect(
+      persistence.claim({
+        scope: f.scope,
+        workerId: "historical-requester",
+        leaseDurationMs: 30_000,
+      }),
+    ).resolves.toMatchObject({ outcome: "claimed", snapshot: { requestedByUserId: f.user.id } });
   });
 
   it("Runtime 受限 SQL 直写也拒绝只含 tab/newline 的输入", async () => {

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import type { AgentDefinitionDto, AgentRevisionContentDto, AgentRevisionDto } from "@hoox/protocol";
+import type {
+  AdminUserApp,
+  AgentDefinitionDto,
+  AgentRevisionContentDto,
+  AgentRevisionDto,
+} from "@hoox/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -1165,9 +1170,9 @@ describe("后台 Agent 管理", () => {
   });
 
   it("写入结果未知时重试保留幂等键和请求内容", async () => {
-    const updatedUserApp = {
+    const updatedUserApp: AdminUserApp = {
       enabled: true,
-      boundAgentDefinitionId: definition.id,
+      agentDefinitionId: definition.id,
       generation: 4,
     };
     const fetcher = vi
@@ -1188,7 +1193,11 @@ describe("后台 Agent 管理", () => {
         boundAgentDefinitionId: definition.id,
       });
     await expect(save()).rejects.toMatchObject({ retryable: true });
-    await expect(save()).resolves.toEqual(updatedUserApp);
+    await expect(save()).resolves.toEqual({
+      enabled: true,
+      boundAgentDefinitionId: definition.id,
+      generation: 4,
+    });
     expect(fetcher.mock.calls[0]?.[0]).toBe("/v1/admin/control/user-app");
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
       "agent-web-idempotency",

@@ -1,5 +1,4 @@
 import { ApiError, type Run, type RunEventPage, type RuntimeApi } from "./api.js";
-import { drainEventPages } from "./polling.js";
 
 /** 首批与控制事件立即发布；文字合并由 50ms 定时器兜底，隐藏标签页不依赖动画帧排空。 */
 export class RunOutputBuffer {
@@ -68,7 +67,7 @@ function pause(milliseconds: number, signal: AbortSignal): Promise<void> {
 
 /** 一个消费者拥有游标和重连；辅助接口与这个循环没有等待关系。 */
 export async function followRunOutput(options: {
-  readonly api: Pick<RuntimeApi, "streamEvents" | "listEvents" | "getRun">;
+  readonly api: Pick<RuntimeApi, "streamEvents">;
   readonly threadId: string;
   readonly runId: string;
   readonly signal: AbortSignal;
@@ -80,7 +79,6 @@ export async function followRunOutput(options: {
   const { api, threadId, runId, signal } = options;
   let after = -1;
   let attemptId: string | undefined;
-  let fallback = false;
   let failures = 0;
   const buffer = new RunOutputBuffer(options.onPage);
   const receive = (page: RunEventPage, run: Run) => {
@@ -100,54 +98,24 @@ export async function followRunOutput(options: {
   try {
     while (!signal.aborted) {
       try {
-        if (fallback) {
-          const page = await drainEventPages(
-            (cursor, limit) => api.listEvents(threadId, runId, cursor, limit),
-            after,
-            attemptId,
-          );
-          if (signal.aborted) return;
-          // 正文先发布，状态查询的耗时不能重新进入文字关键路径。
-          attemptId = page.attemptId;
-          after = page.nextAfter;
-          buffer.push(page);
-          const run = await api.getRun(threadId, runId);
-          if (signal.aborted) return;
-          options.onRun(run);
-          if (
-            !page.hasMore &&
-            (!["queued", "running"].includes(run.status) ||
-              run.executionStatus === "recovery_required")
-          ) {
-            buffer.flush();
-            options.onSettled();
-            return;
-          }
-          if (!page.hasMore) await pause(1_000, signal);
-        } else {
-          const deadline = AbortSignal.timeout(45_000);
-          const reason = await api.streamEvents(
-            threadId,
-            runId,
-            { after, attemptId },
-            AbortSignal.any([signal, deadline]),
-            receive,
-          );
-          if (signal.aborted) return;
-          buffer.flush();
-          if (reason === "settled") {
-            options.onSettled();
-            return;
-          }
+        const deadline = AbortSignal.timeout(45_000);
+        const reason = await api.streamEvents(
+          threadId,
+          runId,
+          { after, attemptId },
+          AbortSignal.any([signal, deadline]),
+          receive,
+        );
+        if (signal.aborted) return;
+        buffer.flush();
+        if (reason === "settled") {
+          options.onSettled();
+          return;
         }
         failures = 0;
       } catch (error) {
         if (signal.aborted) return;
         buffer.flush();
-        if (error instanceof ApiError && error.status === 404 && !fallback) {
-          fallback = true;
-          continue;
-        }
         const failure =
           error instanceof ApiError ? error : new ApiError("实时输出暂时中断，正在重连", 0, true);
         if (!failure.retryable) {

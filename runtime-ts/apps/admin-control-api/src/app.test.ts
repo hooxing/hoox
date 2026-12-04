@@ -512,6 +512,20 @@ describe("后台控制 API", () => {
           })
         ).statusCode,
       ).toBe(400);
+      expect(
+        (
+          await app.inject({
+            url,
+            headers,
+            method: "PUT",
+            payload: {
+              ...input,
+              configuration: { ...DEFAULT_BRANDING, hiddenModules: ["team_spaces"] },
+            },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(branding.save).toHaveBeenCalledOnce();
       branding.save.mockRejectedValueOnce(new BrandingError("forbidden"));
       expect((await app.inject({ url, headers, method: "PUT", payload: input })).statusCode).toBe(
         401,

@@ -299,8 +299,8 @@ export interface ClaimedExecutionSnapshot {
   readonly tenantKind?: "personal" | "team";
   /** 个人 Tenant 为 owner；团队 Tenant 仅作为审计主体，外部共享 scope 不使用该值。 */
   readonly memorySubjectUserId?: string;
-  /** 创建或提交该 Run 的用户；旧 Run 缺失时由 Worker 使用历史任务创建者兼容。 */
-  readonly requestedByUserId?: string;
+  /** 领取事务投影的 Run 发起者，用于个性化，不等同于记忆主体。 */
+  readonly requestedByUserId: string;
   readonly workspace: Workspace;
   readonly attempt: ExecutionAttemptSnapshot;
   readonly input: string;
@@ -326,8 +326,7 @@ export type ThreadContextEntryKindV1 =
   | "workspace_unchanged"
   | "run_terminal"
   | "compaction_checkpoint"
-  | "legacy_history_gap"
-  | "legacy_v2_anchor";
+  | "legacy_history_gap";
 
 export type ThreadContextBodyV1 =
   | {

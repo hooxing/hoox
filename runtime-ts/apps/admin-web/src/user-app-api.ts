@@ -1,3 +1,4 @@
+import { isAdminUserApp } from "@hoox/protocol";
 import type {
   AdminUserAppFeatureSettings,
   IdentityAdminConfigurationDto,
@@ -49,8 +50,6 @@ export interface UserAppSettingsDto {
   readonly boundAgentDefinitionId: string;
   readonly generation: number;
   readonly agent?: UserAppBoundAgentSummary;
-  readonly updatedAt?: string;
-  readonly updatedBy?: string;
   /** 控制面尚未启用 /v1/admin/control/user-app 时用于提示只读降级态。 */
   readonly degraded?: boolean;
 }
@@ -121,65 +120,15 @@ function readStringArray(value: unknown): readonly string[] | undefined {
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
-export function normalizeUserAppBoundAgent(raw: unknown): UserAppBoundAgentSummary | undefined {
-  const record = asRecord(raw);
-  if (record === undefined) return undefined;
-  const id = readString(record.id);
-  if (id === undefined) return undefined;
-  const displayName = readString(record.displayName) ?? id;
-  const status = readString(record.status);
-  const currentRevision =
-    typeof record.currentRevision === "number" && Number.isFinite(record.currentRevision)
-      ? record.currentRevision
-      : typeof record.revision === "number" && Number.isFinite(record.revision)
-        ? record.revision
-        : undefined;
-  const description = readString(record.description);
-  const welcomeMessage = readString(record.welcomeMessage);
-  const suggestedQuestions = readStringArray(record.suggestedQuestions);
-  return {
-    id,
-    displayName,
-    ...(status === undefined ? {} : { status }),
-    ...(currentRevision === undefined ? {} : { currentRevision }),
-    ...(description === undefined ? {} : { description }),
-    ...(welcomeMessage === undefined ? {} : { welcomeMessage }),
-    ...(suggestedQuestions === undefined ? {} : { suggestedQuestions }),
-  };
-}
-
 export function normalizeUserAppSettings(raw: unknown): UserAppSettingsDto {
-  const record = asRecord(raw);
-  if (record === undefined) {
-    return {
-      enabled: true,
-      boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
-      generation: 0,
-      degraded: true,
-    };
+  if (!isAdminUserApp(raw)) {
+    throw new AdminApiError("后台控制服务返回了无法识别的用户端设置。", 502, true);
   }
-  const agent = normalizeUserAppBoundAgent(record.agent);
-  const boundAgentDefinitionId =
-    readString(record.boundAgentDefinitionId) ??
-    readString(record.agentDefinitionId) ??
-    agent?.id ??
-    USER_APP_FALLBACK_AGENT_ID;
-  const enabled = typeof record.enabled === "boolean" ? record.enabled : true;
-  const generation =
-    typeof record.generation === "number" &&
-    Number.isSafeInteger(record.generation) &&
-    record.generation >= 0
-      ? record.generation
-      : 0;
-  const updatedAt = readString(record.updatedAt);
-  const updatedBy = readString(record.updatedBy);
   return {
-    enabled,
-    boundAgentDefinitionId,
-    generation,
-    ...(agent === undefined ? {} : { agent }),
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-    ...(updatedBy === undefined ? {} : { updatedBy }),
+    enabled: raw.enabled,
+    boundAgentDefinitionId: raw.agentDefinitionId,
+    generation: raw.generation,
+    ...(raw.agent === undefined ? {} : { agent: raw.agent }),
   };
 }
 

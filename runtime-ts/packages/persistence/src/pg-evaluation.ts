@@ -663,7 +663,6 @@ export class PgEvaluationRepository {
   async readProtectedAttachmentContent(
     actorUserId: string,
     input: {
-      readonly definitionId?: string;
       readonly suiteId: string;
       readonly caseId: string;
       readonly copyId: string;
@@ -1280,27 +1279,6 @@ export class PgEvaluationRepository {
     await refreshEvaluationBatch(client, runId);
   }
 
-  async listRuns(
-    actorUserId: string,
-    definitionId: string,
-  ): Promise<readonly EvaluationRunSummary[]> {
-    return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
-      const result = await client.query(
-        `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,run.status,
-                run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
-                run.unknown_cases,run.created_at,
-                count(*) FILTER (WHERE job.status='cancelled')::int AS cancelled_cases
-           FROM agent_evaluation_runs run
-           LEFT JOIN agent_evaluation_case_jobs job ON job.evaluation_run_id=run.id
-          WHERE run.definition_id=$1
-          GROUP BY run.id ORDER BY run.created_at DESC,run.id DESC LIMIT 200`,
-        [definitionId],
-      );
-      return result.rows.map((row) => this.mapRun(row, Number(row.cancelled_cases)));
-    });
-  }
-
   async readRun(
     actorUserId: string,
     definitionId: string,
@@ -1398,42 +1376,6 @@ export class PgEvaluationRepository {
         });
       }
       return details;
-    });
-  }
-
-  async cancelRun(
-    actorUserId: string,
-    definitionId: string,
-    runId: string,
-  ): Promise<boolean | undefined> {
-    return withTransaction(this.pool, async (client) => {
-      // 取消沿用操作权限；账号或个人 Membership 失效不阻断在途清理。
-      await client.query("SELECT set_config('app.user_id',$1,true)", [actorUserId]);
-      const actor = await client.query(
-        "SELECT 1 FROM platform_control_operators WHERE user_id=$1 AND status='active' AND role IN ('admin','operator')",
-        [actorUserId],
-      );
-      if (!actor.rowCount) throw new AdminControlServiceError("NOT_AUTHORIZED");
-      const result = await client.query(
-        `UPDATE agent_evaluation_runs SET cancel_requested_at=COALESCE(cancel_requested_at,clock_timestamp())
-          WHERE id=$1 AND definition_id=$2 AND status IN ('queued','running') RETURNING status`,
-        [runId, definitionId],
-      );
-      if (!result.rowCount) {
-        const existing = await client.query(
-          "SELECT 1 FROM agent_evaluation_runs WHERE id=$1 AND definition_id=$2",
-          [runId, definitionId],
-        );
-        return existing.rowCount ? false : undefined;
-      }
-      await client.query(
-        `UPDATE agent_evaluation_case_jobs SET status='cancelled',claim_token=NULL,lease_until=NULL,
-                updated_at=clock_timestamp()
-          WHERE evaluation_run_id=$1 AND status='queued'`,
-        [runId],
-      );
-      await refreshEvaluationBatch(client, runId);
-      return true;
     });
   }
 

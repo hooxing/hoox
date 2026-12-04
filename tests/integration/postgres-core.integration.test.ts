@@ -1986,7 +1986,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await sql.query(`UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`, [
       actor,
     ]);
-    expect(await repo.cancelRun(actor, "agent_default", "eval_revoked_batch")).toBe(true);
+    expect(await repo.cancelIndependentBatch(actor, suite.id, "eval_revoked_batch")).toMatchObject({
+      cancellation: "requested",
+    });
     await sql.query(`UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`, [
       actor,
     ]);
@@ -2101,8 +2103,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(other?.batchId).toBe("eval_batch2");
     if (!other) throw new Error("缺少第二批");
     await wider.process(other);
-    await repo.cancelRun(actor, "agent_default", "eval_batch");
-    await repo.cancelRun(actor, "agent_default", "eval_batch2");
+    await repo.cancelIndependentBatch(actor, "eval_limits", "eval_batch");
+    await repo.cancelIndependentBatch(actor, "eval_more", "eval_batch2");
     while (await wider.tick()) {}
     const detail = await repo.readRun(actor, "agent_default", "eval_batch");
     expect(detail?.run).toMatchObject({ status: "cancelled", cancelledCases: 2 });
@@ -2112,13 +2114,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     ).toEqual([{ status: "cancelled" }]);
   });
 
-  it("评测 API 将失效账号与撤销角色统一映射为鉴权失败", async () => {
+  it("独立评测 API 拒绝失效账号读取正文、允许操作员取消且校验套件归属", async () => {
     const { actor, repo, sql, schema } = await evaluationFixture("http_auth", 1);
     const { createAdminControlApiApp } = await import(
       "../../runtime-ts/apps/admin-control-api/src/app.js"
     );
     const app = createAdminControlApiApp({
-      evaluations: repo,
+      independentEvaluations: repo,
       auth: { resolve: async () => ({ userId: actor }) },
       control: {} as AdminControlApiDependencies["control"],
       identity: {} as AdminControlApiDependencies["identity"],
@@ -2143,31 +2145,39 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         revisionId: "eval_revision_http_auth",
         maxConcurrency: 1,
       });
-      const cancel = (definitionId: string) =>
+      const cancel = (suiteId: string) =>
         app.inject({
           method: "DELETE",
-          url: `/v1/admin/control/agent-definitions/${definitionId}/evaluations/runs/http_batch`,
+          url: `/v1/admin/control/evaluation-suites/${suiteId}/batches/http_batch`,
           headers: { authorization: "Bearer placeholder" },
         });
       const get = () =>
         app.inject({
-          url: "/v1/admin/control/agent-definitions/agent_default/evaluations",
+          url: "/v1/admin/control/evaluation-suites/http_suite/batches/http_batch/cases/http_case",
           headers: { authorization: "Bearer placeholder" },
         });
-      expect((await get()).statusCode).toBe(200);
+      const active = await get();
+      expect(active.statusCode).toBe(200);
+      expect(active.json().data).toMatchObject({ contentAccess: true });
       await sql.query(`UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`, [
         actor,
       ]);
-      expect((await get()).statusCode).toBe(401);
+      const redacted = await get();
+      expect(redacted.statusCode).toBe(200);
+      expect(redacted.json().data).toMatchObject({ contentAccess: false });
+      expect(redacted.json().data).not.toHaveProperty("content");
       await sql.query(
         `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
         [actor],
       );
-      expect((await cancel("wrong_agent")).statusCode).toBe(404);
-      const cancelled = await cancel("agent_default");
+      expect((await cancel("wrong_suite")).statusCode).toBe(404);
+      const cancelled = await cancel("http_suite");
       expect(cancelled.statusCode).toBe(200);
-      expect(cancelled.json().data).toBe(true);
-      expect((await cancel("agent_default")).json().data).toBe(false);
+      expect(cancelled.json().data).toEqual({ batchId: "http_batch", cancellation: "requested" });
+      expect((await cancel("http_suite")).json().data).toEqual({
+        batchId: "http_batch",
+        cancellation: "already_settled",
+      });
 
       await sql.query(`UPDATE "${schema}".user_accounts SET status='active' WHERE user_id=$1`, [
         actor,
@@ -2175,8 +2185,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await sql.query(`DELETE FROM "${schema}".platform_control_operators WHERE user_id=$1`, [
         actor,
       ]);
-      expect((await get()).statusCode).toBe(401);
-      expect((await cancel("agent_default")).statusCode).toBe(401);
+      expect((await get()).statusCode).toBe(403);
+      expect((await cancel("http_suite")).statusCode).toBe(403);
     } finally {
       await app.close();
     }
@@ -2486,7 +2496,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
                       [actor],
                     )
                   : scenario === "提交后取消"
-                    ? repo.cancelRun(actor, "agent_default", "eval_review_batch")
+                    ? repo.cancelIndependentBatch(actor, batch.suiteId, batch.id)
                     : rotate();
               await waitForDatabaseBlocker(pid);
               blocked = true;
@@ -2593,7 +2603,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         `UPDATE "${schema}".agent_evaluation_case_jobs SET lease_until=now()+interval '1 minute' WHERE claim_token=$1`,
         [claimed.token],
       );
-      await repo.cancelRun(actor, "agent_default", claimed.batchId);
+      await repo.cancelIndependentBatch(actor, batch.suiteId, claimed.batchId);
       await expect(forged(claimed.token, claimed.generation, model)).rejects.toMatchObject({
         code: "42501",
       });

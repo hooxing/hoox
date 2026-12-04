@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
     publisherClose: vi.fn(),
     adminRepositoryConstructed: vi.fn(),
     featureSettingsConstructed: vi.fn(),
+    evaluationClose: vi.fn(),
     invitationMailConfigured: vi.fn(async () => true),
     identityRepositoryConstructed: vi.fn(),
     authorizationConstructed: vi.fn(),
@@ -46,7 +47,10 @@ vi.mock("@hoox/persistence/admin", () => ({
     isInvitationMailConfigured = mocks.invitationMailConfigured;
   },
   PgEvaluationDriver: class {},
-  PgEvaluationRepository: class {},
+  PgEvaluationRepository: class {
+    close = mocks.evaluationClose;
+    cleanupReleasedAttachments = vi.fn(async () => 0);
+  },
   PgIntegrationAdminRepository: class {},
   probeS3StableSkillPublisher: mocks.probePublisher,
   ModelProviderCredentialCipher: class {},
@@ -302,6 +306,7 @@ describe("统一后台 API 固定装配", () => {
       });
       expect(dependencies.skills.publications).toBeDefined();
       expect(dependencies.agents).toBeDefined();
+      expect(dependencies.independentEvaluations).toBeDefined();
       expect(dependencies.branding).toBeDefined();
       await expect(dependencies.userAppFeatures?.mailConfigured("user_admin")).resolves.toBe(false);
       expect(mocks.invitationMailConfigured).not.toHaveBeenCalled();
@@ -333,6 +338,7 @@ describe("统一后台 API 固定装配", () => {
     }
     expect(mocks.app.close).toHaveBeenCalledTimes(1);
     expect(mocks.publisherClose).toHaveBeenCalledTimes(1);
+    expect(mocks.evaluationClose).toHaveBeenCalledTimes(1);
     expect(mocks.controlPool.end).toHaveBeenCalledTimes(1);
     expect(mocks.skillPool.end).toHaveBeenCalledTimes(1);
   });

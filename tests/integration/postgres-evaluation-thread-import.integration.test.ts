@@ -1000,32 +1000,60 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       assert.ok(imported, "导入未返回用例");
       const pdfAtt = imported.testCase.attachments[0];
       assert.ok(pdfAtt?.kind === "protected_copy", "首项应为受保护 PDF");
-      const downloaded = await repo.readProtectedAttachmentContent(admin2UserId, {
-        definitionId: "agent_default",
-        suiteId: `suite_exec_${suffix}`,
-        caseId: `case_exec_${suffix}`,
-        copyId: pdfAtt.copyId,
+      let downloadActor = admin2UserId;
+      const admin = createAdminControlApiApp({
+        independentEvaluations: repo,
+        auth: { resolve: async () => ({ userId: userId(downloadActor) }) },
+        control: {} as AdminControlApiDependencies["control"],
+        identity: {} as AdminControlApiDependencies["identity"],
+        modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+        skills: {} as AdminControlApiDependencies["skills"],
+        readiness: { async probe() {} },
       });
-      assert.ok(downloaded, "授权下载未返回附件");
-      expect(Buffer.from(downloaded.body).toString("utf8")).toBe(sourcePdfBytes.toString("utf8"));
-
-      // 跨 ID 校验返回 undefined（404）
+      onTestFinished(() => admin.close());
+      const attachmentPath = (suiteId: string, caseId: string) =>
+        `/v1/admin/control/evaluation-suites/${suiteId}/cases/${caseId}/attachments/${pdfAtt.copyId}/content`;
+      const auditRows = async () =>
+        (
+          await administrator.query(
+            `SELECT run_id, query_summary FROM "${schema}".admin_run_content_access_audits
+           WHERE query_summary->>'reason'='评测附件读取' AND actor_user_id=$1`,
+            [admin2UserId],
+          )
+        ).rows;
+      const downloadPath = attachmentPath(`suite_exec_${suffix}`, `case_exec_${suffix}`);
+      const beforeDownload = await auditRows();
+      downloadActor = operatorUserId;
+      expect((await admin.inject(downloadPath)).statusCode).toBe(403);
+      downloadActor = admin2UserId;
       expect(
-        await repo.readProtectedAttachmentContent(admin2UserId, {
-          definitionId: "other_definition",
-          suiteId: `suite_exec_${suffix}`,
-          caseId: `case_exec_${suffix}`,
-          copyId: pdfAtt.copyId,
-        }),
-      ).toBeUndefined();
+        (await admin.inject(attachmentPath(`suite_other_${suffix}`, `case_exec_${suffix}`)))
+          .statusCode,
+      ).toBe(404);
       expect(
-        await repo.readProtectedAttachmentContent(admin2UserId, {
-          definitionId: "agent_default",
-          suiteId: `suite_other_${suffix}`,
-          caseId: `case_exec_${suffix}`,
-          copyId: pdfAtt.copyId,
+        (await admin.inject(attachmentPath(`suite_exec_${suffix}`, "wrong_case"))).statusCode,
+      ).toBe(404);
+      expect(await auditRows()).toEqual(beforeDownload);
+      const downloaded = await admin.inject(downloadPath);
+      expect(downloaded.statusCode).toBe(200);
+      expect(downloaded.headers).toMatchObject({
+        "content-type": "application/octet-stream",
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+        "content-disposition": "attachment",
+      });
+      expect(downloaded.rawPayload).toEqual(sourcePdfBytes);
+      expect(await auditRows()).toEqual([
+        ...beforeDownload,
+        expect.objectContaining({
+          run_id: normalRunId,
+          query_summary: expect.objectContaining({
+            suiteId: `suite_exec_${suffix}`,
+            caseId: `case_exec_${suffix}`,
+            copyId: pdfAtt.copyId,
+          }),
         }),
-      ).toBeUndefined();
+      ]);
 
       // 6. 执行评测批次：使用只读 store 创建物化器并由真实 Worker claim 读取到结构化附件（含 image/png）
       const explorer = new PgAdminRunExplorerRepository(control);
@@ -1817,7 +1845,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         admin1UserId,
       ]);
     });
-    await repo.cancelRun(admin1UserId, "agent_default", failBatchId);
+    await repo.cancelIndependentBatch(admin1UserId, pinSuiteId, failBatchId);
     await withTransaction(administrator, async (client) => {
       await client.query(`SET LOCAL search_path TO "${schema}"`);
       await client.query(
@@ -2103,9 +2131,11 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const suiteId = `suite_audit_${suffix}`;
     const initial = { tenantId: sourceTenantId, runId: apiRunId, textOnly: true };
     const marker = "敏感的历史用例名称";
+    const caseId = `case_audit_${suffix}`;
     await repo.importCaseFromRun(admin1UserId, "agent_default", suiteId, {
       ...initial,
       suiteName: "读取审计",
+      caseId,
       caseName: marker,
       assertions: [{ kind: "text_contains", value: "不可跳过的断言" }],
     });
@@ -2182,7 +2212,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         [admin2UserId],
       );
     const app = createAdminControlApiApp({
-      evaluations: repo,
+      independentEvaluations: repo,
       auth: { resolve: async () => ({ userId: userId(admin2UserId) }) },
       control: {} as AdminControlApiDependencies["control"],
       identity: {} as AdminControlApiDependencies["identity"],
@@ -2193,13 +2223,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     try {
       const before = await countReads();
       for (const path of [
-        `agent_wrong/evaluations/runs/${left.id}`,
-        `agent_wrong/evaluations/compare?leftRunId=${left.id}&rightRunId=${right.id}`,
-        `agent_default/evaluations/compare?leftRunId=${left.id}&rightRunId=${other.id}`,
+        `${otherSuite}/batches/${left.id}`,
+        `${otherSuite}/batches/${left.id}/cases/${caseId}`,
+        `${suiteId}/matrix?batchIds=${left.id},${other.id}`,
       ]) {
         const response = await app.inject({
           method: "GET",
-          url: `/v1/admin/control/agent-definitions/${path}`,
+          url: `/v1/admin/control/evaluation-suites/${path}`,
           headers: { authorization: "Bearer test-placeholder" },
         });
         expect(response.statusCode).toBe(404);
@@ -2208,10 +2238,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       }
     } finally {
       await app.close();
-      await repo.cancelRun(admin1UserId, "agent_default", other.id);
+      await repo.cancelIndependentBatch(admin1UserId, otherSuite, other.id);
     }
-    await repo.cancelRun(admin1UserId, "agent_default", left.id);
-    await repo.cancelRun(admin1UserId, "agent_default", right.id);
+    await repo.cancelIndependentBatch(admin1UserId, suiteId, left.id);
+    await repo.cancelIndependentBatch(admin1UserId, suiteId, right.id);
 
     // 使用没有历史批次引用的用例，才能用受限 Control 的正常删除/导入路径复用 ID。
     const replaceableSuite = `suite_reused_case_${suffix}`;
@@ -2771,7 +2801,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         const key = `agent-worker/tenants/${admin1TenantId}/staging/resource/${intent.blob_operation_id}`;
         expect(putCount).toBe(mode === "before_put" ? 0 : 1);
         expect(storage.objects.has(key)).toBe(false);
-        expect(await repo.cancelRun(admin1UserId, "agent_default", id)).toBe(true);
+        expect(await repo.cancelIndependentBatch(admin1UserId, suiteId, id)).toMatchObject({
+          cancellation: "requested",
+        });
         await administrator.query(`DELETE FROM "${schema}".agent_evaluation_runs WHERE id=$1`, [
           id,
         ]);
@@ -3158,7 +3190,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect(rows).toEqual([{ assertions_snapshot: [outer], assertions: [inner] }]);
     }
     await snapshot(compatible, compatible);
-    await repo.cancelRun(admin1UserId, definitionId, batchId);
+    await repo.cancelIndependentBatch(admin1UserId, suiteId, batchId);
     await down();
     await migrateUp(migrator, security);
     expect(await repo.getBatch(operatorUserId, suiteId, batchId)).toMatchObject({
@@ -3511,6 +3543,25 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect((await app.inject({ url: `${sources}/access` })).json().data).toEqual({
         contentAccess: true,
       });
+      const search = (body: object) =>
+        app.inject({ method: "POST", url: `${sources}/runs`, payload: body });
+      expect(
+        (await search({ tenantId: sourceTenantId, definitionId: "agent_default" })).statusCode,
+      ).toBe(400);
+      const searched = await search({ tenantId: sourceTenantId });
+      expect(searched.statusCode).toBe(200);
+      expect(searched.json().data.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ runId: normalRunId, origin: "normal" }),
+          expect.objectContaining({ runId: apiRunId, origin: "api" }),
+        ]),
+      );
+      expect(searched.json().data.items).not.toContainEqual(
+        expect.objectContaining({ runId: evalRunId }),
+      );
+      expect(searched.json().data.items).not.toContainEqual(
+        expect.objectContaining({ runId: playgroundRunId }),
+      );
       for (const [badThread, badRun] of [
         [playgroundThreadId, playgroundRunId],
         [evalThreadId, evalRunId],
@@ -3722,6 +3773,23 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         contentVersion: 3,
         changedCaseIds: [expect.any(String)],
       });
+      for (const legacy of [
+        { suiteName: "旧名称" },
+        { suiteDescription: "旧描述" },
+        { caseId: "legacy_case" },
+      ]) {
+        const rejected = await app.inject({
+          method: "POST",
+          url: `${base}/import-case`,
+          payload: {
+            tenantId: sourceTenantId,
+            runId: normalRunId,
+            expectedContentVersion: 3,
+            ...legacy,
+          },
+        });
+        expect(rejected.statusCode).toBe(400);
+      }
       const importedSource = await app.inject({
         method: "POST",
         url: `${base}/import-case`,
@@ -3768,7 +3836,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     });
     let actor: string | undefined = admin1UserId;
     const app = createAdminControlApiApp({
-      evaluations: repo,
       independentEvaluations: repo,
       auth: { resolve: async () => (actor ? { userId: userId(actor) } : undefined) },
       control: {} as AdminControlApiDependencies["control"],
@@ -3780,9 +3847,11 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     try {
       const legacy = `/v1/admin/control/agent-definitions/${definitionId}/evaluations`;
       const base = `/v1/admin/control/evaluation-suites/${suiteId}`;
-      const oldForm = await app.inject({ method: "GET", url: legacy });
-      expect(oldForm.statusCode).toBe(200);
-      const stale = oldForm.json().data.find((suite: { id: string }) => suite.id === suiteId);
+      expect((await app.inject(legacy)).statusCode).toBe(404);
+      const stale = required(
+        (await repo.listSuites(admin1UserId, definitionId)).find((suite) => suite.id === suiteId),
+        "缺少旧套件写入快照",
+      );
       expect(stale).toMatchObject({ cases: [{ id: caseId }] });
       const version = (await repo.independent.getSuite(admin1UserId, suiteId)).contentVersion;
       const edited = await app.inject({

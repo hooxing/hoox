@@ -133,7 +133,7 @@ export const EvaluationCaseSchema = Type.Object(
 );
 export type EvaluationCase = Static<typeof EvaluationCaseSchema>;
 
-export const EvaluationSuiteSchema = Type.Object(
+const EvaluationSuiteSchema = Type.Object(
   {
     id: IdSchema,
     definitionId: IdSchema,
@@ -165,7 +165,7 @@ export const EvaluationRunStatusSchema = Type.Union([
   Type.Literal("completed"),
   Type.Literal("failed"),
 ]);
-export const EvaluationRunSummarySchema = Type.Object(
+const EvaluationRunSummarySchema = Type.Object(
   {
     id: IdSchema,
     definitionId: IdSchema,
@@ -216,7 +216,7 @@ export const EvaluationCaseResultSchema = Type.Object(
 );
 export type EvaluationCaseResult = Static<typeof EvaluationCaseResultSchema>;
 
-export const EvaluationRunDetailSchema = Type.Object(
+const EvaluationRunDetailSchema = Type.Object(
   {
     contentAccess: Type.Optional(Type.Boolean()),
     run: EvaluationRunSummarySchema,
@@ -226,7 +226,7 @@ export const EvaluationRunDetailSchema = Type.Object(
 );
 export type EvaluationRunDetail = Static<typeof EvaluationRunDetailSchema>;
 
-export const EvaluationComparisonSchema = Type.Object(
+const EvaluationComparisonSchema = Type.Object(
   {
     contentAccess: Type.Boolean(),
     suiteId: IdSchema,
@@ -377,7 +377,7 @@ export const EvaluationImportPreviewSchema = Type.Object(
 );
 export type EvaluationImportPreview = Static<typeof EvaluationImportPreviewSchema>;
 
-export const EvaluationImportCaseRequestSchema = Type.Object(
+const EvaluationImportCaseRequestSchema = Type.Object(
   {
     tenantId: IdSchema,
     runId: IdSchema,

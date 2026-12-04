@@ -119,7 +119,6 @@ import {
   registerEvaluationRedesignRoutes,
   type IndependentEvaluationAdminPort,
 } from "./evaluation-redesign-routes.js";
-import { registerEvaluationRoutes, type EvaluationAdminPort } from "./evaluation-routes.js";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 import type { SkillPublicationService } from "@hoox/skill";
 
@@ -171,7 +170,6 @@ export interface AdminControlApiDependencies {
   readonly runs?: RunExplorerRouteService;
   readonly externalTools?: ExternalToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
-  readonly evaluations?: EvaluationAdminPort;
   readonly independentEvaluations?: IndependentEvaluationAdminPort;
   readonly auth: AuthContextResolver;
   readonly control: ControlServiceContract;
@@ -499,17 +497,6 @@ export function createAdminControlApiApp(
       },
       { actor, requireJson },
     );
-  }
-  if (dependencies.evaluations) {
-    registerEvaluationRoutes(app, dependencies.evaluations, {
-      actor,
-      success,
-      requireJson,
-      responseSchemas,
-      notFound: () => {
-        throw new AdminControlApiFailure("not_found");
-      },
-    });
   }
   app.get(
     "/v1/admin/control/identity",

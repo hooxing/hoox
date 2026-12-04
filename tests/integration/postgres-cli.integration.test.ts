@@ -193,11 +193,6 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     await writeFile(source, yaml);
     app = createAdminControlApiApp({
       agents: repository,
-      evaluations: {
-        async listSuites() {
-          return [];
-        },
-      } as never,
       auth: createAdminAccessTokenAuthResolver(
         accessTokens,
         createAdminSessionAuthResolver(

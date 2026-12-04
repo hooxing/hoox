@@ -1,0 +1,5 @@
+DROP VIEW parked_scheduled_run_input;
+ALTER TABLE scheduled_task_occurrences DROP COLUMN dispatch_claim_id;
+DROP INDEX scheduled_task_occurrences_run_idx;
+DROP VIEW user_app_scheduled_tasks_gate;
+ALTER TABLE user_app_feature_settings DROP COLUMN scheduled_tasks_resumed_at;

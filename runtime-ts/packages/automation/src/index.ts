@@ -105,7 +105,11 @@ export function normalizeRrule(value: string | undefined): string | undefined {
   return `FREQ=${frequency};INTERVAL=${interval}`;
 }
 
-export function nextScheduledRunAt(current: string, rrule: string | undefined): string | undefined {
+export function nextScheduledRunAt(
+  current: string,
+  rrule: string | undefined,
+  after = current,
+): string | undefined {
   if (rrule === undefined) return undefined;
   const normalized = normalizeRrule(rrule);
   if (normalized === undefined) return undefined;
@@ -113,7 +117,10 @@ export function nextScheduledRunAt(current: string, rrule: string | undefined): 
   const interval = Number(values.INTERVAL);
   const unit =
     values.FREQ === "MINUTELY" ? 60_000 : values.FREQ === "HOURLY" ? 3_600_000 : 86_400_000;
-  const next = Date.parse(current) + interval * unit;
+  const origin = Date.parse(current);
+  const cadence = interval * unit;
+  const steps = Math.max(1, Math.floor((Date.parse(after) - origin) / cadence) + 1);
+  const next = origin + steps * cadence;
   if (!Number.isSafeInteger(next)) throw new TypeError("下一次执行时间超出范围");
   return new Date(next).toISOString();
 }

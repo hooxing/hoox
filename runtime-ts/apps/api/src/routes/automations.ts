@@ -48,6 +48,7 @@ export function registerAutomationRoutes(
           response: {
             200: ScheduledTaskListSuccessEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
             503: ErrorEnvelopeSchema,
           },
@@ -69,6 +70,7 @@ export function registerAutomationRoutes(
             200: ScheduledTaskSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,
@@ -107,6 +109,7 @@ export function registerAutomationRoutes(
             200: ScheduledTaskSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             415: ErrorEnvelopeSchema,

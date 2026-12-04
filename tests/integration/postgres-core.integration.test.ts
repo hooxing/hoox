@@ -82,7 +82,10 @@ import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/sr
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
-import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import {
+  PgRunDispatchCreation,
+  PgRunDispatchOutbox,
+} from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import {
   PgExecutionPersistence,
   PgRunExecutionSetup,
@@ -91,6 +94,11 @@ import {
   PgSandboxConfigurationResolver,
   PgSandboxControlRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-sandbox-configuration.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+  scheduledTaskInputText,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
@@ -10876,6 +10884,332 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       ).resolves.toEqual({ outcome: "team_member_limit_reached" });
     } finally {
       await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("升级 0062 精确关联旧消费者已受理但未结算的 Run，不认领同键普通输入", async () => {
+    const target = await createIsolatedMigrationTarget("schedule_source_upgrade");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const previous = await mkdtemp(join(tmpdir(), "hoox-schedule-0061-"));
+    try {
+      for (const migration of await loadMigrations()) {
+        if (migration.version > 61) continue;
+        for (const direction of ["up", "down"]) {
+          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      const core = new PgCoreRepositories(appPool);
+      const routing = new PgThreadInputRouting(appPool);
+      const fixtures = [];
+      for (const exact of [true, false]) {
+        const f = await createThreadFixture(`schedule_upgrade_${exact}`, core);
+        const space = createWorkspace({
+          id: workspaceId(`schedule_upgrade_space_${exact}`),
+          thread: f.thread,
+          now: timestamp(4),
+        });
+        await core.workspaces.create(f.scope, space);
+        const name = `旧定时任务 "${exact}"`;
+        const instruction = "检查中文与反斜线 \\，以及换行\n保留原文";
+        const scheduledFor = new Date(Date.now() - 60_000).toISOString();
+        const taskId = `task-upgrade-${exact}`;
+        const occurrenceId = `occurrence-upgrade-${exact}`;
+        await withTenantTransaction(appPool, f.scope, async (client) => {
+          await client.query(
+            `INSERT INTO scheduled_tasks(tenant_id,id,owner_user_id,source_thread_id,target_thread_id,
+            name,instruction,timezone,status,overlap_policy,current_revision,last_run_at)
+            VALUES($1,$2,$3,$4,$4,$5,$6,'UTC','completed','coalesce',1,$7)`,
+            [f.tenant.id, taskId, f.user.id, f.thread.id, name, instruction, scheduledFor],
+          );
+          await client.query(
+            `INSERT INTO scheduled_task_revisions(tenant_id,task_id,revision,name,instruction,timezone,first_run_at,overlap_policy)
+            VALUES($1,$2,1,$3,$4,'UTC',$5,'coalesce')`,
+            [f.tenant.id, taskId, name, instruction, scheduledFor],
+          );
+          await client.query(
+            `INSERT INTO scheduled_task_occurrences(tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts)
+            VALUES($1,$2,$3,1,$4,'dispatching',1)`,
+            [f.tenant.id, occurrenceId, taskId, scheduledFor],
+          );
+        });
+        const run = createRun({
+          id: runId(`run_schedule_upgrade_${exact}`),
+          thread: f.thread,
+          now: timestamp(5),
+        });
+        const inputText = scheduledTaskInputText({ name, instruction });
+        const accepted = await routing.submit({
+          scope: f.scope,
+          thread: f.thread,
+          fallbackRun: run,
+          inputText,
+          attachments: [],
+          mode: "follow_up",
+          fallbackToFollowUp: true,
+          idempotency: {
+            key: `automation.${occurrenceId}`,
+            requestHash: exact
+              ? createHash("sha256")
+                  .update(JSON.stringify([taskId, occurrenceId, inputText]))
+                  .digest("hex")
+              : "2".repeat(64),
+          },
+        });
+        if (accepted.outcome !== "accepted") throw new Error(`旧输入未受理：${accepted.outcome}`);
+        fixtures.push({ f, exact, run, receipt: accepted.receipt });
+      }
+      await migrateUp(target.pool, target.context);
+      await migrateUp(target.pool, target.context);
+      for (const { f, exact, run, receipt } of fixtures) {
+        const linked = await withTenantTransaction(appPool, f.scope, (client) =>
+          client.query(
+            "SELECT state,run_id,receipt_id FROM scheduled_task_occurrences WHERE tenant_id=$1",
+            [f.tenant.id],
+          ),
+        );
+        expect(linked.rows).toEqual([
+          exact
+            ? { state: "enqueued", run_id: run.id, receipt_id: receipt.receiptId }
+            : { state: "dispatching", run_id: null, receipt_id: null },
+        ]);
+      }
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
+  it("定时任务关闭时拒绝操作、停止派发，恢复后跳过历史循环并只补跑一次性任务", async () => {
+    const target = await createIsolatedMigrationTarget("scheduled_gate");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const fixture = await createThreadFixture("scheduled_gate", core);
+      const workspace = createWorkspace({
+        id: workspaceId("workspace_scheduled_gate"),
+        thread: fixture.thread,
+        now: timestamp(4),
+      });
+      await core.workspaces.create(fixture.scope, workspace);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [fixture.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(fixture.user.id);
+      const toggle = (enabled: boolean, generation: number) =>
+        settings.save(fixture.user.id, {
+          requestId: `scheduled_gate_${generation}`,
+          expectedGeneration: generation,
+          features: { ...initial.features, scheduledTasks: enabled },
+          team: initial.team,
+        });
+      const repository = new PgScheduledTaskRepository(appPool);
+      const due = new PgScheduledTaskDueConsumer(appPool);
+      const runDispatch = new PgRunDispatchOutbox(appPool);
+      const createDue = (name: string, hoursAgo: number, recurring = false) => {
+        const mutation = {
+          action: "create",
+          sourceThreadId: fixture.thread.id,
+          targetThreadId: fixture.thread.id,
+          name,
+          instruction: "整理本期财务数据",
+          firstRunAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
+          timezone: "UTC",
+          ...(recurring ? { rrule: "FREQ=DAILY;INTERVAL=1" } : {}),
+        } satisfies Parameters<PgScheduledTaskRepository["mutate"]>[0]["mutation"];
+        return repository.mutate({
+          scope: fixture.scope,
+          commandId: `scheduled_${name}`,
+          requestDigest: createHash("sha256").update(JSON.stringify(mutation)).digest("hex"),
+          mutation,
+        });
+      };
+      expect(await createDue("recurring", 48, true)).toMatchObject({ outcome: "applied" });
+      const once = await createDue("once", 2);
+      if (once.outcome !== "applied") throw new Error("一次性任务夹具未创建");
+      const count = () =>
+        withTenantTransaction(appPool, fixture.scope, (client) =>
+          client.query("SELECT state,run_id,receipt_id FROM scheduled_task_occurrences"),
+        );
+      const runClaims = () =>
+        runDispatch.claim({
+          tenantId: fixture.tenant.id,
+          dispatcherId: "scheduled-gate-test",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      await toggle(false, 0);
+      await expect(repository.list({ scope: fixture.scope })).rejects.toMatchObject({
+        feature: "scheduledTasks",
+      });
+      await expect(createDue("disabled", 1)).rejects.toMatchObject({ feature: "scheduledTasks" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(0);
+      await toggle(true, 1);
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      const [recurring] = (await repository.list({ scope: fixture.scope })).filter(
+        ({ name }) => name === "recurring",
+      );
+      expect(Date.parse(recurring?.nextRunAt ?? "")).toBeGreaterThan(Date.now());
+      await withTenantTransaction(appPool, fixture.scope, async (client) => {
+        await client.query(
+          `INSERT INTO scheduled_task_occurrences(tenant_id,id,task_id,task_revision,scheduled_for,state,dispatch_attempts)
+          SELECT tenant_id,'occurrence-last-budget',id,current_revision,next_run_at,'failed',4
+          FROM scheduled_tasks WHERE tenant_id=$1 AND id=$2`,
+          [fixture.tenant.id, once.task.id],
+        );
+        await client.query(
+          "UPDATE scheduled_tasks SET status='completed',next_run_at=NULL WHERE tenant_id=$1 AND id=$2",
+          [fixture.tenant.id, once.task.id],
+        );
+      });
+      let shutDownBeforeSubmit = false;
+      const interrupted = new PgScheduledTaskDueConsumer({
+        connect: async () => {
+          const client = await appPool.connect();
+          return {
+            release: (error?: Error) => client.release(error),
+            query: async (text: string, params?: unknown[]) => {
+              if (!shutDownBeforeSubmit && text.includes("SELECT status FROM memberships")) {
+                shutDownBeforeSubmit = true;
+                await toggle(false, 2);
+              }
+              return client.query(text, params);
+            },
+          };
+        },
+      } as Pool);
+      await expect(interrupted.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect(shutDownBeforeSubmit).toBe(true);
+      const paused = await withTenantTransaction(appPool, fixture.scope, (client) =>
+        client.query(
+          "SELECT state,dispatch_attempts,dispatch_claim_id,run_id FROM scheduled_task_occurrences WHERE id='occurrence-last-budget'",
+        ),
+      );
+      expect(paused.rows).toEqual([
+        { state: "failed", dispatch_attempts: 4, dispatch_claim_id: null, run_id: null },
+      ]);
+      await toggle(true, 3);
+      expect(
+        (
+          await Promise.all([
+            due.drainTenant(fixture.tenant.id),
+            due.drainTenant(fixture.tenant.id),
+          ])
+        ).sort(),
+      ).toEqual([0, 1]);
+      expect((await count()).rows).toMatchObject([
+        { state: "enqueued", run_id: expect.any(String), receipt_id: expect.any(String) },
+      ]);
+      await toggle(false, 4);
+      await expect(runClaims()).resolves.toEqual([]);
+      await toggle(true, 5);
+      const [dispatch] = await runClaims();
+      if (dispatch === undefined) throw new Error("一次性任务未恢复派发");
+      const routing = new PgThreadInputRouting(appPool);
+      const manual = async (id: string) => {
+        const run = createRun({ id: runId(id), thread: fixture.thread, now: timestamp(5) });
+        await expect(
+          routing.submit({
+            scope: fixture.scope,
+            thread: fixture.thread,
+            fallbackRun: run,
+            inputText: id,
+            attachments: [],
+            mode: "follow_up",
+            fallbackToFollowUp: false,
+            idempotency: { key: id, requestHash: createHash("sha256").update(id).digest("hex") },
+          }),
+        ).resolves.toMatchObject({ outcome: "accepted", queuedRun: { id } });
+        return run;
+      };
+      const firstManual = await manual("run_manual_before_shutdown");
+      await toggle(false, 6);
+      const secondManual = await manual("run_manual_after_shutdown");
+      const worker = new PgExecutionPersistence(appPool);
+
+      const claim = () =>
+        worker.claim({
+          scope: {
+            tenantId: fixture.tenant.id,
+            threadId: fixture.thread.id,
+            workspaceId: workspace.id,
+            runId: runId(dispatch.scope.runId),
+            rootRunId: runId(dispatch.scope.rootRunId),
+          },
+          workerId: "scheduled-feature-test-worker",
+          leaseDurationMs: 30_000,
+        });
+      await expect(claim()).resolves.toEqual({ outcome: "busy" });
+      const compete = async () => (await Promise.all([runClaims(), runClaims()])).flat();
+      for (const manualRun of [firstManual, secondManual]) {
+        const deliveries = await compete();
+        expect(deliveries.map((item) => item.scope.runId)).toEqual([manualRun.id]);
+        const [delivery] = deliveries;
+        if (!delivery) throw new Error("手动输入未派发");
+        await runDispatch.acknowledge({ claim: dispatch, outcome: "dispatched" });
+        const manualClaim = await worker.claim({
+          scope: {
+            tenantId: fixture.tenant.id,
+            threadId: fixture.thread.id,
+            runId: manualRun.id,
+            rootRunId: manualRun.id,
+            workspaceId: workspace.id,
+          },
+          workerId: "manual-worker",
+          leaseDurationMs: 30_000,
+        });
+        if (manualClaim.outcome !== "claimed")
+          throw new Error(`手动 Run 领取失败：${manualClaim.outcome}`);
+        await runDispatch.acknowledge({ claim: delivery, outcome: "dispatched" });
+        const steps = [
+          { nextAttemptStatus: "running" },
+          { nextAttemptStatus: "finalizing", nextStage: "finalizing" },
+          {
+            nextAttemptStatus: "succeeded",
+            nextRunStatus: "succeeded",
+            nextStage: "finished",
+            releaseFences: true,
+          },
+        ] as const;
+        for (const [expectedAttemptVersion, step] of steps.entries()) {
+          const command = {
+            schemaVersion: 1,
+            idempotencyKey: `${manualRun.id}/${expectedAttemptVersion}`,
+            fence: manualClaim.fence,
+            expectedAttemptVersion,
+            events: [],
+            outbox: [],
+            ...step,
+          } as const;
+          await expect(
+            worker.mutate({ ...command, commandDigest: runtimeMutationDigest(command) }),
+          ).resolves.toMatchObject({ outcome: "applied" });
+        }
+      }
+      await expect(compete()).resolves.toEqual([]);
+      await toggle(true, 7);
+      const restored = await compete();
+      expect(restored).toMatchObject([
+        { outboxId: dispatch.outboxId, scope: { runId: dispatch.scope.runId } },
+      ]);
+      await expect(claim()).resolves.toMatchObject({ outcome: "claimed" });
+      await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
+      expect((await count()).rowCount).toBe(1);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
       await target.close();
     }
   });

@@ -95,6 +95,19 @@ export async function readSkillCenterGate(client: PoolClient, writes: boolean): 
   return gate.enabled;
 }
 
+export async function readScheduledTasksGate(client: PoolClient, writes: boolean) {
+  await lockUserAppFeatures(client, ["scheduledTasks"], "shared");
+  const {
+    rows: [gate],
+  } = await client.query<{ enabled: boolean; resumed_at: Date | null }>(
+    writes
+      ? "SELECT enabled,resumed_at FROM user_app_scheduled_tasks_gate"
+      : "SELECT scheduled_tasks AS enabled,NULL::timestamptz AS resumed_at FROM public_user_app_features",
+  );
+  if (!gate) throw new PersistenceError("UNAVAILABLE", "定时任务功能策略缺失");
+  return gate;
+}
+
 export class PgUserAppFeatureSettingsRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -158,6 +171,9 @@ export class PgUserAppFeatureSettingsRepository {
         `UPDATE user_app_feature_settings
             SET teams=$1,personalization=$2,cloud_drive=$3,scheduled_tasks=$4,skill_center=$5,
                 creation_mode=$6,max_teams_per_creator=$7,max_members_per_team=$8,
+                scheduled_tasks_resumed_at=CASE
+                  WHEN $4 AND NOT scheduled_tasks THEN clock_timestamp()
+                  ELSE scheduled_tasks_resumed_at END,
                 generation=generation+1,updated_by=$9,updated_at=clock_timestamp()
           WHERE generation=$10`,
         [

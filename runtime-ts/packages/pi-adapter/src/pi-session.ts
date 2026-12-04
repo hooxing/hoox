@@ -1,32 +1,15 @@
 import type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
 
 export type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
-import {
-  normalizeRuntimeToolSelection,
-  RUNTIME_TOOL_NAMES,
-  type RuntimeToolName,
-} from "@hoox/protocol";
-import { createHash, randomUUID } from "node:crypto";
-import { projectFileReferencePrompt } from "./file-reference-prompt.js";
+
+import { randomUUID } from "node:crypto";
 import { types } from "node:util";
 import {
-  assertControlledToolObservation,
-  type ContextBudgetDecision,
-  decideModelAwareContextBudget,
-  encodeControlledToolReceipt,
-  type ModelBudgetDescriptor,
-  parseControlledToolReceipt,
-  type TokenizerPort,
-} from "@hoox/context-policy";
-import { type RolloutCompatibilityIdentity, sha256Digest } from "@hoox/domain";
-import {
-  type AvailableSkillPromptInput,
-  buildRuntimeSystemPrompt,
-  buildToolCapabilityManifest,
-  type RuntimePromptInput,
-  type ToolCapabilityManifest,
-} from "@hoox/prompt-builder";
-import type { SandboxHandle } from "@hoox/run-contracts/sandbox-port";
+  Agent,
+  type AgentMessage,
+  type AgentTool,
+  type StreamFn,
+} from "@earendil-works/pi-agent-core";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type {
@@ -40,46 +23,64 @@ import type {
   UserMessage,
 } from "@earendil-works/pi-ai/compat";
 import {
-  Agent,
-  type AgentMessage,
-  type AgentTool,
-  type StreamFn,
-} from "@earendil-works/pi-agent-core";
+  assertControlledToolObservation,
+  type ContextBudgetDecision,
+  decideModelAwareContextBudget,
+  encodeControlledToolReceipt,
+  type ModelBudgetDescriptor,
+  parseControlledToolReceipt,
+  type TokenizerPort,
+} from "@hoox/context-policy";
+import { canonicalJson, digestCanonical, type RolloutCompatibilityIdentity } from "@hoox/domain";
 import {
-  type AgentControlPiToolExecutorPort,
-  createAgentControlPiTools,
-  type DelegablePiToolName,
-} from "@hoox/tool-router";
+  type AvailableSkillPromptInput,
+  buildRuntimeSystemPrompt,
+  buildToolCapabilityManifest,
+  type RuntimePromptInput,
+  type ToolCapabilityManifest,
+} from "@hoox/prompt-builder";
 import {
-  createAutomationUpdatePiTool,
-  type AutomationUpdatePiToolExecutorPort,
-} from "@hoox/tool-router";
-import { createCollapseProcessForFinalAnswerPiTool } from "@hoox/tool-router";
-import {
-  normalizeOfficialDeepSeekV4FlashPayload,
-  defaultModelThinkingLevel,
-} from "./deepseek-v4-model.js";
-import {
-  isTrustedModelTokenizerCapability,
-  type TrustedModelTokenizerCapability,
-} from "./deepseek-v4-tokenizer.js";
-import { createDeliverFilePiTool, type DeliverFilePiToolExecutorPort } from "@hoox/tool-router";
-import { subscribeBufferedRuntimeEvents } from "./event-buffer.js";
-import { mapPiEvent, type PiAgentEvent, type RuntimeAgentEvent } from "./events.js";
-import { createPtcTool, type PtcToolEvent, type ToolCallingMode } from "./ptc-tools.js";
-import { createSkillPiTool, type SkillPiToolExecutorPort } from "@hoox/tool-router";
+  normalizeRuntimeToolSelection,
+  RUNTIME_TOOL_NAMES,
+  type RuntimeToolName,
+} from "@hoox/protocol";
+import type { SandboxHandle } from "@hoox/run-contracts/sandbox-port";
 import {
   assertThreadActiveHistory,
   providerVisibleThreadHistoryMessages,
   type ThreadActiveHistoryV1,
 } from "@hoox/run-contracts/thread-history";
-import { publicToolParameters, runtimeToolParameters } from "@hoox/tool-router";
-import { createTodoWritePiTool, type TodoWritePiToolExecutorPort } from "@hoox/tool-router";
 import {
+  type AgentControlPiToolExecutorPort,
+  type AutomationUpdatePiToolExecutorPort,
+  createAgentControlPiTools,
+  createAutomationUpdatePiTool,
+  createCollapseProcessForFinalAnswerPiTool,
+  createDeliverFilePiTool,
   createObservedSandboxTools,
+  createSkillPiTool,
+  createTodoWritePiTool,
+  type DelegablePiToolName,
+  type DeliverFilePiToolExecutorPort,
+  publicToolParameters,
+  runtimeToolParameters,
   type SandboxToolEffectAuthorizer,
   type SandboxToolHandleProvider,
+  type SkillPiToolExecutorPort,
+  type TodoWritePiToolExecutorPort,
 } from "@hoox/tool-router";
+import {
+  defaultModelThinkingLevel,
+  normalizeOfficialDeepSeekV4FlashPayload,
+} from "./deepseek-v4-model.js";
+import {
+  isTrustedModelTokenizerCapability,
+  type TrustedModelTokenizerCapability,
+} from "./deepseek-v4-tokenizer.js";
+import { subscribeBufferedRuntimeEvents } from "./event-buffer.js";
+import { mapPiEvent, type PiAgentEvent, type RuntimeAgentEvent } from "./events.js";
+import { projectFileReferencePrompt } from "./file-reference-prompt.js";
+import { createPtcTool, type PtcToolEvent, type ToolCallingMode } from "./ptc-tools.js";
 
 export interface PiContextBudgetDiagnostics {
   readonly outcome: ContextBudgetDecision["outcome"];
@@ -646,7 +647,7 @@ export async function createSafePiSession(
       promptDigest:
         options.agentRevisionDigest === undefined
           ? builtPrompt.promptDigest
-          : digestProtocolValue({
+          : digestCanonical({
               promptDigest: builtPrompt.promptDigest,
               agentRevisionDigest: options.agentRevisionDigest,
             }),
@@ -694,7 +695,7 @@ export function deriveSafePiSessionCompatibility(
     modelId: model.id,
     modelCompatibilityHash: modelCompatibilityHash(model),
     // 预算策略是 prompt 可见历史窗口的协议组成部分，必须进入恢复兼容身份。
-    promptPolicyHash: digestProtocolValue({
+    promptPolicyHash: digestCanonical({
       schemaVersion: builtPrompt.schemaVersion,
       version: builtPrompt.version,
       systemPrompt: builtPrompt.systemPrompt,
@@ -703,8 +704,8 @@ export function deriveSafePiSessionCompatibility(
         : { agentRevisionDigest: options.agentRevisionDigest }),
       contextBudgetPolicyHash: budget.policy.policyHash,
     }),
-    toolSchemaHash: digestProtocolValue(builtPrompt.manifest),
-    skillManifestHash: digestProtocolValue({
+    toolSchemaHash: digestCanonical(builtPrompt.manifest),
+    skillManifestHash: digestCanonical({
       schemaVersion: 1,
       untrustedContextEntries: builtPrompt.contextEntries
         .filter((entry) => entry.source.kind === "skill")
@@ -1038,11 +1039,11 @@ function buildSafeSessionMaterial(options: CreateSafePiSessionOptions) {
       : { personalization: options.personalizationPromptContent }),
     untrusted: options.untrustedPromptContent ?? { tenant: [], skill: [], user: [] },
   });
-  const serializedToolDefinitions = JSON.stringify(
+  const serializedToolDefinitions = canonicalJson(
     customTools.map((tool) => ({
       name: tool.name,
       description: tool.description,
-      parameters: canonicalSchema(tool.parameters, new WeakSet<object>()),
+      parameters: normalizeProviderSchema(tool.parameters, new WeakSet<object>()),
     })),
   );
   return {
@@ -1074,7 +1075,7 @@ const unavailableSkillToolExecutor: SkillPiToolExecutorPort = Object.freeze({
 });
 
 function modelCompatibilityHash(model: Model<Api>) {
-  return digestProtocolValue({
+  return digestCanonical({
     id: model.id,
     provider: model.provider,
     api: model.api,
@@ -1139,7 +1140,7 @@ function resolvedRouteDigest(
   model: Model<Api>,
   auth: ProviderBinding["auth"],
 ): string {
-  return digestProtocolValue({
+  return digestCanonical({
     providerId: provider.id,
     model: modelCompatibilityHash(model),
     apiKey: auth.apiKey,
@@ -1386,29 +1387,6 @@ function projectionProtocolHeader(
     : `以下是 Runtime 审核并持久化的历史上下文投影（checkpoint=${projection.checkpointId}）：\n`;
 }
 
-function digestProtocolValue(value: unknown) {
-  const encoded = JSON.stringify(canonicalProtocolValue(value));
-  return sha256Digest(createHash("sha256").update(encoded, "utf8").digest("hex"));
-}
-
-function canonicalProtocolValue(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("恢复兼容身份含非法数值");
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(canonicalProtocolValue);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, item]) => [key, canonicalProtocolValue(item)]),
-    );
-  }
-  throw new Error("恢复兼容身份只接受协议 JSON 值");
-}
-
 function formatRolloutProjection(
   projection: ControlledRolloutProjection | undefined,
 ): string | undefined {
@@ -1459,9 +1437,7 @@ function formatRolloutProjection(
 
 /** 参数 Schema 摘要覆盖 Provider 可见的可枚举 JSON 结构；TypeBox 的内部 Symbol 标记不进入协议。 */
 export function digestCanonicalToolInputSchema(value: unknown): string {
-  return `sha256:${createHash("sha256")
-    .update(JSON.stringify(canonicalSchema(value, new WeakSet<object>())))
-    .digest("hex")}`;
+  return `sha256:${digestCanonical(normalizeProviderSchema(value, new WeakSet<object>()))}`;
 }
 
 export function assertPiSessionCapabilityManifest(input: {
@@ -1503,7 +1479,7 @@ const TYPEBOX_SCHEMA_SYMBOLS = new Set([
   Symbol.for("TypeBox.Transform"),
 ]);
 
-function canonicalSchema(value: unknown, ancestors: WeakSet<object>): unknown {
+function normalizeProviderSchema(value: unknown, ancestors: WeakSet<object>): unknown {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error("工具参数 Schema 含非法数值");
@@ -1515,13 +1491,12 @@ function canonicalSchema(value: unknown, ancestors: WeakSet<object>): unknown {
   if (ancestors.has(value)) throw new Error("工具参数 Schema 不能循环引用");
   ancestors.add(value);
   try {
-    if (Array.isArray(value)) return canonicalSchemaArray(value, ancestors);
+    if (Array.isArray(value)) return normalizeProviderSchemaArray(value, ancestors);
     if (Object.getPrototypeOf(value) !== Object.prototype) {
       throw new Error("工具参数 Schema 不是普通 JSON 对象");
     }
     // null prototype 避免 JSON Schema 中的 "__proto__" 在规范化阶段改变临时对象原型。
     const output: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    const stringKeys: string[] = [];
     for (const key of Reflect.ownKeys(value)) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (descriptor === undefined || !("value" in descriptor)) {
@@ -1536,14 +1511,7 @@ function canonicalSchema(value: unknown, ancestors: WeakSet<object>): unknown {
         if (isAllowedTypeBoxMetadata(key, descriptor.value)) continue;
         throw new Error("工具参数 Schema 含非枚举字段");
       }
-      stringKeys.push(key);
-    }
-    for (const key of stringKeys.sort()) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (descriptor === undefined || !("value" in descriptor)) {
-        throw new Error("工具参数 Schema 不能包含访问器");
-      }
-      output[key] = canonicalSchema(descriptor.value, ancestors);
+      output[key] = normalizeProviderSchema(descriptor.value, ancestors);
     }
     return output;
   } finally {
@@ -1558,7 +1526,7 @@ function isAllowedTypeBoxMetadata(key: string, value: unknown): boolean {
   );
 }
 
-function canonicalSchemaArray(value: unknown[], ancestors: WeakSet<object>): unknown[] {
+function normalizeProviderSchemaArray(value: unknown[], ancestors: WeakSet<object>): unknown[] {
   if (Object.getPrototypeOf(value) !== Array.prototype) {
     throw new Error("工具参数 Schema 数组原型无效");
   }
@@ -1579,7 +1547,7 @@ function canonicalSchemaArray(value: unknown[], ancestors: WeakSet<object>): unk
     if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
       throw new Error("工具参数 Schema 数组不能包含访问器或非枚举元素");
     }
-    result.push(canonicalSchema(descriptor.value, ancestors));
+    result.push(normalizeProviderSchema(descriptor.value, ancestors));
   }
   return result;
 }

@@ -1,4 +1,4 @@
-import { validateAgentHarnessPrompt } from "@hoox/domain";
+import { digestCanonical, validateAgentHarnessPrompt } from "@hoox/domain";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 
@@ -165,34 +165,32 @@ export function buildRuntimeSystemPrompt(raw: RuntimePromptInput): BuiltRuntimeP
     schemaVersion: RUNTIME_PROMPT_SCHEMA_VERSION,
     version: RUNTIME_PROMPT_VERSION,
     manifest,
-    promptDigest: digest(
-      JSON.stringify({
-        systemPrompt,
-        // system 已包含原文；单独记录摘要便于审计按 Operator 指令（及未来的 AgentRevision）核对。
-        operatorInstructionsDigest: digest(input.operatorInstructions),
-        contextEntries: contextEntries.map((entry) => ({
-          customType: entry.customType,
-          content: entry.content,
-          source: entry.source,
-        })),
-        // 内部 ID 只进入摘要原像，不进入返回的 system、custom content 或 source metadata。
-        internalSourceOrder: [
-          ...(input.personalization?.team === undefined
-            ? []
-            : [{ kind: "team_personalization", item: input.personalization.team }]),
-          ...(input.personalization?.user === undefined
-            ? []
-            : [{ kind: "user_personalization", item: input.personalization.user }]),
-          ...(["tenant", "skill", "user"] as const).flatMap((kind) =>
-            input.untrusted[kind].map((item) => ({ kind, item })),
-          ),
-        ].map(({ kind, item }) => ({
-          kind,
-          id: item.id,
-          contentDigest: digest(item.content),
-        })),
-      }),
-    ),
+    promptDigest: `sha256:${digestCanonical({
+      systemPrompt,
+      // system 已包含原文；单独记录摘要便于审计按 Operator 指令（及未来的 AgentRevision）核对。
+      operatorInstructionsDigest: digestText(input.operatorInstructions),
+      contextEntries: contextEntries.map((entry) => ({
+        customType: entry.customType,
+        content: entry.content,
+        source: entry.source,
+      })),
+      // 内部 ID 只进入摘要原像，不进入返回的 system、custom content 或 source metadata。
+      internalSourceOrder: [
+        ...(input.personalization?.team === undefined
+          ? []
+          : [{ kind: "team_personalization", item: input.personalization.team }]),
+        ...(input.personalization?.user === undefined
+          ? []
+          : [{ kind: "user_personalization", item: input.personalization.user }]),
+        ...(["tenant", "skill", "user"] as const).flatMap((kind) =>
+          input.untrusted[kind].map((item) => ({ kind, item })),
+        ),
+      ].map(({ kind, item }) => ({
+        kind,
+        id: item.id,
+        contentDigest: digestText(item.content),
+      })),
+    })}`,
     systemPrompt,
     contextEntries,
   };
@@ -203,7 +201,7 @@ export function buildToolCapabilityManifest(
   rawCapabilities: readonly PromptCapabilityInput[],
 ): ToolCapabilityManifest {
   const capabilities = decodeCapabilities(rawCapabilities);
-  const canonical = JSON.stringify({
+  const digest = digestCanonical({
     schemaVersion: RUNTIME_PROMPT_SCHEMA_VERSION,
     version: TOOL_CAPABILITY_MANIFEST_VERSION,
     capabilities,
@@ -211,7 +209,7 @@ export function buildToolCapabilityManifest(
   return deepFreeze({
     schemaVersion: RUNTIME_PROMPT_SCHEMA_VERSION,
     version: TOOL_CAPABILITY_MANIFEST_VERSION,
-    digest: digest(canonical),
+    digest: `sha256:${digest}`,
     capabilities,
   });
 }
@@ -313,7 +311,7 @@ function renderPersonalizationContextEntries(
   ] as const) {
     const item = input[key];
     if (item === undefined) continue;
-    const contentDigest = digest(item.content);
+    const contentDigest = digestText(item.content);
     entries.push({
       customType: "runtime.personalization_context.v1",
       content: [
@@ -411,7 +409,7 @@ function renderUntrustedContextEntries(
     for (const [index, item] of input[kind].entries()) {
       const ordinal = index + 1;
       const publicAlias = `${kind}-context-${ordinal}`;
-      const contentDigest = digest(item.content);
+      const contentDigest = digestText(item.content);
       entries.push({
         customType: "runtime.untrusted_context.v1",
         content: [
@@ -539,7 +537,7 @@ function utf8Bytes(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
 
-function digest(value: string): string {
+function digestText(value: string): string {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
 }
 

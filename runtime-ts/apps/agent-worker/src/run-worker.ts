@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PinnedRunModelUnavailableError } from "@hoox/admin-control";
 import {
   applyTodoWrite,
+  digestCanonical,
   measureExecutionPhase,
   type RunPersonalizationSnapshot,
   type TodoSnapshot,
@@ -12,11 +13,7 @@ import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
-import {
-  assertControlledRolloutProjection,
-  digestCanonical,
-  runtimeMutationDigest,
-} from "./mutation-protocol.js";
+import { assertControlledRolloutProjection, runtimeMutationDigest } from "./mutation-protocol.js";
 import type {
   AgentControlPersistencePort,
   AgentSessionFactoryPort,

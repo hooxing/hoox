@@ -12,11 +12,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXECUTION_TIMING_PHASES } from "@hoox/domain";
-import type {
-  RunPhaseTimingDiagnosticRecord,
-  RunPhaseTimingDiagnosticsPort,
-} from "./run-phase-diagnostics.js";
+import { canonicalJson, EXECUTION_TIMING_PHASES } from "@hoox/domain";
 import type {
   InternalTrajectoryDiagnosticRecord,
   InternalTrajectoryDiagnosticsPort,
@@ -29,6 +25,10 @@ import {
 } from "./model-wire-trace.js";
 import type { RuntimeEventV1 } from "./ports.js";
 import type { RunEventDiagnosticRecord, RunEventDiagnosticsPort } from "./run-event-diagnostics.js";
+import type {
+  RunPhaseTimingDiagnosticRecord,
+  RunPhaseTimingDiagnosticsPort,
+} from "./run-phase-diagnostics.js";
 import type {
   RunStartupTimingDiagnosticRecord,
   RunStartupTimingDiagnosticsPort,
@@ -652,19 +652,4 @@ function assertInternalTrajectoryEvent(event: InternalTrajectoryEventV1): void {
     throw new TypeError("内部轨迹本地镜像时间无效");
   if ((event.source !== "pi" && event.source !== "runtime") || event.type.trim().length === 0)
     throw new TypeError("内部轨迹本地镜像类型无效");
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonical(value), null, 2);
-}
-
-function canonical(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(canonical);
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, item]) => [key, canonical(item)]),
-  );
 }

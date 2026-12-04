@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  digestCanonical,
   isoTimestamp,
   type Run,
   resourceId,
@@ -31,7 +32,6 @@ import type {
 } from "@hoox/run-contracts";
 import {
   assertControlledRolloutProjection,
-  digestCanonical,
   isExternalCancellationFinalizationMutation,
   outboxPayloadDigest,
   rolloutProjectionDigest,
@@ -1511,6 +1511,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 AND c.claim_token=$4 AND c.claim_epoch=$5
                 AND p.workspace_lease_epoch=$6 AND p.effect='context_compaction'
                 AND p.call_id=$7 AND p.args_digest=$8 AND p.consumed_at IS NOT NULL
+                AND NOT p.legacy_args_digest
                 AND p.expires_at>clock_timestamp()`,
             [
               fence.scope.tenantId,
@@ -3785,6 +3786,7 @@ function storedPermitMatches(
     permitRow.call_id === permit.callId &&
     permitRow.tool_name === permit.toolName &&
     (permitRow.tool_version_id ?? undefined) === permit.toolVersionId &&
+    permitRow.legacy_args_digest === false &&
     permitRow.args_digest === permit.argsDigest &&
     Number(permitRow.attempt_version) === input.expectedAttemptVersion &&
     permit.attemptVersion === input.expectedAttemptVersion &&

@@ -12,12 +12,11 @@ import {
   SaveBrandingRequestSchema,
   type SaveBrandingRequest,
 } from "@hoox/protocol";
-import { DomainError } from "@hoox/domain";
+import { digestCanonical, DomainError } from "@hoox/domain";
 import {
   type AdminControlService,
   AdminControlServiceError,
   type ControlMutationContext,
-  digestControlRequest,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
   ExternalToolAdminError,
@@ -1291,7 +1290,7 @@ function mutationContext(request: FastifyRequest, actorUserId: string): ControlM
   return Object.freeze({
     actorUserId,
     idempotencyKey: requireIdempotencyKey(request),
-    requestDigest: digestControlRequest({
+    requestDigest: digestCanonical({
       method: request.method,
       url: request.url,
       body: request.body,

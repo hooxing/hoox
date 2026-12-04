@@ -1,6 +1,7 @@
+import { digestCanonical } from "@hoox/domain";
 // Run 事件与终态 Thread Context 构造；所有事件在写入前经协议体积校验。
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
-import { digestCanonical } from "./mutation-protocol.js";
+
 import type {
   ExecutionAttemptStatus,
   ExecutionStage,

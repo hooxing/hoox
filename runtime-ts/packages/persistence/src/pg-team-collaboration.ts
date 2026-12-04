@@ -1,4 +1,5 @@
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+import { digestCanonical } from "@hoox/domain";
+
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   isPgErrorCode,

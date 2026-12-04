@@ -9,7 +9,7 @@ import {
   PgSimpleDeliveredFileRepository,
   SimpleArtifactDeliveryService,
 } from "@hoox/artifact";
-import { tenantId } from "@hoox/domain";
+import { digestCanonical, tenantId } from "@hoox/domain";
 import {
   type Mem0DevelopmentConfiguration,
   Mem0PlatformMemoryProvider,
@@ -104,7 +104,7 @@ import {
   stringEnvironmentField,
   urlEnvironmentField,
 } from "@hoox/process-runtime";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import {
   CubeTenantResourceVolume,
   parseSandboxProviderSelection,
@@ -125,12 +125,12 @@ import { createPgDurableObservationSession } from "./pg-observation-assembly.js"
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
 import {
   AgentWorkerPollingLoop,
-  type ScopedCubeVolumePort,
   CubeSandboxSessionRegistry,
   DatabaseRunCancellation,
   E2BSandboxSessionRegistry,
   ProcessShutdown,
   SandboxSessionRegistryRouter,
+  type ScopedCubeVolumePort,
   SystemWorkerClock,
   TencentAgsSandboxSessionRegistry,
 } from "./production-worker-runtime.js";

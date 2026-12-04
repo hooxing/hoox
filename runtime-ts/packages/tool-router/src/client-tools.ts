@@ -1,6 +1,6 @@
-import { normalizeExternalToolSchema } from "@hoox/domain";
-import type { ClientToolAction } from "@hoox/run-contracts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { canonicalJson, normalizeExternalToolSchema } from "@hoox/domain";
+import type { ClientToolAction } from "@hoox/run-contracts";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { externalToolSchemaToTypeBox } from "./external-tools.js";
@@ -32,22 +32,6 @@ export interface PlaygroundClientToolPorts {
     outcome: "succeeded" | "failed",
     executionMode?: "playground_mock",
   ) => Promise<unknown>;
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map(
-        (key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`,
-      )
-      .join(",")}}`;
-  }
-  throw new TypeError("PLAYGROUND_MOCK_INVALID");
 }
 
 // jsonb 不接受 NUL 和未配对代理项；按解码后的字符串判断，不能把字面量 \u0000 当成 NUL。

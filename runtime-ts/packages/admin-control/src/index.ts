@@ -4,7 +4,6 @@ import {
   normalizeRuntimeToolSelection,
   type RuntimeToolName,
 } from "@hoox/protocol";
-import { createHash } from "node:crypto";
 
 export * from "./agent-definition.js";
 export * from "./branding.js";
@@ -725,10 +724,6 @@ export function normalizeRuntimeSettingsConfiguration(
 
 export function normalizeChangeReason(value: string): string {
   return normalizedText(value, "变更原因", 500);
-}
-
-export function digestControlRequest(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
 }
 
 function requireRole(

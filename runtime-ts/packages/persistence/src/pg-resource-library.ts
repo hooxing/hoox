@@ -535,6 +535,7 @@ function validatePromotionInput(
   });
 }
 
+// 固定标量字段的顺序是已提交提升回执的原像；保留它以重放原资源，不重新消费授权。
 function promotionRequestDigest(input: CanonicalPromotionInput): string {
   return createHash("sha256")
     .update(

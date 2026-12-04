@@ -183,6 +183,7 @@ export function createThreadCursorCodec(config: ThreadCursorKeyRing): ThreadCurs
       const payloadBuffer = Buffer.from(JSON.stringify(payload), "utf8");
       if (payloadBuffer.length > maximumCursorPayloadBytes) invalidCursor();
       const encodedPayload = payloadBuffer.toString("base64url");
+      // 签名绑定返回给客户端的载荷编码，不重新序列化。
       const signature = sign(encodedPayload, activeSecret);
       return `${encodedPayload}.${signature.toString("base64url")}`;
     },

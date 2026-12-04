@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import {
   BrandingError,
   type BrandingAdminPort,
   type PublicBrandingPort,
 } from "@hoox/admin-control";
+import { digestCanonical } from "@hoox/domain";
 import {
   normalizeBranding,
   type AdminBranding,
@@ -38,16 +38,15 @@ export class PgBrandingRepository implements BrandingAdminPort {
       !/^[A-Za-z0-9_-]{8,128}$/.test(input.requestId)
     )
       throw new TypeError("品牌保存请求无效");
-    const digest = createHash("sha256")
-      .update(
-        JSON.stringify({ expectedGeneration: input.expectedGeneration, configuration: submitted }),
-      )
-      .digest("hex");
+    const digest = digestCanonical({
+      expectedGeneration: input.expectedGeneration,
+      configuration: submitted,
+    });
     return withTransaction(this.pool, async (client) => {
       await authorize(client, userId);
       await client.query("SELECT singleton FROM platform_branding FOR UPDATE");
       const previous = await client.query(
-        "SELECT actor_user_id,input_digest,generation FROM platform_branding_audits WHERE request_id=$1",
+        "SELECT actor_user_id,input_digest,generation FROM platform_branding_audits WHERE request_id=$1 AND NOT legacy_request_digest",
         [input.requestId],
       );
       if (previous.rows[0]) {

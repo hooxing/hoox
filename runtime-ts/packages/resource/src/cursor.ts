@@ -90,6 +90,7 @@ export function createResourceCursorCodec(config: ResourceCursorKeyRing): Resour
         expiresAt: expiresAt.toISOString(),
       };
       const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+      // 验证的是游标中的载荷字节，不是解码后的对象。
       const signature = sign(encodedPayload, activeSecret).toString("base64url");
       const cursor = `${encodedPayload}.${signature}`;
       resourceInvariant(cursor.length <= MAX_CURSOR_LENGTH, "INVALID_REQUEST", "Resource 游标过长");

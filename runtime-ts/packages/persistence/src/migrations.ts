@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { migrateCanonicalCommandDigests, migrateCanonicalJson } from "./migrate-canonical-json.js";
 import { withTransaction } from "./postgres.js";
 import {
   assertMigrationContextSafe,
@@ -76,6 +77,9 @@ const verifyOnlyMigrations = new Map<number, string>([
   [70, "run_effect_feature_fence"],
   [71, "run_feature_policy_pause"],
   [72, "team_invitation_mail_configuration_projection"],
+  [73, "unify_canonical_json"],
+  [74, "canonical_command_digests"],
+  [75, "canonical_remaining_receipts"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -248,6 +252,9 @@ export async function migrateUpWithReport(
         // 已合并迁移不可修改；在执行器层逐项设置，不改变迁移 SQL 与 checksum。
         await client.query("SET CONSTRAINTS ALL IMMEDIATE");
         await client.query(migration.upSql);
+        if (migration.name === "unify_canonical_json") await migrateCanonicalJson(client);
+        if (migration.name === "canonical_command_digests")
+          await migrateCanonicalCommandDigests(client);
         await client.query(
           "INSERT INTO runtime_schema_migrations(version, name, checksum) VALUES ($1, $2, $3)",
           [migration.version, migration.name, migration.checksum],

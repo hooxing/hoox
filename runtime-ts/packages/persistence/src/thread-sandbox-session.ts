@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import type {
   ExecutionScope,
   SandboxProviderKey,
@@ -10,7 +11,7 @@ import type {
   ThreadSandboxTerminalCommandV1,
   ThreadSandboxTerminalReceiptV1,
 } from "@hoox/run-contracts";
-import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
+
 import type { Pool, PoolClient } from "pg";
 import { readSessionSandboxPolicy } from "./pg-sandbox-configuration.js";
 import { readRunAgentSkillPackages } from "./pg-skill-filesystem.js";

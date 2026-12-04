@@ -52,6 +52,15 @@ export async function readRunSkillSnapshot(
   tenantId: string,
   runId: string,
 ): Promise<RunSkillSnapshot> {
+  return (await readRunSkillSnapshotForExecution(client, tenantId, runId)).skills;
+}
+
+export async function readRunSkillSnapshotForExecution(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+  tenantSkillsEnabled?: boolean,
+): Promise<{ readonly skills: RunSkillSnapshot; readonly explicitSkillDisabled?: true }> {
   const snapshotResult = await client.query<{
     readonly snapshot_digest: string;
     readonly explicit_invocation_name: string | null;
@@ -64,11 +73,13 @@ export async function readRunSkillSnapshot(
   const row = snapshotResult.rows[0];
   if (row === undefined) {
     // 迁移前 Run 没有发起用户快照，只能保持固定空目录，不能反查当前安装。
-    return Object.freeze({
-      schemaVersion: 1,
-      digest: digestRunSkillSnapshot({ items: [] }),
-      items: Object.freeze([]),
-    });
+    return {
+      skills: Object.freeze({
+        schemaVersion: 1,
+        digest: digestRunSkillSnapshot({ items: [] }),
+        items: Object.freeze([]),
+      }),
+    };
   }
   const items = await client.query<{
     readonly source: RunSkillSnapshotItem["source"];
@@ -111,20 +122,23 @@ export async function readRunSkillSnapshot(
   });
   if (
     !snapshot.items.some(({ source }) => source === "tenant") ||
-    (await readSkillCenterGate(client, true))
+    (tenantSkillsEnabled ?? (await readSkillCenterGate(client, true)))
   )
-    return snapshot;
+    return { skills: snapshot };
   assertRunSkillSnapshot(snapshot);
   const agentOnly = Object.freeze(snapshot.items.filter(({ source }) => source === "agent"));
   const explicit = snapshot.explicitInvocation;
+  const explicitSkillDisabled =
+    explicit !== undefined &&
+    !agentOnly.some(({ invocationName }) => invocationName === explicit.invocationName);
   const active = {
     items: agentOnly,
-    ...(explicit !== undefined &&
-    agentOnly.some(({ invocationName }) => invocationName === explicit.invocationName)
-      ? { explicitInvocation: explicit }
-      : {}),
+    ...(explicit === undefined || explicitSkillDisabled ? {} : { explicitInvocation: explicit }),
   };
-  return Object.freeze({ schemaVersion: 1, digest: digestRunSkillSnapshot(active), ...active });
+  return {
+    skills: Object.freeze({ schemaVersion: 1, digest: digestRunSkillSnapshot(active), ...active }),
+    ...(explicitSkillDisabled ? { explicitSkillDisabled: true } : {}),
+  };
 }
 
 /** 调用方必须在创建 Run（或预留 fallback Run 身份）的同一个事务中调用。 */

@@ -518,6 +518,7 @@ export interface CreateSafePiSessionOptions {
   /** durable Tool 配对失败后，在 Pi 发起下一次 Provider 请求前同步失败关闭。 */
   assertModelRequestAllowed?: () => void;
   withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;
+  checkProviderFeaturePolicy?: () => Promise<void>;
   suspendAfterTurn?: () => boolean;
   /** Runtime 独占的 turn_end 安全点；Pi 自带 compaction 仍保持关闭。 */
   prepareNextTurnHistory?: (
@@ -1239,6 +1240,11 @@ function providerGatedStream(
             : { headers: freezeProtocolRecord(binding.auth.headers) }),
           ...(binding.auth.env === undefined ? {} : { env: binding.auth.env }),
         });
+        try {
+          await options.checkProviderFeaturePolicy?.();
+        } catch {
+          throw new ModelContinuationRejectedError("feature_policy_changed");
+        }
         const invoke = () => {
           assertInternalModelRequestAllowed();
           options.assertModelRequestAllowed?.();

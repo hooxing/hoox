@@ -6085,6 +6085,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ],
       explicitInvocation: skillInvocation,
     });
+    const oldExplicit = await enqueue("run_old_explicit_tenant_skill", {
+      invocationName: "notes",
+      args: "",
+    });
+    if (oldExplicit.outcome !== "created") throw new Error("旧显式 Skill Run 未创建");
     const settings = new PgUserAppFeatureSettingsRepository(adminControlPool);
     const initial = await settings.read(manager.user.id);
     const setSkillCenter = (enabled: boolean, generation: number) =>
@@ -6116,6 +6121,38 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await expect(
         enqueue("run_disabled_tenant_skill", { invocationName: "notes", args: "" }),
       ).rejects.toMatchObject({ feature: "skillCenter" });
+      const explicitWorker = new PgExecutionPersistence(runtimePool);
+      const claim = await explicitWorker.claim({
+        scope: { ...scope, runId: oldExplicit.entity.id, rootRunId: oldExplicit.entity.id },
+        workerId: "disabled-explicit-skill-worker",
+        leaseDurationMs: 30_000,
+      });
+      expect(claim).toMatchObject({
+        outcome: "claimed",
+        snapshot: {
+          explicitSkillDisabled: true,
+          skills: { items: skills.items.filter(({ source }) => source === "agent") },
+        },
+      });
+      if (claim.outcome !== "claimed") throw new Error("旧显式 Skill Run 未领取");
+      const finalization = {
+        schemaVersion: 1,
+        fence: claim.fence,
+        idempotencyKey: "disabled-explicit-skill-finalization",
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "failed",
+        nextStage: "finished",
+        nextRunStatus: "failed",
+        releaseFences: true,
+        events: [],
+        outbox: [],
+      } as const;
+      await expect(
+        explicitWorker.mutate({
+          ...finalization,
+          commandDigest: runtimeMutationDigest(finalization),
+        }),
+      ).resolves.toMatchObject({ outcome: "applied" });
       const filesystem = new PgSkillFilesystemCatalog(runtimePool);
       await expect(filesystem.listAgentPackages(scope)).resolves.toEqual([["review", "1.0.0"]]);
       await expect(

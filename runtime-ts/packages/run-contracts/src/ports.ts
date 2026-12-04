@@ -312,6 +312,8 @@ export interface ClaimedExecutionSnapshot {
   readonly contextThroughSequence?: number;
   /** API 创建 Run 时冻结；Worker 不反查用户当前安装集合。 */
   readonly skills?: RunSkillSnapshot;
+  readonly explicitSkillDisabled?: true;
+  readonly personalizationEnabled?: boolean;
 }
 
 export type ThreadContextEntryKindV1 =
@@ -386,7 +388,12 @@ export interface ExternalEffectPermit {
   readonly workspaceRootRunId: RunId;
   readonly workspaceLeaseEpoch: number;
   readonly attemptVersion: number;
-  readonly effect: "model_start" | "model_continue" | "agent_model_start" | "tool_execution";
+  readonly effect:
+    | "model_start"
+    | "model_continue"
+    | "agent_model_start"
+    | "context_compaction"
+    | "tool_execution";
   readonly callId: string;
   readonly toolName: string;
   readonly toolVersionId?: string;
@@ -444,6 +451,8 @@ export type StableWorkerErrorCode =
   | "EXTERNAL_TOOL_RESULT_UNKNOWN"
   | "EXTERNAL_TOOL_REVOKED"
   | "EXTERNAL_TOOL_SNAPSHOT_INVALID"
+  | "FEATURE_POLICY_CHANGED"
+  | "EXPLICIT_SKILL_DISABLED"
   | "CANCELLED"
   | "CONTEXT_TOO_LARGE"
   | "TIMEOUT"
@@ -749,6 +758,31 @@ export interface ExecutionPersistencePort {
     readonly fence: ExecutionFence;
     readonly leaseDurationMs: number;
   }): Promise<FenceInspectionResult>;
+  /** Pi 自己的多轮调用也经过该栅栏；不代替外部副作用的一次性许可。 */
+  checkProviderFeaturePolicy?(input: { readonly fence: ExecutionFence }): Promise<{
+    readonly outcome:
+      | "active"
+      | "feature_disabled"
+      | "fence_lost"
+      | "cancelled"
+      | "scope_mismatch"
+      | "unavailable";
+  }>;
+  /** 策略和执行栅栏覆盖同步启动；不持事务等待远端结果，也不重放启动回调。 */
+  invokeCompactionIfAllowed?<T>(
+    input: { readonly fence: ExecutionFence; readonly permit: ExternalEffectPermit },
+    invoke: () => T,
+  ): Promise<
+    | { readonly outcome: "started"; readonly value: T }
+    | {
+        readonly outcome:
+          | "feature_disabled"
+          | "fence_lost"
+          | "cancelled"
+          | "scope_mismatch"
+          | "unavailable";
+      }
+  >;
   /**
    * model_start 只能在首次模型 checkpoint 后签发；model_continue 只能引用已持久化的
    * Thread steer、Artifact 修正轮次或主模型 length 终态后的单次续跑；tool_execution 必须引用
@@ -766,6 +800,7 @@ export interface ExecutionPersistencePort {
         readonly outcome:
           | "cancelled"
           | "agent_revision_revoked"
+          | "feature_disabled"
           | "fence_lost"
           | "conflict"
           | "unavailable"
@@ -785,6 +820,7 @@ export interface ExecutionPersistencePort {
           | "expired"
           | "cancelled"
           | "agent_revision_revoked"
+          | "feature_disabled"
           | "external_tool_revoked"
           | "external_tool_snapshot_invalid"
           | "fence_lost"
@@ -1143,8 +1179,8 @@ export interface AgentSessionFactoryPort {
     readonly playgroundMocks: ClaimedExecutionSnapshot["playgroundMocks"];
     /** Worker 在领取 Run 后读取一次；Root 与所有子 Agent 共用该不可变快照。 */
     readonly personalizationSnapshot?: RunPersonalizationSnapshot;
-    readonly checkProviderFeaturePolicy?: () => Promise<void>;
     readonly withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;
+    readonly startCompactionRequest?: <T>(digest: Sha256Digest, invoke: () => T) => Promise<T>;
     readonly contextThroughSequence?: number;
     readonly threadActiveHistory?: ThreadActiveHistoryV1;
     /**
@@ -1163,6 +1199,7 @@ export interface AgentSessionFactoryPort {
         readonly attachments?: readonly UserInputAttachmentReference[];
       }[];
     }>;
+    readonly checkProviderFeaturePolicy?: () => Promise<void>;
     readonly onExternalToolSnapshotFailure?: (code: ExternalToolSnapshotError["code"]) => void;
     /** 根、子 Session 共用根 Attempt 的待对账边界；返回前必须停止后续副作用并持久化恢复事实。 */
     readonly onExternalToolResultUnknown?: () => Promise<void>;

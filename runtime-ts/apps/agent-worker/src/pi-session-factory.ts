@@ -9,6 +9,7 @@ import type {
   ExternalToolSnapshotReader,
   ExternalToolTransport,
 } from "@hoox/run-contracts";
+import type { ThreadActiveHistoryV1 } from "@hoox/run-contracts/thread-history";
 import type { ArtifactExecutionAuthorizationIssuerPort } from "@hoox/artifact";
 import type { ScheduledTask, ScheduledTaskMutation } from "@hoox/automation";
 import {
@@ -37,7 +38,6 @@ import {
   ModelContinuationRejectedError,
   type PiSessionController,
   providerVisibleUserInputTokens,
-  type ThreadActiveHistoryV1,
   type TrustedPiModelContextCapability,
   type ToolCallingMode,
 } from "@hoox/pi-adapter";

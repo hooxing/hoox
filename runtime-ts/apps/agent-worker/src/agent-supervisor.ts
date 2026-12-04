@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { type AgentThreadId, agentThreadId } from "@hoox/domain";
+import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
 import {
-  type RuntimeAgentEvent,
   type ThreadActiveHistoryV1,
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
-} from "@hoox/pi-adapter";
+} from "@hoox/run-contracts/thread-history";
 import { digestCanonical } from "./mutation-protocol.js";
 import type {
   AgentControlPersistencePort,

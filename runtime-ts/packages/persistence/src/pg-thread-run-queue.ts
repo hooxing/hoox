@@ -401,13 +401,14 @@ export async function activateNextThreadRun(
       ],
     );
     if (rebound.rowCount !== 1) throw new TypeError("定时 Run 恢复缺少可重绑输入");
+  } else {
+    await client.query(
+      `INSERT INTO run_dispatch_outbox(
+         tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state
+       ) VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
+      [tenantId, randomUUID(), row.run_id, threadId, workspaceRow.id, row.body_digest],
+    );
   }
-  await client.query(
-    `INSERT INTO run_dispatch_outbox(
-       tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state
-     ) VALUES ($1,$2,$3,$4,$5,$3,$6,'ready') ON CONFLICT (tenant_id,run_id) DO NOTHING`,
-    [tenantId, randomUUID(), row.run_id, threadId, workspaceRow.id, row.body_digest],
-  );
   await wakeWorkerTenant(client, tenantId);
   const activatedQueue = await client.query(
     `UPDATE thread_follow_up_queue

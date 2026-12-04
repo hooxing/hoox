@@ -18,6 +18,7 @@ import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface DirectoryRow extends QueryResultRow {
   readonly tenant_id: string;
@@ -67,10 +68,6 @@ const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_a
 
 const terminalStatuses = new Set<RunExplorerStatus>(["succeeded", "failed", "cancelled"]);
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function count(value: string, name: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error(`${name} 无效`);
@@ -100,9 +97,9 @@ function mapAttempts(value: unknown): readonly RunExplorerAttempt[] {
         attemptId: attempt.attemptId,
         status: attempt.status,
         stage: attempt.stage,
-        createdAt: timestamp(attempt.createdAt),
+        createdAt: pgTimestamp(attempt.createdAt),
         ...(typeof attempt.finishedAt === "string"
-          ? { finishedAt: timestamp(attempt.finishedAt) }
+          ? { finishedAt: pgTimestamp(attempt.finishedAt) }
           : {}),
       });
     }),
@@ -117,10 +114,10 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     row.origin !== null && RUN_EXPLORER_ORIGINS.includes(row.origin as RunExplorerOrigin)
       ? (row.origin as RunExplorerOrigin)
       : null;
-  const createdAt = timestamp(row.created_at);
+  const createdAt = pgTimestamp(row.created_at);
   const finishedAt =
     terminalStatuses.has(status) && row.latest_attempt_finished_at !== null
-      ? timestamp(row.latest_attempt_finished_at)
+      ? pgTimestamp(row.latest_attempt_finished_at)
       : undefined;
   return Object.freeze({
     tenantId: row.tenant_id,
@@ -133,7 +130,7 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     ...(row.agent_display_name === null ? {} : { agentDisplayName: row.agent_display_name }),
     status,
     createdAt,
-    updatedAt: timestamp(row.updated_at),
+    updatedAt: pgTimestamp(row.updated_at),
     agentDefinitionId: row.agent_definition_id,
     agentRevisionId: row.agent_revision_id,
     origin,
@@ -145,7 +142,7 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
       : { latestAttemptStatus: row.latest_attempt_status }),
     ...(row.latest_attempt_started_at === null
       ? {}
-      : { startedAt: timestamp(row.latest_attempt_started_at) }),
+      : { startedAt: pgTimestamp(row.latest_attempt_started_at) }),
     ...(finishedAt === undefined
       ? {}
       : {
@@ -175,7 +172,7 @@ function mapEvent(row: EventRow): RunExplorerEventRow {
     attemptId: row.attempt_id,
     sequence: count(row.sequence, "事件序号"),
     kind: row.kind,
-    occurredAt: timestamp(row.occurred_at),
+    occurredAt: pgTimestamp(row.occurred_at),
     payload: row.payload,
   });
 }

@@ -12,6 +12,7 @@ import type {
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
 const invocationNamePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
@@ -556,7 +557,7 @@ function mapInstallation(row: InstallationRow): SkillInstallation {
 }
 
 function toTimestamp(value: Date | string): ReturnType<typeof isoTimestamp> {
-  return isoTimestamp(value instanceof Date ? value.toISOString() : new Date(value).toISOString());
+  return isoTimestamp(pgTimestamp(value));
 }
 
 async function isSkillManager(client: PoolClient, context: TrustedSkillContext): Promise<boolean> {

@@ -1,5 +1,9 @@
 import { artifactId, resourceVersionId, sha256Digest } from "@hoox/domain";
-import { TransactionCommitUnknownError, withTenantTransaction } from "@hoox/persistence/postgres";
+import {
+  isPgUniqueViolation,
+  TransactionCommitUnknownError,
+  withTenantTransaction,
+} from "@hoox/persistence/postgres";
 import {
   DEFAULT_HISTORY_DIRECTORY_TIME_ZONE,
   insertHistoryAgentDeliverable,
@@ -209,7 +213,7 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
         if (replay.outcome === "unavailable") {
           throw new SimpleDeliveryCommitResultUnknownError();
         }
-      } else if (isUniqueViolation(error)) {
+      } else if (isPgUniqueViolation(error)) {
         const replay = await this.readback(input);
         if (replay.outcome === "found") return replay.value;
       }
@@ -335,13 +339,4 @@ async function lockExecutionBoundary(
 
 function normalizeResourceName(name: string): string {
   return name.normalize("NFKC").toLocaleLowerCase("en-US");
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { readonly code?: unknown }).code === "23505"
-  );
 }

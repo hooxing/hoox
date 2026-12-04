@@ -8,7 +8,11 @@ import {
   type WorkspaceRevisionId,
 } from "@hoox/domain";
 import type { StableBlobRef } from "@hoox/persistence/blob";
-import { TransactionCommitUnknownError, withTenantTransaction } from "@hoox/persistence/postgres";
+import {
+  isPgUniqueViolation,
+  TransactionCommitUnknownError,
+  withTenantTransaction,
+} from "@hoox/persistence/postgres";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type {
@@ -16,11 +20,11 @@ import type {
   ArtifactExecutionAuthorizationVerifierPort,
 } from "./authorization.js";
 import type {
+  AcceptWorkspaceArtifactIntentResult,
   ArtifactBlobBinding,
   ArtifactDeliveryRepositoryPort,
   ArtifactPublicationSnapshot,
   ArtifactUserAuthorization,
-  AcceptWorkspaceArtifactIntentResult,
   AuthorizedArtifactDownload,
   BeginArtifactPublicationResult,
   CompletionInspectionResult,
@@ -190,7 +194,7 @@ export class PgArtifactDeliveryRepository implements ArtifactDeliveryRepositoryP
       );
     } catch (error) {
       if (error instanceof TransactionCommitUnknownError) return { outcome: "response_unknown" };
-      if (isUniqueViolation(error)) {
+      if (isPgUniqueViolation(error)) {
         const replay = await this.readWorkspaceIntentCommand(input);
         return replay.outcome === "found" && replay.commandDigest === input.commandDigest
           ? {
@@ -307,7 +311,7 @@ export class PgArtifactDeliveryRepository implements ArtifactDeliveryRepositoryP
       );
     } catch (error) {
       if (error instanceof TransactionCommitUnknownError) return { outcome: "response_unknown" };
-      if (isUniqueViolation(error)) {
+      if (isPgUniqueViolation(error)) {
         const readback = await this.readDeliverableDeclarationCommand(input);
         if (
           (readback.outcome === "applied" || readback.outcome === "already_applied") &&
@@ -532,7 +536,7 @@ export class PgArtifactDeliveryRepository implements ArtifactDeliveryRepositoryP
           };
         }
       }
-      if (isUniqueViolation(error)) {
+      if (isPgUniqueViolation(error)) {
         const readback = await this.readPublicationCommand(input);
         if (readback.outcome === "found" && readback.commandDigest === input.commandDigest) {
           return {
@@ -590,7 +594,7 @@ export class PgArtifactDeliveryRepository implements ArtifactDeliveryRepositoryP
       );
     } catch (error) {
       if (error instanceof TransactionCommitUnknownError) return { outcome: "response_unknown" };
-      if (isUniqueViolation(error)) {
+      if (isPgUniqueViolation(error)) {
         const readback = await this.readPublicationCommand(input);
         if (readback.outcome === "found" && readback.commandDigest === input.commandDigest) {
           return readback.publication.status === input.target
@@ -1103,14 +1107,5 @@ function sameBinding(left: ArtifactBlobBinding, right: ArtifactBlobBinding): boo
     left.blob.physicalObjectKey === right.blob.physicalObjectKey &&
     left.blob.sha256 === right.blob.sha256 &&
     left.blob.size === right.blob.size
-  );
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { readonly code?: unknown }).code === "23505"
   );
 }

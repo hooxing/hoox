@@ -1,6 +1,6 @@
 import { digestCanonical } from "@hoox/run-contracts/mutation-protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { mapPersistenceError } from "./errors.js";
+import { isPgErrorCode, isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { cancelThreadQueuedRun, lockThreadExecutionHead } from "./pg-thread-run-queue.js";
 import { enqueueRunStatusWebhook } from "./pg-webhooks.js";
 import type {
@@ -11,6 +11,7 @@ import type {
   ThreadForkPort,
 } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface TeamDirectoryRow extends QueryResultRow {
   readonly team_id: string;
@@ -26,16 +27,12 @@ interface TeamMemberRow extends QueryResultRow {
   readonly joined_at: Date | string;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function mapSummary(row: TeamDirectoryRow): TeamSummaryView {
   return Object.freeze({
     id: row.team_id as TeamSummaryView["id"],
     displayName: row.display_name,
     role: row.role,
-    joinedAt: timestamp(row.joined_at),
+    joinedAt: pgTimestamp(row.joined_at),
   });
 }
 
@@ -44,7 +41,7 @@ function mapMember(row: TeamMemberRow): TeamMemberView {
     membershipId: row.membership_id,
     userId: row.user_id as TeamMemberView["userId"],
     role: row.role,
-    joinedAt: timestamp(row.joined_at),
+    joinedAt: pgTimestamp(row.joined_at),
   });
 }
 
@@ -135,7 +132,7 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
-      if (isCode(error, "23505")) return { outcome: "conflict" };
+      if (isPgUniqueViolation(error)) return { outcome: "conflict" };
       throw mapPersistenceError(error, "创建团队");
     }
   }
@@ -216,8 +213,8 @@ export class PgTeamCollaborationRepository implements TeamCollaborationPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
-      if (isCode(error, "23503")) return { outcome: "user_not_found" };
-      if (isCode(error, "23505")) return { outcome: "conflict" };
+      if (isPgErrorCode(error, "23503")) return { outcome: "user_not_found" };
+      if (isPgUniqueViolation(error)) return { outcome: "conflict" };
       throw mapPersistenceError(error, "添加团队成员");
     }
   }
@@ -528,7 +525,7 @@ export class PgThreadForkRepository implements ThreadForkPort {
         { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
-      if (isCode(error, "23503")) return "not_found";
+      if (isPgErrorCode(error, "23503")) return "not_found";
       throw mapPersistenceError(error, "创建任务分支快照");
     }
   }
@@ -541,8 +538,4 @@ async function activeOwnerCount(client: PoolClient, teamId: string): Promise<num
     [teamId],
   );
   return Number(result.rows[0]?.count ?? "0");
-}
-
-function isCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }

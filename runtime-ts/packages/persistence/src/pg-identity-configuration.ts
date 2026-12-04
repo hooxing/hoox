@@ -12,6 +12,7 @@ import {
 import type { Pool, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface IdentityConfigurationRow extends QueryResultRow {
   readonly version_token: string;
@@ -60,10 +61,7 @@ function configurationFromRow(row: IdentityConfigurationRow, secret: string) {
     configuration: Object.freeze({
       ...value,
       updatedBy: row.updated_by,
-      updatedAt:
-        row.updated_at instanceof Date
-          ? row.updated_at.toISOString()
-          : new Date(row.updated_at).toISOString(),
+      updatedAt: pgTimestamp(row.updated_at),
     }),
     secrets: decryptIdentitySecrets(secret, {
       ciphertext: row.secrets_ciphertext,

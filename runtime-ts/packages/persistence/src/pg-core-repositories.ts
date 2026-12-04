@@ -8,7 +8,7 @@ import type {
 } from "@hoox/domain";
 import { archiveThread, isoTimestamp, renameThread } from "@hoox/domain";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { mapPersistenceError } from "./errors.js";
+import { isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { createRunConfigurationSnapshots } from "./pg-run-agent-snapshot.js";
 import {
   cancelThreadQueuedRun,
@@ -36,7 +36,14 @@ import type {
   WorkspaceRepository,
 } from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
-import { mapRun, mapTenant, mapTenantBundle, mapThread, mapWorkspace } from "./row-mappers.js";
+import {
+  mapRun,
+  mapTenant,
+  mapTenantBundle,
+  mapThread,
+  mapWorkspace,
+  pgTimestamp,
+} from "./row-mappers.js";
 
 const tenantColumns = `
   t.id AS tenant_id, t.kind AS tenant_kind, t.owner_user_id, t.display_name,
@@ -72,10 +79,6 @@ const threadJoins = `
   JOIN memberships thread_creator_membership
     ON thread_creator_membership.tenant_id = th.tenant_id
    AND thread_creator_membership.user_id = th.created_by_user_id`;
-
-function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
-}
 
 class ConditionalWriteAbort extends Error {
   constructor(readonly outcome: "revision_conflict" | "lease_lost") {
@@ -182,7 +185,7 @@ export class PgTenantRepository implements TenantRepository {
         },
       );
     } catch (error) {
-      if (isUniqueViolation(error)) return { outcome: "conflict" };
+      if (isPgUniqueViolation(error)) return { outcome: "conflict" };
       throw mapPersistenceError(error, "创建个人租户");
     }
   }
@@ -827,7 +830,7 @@ export class PgWorkspaceRepository implements WorkspaceRepository {
       });
     } catch (error) {
       if (error instanceof ConditionalWriteAbort) return { outcome: error.outcome };
-      if (isUniqueViolation(error)) return { outcome: "revision_conflict" };
+      if (isPgUniqueViolation(error)) return { outcome: "revision_conflict" };
       throw mapPersistenceError(error, "提交工作区版本");
     }
   }
@@ -950,11 +953,7 @@ export class PgRenamePersonalThreadCommand implements RenamePersonalThreadComman
         const renamed = renameThread(
           current.entity,
           input.title,
-          isoTimestamp(
-            databaseTimestamp instanceof Date
-              ? databaseTimestamp.toISOString()
-              : new Date(databaseTimestamp).toISOString(),
-          ),
+          isoTimestamp(pgTimestamp(databaseTimestamp)),
         );
         const updated = await client.query(
           `UPDATE threads
@@ -1026,11 +1025,7 @@ export class PgArchiveThreadCommand implements ArchiveThreadCommandPort {
         if (databaseTimestamp === undefined) throw new TypeError("归档任务未返回数据库时间");
         const archived = archiveThread(
           current.entity,
-          isoTimestamp(
-            databaseTimestamp instanceof Date
-              ? databaseTimestamp.toISOString()
-              : new Date(databaseTimestamp).toISOString(),
-          ),
+          isoTimestamp(pgTimestamp(databaseTimestamp)),
         );
         return { outcome: "archived", entity: archived };
       });

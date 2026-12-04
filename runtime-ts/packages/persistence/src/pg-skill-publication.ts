@@ -16,6 +16,7 @@ import type {
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { TransactionCommitUnknownError, withTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 import type {
   StableSkillPublicationObjectStore,
   StoredSkillPublicationFile,
@@ -1357,7 +1358,7 @@ function safeInteger(value: string | number, message: string): number {
 }
 
 function databaseTimestamp(value: Date | string): ReturnType<typeof isoTimestamp> {
-  return isoTimestamp(value instanceof Date ? value.toISOString() : new Date(value).toISOString());
+  return isoTimestamp(pgTimestamp(value));
 }
 
 function mapPublicationError(error: unknown, operation: string): PersistenceError {

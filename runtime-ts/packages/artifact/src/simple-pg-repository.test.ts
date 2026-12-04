@@ -1,10 +1,10 @@
 import { sha256Digest } from "@hoox/domain";
-import { TransactionCommitUnknownError, type Pool } from "@hoox/persistence/postgres";
+import { type Pool, TransactionCommitUnknownError } from "@hoox/persistence/postgres";
 import { describe, expect, it } from "vitest";
 import type { ArtifactExecutionAuthorization } from "./authorization.js";
 import {
-  SimpleDeliveryCommitResultUnknownError,
   type SimpleDeliveredFileRepositoryPort,
+  SimpleDeliveryCommitResultUnknownError,
 } from "./simple-delivery.js";
 import { PgSimpleDeliveredFileRepository } from "./simple-pg-repository.js";
 
@@ -37,7 +37,25 @@ describe("PgSimpleDeliveredFileRepository COMMIT unknown", () => {
   });
 });
 
-function poolWithUnknownCommit(readback: "found" | "missing" | "unavailable"): Pool {
+describe("PgSimpleDeliveredFileRepository 唯一冲突", () => {
+  it("只在收到唯一约束冲突时回读并重放既有交付", async () => {
+    const conflict = new PgSimpleDeliveredFileRepository(
+      poolWithUnknownCommit("found", { code: "23505" }),
+    );
+    const other = new PgSimpleDeliveredFileRepository(
+      poolWithUnknownCommit("found", { code: "23503" }),
+    );
+    await expect(conflict.commit(commitInput())).resolves.toMatchObject({
+      artifactId: "artifact_simple_unknown",
+    });
+    await expect(other.commit(commitInput())).rejects.toThrow("DELIVER_FILE_COMMIT_FAILED");
+  });
+});
+
+function poolWithUnknownCommit(
+  readback: "found" | "missing" | "unavailable",
+  writeError: unknown = new TransactionCommitUnknownError(),
+): Pool {
   let connections = 0;
   return {
     connect: async () => {
@@ -49,7 +67,7 @@ function poolWithUnknownCommit(readback: "found" | "missing" | "unavailable"): P
       return {
         query: async (text: string) => {
           if (first && text.includes("FOR UPDATE OF run,attempt,claim,lease,permit")) {
-            throw new TransactionCommitUnknownError();
+            throw writeError;
           }
           if (!first && text.includes("SELECT command.command_digest")) {
             return {

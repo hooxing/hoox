@@ -25,6 +25,7 @@ import { PgCoreRepositories } from "./pg-core-repositories.js";
 import { PgThreadInputRouting, type PgThreadInputRoutingOptions } from "./pg-thread-input.js";
 import { scheduleWorkerTenantAt, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import { withTenantTransaction } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 interface ScheduledTaskRow extends QueryResultRow {
   readonly id: string;
@@ -45,10 +46,6 @@ interface ScheduledTaskRow extends QueryResultRow {
   readonly updated_at: Date | string;
 }
 
-function timestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
 function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
   return Object.freeze({
     id: row.id,
@@ -62,11 +59,11 @@ function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
     ...(row.rrule === null ? {} : { rrule: row.rrule }),
     status: row.status,
     overlapPolicy: row.overlap_policy,
-    ...(row.next_run_at === null ? {} : { nextRunAt: timestamp(row.next_run_at) }),
-    ...(row.last_run_at === null ? {} : { lastRunAt: timestamp(row.last_run_at) }),
+    ...(row.next_run_at === null ? {} : { nextRunAt: pgTimestamp(row.next_run_at) }),
+    ...(row.last_run_at === null ? {} : { lastRunAt: pgTimestamp(row.last_run_at) }),
     currentRevision: Number(row.current_revision),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
+    createdAt: pgTimestamp(row.created_at),
+    updatedAt: pgTimestamp(row.updated_at),
   });
 }
 
@@ -355,7 +352,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
             : normalizeRrule(input.mutation.rrule);
       const nextRunAt =
         input.mutation.firstRunAt === undefined
-          ? timestamp(currentRow.next_run_at ?? new Date())
+          ? pgTimestamp(currentRow.next_run_at ?? new Date())
           : normalizeRunAt(input.mutation.firstRunAt);
       const overlapPolicy = input.mutation.overlapPolicy ?? currentRow.overlap_policy;
       const revision = Number(currentRow.current_revision) + 1;
@@ -572,7 +569,7 @@ export class PgScheduledTaskDueConsumer {
           targetThreadId: retryRow.target_thread_id,
           name: retryRow.name,
           instruction: retryRow.instruction,
-          scheduledFor: timestamp(retryRow.scheduled_for),
+          scheduledFor: pgTimestamp(retryRow.scheduled_for),
         });
       }
       const pending = await client.query<ScheduledTaskRow>(
@@ -583,7 +580,7 @@ export class PgScheduledTaskDueConsumer {
       );
       const task = pending.rows[0];
       if (task === undefined) return undefined;
-      const scheduledFor = timestamp(task.next_run_at ?? new Date());
+      const scheduledFor = pgTimestamp(task.next_run_at ?? new Date());
       const occurrenceId = `occurrence-${randomUUID()}`;
       const inserted = await client.query<{ readonly id: string }>(
         `INSERT INTO scheduled_task_occurrences(

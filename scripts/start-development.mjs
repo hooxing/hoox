@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function parseDotEnv(source) {
+function parseDotEnv(source) {
   return Object.fromEntries(
     source.split(/\r?\n/u).flatMap((line) => {
       const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/u);
@@ -75,7 +75,8 @@ async function main() {
   const envPath = resolve(repo, ".env");
   let env;
   try {
-    env = parseDotEnv(await readFile(envPath, "utf8"));
+    const fileContents = await readFile(envPath, "utf8");
+    env = parseDotEnv(fileContents.replace(/^\uFEFF/u, ""));
   } catch {
     throw new Error("缺少 .env。请先复制 .env.example 并完成首次配置。");
   }

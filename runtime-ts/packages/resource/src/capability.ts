@@ -5,6 +5,7 @@ import type {
   PromotionCapabilityVerifier,
 } from "./contracts.js";
 import { resourceInvariant } from "./errors.js";
+import { validResourceId } from "./resource-id.js";
 
 export interface PromotionCapabilityRegistry {
   /** 只交给受控 Tool Router，绝不能注入 HTTP/JSON 请求处理器。 */
@@ -56,16 +57,12 @@ function assertAgentContext(context: AuthorizedAgentResourceContext): void {
     typeof context === "object" &&
       context !== null &&
       context.actor?.kind === "agent" &&
-      validId(context.tenantId) &&
-      validId(context.userId) &&
-      validId(context.actor.agentThreadId) &&
-      validId(context.actor.threadId) &&
-      validId(context.actor.runId),
+      validResourceId(context.tenantId) &&
+      validResourceId(context.userId) &&
+      validResourceId(context.actor.agentThreadId) &&
+      validResourceId(context.actor.threadId) &&
+      validResourceId(context.actor.runId),
     "NOT_AUTHORIZED",
     "不能签发 Resource 提升能力",
   );
-}
-
-function validId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u.test(value);
 }

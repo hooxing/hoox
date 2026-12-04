@@ -1,5 +1,5 @@
-import { assertEvaluationArguments, EvaluationRedesignError } from "@hoox/admin-control";
 import { createHash, randomUUID } from "node:crypto";
+import { assertEvaluationArguments, EvaluationRedesignError } from "@hoox/admin-control";
 import type {
   EvaluationAssertion,
   EvaluationCase,
@@ -32,6 +32,7 @@ import {
   TransactionCommitUnknownError,
   withTransaction,
 } from "./postgres.js";
+import { pgTimestamp } from "./row-mappers.js";
 
 const maximumAssistantSnippetLength = 200;
 const defaultSourceLimit = 25;
@@ -135,10 +136,6 @@ export async function resolveActiveEvaluationContentAccess(
     [actorUserId],
   );
   return result.rows[0]?.allowed === true;
-}
-
-function toIsoTimestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
 function cleanUserInputText(rawInputText: string): string {
@@ -463,7 +460,7 @@ export async function searchFormalRunsForEvaluationImport(
         agentDefinitionId: row.agent_definition_id,
         agentRevisionId: row.agent_revision_id,
         userInputPreview: summarizeInputPreview(row.user_input),
-        createdAt: toIsoTimestamp(row.created_at),
+        createdAt: pgTimestamp(row.created_at),
         latestAttemptId: row.latest_attempt_id,
       }));
       const last = items.at(-1);
@@ -553,7 +550,7 @@ export async function listThreadTurnsForEvaluationImport(
         userInputPreview: summarizeInputPreview(row.user_input),
         attachmentCount:
           row.user_input === null ? 0 : attachmentReferencesFromUserPrompt(row.user_input).length,
-        createdAt: toIsoTimestamp(row.created_at),
+        createdAt: pgTimestamp(row.created_at),
         latestAttemptId: row.latest_attempt_id,
       }));
     });
@@ -731,7 +728,7 @@ export async function previewRunForEvaluationImport(
         runId: loaded.run.run_id,
         origin: loaded.origin,
         status: loaded.run.status,
-        createdAt: toIsoTimestamp(loaded.run.created_at),
+        createdAt: pgTimestamp(loaded.run.created_at),
         inputText: loaded.cleanInputText,
         attachments,
         ...(loaded.assistantReply === undefined ? {} : { assistantReply: loaded.assistantReply }),
@@ -1051,7 +1048,7 @@ export async function importCaseFromRealRun(
         origin: loaded.origin,
         run: loaded.run,
         actorUserId,
-        importedAt: toIsoTimestamp(insertedCreatedAt),
+        importedAt: pgTimestamp(insertedCreatedAt),
         includeAssistantReply,
         ...(loaded.assistantReply === undefined ? {} : { assistantReply: loaded.assistantReply }),
       });
@@ -1156,7 +1153,7 @@ async function reconcileUnknownImportCommit(
         origin: input.loaded.origin,
         run: input.loaded.run,
         actorUserId,
-        importedAt: toIsoTimestamp(row.created_at),
+        importedAt: pgTimestamp(row.created_at),
         includeAssistantReply: input.includeAssistantReply,
         ...(input.loaded.assistantReply === undefined
           ? {}

@@ -61,6 +61,7 @@ import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
 } from "./pg-webhooks.js";
+import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import {
   TransactionCommitUnknownError,
   withRetriedSerializableTenantTransaction,
@@ -104,7 +105,7 @@ interface RunFeatureScope {
 }
 
 interface RunFeatureGate {
-  readonly blocked: boolean;
+  readonly blocked: false | "teams" | "scheduled_tasks";
   readonly generation: string;
   readonly personalization: boolean;
   readonly tenantSkills: boolean;
@@ -150,7 +151,12 @@ async function lockRunFeatureGate(
         FROM user_app_run_effect_gate`);
   if (row === undefined) throw new Error("Run 功能策略缺失");
   return {
-    blocked: (scope.kind === "team" && !row.teams) || (scope.scheduled && !row.scheduled_tasks),
+    blocked:
+      scope.kind === "team" && !row.teams
+        ? "teams"
+        : scope.scheduled && !row.scheduled_tasks
+          ? "scheduled_tasks"
+          : false,
     generation: row.generation,
     personalization: row.personalization,
     tenantSkills: row.skill_center,
@@ -163,7 +169,7 @@ function runFeatureGateRejects(
 ): boolean {
   if (gate === undefined) return false;
   return (
-    gate.blocked ||
+    gate.blocked !== false ||
     attempt?.feature_resource_generation !== gate.generation ||
     attempt.feature_personalization !== gate.personalization
   );
@@ -427,6 +433,29 @@ async function jsonValuesFitStorage(
 
 /** 应用层先拒绝，数据库 CHECK 再防止其他受限 SQL 调用方绕过端口。 */
 function mutationStorageShapeValid(command: RuntimeMutation): boolean {
+  if (command.pauseForFeaturePolicy === true) {
+    if (
+      command.nextAttemptStatus !== "abandoned" ||
+      command.nextStage !== "finished" ||
+      command.nextRunStatus !== "queued" ||
+      command.releaseFences !== true ||
+      command.workspaceChange !== undefined ||
+      command.effectInvocation !== undefined ||
+      command.rolloutProjection !== undefined ||
+      command.threadContextAppend !== undefined ||
+      command.threadSteer !== undefined ||
+      command.events.length > 0 ||
+      command.outbox.some(
+        (item) =>
+          item.kind !== "sandbox_cleanup" ||
+          item.state !== "started" ||
+          item.payload.disposition !== "close",
+      )
+    )
+      return false;
+  } else if (command.nextRunStatus === "queued" || command.pauseForFeaturePolicy !== undefined) {
+    return false;
+  }
   if (
     !boundedIdentifier(command.idempotencyKey, 512) ||
     !boundedIdentifier(command.fence.runClaim.token) ||
@@ -1067,11 +1096,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             version: string;
             projection: ControlledRolloutProjection;
             digest: string;
+            feature_pause_reason: string | null;
           }>(
-            `SELECT version::text, projection, digest FROM rollout_projections
-              WHERE tenant_id=$1 AND run_id=$2 FOR UPDATE`,
+            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason
+               FROM rollout_projections projection
+               JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
+              WHERE projection.tenant_id=$1 AND projection.run_id=$2 FOR UPDATE OF projection`,
             [input.scope.tenantId, input.scope.runId],
           );
+          const featureResume = previousProjection.rows[0]?.feature_pause_reason != null;
           const projectionVersion = Number(previousProjection.rows[0]?.version ?? 0);
           const projection =
             previousProjection.rows[0]?.projection ??
@@ -1252,16 +1285,20 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                       size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
                     },
                   },
-                  {
-                    entryId: `${attemptId}/user-message`,
-                    kind: "user_message",
-                    body: {
-                      storage: "inline",
-                      value: userBody,
-                      sha256: digestCanonical(userBody),
-                      size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
-                    },
-                  },
+                  ...(featureResume
+                    ? []
+                    : [
+                        {
+                          entryId: `${attemptId}/user-message`,
+                          kind: "user_message" as const,
+                          body: {
+                            storage: "inline" as const,
+                            value: userBody,
+                            sha256: digestCanonical(userBody),
+                            size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
+                          },
+                        },
+                      ]),
                 ],
               },
               databaseNow,
@@ -2210,6 +2247,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       throw new RuntimeWriteAbort("protocol_invalid");
     }
+    const featureGate =
+      command.pauseForFeaturePolicy === true
+        ? await lockRunFeatureGate(client, await readRunFeatureScope(client, command.fence.scope))
+        : undefined;
     const recordHistory =
       command.workspaceChange !== undefined &&
       this.options.historyFilesystemEnabled === true &&
@@ -2271,7 +2312,53 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       return { outcome: "conflict" };
     }
-    if (!attemptTransitionAllowed(row.attempt_status, command.nextAttemptStatus)) {
+    let pauseReason: string | undefined;
+    if (command.pauseForFeaturePolicy === true) {
+      const scope = command.fence.scope;
+      if (
+        featureGate === undefined ||
+        !["claimed", "running"].includes(row.attempt_status) ||
+        row.current_revision_id !== row.base_revision_id ||
+        Number(row.projection_version) !== 0
+      ) {
+        return { outcome: "feature_pause_unsafe" };
+      }
+      // 即使 Provider/工具的响应没回来，已消费的许可也不能当作未发生。
+      const blocked = await client.query(
+        `SELECT 1 FROM run_execution_inputs input
+        WHERE input.tenant_id=$1 AND input.run_id=$2 AND (
+          input.answer_text IS NOT NULL OR
+          EXISTS (SELECT 1 FROM thread_sandbox_leases lease WHERE lease.tenant_id=$1 AND lease.attempt_id=$3
+            AND lease.released_at IS NULL AND lease.lease_id IS DISTINCT FROM $5::text) OR
+          EXISTS (SELECT 1 FROM sandbox_lifecycle_effects effect
+            WHERE effect.tenant_id=$1 AND effect.attempt_id=$3
+              AND effect.effect_kind IN ('create','resume') AND effect.state IN ('started','unknown')) OR
+          EXISTS (SELECT 1 FROM sandbox_registry registry WHERE registry.tenant_id=$1 AND registry.attempt_id=$3
+            AND registry.state<> 'closed' AND NOT (registry.registry_id=ANY($6::text[]))) OR
+          EXISTS (SELECT 1 FROM runtime_agent_turns turn WHERE turn.tenant_id=$1 AND turn.attempt_id=$3) OR
+          EXISTS (SELECT 1 FROM external_effect_permits p WHERE p.tenant_id=$1 AND p.attempt_id=$3 AND p.consumed_at IS NOT NULL) OR
+          EXISTS (SELECT 1 FROM effect_invocations e WHERE e.tenant_id=$1 AND e.attempt_id=$3) OR
+          EXISTS (SELECT 1 FROM thread_context_entries e WHERE e.tenant_id=$1 AND e.thread_id=$4 AND e.attempt_id=$3 AND e.kind NOT IN ('run_started', 'user_message')) OR
+          NOT EXISTS (SELECT 1 FROM run_dispatch_outbox dispatch WHERE dispatch.tenant_id=$1 AND dispatch.run_id=$2 AND dispatch.state<> 'cancelled')
+        )`,
+        [
+          scope.tenantId,
+          scope.runId,
+          row.attempt_id,
+          scope.threadId,
+          command.threadSandboxTerminal?.leaseId ?? null,
+          command.outbox.flatMap((item) =>
+            item.kind === "sandbox_cleanup" ? [item.payload.registryId] : [],
+          ),
+        ],
+      );
+      if (blocked.rowCount !== 0) return { outcome: "feature_pause_unsafe" };
+      pauseReason = featureGate.blocked || "context_policy_changed";
+    }
+    if (
+      pauseReason === undefined &&
+      !attemptTransitionAllowed(row.attempt_status, command.nextAttemptStatus)
+    ) {
       return { outcome: "conflict" };
     }
     if (
@@ -2279,7 +2366,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       (this.options.threadSandboxSessionReuseEnabled !== true ||
         command.releaseFences !== true ||
         command.nextRunStatus === undefined ||
-        !["waiting", "succeeded", "failed", "cancelled"].includes(command.nextRunStatus))
+        !["queued", "waiting", "succeeded", "failed", "cancelled"].includes(command.nextRunStatus))
     ) {
       return { outcome: "conflict" };
     }
@@ -2873,6 +2960,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
          model_execution_started=(model_execution_started OR $5='model_execution_started'),
          updated_at=$9::timestamptz,
          finished_at=CASE WHEN $10::boolean THEN $9::timestamptz ELSE NULL END
+         ${pauseReason === undefined ? "" : ",feature_pause_reason=$12"}
        WHERE tenant_id=$1 AND attempt_id=$2 AND version=$11`,
       [
         command.fence.scope.tenantId,
@@ -2888,6 +2976,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         databaseNow,
         finished,
         previousAttemptVersion,
+        ...(pauseReason === undefined ? [] : [pauseReason]),
       ],
     );
     if (updatedAttempt.rowCount !== 1) throw new RuntimeWriteAbort("conflict");
@@ -2913,7 +3002,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           command.fence.workspaceLease.epoch,
         ],
       );
-      if (!supersededWait && command.nextRunStatus === "waiting" && row.queue_state === "active") {
+      if (
+        !supersededWait &&
+        (pauseReason !== undefined || command.nextRunStatus === "waiting") &&
+        row.queue_state === "active"
+      ) {
         const releasedWriter = await client.query(
           `UPDATE thread_execution_heads
               SET writer_owner=NULL,writer_token=NULL,writer_expires_at=NULL,
@@ -2946,6 +3039,19 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           throw new RuntimeWriteAbort("fence_lost");
         }
       }
+    }
+
+    if (pauseReason !== undefined) {
+      const scope = command.fence.scope;
+      const ready = await client.query(
+        `UPDATE run_dispatch_outbox
+        SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+            next_attempt_at=$3,last_error_code='feature_policy_paused',updated_at=$3
+        WHERE tenant_id=$1 AND run_id=$2 AND state<> 'cancelled'`,
+        [scope.tenantId, scope.runId, databaseNow],
+      );
+      if (ready.rowCount !== 1) throw new RuntimeWriteAbort("conflict");
+      await wakeWorkerTenant(client, scope.tenantId);
     }
 
     let activatedNextRunId: string | undefined;
@@ -2987,6 +3093,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             attemptId: String(row.attempt_id),
             command: command.threadSandboxTerminal,
             forceClose:
+              pauseReason !== undefined ||
               supersededWait ||
               terminalAgent?.content.sandboxIdleAction !== "pause" ||
               (command.nextRunStatus === "failed" &&

@@ -1235,6 +1235,8 @@ function acknowledgement(result: RunWorkerResult): {
     if (result.reason === "waiting_for_answer") return { outcome: "waiting" };
     return { outcome: "defer", retryAfterMilliseconds: 5_000 };
   }
+  if (result.outcome === "feature_paused")
+    return { outcome: "defer", retryAfterMilliseconds: 1_000 };
   if (result.outcome === "recovery_required") return { outcome: "dispatched" };
   return { outcome: "defer", retryAfterMilliseconds: 5_000 };
 }

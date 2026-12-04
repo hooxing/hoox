@@ -9157,6 +9157,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           "next_event_sequence",
           "projection_version",
           "model_execution_started",
+          "feature_pause_reason",
           "updated_at",
           "finished_at",
         ]),

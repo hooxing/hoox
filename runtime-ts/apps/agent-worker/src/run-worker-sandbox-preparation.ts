@@ -109,7 +109,10 @@ export class RunSandboxPreparation<Result> {
       this.#assertResourceFilesystemMounted();
       return this.#sandbox;
     }
-    this.#preparation ??= this.#prepare(preparationTiming);
+    context.sandboxPreparation = "pending";
+    this.#preparation = this.#prepare(preparationTiming).finally(() => {
+      if (context.sandboxPreparation === "pending") delete context.sandboxPreparation;
+    });
     return await this.#preparation;
   };
 
@@ -139,6 +142,7 @@ export class RunSandboxPreparation<Result> {
     const preAcquire = await operations.stopPoint();
     if (preAcquire) throw new Error("Sandbox acquire 前运行已停止");
     await operations.checkFeaturePolicy();
+    if (context.stopped) throw new Error("Sandbox acquire 前运行已停止");
 
     const requiresMaterialization = this.input.threadSandboxSessionReuseEnabled
       ? await this.#acquireThreadSandbox(timing)
@@ -318,10 +322,12 @@ export class RunSandboxPreparation<Result> {
         }),
       );
     } catch {
-      context.agentFailure = "SANDBOX_FAILED";
-      throw new Error("Sandbox acquire 失败");
+      context.sandboxPreparation = "unknown";
+      context.agentFailure = "SANDBOX_UNKNOWN";
+      throw new Error("Sandbox acquire 结果未知");
     }
     if (acquisition.outcome === "unknown") {
+      context.sandboxPreparation = "unknown";
       const unknownFact = await operations.applyMutation({
         idempotencyKey: `${context.attemptId}/sandbox/acquire-unknown/${acquisition.event.requestId}`,
         events: [],

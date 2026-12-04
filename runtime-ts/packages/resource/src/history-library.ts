@@ -2,6 +2,7 @@ import type { TenantId } from "@hoox/domain";
 import type { TrustedResourceContext } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
 import type { ResourceFilesystemStoredObject } from "./resource-filesystem.js";
+import { validResourceId } from "./resource-id.js";
 
 export const DEFAULT_HISTORY_FILE_WINDOW_MONTHS = 6;
 export const DEFAULT_HISTORY_FILE_PAGE_LIMIT = 24;
@@ -170,19 +171,15 @@ function assertContext(context: TrustedResourceContext): void {
   resourceInvariant(
     typeof context === "object" &&
       context !== null &&
-      validId(context.tenantId) &&
-      validId(context.userId),
+      validResourceId(context.tenantId) &&
+      validResourceId(context.userId),
     "NOT_AUTHORIZED",
     "缺少有效的历史文件认证上下文",
   );
 }
 
 function assertId(value: string, message: string): void {
-  resourceInvariant(validId(value), "INVALID_REQUEST", message);
-}
-
-function validId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u.test(value);
+  resourceInvariant(validResourceId(value), "INVALID_REQUEST", message);
 }
 
 function isCanonicalTimestamp(value: string): boolean {

@@ -16,6 +16,12 @@ function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
     .map((key) => {
       switch (key) {
+        case "THREAD_SERIAL_QUEUE_V2_ENABLED":
+        case "THREAD_CONTEXT_V2_WRITE_ENABLED":
+        case "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED":
+        case "THREAD_CONTEXT_V2_READ_ENABLED":
+        case "THREAD_INPUT_ROUTING_V2_ENABLED":
+          return `${key}=true`;
         case "S3_CONDITIONAL_WRITE":
           return `${key}=if-none-match`;
         case "EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES":
@@ -77,6 +83,17 @@ function validExample(): string {
     })
     .join("\n");
 }
+
+it.each([
+  "THREAD_SERIAL_QUEUE_V2_ENABLED",
+  "THREAD_CONTEXT_V2_WRITE_ENABLED",
+  "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+  "THREAD_CONTEXT_V2_READ_ENABLED",
+  "THREAD_INPUT_ROUTING_V2_ENABLED",
+])("开发样例不允许关闭 %s", (key) => {
+  const disabled = validExample().replace(`${key}=true`, `${key}=false`);
+  expect(validateEnvironmentExample(disabled)).toContain(`开发样例 ${key} 必须为 true`);
+});
 
 const objectStorageFields = objectStorageEnvironmentFields(parseS3ConditionalWrite);
 

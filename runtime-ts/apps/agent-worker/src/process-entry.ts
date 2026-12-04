@@ -88,6 +88,7 @@ import {
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
+  assertThreadV2Environment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
@@ -158,6 +159,7 @@ import {
   telemetryEnvironmentFields,
 } from "./telemetry/configuration.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
+import { createThreadHistoryReader } from "./thread-history-reader.js";
 import { performWorkerMaintenance } from "./worker-maintenance.js";
 import { ManifestWorkspaceRuntime } from "./workspace-runtime.js";
 
@@ -469,6 +471,7 @@ export function parseWorkerProcessEnvironment(
   assertProductionInheritedEnvironment(source);
   const memory = parseMem0DevelopmentEnvironment(source);
   const parsed = parseStrictEnvironment(source, workerEnvironmentSchema);
+  assertThreadV2Environment(parsed.values);
   const identityRootKey = parsed.values.EXTERNAL_TOOL_IDENTITY_ROOT_KEY;
   // 身份派生不能使用公开样例，也不能与供应商鉴权或凭据加密共用密钥。
   if (
@@ -1249,77 +1252,11 @@ async function assembleWorkerRuntime(
       modelWireTraces,
       deliverFileTools,
       configuration.threadContext.shadowReadEnabled
-        ? async (input, compatibility) => {
-            const compatibilityDigest = digestCanonical(compatibility);
-            const throughSequence = input.contextThroughSequence ?? 0;
-            const readHistory = async (
-              mode: "shadow" | "read",
-              sample: "primary" | "comparison" | "active",
-            ) => {
-              const startedAt = Date.now();
-              const result = await threadContextHistory.readActiveHistory({
-                scope: input.scope,
-                attemptId: input.attemptId,
-                throughSequence,
-                compatibilityDigest,
-                mode,
-              });
-              await threadContinuityMetrics
-                .record({
-                  tenantId: input.scope.tenantId,
-                  threadId: input.scope.threadId,
-                  runId: input.scope.runId,
-                  observationId: `${input.attemptId}:context-rebuild:${sample}:${throughSequence}`,
-                  metricName: "context_rebuild_latency_ms",
-                  value: Math.max(0, Date.now() - startedAt),
-                  unit: "milliseconds",
-                  outcome: result.outcome,
-                })
-                .catch(() => undefined);
-              return result;
-            };
-            const recordDigestMismatch = async (sample: "shadow" | "active") => {
-              await threadContinuityMetrics
-                .record({
-                  tenantId: input.scope.tenantId,
-                  threadId: input.scope.threadId,
-                  runId: input.scope.runId,
-                  observationId: `${input.attemptId}:context-digest-mismatch:${sample}:${throughSequence}`,
-                  metricName: "context_recovery_digest_mismatch_total",
-                  value: 1,
-                  unit: "count",
-                  reason: sample,
-                })
-                .catch(() => undefined);
-            };
-            const shadow = await readHistory("shadow", "primary");
-            if (shadow.outcome !== "ready") {
-              // Tenant/new-Thread 灰度未选中的 Thread 保持旧每 Run Session 读路径。
-              if (shadow.outcome === "unsupported") return undefined;
-              if (configuration.threadContext.readEnabled) {
-                throw new Error(`THREAD_CONTEXT_${shadow.outcome.toUpperCase()}`);
-              }
-              return undefined;
-            }
-            const comparison = await readHistory("shadow", "comparison");
-            if (
-              comparison.outcome !== "ready" ||
-              comparison.history.digest !== shadow.history.digest
-            ) {
-              await recordDigestMismatch("shadow");
-              if (configuration.threadContext.readEnabled) {
-                throw new Error("THREAD_CONTEXT_SHADOW_DIGEST_MISMATCH");
-              }
-              return undefined;
-            }
-            if (!configuration.threadContext.readEnabled) return undefined;
-            const active = await readHistory("read", "active");
-            if (active.outcome !== "ready" || active.history.digest !== comparison.history.digest) {
-              await recordDigestMismatch("active");
-              throw new Error("THREAD_CONTEXT_SHADOW_DIGEST_MISMATCH");
-            }
-            return active.history;
-          }
+        ? createThreadHistoryReader(
+            threadContextHistory,
+            threadContinuityMetrics,
+            configuration.threadContext.readEnabled,
+          )
         : undefined,
       async (input, compatibility, history, availableHistoryTokens, additionalVisibleTokens) =>
         await runtimeCompaction.prepare({

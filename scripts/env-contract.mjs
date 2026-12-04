@@ -288,6 +288,7 @@ export function validateEnvironmentExample(source) {
   for (const key of values.keys()) {
     if (!expected.has(key)) issues.push(`未登记的环境变量：${key}`);
   }
+  issues.push(...validateThreadV2EnvironmentExample(values, "开发样例"));
   issues.push(...validateOtelEnvironmentExample(values));
   issues.push(...validateS3EnvironmentExample(values));
   issues.push(...validateExternalToolsPrivateAddressesExample(values));
@@ -303,6 +304,18 @@ export function validateEnvironmentExample(source) {
   }
 
   return issues;
+}
+
+export function validateThreadV2EnvironmentExample(values, exampleLabel) {
+  return [
+    "THREAD_SERIAL_QUEUE_V2_ENABLED",
+    "THREAD_CONTEXT_V2_WRITE_ENABLED",
+    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+    "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
+  ]
+    .filter((key) => values.has(key) && values.get(key) !== "true")
+    .map((key) => `${exampleLabel} ${key} 必须为 true`);
 }
 
 export function validateS3EnvironmentExample(values) {

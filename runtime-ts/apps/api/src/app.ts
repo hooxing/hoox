@@ -117,7 +117,8 @@ export function createApiApp(
       normalizeBranding((await normalizedDependencies.publicBranding?.read()) ?? DEFAULT_BRANDING),
     );
   });
-  const { authenticate, authenticateSelectedTenant } = createRequestAuthentication(service);
+  const { authenticate, authenticateSelectedTenant, identifyHuman } =
+    createRequestAuthentication(service);
 
   if (normalizedDependencies.resourceUploads !== undefined) {
     app.addContentTypeParser(
@@ -137,7 +138,7 @@ export function createApiApp(
     authenticate,
     authenticateSelectedTenant,
   );
-  registerTeamRoutes(app, normalizedDependencies, authenticate);
+  registerTeamRoutes(app, normalizedDependencies, authenticate, identifyHuman);
   registerSkillRoutes(app, normalizedDependencies.skillCenter, authenticate);
   registerEvaluationCommandRoute(app, normalizedDependencies.evaluationCommand);
   registerEvaluationAttachmentCommandRoute(app, normalizedDependencies.evaluationAttachmentCommand);

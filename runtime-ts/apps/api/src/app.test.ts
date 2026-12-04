@@ -2421,6 +2421,10 @@ describe("Fastify API 契约", () => {
           joinedAt: baseTime,
         },
       ],
+      capabilities: async () => ({
+        creation: { canCreate: true },
+        limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+      }),
       create: async (input) => ({
         outcome: "succeeded",
         value: {
@@ -2438,9 +2442,14 @@ describe("Fastify API 契约", () => {
           joinedAt: baseTime,
         },
       ],
-      addMember: async () => ({ outcome: "not_found" }),
+      addMember: async () => ({ outcome: "team_member_limit_reached" }),
       changeRole: async () => ({ outcome: "not_found" }),
       removeMember: async () => ({ outcome: "not_found" }),
+      rename: async ({ scope, displayName }) => ({
+        outcome: "succeeded",
+        value: { id: scope.tenantId, displayName, role: "owner", joinedAt: baseTime },
+      }),
+      leave: async () => ({ outcome: "last_owner" }),
       dissolve: async () => {
         dissolved = true;
         return { outcome: "succeeded", value: undefined };
@@ -2468,6 +2477,37 @@ describe("Fastify API 契约", () => {
       key({ tenantId: team.id, userId: ownerA.user.id }, ownerA.user.id),
       teamOwner,
     );
+    const capabilities = await app.inject({
+      method: "GET",
+      url: "/v1/me/team-capabilities",
+      headers: { authorization: "Bearer token-a", "x-tenant-id": "tanent_stale_selection" },
+    });
+    expect(capabilities.statusCode).toBe(200);
+    expect(capabilities.headers["cache-control"]).toBe("no-store");
+    expect(capabilities.json().data).toEqual({
+      creation: { canCreate: true },
+      limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: null },
+      emailInvitesAvailable: false,
+    });
+    const headers = { authorization: "Bearer token-a", "x-tenant-id": team.id };
+    const rename = await app.inject({
+      method: "PATCH",
+      url: `/v1/teams/${team.id}`,
+      headers,
+      payload: { displayName: " 产品与设计 " },
+    });
+    expect(rename.json().data).toMatchObject({ displayName: "产品与设计" });
+    const leave = await app.inject({ method: "POST", url: `/v1/teams/${team.id}/leave`, headers });
+    expect(leave.statusCode).toBe(409);
+    expect(leave.json().error.code).toBe("TEAM_LAST_OWNER");
+    const directAdd = await app.inject({
+      method: "POST",
+      url: `/v1/teams/${team.id}/members`,
+      headers,
+      payload: { userId: "user_candidate", role: "member" },
+    });
+    expect(directAdd.statusCode).toBe(409);
+    expect(directAdd.json().error.code).toBe("TEAM_MEMBER_LIMIT_REACHED");
 
     const directory = await app.inject({
       method: "GET",

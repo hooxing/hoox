@@ -66,6 +66,7 @@ import {
   PgAdminControlRepository,
   PgRuntimeControlConfigurationRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
 import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -10298,6 +10299,247 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
+    const target = await createIsolatedMigrationTarget("team_policy");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 57,
+        allowDestructive: true,
+        environment: "test",
+      });
+      const core = new PgCoreRepositories(appPool);
+      const [owner, other, candidateA, candidateB] = await Promise.all([
+        createFixture("policy_owner", core),
+        createFixture("policy_other", core),
+        createFixture("policy_candidate_a", core),
+        createFixture("policy_candidate_b", core),
+      ]);
+      // 旧团队的创建者已离队不等于解散，回填需要查看整个团队的活跃成员。
+      await administrativePool.query(`
+        INSERT INTO "${schema}".tenants(id,kind,display_name,created_by_user_id,created_at) VALUES
+          ('team_legacy_active','team','业务运营','user_policy_owner',now()),
+          ('team_legacy_dissolved','team','历史项目','user_policy_owner',now());
+        INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at) VALUES
+          ('team_legacy_active','member_legacy_previous','user_policy_owner','owner','revoked',now()),
+          ('team_legacy_active','member_legacy_current','user_policy_other','owner','active',now()),
+          ('team_legacy_dissolved','member_legacy_dissolved','user_policy_owner','owner','revoked',now());
+        INSERT INTO "${schema}".team_member_directory(team_id,user_id,display_name,role,status,joined_at,updated_at) VALUES
+          ('team_legacy_active','user_policy_other','业务运营','owner','active',now(),now());
+        INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES ('user_policy_other','admin','active');
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at,status) VALUES
+          ('user_policy_owner','tenant_policy_owner','owner@example.invalid','owner@example.invalid','陆明','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now(),'active');
+      `);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".app_users(id,kind,created_at) VALUES ('int_legacy_team','integration',now());
+        INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at)
+          VALUES ('team_legacy_dissolved','member_legacy_integration','int_legacy_team','member','active',now());
+      `);
+      await expect(migrateUp(target.pool, target.context)).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        cause: { code: "23514" },
+      });
+      await administrativePool.query(`UPDATE "${schema}".memberships SET status='revoked'
+        WHERE tenant_id='team_legacy_dissolved' AND id='member_legacy_integration'`);
+      await migrateUp(target.pool, target.context);
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const current = await settings.read(other.user.id);
+      const policy = {
+        creationMode: "allowlist" as const,
+        creatorUserIds: [owner.user.id],
+        maxTeamsPerCreator: 2,
+        maxMembersPerTeam: 2,
+      };
+      await settings.save(other.user.id, {
+        requestId: "team_policy_update_01",
+        expectedGeneration: 0,
+        features: current.features,
+        team: policy,
+      });
+      await expect(teams.capabilities({ actorUserId: other.user.id })).resolves.toMatchObject({
+        creation: { canCreate: false, reason: "TEAM_CREATION_FORBIDDEN" },
+      });
+      const command = (id: string) => ({
+        scope: owner.scope,
+        teamId: tenantId(id),
+        membershipId: membershipId(`member_${id}`),
+        displayName: "新品筹备",
+        createdAt: timestamp(0),
+      });
+      const commands = [command("team_policy_1"), command("team_policy_2")] as const;
+      const creations = await Promise.all(commands.map((item) => teams.create(item)));
+      expect(creations.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_creation_limit_reached",
+      ]);
+      const [accepted, retry] =
+        creations[0]?.outcome === "succeeded" ? commands : [commands[1], commands[0]];
+      const ownerScope = { tenantId: accepted.teamId, userId: owner.user.id };
+      await expect(
+        teams.rename({ scope: ownerScope, displayName: "新品发布" }),
+      ).resolves.toMatchObject({ outcome: "succeeded", value: { displayName: "新品发布" } });
+      await expect(teams.create(accepted)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { displayName: "新品发布" },
+      });
+      await expect(teams.create({ ...accepted, displayName: "不同请求" })).resolves.toEqual({
+        outcome: "conflict",
+      });
+      const add = (id: User["id"]) => ({
+        scope: ownerScope,
+        targetUserId: id,
+        role: "member" as const,
+        membershipId: membershipId(`member_${id}`),
+        createdAt: timestamp(0),
+      });
+      const adds = [add(candidateA.user.id), add(candidateB.user.id)] as const;
+      const joined = await Promise.all(adds.map((item) => teams.addMember(item)));
+      expect(joined.map(({ outcome }) => outcome).sort()).toEqual([
+        "succeeded",
+        "team_member_limit_reached",
+      ]);
+      const admitted = joined[0]?.outcome === "succeeded" ? adds[0] : adds[1];
+      const memberScope = { tenantId: accepted.teamId, userId: admitted.targetUserId };
+      const outsider = { tenantId: accepted.teamId, userId: other.user.id };
+      await expect(teams.listMembers({ scope: memberScope })).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            userId: owner.user.id,
+            displayName: "陆明",
+            email: "owner@example.invalid",
+            avatarRef: null,
+          }),
+          expect.objectContaining({
+            userId: admitted.targetUserId,
+            displayName: null,
+            email: null,
+            avatarRef: null,
+          }),
+        ]),
+      );
+      await expect(teams.listMembers({ scope: outsider })).resolves.toBeUndefined();
+      await expect(
+        withTenantTransaction(teamPool, outsider, (client) =>
+          client.query("SELECT * FROM team_active_member_profiles"),
+        ),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(teamPool.query("SELECT password_hash FROM user_accounts")).rejects.toMatchObject(
+        { code: "42501" },
+      );
+      await expect(
+        appPool.query("SELECT * FROM team_active_member_profiles"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(teams.leave({ scope: ownerScope })).resolves.toEqual({ outcome: "last_owner" });
+      await expect(teams.leave({ scope: memberScope })).resolves.toEqual({
+        outcome: "succeeded",
+        value: undefined,
+      });
+      await expect(teams.listForUser({ scope: memberScope })).resolves.toEqual([]);
+      await expect(teams.addMember({ ...admitted, role: "admin" })).resolves.toMatchObject({
+        outcome: "succeeded",
+      });
+      await expect(
+        teams.addMember({
+          ...admitted,
+          scope: memberScope,
+          targetUserId: other.user.id,
+          role: "admin",
+        }),
+      ).resolves.toEqual({ outcome: "not_authorized" });
+      const promoted = {
+        scope: ownerScope,
+        targetUserId: admitted.targetUserId,
+        role: "admin" as const,
+      };
+      await settings.save(other.user.id, {
+        requestId: "team_policy_three_members",
+        expectedGeneration: 1,
+        features: current.features,
+        team: { ...policy, maxMembersPerTeam: 3 },
+      });
+      const unadmitted = joined[0]?.outcome === "succeeded" ? adds[1] : adds[0];
+      await expect(teams.addMember(unadmitted)).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.changeRole({
+          ...promoted,
+          scope: memberScope,
+          targetUserId: unadmitted.targetUserId,
+        }),
+      ).resolves.toEqual({ outcome: "not_authorized" });
+      await expect(
+        teams.changeRole({ ...promoted, targetUserId: unadmitted.targetUserId }),
+      ).resolves.toMatchObject({ outcome: "succeeded", value: { role: "admin" } });
+      await expect(
+        teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const integrations = new PgIntegrationAdminRepository(operatorPool);
+      const createKey = (target: string) =>
+        integrations.createKey(other.user.id, target, {
+          name: "团队集成",
+          scopes: ["threads:read"],
+        });
+      const [direct, key] = await Promise.all([
+        teams.addMember(unadmitted),
+        createKey(ownerScope.tenantId).catch((error: unknown) => error),
+      ]);
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(3);
+      if (direct.outcome === "succeeded") {
+        expect(key).toMatchObject({ code: "TEAM_MEMBER_LIMIT_REACHED" });
+        await teams.removeMember({ scope: ownerScope, targetUserId: unadmitted.targetUserId });
+      } else {
+        expect(direct).toEqual({ outcome: "team_member_limit_reached" });
+        expect(key).toMatchObject({ key: { id: expect.any(String) } });
+        const { key: created } = key as Awaited<ReturnType<typeof createKey>>;
+        await integrations.revokeKey(other.user.id, ownerScope.tenantId, created.id);
+      }
+      await settings.save(other.user.id, {
+        requestId: "team_policy_disable_02",
+        expectedGeneration: 2,
+        features: { ...current.features, teams: false },
+        team: policy,
+      });
+      await expect(teams.listForUser({ scope: owner.scope })).resolves.toEqual([]);
+      await expect(teams.create(accepted)).rejects.toMatchObject({ feature: "teams" });
+      await expect(teams.addMember(admitted)).rejects.toMatchObject({ feature: "teams" });
+      await expect(teams.listMembers({ scope: ownerScope })).rejects.toMatchObject({
+        feature: "teams",
+      });
+      await expect(createKey(ownerScope.tenantId)).rejects.toMatchObject({
+        code: "TEAMS_DISABLED",
+      });
+      await expect(createKey(other.tenant.id)).resolves.toMatchObject({
+        key: { id: expect.any(String) },
+      });
+      await settings.save(other.user.id, {
+        requestId: "team_policy_enable_03",
+        expectedGeneration: 3,
+        features: current.features,
+        team: { ...policy, maxMembersPerTeam: 1 },
+      });
+      await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(2);
+      await expect(
+        teams.dissolve({
+          scope: { tenantId: tenantId("team_legacy_active"), userId: other.user.id },
+        }),
+      ).resolves.toEqual({ outcome: "succeeded", value: undefined });
+      await expect(createKey("team_legacy_active")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(teams.create(retry)).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(
+        teams.addMember({ ...admitted, scope: { tenantId: retry.teamId, userId: owner.user.id } }),
+      ).resolves.toEqual({ outcome: "team_member_limit_reached" });
+    } finally {
+      await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
   it("个性化关停使真实 Runtime 与 Team Coordinator 拒绝设置，并省略 Worker 的既有偏好", async () => {
     const target = await createIsolatedMigrationTarget("feature_personalization");
     const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);

@@ -2757,6 +2757,13 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
       new Set(["content", "version", "updated_by_user_id", "updated_at"]),
     );
   }
+  if (await tableExists(client, schema, "team_actor_policy")) {
+    policy.set(
+      "tenants",
+      new Set([...(policy.get("tenants") ?? []), "display_name", "team_dissolved_at"]),
+    );
+    policy.set("team_member_directory", new Set(["role", "status", "updated_at", "display_name"]));
+  }
   return policy;
 }
 
@@ -2780,6 +2787,21 @@ async function grantTeamCoordinatorAccess(
     await client.query(
       `GRANT SELECT ON ${schema}.user_app_personalization_gate TO ${role},${runtime}`,
     );
+  }
+  if (await tableExists(client, context.schema, "team_actor_policy")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(`
+      ALTER POLICY team_allowlist_actor_projection ON ${schema}.team_creator_allowlist TO ${migrator};
+      ALTER POLICY team_tenant_creator_projection ON ${schema}.tenants TO ${migrator};
+      ALTER POLICY team_user_account_profile_projection ON ${schema}.user_accounts TO ${migrator};
+      ALTER POLICY team_tenant_mutation_actor ON ${schema}.tenants TO ${role};
+      ALTER POLICY team_directory_self_leave ON ${schema}.team_member_directory TO ${role};
+      ALTER VIEW ${schema}.team_actor_policy OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_actor_personal_tenant OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_actor_creations OWNER TO ${migrator};
+      ALTER VIEW ${schema}.team_active_member_profiles OWNER TO ${migrator};
+      GRANT SELECT ON ${schema}.team_actor_policy,${schema}.team_actor_personal_tenant,${schema}.team_actor_creations,${schema}.team_active_member_profiles TO ${role}
+    `);
   }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
@@ -3821,6 +3843,19 @@ async function assertActiveRuntimeWhitelist(
       context.runtimeRole,
       context.teamCoordinatorRole,
     ]);
+  if (await tableExists(client, context.schema, "team_actor_policy")) {
+    for (const view of [
+      "team_actor_policy",
+      "team_actor_personal_tenant",
+      "team_actor_creations",
+      "team_active_member_profiles",
+    ])
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission"))
+    await assertFeatureViewPrivileges(client, context, "admin_integration_team_admission", [
+      context.adminControlRole,
+    ]);
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -4683,6 +4718,10 @@ async function grantAdminControlAccess(
       GRANT UPDATE(${featureSettingsColumns.join(",")}) ON ${schema}.user_app_feature_settings TO ${control};
       GRANT SELECT,INSERT,DELETE ON ${schema}.team_creator_allowlist TO ${control};
       GRANT SELECT,INSERT ON ${schema}.user_app_feature_settings_audits TO ${control}`);
+  }
+  if (await tableExists(client, context.schema, "admin_integration_team_admission")) {
+    await client.query(`ALTER VIEW ${schema}.admin_integration_team_admission OWNER TO ${quoteIdentifier(context.migratorRole)};
+      GRANT SELECT ON ${schema}.admin_integration_team_admission TO ${control}`);
   }
   if (await hasAgentDefinitionState(client, context.schema)) {
     const legacyScope = await tableExists(client, context.schema, "agent_definition_tenants");

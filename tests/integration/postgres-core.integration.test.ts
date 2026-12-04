@@ -10497,7 +10497,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
-  it("实际 OIDC 登录只为本次签名验证且明确验证的邮箱写入证明，OTP 可关闭", async () => {
+  it("实际 OIDC 登录后仅受信邮箱能看到对应邀请待办，OTP 可关闭", async () => {
     const target = await createIsolatedMigrationTarget("verified_oidc_mailbox");
     const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
     const issuer = "https://idp.example.invalid";
@@ -10576,6 +10576,20 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         secrets: { providerSecrets: {}, customOidcSecret: "synthetic-oidc-client-secret" },
       });
       const core = new PgCoreRepositories(appPool);
+      const owner = await createTenantFixture("oidc_inviter", core);
+      const teamId = tenantId("team_oidc_mailbox_test");
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          displayName: "组织邀请测试团队",
+          membershipId: membershipId("team_oidc_owner"),
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+
       const cookies = (response: Response) =>
         response.headers
           .getSetCookie()
@@ -10585,6 +10599,13 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         ["verified", true],
         ["unverified", false],
       ] as const) {
+        const invitation = await invitations.createEmail({
+          scope: { tenantId: teamId, userId: owner.user.id },
+          role: "member",
+          email: `${subject}@example.invalid`,
+          commandId: `oidc_${subject}_invited`,
+        });
+        if (invitation.outcome !== "succeeded") throw new Error("OIDC 测试邀请创建失败");
         const start = await auth.handler(
           new Request(`${origin}/api/auth/sign-in/social`, {
             method: "POST",
@@ -10626,6 +10647,14 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           ),
         ).resolves.toMatchObject({
           rows: emailVerified ? [{ normalized_email: "verified@example.invalid" }] : [],
+        });
+        await expect(
+          invitations.listPendingEmail({ actorUserId: fixture.user.id, query: {} }),
+        ).resolves.toMatchObject({
+          outcome: "succeeded",
+          value: {
+            items: emailVerified ? [{ id: invitation.value.id, teamId }] : [],
+          },
         });
       }
     } finally {

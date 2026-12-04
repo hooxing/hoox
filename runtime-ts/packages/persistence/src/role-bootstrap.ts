@@ -21,6 +21,11 @@ const teamLinkTables = [
   "team_link_invitation_acceptances",
   "team_invitation_rate_limits",
 ] as const;
+const teamEmailViews = [
+  "team_invitation_actor_mailbox",
+  "team_invitation_email_pending_count",
+] as const;
+const teamEmailTables = ["team_invitation_mail_outbox", "team_invitation_mail_limits"] as const;
 const teamLinkViews = ["team_link_invitation_join_proof", "team_link_inviter_display"] as const;
 
 const teamLinkScopeViews = ["team_link_scope_proof", "team_link_member_totals"] as const;
@@ -1853,6 +1858,8 @@ export async function activeTablePolicy(
   }
   if (await tableExists(client, schema, "team_link_invitations"))
     for (const relation of teamLinkTables) policy.set(relation, new Set());
+  if (await tableExists(client, schema, "team_invitation_mail_outbox"))
+    for (const relation of teamEmailTables) policy.set(relation, new Set());
   if (await tableExists(client, schema, "user_app_feature_settings")) {
     policy.set("user_app_feature_settings", new Set());
     policy.set("user_app_feature_settings_audits", new Set());
@@ -2753,6 +2760,8 @@ async function activeTeamCoordinatorTablePolicy(
   }
   if (await tableExists(client, schema, "team_link_invitations"))
     for (const relation of teamLinkTables) policy.set(relation, new Set(["SELECT", "INSERT"]));
+  if (await tableExists(client, schema, "team_invitation_mail_outbox"))
+    for (const relation of teamEmailTables) policy.set(relation, new Set(["SELECT", "INSERT"]));
   return policy;
 }
 
@@ -2794,6 +2803,10 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
   if (await tableExists(client, schema, "team_link_invitations")) {
     policy.set("team_link_invitations", new Set(["revoked_at"]));
     policy.set("team_invitation_rate_limits", new Set(["bucket", "hits"]));
+  }
+  if (await tableExists(client, schema, "team_invitation_mail_outbox")) {
+    policy.set("team_link_invitations", new Set(["revoked_at", "accepted_user_id", "ignored_at"]));
+    policy.set("team_invitation_mail_limits", new Set(["bucket", "hits"]));
   }
   return policy;
 }
@@ -2891,6 +2904,16 @@ async function grantTeamCoordinatorAccess(
       await client.query(
         `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
       );
+  }
+  if (await tableExists(client, context.schema, "team_invitation_mail_outbox")) {
+    const migrator = quoteIdentifier(context.migratorRole);
+    for (const view of teamEmailViews)
+      await client.query(
+        `ALTER VIEW ${schema}.${view} OWNER TO ${migrator}; GRANT SELECT ON ${schema}.${view} TO ${role}`,
+      );
+    await client.query(`ALTER POLICY team_invitation_outbox_read ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_invitation_outbox_queue ON ${schema}.team_invitation_mail_outbox TO ${role};
+      ALTER POLICY team_invitation_mail_quota ON ${schema}.team_invitation_mail_limits TO ${role}`);
   }
   const columnPolicy = await activeTeamCoordinatorColumnUpdatePolicy(client, context.schema);
   for (const [table, columns] of columnPolicy) {
@@ -3958,6 +3981,9 @@ async function assertActiveRuntimeWhitelist(
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   if (await tableExists(client, context.schema, "team_link_scope_proof"))
     for (const view of teamLinkScopeViews)
+      await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
+  if (await tableExists(client, context.schema, "team_invitation_actor_mailbox"))
+    for (const view of teamEmailViews)
       await assertFeatureViewPrivileges(client, context, view, [context.teamCoordinatorRole]);
   if (await tableExists(client, context.schema, "user_app_skill_center_write_gate")) {
     await assertFeatureViewPrivileges(client, context, "user_app_skill_center_write_gate", [

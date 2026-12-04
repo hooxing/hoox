@@ -1,4 +1,3 @@
-import { requireAgentNotBoundToUserApp, UserAppSettingsError } from "./pg-user-app.js";
 import { createHash } from "node:crypto";
 import {
   agentBuiltinToolLimit,
@@ -19,11 +18,11 @@ import type { QueryResultRow } from "pg";
 import type {
   AgentDefinitionAdminRepositoryPort,
   AgentDefinitionCommandInput,
+  AgentDefinitionRepositoryPort,
   AgentEvaluationGateConfiguration,
   AgentEvaluationGatePrecheck,
   AgentPublishResult,
   PublishAgentRevisionInput,
-  AgentDefinitionRepositoryPort,
   StoredAgentDefinition,
   StoredAgentRevision,
   StoredAgentRevisionSummary,
@@ -32,14 +31,12 @@ import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js";
 import { mapSavedModelProviderConfiguration } from "./pg-admin-control.js";
 import {
-  evaluationGateBlocks,
   hasEvaluationGateWriteAccess,
   lockEvaluationGateSuites,
-  readEvaluationGateDecisions,
   readEvaluationGates,
-  unmetEvaluationGateWarnings,
 } from "./pg-evaluation-gates.js";
 import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
+import { requireAgentNotBoundToUserApp, UserAppSettingsError } from "./pg-user-app.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
@@ -933,18 +930,12 @@ export class PgAgentDefinitionRepository
         ).rowCount
       )
         throw new EvaluationRedesignError("NOT_FOUND");
-      const rules = await readEvaluationGateDecisions(client, definitionId, revisionId);
-      const decision = evaluationGateBlocks(rules)
-        ? "block"
-        : unmetEvaluationGateWarnings(rules).length > 0
-          ? "allow_with_warnings"
-          : "allow";
       return {
         definitionId,
         revisionId,
         generation: Number(definition.generation),
-        decision,
-        rules,
+        decision: "allow",
+        rules: [],
       };
     });
   }

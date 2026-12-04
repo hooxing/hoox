@@ -388,7 +388,12 @@ export interface ExternalEffectPermit {
   readonly workspaceRootRunId: RunId;
   readonly workspaceLeaseEpoch: number;
   readonly attemptVersion: number;
-  readonly effect: "model_start" | "model_continue" | "agent_model_start" | "tool_execution";
+  readonly effect:
+    | "model_start"
+    | "model_continue"
+    | "agent_model_start"
+    | "context_compaction"
+    | "tool_execution";
   readonly callId: string;
   readonly toolName: string;
   readonly toolVersionId?: string;
@@ -753,11 +758,6 @@ export interface ExecutionPersistencePort {
     readonly fence: ExecutionFence;
     readonly leaseDurationMs: number;
   }): Promise<FenceInspectionResult>;
-  /**
-   * model_start 只能在首次模型 checkpoint 后签发；model_continue 只能引用已持久化的
-   * Thread steer、Artifact 修正轮次或主模型 length 终态后的单次续跑；tool_execution 必须引用
-   * 本 Attempt 已登记且尚未签发过许可的 EffectInvocation。同一 effect+callId 的重复签发必须返回 conflict。
-   */
   /** Pi 自己的多轮调用也经过该栅栏；不代替外部副作用的一次性许可。 */
   checkProviderFeaturePolicy?(input: { readonly fence: ExecutionFence }): Promise<{
     readonly outcome:
@@ -768,6 +768,26 @@ export interface ExecutionPersistencePort {
       | "scope_mismatch"
       | "unavailable";
   }>;
+  /** 策略和执行栅栏覆盖同步启动；不持事务等待远端结果，也不重放启动回调。 */
+  invokeCompactionIfAllowed?<T>(
+    input: { readonly fence: ExecutionFence; readonly permit: ExternalEffectPermit },
+    invoke: () => T,
+  ): Promise<
+    | { readonly outcome: "started"; readonly value: T }
+    | {
+        readonly outcome:
+          | "feature_disabled"
+          | "fence_lost"
+          | "cancelled"
+          | "scope_mismatch"
+          | "unavailable";
+      }
+  >;
+  /**
+   * model_start 只能在首次模型 checkpoint 后签发；model_continue 只能引用已持久化的
+   * Thread steer、Artifact 修正轮次或主模型 length 终态后的单次续跑；tool_execution 必须引用
+   * 本 Attempt 已登记且尚未签发过许可的 EffectInvocation。同一 effect+callId 的重复签发必须返回 conflict。
+   */
   issueExternalEffectPermit(input: {
     readonly fence: ExecutionFence;
     readonly expectedAttemptVersion: number;
@@ -1159,8 +1179,8 @@ export interface AgentSessionFactoryPort {
     readonly playgroundMocks: ClaimedExecutionSnapshot["playgroundMocks"];
     /** Worker 在领取 Run 后读取一次；Root 与所有子 Agent 共用该不可变快照。 */
     readonly personalizationSnapshot?: RunPersonalizationSnapshot;
-    readonly checkProviderFeaturePolicy?: () => Promise<void>;
     readonly withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;
+    readonly startCompactionRequest?: <T>(digest: Sha256Digest, invoke: () => T) => Promise<T>;
     readonly contextThroughSequence?: number;
     readonly threadActiveHistory?: ThreadActiveHistoryV1;
     /**

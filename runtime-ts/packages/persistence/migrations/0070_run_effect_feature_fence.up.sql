@@ -14,3 +14,8 @@ SELECT teams,personalization,scheduled_tasks,skill_center,sandbox_resource_gener
 DO $$ BEGIN
   EXECUTE format('GRANT SELECT ON user_app_run_effect_gate TO %I',current_setting('app.runtime_role'));
 END $$;
+
+ALTER TABLE external_effect_permits DROP CONSTRAINT external_effect_permits_effect_check,
+  ADD CONSTRAINT external_effect_permits_effect_check CHECK (
+    effect IN ('model_start','model_continue','agent_model_start','context_compaction','tool_execution')
+  );

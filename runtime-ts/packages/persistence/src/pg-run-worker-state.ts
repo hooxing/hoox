@@ -1515,18 +1515,61 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         input.fence.scope,
         async (client) => {
-          const gate = await lockRunFeatureGate(
-            client,
-            await readRunFeatureScope(client, input.fence.scope),
-          );
-          const row = await this.lockFenceState(client, input.fence.scope, gate !== undefined);
-          const outcome = await this.validateLockedFence(client, row, input.fence);
-          if (outcome !== "active") return { outcome };
-          return { outcome: runFeatureGateRejects(gate, row) ? "feature_disabled" : "active" };
+          return await this.inspectProviderFeaturePolicy(client, input.fence);
         },
       );
     } catch {
       return { outcome: "unavailable" };
+    }
+  }
+
+  private async inspectProviderFeaturePolicy(client: PoolClient, fence: ExecutionFence) {
+    const gate = await lockRunFeatureGate(client, await readRunFeatureScope(client, fence.scope));
+    const row = await this.lockFenceState(client, fence.scope, gate !== undefined);
+    const outcome = await this.validateLockedFence(client, row, fence);
+    if (outcome !== "active") return { outcome } as const;
+    return { outcome: runFeatureGateRejects(gate, row) ? "feature_disabled" : "active" } as const;
+  }
+
+  async invokeCompactionIfAllowed<T>(
+    input: { readonly fence: ExecutionFence; readonly permit: ExternalEffectPermit },
+    invoke: () => T,
+  ) {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input.fence.scope,
+        async (client) => {
+          const result = await this.inspectProviderFeaturePolicy(client, input.fence);
+          if (result.outcome !== "active") return { outcome: result.outcome } as const;
+          const { fence, permit } = input;
+          const proof = await client.query(
+            `SELECT 1 FROM external_effect_permits p JOIN run_claims c
+              ON c.tenant_id=p.tenant_id AND c.attempt_id=p.attempt_id
+                AND c.claim_token=p.run_claim_token AND c.claim_epoch=p.run_claim_epoch
+              WHERE p.tenant_id=$1 AND p.permit_id=$2 AND c.run_id=$3
+                AND c.claim_token=$4 AND c.claim_epoch=$5
+                AND p.workspace_lease_epoch=$6 AND p.effect='context_compaction'
+                AND p.call_id=$7 AND p.args_digest=$8 AND p.consumed_at IS NOT NULL
+                AND p.expires_at>clock_timestamp()`,
+            [
+              fence.scope.tenantId,
+              permit.permitId,
+              fence.scope.runId,
+              fence.runClaim.token,
+              fence.runClaim.epoch,
+              fence.workspaceLease.epoch,
+              permit.callId,
+              permit.argsDigest,
+            ],
+          );
+          if (proof.rowCount !== 1) return { outcome: "fence_lost" } as const;
+          return { outcome: "started", value: invoke() } as const;
+        },
+        { isolationLevel: "SERIALIZABLE" },
+      );
+    } catch {
+      return { outcome: "unavailable" } as const;
     }
   }
 
@@ -1574,6 +1617,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           ) {
             return { outcome: "conflict" } as const;
           }
+          if (
+            input.effect === "context_compaction" &&
+            input.call.toolName !== "thread_context_compaction"
+          )
+            return { outcome: "conflict" } as const;
           if (input.effect === "agent_model_start") {
             const childTurn = await client.query(
               `SELECT 1 FROM runtime_agent_turns

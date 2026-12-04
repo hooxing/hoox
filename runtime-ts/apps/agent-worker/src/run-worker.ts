@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { PinnedRunModelUnavailableError } from "@hoox/admin-control";
 import {
   applyTodoWrite,
@@ -820,6 +821,8 @@ export class RunWorker {
             onTurnSafePoint: (event, waitingForClient) =>
               run.events.commitTurnSafePoint(event, waitingForClient),
           }),
+      startCompactionRequest: (digest, invoke) =>
+        this.startCompactionRequest(context, cancellation, digest, invoke),
       onExternalToolSnapshotFailure: (code) => this.#stopForSnapshotFailure(run, code),
       onExternalToolResultUnknown: () => this.#requireExternalToolReconciliation(run),
       authorizeToolEffect: (call) =>
@@ -1485,6 +1488,36 @@ export class RunWorker {
       refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
       if (context.stopped) throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
     });
+  }
+
+  private async startCompactionRequest<T>(
+    context: ExecutionContext,
+    cancellation: AbortSignal,
+    digest: ExternalEffectCall["argsDigest"],
+    invoke: () => T,
+  ): Promise<T> {
+    const authorization = await this.authorizeEffect(context, cancellation, "context_compaction", {
+      callId: `compaction-${randomUUID()}`,
+      toolName: "thread_context_compaction",
+      argsDigest: digest,
+    });
+    const result = await this.dependencies.persistence.invokeCompactionIfAllowed?.(
+      { fence: context.fence, permit: authorization.permit },
+      () => {
+        refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
+        if (
+          context.stopped ||
+          performance.now() - authorization.consumedAtMonotonicMs >=
+            authorization.maxContinuationDelayMs
+        ) {
+          throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+        }
+        return invoke();
+      },
+    );
+    if (result?.outcome === "started") return result.value;
+    context.stopped ??= result?.outcome ?? "unavailable";
+    throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
   }
 
   private async authorizeEffect(

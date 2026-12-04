@@ -11,6 +11,7 @@ import {
   artifactId,
   createPersonalTenant,
   createRun,
+  createTeamTenant,
   createThread,
   createUser,
   createWorkspace,
@@ -448,6 +449,7 @@ async function fixture(
     checkpointId: `cp-${label}`,
     items: [],
   },
+  kind: "personal" | "team" = "personal",
 ): Promise<Fixture> {
   const now = isoTimestamp("2099-07-26T00:00:00.000Z");
   const user = createUser(userId(`rw-user-${label}`), now);
@@ -457,7 +459,6 @@ async function fixture(
     owner: user,
     createdAt: now,
   });
-  const tenantScope = { tenantId: personal.tenant.id, userId: user.id };
   expect(
     await repositories.tenants.createPersonal({
       user,
@@ -465,11 +466,35 @@ async function fixture(
       membership: personal.ownerMembership,
     }),
   ).toEqual({ outcome: "created" });
+  const target =
+    kind === "personal"
+      ? personal
+      : createTeamTenant({
+          id: tenantId(`rw-team-${label}`),
+          owner: user,
+          ownerMembershipId: membershipId(`rw-team-member-${label}`),
+          displayName: "运行功能开关测试团队",
+          createdAt: now,
+        });
+  if (target.tenant.kind === "team") {
+    await admin.query(
+      `INSERT INTO "${schema}".tenants
+      (id,kind,display_name,created_by_user_id,created_at,team_creation_name)
+      VALUES ($1,'team',$2,$3,$4,$2)`,
+      [target.tenant.id, target.tenant.displayName, user.id, now],
+    );
+    await admin.query(
+      `INSERT INTO "${schema}".memberships
+      (tenant_id,id,user_id,role,status,created_at) VALUES ($1,$2,$3,'owner','active',$4)`,
+      [target.tenant.id, target.ownerMembership.id, user.id, now],
+    );
+  }
+  const tenantScope = { tenantId: target.tenant.id, userId: user.id };
   const thread = createThread({
     id: threadId(`rw-thread-${label}`),
-    tenant: personal.tenant,
+    tenant: target.tenant,
     user,
-    membership: personal.ownerMembership,
+    membership: target.ownerMembership,
     title: "PG Run Worker 集成测试",
     now,
   });
@@ -479,7 +504,7 @@ async function fixture(
   const workspace = createWorkspace({ id: workspaceId(`rw-workspace-${label}`), thread, now });
   await repositories.workspaces.create(tenantScope, workspace);
   const scope: ExecutionScope = {
-    tenantId: personal.tenant.id,
+    tenantId: target.tenant.id,
     threadId: thread.id,
     runId: run.id,
     rootRunId: run.id,
@@ -5437,6 +5462,60 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     } finally {
       await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
     }
+  });
+
+  it("团队关停在压缩准备与请求之间生效，只有消费本轮许可才启动", async () => {
+    const f = await fixture(`compaction-gate-${suffix}`, undefined, "team");
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "compaction-gate-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("压缩测试未领取");
+    const issue = (callId: string) =>
+      persistence.issueExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 0,
+        effect: "context_compaction",
+        permitDurationMs: 10_000,
+        call: {
+          callId,
+          toolName: "thread_context_compaction",
+          argsDigest: sha256Digest("3".repeat(64)),
+        },
+      });
+    const pending = await issue("compaction-pending");
+    const approved = await issue("compaction-approved");
+    if (pending.outcome !== "authorized" || approved.outcome !== "authorized")
+      throw new Error("压缩许可未签发");
+    const invoke = vi.fn(() => "started");
+    const consume = (permit: typeof pending.permit) =>
+      persistence.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: 0,
+        permit,
+      });
+    const start = (permit: typeof pending.permit) =>
+      persistence.invokeCompactionIfAllowed(
+        {
+          fence: claimed.fence,
+          permit,
+        },
+        invoke,
+      );
+    await expect(start(pending.permit)).resolves.toEqual({ outcome: "fence_lost" });
+    await expect(consume(approved.permit)).resolves.toMatchObject({ outcome: "consumed" });
+    try {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET teams=false`);
+      await expect(issue("compaction-closed")).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(consume(pending.permit)).resolves.toEqual({ outcome: "feature_disabled" });
+      await expect(start(approved.permit)).resolves.toEqual({ outcome: "feature_disabled" });
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET teams=true`);
+    }
+    await expect(start(approved.permit)).resolves.toEqual({ outcome: "started", value: "started" });
+    expect(invoke).toHaveBeenCalledOnce();
   });
 
   it("model_continue 只绑定已持久化的 Artifact 修正轮次与最新 Attempt version", async () => {

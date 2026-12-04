@@ -1469,6 +1469,9 @@ async function assembleWorkerRuntime(
               history,
               availableHistoryTokens,
               additionalVisibleTokens,
+              ...(input.startCompactionRequest === undefined
+                ? {}
+                : { startRequest: input.startCompactionRequest }),
             }),
         });
       },

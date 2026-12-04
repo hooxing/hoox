@@ -10,12 +10,12 @@ const launcherUrl = new URL("../scripts/start-development.mjs", import.meta.url)
 const scriptUrl = new URL("../scripts/start-development.ps1", import.meta.url);
 
 describe("跨平台开发环境启动入口", () => {
-  it("解析跨平台启动参数并拒绝冲突选项", () => {
+  it("解析跨平台启动参数并拒绝未知或已移除的参数", () => {
     expect(parseArgs(["--skip-build", "--no-browser"])).toMatchObject({
       skipBuild: true,
       noBrowser: true,
     });
-    expect(() => parseArgs(["--core-only", "--include-skill"])).toThrow("不能同时使用");
+    expect(() => parseArgs(["--include-skill"])).toThrow("未知启动参数");
     expect(() => parseArgs(["--unknown"])).toThrow("未知启动参数");
   });
 
@@ -122,6 +122,7 @@ describe("跨平台开发环境启动入口", () => {
     const script = bytes.toString("utf8");
     expect(script).toContain("corepack pnpm dev:up");
     expect(script).toContain("--core-only");
+    expect(script).not.toContain("IncludeSkill");
     expect(script).not.toContain("Start-Process");
   });
 });

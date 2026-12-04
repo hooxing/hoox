@@ -2,7 +2,6 @@
 param(
   [switch]$SkipBuild,
   [switch]$CoreOnly,
-  [switch]$IncludeSkill,
   [switch]$NoBrowser
 )
 $ErrorActionPreference = "Stop"
@@ -10,7 +9,6 @@ $repo = Split-Path -Parent $PSScriptRoot
 $cliArgs = @()
 if ($SkipBuild) { $cliArgs += "--skip-build" }
 if ($CoreOnly) { $cliArgs += "--core-only" }
-if ($IncludeSkill) { $cliArgs += "--include-skill" }
 if ($NoBrowser) { $cliArgs += "--no-browser" }
 Push-Location $repo
 try {

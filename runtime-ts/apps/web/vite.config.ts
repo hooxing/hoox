@@ -59,8 +59,8 @@ function bypassInternalApi(request: IncomingMessage): false | undefined {
 }
 
 export default defineConfig(({ mode }) => {
-  // Vite 只自动加载 VITE_ 前缀；保留旧变量仅用于本地命令行兼容。
-  const target = resolveApiTarget({ ...process.env, ...loadEnv(mode, process.cwd(), "VITE_") });
+  // loadEnv 同时读取 .env 文件与进程环境中的 VITE_ 前缀变量，进程环境优先。
+  const target = resolveApiTarget(loadEnv(mode, process.cwd(), "VITE_"));
   return {
     worker: { format: "es" },
     // 文件预览通过动态 import 加载下列依赖（含 Worker 内的 exceljs）。冷缓存下若等到用户点击才被 Vite 发现，

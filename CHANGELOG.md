@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 变更
+
+- 本地开发不再接受旧名称：用户 Web 代理只读取 `VITE_WEB_API_TARGET`（`WEB_API_TARGET` 失效）；CubeSandbox 真实冒烟只读取 `CUBESANDBOX_*`（`CUBE_API_URL`、`CUBE_TEMPLATE_ID`、`CUBE_PROXY_NODE_IP`、`CUBE_PROXY_PORT_HTTP`、`CUBE_PROXY_SCHEME`、`CUBE_API_KEY` 失效）；开发启动器移除 `--include-skill` 与 PowerShell `-IncludeSkill`，默认已启动统一 Admin API 和 Admin Web。
+
 ## v0.1.1 - 2026-12-02
 
 ### 新增

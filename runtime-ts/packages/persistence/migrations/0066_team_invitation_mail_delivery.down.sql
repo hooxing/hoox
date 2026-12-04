@@ -33,7 +33,7 @@ DROP POLICY team_mail_invitation_delivery_read ON team_link_invitations;
 DROP POLICY team_mail_outbox_delivery_update ON team_invitation_mail_outbox;
 DROP POLICY team_mail_outbox_delivery_scan ON team_invitation_mail_outbox;
 DROP POLICY team_mail_outbox_delivery_projection ON team_invitation_mail_outbox;
-DROP VIEW team_invitation_mail_live_lease;
+DROP VIEW team_invitation_mail_owned_lease;
 DROP VIEW team_invitation_mail_delivery_scope;
 DROP VIEW team_invitation_mail_delivery_queue;
 DO $$

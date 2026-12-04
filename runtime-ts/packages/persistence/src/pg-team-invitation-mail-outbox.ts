@@ -22,16 +22,21 @@ async function selectDeliveryScope(client: PoolClient, key: MailKey, leaseId?: s
   );
 }
 
-async function deliveryDetails(client: PoolClient, key: MailKey) {
+async function selectDeliveryProof(client: PoolClient): Promise<boolean> {
   const {
     rows: [scope],
   } = await client.query<{ proof_digest: string }>(
     "SELECT proof_digest FROM team_invitation_mail_delivery_scope",
   );
-  if (!scope) return undefined;
+  if (!scope) return false;
   await client.query("SELECT set_config('app.team_email_scope_digest',$1,true)", [
     scope.proof_digest,
   ]);
+  return true;
+}
+
+async function deliveryDetails(client: PoolClient, key: MailKey) {
+  if (!(await selectDeliveryProof(client))) return undefined;
   const {
     rows: [row],
   } = await client.query<{
@@ -54,7 +59,37 @@ async function deliveryDetails(client: PoolClient, key: MailKey) {
   return row;
 }
 
-/** 领取和令牌摘要先提交；只由仍持有内存令牌的本轮发送，租约丢失后不补发。 */
+function mailDigest(delivery: PreparedMail): Buffer {
+  return createHash("sha256").update(Buffer.from(delivery.token, "base64url")).digest();
+}
+
+async function requeueUnpublished(client: PoolClient, delivery: PreparedMail, digest: Buffer) {
+  const key = [delivery.tenant_id, delivery.invitation_id, delivery.leaseId];
+  const lease = await client.query(
+    `SELECT 1 FROM team_invitation_mail_outbox WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3
+      AND status='sending' FOR UPDATE`,
+    key,
+  );
+  if (lease.rowCount !== 1) return;
+  // 过期租约仍可回队，但只清理本轮的摘要。无法证明归属的摘要保留，下一轮不会补发。
+  await client.query("SELECT set_config('app.team_mail_unpublished_digest',$1,true)", [
+    digest.toString("hex"),
+  ]);
+  if (await selectDeliveryProof(client)) {
+    await client.query(
+      "UPDATE team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2 AND token_digest=$3",
+      [delivery.tenant_id, delivery.invitation_id, digest],
+    );
+  }
+  const requeued = await client.query(
+    `UPDATE team_invitation_mail_outbox SET status='queued',lease_id=NULL,lease_until=NULL
+      WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3 AND status='sending'`,
+    key,
+  );
+  if (requeued.rowCount !== 1) throw new Error("团队邀请投递回队丢失租约");
+}
+
+/** SMTP 前提交领取状态和令牌摘要；只有本轮仍持有租约且确信未调用 SMTP 时才可回队。 */
 export class PgTeamInvitationMailOutbox {
   constructor(private readonly pool: Pool) {}
 
@@ -79,8 +114,8 @@ export class PgTeamInvitationMailOutbox {
         await this.deferUnpublished(delivery);
         return false;
       }
-      const status = (await acceptedEffect?.completion) ?? "failed";
-      await this.settle(delivery, status);
+      if (!acceptedEffect) return false;
+      await this.settle(delivery, await acceptedEffect.completion);
       return true;
     } catch (error) {
       if (error instanceof UserAppFeatureDisabledError) return false;
@@ -157,15 +192,12 @@ export class PgTeamInvitationMailOutbox {
       await requireTeamPolicy(client);
       await lockTeamMembership(client, delivery.tenant_id);
       await selectDeliveryScope(client, delivery, delivery.leaseId);
-      const lease = await client.query(
-        `SELECT 1 FROM team_invitation_mail_outbox WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3
-          AND status='sending' AND lease_until>statement_timestamp()`,
-        [delivery.tenant_id, delivery.invitation_id, delivery.leaseId],
-      );
-      if (lease.rowCount !== 1) return undefined;
       const row = await deliveryDetails(client, delivery);
-      const digest = createHash("sha256").update(Buffer.from(delivery.token, "base64url")).digest();
-      if (row?.token_digest?.equals(digest) !== true) return undefined;
+      const digest = mailDigest(delivery);
+      if (row?.token_digest?.equals(digest) !== true) {
+        await requeueUnpublished(client, delivery, digest);
+        return undefined;
+      }
       // 提交摘要后，仍在团队和功能栅栏内开始不可逆动作，不持数据库事务等待 SMTP 结果。
       const completion = sender
         .send({
@@ -183,39 +215,7 @@ export class PgTeamInvitationMailOutbox {
     await withTransaction(this.pool, async (client) => {
       await lockTeamMembership(client, delivery.tenant_id);
       await selectDeliveryScope(client, delivery, delivery.leaseId);
-      const key = [delivery.tenant_id, delivery.invitation_id, delivery.leaseId];
-      const lease = await client.query(
-        `SELECT 1 FROM team_invitation_mail_outbox WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3
-          AND status='sending' AND lease_until>statement_timestamp() FOR UPDATE`,
-        key,
-      );
-      if (lease.rowCount !== 1) return;
-      const row = await deliveryDetails(client, delivery);
-      const digest = createHash("sha256").update(Buffer.from(delivery.token, "base64url")).digest();
-      if (row?.token_digest?.equals(digest) === true) {
-        // 只有仍持有未发布明文与本轮租约的执行者可以抹掉摘要并回队。
-        await client.query("SELECT set_config('app.team_mail_unpublished_digest',$1,true)", [
-          digest.toString("hex"),
-        ]);
-        const cleared = await client.query(
-          "UPDATE team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2 AND token_digest=$3",
-          [delivery.tenant_id, delivery.invitation_id, digest],
-        );
-        if (cleared.rowCount === 1) {
-          const requeued = await client.query(
-            `UPDATE team_invitation_mail_outbox SET status='queued',lease_id=NULL,lease_until=NULL
-              WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3 AND status='sending'`,
-            key,
-          );
-          if (requeued.rowCount !== 1) throw new Error("团队邀请投递回队丢失租约");
-          return;
-        }
-      }
-      await client.query(
-        `UPDATE team_invitation_mail_outbox SET status='failed',lease_id=NULL,lease_until=NULL
-          WHERE tenant_id=$1 AND invitation_id=$2 AND lease_id=$3 AND status='sending'`,
-        key,
-      );
+      await requeueUnpublished(client, delivery, mailDigest(delivery));
     });
   }
 

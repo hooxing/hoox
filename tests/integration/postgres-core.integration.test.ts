@@ -10833,6 +10833,22 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await expectUnpublished();
       await expect(worker.deliverOne(loadSender)).resolves.toBe(false);
       await save(1, true);
+      for (const change of [
+        `UPDATE "${schema}".team_invitation_mail_outbox
+           SET lease_until=statement_timestamp()-interval '1 minute' WHERE tenant_id=$1 AND invitation_id=$2`,
+        `UPDATE "${schema}".team_link_invitations SET token_digest=NULL WHERE tenant_id=$1 AND id=$2`,
+      ]) {
+        loads = 0;
+        await expect(
+          worker.deliverOne(async () => {
+            if (++loads === 2) {
+              expect((await administrativePool.query(change, [teamId, id])).rowCount).toBe(1);
+            }
+            return loadSender();
+          }),
+        ).resolves.toBe(false);
+        await expectUnpublished();
+      }
       const deliveries = await Promise.all([
         worker.deliverOne(loadSender),
         worker.deliverOne(loadSender),
@@ -10946,6 +10962,40 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         [mail.value.id, unknown.value.id],
       );
       expect(statuses.rows.map(({ status }) => status)).toEqual(["unknown", "unknown"]);
+      const mismatch = await invitations.createEmail({
+        ...command,
+        email: "mismatch@example.invalid",
+        commandId: "mail_digest_changed",
+      });
+      if (mismatch.outcome !== "succeeded") throw new Error(`邮箱邀请未创建: ${mismatch.outcome}`);
+      const otherDigest = createHash("sha256").update("different-test-token").digest();
+      loads = 0;
+      await expect(
+        worker.deliverOne(async () => {
+          if (++loads === 2) {
+            await administrativePool.query(
+              `UPDATE "${schema}".team_link_invitations SET token_digest=$3 WHERE tenant_id=$1 AND id=$2`,
+              [teamId, mismatch.value.id, otherDigest],
+            );
+          }
+          return {
+            send: async () => {
+              throw new Error("摘要不匹配时不能发信");
+            },
+          };
+        }),
+      ).resolves.toBe(false);
+      const mismatchedState = await administrativePool.query(
+        `SELECT invite.token_digest,job.status,job.lease_id FROM "${schema}".team_link_invitations invite
+          JOIN "${schema}".team_invitation_mail_outbox job ON job.tenant_id=invite.tenant_id
+            AND job.invitation_id=invite.id WHERE invite.tenant_id=$1 AND invite.id=$2`,
+        [teamId, mismatch.value.id],
+      );
+      expect(mismatchedState.rows).toEqual([
+        { token_digest: otherDigest, status: "queued", lease_id: null },
+      ]);
+      await expect(deliver()).resolves.toBe(true);
+      expect(destinations).not.toContain("mismatch@example.invalid");
       await expect(
         migrateDown(target.pool, {
           ...target.context,

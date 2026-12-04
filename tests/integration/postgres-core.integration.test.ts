@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,10 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
+import {
+  createEmbeddedBetterAuth,
+  emptyIdentityConfiguration,
+} from "../../runtime-ts/packages/identity/src/index.js";
 import type {
   CoreRepositories,
   TenantScope,
@@ -40,7 +44,7 @@ import type {
 } from "@hoox/persistence/postgres";
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebhookDispatcher } from "../../runtime-ts/apps/scheduler/src/webhook-dispatcher.js";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
@@ -10387,6 +10391,250 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 });
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
+  it("邮箱邀请证明不由旧 email_verified 回填，只能读取本人且换邮箱即失效", async () => {
+    const target = await createIsolatedMigrationTarget("team_mailbox");
+    const { schema } = target.context;
+    const appPool = createPostgresPool({
+      connectionString: target.runtimeConnectionString,
+      schema,
+    });
+    const teamUrl = new URL(target.connectionString);
+    teamUrl.username = target.context.teamCoordinatorRole;
+    const teamPool = createPostgresPool({ connectionString: teamUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      const core = new PgCoreRepositories(appPool);
+      const [buyer, outsider] = await Promise.all([
+        createTenantFixture("mailbox_buyer", core),
+        createTenantFixture("mailbox_outsider", core),
+      ]);
+      await administrativePool.query(`
+        INSERT INTO "${schema}".better_auth_users(id,name,email,email_verified)
+          VALUES ('auth_buyer','采购员','buyer@example.invalid',true);
+        INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+          display_name,password_algorithm,password_salt,password_hash,better_auth_user_id,created_at,updated_at,status)
+          VALUES ('user_mailbox_buyer','tenant_mailbox_buyer','buyer@example.invalid','buyer@example.invalid',
+          '采购员','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),
+          'auth_buyer',now(),now(),'active');
+      `);
+      await migrateUp(target.pool, target.context);
+      const proof = (scope: typeof buyer.scope) =>
+        withTenantTransaction(teamPool, scope, (client) =>
+          client.query("SELECT normalized_email FROM team_invitation_verified_mailbox"),
+        );
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        appPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        teamPool.query("SELECT email_verified FROM better_auth_users"),
+      ).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT verified_email FROM better_auth_mailbox_proofs"),
+      ).rejects.toMatchObject({ code: "42501" });
+      const auth = createEmbeddedBetterAuth({
+        database: appPool,
+        baseURL: "https://workspace.example.invalid",
+        secret: "synthetic-better-auth-secret-for-mailbox-test",
+        configuration: {
+          ...emptyIdentityConfiguration(),
+          emailVerificationEnabled: true,
+          emailFromAddress: "no-reply@example.invalid",
+          smtpHost: "smtp.example.invalid",
+          smtpUsername: "mailer@example.invalid",
+        },
+        secrets: { providerSecrets: {}, smtpPassword: "synthetic-smtp-password" },
+      });
+      // 使用 Better Auth 的仅服务端测试入口，实际通过校验端点消费一次性验证码。
+      const otp = await (
+        auth.api as unknown as {
+          createVerificationOTP(input: {
+            body: { email: string; type: "email-verification" };
+          }): Promise<string>;
+        }
+      ).createVerificationOTP({
+        body: { email: "buyer@example.invalid", type: "email-verification" },
+      });
+      const response = await auth.handler(
+        new Request("https://workspace.example.invalid/api/auth/email-otp/verify-email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://workspace.example.invalid",
+          },
+          body: JSON.stringify({ email: "buyer@example.invalid", otp }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({
+        rows: [{ normalized_email: "buyer@example.invalid" }],
+      });
+      await expect(proof(outsider.scope)).resolves.toMatchObject({ rows: [] });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).resolves.toMatchObject({ rows: [] });
+      await appPool.query(`UPDATE better_auth_users SET email='other@example.invalid' WHERE id='auth_buyer';
+                           UPDATE better_auth_users SET email='buyer@example.invalid' WHERE id='auth_buyer'`);
+      await expect(proof(buyer.scope)).resolves.toMatchObject({ rows: [] });
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 63,
+      });
+      await expect(
+        teamPool.query("SELECT * FROM team_invitation_verified_mailbox"),
+      ).rejects.toMatchObject({ code: "42P01" });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("实际 OIDC 登录只为本次签名验证且明确验证的邮箱写入证明，OTP 可关闭", async () => {
+    const target = await createIsolatedMigrationTarget("verified_oidc_mailbox");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const issuer = "https://idp.example.invalid";
+    const origin = "https://workspace.example.invalid";
+    const kid = "test-mailbox-oidc";
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const callbacks = new Map<string, { nonce: string; emailVerified: boolean }>();
+    const now = () => Math.floor(Date.now() / 1000);
+    const idToken = (code: string) => {
+      const info = callbacks.get(code);
+      if (!info) throw new Error("未知 OIDC 测试授权码");
+      const input = `${encode({ alg: "RS256", kid })}.${encode({
+        iss: issuer,
+        aud: "mailbox-fixture",
+        sub: code,
+        nonce: info.nonce,
+        email: `${code}@example.invalid`,
+        email_verified: info.emailVerified,
+        name: "团队邀请收件人",
+        iat: now(),
+        exp: now() + 300,
+      })}`;
+      return `${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
+    };
+    const fetch = vi.fn(async (request: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(request instanceof Request ? request.url : request);
+      if (url.origin !== issuer) throw new Error("拒绝 OIDC 夹具之外的请求");
+      if (url.pathname === "/.well-known/openid-configuration")
+        return Response.json({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+          id_token_signing_alg_values_supported: ["RS256"],
+          token_endpoint_auth_methods_supported: ["client_secret_post"],
+        });
+      if (url.pathname === "/jwks")
+        return Response.json({
+          keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" }],
+        });
+      if (url.pathname === "/token") {
+        const body = request instanceof Request ? await request.text() : String(init?.body);
+        const code = new URLSearchParams(body).get("code") ?? "";
+        return Response.json({
+          access_token: "test-oidc-access-placeholder",
+          token_type: "Bearer",
+          id_token: idToken(code),
+        });
+      }
+      throw new Error("未知 OIDC 测试端点");
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await migrateUp(target.pool, target.context);
+      const auth = createEmbeddedBetterAuth({
+        database: appPool,
+        baseURL: origin,
+        secret: "synthetic-better-auth-oidc-mailbox-secret",
+        configuration: {
+          ...emptyIdentityConfiguration(),
+          registrationEnabled: true,
+          emailVerificationEnabled: false,
+          customOidc: {
+            enabled: true,
+            displayName: "组织登录",
+            protocol: "oidc",
+            issuerUrl: issuer,
+            clientId: "mailbox-fixture",
+            scopes: ["openid", "email"],
+            tokenEndpointAuth: "client_secret_post",
+            secretConfigured: true,
+            disableBuiltinLogin: false,
+          },
+        },
+        secrets: { providerSecrets: {}, customOidcSecret: "synthetic-oidc-client-secret" },
+      });
+      const core = new PgCoreRepositories(appPool);
+      const cookies = (response: Response) =>
+        response.headers
+          .getSetCookie()
+          .map((cookie) => cookie.split(";", 1)[0])
+          .join("; ");
+      for (const [subject, emailVerified] of [
+        ["verified", true],
+        ["unverified", false],
+      ] as const) {
+        const start = await auth.handler(
+          new Request(`${origin}/api/auth/sign-in/social`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin },
+            body: JSON.stringify({
+              provider: "custom",
+              callbackURL: `${origin}/done`,
+              disableRedirect: true,
+            }),
+          }),
+        );
+        expect(start.status).toBe(200);
+        const redirect = new URL(((await start.json()) as { url: string }).url);
+        const nonce = redirect.searchParams.get("nonce");
+        const state = redirect.searchParams.get("state");
+        if (!nonce || !state) throw new Error("缺少实际 OIDC nonce 或 state");
+        callbacks.set(subject, { nonce, emailVerified });
+        const callback = new URL(`${origin}/api/auth/callback/custom`);
+        callback.search = new URLSearchParams({ code: subject, state }).toString();
+        const login = await auth.handler(
+          new Request(callback, { headers: { cookie: cookies(start) } }),
+        );
+        expect(login.headers.get("location")).toBe(`${origin}/done`);
+        const session = await auth.api.getSession({
+          headers: new Headers({ cookie: cookies(login) }),
+        });
+        if (!session) throw new Error("未生成真实 OIDC 登录会话");
+        const fixture = await createTenantFixture(`oidc_${subject}`, core);
+        const { id, email } = session.user;
+        await administrativePool.query(
+          `INSERT INTO "${target.context.schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,
+            display_name,password_algorithm,password_salt,password_hash,better_auth_user_id,created_at,updated_at,status)
+           VALUES ($1,$2,$3,lower($3),'收件人','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),$4,now(),now(),'active')`,
+          [fixture.user.id, fixture.tenant.id, email, id],
+        );
+        await expect(
+          withTenantTransaction(teamPool, fixture.scope, (client) =>
+            client.query("SELECT normalized_email FROM team_invitation_verified_mailbox"),
+          ),
+        ).resolves.toMatchObject({
+          rows: emailVerified ? [{ normalized_email: "verified@example.invalid" }] : [],
+        });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
   it("共享邀请只存摘要并在真实 PostgreSQL 上隔离权限、守住并发成员上限和回退边界", async () => {
     const target = await createIsolatedMigrationTarget("team_links");
     const schema = target.context.schema;

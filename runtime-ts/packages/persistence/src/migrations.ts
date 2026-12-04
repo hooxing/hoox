@@ -67,6 +67,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [61, "skill_center_feature_gate"],
   [62, "scheduled_task_feature_gate"],
   [63, "team_runtime_feature_gate"],
+  [64, "team_mailbox_proof"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

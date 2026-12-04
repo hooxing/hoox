@@ -2,6 +2,13 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## C7：Thread V2 兼容基线与启动校验（2026-12-04）
+
+- API 和 Agent Worker 对五个 Thread V2 配置的显式 `false` 启动失败；省略或设为 `true` 均可。Persistence 的 API 装配缺省开启串行队列，显式编程选项与既有兼容路径保留。开发及生产环境样例校验与[运维手册](../operations/thread-continuity.md#启动配置与紧急回退)同步。
+- 兼容基线覆盖旧 Run 排空异常和结果、Web 缺失路由回退与 `legacy-` 回执、Worker Context `unsupported` 回退；真实 PostgreSQL 使用夹具盘点无队列行的 `queued`／`running`／`waiting` Run，并排除终态和 V2 队列项。
+- 本地验证：`pnpm build`、`pnpm typecheck:built`、`pnpm format:check`、`pnpm lint`（仅既有诊断）、`git diff --check`；API／Worker／Web 与环境契约 221 个用例，独立临时 PostgreSQL 实例的 M4 套件 91 个用例；开发与生产环境样例校验、集成套件清单校验通过。
+- 未接触 Demo 或生产数据库，不改迁移、不删除开关或兼容路径。P1 等待 Demo 升级与急停方案确定，并在移除 Worker 兼容栅栏前核验历史 Run 排空。
+
 ## E22：后台开发令牌等长比较收口（2026-12-04）
 
 - 后台开发令牌原样保留 UTF-8 字节输入和拒绝分支，复用 Domain 的等长原语。改前与改后运行同一装配用例；源码契约只允许 JWT 补零与本地口令的原有调用点，不再整文件豁免。

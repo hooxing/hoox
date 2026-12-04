@@ -2,6 +2,7 @@ import { parseS3ConditionalWrite, type S3ConditionalWrite } from "@hoox/persiste
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
+  assertThreadV2Environment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
@@ -239,6 +240,7 @@ export function parseApiProcessEnvironment(
 ): ApiProcessConfiguration {
   assertProductionInheritedEnvironment(source);
   const parsed = parseStrictEnvironment(source, apiEnvironmentSchema);
+  assertThreadV2Environment(parsed.values);
   if (parsed.runtimeEnvironment === "production") {
     assertProductionHasNoDevelopmentIdentity(source, [
       "DEMO_PUBLIC_ACCESS_ENABLED",

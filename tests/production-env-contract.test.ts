@@ -232,14 +232,15 @@ describe("production 部署配置契约", () => {
     );
   });
 
-  it("生产样例默认开启 Thread 连续性能力", () => {
-    const disabled = example.replace(
-      "THREAD_SERIAL_QUEUE_V2_ENABLED=true",
-      "THREAD_SERIAL_QUEUE_V2_ENABLED=false",
-    );
-    expect(validateProductionEnvironmentExample(disabled)).toContain(
-      "生产样例 THREAD_SERIAL_QUEUE_V2_ENABLED 必须为 true",
-    );
+  it.each([
+    "THREAD_SERIAL_QUEUE_V2_ENABLED",
+    "THREAD_CONTEXT_V2_WRITE_ENABLED",
+    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+    "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
+  ])("生产样例不允许关闭 %s", (key) => {
+    const disabled = example.replace(`${key}=true`, `${key}=false`);
+    expect(validateProductionEnvironmentExample(disabled)).toContain(`生产样例 ${key} 必须为 true`);
   });
 
   it("development 身份、明文端点和真实样式密钥都会失败且不回显其值", () => {

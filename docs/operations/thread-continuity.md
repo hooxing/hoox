@@ -16,17 +16,23 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 
 涉及大表的指标迁移可能回填历史观测并延长数据库迁移锁持有时间。升级应安排维护窗口；上线前在结构和数据量接近目标环境的副本上测量迁移耗时，并记录回填候选行数、表大小、索引状态与实际锁持有时间。按目标环境候选行数与副本行数比例外推耗时作为窗口初估，再为 I/O、索引维护和并发差异预留余量；小型开发库耗时不能作为生产窗口承诺。若副本测量或预计窗口不可接受，应先制定分批/在线回填方案，不在发布时临时扩大锁等待。
 
-## Feature Flag 与紧急回退
+## 启动配置与紧急回退
 
-全局开关只用于紧急降级：
+以下 Thread V2 配置缺省为 `true`。API 和 Agent Worker 不再支持设为 `false`；任一项显式为 `false`，进程会在装配依赖前拒绝启动并指出配置键。已有部署应将这些值改为 `true` 或移除对应配置，不要使用它们作为急停开关。
 
-- `THREAD_CONTEXT_V2_READ_ENABLED=false`：停止 V2 Context 读取；
-- `THREAD_INPUT_ROUTING_V2_ENABLED=false`：关闭统一输入和 steer；
+- `THREAD_SERIAL_QUEUE_V2_ENABLED`：Thread 串行队列；
+- `THREAD_CONTEXT_V2_WRITE_ENABLED`：V2 Context 写入；
+- `THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`：V2 Context 影子读取与比对；
+- `THREAD_CONTEXT_V2_READ_ENABLED`：V2 Context 读取；
+- `THREAD_INPUT_ROUTING_V2_ENABLED`：统一输入路由和 steer。
+
+以下功能仍可独立关闭：
+
 - `THREAD_CONTEXT_COMPACTION_ENABLED=false`：停止创建新 checkpoint；
 - `THREAD_SANDBOX_SESSION_REUSE_ENABLED=false`：停止复用 Thread Sandbox Session；
 - `THREAD_SANDBOX_RETENTION_SCHEDULER_ENABLED=false`：停止创建新的到期 terminate intent，已有 effect consumer 仍须运行。
 
-这些开关存在依赖关系，进程配置校验会拒绝不一致组合。降级不得删除 checkpoint、receipt、Workspace Revision 或 Sandbox lifecycle 事实，也不得通过 down migration 回写 Context cursor。恢复时先重新启用事实读取，再启用输入路由、Compaction 和 Session reuse。
+降级不得删除 checkpoint、receipt、Workspace Revision 或 Sandbox lifecycle 事实，也不得通过 down migration 回写 Context cursor。
 
 ## 指标与容量
 
@@ -67,4 +73,4 @@ Provider 当前没有统一可信的 snapshot byte size 回执；未知值不得
 - 历史中的 gap 事实是诚实边界，不得改写成 Assistant 内容；
 - Sandbox `unknown` 由 Scheduler 查询原 Provider 后收敛，禁止在其他 Provider 重放原 effect；
 - continuity endpoint 是用户可理解状态，不是 Provider 控制面；
-- 恢复和回退优先操作功能开关，不删除持久事实。
+- 恢复和回退不删除持久事实，也不关闭 Thread V2。

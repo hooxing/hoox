@@ -458,14 +458,14 @@ describe("Agent Worker 进程入口", () => {
     "THREAD_CONTEXT_V2_READ_ENABLED",
     "THREAD_INPUT_ROUTING_V2_ENABLED",
   ])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
-    const assembler = vi.fn();
+    const assembler = { assemble: vi.fn() };
     await expect(
       startWorkerProcess({
         environment: { ...productionEnvironment(), [key]: "false" },
         assembler,
       }),
     ).rejects.toThrow(`Thread V2 不再支持设为 false：${key}；请设为 true 或移除这些配置`);
-    expect(assembler).not.toHaveBeenCalled();
+    expect(assembler.assemble).not.toHaveBeenCalled();
   });
 
   it("Thread Sandbox reuse 默认开启且策略参数可配置", () => {

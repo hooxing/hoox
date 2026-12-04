@@ -127,4 +127,24 @@ describe("品牌设置页", () => {
       expect(host.querySelector('[role="status"]')?.textContent).toContain("不支持 SVG");
     }
   });
+  it("保存品牌设置时剔除已并入功能开关的四项旧 hiddenModules，不原样写回", async () => {
+    const { host, api } = await mount({
+      ...DEFAULT_BRANDING,
+      productName: "青禾工作台",
+      hiddenModules: ["team_spaces", "history_files", "skills", "automations", "artifacts"],
+    });
+    await act(async () =>
+      host
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    expect(api.saveBranding).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          productName: "青禾工作台",
+          hiddenModules: ["artifacts"],
+        }),
+      }),
+    );
+  });
 });

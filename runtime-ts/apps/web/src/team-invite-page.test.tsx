@@ -8,9 +8,11 @@ import { ApiError } from "./api.js";
 import {
   clearPendingInviteToken,
   consumeInviteTokenFromWindow,
+  persistPendingInviteToken,
   readPendingInviteToken,
 } from "./site-route.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
+import { teamErrorMessage } from "./team-workspace.js";
 
 const SAMPLE_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA";
 
@@ -74,13 +76,25 @@ describe("邀请确认页与链接令牌清理", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("从 /join#invite=<token> 提取令牌后立即清理地址栏片段并暂存 sessionStorage", () => {
+  it("从 /join#invite=<token> 提取令牌后立即清理地址栏片段，仅在需要登录时写入 sessionStorage 且不写入 localStorage", () => {
+    window.localStorage.clear();
     window.history.replaceState(null, "", `/join#invite=${SAMPLE_TOKEN}`);
-    const token = consumeInviteTokenFromWindow(window);
-    expect(token).toBe(SAMPLE_TOKEN);
+    const loggedInToken = consumeInviteTokenFromWindow(window, { persist: false });
+    expect(loggedInToken).toBe(SAMPLE_TOKEN);
     expect(window.location.pathname).toBe("/join");
     expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("");
+    expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+    expect(window.localStorage.length).toBe(0);
+
+    window.history.replaceState(null, "", `/join#invite=${SAMPLE_TOKEN}`);
+    const guestToken = consumeInviteTokenFromWindow(window, { persist: true });
+    expect(guestToken).toBe(SAMPLE_TOKEN);
+    expect(window.location.pathname).toBe("/join");
+    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("");
     expect(readPendingInviteToken(window.sessionStorage)).toBe(SAMPLE_TOKEN);
+    expect(window.localStorage.length).toBe(0);
     clearPendingInviteToken(window.sessionStorage);
     expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
   });
@@ -105,6 +119,7 @@ describe("邀请确认页与链接令牌清理", () => {
 
     expect(container.textContent).toContain("登录后确认加入团队");
     expect(api.previewTeamInvitation).not.toHaveBeenCalled();
+    expect(readPendingInviteToken(window.sessionStorage)).toBe(SAMPLE_TOKEN);
   });
 
   it("已登录正常状态支持确认加入并跳转团队空间", async () => {
@@ -157,10 +172,44 @@ describe("邀请确认页与链接令牌清理", () => {
     ["TEAM_MEMBER_LIMIT_REACHED", 409, "团队成员数量已达上限"],
     ["FEATURE_DISABLED", 403, "团队功能当前未开启"],
     ["NOT_FOUND", 404, "邀请链接无效"],
-  ] as const)("按稳定错误码 %s 展示对应落地页状态", async (code, status, expectedTitle) => {
+  ] as const)(
+    "按稳定错误码 %s 展示对应落地页状态并清理暂存令牌",
+    async (code, status, expectedTitle) => {
+      persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
+      const api = makeBaseApi({
+        previewTeamInvitation: vi.fn(async () => {
+          throw new ApiError("error", status, false, code);
+        }),
+      });
+      await act(async () =>
+        root.render(
+          <BrandingProvider load={false}>
+            <TeamInvitePage
+              api={api}
+              token={SAMPLE_TOKEN}
+              accountProfile={{
+                id: "user_chen",
+                displayName: "陈思语",
+                email: "chen.siyu@qinghe-ops.cn",
+              }}
+              onAuthenticated={vi.fn()}
+              onSwitchAccount={vi.fn()}
+              onNavigateWorkspace={vi.fn()}
+            />
+          </BrandingProvider>,
+        ),
+      );
+      await act(async () => undefined);
+      expect(container.textContent).toContain(expectedTitle);
+      expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+    },
+  );
+
+  it("接受邀请阶段返回 TEAM_INVITATION_EXPIRED 时切到已过期状态并清理暂存令牌", async () => {
+    persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
     const api = makeBaseApi({
-      previewTeamInvitation: vi.fn(async () => {
-        throw new ApiError("error", status, false, code);
+      acceptTeamInvitation: vi.fn(async () => {
+        throw new ApiError("invitation expired", 410, false, "TEAM_INVITATION_EXPIRED");
       }),
     });
     await act(async () =>
@@ -182,7 +231,54 @@ describe("邀请确认页与链接令牌清理", () => {
       ),
     );
     await act(async () => undefined);
-    expect(container.textContent).toContain(expectedTitle);
+
+    const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent === "确认加入团队",
+    );
+    await act(async () => confirmBtn?.click());
+    await act(async () => undefined);
+
+    expect(container.textContent).toContain("邀请链接已过期");
+    expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+  });
+
+  it("未知服务端错误统一使用本地文案，不暴露服务端内部错误信息", async () => {
+    const internalError = new ApiError(
+      "postgres connection pool exhausted",
+      503,
+      true,
+      "DEPENDENCY_UNAVAILABLE",
+    );
+    expect(teamErrorMessage(internalError, "操作失败，请稍后重试。")).toBe(
+      "操作失败，请稍后重试。",
+    );
+
+    const api = makeBaseApi({
+      previewTeamInvitation: vi.fn(async () => {
+        throw internalError;
+      }),
+    });
+    await act(async () =>
+      root.render(
+        <BrandingProvider load={false}>
+          <TeamInvitePage
+            api={api}
+            token={SAMPLE_TOKEN}
+            accountProfile={{
+              id: "user_chen",
+              displayName: "陈思语",
+              email: "chen.siyu@qinghe-ops.cn",
+            }}
+            onAuthenticated={vi.fn()}
+            onSwitchAccount={vi.fn()}
+            onNavigateWorkspace={vi.fn()}
+          />
+        </BrandingProvider>,
+      ),
+    );
+    await act(async () => undefined);
+    expect(container.textContent).toContain("加载邀请信息失败，请稍后重试。");
+    expect(container.textContent).not.toContain("postgres connection pool exhausted");
   });
 
   it("团队功能关闭或功能路由 404 不可用时展示未开启状态，不误判为可用", async () => {

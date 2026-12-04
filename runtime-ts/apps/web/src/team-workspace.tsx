@@ -202,7 +202,8 @@ export function teamErrorMessage(reason: unknown, fallback: string): string {
     case "RATE_LIMITED":
       return "操作过于频繁，请稍后再试。";
     default:
-      return reason.message || fallback;
+      // 未知或基础设施错误统一使用本地兜底文案，不透出服务端内部错误信息。
+      return fallback;
   }
 }
 

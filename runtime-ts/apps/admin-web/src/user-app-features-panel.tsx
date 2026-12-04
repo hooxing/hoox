@@ -259,12 +259,12 @@ export function UserAppFeaturesPanel({
 
   return (
     <form className="user-app-stack" onSubmit={(event) => void handleSubmit(event)}>
-      {settings.degraded && (
+      {isDegraded && (
         <Alert
           type="info"
           showIcon
-          title="当前后端尚未启用用户端功能开关接口，以下展示默认开启状态"
-          description="待后端功能配置接口上线后，开关与团队策略修改将立即生效。"
+          title="当前无法读取完整的用户端功能开关配置，以下仅作只读展示"
+          description="后端尚未启用用户端功能开关接口或返回结构异常，为避免覆盖真实配置，暂不支持保存。"
         />
       )}
 
@@ -329,29 +329,30 @@ export function UserAppFeaturesPanel({
 
           {features.teams && (
             <section className="user-app-team-subpanel" aria-label="团队详细配置">
-              {!settings.mail.configured ? (
-                <div className="user-app-mail-callout is-warning" role="status">
-                  <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
-                  <div className="user-app-mail-callout-copy">
-                    <strong>按邮箱邀请需要先配置发信服务才能使用</strong>
-                    <p>
-                      当前未配置发信邮箱与
-                      SMTP，用户端的「邮箱邀请」入口将不可用并说明原因；「邀请链接」可正常使用。
-                    </p>
+              {!isDegraded &&
+                (!settings.mail.configured ? (
+                  <div className="user-app-mail-callout is-warning" role="status">
+                    <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
+                    <div className="user-app-mail-callout-copy">
+                      <strong>按邮箱邀请需要先配置发信服务才能使用</strong>
+                      <p>
+                        当前未配置发信邮箱与
+                        SMTP，用户端的「邮箱邀请」入口将不可用并说明原因；「邀请链接」可正常使用。
+                      </p>
+                    </div>
+                    <Button size="small" onClick={onGoToMailSettings}>
+                      前往配置发信服务 <ArrowRightOutlined />
+                    </Button>
                   </div>
-                  <Button size="small" onClick={onGoToMailSettings}>
-                    前往配置发信服务 <ArrowRightOutlined />
-                  </Button>
-                </div>
-              ) : (
-                <div className="user-app-mail-callout is-ready" role="status">
-                  <CheckCircleOutlined className="user-app-mail-callout-icon" />
-                  <div className="user-app-mail-callout-copy">
-                    <strong>发信服务已就绪</strong>
-                    <p>已配置发信服务，用户端可正常使用邀请链接与按邮箱邀请。</p>
+                ) : (
+                  <div className="user-app-mail-callout is-ready" role="status">
+                    <CheckCircleOutlined className="user-app-mail-callout-icon" />
+                    <div className="user-app-mail-callout-copy">
+                      <strong>发信服务已就绪</strong>
+                      <p>已配置发信服务，用户端可正常使用邀请链接与按邮箱邀请。</p>
+                    </div>
                   </div>
-                </div>
-              )}
+                ))}
 
               <div className="user-app-team-subsection">
                 <span className="user-app-field-label">谁能创建团队</span>

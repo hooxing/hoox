@@ -24,7 +24,11 @@ import {
   type TeamInvitationProof,
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
-import { clearPendingInviteToken, TEAM_JOIN_PATH } from "./site-route.js";
+import {
+  clearPendingInviteToken,
+  persistPendingInviteToken,
+  TEAM_JOIN_PATH,
+} from "./site-route.js";
 import {
   formatTeamDate,
   MemberAvatar,
@@ -81,6 +85,7 @@ export function TeamInvitePage({
   const loadPreview = useCallback(async () => {
     if (accountProfile === undefined) return;
     if (!token) {
+      clearPendingInviteToken();
       setView({ kind: "invalid" });
       return;
     }
@@ -90,15 +95,18 @@ export function TeamInvitePage({
       if (api.getPublicUserAppFeatures !== undefined) {
         const featureResult = await api.getPublicUserAppFeatures();
         if (featureResult.status === "unavailable" || !featureResult.features.teams) {
+          clearPendingInviteToken();
           setView({ kind: "disabled" });
           return;
         }
       }
       if (api.previewTeamInvitation === undefined) {
+        clearPendingInviteToken();
         setView({ kind: "disabled" });
         return;
       }
       const preview = await api.previewTeamInvitation({ token });
+      clearPendingInviteToken();
       if (preview.status === "team_full") {
         setView({ kind: "full", teamDisplayName: preview.teamDisplayName });
       } else if (preview.status === "already_member") {
@@ -109,22 +117,27 @@ export function TeamInvitePage({
     } catch (reason) {
       if (reason instanceof ApiError) {
         if (reason.code === "FEATURE_DISABLED") {
+          clearPendingInviteToken();
           setView({ kind: "disabled" });
           return;
         }
         if (reason.code === "TEAM_INVITATION_EXPIRED") {
+          clearPendingInviteToken();
           setView({ kind: "expired" });
           return;
         }
         if (reason.code === "TEAM_INVITATION_REVOKED") {
+          clearPendingInviteToken();
           setView({ kind: "revoked" });
           return;
         }
         if (reason.code === "TEAM_MEMBER_LIMIT_REACHED") {
+          clearPendingInviteToken();
           setView({ kind: "full" });
           return;
         }
         if (reason.status === 404 || reason.status === 400 || reason.code === "NOT_FOUND") {
+          clearPendingInviteToken();
           setView({ kind: "invalid" });
           return;
         }
@@ -137,10 +150,13 @@ export function TeamInvitePage({
   }, [accountProfile, api, token]);
 
   useEffect(() => {
-    if (accountProfile !== undefined) {
-      void loadPreview();
+    if (accountProfile === undefined) {
+      // 仅在需要登录/社交回调恢复时暂存邀请令牌；已登录态不再滞留 sessionStorage。
+      if (token) persistPendingInviteToken(token);
+      return;
     }
-  }, [accountProfile, loadPreview]);
+    void loadPreview();
+  }, [accountProfile, loadPreview, token]);
 
   const leaveToWorkspace = (selectedTeamId?: string) => {
     clearPendingInviteToken();
@@ -175,18 +191,22 @@ export function TeamInvitePage({
     } catch (reason) {
       if (reason instanceof ApiError) {
         if (reason.code === "FEATURE_DISABLED") {
+          clearPendingInviteToken();
           setView({ kind: "disabled" });
           return;
         }
         if (reason.code === "TEAM_INVITATION_EXPIRED") {
+          clearPendingInviteToken();
           setView({ kind: "expired" });
           return;
         }
         if (reason.code === "TEAM_INVITATION_REVOKED") {
+          clearPendingInviteToken();
           setView({ kind: "revoked" });
           return;
         }
         if (reason.code === "TEAM_MEMBER_LIMIT_REACHED") {
+          clearPendingInviteToken();
           setView({
             kind: "full",
             ...(view.kind === "ready" ? { teamDisplayName: view.preview.teamDisplayName } : {}),
@@ -194,6 +214,7 @@ export function TeamInvitePage({
           return;
         }
         if (reason.status === 404 || reason.code === "NOT_FOUND") {
+          clearPendingInviteToken();
           setView({ kind: "invalid" });
           return;
         }

@@ -363,59 +363,74 @@ export function normalizeUserAppFeatureSettings(raw: unknown): UserAppFeatureSet
   const rawFeatures = asRecord(record.features);
   const rawTeam = asRecord(record.team);
   const rawMail = asRecord(record.mail);
-  if (rawFeatures === undefined || rawTeam === undefined) {
+  if (rawFeatures === undefined || rawTeam === undefined || rawMail === undefined) {
     return createDegradedUserAppFeatureSettings();
   }
-  const generation =
-    typeof record.generation === "number" &&
-    Number.isSafeInteger(record.generation) &&
-    record.generation >= 0
-      ? record.generation
-      : 0;
-  const maxTeamsPerCreator =
-    typeof rawTeam.maxTeamsPerCreator === "number" &&
-    Number.isSafeInteger(rawTeam.maxTeamsPerCreator) &&
-    rawTeam.maxTeamsPerCreator >= 0 &&
-    rawTeam.maxTeamsPerCreator <= 100
-      ? rawTeam.maxTeamsPerCreator
-      : 3;
-  const maxMembersPerTeam =
-    rawTeam.maxMembersPerTeam === null
-      ? null
-      : typeof rawTeam.maxMembersPerTeam === "number" &&
-          Number.isSafeInteger(rawTeam.maxMembersPerTeam) &&
-          rawTeam.maxMembersPerTeam >= 1 &&
-          rawTeam.maxMembersPerTeam <= 10000
-        ? rawTeam.maxMembersPerTeam
-        : null;
-  const creatorUserIds = Array.isArray(rawTeam.creatorUserIds)
-    ? [
-        ...new Set(
-          rawTeam.creatorUserIds.filter(
-            (id): id is string => typeof id === "string" && id.trim().length > 0,
-          ),
-        ),
-      ]
-    : [];
+  if (
+    typeof record.generation !== "number" ||
+    !Number.isSafeInteger(record.generation) ||
+    record.generation < 0
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    typeof rawFeatures.teams !== "boolean" ||
+    typeof rawFeatures.personalization !== "boolean" ||
+    typeof rawFeatures.cloudDrive !== "boolean" ||
+    typeof rawFeatures.scheduledTasks !== "boolean" ||
+    typeof rawFeatures.skillCenter !== "boolean"
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (rawTeam.creationMode !== "all" && rawTeam.creationMode !== "allowlist") {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    typeof rawTeam.maxTeamsPerCreator !== "number" ||
+    !Number.isSafeInteger(rawTeam.maxTeamsPerCreator) ||
+    rawTeam.maxTeamsPerCreator < 0 ||
+    rawTeam.maxTeamsPerCreator > 100
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  const validMaxMembers =
+    rawTeam.maxMembersPerTeam === null ||
+    (typeof rawTeam.maxMembersPerTeam === "number" &&
+      Number.isSafeInteger(rawTeam.maxMembersPerTeam) &&
+      rawTeam.maxMembersPerTeam >= 1 &&
+      rawTeam.maxMembersPerTeam <= 10000);
+  if (!validMaxMembers) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (
+    !Array.isArray(rawTeam.creatorUserIds) ||
+    rawTeam.creatorUserIds.some((id) => typeof id !== "string" || id.trim().length === 0)
+  ) {
+    return createDegradedUserAppFeatureSettings();
+  }
+  if (typeof rawMail.configured !== "boolean") {
+    return createDegradedUserAppFeatureSettings();
+  }
+  const creatorUserIds = [
+    ...new Set((rawTeam.creatorUserIds as readonly string[]).map((id) => id.trim())),
+  ];
   return {
-    generation,
+    generation: record.generation,
     features: {
-      teams: typeof rawFeatures.teams === "boolean" ? rawFeatures.teams : true,
-      personalization:
-        typeof rawFeatures.personalization === "boolean" ? rawFeatures.personalization : true,
-      cloudDrive: typeof rawFeatures.cloudDrive === "boolean" ? rawFeatures.cloudDrive : true,
-      scheduledTasks:
-        typeof rawFeatures.scheduledTasks === "boolean" ? rawFeatures.scheduledTasks : true,
-      skillCenter: typeof rawFeatures.skillCenter === "boolean" ? rawFeatures.skillCenter : true,
+      teams: rawFeatures.teams,
+      personalization: rawFeatures.personalization,
+      cloudDrive: rawFeatures.cloudDrive,
+      scheduledTasks: rawFeatures.scheduledTasks,
+      skillCenter: rawFeatures.skillCenter,
     },
     team: {
-      creationMode: rawTeam.creationMode === "allowlist" ? "allowlist" : "all",
+      creationMode: rawTeam.creationMode,
       creatorUserIds,
-      maxTeamsPerCreator,
-      maxMembersPerTeam,
+      maxTeamsPerCreator: rawTeam.maxTeamsPerCreator,
+      maxMembersPerTeam: rawTeam.maxMembersPerTeam as number | null,
     },
     mail: {
-      configured: rawMail?.configured === true,
+      configured: rawMail.configured,
       configurationPath: "/user-app?tab=auth",
     },
   };

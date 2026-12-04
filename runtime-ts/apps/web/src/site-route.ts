@@ -65,11 +65,20 @@ export function clearPendingInviteToken(
 /**
  * 从 `/join#invite=<token>` 提取邀请令牌并立即清理地址栏片段，
  * 避免令牌滞留在浏览器历史记录、Referer 或 OAuth 回调参数中。
+ * 仅在需要登录/OAuth 回调跨页恢复（`persist: true`）时写入同源 sessionStorage；
+ * 已登录访问时不落盘并清理旧的暂存令牌。
  */
-export function consumeInviteTokenFromWindow(win: Window = window): string | undefined {
+export function consumeInviteTokenFromWindow(
+  win: Window = window,
+  options: { readonly persist?: boolean } = {},
+): string | undefined {
   const fromHash = parseInviteTokenFromHash(win.location.hash);
   if (fromHash !== undefined) {
-    persistPendingInviteToken(fromHash, win.sessionStorage);
+    if (options.persist === true) {
+      persistPendingInviteToken(fromHash, win.sessionStorage);
+    } else {
+      clearPendingInviteToken(win.sessionStorage);
+    }
     try {
       win.history.replaceState(null, "", TEAM_JOIN_PATH);
     } catch {

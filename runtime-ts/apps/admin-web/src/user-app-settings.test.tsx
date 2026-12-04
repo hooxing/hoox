@@ -725,4 +725,48 @@ describe("P3 后台用户端设置与导航收敛", () => {
     expect(container.textContent).not.toContain("隐藏工作台模块");
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
   });
+
+  it("功能开关接口降级（例如 404）时禁止保存且不误报发信服务未配置", async () => {
+    const updateUserAppFeatureSettings = vi.fn();
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+      getUserAppFeatureSettings: vi.fn(async () => ({
+        generation: 0,
+        features: {
+          teams: true,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        },
+        team: {
+          creationMode: "all" as const,
+          creatorUserIds: [],
+          maxTeamsPerCreator: 3,
+          maxMembersPerTeam: null,
+        },
+        mail: { configured: false, configurationPath: "/user-app?tab=auth" as const },
+        degraded: true as const,
+      })),
+      updateUserAppFeatureSettings,
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = mount(
+      <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} initialTab="features" />,
+    );
+    await settle();
+
+    expect(container.textContent).toContain("暂不支持保存");
+    expect(container.textContent).not.toContain("按邮箱邀请需要先配置发信服务才能使用");
+    const saveBtn = findButton(container, "保存功能设置");
+    expect(saveBtn.disabled).toBe(true);
+    expect(updateUserAppFeatureSettings).not.toHaveBeenCalled();
+  });
 });

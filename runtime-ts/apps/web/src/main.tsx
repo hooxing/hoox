@@ -71,8 +71,12 @@ import { openResolvedUrl, PopupBlockedError } from "./popup.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, workspaceReducer } from "./state.js";
-import { consumeInviteTokenFromWindow, isTeamJoinRoute } from "./site-route.js";
-import { TeamInvitePage } from "./team-invite-page.js";
+import {
+  clearPendingInviteToken,
+  consumeInviteTokenFromWindow,
+  isTeamJoinRoute,
+} from "./site-route.js";
+import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
   TeamManagementDialog,
@@ -538,12 +542,12 @@ function AuthenticatedWorkspace({
     () => apiClient.previewHistoryFile?.bind(apiClient),
     [apiClient],
   );
-  const teamsEnabled = userAppFeatures.teams && moduleVisible(branding, "team_spaces");
+  // 五项模块入口完全由用户端功能开关控制，旧品牌 hiddenModules 不再做二次 AND 过滤。
+  const teamsEnabled = userAppFeatures.teams;
   const personalizationEnabled = userAppFeatures.personalization;
-  const cloudDriveEnabled = userAppFeatures.cloudDrive && moduleVisible(branding, "history_files");
-  const scheduledTasksEnabled =
-    userAppFeatures.scheduledTasks && moduleVisible(branding, "automations");
-  const skillCenterEnabled = userAppFeatures.skillCenter && moduleVisible(branding, "skills");
+  const cloudDriveEnabled = userAppFeatures.cloudDrive;
+  const scheduledTasksEnabled = userAppFeatures.scheduledTasks;
+  const skillCenterEnabled = userAppFeatures.skillCenter;
   const activeTeam = teamsEnabled ? teams.find((team) => team.id === activeTeamId) : undefined;
   const selectedTeam = teamsEnabled
     ? (teams.find((team) => team.id === selectedTeamId) ?? teams[0])
@@ -2425,25 +2429,39 @@ function AuthenticatedWorkspace({
 }
 
 export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspaceApi }) {
-  const [joinRoute, setJoinRoute] = useState(() => isTeamJoinRoute(window.location));
-  const [joinNonce, setJoinNonce] = useState(0);
-  const [inviteToken, setInviteToken] = useState<string | undefined>(() =>
-    isTeamJoinRoute(window.location) ? consumeInviteTokenFromWindow(window) : undefined,
-  );
-  const [initialTeamId, setInitialTeamId] = useState<string>();
   const [accountSession, setAccountSession] = useState<AccountSession | undefined>(() =>
     readAccountSession(window.localStorage),
   );
+  const accountSessionRef = useRef<AccountSession | undefined>(accountSession);
+  accountSessionRef.current = accountSession;
+  const [joinRoute, setJoinRoute] = useState(() => isTeamJoinRoute(window.location));
+  const joinRouteRef = useRef(joinRoute);
+  joinRouteRef.current = joinRoute;
+  const [joinNonce, setJoinNonce] = useState(0);
+  const [inviteToken, setInviteToken] = useState<string | undefined>(() =>
+    isTeamJoinRoute(window.location)
+      ? consumeInviteTokenFromWindow(window, { persist: accountSession === undefined })
+      : undefined,
+  );
+  const [initialTeamId, setInitialTeamId] = useState<string>();
   const [sessionEnded, setSessionEnded] = useState(false);
   const [identityRecoveryPending, setIdentityRecoveryPending] = useState(
     accountSession === undefined && apiClient.exchangeIdentitySession !== undefined,
   );
   useEffect(() => {
     const syncRoute = () => {
+      const wasJoin = joinRouteRef.current;
       const isJoin = isTeamJoinRoute(window.location);
+      joinRouteRef.current = isJoin;
       setJoinRoute(isJoin);
       if (isJoin) {
-        setInviteToken(consumeInviteTokenFromWindow(window));
+        const nextToken = consumeInviteTokenFromWindow(window, {
+          persist: accountSessionRef.current === undefined,
+        });
+        // 同文档片段导航会依次触发 popstate 与 hashchange；首个事件消费并清空 hash 后，
+        // 紧随其后的配对事件看到空 hash 时不得覆盖刚刚提取到内存中的令牌。
+        if (nextToken === undefined && wasJoin) return;
+        setInviteToken(nextToken);
         setJoinNonce((value) => value + 1);
       }
     };
@@ -2486,8 +2504,10 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     apiClient.setTenantId?.(undefined);
     const endSession = () => {
       clearAccountSession(window.localStorage);
+      clearPendingInviteToken(window.sessionStorage);
       apiClient.setAccessToken?.(undefined);
       apiClient.setTenantId?.(undefined);
+      setInitialTeamId(undefined);
       setSessionEnded(true);
       setAccountSession(undefined);
     };
@@ -2557,17 +2577,45 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     [apiClient],
   );
 
-  const handleSignOut = () => {
+  const invitePageApi = useMemo<TeamInvitePageApi>(
+    () => ({
+      ...authApi,
+      ...(apiClient.getPublicUserAppFeatures === undefined
+        ? {}
+        : { getPublicUserAppFeatures: apiClient.getPublicUserAppFeatures.bind(apiClient) }),
+      ...(apiClient.previewTeamInvitation === undefined
+        ? {}
+        : { previewTeamInvitation: apiClient.previewTeamInvitation.bind(apiClient) }),
+      ...(apiClient.acceptTeamInvitation === undefined
+        ? {}
+        : { acceptTeamInvitation: apiClient.acceptTeamInvitation.bind(apiClient) }),
+    }),
+    [apiClient, authApi],
+  );
+
+  const resetSessionForSignOut = (clearInMemoryInvite: boolean) => {
     const logout = apiClient.logoutAccount?.();
     clearAccountSession(window.localStorage);
+    clearPendingInviteToken(window.sessionStorage);
     if (accountSession !== undefined) {
       clearAccountDrafts(accountSession.profile.id);
     }
     apiClient.setAccessToken?.(undefined);
     apiClient.setTenantId?.(undefined);
+    setInitialTeamId(undefined);
+    if (clearInMemoryInvite) setInviteToken(undefined);
     setSessionEnded(true);
     setAccountSession(undefined);
     void logout?.catch(() => undefined);
+  };
+
+  const handleSignOut = () => {
+    resetSessionForSignOut(true);
+  };
+
+  const handleSwitchAccountOnJoin = () => {
+    // 邀请页点击切换账号时立即清空上一账号的会话、团队 ID 与旧暂存令牌，仅保留当前待确认邀请供新账号登录。
+    resetSessionForSignOut(false);
   };
 
   if (accountSession === undefined && identityRecoveryPending) {
@@ -2582,25 +2630,15 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     return (
       <TeamInvitePage
         key={joinNonce}
-        api={{
-          ...authApi,
-          ...(apiClient.getPublicUserAppFeatures === undefined
-            ? {}
-            : { getPublicUserAppFeatures: apiClient.getPublicUserAppFeatures.bind(apiClient) }),
-          ...(apiClient.previewTeamInvitation === undefined
-            ? {}
-            : { previewTeamInvitation: apiClient.previewTeamInvitation.bind(apiClient) }),
-          ...(apiClient.acceptTeamInvitation === undefined
-            ? {}
-            : { acceptTeamInvitation: apiClient.acceptTeamInvitation.bind(apiClient) }),
-        }}
+        api={invitePageApi}
         token={inviteToken}
         accountProfile={accountSession?.profile}
         onAuthenticated={(session) => {
+          setInitialTeamId(undefined);
           setSessionEnded(false);
           setAccountSession(session);
         }}
-        onSwitchAccount={handleSignOut}
+        onSwitchAccount={handleSwitchAccountOnJoin}
         onNavigateWorkspace={(teamId) => {
           setInitialTeamId(teamId);
           setInviteToken(undefined);
@@ -2620,6 +2658,7 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
       <AccountAccess
         api={authApi}
         onAuthenticated={(session) => {
+          setInitialTeamId(undefined);
           setSessionEnded(false);
           setAccountSession(session);
         }}

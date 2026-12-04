@@ -1758,6 +1758,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       runDispatchCreation.createQueuedRun(command),
     ]);
     expect(created.map((value) => value.outcome).sort()).toEqual(["created", "replayed"]);
+    const storedRun = await repositories.runs.get(scope, run.id);
+    expect(storedRun?.entity).toBeDefined();
+    for (const result of created) {
+      expect(result).toMatchObject({ entity: storedRun?.entity });
+    }
     await expect(
       runDispatchCreation.createQueuedRun({
         ...command,
@@ -1815,6 +1820,16 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         rolloutProjection: { schemaVersion: 2, checkpointId: "initial", items: [] },
       },
     });
+    if (execution.outcome !== "claimed") throw new Error("Run 未领取");
+    const lease = await withTenantTransaction(runtime, scope, (client) =>
+      client.query<{ expires_at: Date }>(
+        "SELECT expires_at FROM run_claims WHERE tenant_id=$1 AND run_id=$2",
+        [scope.tenantId, run.id],
+      ),
+    );
+    expect(lease.rows[0]?.expires_at).toBeInstanceOf(Date);
+    expect(execution.fence.runClaim.expiresAt).toBe(lease.rows[0]?.expires_at.toISOString());
+    expect(execution.fence.workspaceLease.expiresAt).toBe(execution.fence.runClaim.expiresAt);
     await runDispatchOutbox.acknowledge({ claim, outcome: "dispatched" });
     await expect(
       runDispatchOutbox.claim({
@@ -1824,6 +1839,61 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseMilliseconds: 30_000,
       }),
     ).resolves.toEqual([]);
+  });
+
+  it("输入回执和 dispatch 重放从同一 PG Run 行恢复领域值与 UTC 时间", async () => {
+    const f = await serialQueueFixture(`row-roundtrip-${suffix}`);
+    const submitted = {
+      scope: f.tenantScope,
+      thread: f.thread,
+      fallbackRun: createRun({
+        id: runId(`row-roundtrip-run-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+      inputText: "Run 行往返",
+      attachments: [],
+      mode: "follow_up",
+      fallbackToFollowUp: false,
+      idempotency: { key: "row-roundtrip", requestHash: requestDigest("Run 行往返") },
+    } as const;
+    const routing = new PgThreadInputRouting(runtime);
+    const first = await routing.submit(submitted);
+    if (first.outcome !== "accepted" || first.queuedRun === undefined) {
+      throw new Error("未创建 follow-up Run");
+    }
+    const id = first.queuedRun.id;
+    const before = await repositories.runs.get(f.tenantScope, id);
+    expect(first.queuedRun).toEqual(before?.entity);
+    expect(first.receipt).not.toHaveProperty("targetRunId");
+    expect(first.receipt).not.toHaveProperty("targetTurnId");
+    expect(first.receipt.events[0]).toMatchObject({ kind: "accepted", queuedRunId: id });
+
+    await admin.query(
+      `UPDATE "${schema}".runs SET created_at=$3::timestamptz,updated_at=$4::timestamptz
+        WHERE tenant_id=$1 AND id=$2`,
+      [
+        f.tenantScope.tenantId,
+        id,
+        "2026-01-02 10:00:00.123456+08",
+        "2026-01-02 10:00:01.987654+08",
+      ],
+    );
+    const expected = {
+      ...first.queuedRun,
+      createdAt: "2026-01-02T02:00:00.123Z",
+      updatedAt: "2026-01-02T02:00:01.987Z",
+    };
+    expect((await repositories.runs.get(f.tenantScope, id))?.entity).toEqual(expected);
+    await expect(routing.submit(submitted)).resolves.toEqual({
+      outcome: "replayed",
+      receipt: first.receipt,
+      queuedRun: expected,
+    });
+    await expect(new PgRunDispatchCreation(runtime).replayQueuedRun(submitted)).resolves.toEqual({
+      outcome: "replayed",
+      entity: expected,
+    });
   });
 
   it("V2 并发 100 次 follow-up 只激活一个 Run，重试不复制 receipt、Run 或 dispatch", async () => {

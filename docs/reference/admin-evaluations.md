@@ -12,7 +12,7 @@
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| `GET/POST S`；`GET/PATCH/DELETE s` | 分页、创建、读详情、按内容版本更新或归档套件；Agent 筛选按批次引用而非归属。归档要求 `If-Match: "版本"`，保留历史。 |
+| `GET/POST S`；`GET/PATCH/DELETE s` | 分页、创建、读详情、按内容版本更新或归档套件；`definitionId` 按已有批次的目标 Agent 筛选，不表示归属；列表与详情用 `usedDefinitionIds` 返回批次涉及的所有去重 Agent ID，无批次时为空数组。归档要求 `If-Match: "版本"`，保留历史。 |
 | `GET/PATCH s/cases` | 分页读取，或在一个事务中增加、编辑、退役用例；版本或路径不匹配时不保存任何操作。 |
 | `POST s/cases/import`；`GET s/cases/export` | UTF-8 CSV/JSONL 文件。导入在缓冲前检查会话与正文权限，持久层再次校验；文件可预检，提交要求版本和 `Idempotency-Key`。导出要求内容版本，按页审计，有附件需显式 `attachments=omit`。只交换名称、输入与断言，不交换导入来源、附件引用或字节。CSV 单元格先编码成 JSON 字面量，不能作为表格公式执行。 |
 | `GET /evaluations/reviewer-models`；`/evaluations/import-sources/*` | 按平台权限查模型、探测权限、搜索正式 Run、列出 Thread 轮次和预览；不接收目标 Agent 作为授权参数。 |
@@ -29,18 +29,11 @@
 
 `averageLatencyMs` 是最新 Attempt 从持久化的模型执行开始检查点到终结的毫秒数（批次按有效样本平均），不计排队或启动准备。未终结、未实际启动即失败或取消、开始证据缺失或过期等情形不计样本；用 `latencyCoverage` 区分缺失和部分覆盖。
 
-## Agent 发布与旧门槛接口
+## Agent 发布
 
-以下路径相对 `/v1/admin/control/agent-definitions/:definitionId`。有效平台 `admin`、`operator` 可读、预检与发布。发布门槛已下线，旧路由仅保留兼容响应。套件 `gateDefinitionIds` 始终为空，`gatedOnly=true` 不匹配任何套件。
+`POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish` 需要有效平台 `admin` 或 `operator` 权限、`Idempotency-Key`，正文只含 `expectedGeneration`。成功返回 Agent 定义；同键重试同一请求返回原发布结果，不再次发布。同一键用于不同请求或并发版本冲突返回 `409 CONFLICT`。未撤销的历史 Revision 可以重新发布，即使 Agent 已停用或当前版本已撤销。
 
-| 方法与路径 | 请求与结果 |
-| --- | --- |
-| `GET /evaluation-gates` | 返回当前 `generation`、`canManageGates: false` 和 `rules: []`。 |
-| `PUT /evaluation-gates` | 在通过原有管理权限检查后返回 `409 CONFLICT`，不再接受替换或清空；权限不足仍返回 `403`。 |
-| `GET /revisions/:revisionId/evaluation-gates` | 核对 Revision 归属后返回当前 `generation`、`decision: allow` 和 `rules: []`。不读取旧绑定或评测结果，也不代表该版本可发布。 |
-| `POST /revisions/:revisionId/publish` | 用 `Idempotency-Key`，正文只含 `expectedGeneration`；旧 `evaluationGate` 字段返回 `400`。未撤销的历史 Revision 可重新发布，即使 Agent 已停用或当前版本已撤销。评测不阻断发布；兼容字段 `evaluationGateWarnings` 恒为 `[]`。同键成功重试回放原响应，不再次发布。 |
-
-归档不要求解除旧门槛绑定。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
+评测只作参考，不阻断发布；不再提供门槛配置与预检接口。归档无需解绑。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
 
 ## 真实 Thread 导入与受保护附件副本
 

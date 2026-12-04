@@ -28,7 +28,7 @@ describe("评测改版接口契约", () => {
       [routes.getBatchCase.response, fixtures.historicalDetailWithoutEvidence],
       [routes.getCaseTrajectory.response, fixtures.historicalTrajectoryWithoutEvidence],
       [routes.getMatrix.response, fixtures.matrix],
-      [routes.publishRevision.response, fixtures.publishWithWarnings],
+      [routes.publishRevision.response, fixtures.publishedAgent],
       [EvaluationRedesignErrorEnvelopeSchema, fixtures.versionConflict],
     ] as const) {
       expect(TypeCompiler.Compile(schema).Check(JSON.parse(JSON.stringify(fixture)))).toBe(true);
@@ -172,7 +172,7 @@ describe("评测改版接口契约", () => {
     ).toBe(true);
   });
 
-  it("发布请求不接受门槛配置，旧响应告警字段保留兼容", () => {
+  it("发布请求和响应均不接受旧门槛字段", () => {
     expect(Value.Check(routes.publishRevision.body, { expectedGeneration: 3 })).toBe(true);
     expect(
       Value.Check(routes.publishRevision.body, {
@@ -180,15 +180,20 @@ describe("评测改版接口契约", () => {
         evaluationGate: { suiteId: "suite_refund" },
       }),
     ).toBe(false);
-    expect(Value.Check(routes.publishRevision.response, fixtures.publishWithWarnings)).toBe(true);
+    expect(Value.Check(routes.publishRevision.response, fixtures.publishedAgent)).toBe(true);
     expect(
       Value.Check(routes.publishRevision.response, {
-        ...fixtures.publishWithWarnings,
+        ...fixtures.publishedAgent,
         data: {
-          ...fixtures.publishWithWarnings.data,
+          ...fixtures.publishedAgent.data,
           evaluationGateWarnings: [],
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it("套件筛选不接受旧门槛过滤器", () => {
+    expect(Value.Check(routes.listSuites.query, { definitionId: "agent_refund" })).toBe(true);
+    expect(Value.Check(routes.listSuites.query, { gatedOnly: true })).toBe(false);
   });
 });

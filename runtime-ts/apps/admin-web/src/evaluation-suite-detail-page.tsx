@@ -7,7 +7,6 @@ import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
-  EvaluationSuiteP2Summary,
 } from "./evaluation-redesign-api.js";
 import {
   evaluationRedesignKey,
@@ -199,10 +198,7 @@ function SessionSuiteDetail({
   const reviewerModels = reviewerModelsQuery.data.contentAccess
     ? reviewerModelsQuery.data.models
     : [];
-  const extendedSuite = suite as EvaluationSuiteDetail & EvaluationSuiteP2Summary;
-  const sharedAgentIds = Array.isArray(extendedSuite.usedDefinitionIds)
-    ? extendedSuite.usedDefinitionIds
-    : suite.gateDefinitionIds;
+  const sharedAgentIds = suite.usedDefinitionIds;
   const contextAgentName = contextAgent
     ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
     : undefined;

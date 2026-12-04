@@ -1,9 +1,4 @@
-import type {
-  AdminPublishAgentRevisionWithGatesResult,
-  AgentDefinitionDto,
-  EvaluationBatchSummary,
-  EvaluationSuiteSummary,
-} from "@hoox/protocol";
+import type { AgentDefinitionDto, EvaluationBatchSummary } from "@hoox/protocol";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -22,10 +17,7 @@ import {
 } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
-import type {
-  EvaluationRedesignApiContract,
-  EvaluationSuiteP2Summary,
-} from "./evaluation-redesign-api.js";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
   canLaunchEvaluationSuite,
@@ -57,12 +49,6 @@ import { formatTimestamp } from "./format-time.js";
 
 type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
 
-export type AgentPublishResult =
-  | AdminPublishAgentRevisionWithGatesResult
-  | (AgentDefinitionDto & {
-      readonly evaluationGateWarnings?: AdminPublishAgentRevisionWithGatesResult["evaluationGateWarnings"];
-    });
-
 export function findOnlineRevision(
   definition: AgentDefinitionDto | undefined,
   revisions: readonly AgentRevisionSummaryItem[],
@@ -85,18 +71,6 @@ export function canPublishAgentRevision(
 
 export interface AgentRecentBatchItem extends EvaluationBatchSummary {
   readonly suiteName: string;
-}
-
-function suiteUsedAgentCount(suite: EvaluationSuiteSummary): number {
-  const extended = suite as EvaluationSuiteSummary & EvaluationSuiteP2Summary;
-  if (Array.isArray(extended.usedDefinitionIds)) {
-    return extended.usedDefinitionIds.length;
-  }
-  const unique = new Set<string>(suite.gateDefinitionIds);
-  if (suite.recentBatch?.target.definitionId) {
-    unique.add(suite.recentBatch.target.definitionId);
-  }
-  return unique.size;
 }
 
 /**
@@ -708,7 +682,7 @@ function AgentInlineEvaluationForm({
                     virtual={false}
                     value={selectedSuiteId || undefined}
                     options={activeSuites.map((suite) => {
-                      const sharedCount = suiteUsedAgentCount(suite);
+                      const sharedCount = suite.usedDefinitionIds.length;
                       return {
                         value: suite.suiteId,
                         label: `${suite.name}（v${suite.contentVersion} · ${suite.caseCount} 条用例${sharedCount > 0 ? ` · ${sharedCount} 个 Agent 共用` : ""}）`,
@@ -1315,7 +1289,7 @@ export function AgentPublishModal({
   readonly writeLocked: boolean;
   readonly writeLockReason?: string | undefined;
   readonly onClose: () => void;
-  readonly onPublished: (result: AgentPublishResult) => Promise<void> | void;
+  readonly onPublished: (result: AgentDefinitionDto) => Promise<void> | void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onGoToEvaluations?: (() => void) | undefined;
 }) {

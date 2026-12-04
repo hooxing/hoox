@@ -77,7 +77,14 @@ describe("外部工具管理命令 request_digest", () => {
 
 describe("Agent Definition 持久摘要", () => {
   it("按统一字节识别同键精确重放，拒绝异请求", async () => {
-    const response = { id: "agent", status: "published", generation: 1 };
+    const response = {
+      id: "agent",
+      status: "published",
+      generation: 1,
+      currentRevisionId: "revision",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
     const pool = poolWithQuery(async (sql) => {
       if (sql.includes("FROM platform_control_operators")) return { rows: [{ role: "admin" }] };
       if (sql.includes("FROM agent_definition_commands"))
@@ -85,7 +92,7 @@ describe("Agent Definition 持久摘要", () => {
           rows: [
             {
               request_digest: "d9c0e9ee33e92a5f84f43f9751da89129a721a7ed90d171f0ddc3e2be6fa76bf",
-              response,
+              response: { ...response, evaluationGateWarnings: [] },
             },
           ],
         };
@@ -104,7 +111,7 @@ describe("Agent Definition 持久摘要", () => {
       Z: { missing: undefined, 2: "two", 10: "ten" },
       a: undefined,
     };
-    await expect(repo.publish(input)).resolves.toEqual({ ...response, evaluationGateWarnings: [] });
+    await expect(repo.publish(input)).resolves.toEqual(response);
     await expect(repo.publish({ ...input, expectedGeneration: 2 })).rejects.toMatchObject({
       code: "CONFLICT",
     });

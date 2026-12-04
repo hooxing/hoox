@@ -43,7 +43,7 @@ import {
   canPublishAgentRevision,
   findOnlineRevision,
   useAgentRecentEvaluationBatches,
-} from "./agent-evaluation-gates.js";
+} from "./agent-evaluations.js";
 import {
   type AgentDraftWorkspace,
   agentSessionKey,

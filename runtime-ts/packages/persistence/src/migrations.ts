@@ -66,6 +66,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [60, "team_link_read_scope"],
   [61, "skill_center_feature_gate"],
   [62, "scheduled_task_feature_gate"],
+  [63, "team_runtime_feature_gate"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -201,6 +202,9 @@ export async function migrateUpWithReport(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
       await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
         options.teamCoordinatorRole,
       ]);
@@ -289,6 +293,9 @@ export async function migrateDown(
         options.adminControlRole,
       ]);
       await client.query("SELECT set_config('app.runtime_role', $1, true)", [options.runtimeRole]);
+      await client.query("SELECT set_config('app.webhook_dispatcher_role', $1, true)", [
+        options.webhookDispatcherRole ?? "",
+      ]);
       await client.query("SELECT set_config('app.team_coordinator_role', $1, true)", [
         options.teamCoordinatorRole,
       ]);

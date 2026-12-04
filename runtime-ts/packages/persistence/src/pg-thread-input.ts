@@ -25,7 +25,11 @@ import {
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
-import { readScheduledTasksGate, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import {
+  readScheduledTasksGate,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, targetsForeignAgent } from "./pg-user-app-run-handoff.js";
 import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type {
@@ -174,6 +178,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
         this.pool,
         input.scope,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.scope.tenantId, true);
           const membership = await client.query<{ readonly status: string }>(
             `SELECT status FROM memberships
               WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,

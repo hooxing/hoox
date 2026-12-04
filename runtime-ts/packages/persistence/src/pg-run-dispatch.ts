@@ -22,7 +22,7 @@ import {
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
-import { UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
@@ -109,6 +109,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
     let committed = false;
     try {
       const result = await withTenantTransaction(this.pool, input.scope, async (client) => {
+        await requireTeamTenantRuntime(client, input.scope.tenantId, false);
         const membership = await client.query<{ readonly status: string }>(
           `SELECT status FROM memberships
             WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
@@ -273,6 +274,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
   ): Promise<IdempotentRunEnqueueResult<Run> | { readonly outcome: "not_found" }> {
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        await requireTeamTenantRuntime(client, input.scope.tenantId, false);
         const membership = await client.query<{ readonly status: string }>(
           `SELECT status FROM memberships
             WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
@@ -283,6 +285,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         return replay ?? { outcome: "not_found" };
       });
     } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw mapPersistenceError(error, "读取 Run 创建幂等记录");
     }
   }
@@ -450,6 +453,8 @@ export class PgRunDispatchOutbox {
              ON input.tenant_id=outbox.tenant_id AND input.run_id=outbox.run_id
            JOIN threads thread
              ON thread.tenant_id=outbox.tenant_id AND thread.id=outbox.thread_id
+           JOIN tenants tenant ON tenant.id=outbox.tenant_id
+           CROSS JOIN public_user_app_features feature
            LEFT JOIN run_skill_snapshots snapshot
              ON snapshot.tenant_id=outbox.tenant_id AND snapshot.run_id=outbox.run_id
            LEFT JOIN active_user_counts active
@@ -460,7 +465,8 @@ export class PgRunDispatchOutbox {
            LEFT JOIN thread_execution_heads head
              ON head.tenant_id=outbox.tenant_id AND head.thread_id=outbox.thread_id
           WHERE outbox.tenant_id=$1
-            AND ((SELECT scheduled_tasks FROM public_user_app_features)
+            AND (tenant.kind <> 'team' OR feature.teams)
+            AND (feature.scheduled_tasks
               OR NOT EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
                  WHERE occurrence.tenant_id=outbox.tenant_id AND occurrence.run_id=outbox.run_id))
             AND NOT EXISTS (

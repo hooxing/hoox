@@ -570,6 +570,7 @@ function fixture(
     readonly evaluationCommand?: ApiDependencies["evaluationCommand"];
     readonly evaluationAttachmentCommand?: ApiDependencies["evaluationAttachmentCommand"];
     readonly scheduledTasks?: ApiDependencies["scheduledTasks"];
+    readonly teamRuntimeAccess?: ApiDependencies["teamRuntimeAccess"];
   } = {},
 ) {
   const state = new FakeApiState();
@@ -722,6 +723,9 @@ function fixture(
       ? {}
       : { personalizations: options.personalizations }),
     ...(options.scheduledTasks === undefined ? {} : { scheduledTasks: options.scheduledTasks }),
+    ...(options.teamRuntimeAccess === undefined
+      ? {}
+      : { teamRuntimeAccess: options.teamRuntimeAccess }),
     ...(options.threadForks === undefined ? {} : { threadForks: options.threadForks }),
     ...(options.enableThreadContext === true
       ? {
@@ -2408,6 +2412,44 @@ describe("Fastify API 契约", () => {
       content: "默认 TypeScript",
       canEdit: true,
     });
+  });
+
+  it("团队关闭时通用对话路由拒绝团队作用域，个人对话仍可读取", async () => {
+    let enabled = false;
+    const requireEnabled = vi.fn(async () => {
+      if (!enabled) throw new UserAppFeatureDisabledError("teams");
+    });
+    const { app, ownerA, state } = fixture({ teamRuntimeAccess: { requireEnabled } });
+    openApps.push(app);
+    const team = rehydrateTenant(
+      {
+        id: "tenant_runtime_gate_team",
+        kind: "team",
+        displayName: "采购协作",
+        createdByUserId: ownerA.user.id,
+        createdAt: baseTime,
+      },
+      ownerA.user,
+    );
+    state.tenants.set(
+      key({ tenantId: team.id, userId: ownerA.user.id }, ownerA.user.id),
+      teamBundle({ suffix: "runtime_gate_team", tenant: team, user: ownerA.user, role: "owner" }),
+    );
+    const list = (selectedTenant?: string) =>
+      app.inject({
+        url: "/v1/threads",
+        headers: {
+          authorization: "Bearer token-a",
+          ...(selectedTenant === undefined ? {} : { "x-tenant-id": selectedTenant }),
+        },
+      });
+    const closed = await list(team.id);
+    expect(closed.statusCode).toBe(403);
+    expect(closed.json().error.code).toBe("FEATURE_DISABLED");
+    expect((await list()).statusCode).toBe(200);
+    expect(requireEnabled).toHaveBeenCalledTimes(1);
+    enabled = true;
+    expect((await list(team.id)).statusCode).toBe(200);
   });
 
   it("团队入口支持单一切换目录、成员读取与 Owner 解散", async () => {

@@ -41,6 +41,7 @@ import type {
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { WebhookDispatcher } from "../../runtime-ts/apps/scheduler/src/webhook-dispatcher.js";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
@@ -111,6 +112,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import {
   lockUserAppFeatures,
+  PgTeamRuntimeAccess,
   PgUserAppFeatureSettingsRepository,
   readSkillCenterGate,
   readUserAppFeatures,
@@ -3523,9 +3525,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         eventId: migrated.rows[0]?.event_id,
       });
       if (delivery === undefined) throw new Error("升级后正常投递不可领取");
-      await expect(store.permitSend(delivery, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("v15_backfill"),
+      await expect(store.startSend(delivery, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("v15_backfill"),
       });
     } finally {
       await webhook.close();
@@ -3773,9 +3775,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const first = await store.claim({ owner: "it" });
       expect(first?.endpointUrl).toBe("https://hooks.example.invalid/primary");
       if (first === undefined) throw new Error("未领取");
-      await expect(store.permitSend(first, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c1"),
+      await expect(store.startSend(first, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c1"),
       });
       // 第二条事件先写入，但在另一连接的轮换提交后才提交，不能固化旧密钥。
       await asTenant(webhook.runtime, tenant, user, async (client) => {
@@ -3785,12 +3787,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expect(await repository.rotate(scope, primary.id, webhookSecret("c2"))).toBe(true);
       });
       expect(await outbox()).toHaveLength(2);
-      await expect(store.permitSend(first, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(first, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
       // 剩余租约不足以覆盖发送时限时拒绝发送。
-      await expect(store.permitSend(first, 60_000)).resolves.toEqual({ outcome: "skip" });
+      await expect(store.startSend(first, 60_000, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       // 同一 Tenant 已在途时，排除该 Tenant 后不再领取。
       await expect(
         store.claim({ owner: "it", excludedTenantIds: [tenant] }),
@@ -3804,13 +3808,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect([second.attempts, third.attempts].sort()).toEqual([1, 2]);
       const last = second.attempts === 2 ? second : third;
       const other = second.attempts === 2 ? third : second;
-      await expect(store.permitSend(last, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(last, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
-      await expect(store.permitSend(other, 0)).resolves.toEqual({
-        outcome: "send",
-        secretCiphertext: webhookSecret("c2"),
+      await expect(store.startSend(other, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("c2"),
       });
       await store.settle(other, { kind: "retry", errorCode: "timeout", delayMs: 0 });
       await administrativePool.query(
@@ -3851,7 +3855,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       if (claimed === undefined) throw new Error("未领取");
       expect(claimed.webhookId).toBe(manual.id);
       await repository.disable(scope, manual.id);
-      await expect(manualStore.permitSend(claimed, 0)).resolves.toEqual({ outcome: "skip" });
+      await expect(manualStore.startSend(claimed, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       expect((await outbox()).find((row) => row.id === claimed.id)).toMatchObject({
         state: "disabled",
         last_error_code: "webhook_disabled",
@@ -3911,7 +3917,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           WHERE tenant_id=$1 AND id=$2`,
         [tenant, sendGuard.id],
       );
-      await expect(store.permitSend(sendGuard, 0)).resolves.toEqual({ outcome: "skip" });
+      await expect(store.startSend(sendGuard, 0, (secret) => secret)).resolves.toEqual({
+        outcome: "skip",
+      });
       expect((await outbox()).find((row) => row.id === sendGuard.id)).toMatchObject({
         state: "disabled",
         last_error_code: "source_not_allowed",
@@ -10847,13 +10855,166 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         const { key: created } = key as Awaited<ReturnType<typeof createKey>>;
         await integrations.revokeKey(other.user.id, ownerScope.tenantId, created.id);
       }
+      const teamAccess = new PgTeamRuntimeAccess(appPool);
+      const teamOwner = await core.tenants.get(ownerScope);
+      if (!teamOwner) throw new Error("团队负责人上下文不可见");
+      const teamThread = createThread({
+        id: threadId("thread_team_gate_release"),
+        tenant: teamOwner.tenant,
+        user: teamOwner.user,
+        membership: teamOwner.membership,
+        title: "团队采购记录",
+        now: timestamp(5),
+      });
+      const teamWorkspace = createWorkspace({
+        id: workspaceId("workspace_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(6),
+      });
+      const threadCreation = new PgThreadCreation(appPool);
+      const createTeamThread = () =>
+        threadCreation.createThread({
+          scope: ownerScope,
+          ...teamOwner,
+          thread: teamThread,
+          workspace: teamWorkspace,
+          idempotency: { key: "team-gate-thread", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(createTeamThread()).resolves.toMatchObject({ outcome: "created" });
+      const teamRun = createRun({
+        id: runId("run_team_gate_release"),
+        thread: teamThread,
+        now: timestamp(7),
+      });
+      const enqueueTeam = () =>
+        new PgRunDispatchCreation(appPool).createQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          run: teamRun,
+          inputText: "整理会议纪要",
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        });
+      await expect(enqueueTeam()).resolves.toMatchObject({ outcome: "created" });
+      const claimQueue = () =>
+        new PgRunDispatchOutbox(appPool).claim({
+          tenantId: accepted.teamId,
+          dispatcherId: "team-runtime-gate",
+          limit: 1,
+          leaseMilliseconds: 2000,
+        });
+      const claimRun = () =>
+        new PgExecutionPersistence(appPool).claim({
+          scope: {
+            tenantId: accepted.teamId,
+            threadId: teamThread.id,
+            workspaceId: teamWorkspace.id,
+            runId: teamRun.id,
+            rootRunId: teamRun.id,
+          },
+          workerId: "team-runtime-worker",
+          leaseDurationMs: 30_000,
+        });
+      const webhooks = new PgWebhookRepository(appPool);
+      const subscribe = (scope: typeof ownerScope, label: string) =>
+        webhooks.create({
+          scope,
+          name: label,
+          endpointUrl: "https://hooks.example.invalid/team-policy",
+          eventTypes: ["run.succeeded"],
+          secret: webhookSecret(label),
+        });
+      const teamHook = await subscribe(ownerScope, "team");
+      const enqueueWebhook = (scope: typeof ownerScope, id: string) =>
+        withTenantTransaction(appPool, scope, (client) =>
+          enqueueRunStatusWebhook(client, {
+            tenantId: scope.tenantId,
+            runId: id,
+            status: "succeeded",
+            runVersion: 1,
+            occurredAt: "2026-11-20T00:00:00.000Z",
+          }),
+        );
+      await enqueueWebhook(ownerScope, teamRun.id);
+      const webhookStore = new PgWebhookOutboxStore(dispatcher, { maxAttempts: 1 });
+      const teamDelivery = await webhookStore.claim({ owner: "before-closure" });
+      if (!teamDelivery) throw new Error("团队投递未领取");
+      expect(teamDelivery).toMatchObject({ webhookId: teamHook.id, attempts: 1 });
+      const resolving = Promise.withResolvers<void>();
+      const resolved = Promise.withResolvers<void>();
+      let startedRequest = false;
+      const runner = new WebhookDispatcher({
+        store: webhookStore,
+        owner: "dns-race",
+        cipher: {
+          decrypt: () => {
+            startedRequest = true;
+            throw new Error("关停后不应解密密钥或开始请求");
+          },
+        },
+        resolveTarget: async (raw) => {
+          resolving.resolve();
+          await resolved.promise;
+          const url = new URL(raw);
+          return {
+            url,
+            hostname: url.hostname,
+            servername: url.hostname,
+            hostHeader: url.host,
+            address: "127.0.0.1",
+            addresses: ["127.0.0.1"],
+          };
+        },
+      });
+      const waitingOnDns = runner.deliver(teamDelivery);
+      await resolving.promise;
       await settings.save(other.user.id, {
         requestId: "team_policy_disable_02",
         expectedGeneration: 2,
         features: { ...current.features, teams: false },
         team: policy,
       });
+      resolved.resolve();
+      await waitingOnDns;
+      expect(startedRequest).toBe(false);
+      const paused = await administrativePool.query(
+        `SELECT outbox.state,outbox.attempts,outbox.event_id,hook.disabled_at
+         FROM "${schema}".webhook_outbox outbox JOIN "${schema}".tenant_webhooks hook
+           ON hook.tenant_id=outbox.tenant_id AND hook.id=outbox.webhook_id
+         WHERE outbox.tenant_id=$1 AND outbox.id=$2`,
+        [teamDelivery.tenantId, teamDelivery.id],
+      );
+      expect(paused.rows).toEqual([
+        { state: "pending", attempts: 0, event_id: teamDelivery.eventId, disabled_at: null },
+      ]);
+      await expect(webhookStore.claim({ owner: "paused" })).resolves.toBeUndefined();
+      const personalHook = await subscribe(owner.scope, "personal");
+      const personalRun = "run_personal_team_webhook_gate";
+      await seedWebhookRun(target, owner.tenant.id, owner.user.id, personalRun);
+      await enqueueWebhook(owner.scope, personalRun);
+      const personalDelivery = await webhookStore.claim({ owner: "personal" });
+      if (!personalDelivery) throw new Error("团队关停不应影响个人投递");
+      expect(personalDelivery.webhookId).toBe(personalHook.id);
+      await expect(webhookStore.startSend(personalDelivery, 0, () => true)).resolves.toEqual({
+        outcome: "started",
+        value: true,
+      });
+      await webhookStore.settle(personalDelivery, { kind: "delivered" });
       await expect(teams.listForUser({ scope: owner.scope })).resolves.toEqual([]);
+      await expect(teamAccess.requireEnabled(accepted.teamId)).rejects.toMatchObject({
+        feature: "teams",
+      });
+      await expect(teamAccess.requireEnabled(owner.scope.tenantId)).resolves.toBeUndefined();
+      await expect(createTeamThread()).rejects.toMatchObject({ feature: "teams" });
+      await expect(enqueueTeam()).rejects.toMatchObject({ feature: "teams" });
+      await expect(
+        new PgRunDispatchCreation(appPool).replayQueuedRun({
+          scope: ownerScope,
+          thread: teamThread,
+          idempotency: { key: "team-gate-run", requestHash: sha256Digest("a".repeat(64)) },
+        }),
+      ).rejects.toMatchObject({ feature: "teams" });
+      await expect(claimQueue()).resolves.toEqual([]);
+      await expect(claimRun()).resolves.toEqual({ outcome: "busy" });
       await expect(teams.create(accepted)).rejects.toMatchObject({ feature: "teams" });
       await expect(teams.addMember(admitted)).rejects.toMatchObject({ feature: "teams" });
       await expect(teams.listMembers({ scope: ownerScope })).rejects.toMatchObject({
@@ -10871,6 +11032,27 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         features: current.features,
         team: { ...policy, maxMembersPerTeam: 1 },
       });
+      const reopened = await webhookStore.claim({ owner: "reopened" });
+      if (!reopened) throw new Error("团队投递未恢复");
+      expect(reopened).toMatchObject({
+        id: teamDelivery.id,
+        eventId: teamDelivery.eventId,
+        attempts: 1,
+      });
+      await expect(
+        webhookStore.startSend(teamDelivery, 0, () => {
+          throw new Error("旧租约不应再次启动");
+        }),
+      ).resolves.toEqual({ outcome: "skip" });
+      await expect(webhookStore.startSend(reopened, 0, (value) => value)).resolves.toEqual({
+        outcome: "started",
+        value: webhookSecret("team"),
+      });
+      await webhookStore.settle(reopened, { kind: "delivered" });
+      await expect(webhookStore.claim({ owner: "after-settlement" })).resolves.toBeUndefined();
+      await expect(teamAccess.requireEnabled(accepted.teamId)).resolves.toBeUndefined();
+      await expect(claimQueue()).resolves.toHaveLength(1);
+      await expect(claimRun()).resolves.toMatchObject({ outcome: "claimed" });
       await expect(teams.listMembers({ scope: ownerScope })).resolves.toHaveLength(2);
       await expect(
         teams.dissolve({

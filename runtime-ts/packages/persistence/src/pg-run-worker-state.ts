@@ -54,7 +54,7 @@ import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { readRunSkillSnapshot } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
-import { readScheduledTasksGate } from "./pg-user-app-features.js";
+import { readScheduledTasksGate, teamRuntimeEnabled } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns, isSupersededUserAppRun } from "./pg-user-app-run-handoff.js";
 import {
   artifactWebhookPayload,
@@ -876,6 +876,24 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.scope.tenantId },
         async (client) => {
+          const scopeFeatures = await client.query<{
+            readonly kind: "personal" | "team";
+            readonly scheduled: boolean;
+          }>(
+            `SELECT tenant.kind, EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
+               WHERE occurrence.tenant_id=tenant.id AND occurrence.run_id=$2) AS scheduled
+               FROM tenants tenant WHERE tenant.id=$1`,
+            [input.scope.tenantId, input.scope.runId],
+          );
+          const featureScope = scopeFeatures.rows[0];
+          // 先拿功能锁，再拿 Thread、Run 和 Workspace 锁，避免策略变更排队时形成锁环。
+          if (featureScope?.kind === "team" && !(await teamRuntimeEnabled(client, true)))
+            return { outcome: "busy" } as const;
+          if (
+            featureScope?.scheduled === true &&
+            !(await readScheduledTasksGate(client, true)).enabled
+          )
+            return { outcome: "busy" } as const;
           const threadHead = await lockThreadExecutionHead(
             client,
             input.scope.tenantId,
@@ -904,9 +922,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             `SELECT ${aggregateColumns}, input.root_run_id, input.base_revision_id,
                     input.input_text, input.answer_text,
                     input.initial_projection, input.initial_projection_digest,
-                    input.context_through_sequence,
-                    EXISTS (SELECT 1 FROM scheduled_task_occurrences occurrence
-                      WHERE occurrence.tenant_id=r.tenant_id AND occurrence.run_id=r.id) AS scheduled
+                    input.context_through_sequence
                FROM runs r ${aggregateJoins}
               WHERE r.tenant_id=$1 AND r.id=$2
               FOR UPDATE OF r, w, input`,
@@ -918,8 +934,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (["succeeded", "failed", "cancelled"].includes(row.run_status)) {
             return { outcome: "terminal" } as const;
           }
-          if (row.scheduled === true && !(await readScheduledTasksGate(client, true)).enabled)
-            return { outcome: "busy" } as const;
           // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
           if (
             row.run_status === "queued" &&

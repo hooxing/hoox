@@ -23,7 +23,12 @@ import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { PgCoreRepositories } from "./pg-core-repositories.js";
 import { PgThreadInputRouting, type PgThreadInputRoutingOptions } from "./pg-thread-input.js";
-import { readScheduledTasksGate, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import {
+  readScheduledTasksGate,
+  requireTeamTenantRuntime,
+  teamTenantRuntimeEnabled,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { scheduleWorkerTenantAt, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import { withTenantTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
@@ -115,6 +120,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
         this.pool,
         input.scope,
         async (client) => {
+          await requireTeamTenantRuntime(client, input.scope.tenantId, false);
           if (!(await readScheduledTasksGate(client, false)).enabled)
             throw new UserAppFeatureDisabledError("scheduledTasks");
           const rows = await client.query<ScheduledTaskRow>(
@@ -141,6 +147,7 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
       throw new TypeError("定时任务请求摘要不匹配");
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        await requireTeamTenantRuntime(client, input.scope.tenantId, false);
         if (!(await readScheduledTasksGate(client, false)).enabled)
           throw new UserAppFeatureDisabledError("scheduledTasks");
         if (input.createdByRunId !== undefined) {
@@ -511,6 +518,7 @@ export class PgScheduledTaskDueConsumer {
 
   private async claimDue(tenantId: string): Promise<ClaimedOccurrence | undefined> {
     return withTenantTransaction(this.pool, { tenantId }, async (client) => {
+      if (!(await teamTenantRuntimeEnabled(client, tenantId, false))) return undefined;
       const { enabled, resumed_at: resumedAt } = await readScheduledTasksGate(client, true);
       if (!enabled) return undefined;
       const claimId = randomUUID();
@@ -670,6 +678,7 @@ export class PgScheduledTaskDueConsumer {
 
   private async fail(claim: ClaimedOccurrence, code: string, terminal: boolean): Promise<void> {
     await withTenantTransaction(this.pool, { tenantId: claim.tenantId }, async (client) => {
+      if (!(await teamTenantRuntimeEnabled(client, claim.tenantId, false))) return;
       if (!(await readScheduledTasksGate(client, false)).enabled) return;
       const failed = await client.query(
         `UPDATE scheduled_task_occurrences SET state='failed',failure_code=$3,dispatch_claim_id=NULL,

@@ -82,6 +82,7 @@ export interface ApiDependencies {
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;
   readonly teamInvitations?: TeamInvitationPort;
+  readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly personalizations?: PersonalizationSettingsPort;
   readonly scheduledTasks?: ScheduledTaskManagementPort;
   readonly threadForks?: ThreadForkPort;

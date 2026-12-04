@@ -170,7 +170,12 @@ export class PgWorkerTenantAssignments {
           // 租约过期后可能已被新 Worker 接管；迟到 settle 不能覆盖新 generation。
           if (locked.rowCount !== 1) return false;
           const pending = await client.query<{ readonly next_attempt_at: Date | string | null }>(
-            `SELECT min(candidate.next_attempt_at) AS next_attempt_at
+            `SELECT CASE WHEN (SELECT tenant.kind='team' AND NOT feature.teams
+                                   FROM tenants tenant CROSS JOIN public_user_app_features feature
+                                  WHERE tenant.id=$1)
+                     AND count(candidate.next_attempt_at)>0
+                     THEN greatest(min(candidate.next_attempt_at),statement_timestamp()+interval '1 minute')
+                     ELSE min(candidate.next_attempt_at) END AS next_attempt_at
                FROM (
                  SELECT CASE
                           WHEN outbox.state='ready' THEN greatest(

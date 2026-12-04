@@ -269,6 +269,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
+          teamRuntimeAccess: persistence.teamRuntimeAccess,
           ...(persistence.teamCollaboration === undefined
             ? {}
             : { teamCollaboration: persistence.teamCollaboration }),

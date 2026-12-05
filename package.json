@@ -108,6 +108,7 @@
   "pnpm": {
     "overrides": {
       "exceljs>uuid": "11.1.1",
+      "exceljs>unzipper": "0.12.5",
       "brace-expansion@5.0.8": "5.0.12",
       "fast-uri@3.1.4": "3.1.9",
       "fast-uri@4.1.1": "4.2.3",
@@ -116,6 +117,7 @@
       "@cubesandbox/sdk>undici": "6.29.1",
       "e2b>undici8": "npm:undici@8.12.2",
       "e2b>glob": "14.0.6",
+      "archiver-utils>glob": "14.0.6",
       "glob@14.0.6>minimatch": "11.0.10",
       "zod@>=4.0.0 <5.0.0": "4.6.6",
       "e2b>tar": "8.0.2",

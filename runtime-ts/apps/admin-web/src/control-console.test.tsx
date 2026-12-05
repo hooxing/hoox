@@ -8,12 +8,14 @@ import type {
   RuntimeToolName,
 } from "@hoox/protocol";
 import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError, SkillAdminApi } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
+import { AdminControlConsole } from "./control-console.js";
 import { settle } from "./testing/query-client-registry.js";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -1902,6 +1904,9 @@ describe("统一平台管理导航", () => {
       overview: vi.fn(async () => {
         throw new Error("database unavailable");
       }),
+      listPiModelCatalogProviders: vi.fn(async () => {
+        throw new Error("control api unavailable");
+      }),
     };
     const container = document.createElement("div");
     document.body.append(container);
@@ -2014,6 +2019,266 @@ describe("统一平台管理导航", () => {
 
     const actorPill = container.querySelector(".platform-operator");
     expect(actorPill?.textContent).toContain("管理员");
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("用户搜索不清空当前列表、不触发概览请求，且状态更新仅刷新一次用户列表", async () => {
+    const api = fixture();
+    const initialPage = await api.listUsers();
+    vi.mocked(api.listUsers).mockClear();
+    let resolveSearch:
+      | ((value: Awaited<ReturnType<AdminControlApiContract["listUsers"]>>) => void)
+      | undefined;
+    const aliceUser = {
+      userId: "user_alice",
+      email: "alice@example.com",
+      displayName: "林知夏",
+      status: "active" as const,
+      createdAt: "2026-08-19T00:00:00.000Z",
+      lastActiveAt: "2026-08-21T00:00:00.000Z",
+      activeSessions: 1,
+      conversationCount: 2,
+      runCount: 4,
+    };
+    const filteredPage = {
+      total: 1,
+      items: [aliceUser],
+    };
+    vi.mocked(api.listUsers).mockImplementation(async (input) => {
+      if (input?.query === "alice") {
+        return new Promise((resolve) => {
+          resolveSearch = resolve;
+        });
+      }
+      return initialPage;
+    });
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    const overviewAfterOverviewTab = vi.mocked(api.overview).mock.calls.length;
+    const auditsAfterOverviewTab = vi.mocked(api.listAudits).mock.calls.length;
+
+    act(() => navigationItem(container, "用户管理").click());
+    await settle();
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
+    expect(vi.mocked(api.listUsers)).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("customer@example.com");
+
+    const searchInput = requiredControl(
+      container.querySelector<HTMLInputElement>('input[aria-label="搜索用户"]'),
+      "搜索用户",
+    );
+    act(() => {
+      changeControl(searchInput, "alice");
+      container
+        .querySelector<HTMLFormElement>(".user-search")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await act(async () => Promise.resolve());
+
+    // 搜索进行中保留上一份用户列表，不退回空态占位，也不重拉 overview。
+    expect(container.textContent).toContain("customer@example.com");
+    expect(container.textContent).not.toContain("连接后台控制服务后显示真实用户目录");
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
+
+    await act(async () => {
+      resolveSearch?.(filteredPage);
+      await Promise.resolve();
+    });
+    await settle();
+    expect(container.textContent).toContain("alice@example.com");
+    expect(vi.mocked(api.listUsers)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.listUsers)).toHaveBeenLastCalledWith({ query: "alice", limit: 100 });
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
+
+    // 停用用户只触发一次 users 失效刷新，不立刻拉取非当前视图的 overview/audits。
+    vi.mocked(api.listUsers).mockResolvedValueOnce({
+      ...filteredPage,
+      items: [{ ...aliceUser, status: "disabled", activeSessions: 0 }],
+    });
+    const disableButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "停用",
+    );
+    if (disableButton === undefined) throw new Error("停用按钮缺失");
+    act(() => disableButton.click());
+    const confirmButton = container.querySelector<HTMLButtonElement>(
+      '.user-status-confirm button[type="submit"]',
+    );
+    if (confirmButton === null) throw new Error("确认停用按钮缺失");
+    await act(async () => confirmButton.click());
+    await settle();
+
+    expect(vi.mocked(api.updateUserStatus)).toHaveBeenCalledExactlyOnceWith("user_alice", {
+      status: "disabled",
+    });
+    expect(vi.mocked(api.listUsers)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
+    expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(auditsAfterOverviewTab);
+    expect(container.textContent).toContain("已停用");
+
+    // 切回概览驾驶舱时，先前失效的 overview 与 audits 按需各刷新一次。
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab + 1);
+    expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(auditsAfterOverviewTab + 1);
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("控制面各标签页切换复用缓存，操作后仅刷新受影响查询不二次拉取", async () => {
+    const api = fixture();
+    const revision = modelRevision("deepseek", "untested");
+    vi.mocked(api.overview).mockResolvedValue({
+      ...overview,
+      activeModel: { ...revision, status: "active" },
+    });
+    vi.mocked(api.listModelProviders).mockResolvedValue([revision]);
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+    const overviewAfterStart = vi.mocked(api.overview).mock.calls.length;
+
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 1);
+    expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(1);
+
+    // 切换数据运营、记忆服务、运行设置、模型服务均复用 fresh overview 缓存。
+    act(() => navigationItem(container, "数据运营").click());
+    await settle();
+    act(() => navigationItem(container, "记忆服务").click());
+    await settle();
+    act(() => navigationItem(container, "运行设置").click());
+    await settle();
+    act(() => navigationItem(container, "模型服务").click());
+    await settle();
+
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 1);
+    expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.listPiModelCatalogProviders)).toHaveBeenCalledTimes(1);
+
+    // 在模型服务执行测试连接：仅刷新 overview 与 model-providers 各一次，不二次拉取也不重拉模型目录。
+    const probeButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "测试已保存配置",
+    );
+    if (probeButton === undefined) throw new Error("测试已保存配置按钮缺失");
+    await act(async () => probeButton.click());
+    await settle();
+
+    expect(vi.mocked(api.probe)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 2);
+    expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.listPiModelCatalogProviders)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(1);
+
+    // 切到运行设置并保存：只刷新 overview 一次，不重拉 model-providers。
+    act(() => navigationItem(container, "运行设置").click());
+    await settle();
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 2);
+    expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
+    const saveSettingsButton = container.querySelector<HTMLButtonElement>(
+      'form button[type="submit"]',
+    );
+    if (saveSettingsButton === null) throw new Error("运行设置保存按钮缺失");
+    await act(async () => saveSettingsButton.click());
+    await settle();
+
+    expect(vi.mocked(api.saveRuntimeSettingsConfiguration)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 3);
+    expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
+
+    // 切到操作审计：拉取 100 条审计，不触发 overview 请求。
+    act(() => navigationItem(container, "操作审计").click());
+    await settle();
+    expect(vi.mocked(api.listAudits)).toHaveBeenLastCalledWith(100);
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 3);
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("identity 视图走标准 useQuery，保存与显式刷新均不二次拉取且不触发 overview", async () => {
+    const api = fixture();
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: 10_000 },
+      },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <AdminControlConsole view="identity" api={api} />
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+
+    expect(vi.mocked(api.getIdentityConfiguration)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.overview)).not.toHaveBeenCalled();
+
+    const saveButton = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (saveButton === null) throw new Error("身份配置保存按钮缺失");
+    await act(async () => saveButton.click());
+    await settle();
+
+    expect(vi.mocked(api.updateIdentityConfiguration)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.getIdentityConfiguration)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.overview)).not.toHaveBeenCalled();
+
+    const refreshButton = container.querySelector<HTMLButtonElement>(".refresh-button");
+    if (refreshButton === null) throw new Error("刷新按钮缺失");
+    await act(async () => refreshButton.click());
+    await settle();
+
+    expect(vi.mocked(api.getIdentityConfiguration)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(api.overview)).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("错误横幅支持关闭，并在手动刷新后重新拉取恢复", async () => {
+    const api = fixture();
+    vi.mocked(api.overview).mockRejectedValue(new AdminApiError("控制服务暂不可用。", 503, true));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    act(() => navigationItem(container, "记忆服务").click());
+    await settle();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("控制服务暂不可用");
+
+    const closeButton = [
+      ...container.querySelectorAll<HTMLButtonElement>(".error-banner button"),
+    ].find((item) => item.textContent?.trim() === "关闭");
+    if (closeButton === undefined) throw new Error("错误横幅关闭按钮缺失");
+    act(() => closeButton.click());
+    expect(container.querySelector(".error-banner")).toBeNull();
+
+    vi.mocked(api.overview).mockResolvedValue(overview);
+    const refreshButton = container.querySelector<HTMLButtonElement>(".refresh-button");
+    if (refreshButton === null) throw new Error("刷新按钮缺失");
+    await act(async () => refreshButton.click());
+    await settle();
+    expect(container.querySelector(".error-banner")).toBeNull();
+    expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
 
     act(() => root.unmount());
     container.remove();

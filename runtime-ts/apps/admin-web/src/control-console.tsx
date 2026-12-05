@@ -1,18 +1,16 @@
 import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
-  IdentityAdminConfigurationDto,
   ModelProviderModelConfigurationDto,
   ModelProviderRevisionDto,
   PiModelCatalogModelDto,
   PiModelCatalogProviderDto,
-  PlatformUserPageDto,
   RuntimeSettingsConfigurationDto,
   RuntimeToolName,
 } from "@hoox/protocol";
 import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
-import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminControlApi, type AdminControlApiContract } from "./control-api.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
@@ -1326,6 +1324,20 @@ function RuntimeSettingsWorkspace({
           </div>
           <label htmlFor="runtime-title-model">会话标题模型</label>
           <select
+            key={
+              selectedTitle?.enabled !== true ||
+              titleProviders.some(
+                (item) =>
+                  item.configuration.providerKey === selectedTitle.providerKey &&
+                  item.revision === selectedTitle.providerRevision &&
+                  item.configuration.models.some(
+                    (model) =>
+                      model.id === selectedTitle.modelId && model.enabled && model.maxTokens >= 32,
+                  ),
+              )
+                ? "loaded"
+                : "pending"
+            }
             id="runtime-title-model"
             name="titleGeneration"
             defaultValue={
@@ -1398,6 +1410,25 @@ function RuntimeSettingsWorkspace({
   );
 }
 
+const localPiModelCatalogProviders = listLocalPiModelCatalogProviders();
+const emptyModelProviders: readonly ModelProviderRevisionDto[] = [];
+const emptyAudits: readonly ControlAuditEventDto[] = [];
+
+const controlQueryKeys = {
+  overview: ["admin-control", "overview"] as const,
+  modelProviders: ["admin-control", "model-providers"] as const,
+  audits: (limit?: number) =>
+    limit === undefined
+      ? (["admin-control", "audits"] as const)
+      : (["admin-control", "audits", limit] as const),
+  modelCatalogProviders: ["admin-control", "model-catalog-providers"] as const,
+  users: (query?: string) =>
+    query === undefined
+      ? (["admin-control", "users"] as const)
+      : (["admin-control", "users", query] as const),
+  identity: ["admin-control", "identity"] as const,
+};
+
 export function AdminControlConsole({
   view,
   api = defaultControlApi,
@@ -1408,102 +1439,151 @@ export function AdminControlConsole({
   readonly onNavigate?: ((path: string) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
-  const [overview, setOverview] = useState<AdminControlOverviewDto>();
-  const [items, setItems] = useState<readonly ModelProviderRevisionDto[]>([]);
-  const [audits, setAudits] = useState<readonly ControlAuditEventDto[]>([]);
-  const [catalogProviders, setCatalogProviders] = useState<readonly PiModelCatalogProviderDto[]>(
-    listLocalPiModelCatalogProviders,
-  );
-  const [users, setUsers] = useState<PlatformUserPageDto>();
-  const [identity, setIdentity] = useState<IdentityAdminConfigurationDto>();
   const [userQuery, setUserQuery] = useState("");
-  const [error, setError] = useState<string>();
+  const [operationError, setOperationError] = useState<{
+    readonly view: ControlView;
+    readonly message: string;
+  }>();
+  const [dismissedErrorKey, setDismissedErrorKey] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const refreshSequence = useRef(0);
 
-  const refresh = useCallback(async () => {
-    const sequence = refreshSequence.current + 1;
-    refreshSequence.current = sequence;
-    try {
-      const [nextOverview, nextItems, nextAudits, nextCatalogProviders, nextUsers, nextIdentity] =
-        await Promise.all([
-          view === "identity"
-            ? Promise.resolve(undefined)
-            : queryClient.fetchQuery({
-                queryKey: ["admin-control", "overview", view],
-                queryFn: () => api.overview(),
-                staleTime: 0,
-              }),
-          view === "models" || view === "settings"
-            ? queryClient.fetchQuery({
-                queryKey: ["admin-control", "model-providers"],
-                queryFn: () => api.listModelProviders(),
-                staleTime: 0,
-              })
-            : Promise.resolve([]),
-          view === "overview" || view === "audits"
-            ? queryClient.fetchQuery({
-                queryKey: ["admin-control", "audits", view === "overview" ? 50 : 100],
-                queryFn: () => api.listAudits(view === "overview" ? 50 : 100),
-                staleTime: 0,
-              })
-            : Promise.resolve([]),
-          view === "models"
-            ? queryClient.fetchQuery({
-                queryKey: ["admin-control", "model-catalog-providers"],
-                queryFn: () => api.listPiModelCatalogProviders(),
-              })
-            : Promise.resolve([]),
-          view === "users"
-            ? queryClient.fetchQuery({
-                queryKey: ["admin-control", "users", userQuery],
-                queryFn: () =>
-                  api.listUsers({
-                    ...(userQuery.length === 0 ? {} : { query: userQuery }),
-                    limit: 100,
-                  }),
-                staleTime: 0,
-              })
-            : Promise.resolve(undefined),
-          view === "identity" ? api.getIdentityConfiguration() : Promise.resolve(undefined),
-        ]);
-      // 模块切换时旧请求可能晚于新请求返回；过期响应不能覆盖当前模块的数据。
-      if (sequence !== refreshSequence.current) return;
-      if (nextOverview !== undefined) setOverview(nextOverview);
-      setItems(nextItems);
-      setAudits(nextAudits);
-      if (view === "models") setCatalogProviders(nextCatalogProviders);
-      if (view === "users") setUsers(nextUsers);
-      if (view === "identity") setIdentity(nextIdentity);
-      setError(undefined);
-    } catch (reason) {
-      if (sequence !== refreshSequence.current) return;
-      setError(adminErrorMessage(reason));
-    }
-  }, [api, queryClient, userQuery, view]);
+  const needsOverview =
+    view === "overview" ||
+    view === "analytics" ||
+    view === "settings" ||
+    view === "models" ||
+    view === "memory";
+  const needsModelProviders = view === "models" || view === "settings";
+  const needsAudits = view === "overview" || view === "audits";
+  const auditLimit = view === "overview" ? 50 : 100;
+  const needsCatalogProviders = view === "models";
+  const needsUsers = view === "users";
+  const needsIdentity = view === "identity";
 
-  useEffect(() => {
-    setItems([]);
-    void refresh();
-  }, [refresh]);
+  const overviewQuery = useQuery({
+    queryKey: controlQueryKeys.overview,
+    queryFn: () => api.overview(),
+    enabled: needsOverview,
+  });
+  const modelProvidersQuery = useQuery({
+    queryKey: controlQueryKeys.modelProviders,
+    queryFn: () => api.listModelProviders(),
+    enabled: needsModelProviders,
+  });
+  const auditsQuery = useQuery({
+    queryKey: controlQueryKeys.audits(auditLimit),
+    queryFn: () => api.listAudits(auditLimit),
+    enabled: needsAudits,
+  });
+  const catalogProvidersQuery = useQuery({
+    queryKey: controlQueryKeys.modelCatalogProviders,
+    queryFn: () => api.listPiModelCatalogProviders(),
+    enabled: needsCatalogProviders,
+  });
+  const usersQuery = useQuery({
+    queryKey: controlQueryKeys.users(userQuery),
+    queryFn: () =>
+      api.listUsers({
+        ...(userQuery.length === 0 ? {} : { query: userQuery }),
+        limit: 100,
+      }),
+    enabled: needsUsers,
+    // 搜索条件变更期间保留当前列表，避免退回空态占位文案。
+    placeholderData: keepPreviousData,
+  });
+  const identityQuery = useQuery({
+    queryKey: controlQueryKeys.identity,
+    queryFn: () => api.getIdentityConfiguration(),
+    enabled: needsIdentity,
+  });
 
-  const performOperation = async (work: () => Promise<unknown>): Promise<boolean> => {
+  const overview = overviewQuery.data;
+  const items = modelProvidersQuery.data ?? emptyModelProviders;
+  const audits = auditsQuery.data ?? emptyAudits;
+  const catalogProviders = catalogProvidersQuery.data ?? localPiModelCatalogProviders;
+  const users = usersQuery.data;
+  const identity = identityQuery.data;
+
+  const activeQueryErrorEntry =
+    needsOverview && overviewQuery.isError
+      ? {
+          key: `${view}:overview:${overviewQuery.errorUpdatedAt}:${overviewQuery.errorUpdateCount}`,
+          error: overviewQuery.error,
+        }
+      : needsModelProviders && modelProvidersQuery.isError
+        ? {
+            key: `${view}:model-providers:${modelProvidersQuery.errorUpdatedAt}:${modelProvidersQuery.errorUpdateCount}`,
+            error: modelProvidersQuery.error,
+          }
+        : needsAudits && auditsQuery.isError
+          ? {
+              key: `${view}:audits:${auditLimit}:${auditsQuery.errorUpdatedAt}:${auditsQuery.errorUpdateCount}`,
+              error: auditsQuery.error,
+            }
+          : needsCatalogProviders && catalogProvidersQuery.isError
+            ? {
+                key: `${view}:catalog:${catalogProvidersQuery.errorUpdatedAt}:${catalogProvidersQuery.errorUpdateCount}`,
+                error: catalogProvidersQuery.error,
+              }
+            : needsUsers && usersQuery.isError
+              ? {
+                  key: `${view}:users:${userQuery}:${usersQuery.errorUpdatedAt}:${usersQuery.errorUpdateCount}`,
+                  error: usersQuery.error,
+                }
+              : needsIdentity && identityQuery.isError
+                ? {
+                    key: `${view}:identity:${identityQuery.errorUpdatedAt}:${identityQuery.errorUpdateCount}`,
+                    error: identityQuery.error,
+                  }
+                : undefined;
+
+  const currentOperationError = operationError?.view === view ? operationError.message : undefined;
+  const visibleQueryError =
+    activeQueryErrorEntry !== undefined && dismissedErrorKey !== activeQueryErrorEntry.key
+      ? adminErrorMessage(activeQueryErrorEntry.error)
+      : undefined;
+  const error = currentOperationError ?? visibleQueryError;
+
+  const refresh = async () => {
+    setOperationError(undefined);
+    setDismissedErrorKey(undefined);
+    const refetches: Promise<unknown>[] = [];
+    if (needsOverview) refetches.push(overviewQuery.refetch());
+    if (needsModelProviders) refetches.push(modelProvidersQuery.refetch());
+    if (needsAudits) refetches.push(auditsQuery.refetch());
+    if (needsCatalogProviders) refetches.push(catalogProvidersQuery.refetch());
+    if (needsUsers) refetches.push(usersQuery.refetch());
+    if (needsIdentity) refetches.push(identityQuery.refetch());
+    await Promise.all(refetches);
+  };
+
+  const performOperation = async (
+    work: () => Promise<unknown>,
+    invalidateQueryKeys: readonly (readonly unknown[])[],
+  ): Promise<boolean> => {
     setBusy(true);
     try {
       await work();
-      await queryClient.invalidateQueries({ queryKey: ["admin-control"] });
-      await refresh();
+      setOperationError(undefined);
+      setDismissedErrorKey(undefined);
+      // 仅失效受影响查询：当前激活视图刷新一次，未激活视图仅标脏待切换时按需重拉。
+      await Promise.all(
+        invalidateQueryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
       return true;
     } catch (reason) {
       // 失败时保留输入与原并发检查值；用户显式刷新后才能基于新配置继续编辑。
-      setError(adminErrorMessage(reason));
+      setOperationError({ view, message: adminErrorMessage(reason) });
       return false;
     } finally {
       setBusy(false);
     }
   };
-  const operation = async (work: () => Promise<unknown>): Promise<void> => {
-    await performOperation(work);
+  const operation = async (
+    work: () => Promise<unknown>,
+    invalidateQueryKeys: readonly (readonly unknown[])[],
+  ): Promise<void> => {
+    await performOperation(work, invalidateQueryKeys);
   };
 
   return (
@@ -1544,20 +1624,29 @@ export function AdminControlConsole({
             <strong>操作未完成</strong>
             {error}
           </span>
-          <button type="button" className="quiet-button" onClick={() => setError(undefined)}>
+          <button
+            type="button"
+            className="quiet-button"
+            onClick={() => {
+              setOperationError(undefined);
+              if (activeQueryErrorEntry !== undefined) {
+                setDismissedErrorKey(activeQueryErrorEntry.key);
+              }
+            }}
+          >
             关闭
           </button>
         </div>
       )}
       {view === "overview" ? (
         overview === undefined ? (
-          error === undefined ? (
-            <p className="empty-state large">正在加载控制面…</p>
-          ) : (
+          overviewQuery.isError ? (
             <ControlDataUnavailable
               title="运营数据暂不可用"
               description="后台控制服务尚未连接 PostgreSQL；配置说明仍可浏览，但真实用户、对话和运行统计无法读取。"
             />
+          ) : (
+            <p className="empty-state large">正在加载控制面…</p>
           )
         ) : (
           <Overview
@@ -1569,13 +1658,13 @@ export function AdminControlConsole({
         )
       ) : view === "analytics" ? (
         overview === undefined ? (
-          error === undefined ? (
-            <p className="empty-state large">正在加载运营数据…</p>
-          ) : (
+          overviewQuery.isError ? (
             <ControlDataUnavailable
               title="真实统计暂不可用"
               description="统计直接来自 PostgreSQL 受限聚合投影；请检查部署网络和后台控制服务后重试。"
             />
+          ) : (
+            <p className="empty-state large">正在加载运营数据…</p>
           )
         ) : (
           <>
@@ -1590,14 +1679,22 @@ export function AdminControlConsole({
           busy={busy}
           onSearch={setUserQuery}
           onStatusChange={(userId, status) =>
-            performOperation(() => api.updateUserStatus(userId, { status }))
+            performOperation(
+              () => api.updateUserStatus(userId, { status }),
+              [controlQueryKeys.users(), controlQueryKeys.overview, controlQueryKeys.audits()],
+            )
           }
         />
       ) : view === "identity" ? (
         <IdentityConfigurationPanel
           {...(identity === undefined ? {} : { value: identity })}
           busy={busy}
-          onSave={(input) => operation(() => api.updateIdentityConfiguration(input))}
+          onSave={(input) =>
+            operation(
+              () => api.updateIdentityConfiguration(input),
+              [controlQueryKeys.identity, controlQueryKeys.audits()],
+            )
+          }
         />
       ) : view === "audits" ? (
         <div className="audit-workspace">
@@ -1617,30 +1714,32 @@ export function AdminControlConsole({
           models={items}
           busy={busy}
           onSave={(form) =>
-            operation(() =>
-              api.saveRuntimeSettingsConfiguration({
-                toolCallingMode: form.get("toolCallingMode") === "ptc" ? "ptc" : "native",
-                compactionEnabled: form.has("compactionEnabled"),
-                ...(value(form, "titleGeneration") === "deployment"
-                  ? {}
-                  : {
-                      titleGeneration:
-                        value(form, "titleGeneration") === "disabled"
-                          ? { enabled: false as const }
-                          : (JSON.parse(value(form, "titleGeneration")) as NonNullable<
-                              RuntimeSettingsConfigurationDto["titleGeneration"]
-                            >),
-                    }),
-                enabledTools: form.getAll("enabledTools") as RuntimeToolName[],
-                workerMaxConcurrentRuns: number(form, "workerMaxConcurrentRuns"),
-                userMaxConcurrentRunsPerTenant: number(form, "userMaxConcurrentRunsPerTenant"),
-                compactionSoftLimitPercent: number(form, "compactionSoftLimitPercent"),
-                compactionTargetPercent: number(form, "compactionTargetPercent"),
-                compactionRecentUserTokens: number(form, "compactionRecentUserTokens"),
-                compactionMaxOutputTokens: number(form, "compactionMaxOutputTokens"),
-                compactionTimeoutMs: number(form, "compactionTimeoutMs"),
-                expectedGeneration: number(form, "expectedGeneration"),
-              }),
+            operation(
+              () =>
+                api.saveRuntimeSettingsConfiguration({
+                  toolCallingMode: form.get("toolCallingMode") === "ptc" ? "ptc" : "native",
+                  compactionEnabled: form.has("compactionEnabled"),
+                  ...(value(form, "titleGeneration") === "deployment"
+                    ? {}
+                    : {
+                        titleGeneration:
+                          value(form, "titleGeneration") === "disabled"
+                            ? { enabled: false as const }
+                            : (JSON.parse(value(form, "titleGeneration")) as NonNullable<
+                                RuntimeSettingsConfigurationDto["titleGeneration"]
+                              >),
+                      }),
+                  enabledTools: form.getAll("enabledTools") as RuntimeToolName[],
+                  workerMaxConcurrentRuns: number(form, "workerMaxConcurrentRuns"),
+                  userMaxConcurrentRunsPerTenant: number(form, "userMaxConcurrentRunsPerTenant"),
+                  compactionSoftLimitPercent: number(form, "compactionSoftLimitPercent"),
+                  compactionTargetPercent: number(form, "compactionTargetPercent"),
+                  compactionRecentUserTokens: number(form, "compactionRecentUserTokens"),
+                  compactionMaxOutputTokens: number(form, "compactionMaxOutputTokens"),
+                  compactionTimeoutMs: number(form, "compactionTimeoutMs"),
+                  expectedGeneration: number(form, "expectedGeneration"),
+                }),
+              [controlQueryKeys.overview, controlQueryKeys.audits()],
             )
           }
         />
@@ -1651,42 +1750,62 @@ export function AdminControlConsole({
             busy={busy}
             catalogProviders={catalogProviders}
             {...(overview === undefined ? {} : { overview })}
-            controlUnavailable={overview === undefined && error !== undefined}
+            controlUnavailable={overview === undefined && overviewQuery.isError}
             revisions={items}
             onCreate={(form, models, defaultModelId) =>
-              performOperation(() =>
-                api.saveModelConfiguration({
-                  expectedGeneration: number(form, "expectedGeneration"),
-                  providerKey: value(form, "providerKey"),
-                  displayName: value(form, "displayName"),
-                  protocol: "openai-compatible",
-                  baseUrl: value(form, "baseUrl"),
-                  defaultModelId,
-                  models,
-                  ...(secretValue(form, "apiKey") === ""
-                    ? { reuseCredentialFromRevision: number(form, "reuseCredentialFromRevision") }
-                    : { apiKey: secretValue(form, "apiKey") }),
-                }),
+              performOperation(
+                () =>
+                  api.saveModelConfiguration({
+                    expectedGeneration: number(form, "expectedGeneration"),
+                    providerKey: value(form, "providerKey"),
+                    displayName: value(form, "displayName"),
+                    protocol: "openai-compatible",
+                    baseUrl: value(form, "baseUrl"),
+                    defaultModelId,
+                    models,
+                    ...(secretValue(form, "apiKey") === ""
+                      ? {
+                          reuseCredentialFromRevision: number(form, "reuseCredentialFromRevision"),
+                        }
+                      : { apiKey: secretValue(form, "apiKey") }),
+                  }),
+                [
+                  controlQueryKeys.overview,
+                  controlQueryKeys.modelProviders,
+                  controlQueryKeys.audits(),
+                ],
               )
             }
             onTest={(revision) =>
-              performOperation(() =>
-                api.probe(
-                  "model-providers",
-                  revision.configuration.providerKey,
-                  revision.revision,
-                  { expectedVersionToken: revision.versionToken },
-                ),
+              performOperation(
+                () =>
+                  api.probe(
+                    "model-providers",
+                    revision.configuration.providerKey,
+                    revision.revision,
+                    { expectedVersionToken: revision.versionToken },
+                  ),
+                [
+                  controlQueryKeys.overview,
+                  controlQueryKeys.modelProviders,
+                  controlQueryKeys.audits(),
+                ],
               )
             }
             onActivate={(revision) =>
-              performOperation(() =>
-                api.publish(
-                  "model-providers",
-                  revision.configuration.providerKey,
-                  revision.revision,
-                  { expectedVersionToken: revision.versionToken },
-                ),
+              performOperation(
+                () =>
+                  api.publish(
+                    "model-providers",
+                    revision.configuration.providerKey,
+                    revision.revision,
+                    { expectedVersionToken: revision.versionToken },
+                  ),
+                [
+                  controlQueryKeys.overview,
+                  controlQueryKeys.modelProviders,
+                  controlQueryKeys.audits(),
+                ],
               )
             }
           />
@@ -1699,31 +1818,33 @@ export function AdminControlConsole({
             activeMemory={overview?.activeMemory}
             available={overview !== undefined}
             onSave={(form) =>
-              operation(() =>
-                api.saveMemoryConfiguration({
-                  expectedGeneration: overview?.generation ?? 0,
-                  providerKey: overview?.activeMemory?.configuration.providerKey ?? "mem0",
-                  displayName: value(form, "displayName"),
-                  providerKind: "mem0",
-                  baseUrl: value(form, "baseUrl"),
-                  apiSecretRef:
-                    value(form, "apiKey") ||
-                    overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                      ? "managed:memory-api"
-                      : "deployment:memory-api",
-                  scopeSecretRef:
-                    value(form, "apiKey") ||
-                    overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                      ? "platform:memory-scope"
-                      : "deployment:memory-scope",
-                  ...(value(form, "apiKey")
-                    ? { apiKey: value(form, "apiKey") }
-                    : overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                      ? { reuseCredentialFromRevision: overview.activeMemory.revision }
-                      : {}),
-                  requestTimeoutMs: number(form, "requestTimeoutMs"),
-                  enabled: form.get("enabled") === "on",
-                }),
+              operation(
+                () =>
+                  api.saveMemoryConfiguration({
+                    expectedGeneration: overview?.generation ?? 0,
+                    providerKey: overview?.activeMemory?.configuration.providerKey ?? "mem0",
+                    displayName: value(form, "displayName"),
+                    providerKind: "mem0",
+                    baseUrl: value(form, "baseUrl"),
+                    apiSecretRef:
+                      value(form, "apiKey") ||
+                      overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
+                        ? "managed:memory-api"
+                        : "deployment:memory-api",
+                    scopeSecretRef:
+                      value(form, "apiKey") ||
+                      overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
+                        ? "platform:memory-scope"
+                        : "deployment:memory-scope",
+                    ...(value(form, "apiKey")
+                      ? { apiKey: value(form, "apiKey") }
+                      : overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
+                        ? { reuseCredentialFromRevision: overview.activeMemory.revision }
+                        : {}),
+                    requestTimeoutMs: number(form, "requestTimeoutMs"),
+                    enabled: form.get("enabled") === "on",
+                  }),
+                [controlQueryKeys.overview, controlQueryKeys.audits()],
               )
             }
           />

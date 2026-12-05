@@ -192,12 +192,31 @@ describe("PostgreSQL 平台品牌", () => {
     const position = migrations.findIndex((migration) => migration.name === "platform_branding");
     expect(position).toBeGreaterThan(0);
     const directory = await mkdtemp(join(tmpdir(), "hoox-branding-migrations-"));
-    const testSecurity = { ...security, schema: migrationSchema, directory };
-    const migrationPool = rolePool(roles.migratorRole, migrationSchema);
+    const migrationRole = `it_brand_mg_${suffix}`;
+    const migrationPassword = randomBytes(24).toString("hex");
+    const testSecurity = {
+      ...security,
+      migratorRole: migrationRole,
+      schema: migrationSchema,
+      directory,
+    };
+    const migrationUrl = new URL(bootstrapUrl!);
+    migrationUrl.username = migrationRole;
+    migrationUrl.password = migrationPassword;
+    const migrationPool = createPostgresPool({
+      connectionString: migrationUrl.toString(),
+      schema: migrationSchema,
+    });
     const runtimeMigrationPool = rolePool(roles.runtimeRole, migrationSchema);
+    const database = decodeURIComponent(new URL(bootstrapUrl!).pathname.slice(1)).replaceAll(
+      '"',
+      '""',
+    );
     try {
       await administrator.query(
-        `CREATE SCHEMA "${migrationSchema}" AUTHORIZATION "${roles.migratorRole}"`,
+        `CREATE ROLE "${migrationRole}" LOGIN PASSWORD '${migrationPassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+         GRANT CONNECT ON DATABASE "${database}" TO "${migrationRole}";
+         CREATE SCHEMA "${migrationSchema}" AUTHORIZATION "${migrationRole}"`,
       );
       for (const migration of migrations.slice(0, position + 1)) {
         const prefix = String(migration.version).padStart(4, "0");
@@ -227,6 +246,9 @@ describe("PostgreSQL 平台品牌", () => {
     } finally {
       await Promise.all([runtimeMigrationPool.end(), migrationPool.end()]);
       await administrator.query(`DROP SCHEMA IF EXISTS "${migrationSchema}" CASCADE`);
+      await administrator.query(
+        `REVOKE CONNECT ON DATABASE "${database}" FROM "${migrationRole}"; DROP ROLE "${migrationRole}"`,
+      );
       await rm(directory, { recursive: true, force: true });
     }
   });

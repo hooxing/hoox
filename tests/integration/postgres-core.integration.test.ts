@@ -774,14 +774,36 @@ interface IsolatedMigrationTarget {
     readonly adminControlRole: string;
     readonly webhookDispatcherRole: string;
     readonly schema: string;
+    readonly directory?: string;
   };
   readonly webhookDispatcherConnectionString: string;
   readonly runtimeConnectionString: string;
   close(): Promise<void>;
 }
 
-async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMigrationTarget> {
+async function createIsolatedMigrationTarget(
+  suffix: string,
+  options: { readonly throughVersion?: number } = {},
+): Promise<IsolatedMigrationTarget> {
   isolatedMigrationCounter += 1;
+  const migrationDirectory =
+    options.throughVersion === undefined
+      ? undefined
+      : await mkdtemp(join(tmpdir(), "hoox-isolated-migrations-through-"));
+  const migrations = await loadMigrations();
+  if (migrationDirectory !== undefined) {
+    for (const migration of migrations.filter(
+      (entry) => entry.version <= options.throughVersion!,
+    )) {
+      const prefix = String(migration.version).padStart(4, "0");
+      for (const direction of ["up", "down"] as const) {
+        await copyFile(
+          join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+          join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        );
+      }
+    }
+  }
   const isolatedSuffix = `${process.pid}_${isolatedMigrationCounter}`;
   const isolatedRole = `it_mg_${isolatedSuffix}`;
   const isolatedPublisherRole = `it_pub_${isolatedSuffix}`;
@@ -840,6 +862,7 @@ async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMi
       adminControlRole: isolatedAdminControlRole,
       webhookDispatcherRole: isolatedWebhookDispatcherRole,
       schema: isolatedSchema,
+      ...(migrationDirectory === undefined ? {} : { directory: migrationDirectory }),
     },
     webhookDispatcherConnectionString: isolatedWebhookDispatcherUrl.toString(),
     runtimeConnectionString: isolatedRuntimeUrl.toString(),
@@ -860,6 +883,8 @@ async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMi
          DROP ROLE "${evaluationRoleName(isolatedRuntimeRole)}";
          DROP ROLE "${isolatedRuntimeRole}"`,
       );
+      if (migrationDirectory !== undefined)
+        await rm(migrationDirectory, { recursive: true, force: true });
     },
   };
 }
@@ -1141,11 +1166,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
-    const target = await createIsolatedMigrationTarget("creator_name_acl");
+    const target = await createIsolatedMigrationTarget("creator_name_acl", { throughVersion: 78 });
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
     const cutoverDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-through-0050-"));
     try {
-      const migrations = await loadMigrations();
+      const migrations = await loadMigrations(target.context);
       const expectedHead = migrations.map(({ version, name, checksum }) => ({
         version,
         name,
@@ -1573,7 +1598,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测策略不进入普通 custom/generic 计划，且可回滚重放", async () => {
-    const target = await createIsolatedMigrationTarget("eval_plan");
+    const target = await createIsolatedMigrationTarget("eval_plan", { throughVersion: 78 });
     const pool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema: target.context.schema,
@@ -1667,7 +1692,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         }
       };
       await assertFastPath();
-      const migration = (await loadMigrations()).find(
+      const migration = (await loadMigrations(target.context)).find(
         (migration) => migration.name === "evaluation_role",
       );
       if (!migration) throw new Error("缺少评测策略迁移");
@@ -3158,10 +3183,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测迁移建立 Agent 级资源、后台 RLS，并可单独回滚与重放", async () => {
-    const target = await createIsolatedMigrationTarget("agent_evaluation_schema");
+    const target = await createIsolatedMigrationTarget("agent_evaluation_schema", {
+      throughVersion: 78,
+    });
     const directory = await mkdtemp(join(tmpdir(), "hoox-review-acl-"));
     try {
-      const migrations = await loadMigrations();
+      const migrations = await loadMigrations(target.context);
       const reviewVersion = migrations.find((m) => m.name === "evaluation_model_review")?.version;
       if (reviewVersion === undefined) throw new Error("缺少评审迁移");
       for (const m of migrations.filter((m) => m.version < reviewVersion))
@@ -3568,7 +3595,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("14→15 升级以真实 Migrator 回填正常 Webhook，并允许 Dispatcher 投递且可回退", async () => {
-    const target = await createIsolatedMigrationTarget("webhook_v15_backfill");
+    const target = await createIsolatedMigrationTarget("webhook_v15_backfill", {
+      throughVersion: 78,
+    });
     const webhook = await webhookIsolatedPools(target);
     try {
       await migrateUp(target.pool, target.context);
@@ -5135,13 +5164,15 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围", async () => {
-    const target = await createIsolatedMigrationTarget("user_app_scope_migration");
+    const target = await createIsolatedMigrationTarget("user_app_scope_migration", {
+      throughVersion: 78,
+    });
     const schema = target.context.schema;
     const runtimePool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema,
     });
-    const migrations = await loadMigrations();
+    const migrations = await loadMigrations(target.context);
     const current = migrations.find((entry) => entry.name === "user_app_settings");
     if (!current) throw new Error("缺少用户端迁移");
     const down = () =>

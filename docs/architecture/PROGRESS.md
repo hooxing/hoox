@@ -16,6 +16,15 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 架构治理收尾：附件守卫、Worker 探测与等长比较（H5／E22 收尾，2026-12-05）
+
+- 附件单源守卫 `tests/attachment-fact-single-source.test.ts` 按类别检查：附件标题与 `文件地址` 行解析的结构性写法（转义斜杠的地址正则字面量、`.文件地址` 读取、`文件地址?:` 类型形状、`["文件地址"]` 索引）只允许 protocol 的 `attachment-facts.ts` 出现。扫描范围增加 `scripts/`，并覆盖 `.js`／`.mjs`／`.cjs`。这是文本护栏，拆分字符串或别名等等价写法仍会漏过；未转义的 API Schema 路径 pattern `"^/resources/"` 不解析附件事实行，不计入。
+- Worker 探测改用 `@hoox/protocol/attachment-facts` 的宽松策略，新增可选项 `listItemsOnly`（默认行为不变）。它只接受精确 `- ` 前缀的行、不去除首尾空白，因而与旧门槛逐字节等价；路径形状校验由协议完成，前缀匹配、长度、子路径和控制字符过滤保留。Worker 中的第三份事实行解析已删除。
+- 本地口令比较改用 `@hoox/domain` 的 `bytesEqualConstantTime`。派生值与记录长度不一致时直接按未授权处理，不再抛出 Node 的长度错误；新增回归测试锁定该行为。`byte-comparison-contract` 的允许清单删除本地口令项，只保留 JWT 补零调用点。
+- 幂等键静态门禁（PR #223 N2）：确认是纯文本匹配，`[\w.:-]`、`{7, 127}` 或拆分常量等等价写法仍会漏过。AST 改造需要识别跨文件常量拼接，成本高于收益，因此保留文本护栏，并在 `scripts/check-idempotency-key-single-source.mjs` 头部注释写明局限；防漂移依靠协议契约测试。
+- 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
+- 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
+
 ## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
 
 - 主人决定以持久层 SQL 为准。删除 `domain/src/agents.ts`（Agent Tree 与 Thread 的创建、转换、恢复）与 `domain/src/agent-turn.ts`（Turn 排队与转换）；两者在仓库内零引用，仅被对应领域测试调用。`domain` barrel 不再转发这两个模块，`AgentThreadId` 等仍被使用的 ID 保留；`validation.ts` 的 `arrayValue` 因失去唯一调用方而一并删除。
@@ -288,3 +297,10 @@
 - H3 新增 `scripts/validate-unused-exports.mjs`：扫描 `runtime-ts/packages` 与 `runtime-ts/apps` 的生产定义（`export` 的函数、类、常量、类型、接口、枚举），在仓内代码（含测试与脚本）中查找引用。重导出语句不算引用，声明文件不参与扫描，测试文件中的定义不作为检查对象。判定保守：同名标识符出现在其他文件即视为引用，因此只会漏报、不会误报。白名单当前为空，失效项同样失败。接入 `pnpm check`；CI 的 `check:clean-workspace` 已经调用 `pnpm check`，不需要另加步骤。
 - 验证：`corepack pnpm build`、`typecheck`、`biome format`/`lint`（仅既有警告）、`deps:check`、`unused-exports:check`、`api:openapi:check` 通过；`tests/unused-exports.test.ts`、`tests/workspace-dependencies.test.ts`、`tests/domain`、`tests/protocol` 通过。全量 `vitest run` 为 360 个文件、3959 个用例通过（3 跳过）。
 - 仍需决定或后续处理：`domain/README.md` 删除了“Sandbox 厂商实例 ID 首次绑定后不可替换”的领域声明，该规则的实际执行位置需在持久化层核对，之后再补回权威文档；H2、H4、H5 按任务池分批推进。
+
+## 第三轮扫描批次一：死协议契约、死恢复协调器与台账修正（2026-12-05）
+
+- 以 `origin/main@65df5d8a` 为基线，依据第三轮只读扫描报告的 S2、S6 与 P3 执行。删除 `dto.ts` 中的 `UserDtoSchema`、`TenantDtoSchema`、`MembershipDtoSchema`、`WorkspaceRevisionDtoSchema`、`ResourceVersionDtoSchema` 及对应类型，删除 `createNotFoundEnvelope`。`not_found` 失败类型仍由生产 `createErrorEnvelope` 发出，协议测试改为直接固定其对外形状，替代原先的包装函数断言。
+- 删除 agent-worker 的 `waiting-recovery.ts`，包括 `coordinateWaitingRecovery`、`WaitingRecoveryStorePort` 与只为二者存在的类型。`decideWaitingRecovery` 及其输入输出类型移至 `apps/agent-worker/src/testing/waiting-recovery-oracle.ts`，仅作集成测试的期望值；`index.ts` 不再 `export *` 该模块。生产恢复路径（`packages/persistence` 的 `pg-waiting-recovery` 与 `run-execution` 入口）不导入该模块，行为不变。
+- 报告把 `admin-control.ts` 的四个符号列为零引用，核对后保留：`RuntimeSettingsConfigurationDtoSchema` 是 `SaveRuntimeSettingsConfigurationRequestSchema`（admin-control-api 的保存路由）的组成部分；`RuntimeStatisticsDtoSchema` 是 `AdminControlOverviewDtoSchema`（概览路由）的组成部分；`PlatformUserSummaryDtoSchema` 与 `PlatformUserPageDtoSchema` 是平台用户路由成功信封的组成部分。这些是传递引用，删除定义会破坏生产 schema。
+- 台账：H5 标为完成（[PR #222](https://github.com/hooxing/hoox/pull/222)）；F03、F06、F09 按主人 2026-12-05 的决定标为不实施，F05 标为维持现状。D02 同日由主人决定先不拆持久化包与 Worker 进程，标为不实施；出现真实隔离或扩容需求时再重新评估。

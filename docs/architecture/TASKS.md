@@ -14,7 +14,7 @@
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |
 | H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
 | H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
-| H5 · 待开工（第二轮批次四） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 待批次四确认，需黄金 prompt 测试 | 模型可见字节必须不变；M／中 |
+| H5 · 完成（第二轮批次四，收尾见[进展记录](PROGRESS.md)） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 保留 `strict`／`lenient` 两种策略的单源解析，Worker 探测经 `listItemsOnly` 选项接入 | 模型可见字节必须不变；M／中 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -35,13 +35,13 @@
 | E16 · 完成 | Persistence、Artifact 与 Worker 状态仓储重复读取 PG 错误码和格式化时间 | Worker 使用现有严格及转换型 SQLSTATE 帮助函数和 UTC 转换；差异化冲突、重试和错误分支不合并 | 已移除叠栈临时例外；保留失败语义 |
 | E17 · 完成（媒体类型保留差异） | Resource 三处 ID 校验相同，上传和外部结果的媒体类型规则分叉 | 合并 ID；先验证媒体类型长度与失败语义，对外行为不一致则保留 | 不改变已有上传和资源结果契约 |
 | E21 · 完成 | API、Worker、Scheduler 与 Admin Control API 声明同一组 S3 字段 | 共用字段由 `@hoox/process-runtime` 管理；进程保留专用字段和装配，契约扫描运行时源码 | 保持必填性、秘密标记、诊断及可选默认，详见下方五问 |
-| E22 · 完成 | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 只替换等价比较，保留 JWT 补零和本地口令的例外调用点 |
+| E22 · 完成 | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 只替换等价比较，保留 JWT 补零的例外调用点；本地口令比较于 H5 收尾批次改用共享函数 |
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
-| F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
+| F03 · 不实施（主人 2026-12-05 决定维持现状；前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
 | F04 · 价值不明（前端分片） | 管理端 5 个 API 类各自做成功信封解析与“无法识别的数据”错误映射（`AdminControlApi`、`EvaluationRedesignApi`、`RunExplorerApi`、`IntegrationApi`、`api.ts`） | 各自保留／抽取共享解包函数 → 先补错误映射基线测试，再抽取，保留各类的错误子类与幂等逻辑；`AdminControlApi`/`EvaluationRedesignApi` 的幂等与重试路径不改 | 权限与幂等边界须等价；中/中 |
-| F05 · 待评估（前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
-| F06 · 待主人确认（前端分片） | 后台 `formatBytes` 固定一位小数并显示 KiB／MiB；用户端 `formatArtifactSize` 显示 KB／MB，位数随大小变化 | 维持原样／统一可见契约 → 两者不等价；是否统一由设计确认，暂不建共享包 | 跨应用且改变文案，详见下方五问 |
+| F05 · 维持现状（主人 2026-12-05 决定；前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
+| F06 · 不实施（主人 2026-12-05 决定维持现状；前端分片） | 后台 `formatBytes` 固定一位小数并显示 KiB／MiB；用户端 `formatArtifactSize` 显示 KB／MB，位数随大小变化 | 维持原样／统一可见契约 → 两者不等价；是否统一由设计确认，暂不建共享包 | 跨应用且改变文案，详见下方五问 |
 | F07 · 完成（扫描结论，前端分片） | 用户端 `formatDate` 与管理端时间格式语义不同（只显示月日、非法值抛错）；`accountErrorMessage` 只有用户端一处定义，无同语义副本；两应用 knip 扫描得 27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖，另有 2 个 knip 误报文件 | 逐项核对后不合并，无价值明确项，本批不改代码 → 候选分别记入 F09–F12 | 低/低，详见下方五问 |
 | F08 · 完成（前端分片） | 团队、邀请、功能开关前端存在同语义重复：邀请失败码映射两处、团队邀请“生效中”筛选两处、个性化长度上限在团队页硬编码、功能开关失败关闭默认值三处、管理端五项开关名称两处、管理端 409 冲突判定两份；团队展示函数由账号菜单与邀请页依赖工作台组件模块 | 逐条核对真实调用方后，只做外观零变化的收口：新增 `team-display.tsx` 承载团队纯展示规则，`account-access`、邀请页改从它导入；抽取上述各处共享函数或常量，删除旧副本；死类型 `UserAppSettingsApiContract` 删除。未改 API 契约、认证与权限判定、可见文字及样式；候选登记为 F16–F20 | 行为基线与防回归契约测试已补；低/低，详见下方五问；[PR #220](https://github.com/hooxing/hoox/pull/220) |
 | F16 · 价值不明（需设计稿，前端分片） | `TeamInvitePanel`（自 L190 起，生效中链接列表自 L489、邮箱列表自 L580）与 `TeamManagementDialog`（自 L1011 起，对应行结构约 L1490–1560）各渲染一份近似的“生效中邀请链接／邮箱邀请”行结构 | 保留两份／抽取行组件 → 保留；抽取会改变 DOM 结构与按钮顺序，需设计稿或视觉回归确认 | 中/中 |
@@ -49,7 +49,7 @@
 | F18 · 价值不明（前端分片） | Skill 版本短号规则在用户端 `skill-center.tsx` 的 `displaySkillVersion` 与管理端 `skill-version-format.ts` 的 `formatSkillVersionLabel` 中逐行相同，仅空值降级不同（前者无空值分支） | 保留两份／抽到共享位置 → 保留；`@hoox/protocol` 不承载展示规则，建包不在本批范围 | 低/低 |
 | F19 · 价值不明（前端分片） | 团队、邀请、功能开关相关导出中，`TeamInvitePanel`、`TeamInviteDialog`、`TeamSettingsTab`、`TeamCloudDriveSource`、`historyFileKey`、`HistoryFileListOptions`、`HistoryFileTask`、`SkillCenterDialogProps`、`AutomationCenterDialogProps`、`CustomOidcUpdateInput`、`DEFAULT_TEAM_POLICY`、`DEFAULT_ADMIN_USER_APP_FEATURES`、`USER_APP_FEATURE_CONFLICT_ERROR_CODE`、`SkillMetadataPrefill`、`SkillVersionLabelEntry`、`SkillSubmissionViewPageDto` 仅本文件或同模块内部使用；`CloudDrivePanel`、`CUSTOM_OIDC_CALLBACK_PATH`、`prefillFromSkillMarkdown`、`formatSkillVersionLabel` 仅测试引用 | 去掉导出／保留 → 保留，沿用 F10 判断：去 `export` 不影响运行或维护 | 低/低 |
 | F20 · 价值不明（前端分片） | 团队错误码字符串（`FEATURE_DISABLED`、`TEAM_MEMBER_LIMIT_REACHED` 等）分散在 `team-display.tsx`、`team-invite-page.tsx`、`main.tsx`、`team-workspace.tsx` 的 `ApiError.code` 比较中 | 集中常量／保留字面量 → 保留；只改可读性，无漂移证据 | 低/低 |
-| F09 · 待决定（需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
+| F09 · 不实施（主人 2026-12-05 决定维持现状；需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
 | F10 · 完成（前端分片） | 管理端 `AgentPublishGateModal`（别名）、`formatBpsAsPercent`、`gateStateInfo` 与用户端 `canCreateThread` 在定义后无引用；其余约 23 个 knip 导出仍被本文件内部使用 | 删除或去掉导出／保留 → 删除 4 个死符号及其别名；23 个内部辅助保留原样（去导出无收益）；`AgentPublishModal` 本体仍被发布页引用，只删别名 | 外观与行为零变化，无测试或样式引用；低/低，详见下方五问 |
 | F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
 | F12 · 价值不明（前端分片） | 用户端 `formatDate` 对非法时间戳会抛 `RangeError`（管理端同类显示“—”）；`lastFileAt` 在服务端 DTO 受 IsoTimestampSchema 约束，客户端不做解析，未观察到故障 | 加兜底／不改 → 不改；若需防御，作为独立缺陷另开评估 | 仅在数据异常时崩溃，无已发生证据；低/低 |
@@ -65,7 +65,7 @@
 | ID／状态 | 问题及真实调用方 | 备选 → 当前选择 | 风险／价值与成本 |
 | --- | --- | --- | --- |
 | D01 · 待主人确认（需设计稿，前端分片） | 工作台和后台的组件统一若改变视觉、交互或空态，影响两侧真实用户 | 先保持现状／按新设计稿统一 → 保持现状，结构治理单独进行 | 产品与无障碍验收；中／高 |
-| D02 · 待主人确认 | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
+| D02 · 不实施（主人决定先不拆，出现真实隔离／扩容需求再议） | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
 | D03 · 分批实施 | 清理经盘点的旧入口、冗余兼容与空转契约；各批范围与验证见下方记录及[验证记录](PROGRESS.md) | 项目尚无部署、Demo 数据不重要，允许移除经确认的兼容层；保留现行能力、已执行迁移及历史数据 | 持久旧格式须单独追踪现行写入方；Demo 保留同拓扑回滚、迁移保护与首次安装 |
 | C7 · 完成 | Web 回退可绕过回执且改变 steer／附件语义；旧连续性表不再有运行时消费者 | `/inputs` 是工作台唯一入口；公开 `/runs` 保留 FIFO follow-up；唯一执行路径固定为 V2，移除退役策略、anchor 与 profile 表，保留回填对账明细 | 每阶段 PR 与验证见[进展记录](PROGRESS.md)；迁移仅追加，未改已执行迁移 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |
@@ -283,6 +283,8 @@
 
 结论：实施。旧标题只读不写，两种标题仍取最后一个段；严格投影的字节由 `file-reference-prompt.test.ts` 的黄金文本固定。Worker 探测的列表项解析是剩余的第三份行解析，若要收口需先决定其 fail-closed 语义是否可以由严格策略表达。
 
+收尾（2026-12-05）：该语义可由宽松策略的 `listItemsOnly` 选项表达（精确 `- ` 前缀、不去除首尾空白、坏行跳过），Worker 不再自行 `JSON.parse`。守卫扩展到 `.js`／`.mjs`／`.cjs` 与 `scripts/`，并禁止 `文件地址` 行解析的结构性写法在 protocol 之外出现。
+
 ### E09 价值审查
 
 1. 问题与受益者：生产协议消费者不需要评测夹具，根入口加载了与运行契约无关的测试数据。
@@ -389,7 +391,7 @@
 4. 更省的办法：只复用 API Key 专用函数无法覆盖 Resource 和 Tool Router，且会将新依赖方向引向 Identity；保留固定长度口令比较与 JWT 补零比较，不强行统一不同失败语义。
 5. 不做的后果：目前无已知行为差异，未来新副本可漏掉长度检查，Node 会在长度不匹配时抛错。
 
-结论：后台开发令牌保留 `Bearer ` 前缀、UTF-8 编码和拒绝顺序，仅把等长比较换为 `bytesEqualConstantTime`。真实装配测试锁定缺失、异长、等长不同内容及非 ASCII 输入；源码守卫只允许 JWT 补零与本地口令的既有原语调用点。
+结论：后台开发令牌保留 `Bearer ` 前缀、UTF-8 编码和拒绝顺序，仅把等长比较换为 `bytesEqualConstantTime`。真实装配测试锁定缺失、异长、等长不同内容及非 ASCII 输入；源码守卫只允许 JWT 补零的既有原语调用点；本地口令比较已在 H5 收尾批次迁入共享函数。
 
 ### D03 第 2 批：本地开发旧入口参数价值审查
 

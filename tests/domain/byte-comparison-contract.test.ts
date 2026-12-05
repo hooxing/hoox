@@ -21,14 +21,6 @@ it("运行时等长字节比较集中在 Domain，其他直接比较必须有独
         `const signatureValid = timingSafeEqual(comparable, expected);`,
       ],
     ],
-    // 本地口令比较两端是固定长度 scrypt 派生值，沿用现有短路和失败语义。
-    [
-      "apps/api/src/local-account-auth.ts",
-      [
-        `import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";`,
-        `if (account === undefined || !timingSafeEqual(actualHash, expectedHash)) {`,
-      ],
-    ],
   ]);
   const files = sys.readDirectory(
     runtime,

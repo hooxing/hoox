@@ -11,10 +11,7 @@ import {
 } from "@hoox/domain";
 import type { ExecutionFence } from "@hoox/run-contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  decideWaitingRecovery,
-  type WaitingRecoveryStorePort,
-} from "../../runtime-ts/apps/agent-worker/src/waiting-recovery.js";
+import { decideWaitingRecovery } from "../../runtime-ts/apps/agent-worker/src/testing/waiting-recovery-oracle.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import {
@@ -431,8 +428,6 @@ beforeAll(async () => {
     replacedPrototypeVerifyCalls += 1;
     return true;
   };
-  const compatiblePort: WaitingRecoveryStorePort = store;
-  expect(compatiblePort).toBe(store);
   const recoveryModule = await import(
     "../../runtime-ts/packages/persistence/src/pg-waiting-recovery.js"
   );

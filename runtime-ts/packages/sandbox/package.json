@@ -11,6 +11,10 @@
     "./testing": {
       "types": "./src/testing/fake.ts",
       "default": "./dist/testing/fake.js"
+    },
+    "./smoke-env": {
+      "types": "./src/smoke-env.ts",
+      "default": "./dist/smoke-env.js"
     }
   },
   "types": "./src/index.ts",

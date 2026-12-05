@@ -1,5 +1,6 @@
 import type { E2BGatewayOptions } from "./e2b-gateway.js";
 import { SandboxRuntimeError } from "./errors.js";
+import { normalizedOptionalText } from "./env-text.js";
 import { validateTemplateId } from "./validation.js";
 
 export function e2bConfigFromEnv(
@@ -20,9 +21,4 @@ function normalizedRequiredText(value: string | undefined, message: string): str
   const normalized = normalizedOptionalText(value);
   if (normalized === undefined) throw new SandboxRuntimeError("INVALID_ARGUMENT", message);
   return normalized;
-}
-
-function normalizedOptionalText(value: string | undefined): string | undefined {
-  const normalized = value?.trim();
-  return normalized ? normalized : undefined;
 }

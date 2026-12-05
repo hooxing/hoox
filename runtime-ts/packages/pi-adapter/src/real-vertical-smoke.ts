@@ -1,12 +1,12 @@
 import { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 import {
   CubeSandboxGateway,
-  cubeConfigFromEnv,
   E2BSandboxGateway,
   e2bConfigFromEnv,
   type SandboxGateway,
   type SandboxHandle,
 } from "@hoox/sandbox";
+import { cubeSmokeConfigFromEnv } from "@hoox/sandbox/smoke-env";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -34,7 +34,7 @@ if (useE2B) {
   gateway = new E2BSandboxGateway({ ...config, defaultOperationTimeoutMs: 90_000 });
   templateId = config.templateId;
 } else {
-  const config = cubeConfigFromEnv(process.env);
+  const config = cubeSmokeConfigFromEnv(process.env);
   gateway = new CubeSandboxGateway({ ...config, defaultOperationTimeoutMs: 90_000 });
   templateId = config.templateId;
 }

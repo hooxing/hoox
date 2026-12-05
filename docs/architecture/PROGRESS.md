@@ -25,6 +25,17 @@
 - 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
 - 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
 
+## 架构治理第三轮 批次一：删除已由持久层等价保护的领域授权规则（D07，2026-12-05）
+
+- 主人批准以数据库实现为唯一来源，但要求逐条核对等价保护。删除生产零引用且已核对等价的 5 个函数：`identity.ts` 的 `changeTeamMembershipRole`（DB 检查 Owner／Admin 权限、最后 Owner 降级与活动成员）；`agent-definition.ts` 的 `deactivateAgentDefinition`、`revokeAgentRevision`（DB 检查 generation、Revision 归属与状态、当前 Revision 撤销后 Definition 置为 revoked）；`api-key.ts` 的 `apiKeyIsActive`（SQL 中 `revoked_at IS NULL` 与 `expires_at > clock_timestamp()`）和 `apiKeyMetadata`（属性校验由 `apiKeyAttributes` 承担，创建路径已使用）。
+- 测试：删除仅覆盖上述函数的领域用例；属性校验改由 `apiKeyAttributes` 覆盖。集成测试 `postgres-core` 新增断言：已停用的 Agent Definition 再次停用返回 `CONSTRAINT_VIOLATION`。
+- 保留为缺口（未删除，待主人决定，见 TASKS D07）：
+  - 团队 Owner 撤销：领域禁止撤销 Owner，DB 只禁止撤销最后一名 Owner（`pg-team-collaboration.ts` 的 `removeMember`、`leave`）；非最后 Owner 可被移除，与领域规则不一致。`revokeMembership`、`revokeMembershipForTeamDissolution` 因此保留。
+  - 个人租户仅所有者加入：DB 未约束（代码路径保证）；集成身份只能是 Member 由迁移 0016 的 RLS 约束。`createMembership` 因此保留。
+  - 团队名称：领域按修剪后 UTF-16 长度限制 1–200，DB CHECK 按修剪后码点长度限制，仅补充星形字符的差异。`createTeamTenant` 因此保留。
+  - Agent 发布：DB 未拒绝已撤销 Definition 下的草稿发布，代码路径中也未见对非草稿 Revision 的拒绝；需集成测试复现后决定。`publishAgentRevision` 与 `createAgentRevision` 因此保留。
+  - 工作区租约与版本提交：`content.ts` 的 `acquireWorkspaceLease`、`renewWorkspaceLease`、`releaseWorkspaceLease`、`expireWorkspaceLease`、`prepareWorkspaceRevision` 的 DB 等价保护位于 `pg-run-worker-state.ts`（claim、续租、释放、恢复、revision 提交）与 `pg-core-repositories.ts`（`compareAndSetLease`、`commitRevision`，仅被集成测试使用）。`postgres-core` 以这些函数构造命令，删除需先为 WorkspaceRevision 提供 rehydrate 入口，单独处理。
+
 ## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
 
 - 主人决定以持久层 SQL 为准。删除 `domain/src/agents.ts`（Agent Tree 与 Thread 的创建、转换、恢复）与 `domain/src/agent-turn.ts`（Turn 排队与转换）；两者在仓库内零引用，仅被对应领域测试调用。`domain` barrel 不再转发这两个模块，`AgentThreadId` 等仍被使用的 ID 保留；`validation.ts` 的 `arrayValue` 因失去唯一调用方而一并删除。
@@ -304,3 +315,11 @@
 - 删除 agent-worker 的 `waiting-recovery.ts`，包括 `coordinateWaitingRecovery`、`WaitingRecoveryStorePort` 与只为二者存在的类型。`decideWaitingRecovery` 及其输入输出类型移至 `apps/agent-worker/src/testing/waiting-recovery-oracle.ts`，仅作集成测试的期望值；`index.ts` 不再 `export *` 该模块。生产恢复路径（`packages/persistence` 的 `pg-waiting-recovery` 与 `run-execution` 入口）不导入该模块，行为不变。
 - 报告把 `admin-control.ts` 的四个符号列为零引用，核对后保留：`RuntimeSettingsConfigurationDtoSchema` 是 `SaveRuntimeSettingsConfigurationRequestSchema`（admin-control-api 的保存路由）的组成部分；`RuntimeStatisticsDtoSchema` 是 `AdminControlOverviewDtoSchema`（概览路由）的组成部分；`PlatformUserSummaryDtoSchema` 与 `PlatformUserPageDtoSchema` 是平台用户路由成功信封的组成部分。这些是传递引用，删除定义会破坏生产 schema。
 - 台账：H5 标为完成（[PR #222](https://github.com/hooxing/hoox/pull/222)）；F03、F06、F09 按主人 2026-12-05 的决定标为不实施，F05 标为维持现状。D02 同日由主人决定先不拆持久化包与 Worker 进程，标为不实施；出现真实隔离或扩容需求时再重新评估。
+
+## 第三轮批次三：同包纯函数与沙箱环境双源（R3-S5／R3-环境，2026-12-05）
+
+- 以 `origin/main@ed8068b8`（含 PR #227）为基线。`shellSingleQuote` 的 Worker 两份副本合并到 `apps/agent-worker/src/shell-quote.ts`，并新增经 `sh -c` 回显验证的单元测试（空串、单引号、换行与元字符）。`normalizedOptionalText` 的两份副本合并到 `packages/sandbox/src/env-text.ts`。
+- 环境双源：包内 `cubeConfigFromEnv`、`tencentAgsConfigFromEnv` 生产零调用，且与 Worker 入口语义不同（包内会裁剪空白，入口拒绝空白；入口的 AGS TTL 缺省 3600，包内无 TTL；必填性与诊断文案不同）。因此不让入口调用包内解析器，改由生产只保留 Worker 入口一套，包内读取迁入仅供冒烟的 `packages/sandbox/src/smoke-env.ts`（子路径 `@hoox/sandbox/smoke-env`），三处冒烟与 Scheduler 的 Cube 清理冒烟改用它。原包内 Tencent 解析器与其测试删除，其覆盖由 `smoke-env.test.ts` 与 Worker 入口测试承担。
+- 补充入口等价测试：AGS TTL 缺省 3600 与显式覆盖，`CUBESANDBOX_API_KEY` 空白值失败关闭。
+- Scheduler 入口原本也独立声明 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN` 与 `CUBESANDBOX_API_KEY`。现与 Worker 共用 `@hoox/process-runtime` 的 `sandbox-credential-environment.ts`：AGS 凭据字段与 Cube API key 的类型、秘密标记与长度上限来自同一定义；Cube key 的上限仍按进程保留（Worker 4096、Scheduler 8192），必填性、默认值与诊断由各进程装配决定。冒烟仍是第二读取者，因为包不能导入应用入口；它在文件头已注明。
+- 验证：见 PR 描述与 CI；本地执行格式、lint、构建、类型检查及相关 Vitest 套件。

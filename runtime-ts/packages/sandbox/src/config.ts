@@ -1,33 +1,5 @@
-import type { CubeGatewayOptions } from "./cube-gateway.js";
 import { SandboxRuntimeError } from "./errors.js";
-import { validateBaseUrl, validateTemplateId } from "./validation.js";
-
-export function cubeConfigFromEnv(
-  env: NodeJS.ProcessEnv,
-): CubeGatewayOptions & { templateId: string } {
-  const apiUrl = env.CUBESANDBOX_API_URL;
-  const templateId = env.CUBESANDBOX_TEMPLATE_ID;
-  if (!apiUrl || !templateId) {
-    throw new SandboxRuntimeError("INVALID_ARGUMENT", "缺少 CubeSandbox API URL 或模板 ID");
-  }
-  const normalizedApiUrl = validateBaseUrl(apiUrl);
-  validateTemplateId(templateId);
-  const proxyNodeIp = env.CUBESANDBOX_PROXY_NODE_IP;
-  const proxyPort = parseOptionalInt(env.CUBESANDBOX_PROXY_PORT);
-  const proxyScheme = env.CUBESANDBOX_PROXY_SCHEME;
-  const proxyRouting = resolveCubeProxyRouting({
-    apiUrl: normalizedApiUrl,
-    ...(proxyNodeIp === undefined ? {} : { proxyNodeIp }),
-    ...(proxyPort === undefined ? {} : { proxyPort }),
-    ...(proxyScheme === undefined ? {} : { proxyScheme }),
-  });
-  return {
-    apiUrl: normalizedApiUrl,
-    templateId,
-    apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY) ?? null,
-    ...proxyRouting,
-  };
-}
+import { validateBaseUrl } from "./validation.js";
 
 /**
  * CubeAPI 是管理面，Sandbox command/filesystem 是经虚拟域名访问的 CubeProxy 数据面。
@@ -68,18 +40,4 @@ export function resolveCubeProxyRouting(input: {
     ...(input.proxyPort === undefined ? {} : { proxyPort: input.proxyPort }),
     proxyScheme,
   };
-}
-
-function parseOptionalInt(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    throw new SandboxRuntimeError("INVALID_ARGUMENT", "CubeSandbox Proxy 端口非法");
-  }
-  return parsed;
-}
-
-function normalizedOptionalText(value: string | undefined): string | undefined {
-  const normalized = value?.trim();
-  return normalized ? normalized : undefined;
 }

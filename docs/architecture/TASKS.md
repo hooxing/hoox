@@ -15,6 +15,8 @@
 | H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
 | H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
 | H5 · 完成（第二轮批次四，收尾见[进展记录](PROGRESS.md)） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 保留 `strict`／`lenient` 两种策略的单源解析，Worker 探测经 `listItemsOnly` 选项接入 | 模型可见字节必须不变；M／中 |
+| R3-S5 · 完成（第三轮批次三） | 同包逐字相同的纯函数：`shellSingleQuote` 在 Worker 材料化器与资源探测各一份，`normalizedOptionalText` 在 sandbox 的 Cube 与 E2B 配置各一份 | 保留两份／抽同包模块 → `shellSingleQuote` 抽到 `shell-quote.ts` 并补 `sh` 回显测试；`normalizedOptionalText` 抽到 `env-text.ts`，E2B 与冒烟共用 | 注入面单点、行为不变；低／低 |
+| R3-环境 · 完成（第三轮批次三） | 腾讯云 AGS 与 CUBESANDBOX 键在包内解析器和 Worker 入口各有一套，包内解析器生产零调用 | 让入口复用包内解析器 → 不采用，两套语义不同（入口不裁剪、按启用 Provider 条件必填、TTL 缺省 3600、诊断文案不同）；改为生产只留入口一套，包内读取移入仅冒烟使用的 `smoke-env.ts`，生产不导入 | 生产行为不变；低／低，详见下方五问 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -70,6 +72,7 @@
 | C7 · 完成 | Web 回退可绕过回执且改变 steer／附件语义；旧连续性表不再有运行时消费者 | `/inputs` 是工作台唯一入口；公开 `/runs` 保留 FIFO follow-up；唯一执行路径固定为 V2，移除退役策略、anchor 与 profile 表，保留回填对账明细 | 每阶段 PR 与验证见[进展记录](PROGRESS.md)；迁移仅追加，未改已执行迁移 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |
 | D06 · 完成（第二轮批次五） | Agent 协作的领域函数（`domain/src/agents.ts`、`agent-turn.ts`）零运行路径，真实状态转换在 `persistence/src/pg-agent-control.ts` SQL 中，与 AGENTS「领域规则放在共享包」原则冲突 | 删除未接线的领域版本并改文档／让持久层调用领域转换 → 主人决定删除领域版本，以持久层 SQL 为唯一来源；文件与测试已删除，文档改为指向持久层 | 决定规则的真实来源；S／低 |
+| D07 · 完成（第三轮批次一） | `domain` 中生产零引用的授权与 Agent 发布规则（团队角色变更、Agent 停用与撤销、API Key 有效性与元数据）与持久层 SQL 重复 | 删除领域版本，以持久层 SQL 为唯一来源 → 只删除已核对等价保护与集成测试的 5 个函数；Owner 撤销、租约与版本提交、Agent 发布、成员创建与团队命名等规则因等价不完整或夹具依赖暂留，缺口见[验证记录](PROGRESS.md) | 权限相关；S／低 |
 
 ## 开工前价值审查
 
@@ -420,3 +423,13 @@
 5. 不做的后果：功能与现状一致，但下一次修改邀请失败码或开关默认值时，预览与接受、主应用与降级路径仍可能分叉；账号菜单继续依赖工作台组件。
 
 结论：实施上述收口；F16–F20 只登记，不在本批改动。
+
+### 第三轮批次三：同包纯函数与沙箱环境解析（R3-S5／R3-环境）
+
+1. 问题与受益者：维护 shell 引号与 Provider 环境契约的开发者。shell 引号有两份实现，注入面相关的修改会漏改一处；腾讯云与 Cube 键在包内解析器与 Worker 入口各有一套。
+2. 依据：`git grep` 核实。`shellSingleQuote` 在 `sandbox-resource-filesystem-materializer.ts` 私有、在 `run-worker-resource-probe.ts` 导出，实现逐字相同。`cubeConfigFromEnv`、`tencentAgsConfigFromEnv` 生产零调用，仅被冒烟脚本与测试使用。Worker 入口对同名键的语义与包内解析器不同：入口不裁剪值（空白值失败）、腾讯 TTL 缺省 3600、必填性只在启用时检查、诊断文案为入口自有文案。
+3. 代价与风险：新增 `shell-quote.ts` 与 `env-text.ts` 两个小模块及引号测试；冒烟脚本改为读取 `@hoox/sandbox/smoke-env`，包内 `package.json` 增加一个子路径导出。风险是冒烟读取语义（裁剪、端口、Proxy 推导）漂移；由迁移后的测试覆盖。
+4. 更省的办法：让入口直接调用包内解析器，需要先把裁剪、条件必填、TTL 与诊断文案改成入口语义，改动面大于收益，且会改变诊断文案；把冒烟改为直接调用入口不可行，因为包不能导入应用入口。
+5. 不做的后果：引号实现仍有两份；同一组键的默认值与裁剪规则仍可能在冒烟与生产间分叉。
+
+结论：生产环境只保留入口的解析规则；Worker 与 Scheduler 共用同一组 AGS 凭据与 Cube API key 字段定义（`@hoox/process-runtime`），Cube key 的长度上限按进程保留。包内读取仅服务真实冒烟，与生产语义的差异写明在 `smoke-env.ts` 文件头，见[进展记录](PROGRESS.md)。

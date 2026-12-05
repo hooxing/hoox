@@ -1,3 +1,12 @@
+## 第五轮批次四：本地 pnpm check 与 CI 门禁对齐及工作流版本检查（2026-12-05）
+
+- 以 `origin/main@f92493a2` 为基线，依据第五轮收敛扫描报告第 2.5 节第 3 点与第四节第 5 项执行；PostgreSQL 镜像版本统一待主人决定，本批不改任何镜像版本。
+- 对齐本地 `pnpm check` 与 CI `engineering-checks`：`package.json` 的 `check` 纳入 `api:openapi:check`（构建前快速失败）、`check:integration-suites`（置于单次 `build` 与 `test:built` 之后，确保 `vitest list` 可解析已构建的 workspace 包）及 `config:check:production`。`.github/workflows/ci.yml` 的 `engineering-checks` 经 `pnpm check:clean-workspace` 复用同一入口，仅保留联网的 `pnpm security:audit:production` 作为独立步骤，消除两套检查清单。
+- Docker 依赖处理：`scripts/validate-env-example.mjs` 承接 `config:check` 的 Docker Compose 配置展开校验（`docker compose --env-file .env.example -f docker-compose.dev.yml config --quiet`）。在非 CI 环境中未找到 `docker` 命令或未启用 `docker compose v2` 时输出明确跳过警告而非静默放行或直接报错；在 CI 环境（`CI=true`/`1` 或 `GITHUB_ACTIONS=true`）中缺依赖仍失败关闭；Compose 展开校验自身返回非零退出码时本地与 CI 均失败关闭，且不透传原始子进程输出以防泄露宿主环境变量。
+- 工作流版本检查扩展：`scripts/validate-toolchain-versions.mjs` 改为扫描 `.github/workflows/` 下全部 `.yml`/`.yaml` 文件（当前覆盖 `cd-demo.yml`、`ci.yml`、`custom-oidc-e2e.yml`、`nightly-integration.yml`），校验所有 `actions/setup-node` 步骤读取 `.node-version`、禁止硬编码 `node-version`、禁止 `pnpm/action-setup` 步骤硬编码 `version` 或在工作流中声明与 `packageManager` 不一致的 `pnpm@x.y.z`，并允许不含 `setup-node` 的部署工作流（如 `cd-demo.yml`）通过，同时要求至少存在工作流与 `setup-node` 步骤。
+- 测试与文档：`tests/toolchain-versions.test.ts` 新增非 `ci.yml` 工作流漂移、其他 Action 的 `version` 不误报、空工作流与缺 `setup-node` 失败用例；`tests/ci-workflow-contract.test.ts` 锁定 CI 复用 `pnpm check:clean-workspace`、不重复声明三项子命令及 `build` 先于 `check:integration-suites`；`tests/env-contract.test.ts` 新增本地跳过提示、CI 失败关闭与 Compose 展开失败用例。同步更新[命令参考](../reference/commands.md)、[Runtime 开发边界](../maintainers/runtime-development-boundaries.md)与[任务池](TASKS.md#第五轮批次四本地-pnpm-check-与-ci-门禁对齐及工作流版本检查r5-门禁对齐)。
+- 验证：`corepack pnpm check:clean-workspace` 的无 `dist` 清理、全部静态与生成产物门禁（`toolchain:check`、`deps:check`、`idempotency-key:check`、`unused-exports:check`、`admin:pi-catalog:check`、`api:openapi:check`、`format:check`、`lint`）、单次全工作区 `build` 与 `typecheck:built` 全部通过；全量单元测试 356/366 文件一次通过，其余 10 个文件因本机并发负载触发 5s 超时，在低并发下重跑全部通过；`check:integration-suites`（15 套件 / 19 文件）、`config:check`（本机无 Docker，按预期明确提示跳过 Compose 展开；另验证 `CI=true` 时失败关闭）及 `config:check:production` 全部通过。CI 完整结果（含真实 Docker Compose 展开、PostgreSQL 集成与浏览器测试）见 PR。
+
 ## 第五轮批次三：持久层超时与瞬态错误映射（2026-12-05）
 
 - 依据第五轮扫描报告第 2.1 节第 2 点与第四节第 4 项。将 PostgreSQL 事务客户端截止时间专用错误改为继承 `PersistenceUnavailableCause`，由 `mapPersistenceError` 收敛到 `UNAVAILABLE`。

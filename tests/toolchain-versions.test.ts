@@ -6,7 +6,16 @@ import {
 } from "../scripts/validate-toolchain-versions.mjs";
 
 describe("工具链版本契约", () => {
-  it("仓库声明保持一致", () => {
+  it("仓库声明保持一致并覆盖全部 GitHub Actions 工作流", () => {
+    const input = readToolchainVersionInputs();
+    expect(input.workflows.map((workflow) => workflow.name)).toEqual(
+      expect.arrayContaining([
+        "cd-demo.yml",
+        "ci.yml",
+        "custom-oidc-e2e.yml",
+        "nightly-integration.yml",
+      ]),
+    );
     expect(validateToolchainVersionContract()).toEqual([]);
   });
 
@@ -70,9 +79,16 @@ describe("工具链版本契约", () => {
     expect(
       validateToolchainVersions({
         ...input,
-        ciWorkflow: input.ciWorkflow.replace(
-          "node-version-file: .node-version",
-          "node-version: 24.17.0",
+        workflows: input.workflows.map((workflow) =>
+          workflow.name === "ci.yml"
+            ? {
+                ...workflow,
+                content: workflow.content.replace(
+                  "node-version-file: .node-version",
+                  "node-version: 24.17.0",
+                ),
+              }
+            : workflow,
         ),
         dockerfiles: input.dockerfiles.map((dockerfile) =>
           dockerfile.name === "Dockerfile.demo"
@@ -88,11 +104,89 @@ describe("工具链版本契约", () => {
       }),
     ).toEqual(
       expect.arrayContaining([
-        "CI 中所有 setup-node 步骤都必须读取 .node-version",
-        "CI 不得重复硬编码 Node.js 版本",
+        "ci.yml 中所有 setup-node 步骤都必须读取 .node-version",
+        "ci.yml 不得重复硬编码 Node.js 版本",
         "Dockerfile.demo 的 Node.js 基础镜像版本不一致",
         "Dockerfile.demo 的 pnpm 版本不一致",
       ]),
     );
+  });
+
+  it("非 ci.yml 工作流的 Node.js 与 pnpm 版本漂移同样失败关闭", () => {
+    const input = readToolchainVersionInputs();
+
+    expect(
+      validateToolchainVersions({
+        ...input,
+        workflows: input.workflows.map((workflow) => {
+          if (workflow.name === "nightly-integration.yml") {
+            return {
+              ...workflow,
+              content: workflow.content.replace(
+                "node-version-file: .node-version",
+                "node-version: 24.17.0",
+              ),
+            };
+          }
+          if (workflow.name === "custom-oidc-e2e.yml") {
+            return {
+              ...workflow,
+              content: workflow.content
+                .replace("node-version-file: .node-version\n", "")
+                .replace("run_install: false", "run_install: false\n          version: 10.14.0"),
+            };
+          }
+          if (workflow.name === "cd-demo.yml") {
+            return {
+              ...workflow,
+              content: `${workflow.content}\n      # pnpm@10.14.0\n`,
+            };
+          }
+          return workflow;
+        }),
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        "nightly-integration.yml 中所有 setup-node 步骤都必须读取 .node-version",
+        "nightly-integration.yml 不得重复硬编码 Node.js 版本",
+        "custom-oidc-e2e.yml 中所有 setup-node 步骤都必须读取 .node-version",
+        "custom-oidc-e2e.yml 的 pnpm/action-setup 不得重复硬编码 pnpm 版本",
+        "cd-demo.yml 的 pnpm 版本不一致",
+      ]),
+    );
+  });
+
+  it("其他 Action 的 version 输入不触发 pnpm/action-setup 误报，缺失工作流或 setup-node 失败关闭", () => {
+    const input = readToolchainVersionInputs();
+
+    expect(
+      validateToolchainVersions({
+        ...input,
+        workflows: input.workflows.map((workflow) =>
+          workflow.name === "cd-demo.yml"
+            ? {
+                ...workflow,
+                content: `${workflow.content}\n      - name: 其他工具\n        uses: example/tool@sha\n        with:\n          version: 1.2.3\n`,
+              }
+            : workflow,
+        ),
+      }),
+    ).toEqual([]);
+
+    expect(validateToolchainVersions({ ...input, workflows: [] })).toContain(
+      "未找到任何 GitHub Actions 工作流文件",
+    );
+
+    expect(
+      validateToolchainVersions({
+        ...input,
+        workflows: [
+          {
+            name: "only-deploy.yml",
+            content: "name: deploy\njobs:\n  run:\n    steps:\n      - run: echo ok\n",
+          },
+        ],
+      }),
+    ).toContain("GitHub Actions 工作流中未找到任何 setup-node 步骤");
   });
 });

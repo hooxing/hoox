@@ -59,17 +59,11 @@ jobs:
 
       - name: 从无工作区 dist 状态执行完整检查
         # 回归脚本清除所有 workspace 生成物；typecheck 必须按依赖拓扑自行构建，不能依赖缓存或前序任务残留。
+        # pnpm check 已统一包含 OpenAPI 产物、集成测试套件清单及开发/生产配置契约校验。
         run: pnpm check:clean-workspace
 
-      - name: 校验公开 API OpenAPI 产物
-        run: pnpm api:openapi:check
-
-      - name: 校验 PostgreSQL 集成测试套件清单
-        # 每个集成测试文件必须归属一个套件或延期记录；未归属的新文件在此失败。
-        run: pnpm check:integration-suites
-
-      - name: 生产配置契约与依赖漏洞审计
-        run: pnpm config:check:production && pnpm security:audit:production
+      - name: 生产依赖漏洞审计
+        run: pnpm security:audit:production
 
 
   developer-quickstart:

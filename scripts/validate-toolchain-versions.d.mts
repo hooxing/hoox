@@ -7,7 +7,10 @@ export interface ToolchainVersionInputs {
   };
   readonly nodeVersionFile: string;
   readonly nvmrc: string;
-  readonly ciWorkflow: string;
+  readonly workflows: readonly {
+    readonly name: string;
+    readonly content: string;
+  }[];
   readonly dockerfiles: readonly {
     readonly name: string;
     readonly content: string;

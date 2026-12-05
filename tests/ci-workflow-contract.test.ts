@@ -25,12 +25,13 @@ function workspaceManifestPaths(): readonly string[] {
 }
 
 describe("CI 工作流效率契约", () => {
-  it("工程、进程与 M4 Job 独立运行，工程 Job 保留完整 clean 检查与生产配置、漏洞审计", () => {
+  it("工程、进程与 M4 Job 独立运行，工程 Job 复用单一 clean 检查入口并追加生产依赖漏洞审计", () => {
     const engineering = ciJob("engineering-checks");
     expect(engineering).toContain("run: pnpm check:clean-workspace");
-    expect(engineering).toContain(
-      "run: pnpm config:check:production && pnpm security:audit:production",
-    );
+    expect(engineering).toContain("run: pnpm security:audit:production");
+    expect(engineering).not.toContain("pnpm api:openapi:check");
+    expect(engineering).not.toContain("pnpm check:integration-suites");
+    expect(engineering).not.toContain("pnpm config:check:production");
 
     for (const jobName of [
       "engineering-checks",
@@ -138,8 +139,23 @@ describe("CI 工作流效率契约", () => {
     expect(gate).toContain('test "$BROWSER_RESULT" = success');
   });
 
-  it("工程 Job 校验集成套件清单，未归属的集成测试文件会使 CI 失败", () => {
-    expect(ciJob("engineering-checks")).toContain("run: pnpm check:integration-suites");
+  it("工程 Job 经统一 pnpm check 入口校验 OpenAPI、集成套件清单与开发/生产配置契约", () => {
+    const packageJson = JSON.parse(source("package.json")) as {
+      scripts: Record<string, string>;
+    };
+    const cleanCheck = packageJson.scripts["check:clean-workspace"] ?? "";
+    const check = packageJson.scripts.check ?? "";
+
+    expect(ciJob("engineering-checks")).toContain("run: pnpm check:clean-workspace");
+    expect(cleanCheck).toContain("corepack pnpm check");
+    expect(check).toContain("corepack pnpm api:openapi:check");
+    expect(check).toContain("corepack pnpm check:integration-suites");
+    expect(check).toContain("corepack pnpm config:check");
+    expect(check).toContain("corepack pnpm config:check:production");
+    // check:integration-suites 的 vitest list 会导入已构建的 workspace 包，必须在单次 build 之后执行。
+    expect(check.indexOf("corepack pnpm build")).toBeLessThan(
+      check.indexOf("corepack pnpm check:integration-suites"),
+    );
   });
 
   it("Chromium 文件预览任务先构建依赖、安装浏览器，并运行 18 个既有用例的配置", () => {

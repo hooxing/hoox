@@ -13,7 +13,7 @@
 | `corepack pnpm format:check` | 只检查格式 |
 | `corepack pnpm lint` | 执行 Biome lint |
 | `corepack pnpm typecheck` | 构建并执行根与各包类型检查 |
-| `corepack pnpm toolchain:check` | 校验 Node.js、pnpm、CI 与 Dockerfile 工具链版本契约 |
+| `corepack pnpm toolchain:check` | 校验 Node.js、pnpm、全部 GitHub Actions 工作流与 Dockerfile 工具链版本契约 |
 | `corepack pnpm deps:check` | 校验 Workspace 依赖声明完整且符合[依赖规则](../architecture/repository-map.md#依赖规则) |
 | `corepack pnpm unused-exports:check` | 校验生产源码导出有真实导入引用（领域与协议包、持久层公开入口另须可由生产代码到达），白名单项须有理由 |
 
@@ -23,8 +23,8 @@
 | --- | --- | --- |
 | `corepack pnpm test` | 否 | 构建并运行普通 Vitest 测试 |
 | `corepack pnpm test:web:file-preview` | 本地 Vite 与 Chromium | 真实浏览器验证文件预览、选区和大小屏；首次运行前执行 `pnpm exec playwright install chromium --only-shell` |
-| `corepack pnpm check` | Compose 配置解析 | 单次拓扑构建后复用产物执行格式、lint、补充类型检查、测试和 development 配置检查 |
-| `corepack pnpm check:clean-workspace` | Compose 配置解析 | 删除全部 Workspace `dist` 后执行单次构建的完整工程 Gate |
+| `corepack pnpm check` | 仅在有 Docker 时解析 Compose 配置（本地缺 Docker 时提示跳过，CI 必选） | 单次拓扑构建后复用产物执行工具链、依赖、导出、生成产物（模型目录与 OpenAPI）、格式、lint、补充类型检查、测试、集成套件清单及开发／生产配置检查 |
+| `corepack pnpm check:clean-workspace` | 仅在有 Docker 时解析 Compose 配置（本地缺 Docker 时提示跳过，CI 必选） | 删除全部 Workspace `dist` 后执行单次构建的完整工程 Gate（CI `engineering-checks` 复用同一入口） |
 | `corepack pnpm test:process-runtime` | 否 | API、Worker、Scheduler、统一 Admin API 的进程生命周期 |
 
 日常小改动执行受影响包测试、`format:check`、`lint` 和类型检查即可；跨 Workspace 依赖、构建、发布或无法确定影响范围时执行完整 Gate。
@@ -33,7 +33,7 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `corepack pnpm config:check` | 校验 `.env.example` 与 development Compose 契约 |
+| `corepack pnpm config:check` | 校验 `.env.example` 与 development Compose 契约（本地缺少 Docker 或 Compose v2 时明确提示跳过 Compose 展开；CI 环境中必选） |
 | `corepack pnpm config:check:production` | 校验 production 环境变量示例与契约 |
 | `corepack pnpm security:audit:production` | 审计生产依赖漏洞（访问 npm registry） |
 

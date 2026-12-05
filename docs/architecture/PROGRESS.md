@@ -303,5 +303,5 @@
 - 以 `origin/main@ed8068b8`（含 PR #227）为基线。`shellSingleQuote` 的 Worker 两份副本合并到 `apps/agent-worker/src/shell-quote.ts`，并新增经 `sh -c` 回显验证的单元测试（空串、单引号、换行与元字符）。`normalizedOptionalText` 的两份副本合并到 `packages/sandbox/src/env-text.ts`。
 - 环境双源：包内 `cubeConfigFromEnv`、`tencentAgsConfigFromEnv` 生产零调用，且与 Worker 入口语义不同（包内会裁剪空白，入口拒绝空白；入口的 AGS TTL 缺省 3600，包内无 TTL；必填性与诊断文案不同）。因此不让入口调用包内解析器，改由生产只保留 Worker 入口一套，包内读取迁入仅供冒烟的 `packages/sandbox/src/smoke-env.ts`（子路径 `@hoox/sandbox/smoke-env`），三处冒烟与 Scheduler 的 Cube 清理冒烟改用它。原包内 Tencent 解析器与其测试删除，其覆盖由 `smoke-env.test.ts` 与 Worker 入口测试承担。
 - 补充入口等价测试：AGS TTL 缺省 3600 与显式覆盖，`CUBESANDBOX_API_KEY` 空白值失败关闭。
-- 残留：Scheduler 入口仍独立解析 `TENCENT_AGS_*` 与 `CUBESANDBOX_API_KEY`（`apps/scheduler/src/process-entry.ts`）。这不在本批范围，若要收口需在 Scheduler 侧做同样的语义核对。冒烟仍是第二读取者，因为包不能导入应用入口；它在文件头已注明。
+- Scheduler 入口原本也独立声明 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN` 与 `CUBESANDBOX_API_KEY`。现与 Worker 共用 `@hoox/process-runtime` 的 `sandbox-credential-environment.ts`：AGS 凭据字段与 Cube API key 的类型、秘密标记与长度上限来自同一定义；Cube key 的上限仍按进程保留（Worker 4096、Scheduler 8192），必填性、默认值与诊断由各进程装配决定。冒烟仍是第二读取者，因为包不能导入应用入口；它在文件头已注明。
 - 验证：见 PR 描述与 CI；本地执行格式、lint、构建、类型检查及相关 Vitest 套件。

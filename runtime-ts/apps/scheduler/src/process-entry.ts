@@ -30,6 +30,7 @@ import { PgThreadContinuityMetrics, PgThreadTitleGenerationStore } from "@hoox/p
 import {
   assertProductionInheritedEnvironment,
   booleanEnvironmentField,
+  cubeSandboxApiKeyEnvironmentField,
   integerEnvironmentField,
   objectStorageEnvironmentFields,
   type ProcessSignalSource,
@@ -42,6 +43,7 @@ import {
   selectDeclaredEnvironment,
   startServiceProcess,
   stringEnvironmentField,
+  tencentAgsCredentialEnvironmentFields,
   urlEnvironmentField,
 } from "@hoox/process-runtime";
 import {
@@ -118,10 +120,9 @@ const schedulerEnvironmentSchema = Object.freeze({
   SANDBOX_ENABLED_PROVIDERS: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
   E2B_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
   E2B_DOMAIN: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
-  TENCENT_AGS_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
-  TENCENT_AGS_DOMAIN: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  ...tencentAgsCredentialEnvironmentFields,
   CUBESANDBOX_API_URL: urlEnvironmentField({ requiredIn: [] }),
-  CUBESANDBOX_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
+  CUBESANDBOX_API_KEY: cubeSandboxApiKeyEnvironmentField(8_192),
   CUBESANDBOX_PROXY_NODE_IP: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   CUBESANDBOX_PROXY_PORT: integerEnvironmentField({ minimum: 1, maximum: 65_535, requiredIn: [] }),
   CUBESANDBOX_PROXY_SCHEME: stringEnvironmentField({ maxLength: 5, requiredIn: [] }),

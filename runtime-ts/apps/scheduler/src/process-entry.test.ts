@@ -168,6 +168,34 @@ describe("Scheduler 进程入口", () => {
     expect(() => parseSchedulerProcessEnvironment(missingDomain)).toThrow("TENCENT_AGS_DOMAIN");
   });
 
+  it("Scheduler 的 AGS 凭据与 CubeSandbox API key 与 Worker 使用同一字段定义，空白值失败关闭", () => {
+    const env = {
+      ...productionEnvironment(),
+      SANDBOX_DEFAULT_PROVIDER: "tencent-ags",
+      SANDBOX_ENABLED_PROVIDERS: "e2b,tencent-ags",
+      E2B_API_KEY: "test-e2b",
+      TENCENT_AGS_API_KEY: "test-ags",
+      TENCENT_AGS_DOMAIN: "ags.example.invalid",
+    };
+    expect(() =>
+      parseSchedulerProcessEnvironment({ ...env, TENCENT_AGS_API_KEY: "  test-ags" }),
+    ).toThrow("TENCENT_AGS_API_KEY");
+    expect(() =>
+      parseSchedulerProcessEnvironment({ ...env, TENCENT_AGS_DOMAIN: "ags.example.invalid " }),
+    ).toThrow("TENCENT_AGS_DOMAIN");
+    expect(() => parseSchedulerProcessEnvironment({ ...env, CUBESANDBOX_API_KEY: "   " })).toThrow(
+      "CUBESANDBOX_API_KEY",
+    );
+    // Scheduler 的 Cube key 上限保持 8192，与 Worker 的 4096 各自独立。
+    expect(
+      parseSchedulerProcessEnvironment({ ...env, CUBESANDBOX_API_KEY: "k".repeat(8_192) }).sandbox
+        .apiKey,
+    ).toHaveLength(8_192);
+    expect(() =>
+      parseSchedulerProcessEnvironment({ ...env, CUBESANDBOX_API_KEY: "k".repeat(8_193) }),
+    ).toThrow("CUBESANDBOX_API_KEY");
+  });
+
   it("development 允许使用受控装配启动常驻 Scheduler", async () => {
     const running = await startSchedulerProcess({
       environment: developmentEnvironment(),

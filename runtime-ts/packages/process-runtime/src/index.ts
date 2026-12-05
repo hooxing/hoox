@@ -7,5 +7,6 @@ export * from "./production-inherited-environment.js";
 export * from "./production-postgres-transport.js";
 export * from "./service-process.js";
 export * from "./object-storage-environment.js";
+export * from "./sandbox-credential-environment.js";
 export * from "./development-identity-environment.js";
 export * from "./http-headers.js";

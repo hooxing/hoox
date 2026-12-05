@@ -296,6 +296,21 @@ describe("Agent Worker 进程入口", () => {
     ).toBe(120);
   });
 
+  it("Worker 的 CubeSandbox API key 上限保持 4096，超出即失败关闭", () => {
+    expect(
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_KEY: "k".repeat(4_096),
+      }).sandbox.apiKey,
+    ).toHaveLength(4_096);
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_KEY: "k".repeat(4_097),
+      }),
+    ).toThrow("CUBESANDBOX_API_KEY");
+  });
+
   it("CubeSandbox API key 空白值失败关闭，不按匿名配置处理", () => {
     expect(() =>
       parseWorkerProcessEnvironment({

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acquireWorkspaceLease,
   archiveThread,
   createPersonalTenant,
   createRun,
@@ -16,12 +15,10 @@ import {
   type Membership,
   membershipId,
   normalizeExternalToolSchema,
-  validateExternalToolVersion,
-  prepareWorkspaceRevision,
   type Run,
   rehydrateThread,
-  releaseWorkspaceLease,
-  renewWorkspaceLease,
+  rehydrateWorkspace,
+  rehydrateWorkspaceRevision,
   runId,
   sha256Digest,
   type Tenant,
@@ -31,7 +28,9 @@ import {
   transitionRun,
   type User,
   userId,
+  validateExternalToolVersion,
   type Workspace,
+  type WorkspaceRevisionCommit,
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
@@ -64,8 +63,8 @@ import {
   ExternalToolCredentialCipher,
   ExternalToolDraftCredentialCipher,
 } from "../../runtime-ts/packages/persistence/src/external-tool-credential.js";
-import { insertExternalToolVersion } from "../../runtime-ts/packages/persistence/src/external-tool-version-write.js";
 import { ExternalToolCredentialDecryptor } from "../../runtime-ts/packages/persistence/src/external-tool-credential-reader.js";
+import { insertExternalToolVersion } from "../../runtime-ts/packages/persistence/src/external-tool-version-write.js";
 import {
   loadMigrations,
   migrateDown,
@@ -88,8 +87,8 @@ import {
 import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/src/pg-evaluation.js";
 import { PgEvaluationCommand } from "../../runtime-ts/packages/persistence/src/pg-evaluation-command.js";
 import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg-evaluation-driver.js";
-import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgExternalToolAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-external-tool-admin.js";
+import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
@@ -533,10 +532,87 @@ async function reviewFixture(assertionCount = 1) {
   return { ...fixture, suite, batch, reviewerModel, config, digest, rotate };
 }
 
+type LeaseTiming = {
+  readonly epoch: number;
+  readonly expiresAt: ReturnType<typeof isoTimestamp>;
+  readonly now: ReturnType<typeof isoTimestamp>;
+};
+
+// 夹具只构造待比较的持久化快照，经 rehydrate 入口恢复；租约授权由 SQL 条件写决定，不在这里复刻。
+function leasedWorkspace(fixture: Fixture, base: Workspace, timing: LeaseTiming): Workspace {
+  return rehydrateWorkspace(
+    {
+      ...base,
+      leaseEpoch: timing.epoch,
+      writerLease: {
+        rootRunId: fixture.run.id,
+        epoch: timing.epoch,
+        expiresAt: timing.expiresAt,
+      },
+      updatedAt: timing.now,
+    },
+    fixture.thread,
+    fixture.run,
+  );
+}
+
+function releasedWorkspace(
+  fixture: Fixture,
+  leased: Workspace,
+  now: ReturnType<typeof isoTimestamp>,
+): Workspace {
+  return rehydrateWorkspace({ ...leased, writerLease: undefined, updatedAt: now }, fixture.thread);
+}
+
+function revisionCommit(
+  fixture: Fixture,
+  leased: Workspace,
+  input: {
+    readonly revisionId: string;
+    readonly objectKey: string;
+    readonly digest: ReturnType<typeof sha256Digest>;
+    readonly now: ReturnType<typeof isoTimestamp>;
+  },
+): WorkspaceRevisionCommit {
+  const revisionNumber = leased.currentRevisionNumber + 1;
+  const workspace = rehydrateWorkspace(
+    {
+      ...leased,
+      currentRevisionNumber: revisionNumber,
+      currentRevisionId: input.revisionId,
+      updatedAt: input.now,
+    },
+    fixture.thread,
+    fixture.run,
+  );
+  const revision = rehydrateWorkspaceRevision(
+    {
+      id: input.revisionId,
+      workspaceId: leased.id,
+      tenantId: leased.tenantId,
+      threadId: leased.threadId,
+      revisionNumber,
+      ...(leased.currentRevisionId === undefined
+        ? {}
+        : { parentRevisionId: leased.currentRevisionId }),
+      createdByRunId: fixture.run.id,
+      leaseEpoch: leased.leaseEpoch,
+      objectKey: input.objectKey,
+      digest: input.digest,
+      createdAt: input.now,
+    },
+    workspace,
+  );
+  return {
+    expectedCurrentRevisionNumber: leased.currentRevisionNumber,
+    expectedLeaseEpoch: leased.leaseEpoch,
+    workspace,
+    revision,
+  };
+}
+
 async function acquireLease(fixture: Fixture): Promise<Workspace> {
-  const leased = acquireWorkspaceLease({
-    workspace: fixture.workspace,
-    rootRun: fixture.run,
+  const leased = leasedWorkspace(fixture, fixture.workspace, {
     epoch: 1,
     expiresAt: timestamp(50),
     now: timestamp(5),
@@ -10786,9 +10862,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
     expect(await repositories.runs.update(beforeLease.scope, failed, 0n)).toMatchObject({
       outcome: "updated",
     });
-    const staleLease = acquireWorkspaceLease({
-      workspace: beforeLease.workspace,
-      rootRun: beforeLease.run,
+    const staleLease = leasedWorkspace(beforeLease, beforeLease.workspace, {
       epoch: 1,
       expiresAt: timestamp(50),
       now: timestamp(15),
@@ -10807,11 +10881,8 @@ describe("PostgreSQL Repository 与并发条件", () => {
     expect(await repositories.runs.update(afterLease.scope, failedAfterLease, 0n)).toMatchObject({
       outcome: "updated",
     });
-    const revision = prepareWorkspaceRevision({
-      workspace: leased,
-      rootRun: afterLease.run,
-      leaseEpoch: 1,
-      revisionId: workspaceRevisionId("revision_terminal"),
+    const revision = revisionCommit(afterLease, leased, {
+      revisionId: "revision_terminal",
       objectKey: "terminal/revision.tar.zst",
       digest: sha256Digest("c".repeat(64)),
       now: timestamp(17),
@@ -10819,12 +10890,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
     expect(await repositories.workspaces.commitRevision(afterLease.writeScope, revision)).toEqual({
       outcome: "lease_lost",
     });
-    const released = releaseWorkspaceLease({
-      workspace: leased,
-      rootRun: afterLease.run,
-      epoch: 1,
-      now: timestamp(18),
-    });
+    const released = releasedWorkspace(afterLease, leased, timestamp(18));
     expect(
       await repositories.workspaces.compareAndSetLease(afterLease.writeScope, leased, released),
     ).toEqual({ outcome: "lease_lost" });
@@ -10833,11 +10899,8 @@ describe("PostgreSQL Repository 与并发条件", () => {
   it("Run 终态与 Revision 提交竞态按 Run 行锁串行化", async () => {
     const fixture = await createFixture("run_revision_race");
     const leased = await acquireLease(fixture);
-    const revision = prepareWorkspaceRevision({
-      workspace: leased,
-      rootRun: fixture.run,
-      leaseEpoch: 1,
-      revisionId: workspaceRevisionId("revision_run_race"),
+    const revision = revisionCommit(fixture, leased, {
+      revisionId: "revision_run_race",
       objectKey: "race/revision.tar.zst",
       digest: sha256Digest("d".repeat(64)),
       now: timestamp(20),
@@ -10855,11 +10918,8 @@ describe("PostgreSQL Repository 与并发条件", () => {
     const fixture = await createFixture("revision_cas");
     const leased = await acquireLease(fixture);
     const commands = ["left", "right"].map((side) =>
-      prepareWorkspaceRevision({
-        workspace: leased,
-        rootRun: fixture.run,
-        leaseEpoch: 1,
-        revisionId: workspaceRevisionId(`revision_${side}`),
+      revisionCommit(fixture, leased, {
+        revisionId: `revision_${side}`,
         objectKey: `revision/${side}.tar.zst`,
         digest: sha256Digest(side === "left" ? "a".repeat(64) : "b".repeat(64)),
         now: timestamp(18),
@@ -10902,9 +10962,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
   it("数据库时钟拒绝过期、错误 root Run 和错误 epoch", async () => {
     const fixture = await createFixture("lease_checks");
     const leased = await acquireLease(fixture);
-    const renewal = renewWorkspaceLease({
-      workspace: leased,
-      rootRun: fixture.run,
+    const renewal = leasedWorkspace(fixture, leased, {
       epoch: 1,
       expiresAt: timestamp(55),
       now: timestamp(6),
@@ -10933,6 +10991,136 @@ describe("PostgreSQL Repository 与并发条件", () => {
     expect(
       await repositories.workspaces.compareAndSetLease(fixture.writeScope, leased, renewal),
     ).toEqual({ outcome: "lease_lost" });
+  });
+
+  it("工作区写租约取得时拒绝已经过期的到期时间", async () => {
+    const fixture = await createFixture("lease_past_expiry");
+    const expired = leasedWorkspace(fixture, fixture.workspace, {
+      epoch: 1,
+      expiresAt: isoTimestamp("2020-01-01T00:00:00.000Z"),
+      now: timestamp(5),
+    });
+    expect(
+      await repositories.workspaces.compareAndSetLease(
+        fixture.writeScope,
+        fixture.workspace,
+        expired,
+      ),
+    ).toEqual({ outcome: "lease_lost" });
+    const rows = await withTenantTransaction(runtimePool, fixture.writeScope, (client) =>
+      client.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM workspace_write_leases WHERE workspace_id = $1",
+        [fixture.workspace.id],
+      ),
+    );
+    expect(rows.rows[0]?.count).toBe("0");
+  });
+
+  it("工作区写租约：有效租约拒绝并发取得，续期与释放按 epoch 生效，过期后由新 epoch 接管", async () => {
+    const fixture = await createFixture("lease_lifecycle");
+    const leased = await acquireLease(fixture);
+    const contender = leasedWorkspace(fixture, leased, {
+      epoch: 2,
+      expiresAt: timestamp(59),
+      now: timestamp(7),
+    });
+    expect(
+      await repositories.workspaces.compareAndSetLease(fixture.writeScope, leased, contender),
+    ).toEqual({ outcome: "lease_lost" });
+
+    const renewed = leasedWorkspace(fixture, leased, {
+      epoch: 1,
+      expiresAt: timestamp(55),
+      now: timestamp(8),
+    });
+    expect(
+      await repositories.workspaces.compareAndSetLease(fixture.writeScope, leased, renewed),
+    ).toEqual({ outcome: "committed" });
+
+    const released = releasedWorkspace(fixture, renewed, timestamp(9));
+    expect(
+      await repositories.workspaces.compareAndSetLease(fixture.writeScope, renewed, released),
+    ).toEqual({ outcome: "committed" });
+    const afterRelease = await withTenantTransaction(runtimePool, fixture.writeScope, (client) =>
+      client.query<{ leases: string; epoch: string }>(
+        `SELECT (SELECT count(*) FROM workspace_write_leases WHERE workspace_id = $1)::text AS leases,
+                lease_epoch::text AS epoch
+           FROM workspaces WHERE id = $1`,
+        [fixture.workspace.id],
+      ),
+    );
+    expect(afterRelease.rows[0]).toEqual({ leases: "0", epoch: "1" });
+
+    const reacquired = leasedWorkspace(fixture, released, {
+      epoch: 2,
+      expiresAt: timestamp(58),
+      now: timestamp(10),
+    });
+    expect(
+      await repositories.workspaces.compareAndSetLease(fixture.writeScope, released, reacquired),
+    ).toEqual({ outcome: "committed" });
+
+    await withTenantTransaction(runtimePool, fixture.writeScope, (client) =>
+      client.query(
+        "UPDATE workspace_write_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE workspace_id = $1",
+        [fixture.workspace.id],
+      ),
+    );
+    const takeover = leasedWorkspace(fixture, reacquired, {
+      epoch: 3,
+      expiresAt: timestamp(57),
+      now: timestamp(11),
+    });
+    expect(
+      await repositories.workspaces.compareAndSetLease(fixture.writeScope, reacquired, takeover),
+    ).toEqual({ outcome: "committed" });
+  });
+
+  it("工作区版本提交要求持有未过期且 epoch 匹配的写租约", async () => {
+    const epochFixture = await createFixture("revision_epoch_mismatch");
+    const epochLeased = await acquireLease(epochFixture);
+    const staleEpoch = revisionCommit(epochFixture, epochLeased, {
+      revisionId: "revision_stale_epoch",
+      objectKey: "revision/stale-epoch.tar.zst",
+      digest: sha256Digest("e".repeat(64)),
+      now: timestamp(19),
+    });
+    await withTenantTransaction(runtimePool, epochFixture.writeScope, (client) =>
+      client.query("UPDATE workspace_write_leases SET epoch = 2 WHERE workspace_id = $1", [
+        epochFixture.workspace.id,
+      ]),
+    );
+    expect(
+      await repositories.workspaces.commitRevision(epochFixture.writeScope, staleEpoch),
+    ).toEqual({ outcome: "lease_lost" });
+
+    const expiredFixture = await createFixture("revision_expired_lease");
+    const expiredLeased = await acquireLease(expiredFixture);
+    const expired = revisionCommit(expiredFixture, expiredLeased, {
+      revisionId: "revision_expired_lease",
+      objectKey: "revision/expired-lease.tar.zst",
+      digest: sha256Digest("f".repeat(64)),
+      now: timestamp(19),
+    });
+    await withTenantTransaction(runtimePool, expiredFixture.writeScope, (client) =>
+      client.query(
+        "UPDATE workspace_write_leases SET expires_at = clock_timestamp() - interval '1 second' WHERE workspace_id = $1",
+        [expiredFixture.workspace.id],
+      ),
+    );
+    expect(
+      await repositories.workspaces.commitRevision(expiredFixture.writeScope, expired),
+    ).toEqual({ outcome: "lease_lost" });
+    const committedRows = await withTenantTransaction(
+      runtimePool,
+      expiredFixture.writeScope,
+      (client) =>
+        client.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM workspace_revisions WHERE workspace_id = $1",
+          [expiredFixture.workspace.id],
+        ),
+    );
+    expect(committedRows.rows[0]?.count).toBe("0");
   });
 
   it("事务中途失败完整回滚", async () => {

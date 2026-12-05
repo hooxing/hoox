@@ -54,33 +54,9 @@ const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo"
 export const unusedExportAllowlist = Object.freeze([
   Object.freeze({
     path: "runtime-ts/packages/domain/src/content.ts",
-    name: "acquireWorkspaceLease",
+    name: "rehydrateWorkspaceRevision",
     reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "renewWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "releaseWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "expireWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "prepareWorkspaceRevision",
-    reason:
-      "工作区修订准备属于写入授权链路的一部分，与租约规则一并需核对持久层等价保护（需核对）。目前仅由测试夹具与测试文件引用",
+      "测试接缝：postgres-core 集成夹具据此从快照恢复 WorkspaceRevision，以构造版本提交命令（替代已删除的 prepareWorkspaceRevision）。生产版本由持久层 SQL 写入，目前没有生产读取路径需要恢复该实体",
   }),
   Object.freeze({
     path: "runtime-ts/packages/domain/src/external-tool.ts",

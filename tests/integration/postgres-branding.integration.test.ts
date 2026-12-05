@@ -192,7 +192,7 @@ describe("PostgreSQL 平台品牌", () => {
     const position = migrations.findIndex((migration) => migration.name === "platform_branding");
     expect(position).toBeGreaterThan(0);
     const directory = await mkdtemp(join(tmpdir(), "hoox-branding-migrations-"));
-    const migrationRole = `it_brand_mg_${suffix}`;
+    const migrationRole = `it_brand_migration_mg_${suffix}`;
     const migrationPassword = randomBytes(24).toString("hex");
     const testSecurity = {
       ...security,

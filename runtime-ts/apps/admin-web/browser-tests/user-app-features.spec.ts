@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
-const SESSION_KEY = "hoox.auth-session.v2";
+const SESSION_KEY = "hoox.admin-session.v1";
 
 async function saveScreenshot(page: Page, info: TestInfo, filename: string): Promise<void> {
   const localPath = info.outputPath(filename);
@@ -26,11 +26,6 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
       value: JSON.stringify({
         accessToken: "hoox_session_admin_demo",
         expiresAt: "2099-12-31T23:59:59.000Z",
-        profile: {
-          id: "user_admin_lin",
-          displayName: "林致远",
-          email: "lin.zhiyuan@qinghe-ops.cn",
-        },
       }),
     },
   );

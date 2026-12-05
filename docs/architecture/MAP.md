@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 用户端与集成 | `web`、SDK 调 `api`，不直接访问数据库；`cli` 另提供命令入口 | [公开 HTTP API](../reference/public-api.md)、[SDK](../reference/sdk-typescript.md)与[嵌入组件](../reference/chat-embed.md)、`@hoox/protocol`；业务类型通过 `@hoox/protocol-mapper` 转换，不从 DTO 派生领域状态 |
 | 后台与 Skill 管理 | `admin-web` 调 `admin-control-api`；统一进程装配 `skill-admin-api` 路由但不合并数据库角色 | `@hoox/protocol` 的后台 DTO、[控制面](admin-control-plane.md)、[Skill 管理发布](skill-runtime.md#管理发布)。后台内部接口不等同于公开 SDK |
-| 执行与协调 | `agent-worker` 领取与执行，`scheduler` 调度/补偿/回收，二者均使用持久端口 | `@hoox/run-contracts` 的执行端口；[持久化职责子入口](persistence-and-database.md#包入口)；`process-runtime` 统一健康和停机生命周期 |
+| 执行与协调 | `agent-worker` 领取与执行，`scheduler` 调度/补偿/回收，二者均使用持久端口 | `@hoox/run-contracts` 的执行端口；[持久化职责子入口](persistence-and-database.md#包入口)；`process-runtime` 统一健康、停机生命周期及重复头/幂等键/JSON 类型守卫；各服务注入本服务错误映射，授权头特判与 API 严格 JSON 守卫由显式选项控制 |
 | 模型、工具与文件 | `pi-adapter` 通过 `tool-router` 注册工具，工具再使用 Sandbox、Workspace 或交付物端口 | `@hoox/tool-router`、`@hoox/workspace`、`@hoox/sandbox`；工具不得绕过已授权能力直接触达宿主工作目录 |
 | UI 嵌入与诊断 | `web` 使用 `chat-ui` 的展示能力；嵌入方可用 `sdk` 与 `chat-ui`；`trajectory-web` 仅供开发诊断 | `chat-ui` 的 `./markdown`、`./assistant-message`、`./styles.css`；`ui-theme` 的品牌与主题入口；[轨迹诊断边界](run-events-and-presentation.md#诊断数据) |
 

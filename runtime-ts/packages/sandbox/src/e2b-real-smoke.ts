@@ -1,12 +1,10 @@
-import {
-  e2bConfigFromEnv,
-  E2BSandboxGateway,
-  tencentAgsConfigFromEnv,
-  TencentAgsSandboxGateway,
-} from "./index.js";
+import { e2bConfigFromEnv, E2BSandboxGateway, TencentAgsSandboxGateway } from "./index.js";
+import { tencentAgsSmokeConfigFromEnv } from "./smoke-env.js";
 
 const ags = process.argv.includes("--tencent-ags");
-const configuration = ags ? tencentAgsConfigFromEnv(process.env) : e2bConfigFromEnv(process.env);
+const configuration = ags
+  ? tencentAgsSmokeConfigFromEnv(process.env)
+  : e2bConfigFromEnv(process.env);
 const options = {
   apiKey: configuration.apiKey,
   ...(configuration.domain === undefined ? {} : { domain: configuration.domain }),

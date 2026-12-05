@@ -495,7 +495,7 @@ describe("Skill 管理 API", () => {
   });
 });
 
-describe("请求头真实 HTTP 契约", () => {
+describe("请求头真实路由契约", () => {
   it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
     const { app } = fixture();
     const response = await sendRepeatedAuthorization(
@@ -506,5 +506,25 @@ describe("请求头真实 HTTP 契约", () => {
     );
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
+  });
+
+  it("Skill Admin API 真实路由拒绝逗号连接的单个 Authorization 头", async () => {
+    const { app } = fixture();
+    try {
+      for (const authorization of [
+        ["Bearer publisher", "Bearer publisher"],
+        "Bearer publisher, Bearer publisher",
+      ]) {
+        const response = await app.inject({
+          method: "GET",
+          url: "/v1/admin/skill-submissions",
+          headers: { authorization: authorization as unknown as string },
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.code).toBe("INVALID_REQUEST");
+      }
+    } finally {
+      await app.close();
+    }
   });
 });

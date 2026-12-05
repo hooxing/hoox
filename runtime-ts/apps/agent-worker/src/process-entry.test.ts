@@ -278,6 +278,48 @@ describe("Agent Worker 进程入口", () => {
     expect(() => parseWorkerProcessEnvironment(missingDomain)).toThrow("TENCENT_AGS_DOMAIN");
   });
 
+  it("腾讯云 AGS 会话 TTL 缺省为 3600 秒，显式值覆盖默认值", () => {
+    const env = {
+      ...productionEnvironment(),
+      SANDBOX_DEFAULT_PROVIDER: "tencent-ags",
+      SANDBOX_ENABLED_PROVIDERS: "e2b,tencent-ags",
+      E2B_API_KEY: "test-e2b",
+      E2B_TEMPLATE_ID: "base",
+      TENCENT_AGS_API_KEY: "test-ags",
+      TENCENT_AGS_DOMAIN: "ags.example.invalid",
+      TENCENT_AGS_TEMPLATE_ID: "hoox",
+    };
+    expect(parseWorkerProcessEnvironment(env).sandbox.tencentAgs?.sessionTtlSeconds).toBe(3600);
+    expect(
+      parseWorkerProcessEnvironment({ ...env, TENCENT_AGS_SESSION_TTL_SECONDS: "120" }).sandbox
+        .tencentAgs?.sessionTtlSeconds,
+    ).toBe(120);
+  });
+
+  it("Worker 的 CubeSandbox API key 上限保持 4096，超出即失败关闭", () => {
+    expect(
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_KEY: "k".repeat(4_096),
+      }).sandbox.apiKey,
+    ).toHaveLength(4_096);
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_KEY: "k".repeat(4_097),
+      }),
+    ).toThrow("CUBESANDBOX_API_KEY");
+  });
+
+  it("CubeSandbox API key 空白值失败关闭，不按匿名配置处理", () => {
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_KEY: "   ",
+      }),
+    ).toThrow("CUBESANDBOX_API_KEY");
+  });
+
   it("production 在解析最早边界拒绝继承的 Node TLS/代理覆盖", () => {
     expect(() =>
       parseWorkerProcessEnvironment({

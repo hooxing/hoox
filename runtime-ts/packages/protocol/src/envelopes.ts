@@ -193,6 +193,21 @@ export function createErrorEnvelope(requestId: unknown, failure: PublicFailure):
   return envelope;
 }
 
+export function createSuccessEnvelope<T>(requestId: unknown, data: T) {
+  if (!Value.Check(IdSchema, requestId)) {
+    throw new ProtocolConstructionError("requestId 格式无效");
+  }
+  const envelope = { version: "v1" as const, requestId, data };
+  const schema = Type.Object(
+    { version: ProtocolVersionSchema, requestId: IdSchema, data: Type.Unknown() },
+    { additionalProperties: false },
+  );
+  if (!Value.Check(schema, envelope)) {
+    throw new ProtocolConstructionError("成功信封未通过协议校验");
+  }
+  return envelope;
+}
+
 export function successEnvelopeSchema<T extends TSchema>(data: T) {
   return Type.Object(
     { version: ProtocolVersionSchema, requestId: IdSchema, data },

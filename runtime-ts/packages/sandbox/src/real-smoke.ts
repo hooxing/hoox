@@ -1,4 +1,4 @@
-import { cubeConfigFromEnv } from "./config.js";
+import { cubeSmokeConfigFromEnv } from "./smoke-env.js";
 import { CubeSandboxGateway } from "./cube-gateway.js";
 import type { SandboxHandle } from "./types.js";
 
@@ -6,7 +6,7 @@ if (process.env.REAL_CUBE_SMOKE !== "1") {
   throw new Error("真实冒烟默认关闭；请显式设置 REAL_CUBE_SMOKE=1");
 }
 
-const config = cubeConfigFromEnv(process.env);
+const config = cubeSmokeConfigFromEnv(process.env);
 const gateway = new CubeSandboxGateway({ ...config, defaultOperationTimeoutMs: 90_000 });
 let active: SandboxHandle | undefined;
 

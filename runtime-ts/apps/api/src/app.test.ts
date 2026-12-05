@@ -5740,7 +5740,7 @@ describe("请求头真实路由契约", () => {
         const response = await app.inject({
           method: "GET",
           url: "/v1/threads",
-          headers: { authorization },
+          headers: { authorization: authorization as unknown as string },
         });
         expect(response.statusCode).toBe(400);
         expect(response.json().error.code).toBe("INVALID_REQUEST");

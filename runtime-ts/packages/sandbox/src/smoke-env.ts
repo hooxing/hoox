@@ -1,7 +1,7 @@
 import { resolveCubeProxyRouting } from "./config.js";
 import type { CubeGatewayOptions } from "./cube-gateway.js";
+import type { E2BGatewayOptions } from "./e2b-gateway.js";
 import { normalizedOptionalText } from "./env-text.js";
-import { e2bConfigFromEnv } from "./e2b-config.js";
 import { SandboxRuntimeError } from "./errors.js";
 import { validateBaseUrl, validateTemplateId } from "./validation.js";
 
@@ -51,6 +51,29 @@ export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {
     E2B_TEMPLATE_ID: env.TENCENT_AGS_TEMPLATE_ID,
   });
   return { apiKey: config.apiKey, domain: config.domain as string, templateId: config.templateId };
+}
+
+/**
+ * 读取 E2B 兼容供应商（含腾讯 AGS 冒烟复用）的环境变量。仅冒烟使用：错误信息只给出变量语义，不回显值。
+ */
+export function e2bConfigFromEnv(
+  env: NodeJS.ProcessEnv,
+): E2BGatewayOptions & { readonly templateId: string } {
+  const apiKey = normalizedRequiredText(env.E2B_API_KEY, "缺少 E2B API Key");
+  const templateId = normalizedRequiredText(env.E2B_TEMPLATE_ID, "缺少 E2B Template ID");
+  validateTemplateId(templateId);
+  const domain = normalizedOptionalText(env.E2B_DOMAIN);
+  return {
+    apiKey,
+    templateId,
+    ...(domain === undefined ? {} : { domain }),
+  };
+}
+
+function normalizedRequiredText(value: string | undefined, message: string): string {
+  const normalized = normalizedOptionalText(value);
+  if (normalized === undefined) throw new SandboxRuntimeError("INVALID_ARGUMENT", message);
+  return normalized;
 }
 
 function parseOptionalInt(value: string | undefined): number | undefined {

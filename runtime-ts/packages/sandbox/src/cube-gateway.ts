@@ -458,19 +458,6 @@ class CubeSandboxHandle implements SandboxHandle {
   }
 }
 
-export async function usingSandbox<T>(
-  gateway: SandboxGateway,
-  input: SandboxCreateInput,
-  action: (sandbox: SandboxHandle) => Promise<T>,
-): Promise<T> {
-  const sandbox = await gateway.create(input);
-  try {
-    return await action(sandbox);
-  } finally {
-    await sandbox.kill({ ignoreNotFound: true });
-  }
-}
-
 function validateConfigOptions(options: CubeGatewayOptions): void {
   validateBaseUrl(options.apiUrl);
   validateTimeout(options.requestTimeoutMs, "requestTimeoutMs");

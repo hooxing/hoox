@@ -1,13 +1,7 @@
 import { ApiError } from "@cubesandbox/sdk";
 import { describe, expect, it, vi } from "vitest";
-import {
-  CubeSandboxGateway,
-  type CubeSdkFacade,
-  type CubeSdkSandbox,
-  usingSandbox,
-} from "./cube-gateway.js";
+import { CubeSandboxGateway, type CubeSdkFacade, type CubeSdkSandbox } from "./cube-gateway.js";
 import { SandboxRuntimeError, settledOperation } from "./errors.js";
-import { FakeSandboxGateway } from "./testing/fake.js";
 
 describe("Sandbox 稳定适配契约", () => {
   it("阶段 5 create 显式透传 onTimeout=pause 与 autoResume，且不依赖 SDK 默认值", async () => {
@@ -94,17 +88,6 @@ describe("Sandbox 稳定适配契约", () => {
         else process.env[key] = value;
       }
     }
-  });
-
-  it("无论业务是否失败都清理创建的 Sandbox", async () => {
-    const gateway = new FakeSandboxGateway();
-    await expect(
-      usingSandbox(gateway, { templateId: "fake" }, async (sandbox) => {
-        await sandbox.writeFile("/tmp/a.txt", "a");
-        throw new Error("业务失败");
-      }),
-    ).rejects.toThrow("业务失败");
-    expect([...gateway.sandboxes.values()][0]?.killed).toBe(true);
   });
 
   it("真实 Gateway 的不可取消写入会等待 SDK settle，再在安全点返回 CANCELLED", async () => {

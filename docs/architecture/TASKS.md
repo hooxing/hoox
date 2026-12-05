@@ -32,6 +32,9 @@
 | R5-四进程启动与日志基线 · 完成（第五轮批次二） | `admin-control-api` 入口裸调启动、无 `try/catch`、无 `onShutdownFailure`、不校验就绪；其余三进程各自复制启动模板；`EnvironmentConfigurationError` 的脱敏 CODE:KEY 只有 scheduler 输出；API 开发入口缺 `RUNTIME_ENV` 守卫；后台 Fastify 日志缺 `set-cookie` 脱敏与北京时间戳；评测路由错误不写脱敏 warn；Scheduler Sandbox 轮询吞错 | 四份复制改为 `@hoox/process-runtime` 的 `runServiceProcessMain`、`describeServiceStartupFailure`、`describeRedactedStartupError`，日志常量与北京时间戳迁入 `process-runtime/logging.ts`；各入口仅保留自身的配置选择与容忍的就绪检查 | 启动失败与日志输出的文案保持原有前缀；S–M／低 |
 | R5-PR #247 复审跟进 · 完成（第五轮跟进） | 复审指出：不支持的 Content-Type 与不一致的 Content-Length 在命名空间路由被报为 500；`LIMIT_EXCEEDED` 映射在命名空间路由不可达，三个入口对其映射为 409（API）与 400（Skill 管理 API、命名空间）；`FASTIFY_LOG_REDACT_PATHS` 在 Fastify 5.12 默认序列化器下不生效；空失败清单可被当作可容忍未就绪；API 与 Worker 入口缺入口级测试 | 不支持媒体类型返回 415，Content-Length 不一致返回 400；命名空间路由删除不可达的 LIMIT 映射；日志常量注释改为兜底说明；就绪判定把空失败清单视为阻断；补入口与 API 开发守卫测试 | API 与 Skill 管理 API 的 LIMIT 映射仍不一致，本条不改其公开行为，待主人决定 | S／低 |
 | S1-规则二范围 · 完成（第三轮批次五） | 零引用门禁规则二只覆盖 `domain` 与 `protocol`；持久层公开入口的导出仅被测试引用时不会失败 | 扩入全部持久层导出／仅扩入公开入口导出链 → 后者；命中 13 项，本批零删除，全部进白名单并写明理由（测试接缝、契约、需核对的数据保留与凭据项） | 门禁更严，白名单新增 13 项须逐项核对；中／中，详见[进展记录](PROGRESS.md#第三轮批次五评测导入幂等键与持久层公开入口门禁2026-12-05) |
+| R5-规则二 · 完成（第五轮批次一） | 零引用门禁规则二只覆盖领域、协议与持久层公开入口；其余共享包公开入口中仅被测试保活的导出不会失败，死生产子系统因此积累 | 保留范围／扩至全部 `@hoox/*` 公开入口 → 后者，排除 `/testing` 与 `/smoke-env`；命中 51 项，可删项已删，其余按性质进白名单 | 门禁更严、白名单需维护；无生产行为变化；低／中 |
+| R5-死项 · 完成（第五轮批次一） | `installProcessSignalHandlers`、`usingSandbox`、`externalTargetConnection` 生产零调用；`e2bConfigFromEnv` 仍从根入口导出；`scripts/remove-vendor-dist.mjs`、`CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT` 仓内无读取方 | 删除并同步测试／保留 → 删除；`e2bConfigFromEnv` 迁入 `@hoox/sandbox/smoke-env`；两个 Docker 端点键从环境契约、`.env.example` 与测试移除 | 无生产行为变化；低／低 |
+| R5-待决 · 待主人决定（第五轮 D-1/D-2/D-4） | 旧版交付物发布、旧版资源库、旧会话恢复包装、外部工具未知结果重试授权、对外验签函数：生产零调用或未接线，仅测试保活 | 直接删除／先进白名单、理由标注待决 → 后者，本批不删；D-1、D-2 推荐删除，D-4 推荐迁出服务端入口，待主人裁定 | 无行为变化；删除需主人确认后分批执行；中／低 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -470,3 +473,13 @@
 5. 不做的后果：本地与 CI 工程门禁继续脱节，缺 Docker 的开发机无法走完 `pnpm check`，非主 CI 工作流版本与 PostgreSQL 跨环境镜像分裂可能引入 CI 与部署环境行为差异。
 
 结论：三项离线契约检查并入 `pnpm check`，CI `engineering-checks` 经 `pnpm check:clean-workspace` 复用同一入口并只保留 `security:audit:production` 独立步骤；`config:check` 对缺失 Docker／Compose v2 在本地明确提示跳过、在 CI 失败关闭；CI、Demo、本地开发与 Quickstart 的 PostgreSQL 镜像统一固定为 `postgres:17.12-alpine`；`validate-toolchain-versions.mjs` 扫描全部 `.github/workflows/*.yml`、全部 Compose 配置与脚本，同时校验 Node.js、pnpm 与 PostgreSQL 镜像版本一致性。
+
+### 第五轮批次一：零引用门禁规则二扩展与无争议死项（R5-规则二／R5-死项／R5-待决）
+
+1. 问题与受益者：维护共享包公开入口的开发者。规则二此前只覆盖领域、协议与持久层入口，其余共享包里只被测试保活的死生产代码无法被门禁发现；死子系统还会让新开发者误以为它们在线上使用。
+2. 依据：`scripts/validate-unused-exports.mjs` 扩展后，全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）沿导出链解析的定义共命中 51 项（不含已白名单的 `verifyWebhookSignature`）。`git grep` 核实：`installProcessSignalHandlers` 仅被单测使用，服务进程的启动前信号处理由 `service-process.ts` 的 `installStartupSafeSignalHandlers` 承担；`usingSandbox`、`externalTargetConnection` 生产零调用；`e2bConfigFromEnv` 仅冒烟脚本使用；`CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT` 在 Compose、`deploy/`、`runtime-ts/`、`scripts/` 与测试中均无读取方。
+3. 代价与风险：白名单新增 46 项待决项与 5 项测试接缝或契约常量，每项写明理由，待决项在主人裁定前仍有维护成本。删除部分只涉及死函数及其专属测试；`externalTargetConnection` 的 DNS 固定测试改为直接断言传输收到的目标。无生产行为变化。
+4. 更省的办法：只扩到 `@hoox/sandbox` 会留下其余 21 个包的盲区；直接删除旧交付物与资源库子系统约 5,000 行含测试，超出本批已确认范围，列为 D-1 待决。
+5. 不做的后果：其余共享包的死代码与门禁盲区继续积累，死子系统与线上路径的边界继续模糊。
+
+结论：规则二覆盖全部公开入口；无争议死项删除或迁移；旧交付物与资源库子系统、旧会话恢复包装、外部工具重试授权与对外验签函数进白名单，理由标注“待主人决定（第五轮 D-1/D-2/D-4）”，见[进展记录](PROGRESS.md)。第五轮其余项（D-3 数据库版本统一、`skill-namespace-routes` 错误映射、进程启动基线、持久层超时映射、`pnpm check` 对齐、管理端查询收口）不在本批。

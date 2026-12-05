@@ -2,11 +2,10 @@ import { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 import {
   CubeSandboxGateway,
   E2BSandboxGateway,
-  e2bConfigFromEnv,
   type SandboxGateway,
   type SandboxHandle,
 } from "@hoox/sandbox";
-import { cubeSmokeConfigFromEnv } from "@hoox/sandbox/smoke-env";
+import { cubeSmokeConfigFromEnv, e2bConfigFromEnv } from "@hoox/sandbox/smoke-env";
 import {
   fauxAssistantMessage,
   fauxProvider,

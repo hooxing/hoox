@@ -35,6 +35,18 @@
 - 测试：`process-runtime` 新增 `service-main.test.ts`、`startup-diagnostics.test.ts`，`logging.test.ts` 随迁移保留；Admin Control API 新增 `main.test.ts`；`skill-namespace-routes.test.ts` 补 503、LIMIT_EXCEEDED、非法 JSON／字段／超大正文、未知内部错误用例；`sandbox-polling.test.ts` 补失败日志用例。
 - 未在本批处理：持久层超时与瞬态错误映射（报告 2.1 第 2、4 点）、外部工具重试对账（2.1 第 3 点）、`admin-control-api` 在 development 关闭 Fastify 日志（2.2 第 2 点，`production-assembly.ts`）、`pnpm check` 与 CI 门禁对齐（第四节第 5 项）、管理端 React Query 收口（第四节第 6 项）。
 
+## 第五轮批次一：零引用门禁规则二扩至全部公开入口与无争议死项（2026-12-05）
+
+- 以 `origin/main@45147614`（PR #241 合并后）为基线，依据第五轮收敛扫描第二节 2.5、第四节第 1 项与第五节 D-1／D-2／D-4 执行。
+- 门禁：规则二适用于全部 `@hoox/*` 公开入口（`package.json` exports），排除 `/testing` 与 `/smoke-env`。扩展后命中 51 项：46 项属待主人决定的旧实现，5 项为测试接缝或契约常量。两类均进白名单并写明理由；待决项理由以“待主人决定（第五轮 D-1/D-2/D-4）”开头。
+- 删除：`installProcessSignalHandlers` 及其专属的两个信号单测（服务进程的信号处理由 `service-process.ts` 的 `installStartupSafeSignalHandlers` 与既有测试覆盖）、`usingSandbox` 及其单测、`externalTargetConnection`（DNS 固定测试改为断言传输收到的目标）、`scripts/remove-vendor-dist.mjs`。
+- 迁移：`e2bConfigFromEnv` 从 `@hoox/sandbox` 根入口迁入 `@hoox/sandbox/smoke-env`，测试并入 `smoke-env.test.ts`；`pi-adapter` 冒烟与 `e2b-real-smoke.ts` 改用子路径。
+- 环境键：核实 Compose、`deploy/`、`runtime-ts/`、`scripts/` 与测试无读取方后，删除 `CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT`，同步 `scripts/env-contract.mjs`、`.env.example` 与 `tests/env-contract.test.ts`（含 `.env.example` 中数据库地址注释）。
+- 待决 D-1（旧版交付物发布子系统与旧版资源库）、D-2（`recoverSafePiSession`、`compareRecordedContextBudget`、`validateExternalToolRetry` 及外部工具对账端口）、D-4（`verifyHttpToolSignature`、`verifyWebhookSignature`）未删除，主人裁定前保留在白名单。
+- 测试：`tests/unused-exports.test.ts` 新增非领域包公开入口的测试引用失败用例，以及 `/smoke-env` 子入口排除用例。
+- 未纳入本批：第五轮其余项（D-3 数据库版本统一、持久层超时映射、Skill 命名空间错误映射、四进程启动基线、`pnpm check` 与 CI 对齐）已由 PR #243、#246、#247 分别合入；管理端查询收口仍未实施。
+- 验证：见 PR 描述。
+
 ## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
 
 - 主人确认接入两项 Scheduler 周期任务后允许生产开启原始请求诊断。墓碑永久保留，模型请求按写入时的到期时间回收，原始请求访问控制与采集范围不变。

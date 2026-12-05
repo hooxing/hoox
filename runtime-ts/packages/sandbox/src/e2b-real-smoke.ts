@@ -1,5 +1,5 @@
-import { e2bConfigFromEnv, E2BSandboxGateway, TencentAgsSandboxGateway } from "./index.js";
-import { tencentAgsSmokeConfigFromEnv } from "./smoke-env.js";
+import { E2BSandboxGateway, TencentAgsSandboxGateway } from "./index.js";
+import { e2bConfigFromEnv, tencentAgsSmokeConfigFromEnv } from "./smoke-env.js";
 
 const ags = process.argv.includes("--tencent-ags");
 const configuration = ags

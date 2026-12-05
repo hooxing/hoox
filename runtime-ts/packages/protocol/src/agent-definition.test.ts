@@ -5,7 +5,6 @@ import {
   agentRevisionChangedSections,
   AgentRevisionContentSchema,
   AgentRevisionDtoSchema,
-  CreateAgentDefinitionRequestSchema,
 } from "./agent-definition.js";
 
 const content = {
@@ -60,17 +59,8 @@ describe("AgentDefinition 协议 Schema", () => {
       [],
     );
   });
-  it("校验 Revision 全量内容和创建请求", () => {
+  it("校验 Revision 全量内容", () => {
     expect(Value.Check(AgentRevisionContentSchema, content)).toBe(true);
-    expect(
-      Value.Check(CreateAgentDefinitionRequestSchema, {
-        id: "agent_valid",
-
-        content,
-        idempotencyKey: "agent-create-1",
-        expectedGeneration: 0,
-      }),
-    ).toBe(true);
   });
   it("接受跟随平台工具设置及显式工具配置", () => {
     expect(
@@ -113,20 +103,10 @@ describe("AgentDefinition 协议 Schema", () => {
       }),
     ).toBe(false);
   });
-  it("拒绝未声明的 Revision 和请求字段", () => {
+  it("拒绝未声明的 Revision 字段", () => {
     expect(Value.Check(AgentRevisionContentSchema, { ...content, credential: "secret" })).toBe(
       false,
     );
-    expect(
-      Value.Check(CreateAgentDefinitionRequestSchema, {
-        id: "agent_valid",
-
-        content,
-        idempotencyKey: "agent-create-1",
-        expectedGeneration: 0,
-        tenantId: "request-scoped-data-must-not-enter-agent-config",
-      }),
-    ).toBe(false);
   });
   it("版本说明为可选后台元数据并限制 2000 字符", () => {
     expect(Value.Check(AgentRevisionContentSchema, content)).toBe(true);

@@ -23,7 +23,6 @@ export const TeamSummaryDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.TeamSummaryDto" },
 );
-export type TeamSummaryDto = Static<typeof TeamSummaryDtoSchema>;
 
 export const TeamMemberDtoSchema = Type.Object(
   {
@@ -41,7 +40,6 @@ export const TeamMemberDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.TeamMemberDto" },
 );
-export type TeamMemberDto = Static<typeof TeamMemberDtoSchema>;
 
 export const CreateTeamRequestSchema = Type.Object(
   { displayName: Type.String({ minLength: 1, maxLength: 200 }) },

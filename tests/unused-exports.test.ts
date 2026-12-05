@@ -4,16 +4,31 @@ import {
   validateUnusedExportContract,
 } from "../scripts/validate-unused-exports.mjs";
 
+/** 单元测试使用空白名单，避免仓库白名单的失效项干扰各条规则的断言。 */
+const findIssues = (
+  files: Parameters<typeof findUnusedExports>[0],
+  allowlist: Parameters<typeof findUnusedExports>[1] = [],
+  options?: Parameters<typeof findUnusedExports>[2],
+) => findUnusedExports(files, allowlist, options);
+
 const production = (path: string, source: string) => ({ path, source, definitions: true });
 const reference = (path: string, source: string) => ({ path, source, definitions: false });
+
+const domainValue = (source: string) =>
+  production("runtime-ts/packages/domain/src/value.ts", source);
+const domainBarrel = reference(
+  "runtime-ts/packages/domain/src/index.ts",
+  'export * from "./value.js";\n',
+);
 
 describe("生产源码零引用导出契约", () => {
   it("仓库当前没有未白名单的生产零引用导出", () => {
     expect(validateUnusedExportContract()).toEqual([]);
-  });
+    // 全仓解析 TypeScript AST，并行全量测试时超过默认 5 秒，显式放宽。
+  }, 60_000);
 
   it("只有声明而没有任何引用的生产导出会被报告", () => {
-    const issues = findUnusedExports([
+    const issues = findIssues([
       production("runtime-ts/packages/a/src/a.ts", "export function orphan() {}\n"),
     ]);
     expect(issues).toEqual([
@@ -21,18 +36,21 @@ describe("生产源码零引用导出契约", () => {
     ]);
   });
 
-  it("其他文件的导入或测试引用视为使用", () => {
+  it("其他文件的导入（且被使用）或测试引用视为使用", () => {
     expect(
-      findUnusedExports([
+      findIssues([
         production("runtime-ts/packages/a/src/a.ts", "export const used = 1;\n"),
-        reference("tests/a.test.ts", 'import { used } from "../runtime-ts/packages/a/src/a.ts";\n'),
+        reference(
+          "tests/a.test.ts",
+          'import { used } from "../runtime-ts/packages/a/src/a.ts";\nexport const check = used;\n',
+        ),
       ]),
     ).toEqual([]);
   });
 
   it("仅在定义文件内部使用的导出不被判为零引用", () => {
     expect(
-      findUnusedExports([
+      findIssues([
         production(
           "runtime-ts/packages/a/src/a.ts",
           "export type Shape = { readonly id: string };\nexport const make = (): Shape => ({ id: 'x' });\nconst reuse = make();\n",
@@ -42,7 +60,7 @@ describe("生产源码零引用导出契约", () => {
   });
 
   it("重导出语句不计为引用，因此只经 barrel 转发的导出仍被发现", () => {
-    const issues = findUnusedExports([
+    const issues = findIssues([
       production("runtime-ts/packages/a/src/value.ts", "export const forwarded = 1;\n"),
       reference("runtime-ts/packages/a/src/index.ts", 'export { forwarded } from "./value.js";\n'),
     ]);
@@ -52,7 +70,7 @@ describe("生产源码零引用导出契约", () => {
 
   it("测试文件本身不作为定义来源，声明文件不作为引用来源", () => {
     expect(
-      findUnusedExports([
+      findIssues([
         reference("runtime-ts/packages/a/src/a.test.ts", "export const onlyInTests = 1;\n"),
         reference("runtime-ts/packages/a/src/a.d.mts", "export declare const declared: number;\n"),
         production("runtime-ts/packages/a/src/b.ts", "export const declared = 1;\n"),
@@ -60,22 +78,193 @@ describe("生产源码零引用导出契约", () => {
     ).toHaveLength(1);
   });
 
-  it("白名单项必须仍然是零引用导出，失效项会失败", () => {
+  it("白名单项必须仍然是违规导出，失效项会失败", () => {
     const allowlist = [{ path: "runtime-ts/packages/a/src/a.ts", name: "kept", reason: "测试" }];
     expect(
-      findUnusedExports(
+      findIssues(
         [production("runtime-ts/packages/a/src/a.ts", "export const kept = 1;\n")],
         allowlist,
       ),
     ).toEqual([]);
     expect(
-      findUnusedExports(
+      findIssues(
         [production("runtime-ts/packages/a/src/a.ts", "export const other = 1;\n")],
         allowlist,
       ),
     ).toEqual([
       "runtime-ts/packages/a/src/a.ts:1 导出 other 没有仓内引用；请删除定义，或在 scripts/validate-unused-exports.mjs 的白名单中写明保留理由",
-      "白名单项已失效：runtime-ts/packages/a/src/a.ts 的 kept 不再是零引用导出，请移除该项",
+      "白名单项已失效：runtime-ts/packages/a/src/a.ts 的 kept 不再违反导出门禁，请移除该项",
     ]);
+  });
+
+  it("白名单项指向已删除的定义时失败（防止白名单腐烂）", () => {
+    expect(
+      findIssues(
+        [
+          production(
+            "runtime-ts/packages/a/src/a.ts",
+            "export const other = 1;\nconsole.log(other);\n",
+          ),
+        ],
+        [{ path: "runtime-ts/packages/a/src/a.ts", name: "removed", reason: "已删除" }],
+      ),
+    ).toEqual([
+      "白名单项已失效：runtime-ts/packages/a/src/a.ts 的 removed 不再违反导出门禁，请移除该项",
+    ]);
+  });
+
+  it("白名单项必须写明理由", () => {
+    expect(
+      findIssues(
+        [production("runtime-ts/packages/a/src/a.ts", "export const kept = 1;\n")],
+        [{ path: "runtime-ts/packages/a/src/a.ts", name: "kept", reason: " " }],
+      ),
+    ).toEqual(["白名单项缺少理由：runtime-ts/packages/a/src/a.ts 的 kept"]);
+  });
+
+  it("未被使用的导入不算引用", () => {
+    expect(
+      findIssues([
+        domainValue("export const x = 1;\n"),
+        reference(
+          "runtime-ts/apps/web/src/main.ts",
+          'import { x } from "../../../packages/domain/src/value.js";\n',
+        ),
+      ]),
+    ).toHaveLength(1);
+  });
+});
+
+describe("领域与协议包的测试引用规则", () => {
+  it("领域导出只被测试文件引用时失败", () => {
+    const issues = findIssues([
+      domainValue("export function onlyTests() { return 1; }\n"),
+      reference(
+        "tests/domain/value.test.ts",
+        'import { onlyTests } from "../../runtime-ts/packages/domain/src/value.js";\nexpect(onlyTests()).toBe(1);\n',
+      ),
+    ]);
+    expect(issues).toEqual([
+      "runtime-ts/packages/domain/src/value.ts:1 导出 onlyTests 只被测试文件引用（tests/domain/value.test.ts）；生产代码不使用，请删除定义及其测试，或在白名单中写明测试接缝或契约理由",
+    ]);
+  });
+
+  it("协议导出只被包内测试引用时失败", () => {
+    const issues = findIssues([
+      production("runtime-ts/packages/protocol/src/dto.ts", "export const FooSchema = 1;\n"),
+      reference(
+        "runtime-ts/packages/protocol/src/dto.test.ts",
+        'import { FooSchema } from "./dto.js";\nexpect(FooSchema).toBe(1);\n',
+      ),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("导出 FooSchema 只被测试文件引用");
+  });
+
+  it("其他包的测试引用不构成违规", () => {
+    expect(
+      findIssues([
+        production("runtime-ts/packages/persistence/src/a.ts", "export const onlyTests = 1;\n"),
+        reference(
+          "tests/persistence/a.test.ts",
+          'import { onlyTests } from "../../runtime-ts/packages/persistence/src/a.js";\nexpect(onlyTests).toBe(1);\n',
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("同名标识符碰撞不构成引用", () => {
+    const issues = findIssues([
+      domainValue("export function deactivate(id: string) { return id; }\n"),
+      production(
+        "runtime-ts/apps/admin-web/src/control-api.ts",
+        "const controlApi = {\n  deactivate(id: string) { return id; },\n  run() { return controlApi.deactivate('x'); },\n};\nconsole.log(controlApi.run());\n",
+      ),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("导出 deactivate 没有仓内引用");
+  });
+
+  it("经 barrel 转出并被生产代码导入的导出通过", () => {
+    expect(
+      findIssues([
+        domainValue("export const used = 1;\n"),
+        domainBarrel,
+        reference(
+          "runtime-ts/apps/web/src/main.ts",
+          'import { used } from "../../../packages/domain/src/index.js";\nconsole.log(used);\n',
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("命名空间导入按成员计为引用", () => {
+    const issues = findIssues([
+      domainValue("export const used = 1;\nexport const unused = 2;\n"),
+      reference(
+        "runtime-ts/apps/web/src/main.ts",
+        'import * as value from "../../../packages/domain/src/value.js";\nconsole.log(value.used);\n',
+      ),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("导出 unused 没有仓内引用");
+  });
+
+  it("类型导入 import(...).Name 只使用具名导出", () => {
+    const issues = findIssues([
+      domainValue("export type Used = number;\nexport type Other = string;\n"),
+      reference(
+        "runtime-ts/apps/web/src/main.ts",
+        'export const n = 1 as import("../../../packages/domain/src/value.js").Used;\n',
+      ),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("导出 Other 没有仓内引用");
+  });
+
+  it("裸包名导入经包入口解析", () => {
+    expect(
+      findIssues(
+        [
+          domainValue("export const used = 1;\n"),
+          reference(
+            "runtime-ts/apps/web/src/main.ts",
+            'import { used } from "@hoox/domain";\nconsole.log(used);\n',
+          ),
+        ],
+        [],
+        { packageEntries: new Map([["@hoox/domain", "runtime-ts/packages/domain/src/value.ts"]]) },
+      ),
+    ).toEqual([]);
+  });
+
+  it("只被不可达代码引用的领域导出失败（死代码链不保活）", () => {
+    const issues = findIssues([
+      domainValue(
+        "export function live1() { return 1; }\nexport function viaDead() { return live1(); }\n",
+      ),
+      reference(
+        "tests/domain/value.test.ts",
+        'import { viaDead } from "../../runtime-ts/packages/domain/src/value.js";\nexpect(viaDead()).toBe(1);\n',
+      ),
+    ]);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]).toContain("导出 live1 只被不可达的生产代码引用");
+    expect(issues[1]).toContain("导出 viaDead 只被测试文件引用");
+  });
+
+  it("白名单可放行领域测试接缝", () => {
+    expect(
+      findIssues(
+        [
+          domainValue("export const seam = 1;\n"),
+          reference(
+            "tests/domain/value.test.ts",
+            'import { seam } from "../../runtime-ts/packages/domain/src/value.js";\nexpect(seam).toBe(1);\n',
+          ),
+        ],
+        [{ path: "runtime-ts/packages/domain/src/value.ts", name: "seam", reason: "测试期望值" }],
+      ),
+    ).toEqual([]);
   });
 });

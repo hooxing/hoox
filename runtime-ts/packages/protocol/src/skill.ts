@@ -41,7 +41,6 @@ export const SkillCatalogItemDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.SkillCatalogItemDto" },
 );
-export type SkillCatalogItemDto = Static<typeof SkillCatalogItemDtoSchema>;
 
 export const SkillCatalogPageDtoSchema = Type.Object(
   {
@@ -50,7 +49,6 @@ export const SkillCatalogPageDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.SkillCatalogPageDto" },
 );
-export type SkillCatalogPageDto = Static<typeof SkillCatalogPageDtoSchema>;
 
 export const SkillInstallationDtoSchema = Type.Object(
   {
@@ -67,7 +65,6 @@ export const SkillInstallationDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.SkillInstallationDto" },
 );
-export type SkillInstallationDto = Static<typeof SkillInstallationDtoSchema>;
 
 export const SkillInstallationListDtoSchema = Type.Object(
   { items: Type.Array(SkillInstallationDtoSchema, { maxItems: 64 }) },

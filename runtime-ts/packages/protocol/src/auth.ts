@@ -78,7 +78,6 @@ export const IdentityAuthConfigurationDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.IdentityAuthConfigurationDto" },
 );
-export type IdentityAuthConfigurationDto = Static<typeof IdentityAuthConfigurationDtoSchema>;
 export const IdentityAuthConfigurationSuccessEnvelopeSchema = successEnvelopeSchema(
   IdentityAuthConfigurationDtoSchema,
 );

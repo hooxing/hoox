@@ -1,6 +1,4 @@
 // Worker 入口负责驱动 Agent 执行；持久化真相仍由自有 Runtime 管理。
-export const serviceName = "agent-worker" as const;
-
 export * from "./pi-session-factory.js";
 export * from "./pg-observation-assembly.js";
 export type * from "./ports.js";

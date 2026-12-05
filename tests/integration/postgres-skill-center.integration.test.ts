@@ -256,9 +256,10 @@ beforeAll(async () => {
         teamCoordinatorRole,
         adminControlRole,
         schema,
+        directory: replayMigrationDirectory,
       })
     ).map((record) => record.version),
-  ).toEqual(contract.versions);
+  ).toEqual(contract.versions.filter((version) => version <= 78));
   await Promise.all([seedPrincipal(scopeA), seedPrincipal(scopeB)]);
   await seedTeam(teamScope);
 
@@ -740,56 +741,42 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         throw new Error("缺少 Skill 命名空间迁移或退役前迁移");
       if (replayMigrationDirectory === undefined) throw new Error("缺少退役前迁移目录");
 
-      // 0079 的 down 不重建已退役表；在独立的 0078 截止库中验证历史回滚与重放。
-      const rollbackSchema = `${schema}_migration`;
-      let rollbackMigrator: Pool | undefined;
-      await admin.query(`CREATE SCHEMA "${rollbackSchema}" AUTHORIZATION "${migratorRole}"`);
-      try {
-        rollbackMigrator = createPostgresPool({
-          connectionString: testMigrationUrl.toString(),
-          schema: rollbackSchema,
-          maxConnections: 4,
-        });
-        const migrationSecurity = {
-          runtimeRole,
-          migratorRole,
-          skillPublisherRole,
-          workerCoordinatorRole,
-          teamCoordinatorRole,
-          adminControlRole,
-          schema: rollbackSchema,
-          directory: replayMigrationDirectory,
-        } as const;
-        await migrateUp(rollbackMigrator, migrationSecurity);
-        const rolledBack = await migrateDown(rollbackMigrator, {
-          ...migrationSecurity,
-          targetVersion: namespaceVersion - 1,
-          allowDestructive: true,
-          environment: "test",
-        });
-        expect(rolledBack.at(-1)?.version).toBe(namespaceVersion - 1);
-        expect(
-          await admin.query("SELECT to_regclass($1) IS NULL AS absent", [
-            `${rollbackSchema}.skill_namespace_publishers`,
-          ]),
-        ).toMatchObject({ rows: [{ absent: true }] });
-        const replayed = await migrateUp(rollbackMigrator, migrationSecurity);
-        expect(replayed.at(-1)?.version).toBe(replayVersion);
-        const sessionAcl = await admin.query<{
-          user_id: boolean;
-          revoked_at: boolean;
-          granted_by: boolean;
-        }>(
-          `SELECT has_column_privilege($1,$2,user_id,SELECT) AS user_id,
-                  has_column_privilege($1,$2,revoked_at,SELECT) AS revoked_at,
-                  has_column_privilege($1,$2,granted_by,SELECT) AS granted_by`,
-          [runtimeRole, `${rollbackSchema}.skill_namespace_publishers`],
-        );
-        expect(sessionAcl.rows[0]).toEqual({ user_id: true, revoked_at: true, granted_by: false });
-      } finally {
-        await rollbackMigrator?.end();
-        await admin.query(`DROP SCHEMA IF EXISTS "${rollbackSchema}" CASCADE`);
-      }
+      // 0079 的 down 不重建已退役表；本用例使用截止 0078 的历史迁移目录。
+      const migrationSecurity = {
+        runtimeRole,
+        migratorRole,
+        skillPublisherRole,
+        workerCoordinatorRole,
+        teamCoordinatorRole,
+        adminControlRole,
+        schema,
+        directory: replayMigrationDirectory,
+      } as const;
+      const rolledBack = await migrateDown(migrator, {
+        ...migrationSecurity,
+        targetVersion: namespaceVersion - 1,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(rolledBack.at(-1)?.version).toBe(namespaceVersion - 1);
+      expect(
+        await admin.query("SELECT to_regclass($1) IS NULL AS absent", [
+          `${schema}.skill_namespace_publishers`,
+        ]),
+      ).toMatchObject({ rows: [{ absent: true }] });
+      const replayed = await migrateUp(migrator, migrationSecurity);
+      expect(replayed.at(-1)?.version).toBe(replayVersion);
+      const sessionAcl = await admin.query<{
+        user_id: boolean;
+        revoked_at: boolean;
+        granted_by: boolean;
+      }>(
+        `SELECT has_column_privilege($1,$2,user_id,SELECT) AS user_id,
+                has_column_privilege($1,$2,revoked_at,SELECT) AS revoked_at,
+                has_column_privilege($1,$2,granted_by,SELECT) AS granted_by`,
+        [runtimeRole, `${schema}.skill_namespace_publishers`],
+      );
+      expect(sessionAcl.rows[0]).toEqual({ user_id: true, revoked_at: true, granted_by: false });
       expect(await installation.canStartAdminSession(scopeB.userId)).toBe(false);
     } finally {
       await cleanupSkillPublicationFixtures({

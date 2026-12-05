@@ -29,7 +29,7 @@ Runtime 对可创建的子 Agent 总数和同时运行数量设置上限。Agent
 
 ## 事实归属
 
-- Agent 协作领域状态位于 `runtime-ts/packages/domain/src/agent-*.ts`。
+- Agent 协作的领域函数（`runtime-ts/packages/domain/src/agents.ts`、`agent-turn.ts`）当前没有运行路径调用；实际状态转换在 `persistence/src/pg-agent-control.ts` 的 SQL 中完成。这两处的所有权**待主人决定（D06）**，决定前本节不把领域层声明为 Agent 状态的事实源。
 - Root 协作工具位于 `runtime-ts/packages/tool-router/src/agent-control-tools.ts`。
 - 执行与恢复位于 `runtime-ts/apps/agent-worker/src/agent-supervisor.ts`。
 - 持久化命令、Turn、mailbox 和对话位于 `runtime-ts/packages/persistence`。

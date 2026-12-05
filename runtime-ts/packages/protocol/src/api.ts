@@ -140,8 +140,6 @@ export const ResourceAttachmentReferenceSchema = Type.Object(
   { resourceId: IdSchema, versionId: IdSchema },
   strict,
 );
-export type ResourceAttachmentReferenceDto = Static<typeof ResourceAttachmentReferenceSchema>;
-
 export const UploadedResourceDtoSchema = Type.Object(
   {
     resourceId: IdSchema,
@@ -166,8 +164,6 @@ export const SkillInvocationRequestSchema = Type.Object(
   },
   strict,
 );
-export type SkillInvocationRequest = Static<typeof SkillInvocationRequestSchema>;
-
 export const CreateRunRequestSchema = Type.Object(
   {
     // maxLength 仅限制 JSON/校验器工作量；运行时会再按 UTF-8 字节数精确验证。
@@ -457,8 +453,6 @@ export const ModelWireTraceRecordDtoSchema = Type.Object(
   },
   strict,
 );
-export type ModelWireTraceRecordDto = Static<typeof ModelWireTraceRecordDtoSchema>;
-
 export const ModelWireTraceListDtoSchema = Type.Object(
   {
     items: Type.Array(ModelWireTraceRecordDtoSchema, { maxItems: 500 }),

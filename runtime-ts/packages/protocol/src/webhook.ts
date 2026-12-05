@@ -33,7 +33,6 @@ export const CreateWebhookRequestSchema = Type.Object(
   strict,
 );
 export type CreateWebhookRequest = Static<typeof CreateWebhookRequestSchema>;
-export const WebhookPathSchema = Type.Object({ webhookId: IdSchema }, strict);
 export const WebhookListSuccessEnvelopeSchema = successEnvelopeSchema(
   Type.Object({ items: Type.Array(TenantWebhookSchema) }, strict),
 );

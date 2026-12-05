@@ -148,16 +148,6 @@ const EvaluationSuiteSchema = Type.Object(
 );
 export type EvaluationSuite = Static<typeof EvaluationSuiteSchema>;
 
-export const EvaluationRunRequestSchema = Type.Object(
-  {
-    id: IdSchema,
-    revisionId: IdSchema,
-    maxConcurrency: Type.Integer({ minimum: 1, maximum: 32 }),
-  },
-  strict,
-);
-export type EvaluationRunRequest = Static<typeof EvaluationRunRequestSchema>;
-
 export const EvaluationRunStatusSchema = Type.Union([
   Type.Literal("queued"),
   Type.Literal("running"),
@@ -331,8 +321,6 @@ export const EvaluationImportTurnListSchema = Type.Object(
   },
   strict,
 );
-export type EvaluationImportTurnList = Static<typeof EvaluationImportTurnListSchema>;
-
 export const EvaluationImportPreviewRequestSchema = Type.Object(
   {
     tenantId: IdSchema,
@@ -342,8 +330,6 @@ export const EvaluationImportPreviewRequestSchema = Type.Object(
   },
   strict,
 );
-export type EvaluationImportPreviewRequest = Static<typeof EvaluationImportPreviewRequestSchema>;
-
 export const EvaluationImportAttachmentPreviewSchema = Type.Object(
   {
     resourceId: IdSchema,

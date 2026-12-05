@@ -444,15 +444,6 @@ export class PgRunRepository implements RunRepository {
   }
 }
 
-export function transactionRunRepository(
-  client: PoolClient,
-): Pick<RunRepository, "get" | "update"> {
-  return {
-    get: (scope, id) => findRun(client, scope, id),
-    update: (scope, run, version) => updateRun(client, scope, run, version),
-  };
-}
-
 async function updateRun(
   client: PoolClient,
   scope: TenantScope,

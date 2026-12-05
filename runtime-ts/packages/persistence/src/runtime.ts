@@ -1,9 +1,7 @@
-import type { PromotionCapabilityVerifier, ResourceCatalog } from "@hoox/resource";
 import type { BlobStore } from "./blob-store.js";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
-import type { MigrationDownOptions, MigrationRecord } from "./migrations.js";
-import { migrateDown, migrateUp } from "./migrations.js";
+import type { MigrationRecord } from "./migrations.js";
 import {
   type ModelWireTraceReadPort,
   PgModelWireTraceReadRepository,
@@ -30,16 +28,11 @@ import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
 import { PgPlaygroundRepository } from "./pg-playground.js";
 import { PgResourceFilesystemCatalog } from "./pg-resource-filesystem.js";
-import {
-  PgResourceCatalog,
-  PgResourcePromotionRepository,
-  type ResourcePromotionCommitPort,
-} from "./pg-resource-library.js";
+import { PgResourceCatalog } from "./pg-resource-library.js";
 import { PgResourceUploadRepository } from "./pg-resource-upload.js";
-import { PgRunDispatchCreation, PgRunDispatchOutbox } from "./pg-run-dispatch.js";
+import { PgRunDispatchCreation } from "./pg-run-dispatch.js";
 import { PgRunEventWakeListener } from "./pg-run-event-wake.js";
 import { PgRunFeedbackRepository } from "./pg-run-feedback.js";
-import { PgExecutionPersistence } from "./pg-run-worker-state.js";
 import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
@@ -69,39 +62,6 @@ import {
 import { pgTimestamp } from "./row-mappers.js";
 import { PgThreadContextReadRepository } from "./thread-context.js";
 import { PgThreadContinuityReadRepository } from "./thread-continuity.js";
-
-export interface PersistenceRuntime {
-  readonly repositories: CoreRepositories;
-  readonly blobLifecycle: PgBlobLifecycleRepository;
-  readonly archiveThread: ArchiveThreadCommandPort;
-  readonly renamePersonalThread: RenamePersonalThreadCommandPort;
-  readonly execution: PgExecutionPersistence;
-  readonly runDispatchCreation: PgRunDispatchCreation;
-  readonly runDispatchOutbox: PgRunDispatchOutbox;
-  readonly resourceCatalog: ResourceCatalog;
-  readonly resourcePromotions: ResourcePromotionCommitPort;
-  probe(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface MigrationRuntime {
-  up(): Promise<readonly MigrationRecord[]>;
-  down(
-    options: Omit<
-      MigrationDownOptions,
-      | "directory"
-      | "runtimeRole"
-      | "migratorRole"
-      | "skillPublisherRole"
-      | "workerCoordinatorRole"
-      | "teamCoordinatorRole"
-      | "adminControlRole"
-      | "schema"
-    >,
-  ): Promise<readonly MigrationRecord[]>;
-  probe(): Promise<void>;
-  close(): Promise<void>;
-}
 
 /** API 常驻进程所需的 PostgreSQL 能力集合；身份框架只获得专用数据库适配入口。 */
 export interface ApiPersistenceRuntime {
@@ -425,66 +385,6 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
       throw new PersistenceError("UNAVAILABLE", "读取 Run Artifact 暂时不可用");
     }
   }
-}
-
-export function createPersistenceRuntime(
-  options: PostgresPoolOptions & {
-    readonly blobLifecycle?: PgBlobLifecycleOptions;
-    readonly resourcePromotionCapabilities: PromotionCapabilityVerifier;
-  },
-): PersistenceRuntime {
-  const pool = createPostgresPool(options);
-  return {
-    repositories: new PgCoreRepositories(pool),
-    blobLifecycle: new PgBlobLifecycleRepository(pool, options.blobLifecycle),
-    archiveThread: new PgArchiveThreadCommand(pool),
-    renamePersonalThread: new PgRenamePersonalThreadCommand(pool),
-    execution: new PgExecutionPersistence(pool),
-    runDispatchCreation: new PgRunDispatchCreation(pool),
-    runDispatchOutbox: new PgRunDispatchOutbox(pool),
-    resourceCatalog: new PgResourceCatalog(pool),
-    resourcePromotions: new PgResourcePromotionRepository(
-      pool,
-      options.resourcePromotionCapabilities,
-    ),
-    probe: () => probePostgres(pool),
-    close: () => pool.end(),
-  };
-}
-
-export function createMigrationRuntime(
-  options: PostgresPoolOptions & {
-    readonly runtimeRole: string;
-    readonly migratorRole: string;
-    readonly skillPublisherRole: string;
-    readonly workerCoordinatorRole: string;
-    readonly teamCoordinatorRole: string;
-    readonly adminControlRole: string;
-    readonly webhookDispatcherRole?: string;
-    readonly schema: string;
-  },
-): MigrationRuntime {
-  const pool = createPostgresPool(options);
-  const security = {
-    runtimeRole: options.runtimeRole,
-    migratorRole: options.migratorRole,
-    skillPublisherRole: options.skillPublisherRole,
-    workerCoordinatorRole: options.workerCoordinatorRole,
-    teamCoordinatorRole: options.teamCoordinatorRole,
-    adminControlRole: options.adminControlRole,
-    ...(options.webhookDispatcherRole === undefined
-      ? {}
-      : { webhookDispatcherRole: options.webhookDispatcherRole }),
-    schema: options.schema,
-  } as const;
-  return {
-    up: async () => {
-      return migrateUp(pool, security);
-    },
-    down: (downOptions) => migrateDown(pool, { ...downOptions, ...security }),
-    probe: () => probePostgres(pool),
-    close: () => pool.end(),
-  };
 }
 
 export type { MigrationRecord, PostgresPoolOptions };

@@ -248,3 +248,11 @@
 
 - API 与 Worker 的生产开发身份拒绝、API 与 Skill Admin 的原始头读取迁入 `process-runtime`。各调用方的诊断顺序、路由授权和幂等规则不变。入口与读取器改前基线 111 项通过。
 - 团队和邀请的等价错误映射收口；Outbox 暂缓、Worker 代数栅栏、后台 SMTP 布尔投影和 API 有效功能展示仍独立。未改 SQL、团队前端或迁移。未发现值得搬迁的类型回边；扫描取舍见[任务池](TASKS.md#e11-价值审查)。
+
+## 第二轮扫描批次一：零引用死代码与导出门禁（H1／H3，2026-12-04）
+
+- 以 `origin/main@8c8bdd87` 为基线，依据只读扫描报告的 H1、H3 与附录执行。删除 Plan、Artifact、Sandbox 的领域函数与对应模块导出（`sandbox.ts` 整文件移除，领域 barrel 不再转发），`agent-definition` 的 5 个未用协议 schema（两个 Status 常量改为模块内私有），protocol-mapper 的 7 个导出，以及若干仅有类型声明的未用协议 DTO、Command 与持久化运行时工厂。`domain/src/agents.ts` 与 `agent-turn.ts` 未改动，归属见 [D06](TASKS.md)。
+- 报告的“零引用”不完全准确：`createPlan`、`transitionPlan`、`createSandboxSession`、`createArtifact`、`mapDomainError`、`toUserDto` 等仍被测试引用。按 H1 删除定义后，同步删除只验证这些死代码的测试用例，保留无关断言。`PgArtifactDeliveryRepository` 仅被集成测试使用，未在本批删除，因为 blob 生命周期集成测试依赖它验证交付保留；`createNotFoundEnvelope` 由协议测试固定“越权与不存在共用安全信封”的契约，也保留。
+- H3 新增 `scripts/validate-unused-exports.mjs`：扫描 `runtime-ts/packages` 与 `runtime-ts/apps` 的生产定义（`export` 的函数、类、常量、类型、接口、枚举），在仓内代码（含测试与脚本）中查找引用。重导出语句不算引用，声明文件不参与扫描，测试文件中的定义不作为检查对象。判定保守：同名标识符出现在其他文件即视为引用，因此只会漏报、不会误报。白名单当前为空，失效项同样失败。接入 `pnpm check`；CI 的 `check:clean-workspace` 已经调用 `pnpm check`，不需要另加步骤。
+- 验证：`corepack pnpm build`、`typecheck`、`biome format`/`lint`（仅既有警告）、`deps:check`、`unused-exports:check`、`api:openapi:check` 通过；`tests/unused-exports.test.ts`、`tests/workspace-dependencies.test.ts`、`tests/domain`、`tests/protocol` 通过。
+- 仍需决定或后续处理：`domain/README.md` 删除了“Sandbox 厂商实例 ID 首次绑定后不可替换”的领域声明，该规则的实际执行位置需在持久化层核对，之后再补回权威文档；H2、H4、H5 按任务池分批推进。

@@ -37,11 +37,13 @@ flowchart LR
     Run --> Attempt["ExecutionAttempt"]
     Thread --> Workspace
     Workspace --> Revision["WorkspaceRevision"]
-    Thread --> SandboxSession
+    Thread --> SandboxSession["SandboxSession（持久化记录）"]
     Resource --> ResourceVersion
-    Run --> Artifact
+    Run --> Artifact["Artifact（artifact 包发布记录）"]
     Artifact --> ResourceVersion
 ```
+
+`SandboxSession` 与 `Artifact` 的状态机不在 `@hoox/domain` 中：Sandbox 会话由持久化层维护，Artifact 发布由 `@hoox/artifact` 维护。
 
 ### Tenant 与 Membership
 

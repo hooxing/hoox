@@ -2,7 +2,6 @@ import { sealEntity, type Entity } from "./entity.js";
 import { assertSameTenant, domainInvariant } from "./errors.js";
 import type { Run, Thread } from "./execution.js";
 import {
-  artifactId,
   isoTimestamp,
   resourceId,
   resourceVersionId,
@@ -12,7 +11,6 @@ import {
   threadId,
   workspaceId,
   workspaceRevisionId,
-  type ArtifactId,
   type IsoTimestamp,
   type ResourceId,
   type ResourceVersionId,
@@ -337,64 +335,6 @@ export function rehydrateWorkspace(snapshot: unknown, thread: Thread, writerRun?
   });
 }
 
-export function rehydrateWorkspaceRevision(
-  snapshot: unknown,
-  workspace: Workspace,
-  rootRun: Run,
-): WorkspaceRevision {
-  const raw = recordValue(snapshot, "WorkspaceRevision");
-  assertRunOwnsWorkspace(workspace, rootRun);
-  const restoredWorkspaceId = workspaceId(stringValue(raw, "workspaceId"));
-  domainInvariant(restoredWorkspaceId === workspace.id, "OWNERSHIP_MISMATCH", "工作区版本关联无效");
-  const restoredTenantId = tenantId(stringValue(raw, "tenantId"));
-  assertSameTenant(restoredTenantId, workspace.tenantId);
-  const restoredThreadId = threadId(stringValue(raw, "threadId"));
-  domainInvariant(
-    restoredThreadId === workspace.threadId,
-    "OWNERSHIP_MISMATCH",
-    "版本任务关联无效",
-  );
-  const createdByRunId = runId(stringValue(raw, "createdByRunId"));
-  domainInvariant(createdByRunId === rootRun.id, "OWNERSHIP_MISMATCH", "版本运行关联无效");
-  const revisionNumber = integerValue(raw, "revisionNumber");
-  const leaseEpoch = integerValue(raw, "leaseEpoch");
-  domainInvariant(revisionNumber > 0 && leaseEpoch > 0, "INVALID_ARGUMENT", "工作区版本序号无效");
-  domainInvariant(
-    revisionNumber <= workspace.currentRevisionNumber,
-    "INVALID_ARGUMENT",
-    "工作区版本超出聚合当前版本",
-  );
-  const restoredRevisionId = workspaceRevisionId(stringValue(raw, "id"));
-  if (revisionNumber === workspace.currentRevisionNumber) {
-    domainInvariant(
-      workspace.currentRevisionId === restoredRevisionId,
-      "OWNERSHIP_MISMATCH",
-      "工作区当前版本关联无效",
-    );
-  }
-  const parent = optionalStringValue(raw, "parentRevisionId");
-  domainInvariant(
-    (revisionNumber === 1) === (parent === undefined),
-    "INVALID_ARGUMENT",
-    "工作区父版本关联无效",
-  );
-  const objectKey = stringValue(raw, "objectKey");
-  domainInvariant(objectKey.trim().length > 0, "INVALID_ARGUMENT", "对象存储键不能为空");
-  return sealEntity("WorkspaceRevision", {
-    id: restoredRevisionId,
-    workspaceId: restoredWorkspaceId,
-    tenantId: restoredTenantId,
-    threadId: restoredThreadId,
-    revisionNumber,
-    ...(parent === undefined ? {} : { parentRevisionId: workspaceRevisionId(parent) }),
-    createdByRunId,
-    leaseEpoch,
-    objectKey,
-    digest: sha256Digest(stringValue(raw, "digest")),
-    createdAt: isoTimestamp(stringValue(raw, "createdAt")),
-  });
-}
-
 export type ResourceOrigin = "upload" | "file_source" | "promoted_workspace" | "artifact";
 interface ResourceData {
   readonly id: ResourceId;
@@ -563,159 +503,5 @@ export function rehydrateResourceVersion(snapshot: unknown, resource: Resource):
     mediaType,
     sizeBytes,
     createdAt: isoTimestamp(stringValue(raw, "createdAt")),
-  });
-}
-
-export type ArtifactStatus = "publishing" | "published" | "failed";
-interface ArtifactData {
-  readonly id: ArtifactId;
-  readonly tenantId: TenantId;
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly resourceVersionId: ResourceVersionId;
-  readonly replacesArtifactId?: ArtifactId;
-  readonly name: string;
-  readonly status: ArtifactStatus;
-  readonly createdAt: IsoTimestamp;
-  readonly updatedAt: IsoTimestamp;
-}
-export type Artifact = Entity<"Artifact", ArtifactData>;
-
-export function createArtifact(input: {
-  readonly id: ArtifactId;
-  readonly run: Run;
-  readonly resourceVersion: ResourceVersion;
-  readonly name: string;
-  readonly now: IsoTimestamp;
-  readonly replaces?: Artifact;
-}): Artifact {
-  domainInvariant(
-    input.run.status === "running",
-    "INVALID_STATE_TRANSITION",
-    "只有运行中的 Run 可以发布交付物",
-  );
-  assertSameTenant(input.run.tenantId, input.resourceVersion.tenantId);
-  if (input.replaces !== undefined) {
-    assertSameTenant(input.replaces.tenantId, input.run.tenantId);
-    domainInvariant(
-      input.replaces.runId === input.run.id,
-      "OWNERSHIP_MISMATCH",
-      "被替换交付物不属于当前运行",
-    );
-    domainInvariant(
-      input.id !== input.replaces.id,
-      "INVALID_ARGUMENT",
-      "修正发布必须使用新的 Artifact ID",
-    );
-    domainInvariant(
-      input.replaces.status === "failed",
-      "INVALID_STATE_TRANSITION",
-      "只能修正失败的交付物发布",
-    );
-    domainInvariant(
-      input.replaces.resourceVersionId !== input.resourceVersion.id,
-      "INVALID_ARGUMENT",
-      "修正发布必须绑定新的资源版本",
-    );
-  }
-  const name = input.name.trim();
-  domainInvariant(name.length > 0 && name.length <= 255, "INVALID_ARGUMENT", "交付物名称长度无效");
-  return sealEntity("Artifact", {
-    id: input.id,
-    tenantId: input.run.tenantId,
-    threadId: input.run.threadId,
-    runId: input.run.id,
-    resourceVersionId: input.resourceVersion.id,
-    ...(input.replaces === undefined ? {} : { replacesArtifactId: input.replaces.id }),
-    name,
-    status: "publishing",
-    createdAt: input.now,
-    updatedAt: input.now,
-  });
-}
-
-export function transitionArtifact(
-  artifact: Artifact,
-  target: ArtifactStatus,
-  now: IsoTimestamp,
-): Artifact {
-  const transitions: Readonly<Record<ArtifactStatus, readonly ArtifactStatus[]>> = {
-    publishing: ["published", "failed"],
-    failed: [],
-    published: [],
-  };
-  domainInvariant(
-    transitions[artifact.status].includes(target),
-    "INVALID_STATE_TRANSITION",
-    "交付物发布状态转换不被允许",
-  );
-  return sealEntity("Artifact", { ...artifact, status: target, updatedAt: now });
-}
-
-export function rehydrateArtifact(
-  snapshot: unknown,
-  run: Run,
-  resourceVersion: ResourceVersion,
-  replaces?: Artifact,
-): Artifact {
-  const raw = recordValue(snapshot, "Artifact");
-  const restoredArtifactId = artifactId(stringValue(raw, "id"));
-  const restoredTenantId = tenantId(stringValue(raw, "tenantId"));
-  assertSameTenant(restoredTenantId, run.tenantId);
-  assertSameTenant(resourceVersion.tenantId, run.tenantId);
-  const restoredRunId = runId(stringValue(raw, "runId"));
-  domainInvariant(restoredRunId === run.id, "OWNERSHIP_MISMATCH", "交付物运行关联无效");
-  const restoredThreadId = threadId(stringValue(raw, "threadId"));
-  domainInvariant(restoredThreadId === run.threadId, "OWNERSHIP_MISMATCH", "交付物任务关联无效");
-  const restoredVersionId = resourceVersionId(stringValue(raw, "resourceVersionId"));
-  domainInvariant(
-    restoredVersionId === resourceVersion.id,
-    "OWNERSHIP_MISMATCH",
-    "交付物资源版本关联无效",
-  );
-  const replacementId = optionalStringValue(raw, "replacesArtifactId");
-  domainInvariant(
-    (replacementId === undefined) === (replaces === undefined),
-    "INVALID_ARGUMENT",
-    "交付物替换关联不完整",
-  );
-  if (replacementId !== undefined) {
-    domainInvariant(replaces !== undefined, "INVALID_ARGUMENT", "恢复修正发布时缺少原交付物");
-    domainInvariant(
-      artifactId(replacementId) === replaces.id,
-      "OWNERSHIP_MISMATCH",
-      "被替换交付物关联无效",
-    );
-    domainInvariant(
-      restoredArtifactId !== replaces.id,
-      "INVALID_ARGUMENT",
-      "修正发布必须使用新的 Artifact ID",
-    );
-    assertSameTenant(replaces.tenantId, restoredTenantId);
-    domainInvariant(
-      replaces.runId === restoredRunId,
-      "OWNERSHIP_MISMATCH",
-      "被替换交付物运行关联无效",
-    );
-    domainInvariant(replaces.status === "failed", "INVALID_ARGUMENT", "被替换交付物必须是失败状态");
-    domainInvariant(
-      replaces.resourceVersionId !== restoredVersionId,
-      "INVALID_ARGUMENT",
-      "修正发布必须绑定新的资源版本",
-    );
-  }
-  const name = stringValue(raw, "name").trim();
-  domainInvariant(name.length > 0 && name.length <= 255, "INVALID_ARGUMENT", "交付物名称长度无效");
-  return sealEntity("Artifact", {
-    id: restoredArtifactId,
-    tenantId: restoredTenantId,
-    threadId: restoredThreadId,
-    runId: restoredRunId,
-    resourceVersionId: restoredVersionId,
-    ...(replacementId === undefined ? {} : { replacesArtifactId: artifactId(replacementId) }),
-    name,
-    status: enumValue(raw, "status", ["publishing", "published", "failed"] as const),
-    createdAt: isoTimestamp(stringValue(raw, "createdAt")),
-    updatedAt: isoTimestamp(stringValue(raw, "updatedAt")),
   });
 }

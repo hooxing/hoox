@@ -2,22 +2,18 @@ import { sealEntity, type Entity } from "./entity.js";
 import { assertSameTenant, domainInvariant } from "./errors.js";
 import {
   isoTimestamp,
-  planId,
-  planStepId,
   runId,
   tenantId,
   threadId,
   userId,
   type IsoTimestamp,
-  type PlanId,
-  type PlanStepId,
   type RunId,
   type TenantId,
   type ThreadId,
   type UserId,
 } from "./ids.js";
 import { assertActiveMembership, type Membership, type Tenant, type User } from "./identity.js";
-import { arrayValue, enumValue, recordValue, stringValue } from "./validation.js";
+import { enumValue, recordValue, stringValue } from "./validation.js";
 
 export type ThreadStatus = "active" | "archived";
 export const DEFAULT_AGENT_DEFINITION_ID = "agent_default";
@@ -170,177 +166,4 @@ export function transitionRun(run: Run, target: RunStatus, now: IsoTimestamp): R
     "运行状态转换不被允许",
   );
   return sealEntity("Run", { ...run, status: target, updatedAt: now });
-}
-
-export type PlanStatus = "draft" | "active" | "completed" | "abandoned";
-export type PlanStepStatus = "pending" | "in_progress" | "completed" | "skipped";
-export interface PlanStep {
-  readonly id: PlanStepId;
-  readonly title: string;
-  readonly status: PlanStepStatus;
-}
-interface PlanData {
-  readonly id: PlanId;
-  readonly runId: RunId;
-  readonly tenantId: TenantId;
-  readonly status: PlanStatus;
-  readonly steps: readonly PlanStep[];
-  readonly createdAt: IsoTimestamp;
-  readonly updatedAt: IsoTimestamp;
-}
-export type Plan = Entity<"Plan", PlanData>;
-
-function assertRunCanDefinePlan(run: Run): void {
-  domainInvariant(
-    run.status === "queued" || run.status === "running",
-    "INVALID_STATE_TRANSITION",
-    "当前运行状态不能创建或恢复计划",
-  );
-}
-
-export function createPlan(input: {
-  readonly id: PlanId;
-  readonly run: Run;
-  readonly steps: readonly { readonly id: PlanStepId; readonly title: string }[];
-  readonly now: IsoTimestamp;
-}): Plan {
-  assertRunCanDefinePlan(input.run);
-  domainInvariant(input.steps.length > 0, "INVALID_ARGUMENT", "计划至少需要一个步骤");
-  const ids = new Set(input.steps.map((step) => step.id));
-  domainInvariant(ids.size === input.steps.length, "INVALID_ARGUMENT", "计划步骤 ID 不能重复");
-  const steps = input.steps.map((step) => {
-    const title = step.title.trim();
-    domainInvariant(title.length > 0, "INVALID_ARGUMENT", "计划步骤标题不能为空");
-    return Object.freeze<PlanStep>({ id: step.id, title, status: "pending" });
-  });
-  return sealEntity("Plan", {
-    id: input.id,
-    runId: input.run.id,
-    tenantId: input.run.tenantId,
-    status: "draft",
-    steps: Object.freeze(steps),
-    createdAt: input.now,
-    updatedAt: input.now,
-  });
-}
-
-export function rehydratePlan(snapshot: unknown, run: Run): Plan {
-  const raw = recordValue(snapshot, "Plan");
-  const restoredTenantId = tenantId(stringValue(raw, "tenantId"));
-  assertSameTenant(restoredTenantId, run.tenantId);
-  const restoredRunId = runId(stringValue(raw, "runId"));
-  domainInvariant(restoredRunId === run.id, "OWNERSHIP_MISMATCH", "计划运行关联无效");
-  const steps = arrayValue(raw, "steps").map((value) => {
-    const step = recordValue(value, "PlanStep");
-    const title = stringValue(step, "title").trim();
-    domainInvariant(title.length > 0, "INVALID_ARGUMENT", "计划步骤标题不能为空");
-    return Object.freeze<PlanStep>({
-      id: planStepId(stringValue(step, "id")),
-      title,
-      status: enumValue(step, "status", [
-        "pending",
-        "in_progress",
-        "completed",
-        "skipped",
-      ] as const),
-    });
-  });
-  domainInvariant(steps.length > 0, "INVALID_ARGUMENT", "计划至少需要一个步骤");
-  domainInvariant(
-    new Set(steps.map((step) => step.id)).size === steps.length,
-    "INVALID_ARGUMENT",
-    "计划步骤 ID 不能重复",
-  );
-  domainInvariant(
-    steps.filter((step) => step.status === "in_progress").length <= 1,
-    "INVALID_ARGUMENT",
-    "同一计划只能有一个执行中的步骤",
-  );
-  const status = enumValue(raw, "status", ["draft", "active", "completed", "abandoned"] as const);
-  if (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled") {
-    domainInvariant(
-      status === "completed" || status === "abandoned",
-      "INVALID_ARGUMENT",
-      "终态 Run 不能恢复活动计划",
-    );
-  }
-  if (status === "completed") {
-    domainInvariant(
-      steps.every((step) => step.status === "completed" || step.status === "skipped"),
-      "INVALID_ARGUMENT",
-      "已完成计划仍包含未结束步骤",
-    );
-  }
-  return sealEntity("Plan", {
-    id: planId(stringValue(raw, "id")),
-    runId: restoredRunId,
-    tenantId: restoredTenantId,
-    status,
-    steps: Object.freeze(steps),
-    createdAt: isoTimestamp(stringValue(raw, "createdAt")),
-    updatedAt: isoTimestamp(stringValue(raw, "updatedAt")),
-  });
-}
-
-const planTransitions: Readonly<Record<PlanStatus, readonly PlanStatus[]>> = {
-  draft: ["active", "abandoned"],
-  active: ["completed", "abandoned"],
-  completed: [],
-  abandoned: [],
-};
-
-export function transitionPlan(plan: Plan, target: PlanStatus, now: IsoTimestamp): Plan {
-  domainInvariant(
-    planTransitions[plan.status].includes(target),
-    "INVALID_STATE_TRANSITION",
-    "计划状态转换不被允许",
-  );
-  if (target === "completed") {
-    domainInvariant(
-      plan.steps.every((step) => step.status === "completed" || step.status === "skipped"),
-      "INVALID_STATE_TRANSITION",
-      "仍有未结束步骤，计划不能完成",
-    );
-  }
-  return sealEntity("Plan", { ...plan, status: target, updatedAt: now });
-}
-
-export function transitionPlanStep(
-  plan: Plan,
-  stepId: PlanStepId,
-  target: PlanStepStatus,
-  now: IsoTimestamp,
-): Plan {
-  domainInvariant(plan.status === "active", "INVALID_STATE_TRANSITION", "计划尚未激活");
-  const index = plan.steps.findIndex((step) => step.id === stepId);
-  domainInvariant(index >= 0, "INVALID_ARGUMENT", "计划步骤不存在");
-  const current = plan.steps[index];
-  domainInvariant(current !== undefined, "INVALID_ARGUMENT", "计划步骤不存在");
-  const allowed: Readonly<Record<PlanStepStatus, readonly PlanStepStatus[]>> = {
-    pending: ["in_progress", "skipped"],
-    in_progress: ["completed", "pending"],
-    completed: [],
-    skipped: [],
-  };
-  domainInvariant(
-    allowed[current.status].includes(target),
-    "INVALID_STATE_TRANSITION",
-    "计划步骤状态转换不被允许",
-  );
-  if (target === "in_progress") {
-    domainInvariant(
-      !plan.steps.some((step) => step.status === "in_progress"),
-      "INVALID_STATE_TRANSITION",
-      "同一计划只能有一个执行中的步骤",
-    );
-  }
-  const steps = plan.steps.map((step, stepIndex) =>
-    stepIndex === index ? Object.freeze({ ...step, status: target }) : step,
-  );
-  return sealEntity("Plan", { ...plan, steps: Object.freeze(steps), updatedAt: now });
-}
-
-export function assertRunBelongsToThread(run: Run, thread: Thread): void {
-  assertSameTenant(run.tenantId, thread.tenantId);
-  domainInvariant(run.threadId === thread.id, "OWNERSHIP_MISMATCH", "运行不属于当前任务");
 }

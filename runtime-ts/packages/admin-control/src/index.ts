@@ -17,11 +17,6 @@ export * from "./sandbox-configuration.js";
 export type ControlOperatorRole = "viewer" | "operator" | "admin";
 export type ControlRevisionStatus = "draft" | "active" | "retired";
 export type ProviderProbeStatus = "untested" | "healthy" | "failed";
-export type ProviderSecretRef =
-  | "deployment:model"
-  | "deployment:memory-api"
-  | "deployment:memory-scope";
-
 export type ModelInputCapability = "text" | "image";
 
 export interface ModelPricingConfiguration {
@@ -227,11 +222,6 @@ export interface SaveRuntimeSettingsConfigurationCommand extends RuntimeSettings
 export interface PublishControlRevisionCommand {
   readonly expectedVersionToken: number;
   readonly reason?: string;
-}
-
-export interface ProbeControlRevisionCommand {
-  readonly expectedVersionToken: number;
-  readonly reason: string;
 }
 
 export interface ControlMutationContext {

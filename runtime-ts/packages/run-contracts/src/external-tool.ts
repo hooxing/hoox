@@ -104,12 +104,6 @@ export interface ExternalToolReconciliationPort {
   ): Promise<"authorized" | "unknown" | "mismatch" | "not_idempotent">;
 }
 
-export const fakeExternalToolSnapshotReader: ExternalToolSnapshotReader = {
-  async read() {
-    return [];
-  },
-};
-
 export interface ExternalToolUnknownCallReader {
   readUnknownCall(callId: string): Promise<ExternalToolReconciliationFacts | undefined>;
 }

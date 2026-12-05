@@ -4,7 +4,6 @@ import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 import { TeamInviteRoleSchema, TeamMemberDtoSchema, TeamSummaryDtoSchema } from "./team.js";
 
 const strict = { additionalProperties: false } as const;
-export const teamInvitationLifetimeHours = 168;
 export const TeamInvitationTokenSchema = Type.String({
   pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
 });

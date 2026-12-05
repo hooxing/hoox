@@ -5,17 +5,12 @@ import {
   appendResourceVersion,
   acquireWorkspaceLease,
   archiveThread,
-  artifactId,
   createAgentTree,
   queueAgentTurn,
-  createArtifact,
   createMembership,
   createPersonalTenant,
-  createPlan,
-  createReplacementSandboxSession,
   createResource,
   createRun,
-  createSandboxSession,
   createThread,
   createUser,
   createWorkspace,
@@ -23,32 +18,22 @@ import {
   expireWorkspaceLease,
   isoTimestamp,
   membershipId,
-  planId,
-  planStepId,
   prepareWorkspaceRevision,
   rehydrateAgentTree,
-  rehydrateArtifact,
-  rehydratePlan,
   rehydrateResource,
   rehydrateRun,
-  rehydrateSandboxSession,
   rehydrateWorkspace,
   releaseWorkspaceLease,
   resourceId,
   resourceVersionId,
   runId,
-  sandboxSessionId,
   sha256Digest,
   spawnAgentThread,
   tenantId,
   threadId,
   transitionAgentThread,
   transitionAgentTurn,
-  transitionArtifact,
-  transitionPlan,
-  transitionPlanStep,
   transitionRun,
-  transitionSandboxSession,
   userId,
   workspaceId,
   workspaceRevisionId,
@@ -208,230 +193,18 @@ describe("状态机", () => {
     );
   });
 
-  it("Plan 同时最多一个执行中步骤，全部结束后才能完成", () => {
-    const run = transitionRun(
-      createRun({ id: runId("run_plan"), thread: fixture().thread, now }),
-      "running",
-      later,
-    );
-    let plan = createPlan({
-      id: planId("pln_one"),
-      run,
-      steps: [
-        { id: planStepId("stp_one"), title: "第一步" },
-        { id: planStepId("stp_two"), title: "第二步" },
-      ],
-      now,
-    });
-    plan = transitionPlan(plan, "active", later);
-    plan = transitionPlanStep(plan, planStepId("stp_one"), "in_progress", later);
-    expectDomainError(
-      () => transitionPlanStep(plan, planStepId("stp_two"), "in_progress", later),
-      "INVALID_STATE_TRANSITION",
-    );
-    plan = transitionPlanStep(plan, planStepId("stp_one"), "completed", later);
-    plan = transitionPlanStep(plan, planStepId("stp_two"), "skipped", later);
-    expect(transitionPlan(plan, "completed", later).status).toBe("completed");
-  });
-
   it.each(["succeeded", "failed", "cancelled"] as const)(
-    "终态 Run（%s）不能新建 Plan、AgentTree 或 Artifact",
+    "终态 Run（%s）不能新建 AgentTree",
     (status) => {
-      const { thread, tenant } = fixture(`terminal_${status}`);
+      const { thread } = fixture(`terminal_${status}`);
       const base = createRun({ id: runId(`run_terminal_${status}`), thread, now });
       const terminal = rehydrateRun({ ...base, status }, thread);
-      expectDomainError(
-        () =>
-          createPlan({
-            id: planId(`plan_terminal_${status}`),
-            run: terminal,
-            steps: [{ id: planStepId(`step_terminal_${status}`), title: "不能创建" }],
-            now,
-          }),
-        "INVALID_STATE_TRANSITION",
-      );
       expectDomainError(
         () => createAgentTree({ run: terminal, rootId: agentThreadId(`agent_${status}`), now }),
         "INVALID_STATE_TRANSITION",
       );
-      const resource = createResource({
-        id: resourceId(`resource_terminal_${status}`),
-        tenantId: tenant.id,
-        name: "终态资源",
-        origin: "artifact",
-        now,
-      });
-      const { version } = appendResourceVersion({
-        resource,
-        tenantId: tenant.id,
-        versionId: resourceVersionId(`version_terminal_${status}`),
-        expectedLatestVersionNumber: 0,
-        objectKey: `terminal/${status}`,
-        digest,
-        mediaType: "text/plain",
-        sizeBytes: 1,
-        now,
-      });
-      expectDomainError(
-        () =>
-          createArtifact({
-            id: artifactId(`artifact_terminal_${status}`),
-            run: terminal,
-            resourceVersion: version,
-            name: "不能发布",
-            now,
-          }),
-        "INVALID_STATE_TRANSITION",
-      );
     },
   );
-
-  it("Artifact 失败后必须用新版本和新发布记录修正", () => {
-    const { thread, tenant } = fixture();
-    const run = transitionRun(
-      createRun({ id: runId("run_artifact"), thread, now }),
-      "running",
-      later,
-    );
-    const resource = createResource({
-      id: resourceId("res_artifact"),
-      tenantId: tenant.id,
-      name: "报告",
-      origin: "artifact",
-      now,
-    });
-    const initialVersion = appendResourceVersion({
-      resource,
-      tenantId: tenant.id,
-      versionId: resourceVersionId("rsv_artifact"),
-      expectedLatestVersionNumber: 0,
-      objectKey: "artifacts/report.md",
-      digest,
-      mediaType: "text/markdown",
-      sizeBytes: 10,
-      now,
-    });
-    let artifact = createArtifact({
-      id: artifactId("art_one"),
-      run,
-      resourceVersion: initialVersion.version,
-      name: "最终报告",
-      now,
-    });
-    artifact = transitionArtifact(artifact, "failed", later);
-    expectDomainError(
-      () =>
-        createArtifact({
-          id: artifactId("art_same_version"),
-          run,
-          resourceVersion: initialVersion.version,
-          replaces: artifact,
-          name: "错误重试",
-          now: later,
-        }),
-      "INVALID_ARGUMENT",
-    );
-    const corrected = appendResourceVersion({
-      resource: initialVersion.resource,
-      tenantId: tenant.id,
-      versionId: resourceVersionId("rsv_corrected"),
-      expectedLatestVersionNumber: 1,
-      objectKey: "artifacts/corrected.md",
-      digest,
-      mediaType: "text/markdown",
-      sizeBytes: 12,
-      now: later,
-    }).version;
-    expectDomainError(
-      () =>
-        createArtifact({
-          id: artifact.id,
-          run,
-          resourceVersion: corrected,
-          replaces: artifact,
-          name: "复用 ID 的错误修正",
-          now: later,
-        }),
-      "INVALID_ARGUMENT",
-    );
-    expectDomainError(
-      () =>
-        rehydrateArtifact(
-          {
-            ...artifact,
-            resourceVersionId: corrected.id,
-            replacesArtifactId: artifact.id,
-            status: "publishing",
-          },
-          run,
-          corrected,
-          artifact,
-        ),
-      "INVALID_ARGUMENT",
-    );
-    let correctedArtifact = createArtifact({
-      id: artifactId("art_corrected"),
-      run,
-      resourceVersion: corrected,
-      replaces: artifact,
-      name: "修正报告",
-      now: later,
-    });
-    correctedArtifact = transitionArtifact(correctedArtifact, "published", later);
-    expect(correctedArtifact.replacesArtifactId).toBe(artifact.id);
-    expectDomainError(
-      () => transitionArtifact(artifact, "publishing", later),
-      "INVALID_STATE_TRANSITION",
-    );
-  });
-
-  it("Sandbox 只有绑定厂商实例后才能 ready，terminated 后不可恢复", () => {
-    let session = createSandboxSession({
-      id: sandboxSessionId("sbx_one"),
-      thread: fixture().thread,
-      templateId: "tpl_one",
-      now,
-    });
-    expectDomainError(() => transitionSandboxSession(session, "ready", later), "INVALID_ARGUMENT");
-    expectDomainError(
-      () => transitionSandboxSession(session, "failed", later, "   "),
-      "INVALID_ARGUMENT",
-    );
-    session = transitionSandboxSession(session, "ready", later, "provider-sandbox-one");
-    session = transitionSandboxSession(session, "paused", later);
-    expectDomainError(
-      () => transitionSandboxSession(session, "ready", later, "provider-sandbox-two"),
-      "INVALID_STATE_TRANSITION",
-    );
-    session = transitionSandboxSession(session, "terminated", later);
-    expectDomainError(
-      () => transitionSandboxSession(session, "ready", later),
-      "INVALID_STATE_TRANSITION",
-    );
-    const replacement = createReplacementSandboxSession({
-      previous: session,
-      id: sandboxSessionId("sbx_replacement"),
-      thread: fixture().thread,
-      templateId: "tpl_one",
-      now: later,
-    });
-    expect(replacement.replacesSessionId).toBe(session.id);
-    expectDomainError(
-      () =>
-        createReplacementSandboxSession({
-          previous: session,
-          id: session.id,
-          thread: fixture().thread,
-          templateId: "tpl_one",
-          now: later,
-        }),
-      "INVALID_ARGUMENT",
-    );
-    expectDomainError(
-      () => rehydrateSandboxSession({ ...replacement, id: session.id }, fixture().thread, session),
-      "INVALID_ARGUMENT",
-    );
-  });
 });
 
 describe("不可变版本与 Agent Tree", () => {
@@ -588,17 +361,9 @@ describe("不可变版本与 Agent Tree", () => {
     );
   });
 
-  it("JSON 恢复会复验 Plan、Workspace、Resource、Sandbox 和 AgentTree 关联", () => {
+  it("JSON 恢复会复验 Workspace、Resource 和 AgentTree 关联", () => {
     const { thread, tenant } = fixture("rehydrate");
     const run = runningRun("rehydrate");
-    const plan = createPlan({
-      id: planId("plan_rehydrate"),
-      run,
-      steps: [{ id: planStepId("step_rehydrate"), title: "恢复" }],
-      now,
-    });
-    expect(rehydratePlan(JSON.parse(JSON.stringify(plan)), run).id).toBe(plan.id);
-
     const workspace = acquireWorkspaceLease({
       workspace: createWorkspace({ id: workspaceId("workspace_rehydrate"), thread, now }),
       rootRun: run,
@@ -631,21 +396,6 @@ describe("不可变版本与 Agent Tree", () => {
       rehydrateResource(JSON.parse(JSON.stringify(resourceResult.resource)), tenant.id).id,
     ).toBe(resourceResult.resource.id);
 
-    const sandbox = transitionSandboxSession(
-      createSandboxSession({
-        id: sandboxSessionId("sandbox_rehydrate"),
-        thread,
-        templateId: "template_rehydrate",
-        now,
-      }),
-      "ready",
-      later,
-      "provider-rehydrate",
-    );
-    expect(rehydrateSandboxSession(JSON.parse(JSON.stringify(sandbox)), thread).id).toBe(
-      sandbox.id,
-    );
-
     const tree = createAgentTree({ run, rootId: agentThreadId("agent_rehydrate"), now });
     expect(rehydrateAgentTree(JSON.parse(JSON.stringify(tree)), run).rootId).toBe(tree.rootId);
     expectDomainError(
@@ -659,7 +409,7 @@ describe("不可变版本与 Agent Tree", () => {
     );
   });
 
-  it("Resource Version 和 Artifact 都拒绝跨 Tenant 组合", () => {
+  it("Resource Version 拒绝跨 Tenant 组合", () => {
     const first = fixture("owner_a");
     const second = fixture("owner_b");
     const resource = createResource({
@@ -680,36 +430,6 @@ describe("不可变版本与 Agent Tree", () => {
           digest,
           mediaType: "text/plain",
           sizeBytes: 1,
-          now,
-        }),
-      "OWNERSHIP_MISMATCH",
-    );
-    const secondResource = createResource({
-      id: resourceId("res_owned_b"),
-      tenantId: second.tenant.id,
-      name: "租户 B 资源",
-      origin: "artifact",
-      now,
-    });
-    const { version } = appendResourceVersion({
-      resource: secondResource,
-      tenantId: second.tenant.id,
-      versionId: resourceVersionId("rsv_owned_b"),
-      expectedLatestVersionNumber: 0,
-      objectKey: "resources/owned-b",
-      digest,
-      mediaType: "text/plain",
-      sizeBytes: 1,
-      now,
-    });
-    const firstRun = runningRun("owner_a");
-    expectDomainError(
-      () =>
-        createArtifact({
-          id: artifactId("art_wrong_owner"),
-          run: firstRun,
-          resourceVersion: version,
-          name: "非法组合",
           now,
         }),
       "OWNERSHIP_MISMATCH",

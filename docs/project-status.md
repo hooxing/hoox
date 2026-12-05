@@ -4,7 +4,7 @@ Hoox 目前处于 `0.x` 开发阶段。本页只描述仓库当前能够证明�
 
 ## 已实现的核心能力
 
-- Tenant、Membership、Thread、Run、ExecutionAttempt、Workspace、Resource、Artifact 与 SandboxSession 等领域边界。
+- Tenant、Membership、Thread、Run、ExecutionAttempt、Workspace、Resource、Artifact 等领域边界；Sandbox 会话的持久化事实位于 Persistence 层。
 - PostgreSQL 持久化、事务、迁移、最小权限角色与行级安全策略。
 - 开发 HTTP API、本地账号会话、固定隔离测试身份和 Web 工作台。
 - Agent Worker 执行循环、持久事件、租约、恢复协调、可中断输入与连续 Thread 上下文。

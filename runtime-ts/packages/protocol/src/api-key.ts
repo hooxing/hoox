@@ -43,7 +43,6 @@ export const CreateApiKeyRequestSchema = Type.Object(
   strict,
 );
 export type CreateApiKeyRequest = Static<typeof CreateApiKeyRequestSchema>;
-export const ApiKeyPathSchema = Type.Object({ keyId: IdSchema }, strict);
 export const ApiKeyListSuccessEnvelopeSchema = successEnvelopeSchema(
   Type.Object({ items: Type.Array(ApiKeyDtoSchema) }, strict),
 );

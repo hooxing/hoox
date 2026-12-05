@@ -1,4 +1,4 @@
-import type { ResourceId, ResourceVersionId, WorkspaceId, WorkspaceRevisionId } from "@hoox/domain";
+import type { ResourceId, ResourceVersionId, WorkspaceId } from "@hoox/domain";
 import type {
   PromoteResourceRequest,
   PromoteResourceRequestResult,
@@ -666,17 +666,6 @@ function isCanonicalIsoTimestamp(value: string): boolean {
   const parsed = new Date(value);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === normalized;
 }
-
-export type ResourcePreviewCommand = Parameters<ResourceLibraryService["preview"]>[0];
-export type ResourceImportCommand = Parameters<ResourceLibraryService["planImport"]>[0];
-export type ResourcePromotionCommand = Parameters<ResourceLibraryService["requestPromotion"]>[0];
-export type ResourceSearchCommand = Parameters<ResourceLibraryService["search"]>[0];
-
-// 避免这些领域类型在声明文件中被 TypeScript 视为仅内部推断名称。
-export type ResourceLibraryIdentifiers = {
-  readonly workspaceId: WorkspaceId;
-  readonly revisionId: WorkspaceRevisionId;
-};
 
 function assertId(value: unknown): asserts value is string {
   resourceInvariant(validResourceId(value), "INVALID_REQUEST", "Resource 命令 ID 格式无效");

@@ -116,6 +116,7 @@
 - 应用之间不互相依赖；唯一例外是 `admin-control-api` 装配 `skill-admin-api` 路由模块。多个进程共用的认证、传输解析等能力下沉到 `identity`、`process-runtime` 等共享包；`skill-admin-api` 从 `process-runtime` 读取保留重复值的单个 HTTP 头，重复或缺失时如何拒绝由路由决定。
 - API 的身份代理和身份交换转发所有原始头，不走单头读取器；ResourceFS 的 Capability 校验只接受原始 `Authorization` 头，不回退到框架折叠后的值。
 - `corepack pnpm deps:check`（已纳入 `pnpm check`）校验上述依赖方向，并要求生产源码导入的每个包都在本包 `dependencies` 中声明，不能依赖 pnpm 提升。新增例外须同时修改 `scripts/validate-workspace-dependencies.mjs` 与本节。
+- `corepack pnpm unused-exports:check`（已纳入 `pnpm check`）检查 `runtime-ts/packages` 与 `runtime-ts/apps` 生产源码中的导出是否有引用。测试、脚本与其他包的导入算作引用；`export … from` 重导出语句不算引用，因此只经 barrel 转发的导出仍会被发现。白名单位于 `scripts/validate-unused-exports.mjs`，每项必须写明保留理由，失效项同样失败。
 - 管理 Web 和控制 API 从 `@hoox/protocol/pi-model-catalog` 共用公开模型快照与查询；Protocol 根入口不加载快照。修改目录来源时更新 `scripts/generate-admin-pi-model-catalog.mjs`，执行 `pnpm admin:pi-catalog:generate` 与 `pnpm admin:pi-catalog:check`，不手工编辑生成文件。
 - Pi 生产能力限于 `pi-ai` 与 `pi-agent-core`；不经 `pi-coding-agent` 装配 Session、设置或宿主资源发现。工具按 `AgentTool` 注册，业务授权和持久观察仍属于 Runtime；恢复顺序与屏障见 [Thread 连续上下文](thread-continuity.md)。
 - `vendor` 代码不能成为不受审查的复制区；版本、许可证、来源和修改必须可追踪。

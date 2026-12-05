@@ -56,8 +56,6 @@ export const IdentityProviderKeySchema = Type.Union([
   Type.Literal("wechat"),
   Type.Literal("qq"),
 ]);
-export type IdentityProviderKeyDto = Static<typeof IdentityProviderKeySchema>;
-
 export const IdentityAuthConfigurationDtoSchema = Type.Object(
   {
     emailPasswordEnabled: Type.Boolean(),

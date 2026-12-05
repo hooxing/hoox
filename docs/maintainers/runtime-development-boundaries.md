@@ -6,9 +6,10 @@
 
 - Node.js `24.18.0`
 - pnpm `10.15.1`
+- PostgreSQL `17.12`（CI、Demo、本地开发与 Quickstart 统一固定 `postgres:17.12-alpine`）
 - Docker Compose v2（只在校验和本地基础设施中使用）
 
-版本同时固定在 `package.json`、`.node-version`、`.nvmrc` 和 CI 中。依赖版本必须精确锁定，不能使用 `^`、`~` 或浮动标签。
+版本同时固定在 `package.json`、`.node-version`、`.nvmrc`、Compose 配置、Dockerfile 与 GitHub Actions 工作流中，并由 `pnpm toolchain:check` 校验一致性。依赖版本必须精确锁定，不能使用 `^`、`~` 或浮动标签。
 
 ## 常用命令
 

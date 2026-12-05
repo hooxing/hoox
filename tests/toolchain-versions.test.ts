@@ -6,7 +6,7 @@ import {
 } from "../scripts/validate-toolchain-versions.mjs";
 
 describe("工具链版本契约", () => {
-  it("仓库声明保持一致并覆盖全部 GitHub Actions 工作流", () => {
+  it("仓库声明保持一致并覆盖全部 GitHub Actions 工作流与 Compose 配置", () => {
     const input = readToolchainVersionInputs();
     expect(input.workflows.map((workflow) => workflow.name)).toEqual(
       expect.arrayContaining([
@@ -14,6 +14,13 @@ describe("工具链版本契约", () => {
         "ci.yml",
         "custom-oidc-e2e.yml",
         "nightly-integration.yml",
+      ]),
+    );
+    expect(input.composeFiles.map((compose) => compose.name)).toEqual(
+      expect.arrayContaining([
+        "deploy/demo/docker-compose.yml",
+        "docker-compose.dev.yml",
+        "docker-compose.quickstart.yml",
       ]),
     );
     expect(validateToolchainVersionContract()).toEqual([]);
@@ -188,5 +195,86 @@ describe("工具链版本契约", () => {
         ],
       }),
     ).toContain("GitHub Actions 工作流中未找到任何 setup-node 步骤");
+  });
+
+  it("PostgreSQL 镜像版本在工作流、Compose 与脚本间发生漂移或使用浮动标签时失败关闭", () => {
+    const input = readToolchainVersionInputs();
+
+    expect(
+      validateToolchainVersions({
+        ...input,
+        workflows: input.workflows.map((workflow) =>
+          workflow.name === "nightly-integration.yml"
+            ? {
+                ...workflow,
+                content: workflow.content.replace("postgres:17.12-alpine", "postgres:16.10-alpine"),
+              }
+            : workflow,
+        ),
+      }),
+    ).toEqual(expect.arrayContaining([expect.stringContaining("PostgreSQL 镜像版本不一致：")]));
+
+    const demoDriftIssues = validateToolchainVersions({
+      ...input,
+      composeFiles: input.composeFiles.map((compose) =>
+        compose.name === "deploy/demo/docker-compose.yml"
+          ? {
+              ...compose,
+              content: compose.content.replace("postgres:17.12-alpine", "postgres:17.6-alpine"),
+            }
+          : compose,
+      ),
+    });
+    expect(demoDriftIssues.join("\n")).toContain("PostgreSQL 镜像版本不一致");
+    expect(demoDriftIssues.join("\n")).toContain(
+      "deploy/demo/docker-compose.yml=postgres:17.6-alpine",
+    );
+
+    const floatingIssues = validateToolchainVersions({
+      ...input,
+      composeFiles: input.composeFiles.map((compose) =>
+        compose.name === "docker-compose.dev.yml"
+          ? {
+              ...compose,
+              content: compose.content.replace("postgres:17.12-alpine", "postgres:17-alpine"),
+            }
+          : compose,
+      ),
+    });
+    expect(floatingIssues).toContain(
+      "docker-compose.dev.yml 的 PostgreSQL 镜像必须固定精确小版本：postgres:17-alpine",
+    );
+
+    const scriptDriftIssues = validateToolchainVersions({
+      ...input,
+      scripts: (input.scripts ?? []).map((script) =>
+        script.name === "scripts/cleanup-quickstart-ci.mjs"
+          ? {
+              ...script,
+              content: script.content.replace("postgres:17.12-alpine", "postgres:17.6-alpine"),
+            }
+          : script,
+      ),
+    });
+    expect(scriptDriftIssues.join("\n")).toContain(
+      "scripts/cleanup-quickstart-ci.mjs=postgres:17.6-alpine",
+    );
+
+    expect(
+      validateToolchainVersions({
+        ...input,
+        workflows: input.workflows.map((workflow) => ({
+          ...workflow,
+          content: workflow.content.replaceAll("postgres:17.12-alpine", "other:1.0"),
+        })),
+        composeFiles: [],
+        scripts: [],
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        "未找到任何 Docker Compose 配置文件",
+        "未找到任何 PostgreSQL 镜像版本声明",
+      ]),
+    );
   });
 });

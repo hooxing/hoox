@@ -13,7 +13,7 @@
 | `corepack pnpm format:check` | 只检查格式 |
 | `corepack pnpm lint` | 执行 Biome lint |
 | `corepack pnpm typecheck` | 构建并执行根与各包类型检查 |
-| `corepack pnpm toolchain:check` | 校验 Node.js、pnpm、全部 GitHub Actions 工作流与 Dockerfile 工具链版本契约 |
+| `corepack pnpm toolchain:check` | 校验 Node.js、pnpm、PostgreSQL 镜像在全部 GitHub Actions 工作流、Compose 配置、脚本与 Dockerfile 中的版本契约 |
 | `corepack pnpm deps:check` | 校验 Workspace 依赖声明完整且符合[依赖规则](../architecture/repository-map.md#依赖规则) |
 | `corepack pnpm unused-exports:check` | 校验生产源码导出有真实导入引用（领域与协议包、持久层公开入口另须可由生产代码到达），白名单项须有理由 |
 

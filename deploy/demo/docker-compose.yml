@@ -14,7 +14,7 @@ x-runtime: &runtime
 
 services:
   postgres:
-    image: postgres:17.6-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     env_file:
       - ${HOOX_DEMO_ROOT:-/opt/hoox-demo}/shared/infra.env

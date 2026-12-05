@@ -1,12 +1,18 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflowsDirectory = join(repositoryRoot, ".github", "workflows");
+const scriptsDirectory = join(repositoryRoot, "scripts");
 const exactVersionPattern = /^(\d+)\.(\d+)\.(\d+)$/u;
 const packageManagerPattern = /^pnpm@(\d+\.\d+\.\d+)\+sha512\.[A-Za-z0-9+/=]+$/u;
+const exactPostgresImageTagPattern =
+  /^(\d+)\.(\d+)(?:-[A-Za-z0-9._-]+)?(?:@sha256:[a-f0-9]{64})?$/u;
+const composeFilenamePattern = /^docker-compose(?:\.[^.]+)?\.ya?ml$/iu;
+const yamlPostgresImagePattern = /^\s*image:\s*["']?postgres:([^\s"'#]+)["']?\s*(?:#.*)?$/gmu;
+const scriptPostgresImagePattern = /(["'])postgres:([^\s"']+)\1/gu;
 
 function normalizedVersionFile(value) {
   return value.trim();
@@ -67,7 +73,36 @@ function hasHardcodedPnpmActionVersion(content) {
   );
 }
 
+function collectComposeFiles(directory) {
+  const results = [];
+  if (!existsSync(directory)) return results;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectComposeFiles(fullPath));
+    } else if (entry.isFile() && composeFilenamePattern.test(entry.name)) {
+      results.push(
+        Object.freeze({
+          name: relative(repositoryRoot, fullPath).replaceAll("\\", "/"),
+          content: readFileSync(fullPath, "utf8"),
+        }),
+      );
+    }
+  }
+  return results;
+}
+
 export function readToolchainVersionInputs() {
+  const rootComposeFiles = readdirSync(repositoryRoot, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && composeFilenamePattern.test(entry.name))
+    .map((entry) =>
+      Object.freeze({
+        name: entry.name,
+        content: readFileSync(join(repositoryRoot, entry.name), "utf8"),
+      }),
+    );
+  const deployComposeFiles = collectComposeFiles(join(repositoryRoot, "deploy"));
+
   return Object.freeze({
     packageJson: JSON.parse(readFileSync(join(repositoryRoot, "package.json"), "utf8")),
     nodeVersionFile: readFileSync(join(repositoryRoot, ".node-version"), "utf8"),
@@ -80,6 +115,27 @@ export function readToolchainVersionInputs() {
           Object.freeze({
             name: entry.name,
             content: readFileSync(join(workflowsDirectory, entry.name), "utf8"),
+          }),
+        ),
+    ),
+    composeFiles: Object.freeze(
+      [...rootComposeFiles, ...deployComposeFiles].sort((left, right) =>
+        left.name.localeCompare(right.name),
+      ),
+    ),
+    scripts: Object.freeze(
+      readdirSync(scriptsDirectory, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            /\.(?:mjs|cjs|js|sh)$/iu.test(entry.name) &&
+            entry.name !== "validate-toolchain-versions.mjs",
+        )
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map((entry) =>
+          Object.freeze({
+            name: `scripts/${entry.name}`,
+            content: readFileSync(join(scriptsDirectory, entry.name), "utf8"),
           }),
         ),
     ),
@@ -192,6 +248,45 @@ export function validateToolchainVersions(input) {
     }
   }
 
+  const composeFiles = input.composeFiles ?? [];
+  if (composeFiles.length === 0) {
+    issues.push("未找到任何 Docker Compose 配置文件");
+  }
+
+  const postgresImages = [];
+  for (const workflow of input.workflows) {
+    for (const match of workflow.content.matchAll(yamlPostgresImagePattern)) {
+      postgresImages.push({ source: `.github/workflows/${workflow.name}`, tag: match[1] });
+    }
+  }
+  for (const composeFile of composeFiles) {
+    for (const match of composeFile.content.matchAll(yamlPostgresImagePattern)) {
+      postgresImages.push({ source: composeFile.name, tag: match[1] });
+    }
+  }
+  for (const scriptFile of input.scripts ?? []) {
+    for (const match of scriptFile.content.matchAll(scriptPostgresImagePattern)) {
+      postgresImages.push({ source: scriptFile.name, tag: match[2] });
+    }
+  }
+
+  if (postgresImages.length === 0) {
+    issues.push("未找到任何 PostgreSQL 镜像版本声明");
+  } else {
+    for (const image of postgresImages) {
+      if (!exactPostgresImageTagPattern.test(image.tag)) {
+        issues.push(`${image.source} 的 PostgreSQL 镜像必须固定精确小版本：postgres:${image.tag}`);
+      }
+    }
+    const uniquePostgresTags = [...new Set(postgresImages.map((image) => image.tag))];
+    if (uniquePostgresTags.length > 1) {
+      const detail = postgresImages
+        .map((image) => `${image.source}=postgres:${image.tag}`)
+        .join("，");
+      issues.push(`PostgreSQL 镜像版本不一致：${detail}`);
+    }
+  }
+
   return [...new Set(issues)].sort();
 }
 
@@ -202,5 +297,5 @@ export function validateToolchainVersionContract() {
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const issues = validateToolchainVersionContract();
   if (issues.length > 0) throw new Error(issues.join("\n"));
-  console.info("Node.js 与 pnpm 工具链版本契约验证通过");
+  console.info("Node.js、pnpm 与 PostgreSQL 工具链版本契约验证通过");
 }

@@ -22,7 +22,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.10-alpine
+        image: postgres:17.12-alpine
         env:
           POSTGRES_DB: agent_runtime_ci
           POSTGRES_USER: hooxing

@@ -728,6 +728,7 @@ export type AgentDefinitionApiContract = Pick<
   | "readAgentRevision"
   | "createAgentDefinition"
   | "saveAgentRevision"
+  | "restoreAgentDefinition"
   | "deactivateAgentDefinition"
   | "revokeAgentRevision"
   | "exportAgentConfiguration"

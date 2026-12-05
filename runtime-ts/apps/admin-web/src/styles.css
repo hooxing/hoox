@@ -10153,3 +10153,127 @@ thead .eval-matrix-sticky-col {
     grid-template-columns: 1fr;
   }
 }
+
+/* 已撤销 Agent 列表高亮与独立恢复确认弹窗 */
+.agent-table tbody tr.agent-row-revoked {
+  background: color-mix(in srgb, var(--status-error-surface) 45%, var(--surface-raised));
+}
+
+.agent-table tbody tr.agent-row-revoked:hover {
+  background: color-mix(in srgb, var(--status-error-surface) 75%, var(--surface-raised));
+}
+
+.agent-restore-picker-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.agent-restore-rev-list {
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.agent-restore-rev-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.agent-restore-rev-option:last-child {
+  border-bottom: 0;
+}
+
+.agent-restore-rev-option:hover:not(.is-disabled) {
+  background: var(--surface-subtle);
+}
+
+.agent-restore-rev-option.is-checked {
+  background: color-mix(in srgb, var(--admin-select-bg) 38%, var(--surface-raised));
+  box-shadow: inset 3px 0 0 var(--brand-green);
+}
+
+.agent-restore-rev-option.is-disabled {
+  background: var(--surface-page);
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.agent-restore-rev-option input[type="radio"] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  accent-color: var(--brand-green);
+}
+
+.agent-restore-rev-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-restore-rev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.agent-restore-rev-title {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.agent-restore-rev-option.is-disabled .agent-restore-rev-title {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.agent-restore-rev-note {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.agent-restore-rev-meta {
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.agent-restore-empty-box {
+  display: grid;
+  gap: 4px;
+  padding: 20px 16px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.agent-restore-footnote {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}

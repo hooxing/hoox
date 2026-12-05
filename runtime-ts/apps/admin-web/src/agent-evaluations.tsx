@@ -566,15 +566,16 @@ function AgentInlineEvaluationForm({
   const selectedBatchRevision = selectedBatch
     ? revisions.find((item) => item.id === selectedBatch.target.revisionId)
     : undefined;
-  const canPublishSelectedBatch = canPublishAgentRevision(selectedBatchRevision, currentRevisionId);
+  const canPublishSelectedBatch =
+    !definitionRevoked && canPublishAgentRevision(selectedBatchRevision, currentRevisionId);
 
   const canLaunchSelected =
     canLaunchEvaluationSuite(suiteDetail) && selectedRevisionId !== "" && !definitionRevoked;
 
   return (
     <div className="agent-eval-panel">
-      {/* 草稿温和推荐条（绝不阻挡） */}
-      {latestDraft && (
+      {/* 草稿温和推荐条（绝不阻挡）；已撤销 Agent 不可普通发布，隐藏此提示 */}
+      {latestDraft && !definitionRevoked && (
         <section className="agent-eval-guide-bar" aria-label="草稿推荐评测提示">
           <div className="agent-eval-guide-copy">
             <strong>第 {latestDraft.revision} 版草稿待发布 · 建议先在下方跑一次评测</strong>

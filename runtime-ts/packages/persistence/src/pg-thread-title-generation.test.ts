@@ -1,7 +1,6 @@
 import type { ThreadTitleGenerationClaim } from "@hoox/thread-title";
 import type { Pool, PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
-import { PgRunDispatchCreation } from "./pg-run-dispatch.js";
 import {
   enqueueThreadTitleGeneration,
   isThreadTitleGenerationEnabled,
@@ -112,12 +111,6 @@ const claim = Object.freeze({
 }) satisfies ThreadTitleGenerationClaim;
 
 describe("PostgreSQL 低成本 Thread 标题任务", () => {
-  it("直接 Run 入口启用标题任务时必须同时启用 V2 receipt", () => {
-    expect(
-      () => new PgRunDispatchCreation({} as Pool, { historyTitleGenerationEnabled: true }),
-    ).toThrow("历史标题生成依赖 V2 串行队列 receipt");
-  });
-
   it("只为可用空间、确定性标题和已接受首条 receipt 幂等创建任务", async () => {
     const statements: Statement[] = [];
     const client = {

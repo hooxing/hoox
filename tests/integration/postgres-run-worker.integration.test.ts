@@ -1994,6 +1994,39 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
   });
 
+  it("直接 Run 入口的首条回执可用于标题生成，重放不重复入队", async () => {
+    const f = await serialQueueFixture(`title-${suffix}`);
+    await admin.query(
+      `UPDATE "${schema}".threads SET title_source='deterministic' WHERE tenant_id=$1 AND id=$2`,
+      [f.tenantScope.tenantId, f.thread.id],
+    );
+    const inputText = "按章节整理合同";
+    const command = {
+      scope: f.tenantScope,
+      thread: f.thread,
+      run: createRun({
+        id: runId(`title-run-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+      inputText,
+      idempotency: { key: "title-creation", requestHash: requestDigest(inputText) },
+    };
+    const creation = new PgRunDispatchCreation(runtime, { historyTitleGenerationEnabled: true });
+    await expect(creation.createQueuedRun(command)).resolves.toMatchObject({ outcome: "created" });
+    await expect(creation.createQueuedRun(command)).resolves.toMatchObject({ outcome: "replayed" });
+    const jobs = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+      client.query(
+        `SELECT receipt.queued_run_id FROM thread_title_generation_outbox title
+        JOIN thread_input_receipts receipt ON receipt.tenant_id=title.tenant_id
+         AND receipt.thread_id=title.thread_id AND receipt.receipt_id=title.source_receipt_id
+        WHERE title.tenant_id=$1 AND title.thread_id=$2`,
+        [f.tenantScope.tenantId, f.thread.id],
+      ),
+    );
+    expect(jobs.rows).toEqual([{ queued_run_id: command.run.id }]);
+  });
+
   it("输入回执和 dispatch 重放从同一 PG Run 行恢复领域值与 UTC 时间", async () => {
     const f = await serialQueueFixture(`row-roundtrip-${suffix}`);
     const submitted = {

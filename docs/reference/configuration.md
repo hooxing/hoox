@@ -66,7 +66,7 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 - 后台“运行设置”可选工具调用模式：`native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行、审计和限制见[工具调用模式](../architecture/tool-calling-modes.md)。
 - 后台工具选择使用 `enabledTools`：省略代表旧配置全启用，显式 `[]` 关闭全部业务工具；保存页面勾选会固定名单，新增工具需主动选择。工具选择与模式共享 Run 快照和保存审计，正常/PTC 及子 Agent 都遵守；不立即影响已有快照，不取消已创建的定时任务。保留 `exec_command` 时命令仍可读写文件，开关不能替代沙箱隔离。框架编排和展示机制不属于业务开关。
 - Context window、最大输出和图片能力是显式可信配置，不能只依赖模型名称猜测。
-- Thread Context 始终使用唯一持久路径；Compaction、Sandbox 复用和 Subagent 功能可独立配置。
+- Thread 队列、Context 读写与统一输入路由均为唯一执行路径，不提供旧路径或急停降级环境变量。对应 `THREAD_*_V2_ENABLED` 键已从 development 与 production 配置契约删除；若运行环境残留这些键，API 与 Worker 启动失败，必须从部署配置中删除。Compaction、Sandbox 复用和 Subagent 功能可独立配置。
 - 新 Run 的压缩参数优先采用后台“运行设置”，未保存时使用 Worker 部署回退。部署字段分别为 `THREAD_CONTEXT_COMPACTION_SOFT_LIMIT_PERCENT`（默认 `80`）、`THREAD_CONTEXT_COMPACTION_TARGET_PERCENT`（默认 `55`）、`THREAD_CONTEXT_COMPACTION_RECENT_USER_TOKENS`（默认 `4096`）、`THREAD_CONTEXT_COMPACTION_MAX_OUTPUT_TOKENS`（省略时使用部署 `MODEL_MAX_OUTPUT_TOKENS`）、`THREAD_CONTEXT_COMPACTION_TIMEOUT_MS`（默认 `60000`）。这些高级回退字段无需预填，省略时使用解析默认值。后台 `compactionEnabled` 控制新 Run 的压缩，缺字段默认允许；部署 `THREAD_CONTEXT_COMPACTION_ENABLED=false` 仍会禁止此底层能力。
 - 压缩五项参数形成独立持久快照，执行输出预算按实际模型最大输出裁剪；恢复不改写原快照。部署回退输出预算在首次存储前也按当时模型上限裁剪。恢复和旧 Run 兼容边界见[Thread 连续上下文](../architecture/thread-continuity.md)。
 - 首次运行快照固定是否使用托管模型与记忆，包括尚未配置的状态；后台新增配置不会改变已有空配置快照。部署回退模型的具体参数仍来自 `MODEL_*`，修改这些环境变量仍需重启，并应排空使用部署回退的在途 Run。升级前尚未建立快照的旧 Run 无法还原原部署状态。

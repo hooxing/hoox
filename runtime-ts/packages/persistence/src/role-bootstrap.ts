@@ -98,11 +98,7 @@ const threadSandboxSessionTables = new Set([
   "thread_sandbox_leases",
   "sandbox_lifecycle_effects",
 ]);
-const threadContinuityRolloutTables = new Set([
-  "tenant_thread_continuity_policies",
-  "thread_continuity_profiles",
-  "thread_continuity_metric_observations",
-]);
+const threadContinuityMetricTables = new Set(["thread_continuity_metric_observations"]);
 const resourceLibraryTables = new Set([
   "resources",
   "resource_versions",
@@ -334,11 +330,8 @@ const runtimeTablePolicy = new Map<string, ReadonlySet<string>>([
   ["thread_sandbox_sessions", new Set(["SELECT", "INSERT"])],
   ["thread_sandbox_leases", new Set(["SELECT", "INSERT"])],
   ["sandbox_lifecycle_effects", new Set(["SELECT", "INSERT"])],
-  ["tenant_thread_continuity_policies", new Set(["SELECT"])],
-  // 保留历史表于 Schema 清单，Runtime 不读写。
-  ["thread_context_legacy_anchors", new Set()],
+  // 回填明细仅供迁移后运维对账，Runtime 不读写。
   ["thread_context_legacy_backfill_items", new Set()],
-  ["thread_continuity_profiles", new Set(["SELECT", "INSERT"])],
   ["thread_continuity_metric_observations", new Set(["SELECT", "INSERT"])],
   ["resources", new Set(["SELECT", "INSERT"])],
   ["resource_versions", new Set(["SELECT", "INSERT"])],
@@ -1127,14 +1120,12 @@ async function hasSandboxProviderIdentityState(
   return result.rows[0]?.present === true;
 }
 
-async function hasThreadContinuityRolloutState(
+async function hasThreadContinuityMetricState(
   client: PoolClient,
   schema: string,
 ): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
-    `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', $1::text)) IS NOT NULL
-            AND to_regclass(format('%I.thread_continuity_profiles', $1::text)) IS NOT NULL
-            AND to_regclass(format('%I.thread_continuity_metric_observations', $1::text)) IS NOT NULL
+    `SELECT to_regclass(format('%I.thread_continuity_metric_observations', $1::text)) IS NOT NULL
             AS present`,
     [schema],
   );
@@ -1676,8 +1667,8 @@ export async function activeTablePolicy(
   if (!(await hasThreadSandboxSessionState(client, schema))) {
     for (const table of threadSandboxSessionTables) policy.delete(table);
   }
-  if (!(await hasThreadContinuityRolloutState(client, schema))) {
-    for (const table of threadContinuityRolloutTables) policy.delete(table);
+  if (!(await hasThreadContinuityMetricState(client, schema))) {
+    for (const table of threadContinuityMetricTables) policy.delete(table);
   }
   if (!(await hasResourceLibraryState(client, schema))) {
     for (const table of resourceLibraryTables) policy.delete(table);
@@ -2105,8 +2096,8 @@ export async function activeColumnUpdatePolicy(
       ),
     );
   }
-  if (!(await hasThreadContinuityRolloutState(client, schema))) {
-    for (const table of threadContinuityRolloutTables) policy.delete(table);
+  if (!(await hasThreadContinuityMetricState(client, schema))) {
+    for (const table of threadContinuityMetricTables) policy.delete(table);
   }
   if (!(await hasResourceLibraryState(client, schema))) {
     for (const table of resourceLibraryTables) policy.delete(table);
@@ -5938,13 +5929,9 @@ export async function bootstrapRuntimeAccessOnClient(
          ${schema}.sandbox_lifecycle_effects TO ${role}`,
     );
   }
-  if (await hasThreadContinuityRolloutState(client, context.schema)) {
-    // Tenant rollout 策略只由运维/Migrator 修改；不授予已下线回填表权限。
+  if (await hasThreadContinuityMetricState(client, context.schema)) {
     await client.query(
-      `GRANT SELECT ON TABLE ${schema}.tenant_thread_continuity_policies TO ${role};
-       GRANT SELECT, INSERT ON TABLE
-         ${schema}.thread_continuity_profiles,
-         ${schema}.thread_continuity_metric_observations TO ${role}`,
+      `GRANT SELECT, INSERT ON TABLE ${schema}.thread_continuity_metric_observations TO ${role}`,
     );
   }
   if (await tableExists(client, context.schema, "thread_attachment_uploads")) {

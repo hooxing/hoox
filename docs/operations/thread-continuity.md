@@ -6,7 +6,7 @@
 
 `pnpm db:migrate:up` 会校验已应用迁移的名称与 checksum，并按源码顺序安装全部缺失迁移。不要把部署步骤固定到某个历史 migration 编号，也不要在共享或生产环境执行 `db:migrate:down`。
 
-历史 anchor 和回填明细表仍保留以供数据库运维对账，但 Runtime 无权读取或写入；升级自动撤销旧授权，无需重写历史。历史 gap 仍通过 Context 读取呈现。
+退役的连续性策略、历史 anchor 与 profile 表由追加迁移删除；回填明细仍保留用于数据库运维对账，Runtime 无权读取或写入。历史 gap 仍通过 Context 读取呈现。
 
 API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当前迁移、Thread Context、输入路由和 Sandbox Session 事实。发布后至少确认：
 

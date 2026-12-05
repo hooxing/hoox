@@ -60,13 +60,6 @@ const artifactDeliveryDetail =
   "D-1 旧版交付物发布子系统（ArtifactDeliveryService / PgArtifactDeliveryRepository），生产已由 SimpleArtifactDeliveryService 取代；待决定是否整体删除";
 const resourceLibraryDetail =
   "D-1 旧版 ResourceLibraryService 子系统（含游标编解码与晋升凭据），生产已由 resource-filesystem、history-library 与 upload 取代；待决定是否整体删除";
-const recoveryDetail =
-  "D-2 未接线的 Pi 会话恢复包装与预算兼容对比，生产直接使用 projectLoadedRuntimeRecovery；待决定是否删除";
-const externalToolRetryDetail =
-  "D-2 外部工具未知结果重试授权，生产 Worker 未装配对账端口；待决定是否删除，或正式接入生产";
-const signatureDetail =
-  "D-4 对外签名校验（接收方参考实现），仅测试引用；待决定归属（迁入 @hoox/sdk、文档示例或 /testing，或保留在服务端入口）";
-
 /**
  * 零引用导出白名单。只放确有理由保留的公共、契约或测试接缝项；每项必须写明理由。
  * 失效项（定义已删除或已不再违规）会使检查失败，避免白名单积累噪音。
@@ -126,11 +119,6 @@ export const unusedExportAllowlist = Object.freeze([
     name: "createTestingPgWaitingRecoveryStore",
     reason:
       "测试接缝：文件注释明确仅供真实 PostgreSQL 集成测试使用，生产 provider 工厂在真实适配完成前保持不可构造",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/webhook-crypto.ts",
-    name: "verifyWebhookSignature",
-    reason: `${pendingOwnerDecisionReason}D-4 Webhook 签名的接收方校验算法（发送端签名由 signWebhook 生成），仅测试与参考实现引用；待决定归属（迁入 @hoox/sdk、文档示例或 /testing，或保留在服务端入口）`,
   }),
   pendingEntry(
     "runtime-ts/packages/artifact/src/contracts.ts",
@@ -327,41 +315,30 @@ export const unusedExportAllowlist = Object.freeze([
     "ResourceLibraryService",
     resourceLibraryDetail,
   ),
-  pendingEntry(
-    "runtime-ts/packages/context-policy/src/model-aware-budget.ts",
-    "ContextBudgetCompatibilityDecision",
-    recoveryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/context-policy/src/model-aware-budget.ts",
-    "compareRecordedContextBudget",
-    recoveryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/pi-adapter/src/rollout-recovery.ts",
-    "RecoverSafePiSessionResult",
-    recoveryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/pi-adapter/src/rollout-recovery.ts",
-    "recoverSafePiSession",
-    recoveryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/run-contracts/src/external-tool.ts",
-    "ExternalToolUnknownCallReader",
-    externalToolRetryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/run-contracts/src/external-tool.ts",
-    "validateExternalToolRetry",
-    externalToolRetryDetail,
-  ),
-  pendingEntry(
-    "runtime-ts/packages/tool-router/src/http-external-tool.ts",
-    "verifyHttpToolSignature",
-    signatureDetail,
-  ),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "verifyWebhookSignature",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "WebhookSignatureInput",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "verifyHttpToolSignature",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "HttpToolSignatureInput",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
   Object.freeze({
     path: "runtime-ts/packages/admin-control/src/evaluation.ts",
     name: "EVALUATION_REVIEWER_PROMPT_VERSION",

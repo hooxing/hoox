@@ -6,7 +6,6 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import { bytesEqualConstantTime } from "@hoox/domain";
 
 export interface EncryptedWebhookSecret {
   readonly version: 1;
@@ -74,15 +73,4 @@ export function signWebhook(
 }
 function sha256Digest(body: Uint8Array): Uint8Array {
   return createHash("sha256").update(body).digest();
-}
-export function verifyWebhookSignature(
-  secret: string,
-  timestamp: string,
-  eventId: string,
-  body: Uint8Array,
-  signature: string,
-): boolean {
-  const expected = Buffer.from(signWebhook(secret, timestamp, eventId, body));
-  const provided = Buffer.from(signature);
-  return bytesEqualConstantTime(expected, provided);
 }

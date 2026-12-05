@@ -86,6 +86,27 @@ Agent 必须已声明同名客户端工具。辅助器只执行活跃 Run 的 `r
 
 `tools.stream` 在 waiting 回传后续连原 Run，不创建新 Run。若长时间没有新事件且 Run 未恢复，达到重试上限后抛错。也可自行消费事件，再调用 `tools.handle(client, action, options)`；直接提交已计算的文本使用 `client.submitToolResult(threadId, runId, {callId, outcome, result})`。完整可运行例子见[Node 示例](../../examples/sdk-node/README.md)。
 
+## 接收方验签
+
+`@hoox/sdk/verify` 提供与 Hoox 发送端签名逐字节一致的验签函数，用于接收 Webhook 与 HTTP 外部工具请求。它依赖 `node:crypto`，只能在 Node 环境使用，因此不从根入口导出；浏览器客户端不会因此引入 Node 依赖。
+
+```ts
+import { verifyHttpToolSignature, verifyWebhookSignature } from "@hoox/sdk/verify";
+
+// Webhook：body 为未经解析的原始字节；signature 为 X-Hoox-Signature 的完整值。
+const webhookOk = verifyWebhookSignature({ secret, timestamp, eventId, body, signature });
+
+// HTTP 外部工具：path 含查询串；headers 可直接传 Node IncomingMessage.headers。
+const toolOk = verifyHttpToolSignature({ key, method, path, body, headers });
+```
+
+- `verifyWebhookSignature` 不检查时间戳窗口。接收端须自行限制时间戳新鲜度，并以 `X-Hoox-Event-Id` 做原子幂等去重；算法见 [Webhook 参考](../reference/webhooks.md#签名验证)。
+- `verifyHttpToolSignature` 默认允许 ±5 分钟偏差（`maxSkewMs` 可收紧，`nowMs` 便于测试）。签名覆盖时间戳、方法、路径与查询串、正文 SHA-256、`X-Hoox-Idempotency-Key` 与四个身份头；同名头重复出现按缺失处理。通过后仍须按幂等键原子去重。
+- `key` 是工具版本的验签密钥：以工具凭据为 IKM，经 HKDF-SHA256 派生 32 字节，salt 为 `hoox-http-signature:<toolVersionId>`，info 为 `hmac-sha256-v1`。该密钥只分发给接收端，不得与 Hoox 的身份根密钥混用。
+- 所有比较均为常数时间。输入格式不合法时返回 `false`，不抛出异常，可直接处理不可信请求头。
+
+签名算法由 `tests/sdk-signature-contract.test.ts` 固定：测试用服务端真实签名函数生成签名，再交给本模块验证，篡改、截断、时间窗口与重复头等用例都覆盖在内。
+
 ## 错误与契约检查
 
 所有 SDK 请求错误使用 `HooxError`，包含 `status`（网络错误时为空）、`code`、`requestId` 和 `retryable`。HTTP 错误保留服务端错误码；本地错误包括 `ABORTED`、`TIMEOUT`、`NETWORK_ERROR`、`INVALID_CONFIG`、`INVALID_RESPONSE`、`INVALID_STREAM`、`RECONNECT_LIMIT`。错误不包含请求对象、认证头或底层异常，服务端错误中的当前 API Key 会被遮蔽。日志只记录错误码、状态和请求 ID，不记录工具参数、结果或凭据。

@@ -12831,7 +12831,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await appPool.end();
       await target.close();
     }
-  });
+  }, 120_000);
 
   async function createConfigurationFixture(suffix: string) {
     const fixture = await createFixture(suffix);

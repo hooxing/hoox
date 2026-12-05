@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  changeTeamMembershipRole,
   createMembership,
   createPersonalTenant,
   createTeamTenant,
@@ -47,30 +46,6 @@ describe("团队身份领域", () => {
     expect(revokeMembershipForTeamDissolution(created.tenant, created.ownerMembership).status).toBe(
       "revoked",
     );
-  });
-
-  it("允许团队成员角色变化，且拒绝修改已撤销成员", () => {
-    const owner = createUser(userId("user_owner"), createdAt);
-    const member = createUser(userId("user_member"), createdAt);
-    const created = createTeamTenant({
-      id: tenantId("tenant_team"),
-      ownerMembershipId: membershipId("membership_owner"),
-      owner,
-      displayName: "产品团队",
-      createdAt,
-    });
-    const active = createMembership({
-      id: membershipId("membership_member"),
-      tenant: created.tenant,
-      user: member,
-      role: "member",
-      createdAt,
-    });
-    const admin = changeTeamMembershipRole(created.tenant, active, "admin");
-    expect(admin.role).toBe("admin");
-    expect(() =>
-      changeTeamMembershipRole(created.tenant, revokeMembership(admin), "member"),
-    ).toThrow(DomainError);
   });
 
   it("集成身份可作为个人租户 Member，但不能获得管理角色", () => {

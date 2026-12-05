@@ -73,17 +73,3 @@ export function apiKeyAttributes(input: ApiKeyAttributes): ApiKeyAttributes {
     scopes: Object.freeze([...input.scopes]),
   });
 }
-
-export function apiKeyMetadata(input: ApiKeyRecord): ApiKeyRecord {
-  return Object.freeze({ ...input, ...apiKeyAttributes(input) });
-}
-
-export function apiKeyIsActive(
-  input: Pick<ApiKeyRecord, "revokedAt" | "expiresAt">,
-  now: IsoTimestamp,
-): boolean {
-  return (
-    input.revokedAt === undefined &&
-    (input.expiresAt === undefined || Date.parse(input.expiresAt) > Date.parse(now))
-  );
-}

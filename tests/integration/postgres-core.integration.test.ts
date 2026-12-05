@@ -5914,6 +5914,15 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         expectedGeneration: 5,
       }),
     ).resolves.toMatchObject({ status: "disabled", generation: 6 });
+    // 停用只允许已发布 Definition；已停用后再次停用必须以约束错误拒绝且不推进 generation。
+    await expect(
+      repository.deactivate({
+        actorUserId: manager.user.id,
+        definitionId: published.id,
+        idempotencyKey: "agent-disable-again-scope-1",
+        expectedGeneration: 6,
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION" });
     expect(
       await repository.readVisibleCurrent(manager.tenant.id, "agent_scope_test"),
     ).toBeUndefined();

@@ -18,6 +18,17 @@
 - 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
 - 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
 
+## 架构治理第三轮 批次一：删除已由持久层等价保护的领域授权规则（D07，2026-12-05）
+
+- 主人批准以数据库实现为唯一来源，但要求逐条核对等价保护。删除生产零引用且已核对等价的 5 个函数：`identity.ts` 的 `changeTeamMembershipRole`（DB 检查 Owner／Admin 权限、最后 Owner 降级与活动成员）；`agent-definition.ts` 的 `deactivateAgentDefinition`、`revokeAgentRevision`（DB 检查 generation、Revision 归属与状态、当前 Revision 撤销后 Definition 置为 revoked）；`api-key.ts` 的 `apiKeyIsActive`（SQL 中 `revoked_at IS NULL` 与 `expires_at > clock_timestamp()`）和 `apiKeyMetadata`（属性校验由 `apiKeyAttributes` 承担，创建路径已使用）。
+- 测试：删除仅覆盖上述函数的领域用例；属性校验改由 `apiKeyAttributes` 覆盖。集成测试 `postgres-core` 新增断言：已停用的 Agent Definition 再次停用返回 `CONSTRAINT_VIOLATION`。
+- 保留为缺口（未删除，待主人决定，见 TASKS D07）：
+  - 团队 Owner 撤销：领域禁止撤销 Owner，DB 只禁止撤销最后一名 Owner（`pg-team-collaboration.ts` 的 `removeMember`、`leave`）；非最后 Owner 可被移除，与领域规则不一致。`revokeMembership`、`revokeMembershipForTeamDissolution` 因此保留。
+  - 个人租户仅所有者加入：DB 未约束（代码路径保证）；集成身份只能是 Member 由迁移 0016 的 RLS 约束。`createMembership` 因此保留。
+  - 团队名称：领域按修剪后 UTF-16 长度限制 1–200，DB CHECK 按修剪后码点长度限制，仅补充星形字符的差异。`createTeamTenant` 因此保留。
+  - Agent 发布：DB 未拒绝已撤销 Definition 下的草稿发布，代码路径中也未见对非草稿 Revision 的拒绝；需集成测试复现后决定。`publishAgentRevision` 与 `createAgentRevision` 因此保留。
+  - 工作区租约与版本提交：`content.ts` 的 `acquireWorkspaceLease`、`renewWorkspaceLease`、`releaseWorkspaceLease`、`expireWorkspaceLease`、`prepareWorkspaceRevision` 的 DB 等价保护位于 `pg-run-worker-state.ts`（claim、续租、释放、恢复、revision 提交）与 `pg-core-repositories.ts`（`compareAndSetLease`、`commitRevision`，仅被集成测试使用）。`postgres-core` 以这些函数构造命令，删除需先为 WorkspaceRevision 提供 rehydrate 入口，单独处理。
+
 ## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
 
 - 主人决定以持久层 SQL 为准。删除 `domain/src/agents.ts`（Agent Tree 与 Thread 的创建、转换、恢复）与 `domain/src/agent-turn.ts`（Turn 排队与转换）；两者在仓库内零引用，仅被对应领域测试调用。`domain` barrel 不再转发这两个模块，`AgentThreadId` 等仍被使用的 ID 保留；`validation.ts` 的 `arrayValue` 因失去唯一调用方而一并删除。

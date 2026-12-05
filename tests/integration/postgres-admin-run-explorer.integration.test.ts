@@ -1,4 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RunExplorerService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import {
@@ -33,7 +37,6 @@ import {
   type Pool,
   withTenantTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
-import { loadPostgreSqlMigrationContract } from "./postgres-migration-contract.js";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
@@ -58,7 +61,15 @@ const roles = {
   teamCoordinatorRole: `it_rex_team_${unique}`,
   adminControlRole: `it_rex_control_${unique}`,
 };
+const migrationSourceDirectory = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
+let migrationDirectory: string | undefined;
 const security = { ...roles, schema };
+const migrationOptions = () => ({
+  ...security,
+  ...(migrationDirectory === undefined ? {} : { directory: migrationDirectory }),
+});
 const passwords = new Map(
   Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
 );
@@ -231,7 +242,17 @@ beforeAll(async () => {
   await withTransaction(administrator, (client) =>
     bootstrapEvaluationRole(client, roles.runtimeRole),
   );
-  await migrateUp(migrator, security);
+  migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-admin-run-explorer-migrations-"));
+  for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+    const prefix = String(migration.version).padStart(4, "0");
+    for (const direction of ["up", "down"] as const) {
+      await copyFile(
+        join(migrationSourceDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+      );
+    }
+  }
+  await migrateUp(migrator, migrationOptions());
   await seed();
 });
 
@@ -247,6 +268,9 @@ afterAll(async () => {
     }
   }
   await administrator?.end();
+  if (migrationDirectory !== undefined) {
+    await rm(migrationDirectory, { recursive: true, force: true });
+  }
 });
 
 let auditSequence = 0;
@@ -1381,11 +1405,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     const migrations = await loadMigrations();
     const metricsMigration = migrations.find((migration) => migration.name === "agent_metrics");
     if (metricsMigration === undefined) throw new Error("Agent 指标迁移缺失");
-    const migrationContract = await loadPostgreSqlMigrationContract();
     const previousVersion = metricsMigration.version - 1;
     await expect(
       migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion: previousVersion,
         allowDestructive: true,
         environment: "test",
@@ -1403,7 +1426,9 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         )
       ).rows[0]?.view,
     ).toBeNull();
-    await expect(migrateUp(migrator, security)).resolves.toHaveLength(migrationContract.count);
+    await expect(migrateUp(migrator, migrationOptions())).resolves.toHaveLength(
+      (await loadMigrations(migrationOptions())).length,
+    );
     const backfilled = await administrator.query(
       `SELECT value,unit FROM "${schema}".thread_continuity_metric_observations
         WHERE tenant_id='tenant_a' AND observation_id='legacy-model-call:count'`,

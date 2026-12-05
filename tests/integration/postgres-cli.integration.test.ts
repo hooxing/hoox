@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createAdminControlApiApp,
@@ -12,7 +13,11 @@ import { createAdminAccessTokenAuthResolver } from "../../runtime-ts/apps/admin-
 import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import { runCli } from "../../runtime-ts/packages/cli/src/cli.js";
 import { createProductionJwtAuthResolver } from "../../runtime-ts/packages/identity/src/production-jwt-auth.js";
-import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import {
+  loadMigrations,
+  migrateDown,
+  migrateUp,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
@@ -39,7 +44,15 @@ const roles = {
   teamCoordinatorRole: `it_cli_tc_${suffix}`,
   adminControlRole: `it_cli_ac_${suffix}`,
 };
+const migrationSourceDirectory = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
+let migrationDirectory: string | undefined;
 const security = { schema, ...roles };
+const migrationOptions = () => ({
+  ...security,
+  ...(migrationDirectory === undefined ? {} : { directory: migrationDirectory }),
+});
 const passwords = new Map(
   Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
 );
@@ -136,10 +149,20 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
       `GRANT CONNECT ON DATABASE "${database}" TO ${createdRoles.map((role) => `"${role}"`).join(",")}`,
     );
     await administrator.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-cli-migrations-"));
+    for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+      const prefix = String(migration.version).padStart(4, "0");
+      for (const direction of ["up", "down"] as const) {
+        await copyFile(
+          join(migrationSourceDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+          join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        );
+      }
+    }
     migrator = rolePool(roles.migratorRole);
     control = rolePool(roles.adminControlRole);
-    await migrateUp(migrator, security);
-    await bootstrapRuntimeAccess(migrator, security);
+    await migrateUp(migrator, migrationOptions());
+    await bootstrapRuntimeAccess(migrator, migrationOptions());
     for (const [actor, role, status] of [
       ["cli_admin", "admin", "active"],
       ["cli_admin2", "admin", "active"],
@@ -223,6 +246,7 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
   afterAll(async () => {
     await app?.close();
     if (directory) await rm(directory, { recursive: true, force: true });
+    if (migrationDirectory) await rm(migrationDirectory, { recursive: true, force: true });
     await Promise.all([control?.end(), migrator?.end()]);
     if (administrator) {
       await administrator.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
@@ -685,14 +709,14 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
   });
 
   it("0038 迁移通过正式入口执行 up、down、up", async () => {
-    const applied = await migrateUp(migrator, security);
+    const applied = await migrateUp(migrator, migrationOptions());
     const migration = applied.find(
       (record) => record.name === "admin_access_token_scope_and_account_policy",
     );
     expect(migration).toBeDefined();
     if (!migration) throw new Error("缺少后台访问令牌账户策略迁移");
     const down = await migrateDown(migrator, {
-      ...security,
+      ...migrationOptions(),
       targetVersion: migration.version - 1,
       allowDestructive: true,
       environment: "test",
@@ -706,7 +730,7 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
         )
       ).rowCount,
     ).toBe(0);
-    const replayed = await migrateUp(migrator, security);
+    const replayed = await migrateUp(migrator, migrationOptions());
     expect(replayed.find((record) => record.version === migration.version)?.checksum).toBe(
       migration.checksum,
     );

@@ -16,7 +16,6 @@ function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
     .map((key) => {
       switch (key) {
-        case "THREAD_SERIAL_QUEUE_V2_ENABLED":
         case "THREAD_CONTEXT_V2_WRITE_ENABLED":
         case "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED":
         case "THREAD_CONTEXT_V2_READ_ENABLED":
@@ -85,7 +84,6 @@ function validExample(): string {
 }
 
 it.each([
-  "THREAD_SERIAL_QUEUE_V2_ENABLED",
   "THREAD_CONTEXT_V2_WRITE_ENABLED",
   "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
   "THREAD_CONTEXT_V2_READ_ENABLED",
@@ -184,6 +182,12 @@ it("S3 条件写入覆盖可省略但不能为无效值", () => {
 });
 
 describe("环境变量示例契约", () => {
+  it("开发样例不再登记串行队列开关", () => {
+    expect(
+      validateEnvironmentExample(`${validExample()}\nTHREAD_SERIAL_QUEUE_V2_ENABLED=true`),
+    ).toContain("未登记的环境变量：THREAD_SERIAL_QUEUE_V2_ENABLED");
+  });
+
   it("按运行时 dotenv 解析带引号值、行尾注释和 CRLF", () => {
     const source = validExample()
       .replace("S3_ENDPOINT=example", "S3_ENDPOINT=https://s3.example.invalid # endpoint")
@@ -380,7 +384,6 @@ describe("环境变量示例契约", () => {
   it("接受完整且只包含占位凭据的示例", () => {
     expect([...expectedEnvironmentKeys, ...optionalEnvironmentKeys]).toEqual(
       expect.arrayContaining([
-        "THREAD_SERIAL_QUEUE_V2_ENABLED",
         "THREAD_CONTEXT_V2_WRITE_ENABLED",
         "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
         "THREAD_CONTEXT_V2_READ_ENABLED",

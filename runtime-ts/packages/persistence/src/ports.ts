@@ -154,8 +154,7 @@ export type ThreadInputSubmitResult =
         | "not_authorized"
         | "skill_not_available"
         | "agent_revision_unavailable";
-    }
-  | { readonly outcome: "legacy_drain_required" };
+    };
 
 /** 统一输入、receipt、可选 Run 与 FIFO item 必须在同一 Thread-head 事务中提交。 */
 export interface ThreadInputRoutingPort {
@@ -206,10 +205,7 @@ export type IdempotentCreateResult<T> =
 export type IdempotentRunEnqueueResult<T> =
   | IdempotentCreateResult<T>
   | {
-      readonly outcome:
-        | "legacy_drain_required"
-        | "skill_not_available"
-        | "agent_revision_unavailable";
+      readonly outcome: "skill_not_available" | "agent_revision_unavailable";
     };
 
 /** Thread、空 Workspace、幂等记录和有效 Membership 重验必须共用事务。 */

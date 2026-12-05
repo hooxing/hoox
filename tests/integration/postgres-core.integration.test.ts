@@ -6149,15 +6149,29 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(await repositories.workspaces.create(manager.scope, workspace)).toEqual({
       outcome: "created",
     });
+    const explicitThread = rehydrateThread(
+      { ...thread, id: threadId("thread_old_explicit_skill") },
+      manager.tenant,
+      manager.user,
+      manager.membership,
+    );
+    await repositories.threads.create(manager.scope, explicitThread);
+    const explicitWorkspace = createWorkspace({
+      id: workspaceId("workspace_old_explicit_skill"),
+      thread: explicitThread,
+      now: timestamp(4),
+    });
+    await repositories.workspaces.create(manager.scope, explicitWorkspace);
     const creation = new PgRunDispatchCreation(runtimePool);
     const enqueue = (
       id: string,
       skillInvocation?: { readonly invocationName: string; readonly args: string },
+      targetThread = thread,
     ) =>
       creation.createQueuedRun({
         scope: manager.scope,
-        thread,
-        run: createRun({ id: runId(id), thread, now: timestamp(5) }),
+        thread: targetThread,
+        run: createRun({ id: runId(id), thread: targetThread, now: timestamp(5) }),
         origin: "api",
         inputText: "执行",
         ...(skillInvocation === undefined ? {} : { skillInvocation }),
@@ -6207,10 +6221,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ],
       explicitInvocation: skillInvocation,
     });
-    const oldExplicit = await enqueue("run_old_explicit_tenant_skill", {
-      invocationName: "notes",
-      args: "",
-    });
+    const oldExplicit = await enqueue(
+      "run_old_explicit_tenant_skill",
+      { invocationName: "notes", args: "" },
+      explicitThread,
+    );
     if (oldExplicit.outcome !== "created") throw new Error("旧显式 Skill Run 未创建");
     const settings = new PgUserAppFeatureSettingsRepository(adminControlPool);
     const initial = await settings.read(manager.user.id);
@@ -6245,7 +6260,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       ).rejects.toMatchObject({ feature: "skillCenter" });
       const explicitWorker = new PgExecutionPersistence(runtimePool);
       const claim = await explicitWorker.claim({
-        scope: { ...scope, runId: oldExplicit.entity.id, rootRunId: oldExplicit.entity.id },
+        scope: {
+          ...scope,
+          threadId: explicitThread.id,
+          workspaceId: explicitWorkspace.id,
+          runId: oldExplicit.entity.id,
+          rootRunId: oldExplicit.entity.id,
+        },
         workerId: "disabled-explicit-skill-worker",
         leaseDurationMs: 30_000,
       });

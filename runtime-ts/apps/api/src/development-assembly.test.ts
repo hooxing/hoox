@@ -81,7 +81,6 @@ function developmentEnvironment(): Record<string, string> {
     DATABASE_SCHEMA: "runtime",
     THREAD_CURSOR_ACTIVE_KID: "current",
     THREAD_CURSOR_SIGNING_KEYS: "current:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
     DEV_AUTH_ENABLED: "true",
     DEV_AUTH_USER_A_ID: "user-a-local",
     DEV_AUTH_USER_A_TENANT_ID: "tenant-a-local",

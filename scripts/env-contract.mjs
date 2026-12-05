@@ -22,7 +22,6 @@ export const expectedEnvironmentKeys = Object.freeze([
   "PROCESS_SHUTDOWN_TIMEOUT_MS",
   "THREAD_CURSOR_ACTIVE_KID",
   "THREAD_CURSOR_SIGNING_KEYS",
-  "THREAD_SERIAL_QUEUE_V2_ENABLED",
   "THREAD_CONTEXT_V2_WRITE_ENABLED",
   "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
   "THREAD_CONTEXT_V2_READ_ENABLED",
@@ -308,7 +307,6 @@ export function validateEnvironmentExample(source) {
 
 export function validateThreadV2EnvironmentExample(values, exampleLabel) {
   return [
-    "THREAD_SERIAL_QUEUE_V2_ENABLED",
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",

@@ -407,7 +407,6 @@ describe("Agent Worker 进程入口", () => {
 
   it("Thread V2 默认开启，接受显式 true 且阈值可配置", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).threadContext).toEqual({
-      serialQueueV2Enabled: true,
       writeEnabled: true,
       shadowReadEnabled: true,
       readEnabled: true,
@@ -426,7 +425,6 @@ describe("Agent Worker 进程入口", () => {
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),
-        THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
         THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
         THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
         THREAD_CONTEXT_V2_READ_ENABLED: "true",
@@ -452,7 +450,6 @@ describe("Agent Worker 进程入口", () => {
   });
 
   it.each([
-    "THREAD_SERIAL_QUEUE_V2_ENABLED",
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",
@@ -496,7 +493,6 @@ describe("Agent Worker 进程入口", () => {
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),
-        THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
         THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
         THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
         THREAD_CONTEXT_V2_READ_ENABLED: "true",

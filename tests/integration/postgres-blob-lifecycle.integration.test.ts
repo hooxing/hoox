@@ -1,6 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { CopyObjectCommand, DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  InMemoryCredentialStore,
+} from "@earendil-works/pi-ai";
 import { encodeControlledToolReceipt, ToolObservationPipeline } from "@hoox/context-policy";
 import {
   agentThreadId,
@@ -13,45 +20,6 @@ import {
   userId,
   workspaceId,
 } from "@hoox/domain";
-import type {
-  ExecutionFence,
-  ExecutionScope,
-  SandboxSessionRegistryPort,
-} from "@hoox/run-contracts";
-import { rolloutProjectionDigest } from "@hoox/run-contracts/mutation-protocol";
-import { FakeSandboxGateway } from "@hoox/sandbox/testing";
-import {
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  InMemoryCredentialStore,
-} from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
-import { PiWorkerSessionFactory } from "../../runtime-ts/apps/agent-worker/src/pi-session-factory.js";
-import { fakeAgentSnapshot } from "../../runtime-ts/apps/agent-worker/src/testing/agent-snapshot.js";
-import {
-  startWorkerProcess,
-  WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
-} from "../../runtime-ts/apps/agent-worker/src/process-entry.js";
-import {
-  AgentWorkerPollingLoop,
-  SystemWorkerClock,
-} from "../../runtime-ts/apps/agent-worker/src/production-worker-runtime.js";
-import { RunWorker } from "../../runtime-ts/apps/agent-worker/src/run-worker.js";
-import {
-  FakeCancellationPort,
-  FakeRecoveryMetrics,
-  FakeRevisionVerifier,
-} from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
-import {
-  ArtifactDeliveryService,
-  createArtifactExecutionAuthorizationAuthority,
-  PgArtifactDeliveryRepository,
-  PgSimpleDeliveredFileRepository,
-  SimpleArtifactDeliveryService,
-} from "../../runtime-ts/packages/artifact/src/index.js";
 import {
   type BlobCommitSnapshot,
   type BlobStore,
@@ -76,9 +44,41 @@ import {
   PgRunDispatchOutbox,
   PgWorkerTenantAssignments,
 } from "@hoox/persistence/run-execution";
+import type {
+  ExecutionFence,
+  ExecutionScope,
+  SandboxSessionRegistryPort,
+} from "@hoox/run-contracts";
+import { FakeSandboxGateway } from "@hoox/sandbox/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
+import { PiWorkerSessionFactory } from "../../runtime-ts/apps/agent-worker/src/pi-session-factory.js";
+import {
+  startWorkerProcess,
+  WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
+} from "../../runtime-ts/apps/agent-worker/src/process-entry.js";
+import {
+  AgentWorkerPollingLoop,
+  SystemWorkerClock,
+} from "../../runtime-ts/apps/agent-worker/src/production-worker-runtime.js";
+import { RunWorker } from "../../runtime-ts/apps/agent-worker/src/run-worker.js";
+import { fakeAgentSnapshot } from "../../runtime-ts/apps/agent-worker/src/testing/agent-snapshot.js";
+import {
+  FakeCancellationPort,
+  FakeRecoveryMetrics,
+  FakeRevisionVerifier,
+} from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
+import {
+  ArtifactDeliveryService,
+  createArtifactExecutionAuthorizationAuthority,
+  PgArtifactDeliveryRepository,
+  PgSimpleDeliveredFileRepository,
+  SimpleArtifactDeliveryService,
+} from "../../runtime-ts/packages/artifact/src/index.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
+import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
   createPostgresPool,
   type Pool,
@@ -701,11 +701,6 @@ describe("PostgreSQL stable blob 生命周期", () => {
     } finally {
       agentClient.release();
     }
-    const initialProjection = Object.freeze({
-      schemaVersion: 2 as const,
-      checkpointId: "initial",
-      items: Object.freeze([]),
-    });
     const inputText = "执行一次受控命令并交付生成文件后完成";
     await withTenantTransaction(
       runtimePool,
@@ -726,34 +721,16 @@ describe("PostgreSQL stable blob 生命周期", () => {
              VALUES ($1,$2,$3,clock_timestamp(),clock_timestamp())`,
           [verticalScope.tenantId, executionScope.workspaceId, executionScope.threadId],
         );
-        await client.query(
-          `INSERT INTO run_execution_inputs(
-               tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,
-               initial_projection,initial_projection_digest)
-             VALUES ($1,$2,$3,$4,$2,$5,$6::jsonb,$7)`,
-          [
-            verticalScope.tenantId,
-            executionScope.runId,
-            executionScope.threadId,
-            executionScope.workspaceId,
-            inputText,
-            JSON.stringify(initialProjection),
-            rolloutProjectionDigest(initialProjection),
-          ],
-        );
-        await client.query(
-          `INSERT INTO run_dispatch_outbox(
-               tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,input_digest,state)
-             VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
-          [
-            verticalScope.tenantId,
-            randomUUID(),
-            executionScope.runId,
-            executionScope.threadId,
-            executionScope.workspaceId,
-            createHash("sha256").update(inputText, "utf8").digest("hex"),
-          ],
-        );
+        const digest = createHash("sha256").update(inputText, "utf8").digest("hex");
+        await enqueueThreadFollowUp(client, {
+          tenantId: verticalScope.tenantId,
+          threadId: executionScope.threadId,
+          runId: executionScope.runId,
+          clientRequestId: label,
+          requestDigest: digest,
+          inputText,
+          inputDigest: digest,
+        });
       },
     );
 

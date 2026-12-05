@@ -4,12 +4,12 @@ import { rolloutProjectionDigest } from "@hoox/run-contracts/mutation-protocol";
 import type { PoolClient } from "pg";
 import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 
-export const legacyInitialProjection = Object.freeze({
+const initialRunProjection = Object.freeze({
   schemaVersion: 2 as const,
   checkpointId: "initial",
   items: Object.freeze([]),
 }) satisfies ControlledRolloutProjection;
-const legacyInitialProjectionDigest = rolloutProjectionDigest(legacyInitialProjection);
+const initialRunProjectionDigest = rolloutProjectionDigest(initialRunProjection);
 
 export interface ThreadExecutionHeadRow {
   readonly active_run_id: string | null;
@@ -169,31 +169,10 @@ export async function enqueueThreadFollowUp(
     [input.tenantId, `${receiptId}:input-total`, input.threadId, input.runId],
   );
 
-  // V2 只可在 legacy 非终态 Run 已排空后开启。这里以事务失败关闭防止切换失误制造双 active。
-  const legacy = await client.query(
-    `SELECT 1 FROM runs run
-      WHERE run.tenant_id=$1 AND run.thread_id=$2
-        AND run.status IN ('queued','running','waiting')
-        AND NOT EXISTS (
-          SELECT 1 FROM thread_follow_up_queue queue
-           WHERE queue.tenant_id=run.tenant_id AND queue.thread_id=run.thread_id
-             AND queue.run_id=run.id
-        )
-      LIMIT 1`,
-    [input.tenantId, input.threadId],
-  );
-  if (legacy.rowCount !== 0) throw new LegacyRunDrainRequiredError();
   if (head.active_run_id === null) {
     await activateNextThreadRun(client, input.tenantId, input.threadId, input.evaluationOnly);
   }
   return receiptId;
-}
-
-export class LegacyRunDrainRequiredError extends Error {
-  constructor() {
-    super("THREAD_SERIAL_QUEUE_LEGACY_DRAIN_REQUIRED");
-    this.name = "LegacyRunDrainRequiredError";
-  }
 }
 
 /** 在同一 head 栅栏下撤下尚未产生 Attempt 的定时 Run，使手动输入先行。 */
@@ -384,8 +363,8 @@ export async function activateNextThreadRun(
       workspaceRow.current_revision_id,
       head.context_through_sequence,
       row.input_text,
-      JSON.stringify(legacyInitialProjection),
-      legacyInitialProjectionDigest,
+      JSON.stringify(initialRunProjection),
+      initialRunProjectionDigest,
     ],
   );
   if (initialized.rowCount === 0) {

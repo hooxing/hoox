@@ -455,6 +455,31 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     },
   );
 
+  it.each([
+    ["legacy-run-present", "3 个无队列行的非终态 Run"],
+    ["legacy-inventory-error", "无法验证 Demo 的历史 Run 已排空"],
+    ["legacy-inventory-invalid", "无法验证 Demo 的历史 Run 已排空"],
+  ])("历史 Run 门禁失败时不启动迁移，恢复旧应用：%s", (mode, message) => {
+    const result = deploy(mode);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(result.log.indexOf("stop api admin-control scheduler worker")).toBeLessThan(
+      result.log.indexOf("legacy inventory"),
+    );
+    expect(result.log).not.toContain("run --rm migrate");
+    expect(result.log).toContain("up image=test/previous");
+    expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
+  });
+
+  it("首次空库通过历史 Run 门禁后才开始迁移", () => {
+    const result = deployFresh("first-install-success");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toContain("legacy inventory");
+    expect(result.log.indexOf("legacy inventory")).toBeLessThan(
+      result.log.indexOf("run --rm migrate"),
+    );
+  });
+
   it("只根据真实 migrate 的结果阻止回滚，不查询 infra.env 指向的旧 Schema", () => {
     const result = deploy("mismatched-migration-target-startup-failure", undefined, {
       "migration.env": `${webhookFiles.migration}DATABASE_SCHEMA=another_schema\n`,

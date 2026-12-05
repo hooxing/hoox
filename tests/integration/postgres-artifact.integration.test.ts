@@ -17,13 +17,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ArtifactExecutionAuthorization } from "../../runtime-ts/packages/artifact/src/authorization.js";
 import { PgArtifactDeliveryRepository } from "../../runtime-ts/packages/artifact/src/pg-repository.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
   createPostgresPool,
   type Pool,
   type PoolClient,
   withTenantTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
-import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
 import { loadPostgreSqlMigrationContract } from "./postgres-migration-contract.js";
 
@@ -156,7 +157,10 @@ async function seedPermit(auth: ArtifactExecutionAuthorization): Promise<void> {
   );
 }
 
-async function seedAdditionalExecution(label: string): Promise<{
+async function seedAdditionalExecution(
+  label: string,
+  queue = false,
+): Promise<{
   run: ReturnType<typeof runId>;
   thread: ReturnType<typeof threadId>;
   workspace: ReturnType<typeof workspaceId>;
@@ -177,21 +181,38 @@ async function seedAdditionalExecution(label: string): Promise<{
       );
       await client.query(
         `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
-         VALUES($1,$2,$3,'running',clock_timestamp(),clock_timestamp())`,
-        [ids.tenant, run, thread],
+         VALUES($1,$2,$3,$4,clock_timestamp(),clock_timestamp())`,
+        [ids.tenant, run, thread, queue ? "queued" : "running"],
       );
       await client.query(
         `INSERT INTO workspaces(tenant_id,id,thread_id,lease_epoch,created_at,updated_at)
          VALUES($1,$2,$3,1,clock_timestamp(),clock_timestamp())`,
         [ids.tenant, workspace, thread],
       );
-      await client.query(
-        `INSERT INTO run_execution_inputs(
-           tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,
-           initial_projection,initial_projection_digest
-         ) VALUES($1,$2,$3,$4,$2,'artifact-extra','{}',$5)`,
-        [ids.tenant, run, thread, workspace, "9".repeat(64)],
-      );
+      if (queue) {
+        const digest = "9".repeat(64);
+        await enqueueThreadFollowUp(client, {
+          tenantId: ids.tenant,
+          threadId: thread,
+          runId: run,
+          clientRequestId: label,
+          requestDigest: digest,
+          inputText: "artifact-extra",
+          inputDigest: digest,
+        });
+        await client.query("UPDATE runs SET status='running' WHERE tenant_id=$1 AND id=$2", [
+          ids.tenant,
+          run,
+        ]);
+      } else {
+        await client.query(
+          `INSERT INTO run_execution_inputs(
+             tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,
+             initial_projection,initial_projection_digest
+           ) VALUES($1,$2,$3,$4,$2,'artifact-extra','{}',$5)`,
+          [ids.tenant, run, thread, workspace, "9".repeat(64)],
+        );
+      }
       const insertedAttempt = await client.query(
         `INSERT INTO execution_attempts(
            tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,version,
@@ -676,7 +697,7 @@ describe("Artifact PostgreSQL 持久化", () => {
   });
 
   it("真实 PG permit 在后续 tool.started 推进版本后仍可发布，并严格拒绝倒退、claim、lease、fence 与取消", async () => {
-    const execution = await seedAdditionalExecution("permit_version_boundary");
+    const execution = await seedAdditionalExecution("permit_version_boundary", true);
     const scope = {
       tenantId: ids.tenant,
       threadId: execution.thread,
@@ -720,6 +741,16 @@ describe("Artifact PostgreSQL 持久化", () => {
           claimToken,
           expiresAt,
         ],
+      );
+      await client.query(
+        `UPDATE thread_execution_heads SET writer_token=$3,writer_owner='permit-boundary-worker',writer_epoch=1,writer_expires_at=$4
+          WHERE tenant_id=$1 AND thread_id=$2`,
+        [ids.tenant, execution.thread, claimToken, expiresAt],
+      );
+      await client.query(
+        `UPDATE thread_follow_up_queue SET claim_token=$3,claim_owner='permit-boundary-worker',claim_epoch=1,claim_expires_at=$4
+          WHERE tenant_id=$1 AND run_id=$2`,
+        [ids.tenant, execution.run, claimToken, expiresAt],
       );
     });
     const fence = {

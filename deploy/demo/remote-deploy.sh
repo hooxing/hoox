@@ -189,6 +189,8 @@ compose() (
 
 # shellcheck source=deploy/demo/runtime-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/runtime-config.sh"
+# shellcheck source=deploy/demo/legacy-run-inventory.sh
+source "$(dirname "${BASH_SOURCE[0]}")/legacy-run-inventory.sh"
 
 wait_http() {
   local url="$1"
@@ -441,6 +443,15 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
 compose --profile ops run --rm minio-init
 # 业务迁移可能更新持久化契约；旧写入者不得跨越迁移提交。
 compose stop api admin-control scheduler worker
+# 旧写入者已停止；拒绝在遗留 Run 未取消时切换到唯一的 V2 执行路径。
+if ! legacy_run_count="$(legacy_run_inventory false)" || [[ ! "$legacy_run_count" =~ ^[0-9]+$ ]]; then
+  echo '无法验证 Demo 的历史 Run 已排空；请检查数据库连接、权限与 Schema，未启动迁移。' >&2
+  exit 1
+fi
+if [[ "$legacy_run_count" != 0 ]]; then
+  printf 'Demo 存在 %s 个无队列行的非终态 Run；请在维护窗口运行 cancel-legacy-runs.sh --execute，再重试部署。\n' "$legacy_run_count" >&2
+  exit 1
+fi
 # 在迁移启动前持久化不确定状态，覆盖迁移提交后、结果返回前进程中断的窗口。
 inherited_forward_repair=false
 if [[ -f "$forward_repair" ]]; then

@@ -130,6 +130,73 @@ it("Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完
     expect((await admin.query("SELECT id,origin FROM runs")).rows).toEqual([
       { id: "run_demo", origin: "normal" },
     ]);
+    const auditScript = fileURLToPath(
+      new URL("../../deploy/demo/legacy-run-inventory.sql", import.meta.url),
+    );
+    const audit = (actors: boolean, targetSchema = schema) =>
+      spawnSync(
+        "psql",
+        [
+          "-XqAt",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-v",
+          `schema=${targetSchema}`,
+          "-v",
+          `include_actors=${actors}`,
+          "-U",
+          env.POSTGRES_USER ?? "",
+          "-d",
+          db,
+          "-f",
+          auditScript,
+        ],
+        { env, encoding: "utf8" },
+      );
+    await admin.query(
+      "CREATE SCHEMA fresh_demo; CREATE SCHEMA incomplete_demo; CREATE TABLE incomplete_demo.runs(id text)",
+    );
+    expect(audit(false, "fresh_demo").stdout.trim()).toBe("0");
+    expect(audit(false, "incomplete_demo").status).not.toBe(0);
+    expect(audit(false, "missing_demo").status).not.toBe(0);
+    expect(audit(false).stdout.trim()).toBe("1");
+    await admin.query(
+      `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
+       VALUES ('tenant_demo','run_drain','thread_demo','waiting',now(),now())`,
+    );
+    const plan = audit(true);
+    expect(plan.status).toBe(0);
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      database: db,
+      schema,
+      runs: [
+        { runId: "run_demo", userId: "user_demo" },
+        { runId: "run_drain", userId: "user_demo" },
+      ],
+    });
+    const runtimeUrl = new URL(adminUrl);
+    runtimeUrl.pathname = `/${db}`;
+    runtimeUrl.username = roles.runtimeRole;
+    runtimeUrl.password = password;
+    const cancelScript = await readFile(
+      new URL("../../deploy/demo/cancel-legacy-runs.mjs", import.meta.url),
+      "utf8",
+    );
+    const cancellation = spawnSync(process.execPath, ["--input-type=module", "-e", cancelScript], {
+      input: JSON.stringify({ database: db, schema, runs: JSON.parse(plan.stdout).runs.slice(1) }),
+      env: {
+        ...process.env,
+        DATABASE_SCHEMA: schema,
+        DATABASE_RUNTIME_ROLE: roles.runtimeRole,
+        DATABASE_URL: runtimeUrl.href,
+      },
+      encoding: "utf8",
+    });
+    expect(cancellation.status, cancellation.stderr).toBe(0);
+    expect((await admin.query("SELECT status FROM runs WHERE id='run_drain'")).rows).toEqual([
+      { status: "cancelled" },
+    ]);
+    expect(audit(false).stdout.trim()).toBe("1");
     const key = join(scratch, "tls.key");
     const cert = join(scratch, "tls.crt");
     if (
@@ -214,6 +281,7 @@ it("Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完
           occurredAt: new Date().toISOString(),
         });
       });
+      expect(audit(false).stdout.trim()).toBe("0");
       expect(
         (await admin.query("SELECT source_run_id,source_run_origin,state FROM webhook_outbox"))
           .rows,

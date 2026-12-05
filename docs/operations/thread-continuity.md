@@ -1,6 +1,6 @@
 # Thread 连续上下文运维
 
-本文面向运维者，说明当前连续上下文、输入路由、Compaction 和 Sandbox Session 的检查与回退。运行语义见[架构说明](../architecture/thread-continuity.md)。不得把用户正文、Provider ID、lease token、对象键或凭据复制到工单、日志和指标标签。
+本文面向运维者，说明当前连续上下文、输入路由、Compaction 和 Sandbox Session 的检查与故障处理。运行语义见[架构说明](../architecture/thread-continuity.md)。不得把用户正文、Provider ID、lease token、对象键或凭据复制到工单、日志和指标标签。
 
 ## 发布与迁移
 
@@ -18,11 +18,12 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 
 涉及大表的指标迁移可能回填历史观测并延长数据库迁移锁持有时间。升级应安排维护窗口；上线前在结构和数据量接近目标环境的副本上测量迁移耗时，并记录回填候选行数、表大小、索引状态与实际锁持有时间。按目标环境候选行数与副本行数比例外推耗时作为窗口初估，再为 I/O、索引维护和并发差异预留余量；小型开发库耗时不能作为生产窗口承诺。若副本测量或预计窗口不可接受，应先制定分批/在线回填方案，不在发布时临时扩大锁等待。
 
-## 启动配置与紧急回退
+## 启动配置
 
-以下 Thread V2 配置缺省为 `true`。API 和 Agent Worker 不再支持设为 `false`；任一项显式为 `false`，进程会在装配依赖前拒绝启动并指出配置键。已有部署应将这些值改为 `true` 或移除对应配置，不要使用它们作为急停开关。
+V2 串行队列是唯一执行路径，不设急停或降级开关。升级时从各进程的环境配置删除 `THREAD_SERIAL_QUEUE_V2_ENABLED`；有历史非终态 Run 的 Demo 按[原地升级步骤](demo-cd.md#存量-demo-原地升级)清理，不重建数据库。
 
-- `THREAD_SERIAL_QUEUE_V2_ENABLED`：Thread 串行队列；
+以下尚保留的 Thread V2 配置缺省为 `true`。API 和 Agent Worker 不再支持设为 `false`；任一项显式为 `false`，进程会在装配依赖前拒绝启动并指出配置键。已有部署应将这些值改为 `true` 或移除对应配置，不要使用它们作为急停开关。
+
 - `THREAD_CONTEXT_V2_WRITE_ENABLED`：V2 Context 写入；
 - `THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`：V2 Context 影子读取与比对；
 - `THREAD_CONTEXT_V2_READ_ENABLED`：V2 Context 读取；
@@ -34,7 +35,7 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 - `THREAD_SANDBOX_SESSION_REUSE_ENABLED=false`：停止复用 Thread Sandbox Session；
 - `THREAD_SANDBOX_RETENTION_SCHEDULER_ENABLED=false`：停止创建新的到期 terminate intent，已有 effect consumer 仍须运行。
 
-降级不得删除 checkpoint、receipt、Workspace Revision 或 Sandbox lifecycle 事实，也不得通过 down migration 回写 Context cursor。
+关闭这些可选能力不得删除 checkpoint、receipt、Workspace Revision 或 Sandbox lifecycle 事实，也不得通过 down migration 回写 Context cursor。
 
 ## 指标与容量
 

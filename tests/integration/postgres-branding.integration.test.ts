@@ -1,3 +1,7 @@
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_BRANDING } from "../../runtime-ts/packages/protocol/src/branding.js";
@@ -20,6 +24,10 @@ import { bootstrapRuntimeAccess } from "../../runtime-ts/packages/persistence/sr
 const bootstrapUrl = process.env.DATABASE_BOOTSTRAP_URL;
 const suffix = `${process.pid}_${Date.now().toString(36)}`;
 const schema = `it_brand_${suffix}`;
+const migrationSchema = `it_brand_migration_${suffix}`;
+const sourceMigrationDirectory = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
 const roles = {
   runtimeRole: `it_brand_rt_${suffix}`,
   migratorRole: `it_brand_mg_${suffix}`,
@@ -38,11 +46,11 @@ let runtime: Pool;
 let control: Pool;
 const createdRoles: string[] = [];
 
-function rolePool(role: string): Pool {
+function rolePool(role: string, targetSchema = schema): Pool {
   const url = new URL(bootstrapUrl!);
   url.username = role;
   url.password = passwords.get(role)!;
-  return createPostgresPool({ connectionString: url.toString(), schema });
+  return createPostgresPool({ connectionString: url.toString(), schema: targetSchema });
 }
 describe("PostgreSQL 平台品牌", () => {
   beforeAll(async () => {
@@ -179,21 +187,47 @@ describe("PostgreSQL 平台品牌", () => {
     expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(concurrent.filter((result) => result.status === "rejected")).toHaveLength(1);
   });
-  it("迁移可 down/up，重建后默认值不变且重新收敛权限", async () => {
+  it("历史迁移目录中品牌迁移可 down/up，重建后默认值不变且重新收敛权限", async () => {
     const migrations = await loadMigrations();
     const position = migrations.findIndex((migration) => migration.name === "platform_branding");
     expect(position).toBeGreaterThan(0);
-    await migrateDown(migrator, {
-      ...security,
-      targetVersion: migrations[position - 1]!.version,
-      allowDestructive: true,
-      environment: "test",
-    });
-    expect(
-      (await migrator.query("SELECT to_regclass('public_branding') AS relation")).rows[0]!.relation,
-    ).toBeNull();
-    await migrateUp(migrator, security);
-    await bootstrapRuntimeAccess(migrator, security);
-    expect(await new PgPublicBrandingRepository(runtime).read()).toEqual(DEFAULT_BRANDING);
+    const directory = await mkdtemp(join(tmpdir(), "hoox-branding-migrations-"));
+    const testSecurity = { ...security, schema: migrationSchema, directory };
+    const migrationPool = rolePool(roles.migratorRole, migrationSchema);
+    const runtimeMigrationPool = rolePool(roles.runtimeRole, migrationSchema);
+    try {
+      await administrator.query(
+        `CREATE SCHEMA "${migrationSchema}" AUTHORIZATION "${roles.migratorRole}"`,
+      );
+      for (const migration of migrations.slice(0, position + 1)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          await copyFile(
+            join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+            join(directory, `${prefix}_${migration.name}.${direction}.sql`),
+          );
+        }
+      }
+      await migrateUp(migrationPool, testSecurity);
+      await migrateDown(migrationPool, {
+        ...testSecurity,
+        targetVersion: migrations[position - 1]!.version,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(
+        (await migrationPool.query("SELECT to_regclass('public_branding') AS relation")).rows[0]!
+          .relation,
+      ).toBeNull();
+      await migrateUp(migrationPool, testSecurity);
+      await bootstrapRuntimeAccess(migrationPool, testSecurity);
+      expect(await new PgPublicBrandingRepository(runtimeMigrationPool).read()).toEqual(
+        DEFAULT_BRANDING,
+      );
+    } finally {
+      await Promise.all([runtimeMigrationPool.end(), migrationPool.end()]);
+      await administrator.query(`DROP SCHEMA IF EXISTS "${migrationSchema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

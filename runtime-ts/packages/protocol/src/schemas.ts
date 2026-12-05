@@ -28,7 +28,6 @@ export const IsoTimestampSchema = Type.String({
 
 export const Sha256DigestSchema = Type.String({ pattern: "^[a-f0-9]{64}$" });
 
-export const TenantKindSchema = Type.Union([Type.Literal("personal"), Type.Literal("team")]);
 export const RunStatusSchema = Type.Union([
   Type.Literal("queued"),
   Type.Literal("running"),

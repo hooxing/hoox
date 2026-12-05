@@ -143,10 +143,6 @@ export const SkillSubmissionStatusActionRequestSchema = Type.Object(
   { expectedVersionToken: VersionTokenSchema },
   strict,
 );
-export type SkillSubmissionStatusActionRequest = Static<
-  typeof SkillSubmissionStatusActionRequestSchema
->;
-
 export const SubmitSkillSubmissionRequestSchema = SkillSubmissionStatusActionRequestSchema;
 export type SubmitSkillSubmissionRequest = Static<typeof SubmitSkillSubmissionRequestSchema>;
 

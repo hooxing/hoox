@@ -71,8 +71,6 @@ export const ModelProviderConfigurationDtoSchema = Type.Object(
   },
   strict,
 );
-export type ModelProviderConfigurationDto = Static<typeof ModelProviderConfigurationDtoSchema>;
-
 export const AgentMetricsQueryDtoSchema = Type.Object(
   {
     from: IsoTimestampSchema,
@@ -181,8 +179,6 @@ export const MemoryProviderConfigurationDtoSchema = Type.Object(
   },
   strict,
 );
-export type MemoryProviderConfigurationDto = Static<typeof MemoryProviderConfigurationDtoSchema>;
-
 const TitleGenerationConfigurationSchema = Type.Union([
   Type.Object({ enabled: Type.Literal(false) }, strict),
   Type.Object(
@@ -324,8 +320,6 @@ export const RuntimeStatisticsDtoSchema = Type.Object(
   },
   strict,
 );
-export type RuntimeStatisticsDto = Static<typeof RuntimeStatisticsDtoSchema>;
-
 export const PlatformUserSummaryDtoSchema = Type.Object(
   {
     userId: IdSchema,
@@ -367,8 +361,6 @@ export const DeploymentSettingDescriptorDtoSchema = Type.Object(
   },
   strict,
 );
-export type DeploymentSettingDescriptorDto = Static<typeof DeploymentSettingDescriptorDtoSchema>;
-
 export const AdminControlOverviewDtoSchema = Type.Object(
   {
     runtimeEnvironment: Type.Optional(

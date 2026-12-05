@@ -1,6 +1,6 @@
 import { type Static, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { IdSchema, IsoTimestampSchema, ProtocolVersionSchema } from "./schemas.js";
+import { IdSchema, ProtocolVersionSchema } from "./schemas.js";
 
 export const publicErrorCodes = [
   "INVALID_REQUEST",
@@ -28,8 +28,6 @@ export const publicErrorCodes = [
 ] as const;
 
 export const PublicErrorCodeSchema = Type.Union(publicErrorCodes.map((code) => Type.Literal(code)));
-export type PublicErrorCode = Static<typeof PublicErrorCodeSchema>;
-
 export const ErrorEnvelopeSchema = Type.Object(
   {
     version: ProtocolVersionSchema,
@@ -198,23 +196,6 @@ export function createErrorEnvelope(requestId: unknown, failure: PublicFailure):
 export function successEnvelopeSchema<T extends TSchema>(data: T) {
   return Type.Object(
     { version: ProtocolVersionSchema, requestId: IdSchema, data },
-    { additionalProperties: false },
-  );
-}
-
-export function eventEnvelopeSchema<TType extends string, TPayload extends TSchema>(
-  eventType: TType,
-  payload: TPayload,
-) {
-  return Type.Object(
-    {
-      version: ProtocolVersionSchema,
-      eventId: IdSchema,
-      sequence: Type.Integer({ minimum: 0 }),
-      occurredAt: IsoTimestampSchema,
-      type: Type.Literal(eventType),
-      payload,
-    },
     { additionalProperties: false },
   );
 }

@@ -5,14 +5,12 @@ import {
   ArtifactDtoSchema,
   createNotFoundEnvelope,
   ErrorEnvelopeSchema,
-  eventEnvelopeSchema,
   IdSchema,
   IsoTimestampSchema,
   MembershipDtoSchema,
   publicErrorCodes,
   ResourceVersionDtoSchema,
   RunDtoSchema,
-  successEnvelopeSchema,
   TenantDtoSchema,
   ThreadDtoSchema,
   UserDtoSchema,
@@ -72,32 +70,6 @@ describe("协议 Schema", () => {
         updatedAt: timestamp,
       }),
     ).toBe(false);
-  });
-
-  it("成功与事件信封复用同一协议版本", () => {
-    const successSchema = successEnvelopeSchema(RunDtoSchema);
-    const eventSchema = eventEnvelopeSchema("run.status_changed", RunDtoSchema);
-    const run = {
-      id: "run_event",
-      tenantId: "tenant_one",
-      threadId: "thread_one",
-      status: "waiting",
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-    expect(Value.Check(successSchema, { version: "v1", requestId: "request_one", data: run })).toBe(
-      true,
-    );
-    expect(
-      Value.Check(eventSchema, {
-        version: "v1",
-        eventId: "event_one",
-        sequence: 1,
-        occurredAt: timestamp,
-        type: "run.status_changed",
-        payload: run,
-      }),
-    ).toBe(true);
   });
 
   it("公开错误码稳定且越权与不存在共用安全信封", () => {

@@ -446,7 +446,6 @@ export const EvaluationBatchLaunchSchema = Type.Object(
   },
   strict,
 );
-export type EvaluationBatchLaunch = Static<typeof EvaluationBatchLaunchSchema>;
 const MissingTool = Type.Object(
   {
     target: Target,
@@ -984,5 +983,3 @@ export type EvaluationRedesignRequest<R extends EvaluationRedesignRoute> = {
 export type EvaluationRedesignResponse<R extends EvaluationRedesignRoute> = Static<
   EvaluationRoutes[R]["response"]
 >;
-export type EvaluationRedesignResponseHeaders<R extends EvaluationRedesignRoute> =
-  EvaluationRoutes[R] extends { responseHeaders: infer T extends TSchema } ? Static<T> : never;

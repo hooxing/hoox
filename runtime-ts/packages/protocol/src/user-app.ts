@@ -66,8 +66,6 @@ export const TeamPolicyLimitsSchema = Type.Object(
   },
   strict,
 );
-export type TeamPolicyLimits = Static<typeof TeamPolicyLimitsSchema>;
-
 export const TeamPolicySchema = Type.Object(
   {
     ...TeamPolicyLimitsSchema.properties,

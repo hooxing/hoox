@@ -112,13 +112,13 @@ export function agentRevisionChangedSections(
     sectionFields[section].some((field) => fields.includes(field)),
   );
 }
-export const AgentDefinitionStatusSchema = Type.Union([
+const AgentDefinitionStatusSchema = Type.Union([
   Type.Literal("draft"),
   Type.Literal("published"),
   Type.Literal("disabled"),
   Type.Literal("revoked"),
 ]);
-export const AgentRevisionStatusSchema = Type.Union([
+const AgentRevisionStatusSchema = Type.Union([
   Type.Literal("draft"),
   Type.Literal("published"),
   Type.Literal("revoked"),
@@ -161,49 +161,7 @@ export const CreateAgentDefinitionRequestSchema = Type.Object(
   },
   { ...strict, $id: "v1.CreateAgentDefinitionRequest" },
 );
-export const PublishAgentRevisionRequestSchema = Type.Object(
-  {
-    definitionId: IdSchema,
-    revisionId: IdSchema,
-    idempotencyKey: boundedText(200),
-    expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { ...strict, $id: "v1.PublishAgentRevisionRequest" },
-);
-export const AgentDefinitionIdRequestSchema = Type.Object(
-  {
-    definitionId: IdSchema,
-    idempotencyKey: boundedText(200),
-    expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { ...strict, $id: "v1.AgentDefinitionIdRequest" },
-);
-export const RevokeAgentRevisionRequestSchema = Type.Object(
-  {
-    definitionId: IdSchema,
-    revisionId: IdSchema,
-    idempotencyKey: boundedText(200),
-    expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { ...strict, $id: "v1.RevokeAgentRevisionRequest" },
-);
 export const AgentDefinitionResponseSchema = Type.Object(
   { definition: AgentDefinitionDtoSchema, revision: Type.Optional(AgentRevisionDtoSchema) },
   { additionalProperties: false, $id: "v1.AgentDefinitionResponse" },
-);
-
-export const CreateAgentRevisionRequestSchema = Type.Object(
-  {
-    definitionId: IdSchema,
-    revisionId: IdSchema,
-    content: AgentRevisionContentSchema,
-    versionNotes: Type.Optional(AgentVersionNotesSchema),
-    idempotencyKey: boundedText(200),
-    expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { ...strict, $id: "v1.CreateAgentRevisionRequest" },
-);
-export const AgentDefinitionListResponseSchema = Type.Object(
-  { items: Type.Array(AgentDefinitionResponseSchema, { maxItems: 1000 }) },
-  { ...strict, $id: "v1.AgentDefinitionListResponse" },
 );

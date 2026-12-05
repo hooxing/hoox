@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { evaluationRoleName } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { DEFAULT_BRANDING } from "../../runtime-ts/packages/protocol/src/branding.js";
 import { bootstrapEvaluationRole } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
 import {
@@ -193,31 +194,51 @@ describe("PostgreSQL 平台品牌", () => {
     expect(position).toBeGreaterThan(0);
     const directory = await mkdtemp(join(tmpdir(), "hoox-branding-migrations-"));
     const migrationRole = `it_brand_migration_mg_${suffix}`;
-    const migrationPassword = randomBytes(24).toString("hex");
+    const migrationRuntimeRole = `it_brand_migration_rt_${suffix}`;
+    const migrationRuntimePassword = randomBytes(24).toString("hex");
     const testSecurity = {
       ...security,
       migratorRole: migrationRole,
+      runtimeRole: migrationRuntimeRole,
       schema: migrationSchema,
       directory,
     };
     const migrationUrl = new URL(bootstrapUrl!);
     migrationUrl.username = migrationRole;
-    migrationUrl.password = migrationPassword;
+    migrationUrl.password = randomBytes(24).toString("hex");
     const migrationPool = createPostgresPool({
       connectionString: migrationUrl.toString(),
       schema: migrationSchema,
     });
-    const runtimeMigrationPool = rolePool(roles.runtimeRole, migrationSchema);
+    const runtimeMigrationUrl = new URL(bootstrapUrl!);
+    runtimeMigrationUrl.username = migrationRuntimeRole;
+    runtimeMigrationUrl.password = migrationRuntimePassword;
+    const runtimeMigrationPool = createPostgresPool({
+      connectionString: runtimeMigrationUrl.toString(),
+      schema: migrationSchema,
+    });
     const database = decodeURIComponent(new URL(bootstrapUrl!).pathname.slice(1)).replaceAll(
       '"',
       '""',
     );
     try {
       await administrator.query(
-        `CREATE ROLE "${migrationRole}" LOGIN PASSWORD '${migrationPassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-         GRANT CONNECT ON DATABASE "${database}" TO "${migrationRole}";
+        `CREATE ROLE "${migrationRole}" LOGIN PASSWORD '${migrationUrl.password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+         CREATE ROLE "${migrationRuntimeRole}" LOGIN PASSWORD '${migrationRuntimePassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+         GRANT CONNECT ON DATABASE "${database}" TO "${migrationRole}", "${migrationRuntimeRole}";
          CREATE SCHEMA "${migrationSchema}" AUTHORIZATION "${migrationRole}"`,
       );
+      const evaluationClient = await administrator.connect();
+      try {
+        await evaluationClient.query("BEGIN");
+        await bootstrapEvaluationRole(evaluationClient, migrationRuntimeRole);
+        await evaluationClient.query("COMMIT");
+      } catch (error) {
+        await evaluationClient.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        evaluationClient.release();
+      }
       for (const migration of migrations.slice(0, position + 1)) {
         const prefix = String(migration.version).padStart(4, "0");
         for (const direction of ["up", "down"] as const) {
@@ -247,7 +268,12 @@ describe("PostgreSQL 平台品牌", () => {
       await Promise.all([runtimeMigrationPool.end(), migrationPool.end()]);
       await administrator.query(`DROP SCHEMA IF EXISTS "${migrationSchema}" CASCADE`);
       await administrator.query(
-        `REVOKE CONNECT ON DATABASE "${database}" FROM "${migrationRole}"; DROP OWNED BY "${migrationRole}"; DROP ROLE "${migrationRole}"`,
+        `REVOKE CONNECT ON DATABASE "${database}" FROM "${migrationRole}", "${migrationRuntimeRole}";
+         DROP OWNED BY "${migrationRole}";
+         DROP OWNED BY "${evaluationRoleName(migrationRuntimeRole)}";
+         DROP ROLE "${evaluationRoleName(migrationRuntimeRole)}";
+         DROP OWNED BY "${migrationRuntimeRole}";
+         DROP ROLE "${migrationRole}", "${migrationRuntimeRole}"`,
       );
       await rm(directory, { recursive: true, force: true });
     }

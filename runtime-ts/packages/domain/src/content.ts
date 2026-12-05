@@ -1,25 +1,25 @@
-import { sealEntity, type Entity } from "./entity.js";
+import { type Entity, sealEntity } from "./entity.js";
 import { assertSameTenant, domainInvariant } from "./errors.js";
 import type { Run, Thread } from "./execution.js";
 import {
-  isoTimestamp,
-  resourceId,
-  resourceVersionId,
-  runId,
-  sha256Digest,
-  tenantId,
-  threadId,
-  workspaceId,
-  workspaceRevisionId,
   type IsoTimestamp,
+  isoTimestamp,
   type ResourceId,
   type ResourceVersionId,
   type RunId,
+  resourceId,
+  resourceVersionId,
+  runId,
   type Sha256Digest,
+  sha256Digest,
   type TenantId,
   type ThreadId,
+  tenantId,
+  threadId,
   type WorkspaceId,
   type WorkspaceRevisionId,
+  workspaceId,
+  workspaceRevisionId,
 } from "./ids.js";
 import {
   enumValue,
@@ -70,19 +70,6 @@ export interface WorkspaceRevisionCommit {
   readonly revision: WorkspaceRevision;
 }
 
-function timestampMillis(value: IsoTimestamp): number {
-  return new Date(value).valueOf();
-}
-
-function assertRunOwnsWorkspace(workspace: Workspace, run: Run): void {
-  assertSameTenant(workspace.tenantId, run.tenantId);
-  domainInvariant(
-    workspace.threadId === run.threadId,
-    "OWNERSHIP_MISMATCH",
-    "运行不属于当前工作区的任务",
-  );
-}
-
 export function createWorkspace(input: {
   readonly id: WorkspaceId;
   readonly thread: Thread;
@@ -101,182 +88,6 @@ export function createWorkspace(input: {
     leaseEpoch: 0,
     createdAt: input.now,
     updatedAt: input.now,
-  });
-}
-
-export function acquireWorkspaceLease(input: {
-  readonly workspace: Workspace;
-  readonly rootRun: Run;
-  readonly epoch: number;
-  readonly expiresAt: IsoTimestamp;
-  readonly now: IsoTimestamp;
-}): Workspace {
-  assertRunOwnsWorkspace(input.workspace, input.rootRun);
-  domainInvariant(
-    input.rootRun.status === "running",
-    "INVALID_STATE_TRANSITION",
-    "只有运行中的根 Run 可以取得工作区写租约",
-  );
-  domainInvariant(
-    input.workspace.writerLease === undefined ||
-      timestampMillis(input.workspace.writerLease.expiresAt) <= timestampMillis(input.now),
-    "VERSION_CONFLICT",
-    "工作区已有有效写租约",
-  );
-  domainInvariant(
-    input.epoch === input.workspace.leaseEpoch + 1,
-    "VERSION_CONFLICT",
-    "工作区租约 epoch 无效",
-  );
-  domainInvariant(
-    timestampMillis(input.expiresAt) > timestampMillis(input.now),
-    "INVALID_ARGUMENT",
-    "工作区租约必须在未来到期",
-  );
-  const writerLease = Object.freeze<WorkspaceWriterLease>({
-    rootRunId: input.rootRun.id,
-    epoch: input.epoch,
-    expiresAt: input.expiresAt,
-  });
-  return sealEntity("Workspace", {
-    ...input.workspace,
-    leaseEpoch: input.epoch,
-    writerLease,
-    updatedAt: input.now,
-  });
-}
-
-export function renewWorkspaceLease(input: {
-  readonly workspace: Workspace;
-  readonly rootRun: Run;
-  readonly epoch: number;
-  readonly expiresAt: IsoTimestamp;
-  readonly now: IsoTimestamp;
-}): Workspace {
-  assertWorkspaceLease(input.workspace, input.rootRun, input.epoch, input.now);
-  domainInvariant(
-    input.rootRun.status === "running",
-    "INVALID_STATE_TRANSITION",
-    "只有运行中的根 Run 可以续租工作区",
-  );
-  domainInvariant(
-    timestampMillis(input.expiresAt) > timestampMillis(input.now),
-    "INVALID_ARGUMENT",
-    "工作区租约必须在未来到期",
-  );
-  return sealEntity("Workspace", {
-    ...input.workspace,
-    writerLease: Object.freeze({
-      rootRunId: input.rootRun.id,
-      epoch: input.epoch,
-      expiresAt: input.expiresAt,
-    }),
-    updatedAt: input.now,
-  });
-}
-
-export function releaseWorkspaceLease(input: {
-  readonly workspace: Workspace;
-  readonly rootRun: Run;
-  readonly epoch: number;
-  readonly now: IsoTimestamp;
-}): Workspace {
-  assertWorkspaceLease(input.workspace, input.rootRun, input.epoch, input.now);
-  const { writerLease: _released, ...data } = input.workspace;
-  return sealEntity("Workspace", { ...data, updatedAt: input.now });
-}
-
-/**
- * 仅供恢复协调器在数据库时钟确认租约已过期后清理写入者；普通 Worker 不能用它绕过栅栏。
- * Repository 仍必须以 rootRunId、epoch、expiresAt 和当前数据库时钟做原子条件写。
- */
-export function expireWorkspaceLease(input: {
-  readonly workspace: Workspace;
-  readonly rootRun: Run;
-  readonly epoch: number;
-  readonly now: IsoTimestamp;
-}): Workspace {
-  assertRunOwnsWorkspace(input.workspace, input.rootRun);
-  domainInvariant(
-    input.workspace.writerLease !== undefined &&
-      input.workspace.writerLease.rootRunId === input.rootRun.id &&
-      input.workspace.writerLease.epoch === input.epoch,
-    "OWNERSHIP_MISMATCH",
-    "恢复目标不是当前工作区写租约",
-  );
-  domainInvariant(
-    timestampMillis(input.workspace.writerLease.expiresAt) <= timestampMillis(input.now),
-    "INVALID_STATE_TRANSITION",
-    "仍有效的工作区写租约不能由恢复协调器清理",
-  );
-  const { writerLease: _expired, ...data } = input.workspace;
-  return sealEntity("Workspace", { ...data, updatedAt: input.now });
-}
-
-function assertWorkspaceLease(
-  workspace: Workspace,
-  rootRun: Run,
-  epoch: number,
-  now: IsoTimestamp,
-): void {
-  assertRunOwnsWorkspace(workspace, rootRun);
-  domainInvariant(
-    workspace.writerLease !== undefined &&
-      workspace.writerLease.rootRunId === rootRun.id &&
-      workspace.writerLease.epoch === epoch,
-    "OWNERSHIP_MISMATCH",
-    "当前运行不持有工作区写租约",
-  );
-  domainInvariant(
-    timestampMillis(workspace.writerLease.expiresAt) > timestampMillis(now),
-    "INVALID_STATE_TRANSITION",
-    "工作区写租约已经到期",
-  );
-}
-
-export function prepareWorkspaceRevision(input: {
-  readonly workspace: Workspace;
-  readonly rootRun: Run;
-  readonly leaseEpoch: number;
-  readonly revisionId: WorkspaceRevisionId;
-  readonly objectKey: string;
-  readonly digest: Sha256Digest;
-  readonly now: IsoTimestamp;
-}): WorkspaceRevisionCommit {
-  assertWorkspaceLease(input.workspace, input.rootRun, input.leaseEpoch, input.now);
-  domainInvariant(
-    input.rootRun.status === "running",
-    "INVALID_STATE_TRANSITION",
-    "只有运行中的根 Run 可以提交工作区版本",
-  );
-  domainInvariant(input.objectKey.trim().length > 0, "INVALID_ARGUMENT", "对象存储键不能为空");
-  const revision = sealEntity("WorkspaceRevision", {
-    id: input.revisionId,
-    workspaceId: input.workspace.id,
-    tenantId: input.workspace.tenantId,
-    threadId: input.workspace.threadId,
-    revisionNumber: input.workspace.currentRevisionNumber + 1,
-    ...(input.workspace.currentRevisionId === undefined
-      ? {}
-      : { parentRevisionId: input.workspace.currentRevisionId }),
-    createdByRunId: input.rootRun.id,
-    leaseEpoch: input.leaseEpoch,
-    objectKey: input.objectKey,
-    digest: input.digest,
-    createdAt: input.now,
-  });
-  const workspace = sealEntity("Workspace", {
-    ...input.workspace,
-    currentRevisionNumber: revision.revisionNumber,
-    currentRevisionId: revision.id,
-    updatedAt: input.now,
-  });
-  // 这里仅准备条件写命令；Repository 必须在一个事务中原子比较 revision 与 lease epoch。
-  return Object.freeze({
-    expectedCurrentRevisionNumber: input.workspace.currentRevisionNumber,
-    expectedLeaseEpoch: input.leaseEpoch,
-    workspace,
-    revision,
   });
 }
 
@@ -332,6 +143,60 @@ export function rehydrateWorkspace(snapshot: unknown, thread: Thread, writerRun?
     ...(writerLease === undefined ? {} : { writerLease }),
     createdAt: isoTimestamp(stringValue(raw, "createdAt")),
     updatedAt: isoTimestamp(stringValue(raw, "updatedAt")),
+  });
+}
+
+/**
+ * 从持久化快照恢复 WorkspaceRevision。它只复验快照与已恢复 Workspace 的关联，
+ * 不重新判定写入授权；版本提交的授权由持久层条件写（lease epoch、rootRunId、数据库时钟）负责。
+ */
+export function rehydrateWorkspaceRevision(
+  snapshot: unknown,
+  workspace: Workspace,
+): WorkspaceRevision {
+  const raw = recordValue(snapshot, "WorkspaceRevision");
+  assertSameTenant(tenantId(stringValue(raw, "tenantId")), workspace.tenantId);
+  domainInvariant(
+    workspaceId(stringValue(raw, "workspaceId")) === workspace.id,
+    "OWNERSHIP_MISMATCH",
+    "工作区版本关联无效",
+  );
+  domainInvariant(
+    threadId(stringValue(raw, "threadId")) === workspace.threadId,
+    "OWNERSHIP_MISMATCH",
+    "工作区版本任务关联无效",
+  );
+  const revisionId = workspaceRevisionId(stringValue(raw, "id"));
+  const revisionNumber = integerValue(raw, "revisionNumber");
+  domainInvariant(
+    revisionNumber > 0 &&
+      revisionNumber === workspace.currentRevisionNumber &&
+      workspace.currentRevisionId === revisionId,
+    "OWNERSHIP_MISMATCH",
+    "工作区当前版本关联无效",
+  );
+  const parent = optionalStringValue(raw, "parentRevisionId");
+  domainInvariant(
+    (revisionNumber === 1) === (parent === undefined),
+    "INVALID_ARGUMENT",
+    "工作区父版本关联无效",
+  );
+  const objectKey = stringValue(raw, "objectKey");
+  domainInvariant(objectKey.trim().length > 0, "INVALID_ARGUMENT", "对象存储键不能为空");
+  const leaseEpoch = integerValue(raw, "leaseEpoch");
+  domainInvariant(leaseEpoch > 0, "INVALID_ARGUMENT", "工作区版本租约 epoch 无效");
+  return sealEntity("WorkspaceRevision", {
+    id: revisionId,
+    workspaceId: workspace.id,
+    tenantId: workspace.tenantId,
+    threadId: workspace.threadId,
+    revisionNumber,
+    ...(parent === undefined ? {} : { parentRevisionId: workspaceRevisionId(parent) }),
+    createdByRunId: runId(stringValue(raw, "createdByRunId")),
+    leaseEpoch,
+    objectKey,
+    digest: sha256Digest(stringValue(raw, "digest")),
+    createdAt: isoTimestamp(stringValue(raw, "createdAt")),
   });
 }
 

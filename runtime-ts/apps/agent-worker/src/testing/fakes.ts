@@ -1,22 +1,19 @@
 import {
-  acquireWorkspaceLease,
   createPersonalTenant,
   createRun,
   createThread,
   createUser,
   createWorkspace,
   digestCanonical,
-  expireWorkspaceLease,
   type IsoTimestamp,
   isoTimestamp,
   membershipId,
-  prepareWorkspaceRevision,
   type Run,
-  releaseWorkspaceLease,
-  renewWorkspaceLease,
+  rehydrateWorkspace,
   runId,
   type Sha256Digest,
   sha256Digest,
+  type Thread,
   tenantId,
   threadId,
   transitionRun,
@@ -85,6 +82,7 @@ interface FakeRecord {
   readonly requestedByUserId: string;
   run: Run;
   workspace: Workspace;
+  thread?: Thread;
   readonly input: string;
   readonly attachments: readonly UserInputAttachmentReference[];
   answer?: string;
@@ -176,6 +174,15 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
   private claimEpoch = 0;
   private attemptSequence = 0;
 
+  /**
+   * 替身的租约推进只经持久化快照入口重建 Workspace；授权判定仍由各调用点的 fence 检查完成。
+   * 种子若未携带 thread（见 FakeSeed.thread），则无法推进工作区，直接失败而不是静默跳过。
+   */
+  private fakeWorkspace(record: FakeRecord, patch: Record<string, unknown>): Workspace {
+    if (record.thread === undefined) throw new Error("Fake Run 种子缺少 thread，无法重建工作区");
+    return rehydrateWorkspace({ ...record.workspace, ...patch }, record.thread, record.run);
+  }
+
   addSeed(seed: FakeSeed = fakeSeed()): ExecutionScope {
     const scope = scopeFrom(seed.run, seed.workspace);
     this.records.set(scopeKey(scope), {
@@ -185,6 +192,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       requestedByUserId: seed.requestedByUserId ?? seed.memorySubjectUserId ?? "memory-user-test",
       run: seed.run,
       workspace: seed.workspace,
+      ...(seed.thread === undefined ? {} : { thread: seed.thread }),
       input: seed.input,
       attachments: seed.attachments ?? [],
       ...(seed.answer === undefined ? {} : { answer: seed.answer }),
@@ -226,12 +234,10 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
     const expiresAt = this.after(input.leaseDurationMs);
     record.run = transitionRun(record.run, "running", now);
     const leaseEpoch = record.workspace.leaseEpoch + 1;
-    record.workspace = acquireWorkspaceLease({
-      workspace: record.workspace,
-      rootRun: record.run,
-      epoch: leaseEpoch,
-      expiresAt,
-      now,
+    record.workspace = this.fakeWorkspace(record, {
+      leaseEpoch,
+      writerLease: { rootRunId: record.run.id, epoch: leaseEpoch, expiresAt },
+      updatedAt: now,
     });
     const attempt: ExecutionAttemptSnapshot = {
       attemptId: `attempt-${++this.attemptSequence}`,
@@ -329,12 +335,13 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       return { outcome: "fence_lost" };
     }
     const expiresAt = this.nextExpiry(record.fence, input.leaseDurationMs);
-    record.workspace = renewWorkspaceLease({
-      workspace: record.workspace,
-      rootRun: record.run,
-      epoch: record.fence.workspaceLease.epoch,
-      expiresAt,
-      now,
+    record.workspace = this.fakeWorkspace(record, {
+      writerLease: {
+        rootRunId: record.run.id,
+        epoch: record.fence.workspaceLease.epoch,
+        expiresAt,
+      },
+      updatedAt: now,
     });
     record.fence = {
       ...record.fence,
@@ -679,17 +686,13 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       else record.outbox[index] = persisted;
     }
     if (command.workspaceChange) {
-      const commit = prepareWorkspaceRevision({
-        workspace: record.workspace,
-        rootRun: record.run,
-        leaseEpoch: command.fence.workspaceLease.epoch,
-        revisionId: command.workspaceChange.revisionId,
-        objectKey: "legacy-manifest-not-used",
-        digest: sha256Digest(command.workspaceChange.manifest.digest),
-        now,
+      sha256Digest(command.workspaceChange.manifest.digest);
+      record.workspace = this.fakeWorkspace(record, {
+        currentRevisionNumber: record.workspace.currentRevisionNumber + 1,
+        currentRevisionId: command.workspaceChange.revisionId,
+        updatedAt: now,
       });
-      record.workspace = commit.workspace;
-      this.revisionCreatedAt.push(commit.revision.createdAt);
+      this.revisionCreatedAt.push(now);
     }
     if (command.nextRunStatus && !externallyCancelled) {
       record.run = transitionRun(record.run, command.nextRunStatus, now);
@@ -713,12 +716,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
     };
     record.attempt = nextAttempt;
     if (command.releaseFences) {
-      record.workspace = releaseWorkspaceLease({
-        workspace: record.workspace,
-        rootRun: record.run,
-        epoch: command.fence.workspaceLease.epoch,
-        now,
-      });
+      record.workspace = this.fakeWorkspace(record, { writerLease: undefined, updatedAt: now });
       record.fence = undefined;
     }
     const contextEntryCount =
@@ -886,12 +884,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
         version: record.attempt.version + 1,
       };
     }
-    record.workspace = expireWorkspaceLease({
-      workspace: record.workspace,
-      rootRun: record.run,
-      epoch: record.fence.workspaceLease.epoch,
-      now,
-    });
+    record.workspace = this.fakeWorkspace(record, { writerLease: undefined, updatedAt: now });
     record.fence = undefined;
     return "recovered";
   }
@@ -1464,6 +1457,7 @@ export interface FakeSeed {
   readonly memorySubjectUserId?: string;
   readonly requestedByUserId?: string;
   readonly workspace: Workspace;
+  readonly thread?: Thread;
   readonly input: string;
   readonly attachments?: readonly UserInputAttachmentReference[];
   readonly answer?: string;
@@ -1494,6 +1488,7 @@ export function fakeSeed(prefix = "worker", id = runId(`run-${prefix}`)): FakeSe
   return {
     run: createRun({ id, thread, now }),
     memorySubjectUserId: user.id,
+    thread,
     workspace: createWorkspace({ id: workspaceId(`workspace-${prefix}`), thread, now }),
     input: "执行任务",
     rolloutProjection: { schemaVersion: 2, checkpointId: `checkpoint-${prefix}`, items: [] },

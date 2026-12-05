@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -113,7 +114,17 @@ const roles = {
   adminControlRole: `it_ei_ac_${suffix}`,
 };
 const evaluationRole = evaluationRoleName(roles.runtimeRole);
+const migrationDirectory = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
+let historicalMigrationDirectory: string | undefined;
 const security = { schema, ...roles };
+const migrationOptions = () => ({
+  ...security,
+  ...(historicalMigrationDirectory === undefined
+    ? {}
+    : { directory: historicalMigrationDirectory }),
+});
 const passwords = new Map(
   Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
 );
@@ -442,10 +453,22 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await withTransaction(administrator, (client) =>
       bootstrapEvaluationRole(client, roles.runtimeRole),
     );
+    historicalMigrationDirectory = await mkdtemp(
+      join(tmpdir(), "hoox-evaluation-thread-import-migrations-"),
+    );
+    for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+      const prefix = String(migration.version).padStart(4, "0");
+      for (const direction of ["up", "down"] as const) {
+        await copyFile(
+          join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+          join(historicalMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        );
+      }
+    }
     migrator = rolePool(roles.migratorRole);
     runtime = rolePool(roles.runtimeRole);
     control = rolePool(roles.adminControlRole);
-    await migrateUp(migrator, security);
+    await migrateUp(migrator, migrationOptions());
 
     storage = createFakeObjectStorage(runtime);
     const repositories = new PgCoreRepositories(runtime);
@@ -886,6 +909,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         await administrator.query(`DROP OWNED BY "${role}"; DROP ROLE IF EXISTS "${role}"`);
       }
       await administrator.end();
+    }
+    if (historicalMigrationDirectory !== undefined) {
+      await rm(historicalMigrationDirectory, { recursive: true, force: true });
     }
   });
 
@@ -2598,7 +2624,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       migrations.findLast((migration) => migration.version < importMigration.version)?.version ?? 0;
     await expect(
       migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion,
         allowDestructive: true,
         environment: "test",
@@ -2650,7 +2676,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     });
     await expect(
       migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion,
         allowDestructive: true,
         environment: "test",
@@ -2689,12 +2715,12 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     expect(remaining.rows, "未完成命令阻止 down").toEqual([]);
     await migrateDown(migrator, {
-      ...security,
+      ...migrationOptions(),
       targetVersion,
       allowDestructive: true,
       environment: "test",
     });
-    await migrateUp(migrator, security);
+    await migrateUp(migrator, migrationOptions());
   });
 
   it("未发、明确拒绝和可能迟到的物化 PUT 均安全收敛；真实排空后可 down/up", async () => {
@@ -2835,7 +2861,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           migrations.findLast((migration) => migration.version < current.version)?.version ?? 0;
         const down = () =>
           migrateDown(migrator, {
-            ...security,
+            ...migrationOptions(),
             targetVersion,
             allowDestructive: true,
             environment: "test",
@@ -2856,7 +2882,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         expect(storage.objects.get(key)?.body.byteLength).toBe(0);
         if (mode === "drain") {
           await down();
-          await migrateUp(migrator, security);
+          await migrateUp(migrator, migrationOptions());
           expect(storage.objects.get(key)?.body.byteLength).toBe(0);
         }
       } finally {
@@ -3133,7 +3159,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     const down = () =>
       migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion: migrations.findLast((row) => row.version < migration.version)?.version ?? 0,
         allowDestructive: true,
         environment: "test",
@@ -3193,7 +3219,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await snapshot(compatible, compatible);
     await repo.cancelIndependentBatch(admin1UserId, suiteId, batchId);
     await down();
-    await migrateUp(migrator, security);
+    await migrateUp(migrator, migrationOptions());
     expect(await repo.getBatch(operatorUserId, suiteId, batchId)).toMatchObject({
       status: "cancelled",
     });
@@ -3319,7 +3345,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       "缺少独立套件迁移",
     );
     await migrateDown(migrator, {
-      ...security,
+      ...migrationOptions(),
       targetVersion: migrations.findLast((row) => row.version < migration.version)?.version ?? 0,
       allowDestructive: true,
       environment: "test",
@@ -3334,7 +3360,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     ).rows[0];
     expect(Number(before?.pins)).toBeGreaterThan(0);
     expect(Number(before?.reviews)).toBeGreaterThan(0);
-    await migrateUp(migrator, security);
+    await migrateUp(migrator, migrationOptions());
     const old = await repo.getBatch(operatorUserId, historySuite, reviewBatch);
     expect(old).toMatchObject({
       target: { definitionId: "agent_default" },
@@ -3811,7 +3837,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       expect(denied.statusCode, denied.body).toBe(403);
       await expect(
         migrateDown(migrator, {
-          ...security,
+          ...migrationOptions(),
           targetVersion:
             migrations.findLast((row) => row.version < migration.version)?.version ?? 0,
           allowDestructive: true,
@@ -4447,7 +4473,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         [lease.tenantId, lease.plannedRunId, attemptId],
       );
       down = migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion: 43,
         allowDestructive: true,
         environment: "test",
@@ -4902,14 +4928,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const directory = await mkdtemp(join(tmpdir(), "hoox-before-gate-retirement-"));
     const down = () =>
       migrateDown(migrator, {
-        ...security,
+        ...migrationOptions(),
         targetVersion: migrations.findLast((row) => row.version < fence.version)?.version ?? 0,
         allowDestructive: true,
         environment: "test",
       });
     onTestFinished(async () => {
       try {
-        await migrateUp(migrator, security);
+        await migrateUp(migrator, migrationOptions());
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
@@ -4923,7 +4949,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       await writeFile(join(directory, `${name}.up.sql`), migration.upSql);
       await writeFile(join(directory, `${name}.down.sql`), migration.downSql);
     }
-    await migrateUp(migrator, { ...security, directory });
+    await migrateUp(migrator, { ...migrationOptions(), directory });
     const policy = await f.database((client) =>
       client.query<{ present: boolean }>(
         "SELECT EXISTS(SELECT 1 FROM pg_policies WHERE schemaname=current_schema() AND policyname='agent_bound_gate_publication') AS present",
@@ -5095,10 +5121,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       "缺少门槛下线迁移",
     );
     onTestFinished(async () => {
-      await migrateUp(migrator, security);
+      await migrateUp(migrator, migrationOptions());
     });
     await migrateDown(migrator, {
-      ...security,
+      ...migrationOptions(),
       targetVersion: required(
         migrations.findLast((row) => row.version < retirement.version),
         "缺少门槛下线前的迁移",
@@ -5296,7 +5322,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(before.cell).not.toHaveProperty("content");
     expect(before.audit).toEqual([{ evaluation_gate_details: { before: [], after: [rule] } }]);
 
-    await migrateUp(migrator, security);
+    await migrateUp(migrator, migrationOptions());
     const insert = (client: PoolClient) =>
       client.query(
         `INSERT INTO agent_evaluation_gates(definition_id,suite_id,minimum_pass_rate_bps,mode,updated_by)

@@ -1,9 +1,5 @@
 import type { CleanupClaim } from "@hoox/persistence/maintenance";
-import {
-  type SandboxGateway,
-  type SandboxProviderRegistry,
-  SandboxRuntimeError,
-} from "@hoox/sandbox";
+import { type SandboxProviderRegistry, SandboxRuntimeError } from "@hoox/sandbox";
 import type { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
 import { SandboxPollingLoop } from "./sandbox-polling.js";
 
@@ -66,22 +62,6 @@ export class SandboxCleanupRouterResolver implements SandboxCleanupResolver {
         return "settled";
       return "unknown";
     }
-  }
-}
-
-/** 兼容单 Cube 装配；生产多 Provider 路径使用 SandboxCleanupRouterResolver。 */
-export class CubeSandboxCleanupResolver extends SandboxCleanupRouterResolver {
-  constructor(gateway: SandboxGateway, timeoutMs = 90_000) {
-    super(
-      {
-        require(providerKey) {
-          if (providerKey !== "cube")
-            throw new SandboxRuntimeError("INVALID_ARGUMENT", "Sandbox Provider 未启用");
-          return gateway as ReturnType<SandboxProviderRegistry["require"]>;
-        },
-      },
-      timeoutMs,
-    );
   }
 }
 

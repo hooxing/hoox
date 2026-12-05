@@ -71,10 +71,9 @@ import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
 import { createDevelopmentAuthResolver } from "../../runtime-ts/apps/api/src/development-auth.js";
-import { RunDispatchScheduler } from "../../runtime-ts/apps/scheduler/src/run-dispatch.js";
 import {
-  CubeSandboxCleanupResolver,
   SandboxCleanupConsumer,
+  SandboxCleanupRouterResolver,
 } from "../../runtime-ts/apps/scheduler/src/sandbox-cleanup-consumer.js";
 import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import {
@@ -110,7 +109,6 @@ import {
 import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/src/pg-memory-ingestion.js";
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
-import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import {
   PgRunDispatchCreation,
@@ -5654,25 +5652,30 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           heartbeatMs: 10_000,
         },
       );
-      const createDispatcher = () =>
-        new RunDispatchScheduler(new PgRunDispatchOutbox(runtime), {
-          execute: async (scope) => {
-            const result = await worker.execute(scope as ExecutionScope);
-            // Gate 注入的 Worker 同步执行到终态；不能把已经 succeeded 的 Run 当作异步已投递。
-            if (result.outcome === "succeeded") return { kind: "terminal" };
-            if (result.outcome === "waiting")
-              return { kind: "waiting", retryAfterMilliseconds: 5_000 };
-            if (result.outcome === "ignored") {
-              return result.reason === "terminal"
-                ? { kind: "terminal" }
-                : { kind: "busy", retryAfterMilliseconds: 5_000 };
-            }
-            return { kind: "retryable", retryAfterMilliseconds: 5_000 };
-          },
-        });
-      const firstDispatcher = createDispatcher();
+      // 复用现行 PgRunDispatchOutbox 的领取/确认协议；execute 位于领取事务之外，每次 tick 重新构造端口以模拟重启。
+      const tick = async (input: {
+        readonly tenantId: string;
+        readonly dispatcherId: string;
+        readonly limit: number;
+        readonly leaseMilliseconds: number;
+      }): Promise<number> => {
+        const outbox = new PgRunDispatchOutbox(runtime);
+        const claimed = await outbox.claim(input);
+        for (const claim of claimed) {
+          const result = await worker.execute(claim.scope as ExecutionScope).catch(() => undefined);
+          // Gate 注入的 Worker 同步执行到终态；不能把已经 succeeded 的 Run 当作异步已投递。
+          if (result?.outcome === "succeeded")
+            await outbox.acknowledge({ claim, outcome: "terminal" });
+          else if (result?.outcome === "waiting")
+            await outbox.acknowledge({ claim, outcome: "waiting", retryAfterMilliseconds: 5_000 });
+          else if (result?.outcome === "ignored" && result.reason === "terminal")
+            await outbox.acknowledge({ claim, outcome: "terminal" });
+          else await outbox.acknowledge({ claim, outcome: "defer", retryAfterMilliseconds: 5_000 });
+        }
+        return claimed.length;
+      };
       expect(
-        await firstDispatcher.tick({
+        await tick({
           tenantId: tenantA.tenant.id,
           dispatcherId: "m4-development-dispatcher",
           limit: 1,
@@ -5682,10 +5685,9 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       if (playgroundRolloutAuthorizationFailure !== undefined)
         throw playgroundRolloutAuthorizationFailure;
       if (origin === "playground") expect(playgroundRolloutAuthorizationChecked).toBe(true);
-      // 模拟进程重启：必须重新构造 scheduler 与 outbox 端口，不能只在同一个实例换 ID。
-      const restartedDispatcher = createDispatcher();
+      // 模拟进程重启：新的 tick 必须重新构造 outbox 端口，不能复用前一次领取状态。
       expect(
-        await restartedDispatcher.tick({
+        await tick({
           tenantId: tenantA.tenant.id,
           dispatcherId: "m4-development-dispatcher-restart",
           limit: 1,
@@ -5731,7 +5733,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       expect(releasedFences).toEqual({ claims: "0", leases: "0" });
       const cleanup = new SandboxCleanupConsumer(
         new PgSandboxCleanupConsumerStore(runtime),
-        new CubeSandboxCleanupResolver(gateway),
+        new SandboxCleanupRouterResolver({ require: () => gateway as never }),
         "m4-development-cleanup",
       );
       expect(await cleanup.drainTenant(tenantA.tenant.id)).toBe(0);
@@ -9338,9 +9340,9 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ]);
   });
 
-  it("cleanup、Revision 终态与 Artifact 结算同事务，并隔离诊断类 Resource", async () => {
+  it("cleanup 与 Revision 终态同事务，COMMIT 响应丢失后按幂等键重放", async () => {
     const f = await fixture(`final-${suffix}`);
-    await subscribeWebhook(f, ["run.succeeded", "artifact.published"]);
+    await subscribeWebhook(f, ["run.succeeded"]);
     const claimed = await persistence.claim({
       scope: f.scope,
       workerId: "final-worker",
@@ -9424,22 +9426,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const blobOperationId = `candidate-final-${suffix}`.slice(0, 120);
     const contentSha256 = "b".repeat(64);
     const physicalObjectKey = `runtime/stable/${f.scope.tenantId}/workspace/sha256/${contentSha256}/incarnations/${incarnationId}`;
-    const intentConsumedAt = new Date().toISOString();
-    const scopedArtifactIntents = (["diagnostic", "trace"] as const).map((purpose, index) => ({
-      purpose,
-      callId: `workspace-${purpose}-call-${suffix}`,
-      permitId: `workspace-${purpose}-permit-${suffix}`,
-      argsDigest: (index === 0 ? "c" : "d").repeat(64),
-      commandDigest: (index === 0 ? "e" : "f").repeat(64),
-      requestedArtifactId: `workspace-${purpose}-requested-${suffix}`,
-      artifactId: `workspace-${purpose}-artifact-${suffix}`,
-      resourceId: `workspace-${purpose}-resource-${suffix}`,
-      resourceVersionId: `workspace-${purpose}-version-${suffix}`,
-      blobReferenceId: `workspace-${purpose}-binding-ref-${suffix}`,
-      blobOperationId: `workspace-${purpose}-binding-${suffix}`.slice(0, 120),
-      idempotencyKey: `workspace-${purpose}-intent-${suffix}`,
-      consumedAt: intentConsumedAt,
-    }));
     const manifest = createWorkspaceManifest(
       {
         tenantId: f.scope.tenantId,
@@ -9540,112 +9526,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           referenceId,
         ],
       );
-      for (const intent of scopedArtifactIntents) {
-        await client.query(
-          `INSERT INTO effect_invocations(tenant_id,attempt_id,call_id,tool_name)
-           VALUES($1,$2,$3,'publish_artifact')`,
-          [f.scope.tenantId, claimed.snapshot.attempt.attemptId, intent.callId],
-        );
-        await client.query(
-          `INSERT INTO external_effect_permits(
-             tenant_id,permit_id,attempt_id,effect,call_id,tool_name,args_digest,
-             attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,
-             workspace_lease_epoch,issued_at,expires_at,consumed_at
-           ) VALUES(
-             $1,$2,$3,'tool_execution',$4,'publish_artifact',$5,3,$6,$7,$8,$9,
-             $10::timestamptz-interval '1 second',$10::timestamptz+interval '10 minutes',$10
-           )`,
-          [
-            f.scope.tenantId,
-            intent.permitId,
-            claimed.snapshot.attempt.attemptId,
-            intent.callId,
-            intent.argsDigest,
-            claimed.fence.runClaim.token,
-            claimed.fence.runClaim.epoch,
-            f.scope.rootRunId,
-            claimed.fence.workspaceLease.epoch,
-            intent.consumedAt,
-          ],
-        );
-      }
-    });
-    const invalidIntent = scopedArtifactIntents[0];
-    if (invalidIntent === undefined) throw new Error("缺少 Artifact intent fixture");
-    await expect(
-      withTenantTransaction(runtime, { tenantId: f.scope.tenantId }, (client) =>
-        client.query(
-          `INSERT INTO workspace_artifact_publication_intents(
-             tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
-             call_id,permit_id,permit_consumed_at,idempotency_key,command_digest,
-             tool_args_digest,requested_artifact_id,artifact_id,resource_id,
-             resource_version_id,blob_reference_id,blob_operation_id,name,purpose,
-             source_relative_path,resource_name
-           ) VALUES(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-             '伪造诊断','diagnostic','final.txt','伪造诊断'
-           )`,
-          [
-            f.scope.tenantId,
-            claimed.snapshot.attempt.attemptId,
-            f.scope.runId,
-            f.scope.threadId,
-            f.scope.workspaceId,
-            f.scope.rootRunId,
-            invalidIntent.callId,
-            invalidIntent.permitId,
-            invalidIntent.consumedAt,
-            `${invalidIntent.idempotencyKey}-forged`,
-            invalidIntent.commandDigest,
-            "0".repeat(64),
-            `${invalidIntent.requestedArtifactId}-forged`,
-            `${invalidIntent.artifactId}-forged`,
-            `${invalidIntent.resourceId}-forged`,
-            `${invalidIntent.resourceVersionId}-forged`,
-            `${invalidIntent.blobReferenceId}-forged`,
-            `${invalidIntent.blobOperationId}-forged`,
-          ],
-        ),
-      ),
-    ).rejects.toThrow();
-    await withTenantTransaction(runtime, { tenantId: f.scope.tenantId }, async (client) => {
-      for (const intent of scopedArtifactIntents) {
-        await client.query(
-          `INSERT INTO workspace_artifact_publication_intents(
-             tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
-             call_id,permit_id,permit_consumed_at,idempotency_key,command_digest,
-             tool_args_digest,requested_artifact_id,artifact_id,resource_id,
-             resource_version_id,blob_reference_id,blob_operation_id,name,purpose,
-             source_relative_path,resource_name
-           ) VALUES(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-             $19,$20,'final.txt',$21
-           )`,
-          [
-            f.scope.tenantId,
-            claimed.snapshot.attempt.attemptId,
-            f.scope.runId,
-            f.scope.threadId,
-            f.scope.workspaceId,
-            f.scope.rootRunId,
-            intent.callId,
-            intent.permitId,
-            intent.consumedAt,
-            intent.idempotencyKey,
-            intent.commandDigest,
-            intent.argsDigest,
-            intent.requestedArtifactId,
-            intent.artifactId,
-            intent.resourceId,
-            intent.resourceVersionId,
-            intent.blobReferenceId,
-            intent.blobOperationId,
-            `${intent.purpose} 证据`,
-            intent.purpose,
-            `${intent.purpose} 证据`,
-          ],
-        );
-      }
     });
     await handoff.prepare({ identity: candidate, manifest });
     const lossyFinal = new PgExecutionPersistence(runtime, {
@@ -9690,17 +9570,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     // 终态与 Artifact 事件和业务事实同事务提交；COMMIT 响应丢失后的重放不重复入队，
     // Artifact 载荷不包含文件名。
     const webhookEvents = await webhookOutbox(f);
-    expect(webhookEvents.map((event) => event.event_type).sort()).toEqual([
-      "artifact.published",
-      "artifact.published",
-      "run.succeeded",
-    ]);
+    expect(webhookEvents.map((event) => event.event_type)).toEqual(["run.succeeded"]);
     for (const event of webhookEvents)
-      expect(Object.keys(event.payload.data).sort()).toEqual(
-        event.event_type === "run.succeeded" ? ["runId", "status"] : ["artifactId", "runId"],
-      );
+      expect(Object.keys(event.payload.data).sort()).toEqual(["runId", "status"]);
     await persistence.mutate(finalCommand);
-    expect(await webhookOutbox(f)).toHaveLength(3);
+    expect(await webhookOutbox(f)).toHaveLength(1);
     const committedFacts = await withTenantTransaction(
       runtime,
       { tenantId: f.scope.tenantId },
@@ -9724,37 +9598,12 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
             WHERE tenant_id=$1 AND workspace_id=$2 AND revision_id=$3`,
           [f.scope.tenantId, f.scope.workspaceId, revision],
         ),
-        artifactResources: await client.query<{
-          readonly id: string;
-          readonly origin: string;
-          readonly visibility: string;
-        }>(
-          `SELECT id,origin,visibility FROM resources
-            WHERE tenant_id=$1 AND id=ANY($2::text[]) ORDER BY id`,
-          [f.scope.tenantId, scopedArtifactIntents.map((intent) => intent.resourceId)],
-        ),
       }),
       { readOnly: true },
     );
     expect(committedFacts.candidate.rows[0]?.status).toBe("committed");
     expect(committedFacts.reference.rows[0]?.state).toBe("released");
     expect(committedFacts.file.rows).toEqual([{ relative_path: "final.txt" }]);
-    expect(committedFacts.artifactResources.rows).toHaveLength(2);
-    expect(
-      committedFacts.artifactResources.rows.every(
-        (resource) =>
-          resource.origin === "artifact" && resource.visibility === "pending_explicit_commit",
-      ),
-    ).toBe(true);
-    const catalog = new PgResourceCatalog(runtime);
-    const catalogPage = await catalog.search({
-      context: { tenantId: f.scope.tenantId, userId: f.user.id },
-      normalizedQuery: "",
-      limit: 100,
-    });
-    expect(catalogPage.items.map((item) => item.resourceId)).not.toEqual(
-      expect.arrayContaining(scopedArtifactIntents.map((intent) => intent.resourceId)),
-    );
     const stableAccess = new PgWorkspaceStableBlobAccess(runtime, {} as BlobStore);
     const authorizationInput = {
       scope: {

@@ -5,11 +5,13 @@ import type {
 import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { describe, expect, it, vi } from "vitest";
 import {
-  CubeThreadSandboxLifecycleResolver,
   ThreadSandboxLifecycleConsumer,
   ThreadSandboxLifecycleRouterResolver,
   type ThreadSandboxLifecycleStore,
 } from "./thread-sandbox-lifecycle-consumer.js";
+
+/** 测试用单 Provider 注册表：只把 FakeSandboxGateway 作为 cube 路由目标，不引入真实 Provider。 */
+const cubeProviders = (gateway: FakeSandboxGateway) => ({ require: () => gateway as never });
 
 const claim = (
   overrides: Partial<ThreadSandboxLifecycleClaim> = {},
@@ -104,7 +106,7 @@ describe("Thread Sandbox lifecycle consumer", () => {
     store.next = claim();
     const consumer = new ThreadSandboxLifecycleConsumer(
       store,
-      new CubeThreadSandboxLifecycleResolver(gateway, 1_000),
+      new ThreadSandboxLifecycleRouterResolver(cubeProviders(gateway), 1_000),
       "worker-test",
       30_000,
     );
@@ -122,7 +124,7 @@ describe("Thread Sandbox lifecycle consumer", () => {
     store.next = claim({ mode: "reconcile" });
     const consumer = new ThreadSandboxLifecycleConsumer(
       store,
-      new CubeThreadSandboxLifecycleResolver(gateway, 1_000),
+      new ThreadSandboxLifecycleRouterResolver(cubeProviders(gateway), 1_000),
       "worker-test",
       30_000,
     );
@@ -139,7 +141,7 @@ describe("Thread Sandbox lifecycle consumer", () => {
     store.next = claim({ mode: "reconcile", effectKind: "terminate" });
     const consumer = new ThreadSandboxLifecycleConsumer(
       store,
-      new CubeThreadSandboxLifecycleResolver(gateway, 1_000),
+      new ThreadSandboxLifecycleRouterResolver(cubeProviders(gateway), 1_000),
       "worker-test",
       30_000,
     );

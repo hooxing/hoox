@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactWebhookPayload, runWebhookPayload } from "./pg-webhooks.js";
+import { runWebhookPayload } from "./pg-webhooks.js";
 
 function keys(value: object): string[] {
   return Object.keys(value).sort();
@@ -36,17 +36,5 @@ describe("Webhook 投递载荷白名单", () => {
           occurredAt: "2026-11-20T00:00:00.000Z",
         }),
       ).toBeUndefined();
-  });
-
-  it("Artifact 事件只公开 Artifact 与 Run 标识，不包含文件名或地址", () => {
-    const payload = artifactWebhookPayload({
-      tenantId: "tenant_a",
-      artifactId: "artifact_a",
-      runId: "run_a",
-      occurredAt: "2026-11-20T00:00:00.000Z",
-    });
-    expect(keys(payload)).toEqual(["createdAt", "data", "id", "type"]);
-    expect(payload.data).toEqual({ artifactId: "artifact_a", runId: "run_a" });
-    expect(JSON.stringify(payload)).not.toMatch(/name|url|path/iu);
   });
 });

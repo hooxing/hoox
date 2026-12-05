@@ -227,21 +227,6 @@ export function runWebhookPayload(input: {
   });
 }
 
-/** Artifact 发布事件只公开 Artifact 与 Run 标识；文件名、路径和下载地址不得外发。 */
-export function artifactWebhookPayload(input: {
-  readonly tenantId: string;
-  readonly artifactId: string;
-  readonly runId: string;
-  readonly occurredAt: string;
-}): ArtifactWebhookPayload {
-  return Object.freeze({
-    id: deterministicEventId(["artifact-published-v1", input.tenantId, input.artifactId]),
-    type: "artifact.published",
-    createdAt: input.occurredAt,
-    data: Object.freeze({ artifactId: input.artifactId, runId: input.runId }),
-  });
-}
-
 /**
  * 在写入状态变化的同一 PostgreSQL 事务内为该 Tenant 每个启用且订阅该类型的 Webhook 入队。
  * 事务回滚则不入队；同一事件 ID 重复调用由唯一约束去重。Outbox 不保存地址或密钥快照。

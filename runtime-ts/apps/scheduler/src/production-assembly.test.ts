@@ -81,7 +81,6 @@ vi.mock("@hoox/sandbox", async (importOriginal) => ({
 }));
 
 vi.mock("./sandbox-cleanup-consumer.js", () => ({
-  CubeSandboxCleanupResolver: class {},
   SandboxCleanupConsumer: class {},
   SandboxCleanupPollingLoop: class {
     start() {

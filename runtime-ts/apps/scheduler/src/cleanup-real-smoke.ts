@@ -1,6 +1,11 @@
-import { CubeSandboxGateway, SandboxRuntimeError, type SandboxHandle } from "@hoox/sandbox";
+import {
+  CubeSandboxGateway,
+  SandboxProviderRegistry,
+  SandboxRuntimeError,
+  type SandboxHandle,
+} from "@hoox/sandbox";
 import { cubeSmokeConfigFromEnv } from "@hoox/sandbox/smoke-env";
-import { CubeSandboxCleanupResolver } from "./sandbox-cleanup-consumer.js";
+import { SandboxCleanupRouterResolver } from "./sandbox-cleanup-consumer.js";
 
 if (process.env.REAL_CUBE_CLEANUP_SMOKE !== "1") {
   throw new Error("真实 Cleanup 冒烟默认关闭；请显式设置 REAL_CUBE_CLEANUP_SMOKE=1");
@@ -8,7 +13,10 @@ if (process.env.REAL_CUBE_CLEANUP_SMOKE !== "1") {
 
 const configuration = cubeSmokeConfigFromEnv(process.env);
 const gateway = new CubeSandboxGateway({ ...configuration, defaultOperationTimeoutMs: 90_000 });
-const resolver = new CubeSandboxCleanupResolver(gateway, 90_000);
+const resolver = new SandboxCleanupRouterResolver(
+  new SandboxProviderRegistry("cube", [gateway]),
+  90_000,
+);
 let active: SandboxHandle | undefined;
 let createdId: string | undefined;
 

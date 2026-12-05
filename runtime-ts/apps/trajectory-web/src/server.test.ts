@@ -79,6 +79,12 @@ describe("轨迹查看器 HTTP 页面", () => {
     expect(trajectoryHtml).toContain("Authorization:'Bearer '+session.accessToken");
     expect(trajectoryHtml).not.toContain("api('/api/threads')");
   });
+
+  it("401 提示不再指向已拆分的同源工作台或 Demo 后台登录", () => {
+    expect(trajectoryHtml).not.toContain("同源工作台");
+    expect(trajectoryHtml).not.toContain("Demo 管理员账号");
+    expect(trajectoryHtml).toContain("轨迹服务本身不校验会话");
+  });
 });
 
 describe("trajectory diagnostics filesystem", () => {

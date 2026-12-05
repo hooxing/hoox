@@ -49,6 +49,17 @@ describe("用户端与后台的浏览器会话隔离", () => {
     expect(readAccountSession(localStorage)).toEqual(accountSession);
   });
 
+  it("用户端登录不改变已存在的后台会话", () => {
+    storeAdminSession(adminLoginResponse);
+    persistAccountSession(localStorage, accountSession);
+
+    expect(readAdminAccessToken()).toBe(adminSession.accessToken);
+    expect(JSON.parse(localStorage.getItem(ADMIN_SESSION_STORAGE_KEY) ?? "null")).toEqual(
+      adminSession,
+    );
+    expect(readAccountSession(localStorage)).toEqual(accountSession);
+  });
+
   it("用户端登出不删除后台会话", () => {
     persistAccountSession(localStorage, accountSession);
     storeAdminSession(adminLoginResponse);

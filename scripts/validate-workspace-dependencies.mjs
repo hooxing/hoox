@@ -9,7 +9,8 @@ const workspaceGroups = Object.freeze([
   Object.freeze({ kind: "app", directory: join("runtime-ts", "apps") }),
   Object.freeze({ kind: "package", directory: join("runtime-ts", "packages") }),
 ]);
-const sourceExtensions = Object.freeze([".ts", ".tsx", ".mts", ".cts"]);
+// JS 源码也纳入扫描，否则构建期 .mjs 脚本会绕过依赖与宿主进程边界检查。
+const sourceExtensions = Object.freeze([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
 const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo"]);
 const builtinSpecifiers = new Set(builtinModules);
 
@@ -41,7 +42,41 @@ export const workspaceDependencyRules = Object.freeze({
     "@hoox/persistence": Object.freeze(["@hoox/pi-adapter", "@hoox/sandbox", "@hoox/tool-router"]),
     "@hoox/sandbox": Object.freeze(["@hoox/pi-adapter", "@hoox/tool-router", "@hoox/persistence"]),
   }),
+  /**
+   * 宿主进程边界：应用与共享包的非测试源码不得直接导入 child_process，宿主机命令与工作目录访问只能经
+   * Tool Router。白名单逐项写明理由；只豁免构建期脚本和 Tool Router 本身，运行时代码不得新增条目。
+   */
+  hostProcessModules: Object.freeze({
+    forbidden: Object.freeze(["child_process"]),
+    allowed: Object.freeze([
+      Object.freeze({
+        path: "runtime-ts/packages/tool-router",
+        reason: "Tool Router 是宿主机命令执行与工作目录访问的唯一受控入口",
+      }),
+      Object.freeze({
+        path: "runtime-ts/apps/admin-web/build-info.ts",
+        reason: "仅由 vite.config.ts 在构建期调用，读取 git 提交与版本信息，不进入运行时产物",
+      }),
+      Object.freeze({
+        path: "runtime-ts/packages/sdk/scripts/generate-types.mjs",
+        reason: "构建期从 OpenAPI 生成 SDK 类型，不进入运行时产物",
+      }),
+    ]),
+  }),
 });
+
+/** 归一 node: 前缀后判断是否为禁止模块或其子路径，例如 node:child_process/promises。 */
+function isForbiddenHostProcessModule(specifier, forbidden) {
+  const bare = specifier.startsWith("node:") ? specifier.slice("node:".length) : specifier;
+  return forbidden.some((module) => bare === module || bare.startsWith(`${module}/`));
+}
+
+/** 仓库相对路径（统一为 / 分隔）命中白名单的文件或其目录前缀。 */
+function isAllowedHostProcessPath(repositoryPath, allowed) {
+  return allowed.some(
+    (entry) => repositoryPath === entry.path || repositoryPath.startsWith(`${entry.path}/`),
+  );
+}
 
 function isTestSource(relativePath) {
   return (
@@ -190,6 +225,20 @@ export function validateWorkspaceDependencies(input, rules = workspaceDependency
       ...declaredNames(workspace.manifest, ["peerDependencies"]),
     ]);
     const developmentNames = declaredNames(workspace.manifest, ["devDependencies"]);
+
+    // 0. 宿主进程边界：非测试源码直接导入 child_process 必须落在白名单内。
+    const hostProcess = rules.hostProcessModules;
+    for (const file of workspace.files) {
+      if (isTestSource(file.path)) continue;
+      const repositoryPath = `${workspace.directory}/${file.path}`.split(sep).join("/");
+      for (const specifier of file.specifiers) {
+        if (!isForbiddenHostProcessModule(specifier, hostProcess.forbidden)) continue;
+        if (isAllowedHostProcessPath(repositoryPath, hostProcess.allowed)) continue;
+        issues.push(
+          `${repositoryPath} 直接导入宿主进程模块 ${specifier}；宿主机命令只能经 tool-router 执行，新增白名单须写明理由`,
+        );
+      }
+    }
 
     // 1. 未声明依赖：生产源码只能使用本包运行依赖；测试源码额外允许 devDependencies 与根工具链。
     for (const file of workspace.files) {

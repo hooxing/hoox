@@ -613,37 +613,3 @@ export async function probeMcpServerReport(input: {
     }
   });
 }
-
-export async function probeMcpServer(input: {
-  client?: McpStreamableHttpClient;
-  target: ValidatedExternalTarget;
-  serverName: string;
-  timeoutMs: number;
-  maxResponseBytes: number;
-  credential?: string;
-}): Promise<
-  readonly {
-    remoteToolName: string;
-    modelToolName: string;
-    description: string;
-    inputSchema: Readonly<Record<string, unknown>>;
-    inputSchemaDigest: string;
-  }[]
-> {
-  const report = await probeMcpServerReport(input);
-  const rejected = report.find((tool) => !tool.accepted);
-  if (rejected) {
-    if (rejected.reason?.startsWith("MCP_SCHEMA_REJECTED:")) throw new Error(rejected.reason);
-    throw new Error(rejected.reason ?? "MCP_TOOL_INVALID");
-  }
-  return report.map((tool) => {
-    if (!tool.accepted) throw new Error(tool.reason);
-    return {
-      remoteToolName: tool.remoteToolName,
-      modelToolName: tool.modelToolName,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-      inputSchemaDigest: tool.inputSchemaDigest,
-    };
-  });
-}

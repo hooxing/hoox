@@ -11,6 +11,7 @@ import {
   type PgEvaluationRepository,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
+import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
   AdminAgentDefinitionConflictSchema,
   createAdminAgentDefinitionStateError,
@@ -98,6 +99,15 @@ function failureCode(error: unknown): Failure | undefined {
   }
   return undefined;
 }
+// 与评测协议错误信封一致：头部守卫失败映射为 INVALID_REQUEST／UNSUPPORTED_MEDIA_TYPE，而不是通用 Admin 错误。
+const evaluationHeaderGuards = createRequestHeaderGuards({
+  badRequest: () => {
+    throw new EvaluationRedesignError("INVALID_REQUEST");
+  },
+  unsupportedMediaType: () => {
+    throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+  },
+});
 function rejectUnless<T>(value: T | undefined): T {
   if (value === undefined) throw new EvaluationRedesignError("NOT_FOUND");
   return value;
@@ -183,6 +193,9 @@ export function registerEvaluationRedesignRoutes(
                 const encoding = request.headers["content-encoding"];
                 if (encoding !== undefined && encoding !== "identity")
                   throw new EvaluationRedesignError("UNSUPPORTED_MEDIA_TYPE");
+                // 提交会写入持久层，必须在缓冲正文前拒绝缺失或非法的幂等键；预检（validate）不写入，不要求。
+                if ((request.query as { mode?: unknown } | undefined)?.mode === "commit")
+                  evaluationHeaderGuards.requireIdempotencyKey(request);
               },
             }
           : {}),

@@ -24,6 +24,15 @@
 - 评测重设计路由的错误处理补脱敏 warn 日志，只记录请求编号、状态码与稳定错误码。Scheduler Sandbox 轮询消费失败改为输出 `Sandbox cleanup 轮询失败` 等稳定类别，不再静默吞错。
 - 测试：`process-runtime` 新增 `service-main.test.ts`、`startup-diagnostics.test.ts`，`logging.test.ts` 随迁移保留；Admin Control API 新增 `main.test.ts`；`skill-namespace-routes.test.ts` 补 503、LIMIT_EXCEEDED、非法 JSON／字段／超大正文、未知内部错误用例；`sandbox-polling.test.ts` 补失败日志用例。
 - 未在本批处理：持久层超时与瞬态错误映射（报告 2.1 第 2、4 点）、外部工具重试对账（2.1 第 3 点）、`admin-control-api` 在 development 关闭 Fastify 日志（2.2 第 2 点，`production-assembly.ts`）、`pnpm check` 与 CI 门禁对齐（第四节第 5 项）、管理端 React Query 收口（第四节第 6 项）。
+## 架构治理第五轮：删除对账重试与旧恢复包装，迁移接收方验签（D-2／D-4，2026-12-05）
+
+- 依据第五轮扫描报告第五节 D-2、D-4，主人决定：不做对账重试，连同旧会话恢复包装一并删除；接收方验签辅助迁入对外 SDK。以 `origin/main@3d60e7a7`（PR #242 合并后）为基线。
+- 删除前 `git grep` 确认生产零接线：`validateExternalToolRetry`、`ExternalToolUnknownCallReader`、`ExternalToolReconciliationPort`、`reconciliation` 与 `isExplicitlyReconciledRetry` 在 `agent-worker` 装配中均未传入。`isExplicitlyReconciledRetry` 只能触发对账分支，与 `reconciliation` 一并删除，发包前只剩一次 `persistStarted`。结果未知的现行处理（`requireRecovery(EXTERNAL_TOOL_RESULT_UNKNOWN)`）不变。
+- 删除 `recoverSafePiSession`、`RecoverSafePiSessionResult`、`compareRecordedContextBudget`、`ContextBudgetCompatibilityDecision`，以及只服务于它们的 `RecordedContextBudgetIdentity` 与 `RuntimeRolloutLoadRecoveryResult.recordedBudget` 字段（生产无写入方）。生产继续经 `projectLoadedRuntimeRecovery` 投影、再由 `createSafePiSession` 创建 Session，与 `pg-observation-assembly` 同路径。原 Session 恢复测试改走同一路径，继续覆盖 Playground Mock 回执、PTC 安全选项与 allowlist、`context_too_large` 结构化错误；仅验证包装分支的用例删除。
+- 验签迁移：`@hoox/sdk/verify` 导出 `verifyWebhookSignature`（对象参数）与 `verifyHttpToolSignature`，比较为常数时间，输入不合法返回 `false`。不从根入口导出，原因是根入口面向浏览器，`node:crypto` 不能进入其中。服务端发送端保持 `signWebhook`，并把 HTTP 工具的内联签名抽成 `signHttpToolRequest`，由传输层共用。
+- 契约测试 `tests/sdk-signature-contract.test.ts`：用服务端真实签名函数签名，再由 SDK 验证；覆盖密钥错误、字段篡改、截断、大小写、重复头、缺失头、时间窗口边界、路径换行与随机正文。`http-transport` 测试改为断言线上签名等于共享签名函数的输出。
+- 白名单移除 `verifyWebhookSignature` 条目。`verifyHttpToolSignature` 原本不在白名单，SDK 中由契约测试引用。
+- 文档：[TypeScript SDK](../reference/sdk-typescript.md#接收方验签) 新增接收方验签说明，[Webhook 参考](../reference/webhooks.md#签名验证) 指向 SDK 辅助函数。
 
 ## 第五轮批次一：零引用门禁规则二扩至全部公开入口与无争议死项（2026-12-05）
 

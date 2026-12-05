@@ -65,24 +65,6 @@ export type ContextBudgetDecision =
       requiredTokens: number;
     }>;
 
-export interface RecordedContextBudgetIdentity {
-  readonly modelId: string;
-  readonly compatibilityHash: Sha256Digest;
-  readonly contextWindow: number;
-  readonly policyHash: Sha256Digest;
-}
-
-export type ContextBudgetCompatibilityDecision =
-  | Readonly<{ outcome: "compatible" }>
-  | Readonly<{
-      outcome: "rebuild_required";
-      reason:
-        | "model_changed"
-        | "context_window_shrunk"
-        | "model_compatibility_changed"
-        | "policy_changed";
-    }>;
-
 const FALLBACK_TOKENIZER: TokenizerPort = Object.freeze({
   identity: "utf8-byte-upper-bound-v1",
   countTokens(text: string): number {
@@ -199,27 +181,6 @@ export function deriveModelAwareContextBudgetPolicy(
     toolSchemaDigest: digest(input.toolSchema),
   };
   return Object.freeze({ ...policyWithoutHash, policyHash: digestCanonical(policyWithoutHash) });
-}
-
-/** recorded 只能来自持久恢复记录，普通预算输入不再接受可伪造 previous。 */
-export function compareRecordedContextBudget(
-  recorded: RecordedContextBudgetIdentity,
-  current: ContextBudgetPolicy,
-): ContextBudgetCompatibilityDecision {
-  if (!Number.isSafeInteger(recorded.contextWindow) || recorded.contextWindow <= 0)
-    throw new TypeError("持久模型窗口无效");
-  if (recorded.modelId !== current.model.modelId)
-    return Object.freeze({ outcome: "rebuild_required", reason: "model_changed" });
-  if (current.model.contextWindow < recorded.contextWindow)
-    return Object.freeze({ outcome: "rebuild_required", reason: "context_window_shrunk" });
-  if (recorded.compatibilityHash !== current.model.compatibilityHash)
-    return Object.freeze({
-      outcome: "rebuild_required",
-      reason: "model_compatibility_changed",
-    });
-  if (recorded.policyHash !== current.policyHash)
-    return Object.freeze({ outcome: "rebuild_required", reason: "policy_changed" });
-  return Object.freeze({ outcome: "compatible" });
 }
 
 interface AtomicGroup {

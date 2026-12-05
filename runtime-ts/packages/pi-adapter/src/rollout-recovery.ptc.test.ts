@@ -6,18 +6,34 @@ import {
   fauxToolCall,
   InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
-import type { RolloutCompatibilityIdentity } from "@hoox/domain";
 import { FakeSandboxHandle } from "@hoox/sandbox/testing";
 import { describe, expect, it, vi } from "vitest";
 import {
   bindTrustedPiModelContextCapability,
   type CreateSafePiSessionOptions,
+  createSafePiSession,
   deriveSafePiSessionCompatibility,
   ModelContinuationRejectedError,
 } from "./pi-session.js";
-import { recoverSafePiSession } from "./rollout-recovery.js";
+import {
+  projectLoadedRuntimeRecovery,
+  type RuntimeRolloutLoadRecoveryResult,
+} from "./rollout-recovery.js";
 
 type SessionOptions = Omit<CreateSafePiSessionOptions, "rolloutProjection">;
+
+/** 与生产装配同一路径：PG 事实先经 projectLoadedRuntimeRecovery 投影，未配对工具在创建 Pi 前停止。 */
+async function sessionFromLoaded(
+  options: SessionOptions,
+  recovered: Extract<RuntimeRolloutLoadRecoveryResult, { outcome: "loaded" }>,
+) {
+  const projected = projectLoadedRuntimeRecovery(recovered);
+  if (projected.outcome !== "ready") return projected;
+  return {
+    outcome: "session_created" as const,
+    controller: await createSafePiSession({ ...options, rolloutProjection: projected.projection }),
+  };
+}
 
 async function harness() {
   const faux = fauxProvider({
@@ -115,13 +131,10 @@ describe("PTC Session 恢复安全选项", () => {
           return fauxAssistantMessage("不应继续请求模型");
         },
       ]);
-      const result = await recoverSafePiSession({
-        ...options,
-        loadRecovery: async (current) => ({
-          outcome: "loaded",
-          recordedCompatibility: current,
-          tail: [],
-        }),
+      const result = await sessionFromLoaded(options, {
+        outcome: "loaded",
+        recordedCompatibility: deriveSafePiSessionCompatibility(options),
+        tail: [],
       });
       expect(result.outcome).toBe("session_created");
       if (result.outcome !== "session_created") throw new Error("未创建恢复 Session");
@@ -200,12 +213,11 @@ describe("PTC Session 恢复安全选项", () => {
             return fauxAssistantMessage("恢复完成");
           },
         ]);
-        const loadRecovery = vi.fn(async (current: RolloutCompatibilityIdentity) => {
-          expect(current).toEqual(expected);
-          return { outcome: "loaded" as const, recordedCompatibility: expected, tail: [] };
+        const result = await sessionFromLoaded(options, {
+          outcome: "loaded",
+          recordedCompatibility: expected,
+          tail: [],
         });
-        const result = await recoverSafePiSession({ ...options, loadRecovery });
-        expect(loadRecovery).toHaveBeenCalledTimes(1);
         expect(result.outcome).toBe("session_created");
         if (result.outcome !== "session_created") throw new Error("未创建恢复 Session");
         try {

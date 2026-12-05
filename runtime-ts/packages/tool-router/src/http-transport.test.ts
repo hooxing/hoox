@@ -13,7 +13,7 @@ import { ExternalToolTransportError, type ExternalToolTransport } from "@hoox/ru
 import {
   createHttpExternalToolTransport,
   deriveHttpToolSigningKey,
-  verifyHttpToolSignature,
+  signHttpToolRequest,
 } from "./http-external-tool.js";
 
 // 真实 TLS 夹具：证书在测试期间由 openssl 临时生成，仓库中不保存任何私钥。
@@ -187,17 +187,22 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     expect(received.servername).toBe("localhost");
     expect(received.req.headers.host).toBe(`localhost:${fixture.port}`);
     expect(received.req.url).toBe("/api?fixed=1&q=hello+world");
+    const signature = String(received.req.headers["x-hoox-signature"]);
+    expect(signature).toMatch(/^v1=[0-9a-f]{64}$/u);
+    // 线上签名必须等于发送端共享签名函数的输出；接收方验签契约见 runtime-ts 外的 tests/sdk-signature-contract.test.ts。
     expect(
-      verifyHttpToolSignature({
+      signHttpToolRequest({
         key: deriveHttpToolSigningKey(credential, tool.toolVersionId),
+        timestamp: String(received.req.headers["x-hoox-timestamp"]),
         method: "GET",
         path: received.req.url ?? "",
         body: received.body,
-        headers: received.req.headers,
+        idempotencyKey: String(received.req.headers["x-hoox-idempotency-key"]),
+        identities: ["x-hoox-tenant", "x-hoox-end-user", "x-hoox-thread", "x-hoox-run"].map(
+          (name) => String(received.req.headers[name]),
+        ),
       }),
-    ).toBe(true);
-    const signature = String(received.req.headers["x-hoox-signature"]);
-    expect(signature).toMatch(/^v1=[0-9a-f]{64}$/u);
+    ).toBe(signature.slice(3));
     expect(result.authMaterial).toEqual([
       signature.slice(3),
       received.req.headers["x-hoox-timestamp"],
@@ -210,34 +215,6 @@ describe("HTTP Transport（真实 HTTPS）", () => {
       .digest("hex");
     expect(received.req.headers["x-hoox-tenant"]).toMatch(/^[0-9a-f]{64}$/u);
     expect(received.req.headers["x-hoox-tenant"]).not.toBe(guessed);
-  });
-
-  it("改写幂等键、身份头或超出时间窗口后验签失败", async () => {
-    const fixture = await startServer(json(200, { ok: true }));
-    await transport().invoke(invocation(fixture.port));
-    const [received] = fixture.requests;
-    if (!received) throw new Error("missing request");
-    const base = {
-      key: deriveHttpToolSigningKey(credential, tool.toolVersionId),
-      method: "GET",
-      path: received.req.url ?? "",
-      body: received.body,
-    };
-    for (const [name, value] of [
-      ["x-hoox-idempotency-key", "other-key"],
-      ["x-hoox-end-user", "0".repeat(64)],
-      ["x-hoox-run", "1".repeat(64)],
-    ] as const)
-      expect(
-        verifyHttpToolSignature({ ...base, headers: { ...received.req.headers, [name]: value } }),
-      ).toBe(false);
-    expect(
-      verifyHttpToolSignature({
-        ...base,
-        headers: received.req.headers,
-        nowMs: Number(received.req.headers["x-hoox-timestamp"]) + 300_001,
-      }),
-    ).toBe(false);
   });
 
   it("证书不匹配原域名时在写出前失败", async () => {

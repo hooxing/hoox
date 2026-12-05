@@ -1,4 +1,4 @@
-import type { ExternalToolVersion, Sha256Digest } from "@hoox/domain";
+import type { ExternalToolVersion } from "@hoox/domain";
 
 import type { ExecutionFence } from "./ports.js";
 
@@ -89,37 +89,4 @@ export interface ExternalToolSnapshotReader {
     readonly fence: ExecutionFence;
     readonly toolVersionIds: readonly string[];
   }): Promise<readonly ExternalToolRuntimeSnapshot[]>;
-}
-
-export interface ExternalToolReconciliationFacts {
-  readonly toolVersionId: string;
-  readonly argsDigest: Sha256Digest;
-  readonly idempotencyKey: string;
-  readonly idempotent: boolean;
-}
-
-export interface ExternalToolReconciliationPort {
-  authorizeRetry(
-    input: ExternalToolReconciliationFacts,
-  ): Promise<"authorized" | "unknown" | "mismatch" | "not_idempotent">;
-}
-
-export interface ExternalToolUnknownCallReader {
-  readUnknownCall(callId: string): Promise<ExternalToolReconciliationFacts | undefined>;
-}
-
-/** 将显式对账输入与 durable 原调用事实逐字段比较；不相符时绝不签发重试授权。 */
-export async function validateExternalToolRetry(input: {
-  readonly callId: string;
-  readonly requested: ExternalToolReconciliationFacts;
-  readonly reader: ExternalToolUnknownCallReader;
-}): Promise<"authorized" | "unknown" | "mismatch" | "not_idempotent"> {
-  const persisted = await input.reader.readUnknownCall(input.callId);
-  if (!persisted) return "unknown";
-  if (!persisted.idempotent || !input.requested.idempotent) return "not_idempotent";
-  return persisted.toolVersionId === input.requested.toolVersionId &&
-    persisted.argsDigest === input.requested.argsDigest &&
-    persisted.idempotencyKey === input.requested.idempotencyKey
-    ? "authorized"
-    : "mismatch";
 }

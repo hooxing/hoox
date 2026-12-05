@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  verifyWebhookSignature,
+  signWebhook,
   type ClaimedWebhookDelivery,
   type WebhookSendStart,
   type WebhookSettlement,
@@ -186,15 +186,15 @@ describe("Webhook 发送", () => {
     expect(request?.servername).toBe("hooks.example.test");
     expect(request?.req.url).toBe("/hook?team=a");
     const headers = request?.req.headers ?? {};
-    expect(
-      verifyWebhookSignature(
+    // 接收方验签由 @hoox/sdk/verify 契约测试覆盖；此处固定派发器确实用服务端签名函数签名。
+    expect(headers["x-hoox-signature"]).toBe(
+      signWebhook(
         secret,
         String(headers["x-hoox-timestamp"]),
         String(headers["x-hoox-event-id"]),
         request?.body ?? Buffer.alloc(0),
-        String(headers["x-hoox-signature"]),
       ),
-    ).toBe(true);
+    );
   });
 
   it("每次投递新建连接，不复用共享连接池", async () => {

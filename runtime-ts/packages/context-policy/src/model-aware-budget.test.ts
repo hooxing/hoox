@@ -1,7 +1,6 @@
 import { sha256Digest } from "@hoox/domain";
 import { describe, expect, it } from "vitest";
 import {
-  compareRecordedContextBudget,
   decideModelAwareContextBudget,
   deriveModelAwareContextBudgetPolicy,
 } from "./model-aware-budget.js";
@@ -73,40 +72,6 @@ describe("模型感知 Context Budget", () => {
     expect(atom).toMatchObject({
       outcome: "context_too_large",
       reason: "single_atomic_entry_exceeds_budget",
-    });
-  });
-
-  it("模型切换、缩窗和策略变化返回 rebuild_required，且相同输入跨重启稳定", () => {
-    const first = decideModelAwareContextBudget(base());
-    expect(first.outcome).toBe("ready");
-    if (first.outcome !== "ready") return;
-    const previous = {
-      modelId: MODEL.modelId,
-      compatibilityHash: MODEL.compatibilityHash,
-      contextWindow: MODEL.contextWindow,
-      policyHash: first.policy.policyHash,
-    };
-    expect(compareRecordedContextBudget(previous, first.policy)).toEqual({ outcome: "compatible" });
-    const shrunk = decideModelAwareContextBudget({
-      ...base(),
-      model: { ...MODEL, contextWindow: 9_000 },
-    });
-    if (shrunk.outcome !== "ready") throw new Error("测试模型预算未就绪");
-    expect(compareRecordedContextBudget(previous, shrunk.policy)).toMatchObject({
-      outcome: "rebuild_required",
-      reason: "context_window_shrunk",
-    });
-    expect(
-      compareRecordedContextBudget({ ...previous, modelId: "other" }, first.policy),
-    ).toMatchObject({
-      outcome: "rebuild_required",
-      reason: "model_changed",
-    });
-    const changed = decideModelAwareContextBudget({ ...base(), recoveryMarginRatio: 0.1 });
-    if (changed.outcome !== "ready") throw new Error("测试策略预算未就绪");
-    expect(compareRecordedContextBudget(previous, changed.policy)).toMatchObject({
-      outcome: "rebuild_required",
-      reason: "policy_changed",
     });
   });
 

@@ -9922,6 +9922,29 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(released.reference.rows[0]?.state).toBe("released");
   });
 
+  it("未过期的 claim 与工作区写租约不能被恢复协调器清理", async () => {
+    const f = await fixture(`recover-active-${suffix}`);
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "active-recovery-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("claim 失败");
+    await expect(
+      persistence.recoverExpiredAttempt({ scope: f.scope, decision: "safe_fail" }),
+    ).resolves.toBe("not_expired");
+    const lease = await withTenantTransaction(runtime, { tenantId: f.scope.tenantId }, (client) =>
+      client.query<{ root_run_id: string; epoch: string }>(
+        `SELECT root_run_id, epoch::text AS epoch FROM workspace_write_leases
+          WHERE tenant_id=$1 AND workspace_id=$2`,
+        [f.scope.tenantId, f.scope.workspaceId],
+      ),
+    );
+    expect(lease.rows).toEqual([
+      { root_run_id: f.scope.rootRunId, epoch: String(claimed.fence.workspaceLease.epoch) },
+    ]);
+  });
+
   it("租约过期由恢复协调器收敛，普通 claim 不越过 running Run", async () => {
     const f = await fixture(`recover-${suffix}`);
     await subscribeWebhook(f, ["run.failed"]);

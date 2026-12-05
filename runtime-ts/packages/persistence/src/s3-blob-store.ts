@@ -68,6 +68,8 @@ export interface CreateS3BlobStoreConfig extends S3BlobStoreConfig {
   readonly accessKeyId?: string;
   readonly secretAccessKey?: string;
   readonly forcePathStyle?: boolean;
+  /** 维护任务的 HEAD/COPY/DELETE 截止时间，覆盖整个 SDK 请求及其重试。 */
+  readonly retentionRequestTimeoutMs?: number;
 }
 
 export interface S3ObjectMetadata {
@@ -430,6 +432,7 @@ export class S3BlobStore implements BlobStore {
       }
     } catch (error) {
       await this.completePromotionOutcome(scope, execution, "unknown");
+      if (error instanceof S3RetentionRequestTimeoutError) throw error;
       try {
         if (await this.resolveWriteResult(destinationKey, stable, error, options?.signal)) {
           await this.completePromotionOutcome(scope, execution, "succeeded");
@@ -927,6 +930,7 @@ function createAwsObjectClient(config: CreateS3BlobStoreConfig): S3ObjectClient 
     () => (evaluationClient ??= new S3Client({ ...clientConfig, maxAttempts: 1 })),
     config.bucket,
     resolveS3ConditionalWrite(config),
+    config.retentionRequestTimeoutMs,
     isOssEndpoint(config.endpoint) ||
       isOssEndpoint(config.publicEndpoint) ||
       config.conditionalWrite === "oss-forbid-overwrite",
@@ -950,8 +954,34 @@ class AwsS3ObjectClient implements S3ObjectClient {
     private readonly evaluationClient: () => S3Client,
     private readonly bucket: string,
     private readonly conditionalWrite: S3ConditionalWrite,
+    private readonly retentionRequestTimeoutMs: number | undefined,
     private readonly ossCompatibility: boolean,
   ) {}
+
+  private async retentionRequest<T>(
+    send: (signal?: AbortSignal) => Promise<T>,
+    callerSignal?: AbortSignal,
+  ): Promise<T> {
+    if (this.retentionRequestTimeoutMs === undefined) return send(callerSignal);
+    const controller = new AbortController();
+    const signal =
+      callerSignal === undefined
+        ? controller.signal
+        : AbortSignal.any([controller.signal, callerSignal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new S3RetentionRequestTimeoutError();
+        reject(error);
+        controller.abort(error);
+      }, this.retentionRequestTimeoutMs);
+    });
+    try {
+      return await Promise.race([send(signal), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async put(input: S3PutObjectInput, signal?: AbortSignal): Promise<void> {
     try {
@@ -1006,10 +1036,13 @@ class AwsS3ObjectClient implements S3ObjectClient {
   async head(key: string, signal?: AbortSignal): Promise<S3ObjectMetadata | undefined> {
     try {
       const command = new HeadObjectCommand({ Bucket: this.bucket, Key: key });
-      const result =
-        signal === undefined
-          ? await this.client.send(command)
-          : await this.client.send(command, { abortSignal: signal });
+      const result = await this.retentionRequest(
+        (requestSignal) =>
+          requestSignal === undefined
+            ? this.client.send(command)
+            : this.client.send(command, { abortSignal: requestSignal }),
+        signal,
+      );
       const sha256 = result.Metadata?.sha256;
       if (
         result.ContentLength === undefined ||
@@ -1067,8 +1100,13 @@ class AwsS3ObjectClient implements S3ObjectClient {
         MetadataDirective: "COPY",
         CacheControl: "private, no-store",
       });
-      if (signal === undefined) await this.client.send(command);
-      else await this.client.send(command, { abortSignal: signal });
+      await this.retentionRequest(
+        (requestSignal) =>
+          requestSignal === undefined
+            ? this.client.send(command)
+            : this.client.send(command, { abortSignal: requestSignal }),
+        signal,
+      );
     } catch (error) {
       throw awsOperationError(error, true);
     }
@@ -1076,7 +1114,12 @@ class AwsS3ObjectClient implements S3ObjectClient {
 
   async delete(key: string): Promise<void> {
     try {
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      const command = new DeleteObjectCommand({ Bucket: this.bucket, Key: key });
+      await this.retentionRequest((signal) =>
+        signal === undefined
+          ? this.client.send(command)
+          : this.client.send(command, { abortSignal: signal }),
+      );
     } catch (error) {
       throw awsOperationError(error, true);
     }
@@ -1144,7 +1187,14 @@ function normalizeWriteError(error: unknown, message: string): BlobStoreError {
   return new BlobStoreError("BLOB_RESULT_UNKNOWN", message, { result: "unknown", cause: error });
 }
 
+class S3RetentionRequestTimeoutError extends BlobStoreError {
+  constructor() {
+    super("BLOB_RESULT_UNKNOWN", "保留任务对象存储请求超时", { result: "unknown" });
+  }
+}
+
 function awsOperationError(error: unknown, mutating: boolean): BlobStoreError {
+  if (error instanceof S3RetentionRequestTimeoutError) return error;
   const statusCode = awsStatusCode(error);
   if (isS3ObjectAlreadyExists(error)) {
     return new BlobStoreError("BLOB_PRECONDITION_FAILED", "对象条件写入未满足", {
@@ -1247,6 +1297,8 @@ async function deleteAndResolve(client: S3ObjectClient, key: string): Promise<vo
   try {
     await client.delete(key);
   } catch (error) {
+    // 已领取的清理项按原有持久化协议重试，不能用第二个请求掩盖超时。
+    if (error instanceof S3RetentionRequestTimeoutError) throw error;
     try {
       // 只有明确 NotFound 才能把删除收敛为成功；HEAD 故障仍表示删除结果未知。
       if ((await client.head(key)) === undefined) {

@@ -34,6 +34,10 @@ import {
   type S3ConditionalWrite,
 } from "@hoox/persistence/blob";
 import {
+  PgSchedulerRetentionHealth,
+  schedulerRetentionStorageScope,
+} from "@hoox/persistence/maintenance";
+import {
   createPostgresPool,
   PgTeamRuntimeAccess,
   probePostgres,
@@ -122,6 +126,7 @@ import { DeliverFileToolRouterFactory } from "@hoox/tool-router";
 import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
+import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
 import { installModelWireFetchInstrumentation, ModelWireTraceSession } from "./model-wire-trace.js";
 import { createPgDurableObservationSession } from "./pg-observation-assembly.js";
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
@@ -561,10 +566,6 @@ export function parseWorkerProcessEnvironment(
   if (maxOutputTokens > contextWindow) {
     throw new TypeError("MODEL_MAX_OUTPUT_TOKENS 不能大于 MODEL_CONTEXT_WINDOW");
   }
-  // raw prompt/SSE 的保留清理消费者尚未随本 Worker 部署；production 不能留下无界敏感引用。
-  if (parsed.runtimeEnvironment === "production" && wireTraceEnabled) {
-    throw new TypeError("MODEL_WIRE_TRACE_ENABLED 在 production 需要已部署保留清理消费者");
-  }
   const compactionEnabled = parsed.values.THREAD_CONTEXT_COMPACTION_ENABLED ?? true;
   const sandboxSessionReuseEnabled = parsed.values.THREAD_SANDBOX_SESSION_REUSE_ENABLED ?? true;
   const historyFilesystemEnabled = parsed.values.HISTORY_FILESYSTEM_ENABLED ?? false;
@@ -925,6 +926,7 @@ async function assembleWorkerRuntime(
     maxConnections: 2,
   });
   let telemetry: WorkerTelemetry | undefined;
+  let retentionGate: ModelWireRetentionGate | undefined;
   try {
     if (configuration.telemetry !== undefined) {
       telemetry = await assembleWorkerTelemetry(configuration.telemetry);
@@ -965,6 +967,20 @@ async function assembleWorkerRuntime(
       new DurableTraceBlobPersistenceAdapter(blobRepository, blobs),
       configuration.threadContext.inlineBodyMaxBytes,
     );
+    if (configuration.model.wireTraceEnabled) {
+      const retentionHealth = new PgSchedulerRetentionHealth(
+        pool,
+        schedulerRetentionStorageScope(configuration.objectStorage, RUNTIME_BLOB_OBJECT_PREFIX),
+      );
+      retentionGate = new ModelWireRetentionGate(
+        () => retentionHealth.freshForMs(),
+        (status) => {
+          if (status === "ready") console.info("模型原始请求诊断已启用：Scheduler 保留心跳有效");
+          else console.warn(`模型原始请求诊断已暂停：Scheduler 保留心跳 ${status}`);
+        },
+      );
+      await retentionGate.start();
+    }
     const createModelWireTraceSession = (baseUrl: string) =>
       new ModelWireTraceSession(
         withDevelopmentProjectModelWireTraceMirror(
@@ -978,6 +994,7 @@ async function assembleWorkerRuntime(
         ),
         configuration.model.wireTraceMaxBytes,
         baseUrl,
+        () => retentionGate?.canCapture() === true,
       );
     const modelWireTraces = assembleModelWireTraceIfEnabled(configuration.model.wireTraceEnabled, {
       installFetchInstrumentation: installModelWireFetchInstrumentation,
@@ -1496,7 +1513,7 @@ async function assembleWorkerRuntime(
       stopAccepting: async () => {
         loop.stopAccepting();
         shutdown.request();
-        await dispatchWakeListener.close();
+        await Promise.all([retentionGate?.close(), dispatchWakeListener.close()]);
         await loop.drain();
         await titleConsumer.close();
       },
@@ -1519,6 +1536,7 @@ async function assembleWorkerRuntime(
       ]),
     });
   } catch (error) {
+    await retentionGate?.close();
     await Promise.all([
       telemetry?.close(),
       pool.end().catch(() => undefined),

@@ -1,3 +1,9 @@
+## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
+
+- 主人确认接入两项 Scheduler 周期任务后允许生产开启原始请求诊断。墓碑永久保留，模型请求按写入时的到期时间回收，原始请求访问控制与采集范围不变。
+- 复用 Scheduler 的目录与 Runtime 身份，迁移 `0081_scheduler_retention_directory` 只新增 Tenant ID 投影。两项任务无单独开关；迁移 `0082_scheduler_retention_heartbeats` 保存目录角色写入、Runtime 只读的同存储心跳。Worker 未验证两项有效心跳时不采集原始请求；生产启用顺序见[诊断配置](../reference/configuration.md#诊断)。
+- 两项保留任务已具备生产调用，移除零引用门禁中的四条候选白名单。真实 PostgreSQL＋MinIO 套件覆盖两 Scheduler 实例、退役键清扫与重跑幂等、到期记录和正文删除、未到期数据保留及目录角色隔离；生产 Worker 入口测试覆盖启用诊断后启动消费。
+
 ## 第四轮批次一：可直接安全实施的四项（2026-12-05）
 
 - 以 `origin/main@bc160c83`（PR #237 合并后）为基线，依据第四轮扫描报告第二节 2.1(b)、2.2(e)、(f) 与第四节建议 1、3、4 执行。第四节建议 2（模型线路追踪闸门文档）由主人决定另行处理，本批不改文档。
@@ -6,6 +12,13 @@
 - 平台角色：持久层 `requireRole`、`resolveRole` 与 admin-web 的 `getPublicationAccess` 角色类型改用 `@hoox/protocol` 的 `SkillPlatformRole`。前端需要该类型，因此保留 `SkillPlatformRoleSchema`。`@hoox/skill` 的 `SkillPublicationRole` 仍是领域端口类型，未改动。
 - 门禁白名单移除 `ExternalToolAdminProjection`、`PgExternalToolRegistry`、`readRunSkillSnapshot`、`SkillPlatformRoleSchema` 与 `SkillPlatformRole` 五项。
 - 文档：`docs/architecture/adr/0004-external-tool-version-write.md` 删去对旧入口的现行描述。
+
+## 架构治理第四轮 批次一：删除工作区写租约领域函数（D09，2026-12-05）
+
+- 以 `origin/main@bc160c83` 为基线，依据第四轮只读扫描报告 2.1(a) 与第四节 D-c（主人 2026-12-05 批准“核对后删除”）执行。删除 `domain/src/content.ts` 的 `acquireWorkspaceLease`、`renewWorkspaceLease`、`releaseWorkspaceLease`、`expireWorkspaceLease`、`prepareWorkspaceRevision` 及其私有辅助函数，同时移除零引用门禁白名单中对应的 5 项；新增 1 项测试接缝白名单 `rehydrateWorkspaceRevision`（WorkspaceRevision 的快照恢复入口，夹具据此构造版本提交命令，生产无读取路径）。
+- 更正扫描报告：报告称“五个领域函数无调用”仅对生产代码成立。这些函数还被 `agent-worker` 的测试替身（`testing/fakes.ts`）、领域单元测试与 `postgres-core` 集成夹具引用。替身与夹具已改为经持久化快照入口 `rehydrateWorkspace` 构造，并新增 `rehydrateWorkspaceRevision`（WorkspaceRevision 的 rehydrate 入口，即上一轮记录的前置条件）。`WorkspaceRevisionCommit` 类型仍被持久层端口使用，保留。
+- 等价性核对（规则 → 数据库保护 → 测试）见 PR 说明中的对照表。核对中补充的集成测试：`postgres-core` 新增“有效租约拒绝并发取得、续期、释放后由下一 epoch 重新取得、过期后由新 epoch 接管”，以及“版本提交要求未过期且 epoch 匹配的租约”；`postgres-run-worker` 新增“未过期的 claim 与工作区租约不能被恢复协调器清理”。
+- 缺口（未修改授权逻辑，见 PR 说明）：恢复路径 `recoverExpiredAttempt` 不直接判断 `workspace_write_leases.expires_at` 是否过期，而是依赖 claim、队列与 writer 的组合条件；若 writer 或队列认领已过期而工作区租约仍有效，恢复会删除仍有效的租约。当前未找到可达路径（续租与认领在同一事务中同步写入），也未复现。复审意见：定为低严重性、生产不可达的观察项，记入 TASKS D09，不改代码。
 
 ## 登录会话拆分：后台独立会话键（F14，2026-12-05）
 

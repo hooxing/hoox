@@ -54,33 +54,9 @@ const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo"
 export const unusedExportAllowlist = Object.freeze([
   Object.freeze({
     path: "runtime-ts/packages/domain/src/content.ts",
-    name: "acquireWorkspaceLease",
+    name: "rehydrateWorkspaceRevision",
     reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "renewWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "releaseWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "expireWorkspaceLease",
-    reason:
-      "工作区写入租约规则属于授权语义；生产真实状态在持久层 workspace_write_leases SQL 中，需核对等价保护后再决定删除（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/content.ts",
-    name: "prepareWorkspaceRevision",
-    reason:
-      "工作区修订准备属于写入授权链路的一部分，与租约规则一并需核对持久层等价保护（需核对）。目前仅由测试夹具与测试文件引用",
+      "测试接缝：postgres-core 集成夹具据此从快照恢复 WorkspaceRevision，以构造版本提交命令（替代已删除的 prepareWorkspaceRevision）。生产版本由持久层 SQL 写入，目前没有生产读取路径需要恢复该实体",
   }),
   Object.freeze({
     path: "runtime-ts/packages/domain/src/external-tool.ts",
@@ -98,29 +74,6 @@ export const unusedExportAllowlist = Object.freeze([
     path: "runtime-ts/packages/sdk/src/openapi.generated.ts",
     name: "ErrorEnvelope",
     reason: "公开 SDK 生成类型：sdk 入口以 `export type *` 对外转出该文件，供 SDK 使用方引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/blob-store.ts",
-    name: "StableBlobRetiredTombstoneScrubber",
-    reason:
-      "退役 Blob 墓碑 GC 清扫的端口类型，仅被 S3 实现与 createS3RetiredBlobTombstoneScrubber 引用；生产未接线。删除会使远端退役键无法清扫，需核对是否应接入维护任务（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/s3-blob-store.ts",
-    name: "createS3RetiredBlobTombstoneScrubber",
-    reason:
-      "退役 Blob 墓碑 GC 清扫的 S3 工厂，经 `@hoox/persistence/blob` 公开；生产未接线，仅集成测试使用。与 retired_blob_tombstones 的清扫语义绑定，删除会留下不可清理的远端副本（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
-    name: "PgModelWireTraceCleanupRepository",
-    reason:
-      "模型线路追踪到期清理的持久层实现，承载 TTL 与 staging 恢复语义；生产未接线，仅 Blob 生命周期集成测试使用。删除会使到期数据保留失控，需核对是否应接入维护任务（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
-    name: "PgModelWireTraceCleanupRepositoryOptions",
-    reason: "PgModelWireTraceCleanupRepository 的构造选项类型，与上一项一并保留（需核对）",
   }),
   Object.freeze({
     path: "runtime-ts/packages/persistence/src/pg-evaluation-attachment-proxy.ts",

@@ -307,6 +307,9 @@
             "Run 终态与 Revision 提交竞态按 Run 行锁串行化",
             "相同 parent/revision/epoch 并发提交恰好一个成功",
             "数据库时钟拒绝过期、错误 root Run 和错误 epoch",
+            "工作区写租约取得时拒绝已经过期的到期时间",
+            "工作区写租约：有效租约拒绝并发取得，续期与释放按 epoch 生效，过期后由新 epoch 接管",
+            "工作区版本提交要求持有未过期且 epoch 匹配的写租约",
             "事务中途失败完整回滚",
             "无后台模型时并发首次解析只固化一个部署版本，跨租户不可见且 Runtime 不可改删",
             "升级恢复旧 Run 继承已固定的运行参数引用，新 Run 仍只使用部署值",
@@ -332,7 +335,7 @@
       "files": [
         {
           "file": "postgres-blob-lifecycle.integration.test.ts",
-          "minPassed": 18
+          "minPassed": 19
         }
       ]
     }

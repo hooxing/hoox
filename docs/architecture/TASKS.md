@@ -16,6 +16,7 @@
 | H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
 | H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
 | H5 · 完成（第二轮批次四，收尾见[进展记录](PROGRESS.md)） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 保留 `strict`／`lenient` 两种策略的单源解析，Worker 探测经 `listItemsOnly` 选项接入 | 模型可见字节必须不变；M／中 |
+| 第四轮 D-a／D-b · 完成 | 退役 Blob 的迟到写入缺少清扫消费者，模型原始请求诊断缺少到期清理 | 接入 Scheduler 的周期任务，墓碑永久保留，原始请求按固定到期时间清理；生产诊断默认关闭，启用后须持续验证保留任务心跳 | 运行与部署约束见[诊断配置](../reference/configuration.md#诊断)，验证见[进展记录](PROGRESS.md) |
 | R3-S5 · 完成（第三轮批次三） | 同包逐字相同的纯函数：`shellSingleQuote` 在 Worker 材料化器与资源探测各一份，`normalizedOptionalText` 在 sandbox 的 Cube 与 E2B 配置各一份 | 保留两份／抽同包模块 → `shellSingleQuote` 抽到 `shell-quote.ts` 并补 `sh` 回显测试；`normalizedOptionalText` 抽到 `env-text.ts`，E2B 与冒烟共用 | 注入面单点、行为不变；低／低 |
 | R3-环境 · 完成（第三轮批次三） | 腾讯云 AGS 与 CUBESANDBOX 键在包内解析器和 Worker 入口各有一套，包内解析器生产零调用 | 让入口复用包内解析器 → 不采用，两套语义不同（入口不裁剪、按启用 Provider 条件必填、TTL 缺省 3600、诊断文案不同）；改为生产只留入口一套，包内读取移入仅冒烟使用的 `smoke-env.ts`，生产不导入 | 生产行为不变；低／低，详见下方五问 |
 | R3-边界 · 完成（第三轮批次四） | 宿主机命令边界只靠人工审查：`tool-router` 是唯一允许执行宿主命令的包，但 `apps`／`packages` 的 `child_process` 导入没有门禁（当前无违规） | 保持人工检查／在 `deps:check` 加禁用清单 → 后者；非测试源码（含 `.js`、`.mjs`、`.cjs`）禁止直接导入 `child_process`，白名单三项各写理由：`tool-router`、`build-info.ts`、`generate-types.mjs` | 只覆盖静态导入与字面量动态导入，`require` 与 `createRequire` 不在覆盖范围；低／低，详见 [仓库地图](repository-map.md) |
@@ -83,6 +84,7 @@
 | D06 · 完成（第二轮批次五） | Agent 协作的领域函数（`domain/src/agents.ts`、`agent-turn.ts`）零运行路径，真实状态转换在 `persistence/src/pg-agent-control.ts` SQL 中，与 AGENTS「领域规则放在共享包」原则冲突 | 删除未接线的领域版本并改文档／让持久层调用领域转换 → 主人决定删除领域版本，以持久层 SQL 为唯一来源；文件与测试已删除，文档改为指向持久层 | 决定规则的真实来源；S／低 |
 | D07 · 完成（第三轮批次一） | `domain` 中生产零引用的授权与 Agent 发布规则（团队角色变更、Agent 停用与撤销、API Key 有效性与元数据）与持久层 SQL 重复 | 删除领域版本，以持久层 SQL 为唯一来源 → 只删除已核对等价保护与集成测试的 5 个函数；Owner 撤销、租约与版本提交、Agent 发布、成员创建与团队命名等规则因等价不完整或夹具依赖暂留；成员创建与团队命名已由 D08 处理，其余缺口见[验证记录](PROGRESS.md) | 权限相关；S／低 |
 | D08 · 完成（第三轮批次二）；个人租户 DB 约束不实施 | D07 暂留的领域成员规则：`identity.ts` 的 `createMembership`、`createTeamTenant`、`revokeMembership`、`revokeMembershipForTeamDissolution` 生产零引用；团队名称规则由 API 层与 DB CHECK 执行，领域版本无覆盖测试 | 删除四个生产零引用的领域函数及只为其存在的测试，以持久层 SQL 为唯一来源；团队名称补 API 与 DB 边界测试；团队 Owner 可互相移除或降级、只保护最后一名 Owner，维持持久层现状；工作区租约与 revision 领域函数因 `postgres-core` 夹具依赖暂不动。个人租户成员 DB 约束不实施：目前没有可达的错误写入路径，数据库强制需改表结构（方案 C：冗余租户与用户类型列并用复合外键，涉及 7 处生产插入与测试夹具），代价高于收益；出现新的个人租户成员写入路径时再做方案 C，触发器与 RLS 方案的阻塞见[验证记录](PROGRESS.md) | 删除路径无生产调用方，行为不变；S／低 |
+| D09 · 完成（第四轮批次一，扫描报告 D-c） | `domain/src/content.ts` 的工作区写租约与版本提交函数（`acquire/renew/release/expireWorkspaceLease`、`prepareWorkspaceRevision`）与持久层 SQL 重复；生产零调用，但被测试替身与 `postgres-core` 夹具引用 | 删除领域版本，以持久层 SQL 为唯一来源 → 主人批准删除；替身与夹具改经 `rehydrateWorkspace`／新增的 `rehydrateWorkspaceRevision` 构造；补齐锁冲突、续期、释放、过期接管与版本提交前置条件的集成测试；白名单移除 5 项。恢复路径不直接核对租约到期记为低严重性、生产不可达的观察项（复审意见，不改代码；生产四元组由同一事务原子写入，若单表偏斜则恢复按复合栅栏整体回收，直接给 DELETE 加到期条件会留下孤儿租约）。验证记录见[PROGRESS](PROGRESS.md) | 授权相关；S－M／低（无生产行为变化） |
 
 ## 开工前价值审查
 

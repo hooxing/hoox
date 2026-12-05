@@ -1130,6 +1130,65 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("退役迁移回退重建空结构并可再次升级", async () => {
+    const target = await createIsolatedMigrationTarget("thread_continuity_retirement_replay");
+    try {
+      await migrateUp(target.pool, target.context);
+      const rolledBack = await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 78,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(rolledBack.at(-1)?.version).toBe(78);
+      const restored = await target.pool.query(
+        `SELECT (SELECT count(*)::text FROM tenant_thread_continuity_policies) AS policies,
+                (SELECT count(*)::text FROM thread_context_legacy_anchors) AS anchors,
+                (SELECT count(*)::text FROM thread_continuity_profiles) AS profiles`,
+      );
+      expect(restored.rows[0]).toEqual({ policies: "0", anchors: "0", profiles: "0" });
+      const downAcl = await target.pool.query(
+        `SELECT has_table_privilege($1, 'tenant_thread_continuity_policies', 'SELECT') AS policy_read,
+                has_table_privilege($1, 'thread_context_legacy_anchors', 'SELECT') AS anchor_read,
+                has_table_privilege($1, 'thread_continuity_profiles', 'INSERT') AS profile_write,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'SELECT') AS metric_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'INSERT') AS metric_write,
+                (SELECT NOT convalidated FROM pg_constraint
+                  WHERE conname = 'thread_context_legacy_backfill_items_tenant_id_anchor_id_fkey'
+                    AND connamespace = current_schema()::regnamespace) AS backfill_fk_not_validated`,
+        [target.context.runtimeRole],
+      );
+      expect(downAcl.rows[0]).toEqual({
+        policy_read: true,
+        anchor_read: false,
+        profile_write: true,
+        metric_read: true,
+        metric_write: true,
+        backfill_fk_not_validated: true,
+      });
+
+      const replayed = await migrateUp(target.pool, target.context);
+      expect(replayed.at(-1)?.version).toBe(79);
+      const afterReplay = await target.pool.query(
+        `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', current_schema())) IS NULL AS policies_absent,
+                to_regclass(format('%I.thread_context_legacy_anchors', current_schema())) IS NULL AS anchors_absent,
+                to_regclass(format('%I.thread_continuity_profiles', current_schema())) IS NULL AS profiles_absent,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'SELECT') AS metric_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'INSERT') AS metric_write`,
+        [target.context.runtimeRole],
+      );
+      expect(afterReplay.rows[0]).toEqual({
+        policies_absent: true,
+        anchors_absent: true,
+        profiles_absent: true,
+        metric_read: true,
+        metric_write: true,
+      });
+    } finally {
+      await target.close();
+    }
+  });
+
   it.each([75, 77])("从迁移 %i 升级时删除退役连续性结构", async (cutoff) => {
     const target = await createIsolatedMigrationTarget("retired_thread_continuity");
     const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-continuity-"));

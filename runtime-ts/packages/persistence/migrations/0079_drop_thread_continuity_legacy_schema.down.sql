@@ -63,10 +63,13 @@ CREATE TABLE thread_continuity_profiles (
   )
 );
 
+-- down 只重建空的 anchor 结构；历史回填行可能引用已删除的 anchor。
+-- NOT VALID 避免校验这些既有孤儿行，但仍约束之后新增或更新的行。
 ALTER TABLE thread_context_legacy_backfill_items
   ADD CONSTRAINT thread_context_legacy_backfill_items_tenant_id_anchor_id_fkey
   FOREIGN KEY (tenant_id,anchor_id)
-  REFERENCES thread_context_legacy_anchors(tenant_id,anchor_id) ON DELETE RESTRICT;
+  REFERENCES thread_context_legacy_anchors(tenant_id,anchor_id) ON DELETE RESTRICT
+  NOT VALID;
 
 ALTER TABLE tenant_thread_continuity_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tenant_thread_continuity_policies FORCE ROW LEVEL SECURITY;

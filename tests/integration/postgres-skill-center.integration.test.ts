@@ -741,7 +741,7 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         throw new Error("缺少 Skill 命名空间迁移或退役前迁移");
       if (replayMigrationDirectory === undefined) throw new Error("缺少退役前迁移目录");
 
-      // 0079 的 down 不重建已退役表；本用例使用截止 0078 的历史迁移目录。
+      // 0079 的 down 会重建空结构；本用例在 0078 边界验证 Skill 命名空间回退。
       const migrationSecurity = {
         runtimeRole,
         migratorRole,

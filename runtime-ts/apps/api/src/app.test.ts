@@ -9,9 +9,9 @@ import {
   membershipId,
   type Run,
   rehydrateTenant,
+  renameThread,
   resourceId,
   resourceVersionId,
-  renameThread,
   runId,
   type Tenant,
   type Thread,
@@ -23,34 +23,34 @@ import {
   type Workspace,
   workspaceId,
 } from "@hoox/domain";
+import { createApiKeyToken } from "@hoox/identity";
 import { type BlobStore, BlobStoreError, sha256Hex } from "@hoox/persistence/blob";
 import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
   PersistenceError,
-  UserAppFeatureDisabledError,
   type RenamePersonalThreadCommandPort,
-  type RunReadSnapshot,
   type RunExperienceReadPort,
+  type RunReadSnapshot,
   type TenantBundle,
   type TenantScope,
-  type ThreadListPage,
   type ThreadInputReceiptView,
   type ThreadInputRoutingPort,
+  type ThreadListPage,
+  UserAppFeatureDisabledError,
   type Versioned,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceBody, ModelWireTraceReadPort } from "@hoox/persistence/thread";
+import { DEFAULT_BRANDING } from "@hoox/protocol";
 import {
-  HistoryFileLibraryService,
   type HistoryFileLibraryFile,
+  HistoryFileLibraryService,
   ResourceServiceError,
 } from "@hoox/resource";
+import { type SkillCenterPort, SkillCenterService, type SkillInstallation } from "@hoox/skill";
 import type { FastifyInstance } from "fastify";
-import { SkillCenterService, type SkillCenterPort, type SkillInstallation } from "@hoox/skill";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApiKeyToken } from "@hoox/identity";
 import { type ApiDependencies, createApiApp } from "./app.js";
-import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { createApiCreateCapability } from "./capabilities.js";
 import { createThreadCursorCodec } from "./cursor.js";
 import type {
@@ -5047,6 +5047,28 @@ describe("Fastify API 契约", () => {
       payload: { title: "缺少幂等键" },
     });
     expect(missingIdempotency.statusCode).toBe(400);
+    expect(missingIdempotency.json().error.code).toBe("INVALID_REQUEST");
+    const sharedHeaderCases = [
+      { authorization: "Bearer token-a", "idempotency-key": "bad" },
+      {
+        authorization: "Bearer token-a",
+        "idempotency-key": ["thread-create-key-0001", "thread-create-key-0002"],
+      },
+      {
+        authorization: "Bearer token-a, Bearer token-a",
+        "idempotency-key": "thread-create-key-0001",
+      },
+    ];
+    for (const headers of sharedHeaderCases) {
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        headers,
+        payload: { title: "header contract" },
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+    }
     const cursor = await app.inject({
       method: "GET",
       url: "/v1/threads?cursor=not-a-cursor",

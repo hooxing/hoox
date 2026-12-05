@@ -1,36 +1,41 @@
 import { randomUUID } from "node:crypto";
-import type { AuthContextResolver } from "@hoox/identity/auth";
 import type { UserId } from "@hoox/domain";
-import { headerValues } from "@hoox/process-runtime";
+import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
+  authorizationHeader,
+  headerValues,
+  InvalidRequestHeaderError,
+  requireIdempotencyKey as requireSharedIdempotencyKey,
+} from "@hoox/process-runtime";
+import {
+  type CreateSkillSubmissionRequest,
   CreateSkillSubmissionRequestSchema,
   CreateSkillSubmissionSuccessEnvelopeSchema,
   createErrorEnvelope,
   ErrorEnvelopeSchema,
   IdSchema,
+  type PublishSkillSubmissionRequest,
   PublishSkillSubmissionRequestSchema,
   PublishSkillSubmissionSuccessEnvelopeSchema,
+  type ReviewSkillSubmissionRequest,
   ReviewSkillSubmissionRequestSchema,
   ReviewSkillSubmissionSuccessEnvelopeSchema,
+  type RevokeSkillSubmissionRequest,
   RevokeSkillSubmissionRequestSchema,
   RevokeSkillSubmissionSuccessEnvelopeSchema,
   SkillSubmissionPageSuccessEnvelopeSchema,
   SkillSubmissionSuccessEnvelopeSchema,
+  type SubmitSkillSubmissionRequest,
   SubmitSkillSubmissionRequestSchema,
   SubmitSkillSubmissionSuccessEnvelopeSchema,
-  type CreateSkillSubmissionRequest,
-  type PublishSkillSubmissionRequest,
-  type ReviewSkillSubmissionRequest,
-  type RevokeSkillSubmissionRequest,
-  type SubmitSkillSubmissionRequest,
 } from "@hoox/protocol";
 import {
   DEFAULT_SKILL_PUBLICATION_COMPATIBILITY,
   type SkillPublicationService,
   SkillServiceError,
 } from "@hoox/skill";
+import { type Static, Type } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { Type, type Static } from "@sinclair/typebox";
 
 const strict = { additionalProperties: false } as const;
 const SubmissionPathSchema = Type.Object({ submissionId: IdSchema }, strict);
@@ -258,12 +263,23 @@ function requireJson(request: FastifyRequest): void {
 }
 
 function requireIdempotencyKey(request: FastifyRequest): string {
-  const value = singleHeader(request, "idempotency-key");
-  if (value === undefined) throw new AdminApiFailure("bad_request");
-  return value;
+  try {
+    return requireSharedIdempotencyKey(request);
+  } catch (error) {
+    if (error instanceof InvalidRequestHeaderError) throw new AdminApiFailure("bad_request");
+    throw error;
+  }
 }
 
 function singleHeader(request: FastifyRequest, name: string): string | undefined {
+  if (name === "authorization") {
+    try {
+      return authorizationHeader(request);
+    } catch (error) {
+      if (error instanceof InvalidRequestHeaderError) throw new AdminApiFailure("bad_request");
+      throw error;
+    }
+  }
   const values = headerValues(request, name);
   if (values.length > 1) throw new AdminApiFailure("bad_request");
   return values[0];

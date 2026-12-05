@@ -1,3 +1,9 @@
+## 后台请求头与幂等键收口（H4，2026-12-05）
+
+- `process-runtime` 是幂等键格式与必需校验的单一事实源，三个 API 均使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复值在后台 API 统一拒绝，返回 400；这是已接受的可见行为变化。
+- 所有重复正则副本已删除，静态门禁 `pnpm idempotency-key:check` 禁止在共享实现外重新声明幂等键格式。API 错误类型仍由各入口映射。
+- 回归契约覆盖三个 API 对重复 Authorization、重复／缺失／畸形 Idempotency-Key 的 `400 INVALID_REQUEST`，以及协议 Schema 与执行校验的逐字模式及合法／非法样例一致性。定向 API、Skill、Persistence、Resource、Protocol 与 process-runtime 单测通过；`format:check`、`lint`（仅既有提示）、`typecheck`、`deps:check`、`api:openapi:check` 通过。
+
 # 架构治理验证记录
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。

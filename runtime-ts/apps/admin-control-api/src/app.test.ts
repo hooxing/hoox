@@ -987,6 +987,32 @@ describe("后台控制 API", () => {
       expect.not.objectContaining({ reason: expect.anything() }),
     );
     expect(response.body).not.toContain("apiKey");
+    for (const headers of [
+      {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "bad",
+      },
+      {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": ["control-create-contract-0001", "control-create-contract-0002"],
+      },
+      {
+        authorization: "Bearer admin, Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "control-create-contract-0001",
+      },
+    ]) {
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/v1/admin/control/model-providers",
+        headers,
+        payload: { ...configuration, apiKey: "placeholder-key" },
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+    }
     await app.close();
   });
 

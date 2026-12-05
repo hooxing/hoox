@@ -1,11 +1,11 @@
+import { isoTimestamp, type UserId, userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
-import { isoTimestamp, userId, type UserId } from "@hoox/domain";
 import {
-  SkillPublicationService,
   type SkillPublicationAuthorizationPort,
   type SkillPublicationCommandResult,
   type SkillPublicationPort,
   type SkillPublicationRole,
+  SkillPublicationService,
   type SkillPublicationStatus,
   type SkillPublicationSubmission,
 } from "@hoox/skill";
@@ -364,6 +364,33 @@ describe("Skill 管理 API", () => {
       payload: createPayload,
     });
     expect(missingKey.statusCode).toBe(400);
+    expect(missingKey.json().error.code).toBe("INVALID_REQUEST");
+    for (const headers of [
+      {
+        authorization: "Bearer publisher",
+        "content-type": "application/json",
+        "idempotency-key": "bad",
+      },
+      {
+        authorization: "Bearer publisher",
+        "content-type": "application/json",
+        "idempotency-key": ["skill-admin-contract-0001", "skill-admin-contract-0002"],
+      },
+      {
+        authorization: "Bearer publisher, Bearer publisher",
+        "content-type": "application/json",
+        "idempotency-key": "skill-admin-contract-0001",
+      },
+    ]) {
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/v1/admin/skill-submissions",
+        headers,
+        payload: createPayload,
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+    }
 
     const forbidden = await app.inject({
       method: "POST",

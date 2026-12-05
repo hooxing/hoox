@@ -1,5 +1,6 @@
-import { digestCanonical } from "@hoox/domain";
 import type { UserId } from "@hoox/domain";
+import { digestCanonical } from "@hoox/domain";
+import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import { SkillServiceError, skillInvariant } from "./errors.js";
 import type {
   SkillNamespace,
@@ -16,7 +17,6 @@ import { validateSkillPublicationPackage } from "./publishing-package.js";
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
 const namespacePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/u;
-const idempotencyKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 
 export class SkillPublicationService {
   constructor(
@@ -280,7 +280,7 @@ function assertVersionToken(value: number, message: string): void {
 }
 
 function assertIdempotencyKey(value: string): void {
-  skillInvariant(idempotencyKeyPattern.test(value), "INVALID_REQUEST", "幂等键无效");
+  skillInvariant(isValidIdempotencyKey(value), "INVALID_REQUEST", "幂等键无效");
 }
 
 function assertReason(value: string | undefined, message: string): asserts value is string {

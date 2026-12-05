@@ -1,18 +1,21 @@
+import {
+  InvalidRequestHeaderError,
+  requireIdempotencyKey as requireSharedIdempotencyKey,
+} from "@hoox/process-runtime";
 import type { FastifyRequest } from "fastify";
 import { ApiFailure } from "./service.js";
-
-const idempotencyKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 
 export function requestId(request: FastifyRequest): string {
   return String(request.id);
 }
 
 export function requireIdempotencyKey(request: FastifyRequest): string {
-  const value = request.headers["idempotency-key"];
-  if (typeof value !== "string" || !idempotencyKeyPattern.test(value)) {
-    throw new ApiFailure("bad_request");
+  try {
+    return requireSharedIdempotencyKey(request);
+  } catch (error) {
+    if (error instanceof InvalidRequestHeaderError) throw new ApiFailure("bad_request");
+    throw error;
   }
-  return value;
 }
 
 export function requireJsonContentType(request: FastifyRequest): void {

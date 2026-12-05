@@ -407,22 +407,27 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   expect(counts.catalogProviders).toBe(1);
   expect(counts.audits).toBe(1);
 
-  // 4. 记忆服务（复用 fresh overview 缓存）
+  // 4. 记忆服务（复用 fresh overview 缓存）+ 保存单次刷新
   await openPlatformMenu(page, "记忆服务");
   await expect(page.getByRole("heading", { name: "长期记忆" })).toBeVisible();
   expect(counts.overview).toBe(3);
   await saveScreenshot(page, info, "05-memory.png");
 
+  await page.getByLabel("开启长期记忆").check();
+  await page.getByRole("button", { name: "保存并生效" }).click();
+  await expect(page.locator(".memory-active-state")).toHaveText("已开启");
+  expect(counts.overview).toBe(4);
+
   // 5. 运行设置（复用 fresh overview 与 modelProviders 缓存）
   await openPlatformMenu(page, "运行设置");
   await expect(page.getByRole("heading", { name: "运行设置", level: 2 })).toBeVisible();
-  expect(counts.overview).toBe(3);
+  expect(counts.overview).toBe(4);
   expect(counts.modelProviders).toBe(2);
   await saveScreenshot(page, info, "06-settings.png");
 
   // 保存运行设置：仅刷新一次 overview，不重拉 modelProviders
   await page.getByRole("button", { name: "保存并生效" }).click();
-  await expect.poll(() => counts.overview).toBe(4);
+  await expect.poll(() => counts.overview).toBe(5);
   expect(counts.modelProviders).toBe(2);
 
   // 6. 操作审计（验证上述模型测试后的新审计事件可见，且不触发 overview 请求）
@@ -430,13 +435,191 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   await expect(page.getByRole("heading", { name: "控制面操作记录" })).toBeVisible();
   await expect(page.getByText("测试连接成功")).toBeVisible();
   expect(counts.audits).toBe(2);
-  expect(counts.overview).toBe(4);
+  expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "07-audits.png");
 
   // 7. 数据运营（复用 fresh overview 缓存）
   await openPlatformMenu(page, "数据运营");
   await expect(page.getByRole("heading", { name: "数据运营", level: 2 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "模型用量与吞吐" })).toBeVisible();
-  expect(counts.overview).toBe(4);
+  expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "08-analytics.png");
+});
+
+test("概览瞬态失败切到模型服务自动重试，模型保存失败切走再切回不重现旧错误", async ({ page }) => {
+  await page.addInitScript(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+    },
+    {
+      key: SESSION_KEY,
+      value: JSON.stringify({
+        accessToken: "hoox_session_admin_demo",
+        expiresAt: "2099-12-31T23:59:59.000Z",
+      }),
+    },
+  );
+
+  let overviewCalls = 0;
+  let failOverview = true;
+  const activeModel = {
+    revision: 1,
+    versionToken: 2,
+    status: "active" as const,
+    probeStatus: "healthy" as const,
+    createdBy: "user_admin",
+    createdAt: "2026-12-01T08:00:00.000Z",
+    updatedAt: "2026-12-01T08:05:00.000Z",
+    configuration: {
+      providerKey: "deepseek",
+      displayName: "DeepSeek",
+      protocol: "openai-compatible" as const,
+      baseUrl: "https://api.deepseek.com",
+      credentialConfigured: true,
+      defaultModelId: "deepseek-chat",
+      models: [
+        {
+          id: "deepseek-chat",
+          name: "DeepSeek Chat",
+          enabled: true,
+          reasoning: false,
+          input: ["text"] as const,
+          contextWindow: 128_000,
+          maxTokens: 8_192,
+        },
+      ],
+    },
+  };
+
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_api", data: value } });
+    if (pathname === "/api/v1/installation") return data({ initialized: true });
+    if (pathname === "/api/v1/public/branding") {
+      return data({
+        productName: "Hoox 管理后台",
+        logoDataUrl: null,
+        primaryColor: "#176b4d",
+        footerLinks: [],
+        hiddenModules: [],
+      });
+    }
+    if (pathname === "/api/v1/auth/admin-principal") {
+      return data({
+        userId: "user_admin",
+        displayName: "林致远",
+        email: "admin@example.com",
+        role: "admin",
+      });
+    }
+    if (pathname === "/api/v1/auth/me") {
+      return data({
+        id: "user_admin",
+        displayName: "林致远",
+        email: "admin@example.com",
+        canAccessAdmin: true,
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+
+  await page.route("**/v1/admin/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_ctrl", data: value } });
+
+    if (pathname === "/v1/admin/control/access") {
+      return data({ allowed: true, actor: { displayName: "林致远", email: "admin@example.com" } });
+    }
+    if (pathname === "/v1/admin/control/agent-access") {
+      return data({ canRead: true, canWrite: true, canPublish: true });
+    }
+    if (pathname === "/v1/admin/control/user-app" && request.method() === "GET") {
+      return data({ enabled: true, agentDefinitionId: "agent_default", generation: 1 });
+    }
+    if (pathname === "/v1/admin/control/overview") {
+      overviewCalls += 1;
+      if (failOverview) {
+        return route.fulfill({
+          status: 503,
+          json: {
+            version: "v1",
+            requestId: "req_err",
+            error: { code: "DEPENDENCY_UNAVAILABLE", message: "控制服务暂不可用", retryable: true },
+          },
+        });
+      }
+      return data({
+        generation: 3,
+        activeModel,
+        statistics: {
+          generatedAt: "2026-12-05T08:00:00.000Z",
+          users: { total: 2, registered24h: 0, active7d: 2, disabled: 0 },
+          conversations: { total: 5, created24h: 1, active24h: 2, archived: 0 },
+          runs: {
+            total: 10,
+            queued: 0,
+            running: 0,
+            succeeded24h: 5,
+            failed24h: 0,
+            cancelled24h: 0,
+          },
+          dispatch: { pending: 0, claimed: 0 },
+          sandboxes: { active: 0, paused: 0, cleanupPending: 0 },
+          memory: { pending: 0, failed: 0 },
+          automations: { active: 0, failedOccurrences24h: 0 },
+          skills: { published: 1, installed: 1 },
+          modelUsage24h: {
+            inputTokens: 1000,
+            outputTokens: 200,
+            outputTokensPerSecond: 40,
+            cacheHitRate: 0.5,
+          },
+        },
+        deploymentSettings: [],
+      });
+    }
+    if (pathname === "/v1/admin/control/model-providers" && request.method() === "GET") {
+      return data({ items: [activeModel] });
+    }
+    if (pathname === "/v1/admin/control/model-catalog/providers") {
+      return data({ items: [] });
+    }
+    if (pathname === "/v1/admin/control/model-providers/current" && request.method() === "PUT") {
+      return route.fulfill({
+        status: 409,
+        json: {
+          version: "v1",
+          requestId: "req_conflict",
+          error: { code: "CONFLICT", message: "配置已被更新，请刷新后重试。", retryable: false },
+        },
+      });
+    }
+    return data({ items: [] });
+  });
+
+  // 1. 概览瞬态 503 后直接切换到模型服务，应自动重新拉取 overview 并恢复正常
+  await page.goto("/admin/overview");
+  await expect(page.getByText("运营数据暂不可用")).toBeVisible();
+  expect(overviewCalls).toBe(1);
+
+  failOverview = false;
+  await openPlatformMenu(page, "模型服务");
+  await expect(page.locator(".model-effective-badge", { hasText: "当前使用" })).toBeVisible();
+  await expect(page.locator(".error-banner")).toBeHidden();
+  expect(overviewCalls).toBe(2);
+
+  // 2. 模型保存触发 409 后切到概览再切回模型服务，旧错误横幅不重现
+  await page.getByRole("button", { name: "保存并使用" }).click();
+  await expect(page.locator(".error-banner")).toContainText("配置已被更新，请刷新后重试");
+
+  await openPlatformMenu(page, "概览驾驶舱");
+  await expect(page.getByText("DeepSeek / deepseek-chat")).toBeVisible();
+  await expect(page.locator(".error-banner")).toBeHidden();
+
+  await openPlatformMenu(page, "模型服务");
+  await expect(page.locator(".model-effective-badge", { hasText: "当前使用" })).toBeVisible();
+  await expect(page.locator(".error-banner")).toBeHidden();
 });

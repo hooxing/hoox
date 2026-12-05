@@ -1429,7 +1429,17 @@ const controlQueryKeys = {
   identity: ["admin-control", "identity"] as const,
 };
 
-export function AdminControlConsole({
+export function AdminControlConsole(props: {
+  readonly view: ControlView;
+  readonly api?: AdminControlApiContract;
+  readonly onNavigate?: ((path: string) => void) | undefined;
+}) {
+  // 按 view 隔离挂载边界：同级路由切换时重建 useQuery observer，使过期或曾失败的共享查询按
+  // refetchOnMount 语义自动重拉（fresh 缓存仍零请求复用），并自然清空视图级临时错误态。
+  return <AdminControlConsoleView key={props.view} {...props} />;
+}
+
+function AdminControlConsoleView({
   view,
   api = defaultControlApi,
   onNavigate,
@@ -1440,10 +1450,7 @@ export function AdminControlConsole({
 }) {
   const queryClient = useQueryClient();
   const [userQuery, setUserQuery] = useState("");
-  const [operationError, setOperationError] = useState<{
-    readonly view: ControlView;
-    readonly message: string;
-  }>();
+  const [operationError, setOperationError] = useState<string>();
   const [dismissedErrorKey, setDismissedErrorKey] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -1537,12 +1544,11 @@ export function AdminControlConsole({
                   }
                 : undefined;
 
-  const currentOperationError = operationError?.view === view ? operationError.message : undefined;
   const visibleQueryError =
     activeQueryErrorEntry !== undefined && dismissedErrorKey !== activeQueryErrorEntry.key
       ? adminErrorMessage(activeQueryErrorEntry.error)
       : undefined;
-  const error = currentOperationError ?? visibleQueryError;
+  const error = operationError ?? visibleQueryError;
 
   const refresh = async () => {
     setOperationError(undefined);
@@ -1573,7 +1579,7 @@ export function AdminControlConsole({
       return true;
     } catch (reason) {
       // 失败时保留输入与原并发检查值；用户显式刷新后才能基于新配置继续编辑。
-      setOperationError({ view, message: adminErrorMessage(reason) });
+      setOperationError(adminErrorMessage(reason));
       return false;
     } finally {
       setBusy(false);

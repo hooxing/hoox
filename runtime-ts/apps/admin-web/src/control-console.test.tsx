@@ -2124,6 +2124,17 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(auditsAfterOverviewTab);
     expect(container.textContent).toContain("已停用");
 
+    // 清除搜索词回到空查询时，先前缓存的空搜索键已随前缀失效并按需重拉，仍不触发 overview。
+    const clearButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "清除",
+    );
+    if (clearButton === undefined) throw new Error("清除按钮缺失");
+    act(() => clearButton.click());
+    await settle();
+    expect(vi.mocked(api.listUsers)).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(api.listUsers)).toHaveBeenLastCalledWith({ limit: 100 });
+    expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
+
     // 切回概览驾驶舱时，先前失效的 overview 与 audits 按需各刷新一次。
     act(() => navigationItem(container, "概览驾驶舱").click());
     await settle();
@@ -2279,6 +2290,172 @@ describe("统一平台管理导航", () => {
     await settle();
     expect(container.querySelector(".error-banner")).toBeNull();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("共享 overview 与 model-providers 的视图间切换，在超过 staleTime 或曾失败时自动重拉", async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offsetMs);
+    try {
+      const api = fixture();
+      vi.mocked(api.listModelProviders).mockResolvedValue([modelRevision("deepseek", "healthy")]);
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      act(() => root.render(<App controlApi={api} />));
+      await settle();
+
+      act(() => navigationItem(container, "概览驾驶舱").click());
+      await settle();
+      const overviewCalls = vi.mocked(api.overview).mock.calls.length;
+
+      // 超过 10s staleTime 后直接切到同为 overview 消费者的「数据运营」，应自动重拉最新数据。
+      offsetMs += 15_000;
+      vi.mocked(api.overview).mockResolvedValue({
+        ...overview,
+        generation: 4,
+        statistics: {
+          ...overview.statistics,
+          users: { ...overview.statistics.users, total: 19 },
+        },
+      });
+      act(() => navigationItem(container, "数据运营").click());
+      await settle();
+      expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewCalls + 1);
+      expect(container.textContent).toContain("累计产品账号19");
+
+      // 在「模型服务」加载 model-providers 后超过 10s，再直接切到「运行设置」，两者均自动重拉。
+      act(() => navigationItem(container, "模型服务").click());
+      await settle();
+      const overviewAfterModels = vi.mocked(api.overview).mock.calls.length;
+      const providersAfterModels = vi.mocked(api.listModelProviders).mock.calls.length;
+      expect(providersAfterModels).toBe(1);
+
+      offsetMs += 15_000;
+      act(() => navigationItem(container, "运行设置").click());
+      await settle();
+      expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterModels + 1);
+      expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(providersAfterModels + 1);
+
+      act(() => root.unmount());
+      container.remove();
+
+      // 概览页瞬态 503 失败后，直接切换到同共享 overview 的「模型服务」，应自动重试并恢复。
+      const retryApi = fixture();
+      vi.mocked(retryApi.overview).mockRejectedValue(
+        new AdminApiError("概览暂不可用。", 503, true),
+      );
+      const retryContainer = document.createElement("div");
+      document.body.append(retryContainer);
+      const retryRoot = createRoot(retryContainer);
+      act(() => retryRoot.render(<App controlApi={retryApi} />));
+      await settle();
+
+      act(() => navigationItem(retryContainer, "概览驾驶舱").click());
+      await settle();
+      expect(retryContainer.textContent).toContain("运营数据暂不可用");
+      const failedOverviewCalls = vi.mocked(retryApi.overview).mock.calls.length;
+
+      vi.mocked(retryApi.overview).mockResolvedValue(overview);
+      act(() => navigationItem(retryContainer, "模型服务").click());
+      await settle();
+      expect(vi.mocked(retryApi.overview)).toHaveBeenCalledTimes(failedOverviewCalls + 1);
+      expect(retryContainer.querySelector(".error-banner")).toBeNull();
+      expect(retryContainer.textContent).toContain("当前使用部署配置");
+
+      act(() => retryRoot.unmount());
+      retryContainer.remove();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("写操作失败后切换视图再切回，旧操作错误横幅不重现", async () => {
+    const api = fixture();
+    const activeModel = { ...modelRevision("deepseek", "healthy"), status: "active" as const };
+    vi.mocked(api.overview).mockResolvedValue({ ...overview, generation: 0, activeModel });
+    vi.mocked(api.listModelProviders).mockResolvedValue([activeModel]);
+    vi.mocked(api.saveModelConfiguration).mockRejectedValue(
+      new AdminApiError("配置已被更新，请刷新后重试。", 409, false),
+    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    act(() => navigationItem(container, "模型服务").click());
+    await settle();
+    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (save === null) throw new Error("模型保存按钮缺失");
+    await act(async () => save.click());
+    await settle();
+    expect(container.querySelector(".error-banner")?.textContent).toContain(
+      "配置已被更新，请刷新后重试",
+    );
+
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    expect(container.querySelector(".error-banner")).toBeNull();
+
+    act(() => navigationItem(container, "模型服务").click());
+    await settle();
+    expect(container.querySelector(".error-banner")).toBeNull();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("运行设置复用已缓存 overview 且 model-providers 晚到时，会话标题模型仍正确回显", async () => {
+    const api = fixture();
+    const title = { enabled: true, providerKey: "titles", providerRevision: 1, modelId: "model-a" };
+    vi.mocked(api.overview).mockResolvedValue({
+      ...overview,
+      activeRuntimeSettings: {
+        ...runtimeSettingsRevision(),
+        configuration: {
+          ...runtimeSettingsRevision().configuration,
+          titleGeneration: title,
+        },
+      },
+    });
+    let resolveProviders: ((value: readonly ModelProviderRevisionDto[]) => void) | undefined;
+    vi.mocked(api.listModelProviders).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveProviders = resolve;
+        }),
+    );
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    // 先访问概览使 overview 命中缓存，再切到运行设置模拟 model-providers 异步晚到。
+    act(() => navigationItem(container, "概览驾驶舱").click());
+    await settle();
+    act(() => navigationItem(container, "运行设置").click());
+    await act(async () => Promise.resolve());
+
+    const pendingSelect = container.querySelector<HTMLSelectElement>(
+      'select[name="titleGeneration"]',
+    );
+    expect(pendingSelect?.value).toBe("deployment");
+
+    await act(async () => {
+      resolveProviders?.([modelRevision("titles", "healthy")]);
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(
+      container.querySelector<HTMLSelectElement>('select[name="titleGeneration"]')?.value,
+    ).toBe(JSON.stringify(title));
 
     act(() => root.unmount());
     container.remove();

@@ -8,6 +8,9 @@ export default defineConfig({
       "@hoox/ui-theme/branding": fileURLToPath(
         new URL("./runtime-ts/packages/ui-theme/branding.tsx", import.meta.url),
       ),
+      "@hoox/protocol/attachment-facts": fileURLToPath(
+        new URL("./runtime-ts/packages/protocol/src/attachment-facts.ts", import.meta.url),
+      ),
       "@hoox/protocol/file-references": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/file-references.ts", import.meta.url),
       ),

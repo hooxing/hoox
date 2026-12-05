@@ -1,3 +1,4 @@
+import { parseAttachmentFactSection } from "@hoox/protocol/attachment-facts";
 import { readFileReferences } from "@hoox/protocol/file-references";
 
 /** 只投影模型可见文本，原始用户事实和界面引用保持不变；不从引用元数据构造文件权限。 */
@@ -8,25 +9,15 @@ export function projectFileReferencePrompt(input: string): string {
   if (start < 0 || end < 0) return input;
   const parsed = readFileReferences(input.slice(0, end + closing.length));
   if (parsed.references.length === 0) return input;
-  const tail = input.slice(end + closing.length);
-  const section = /^\n\n# 用户在本轮(?:提供|上传)的文件\n((?:- [^\n]+(?:\n|$))+)/u.exec(tail);
-  if (!section) return input;
+  // 严格：附件事实段必须紧接引用块，且段内任一行非法都整体保留原文，不向模型投影部分路径。
+  const section = parseAttachmentFactSection(input, {
+    kind: "strict",
+    at: end + closing.length,
+  });
+  if (section === undefined) return input;
   const paths: string[] = [];
-  try {
-    for (const line of (section[1] ?? "").trimEnd().split("\n")) {
-      const fact: unknown = JSON.parse(line.slice(2));
-      if (
-        typeof fact !== "object" ||
-        fact === null ||
-        !("文件地址" in fact) ||
-        typeof fact.文件地址 !== "string" ||
-        !/^\/resources\/[^/]+\/[^/]+\/[^/]+$/u.test(fact.文件地址)
-      )
-        return input;
-      if (!paths.includes(fact.文件地址)) paths.push(fact.文件地址);
-    }
-  } catch {
-    return input;
+  for (const fact of section.facts) {
+    if (!paths.includes(fact.path)) paths.push(fact.path);
   }
   const references: string[] = [];
   for (const [index, reference] of parsed.references.entries()) {
@@ -59,5 +50,6 @@ export function projectFileReferencePrompt(input: string): string {
     }
     references.push(`引用 ${index + 1}：${JSON.stringify(fact)}`);
   }
-  return `${parsed.text}\n\n# 引用的文件\n${paths.map((path, index) => `文件 ${index + 1}：${JSON.stringify(path)}`).join("\n")}\n\n# 选中内容\n${references.join("\n")}${tail.slice(section[0].length) ? `\n${tail.slice(section[0].length)}` : ""}`;
+  const remainder = input.slice(section.end);
+  return `${parsed.text}\n\n# 引用的文件\n${paths.map((path, index) => `文件 ${index + 1}：${JSON.stringify(path)}`).join("\n")}\n\n# 选中内容\n${references.join("\n")}${remainder ? `\n${remainder}` : ""}`;
 }

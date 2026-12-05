@@ -673,6 +673,9 @@ importers:
       '@hoox/domain':
         specifier: workspace:*
         version: link:../domain
+      '@hoox/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   runtime-ts/packages/run-contracts:
     dependencies:

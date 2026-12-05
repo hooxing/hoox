@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
 import { appendFileReferences, type FileReference } from "@hoox/protocol/file-references";
+import { expect, it } from "vitest";
 import { projectFileReferencePrompt } from "./file-reference-prompt.js";
 import { serializeRuntimeCompactionSource } from "./runtime-compaction.js";
 
@@ -91,4 +91,30 @@ it("普通用户原话、无效引用和无法关联的文件保留原文，不�
     input.replace(path, "/resources/other/other/公告.docx"),
   ])
     expect(projectFileReferencePrompt(text)).toBe(text);
+});
+
+const factLine = (address: string) =>
+  `- ${JSON.stringify({ 文件名: "公告.docx", 文件地址: address })}`;
+
+it("旧标题、重复事实与段后记忆的模型可见字节固定", () => {
+  const legacy = `${appendFileReferences("把这一段去掉", [reference])}\n\n# 用户在本轮上传的文件\n${factLine(path)}\n${factLine(path)}\n\n记忆上下文`;
+  expect(projectFileReferencePrompt(legacy)).toBe(
+    '把这一段去掉\n\n# 引用的文件\n文件 1："/resources/resource_a/version_a/公告.docx"\n\n# 选中内容\n引用 1：{"文件":1,"预览页码":1,"原文":"删除这里","前文":"前面","后文":"后面"}\n\n记忆上下文',
+  );
+});
+
+it("严格投影遇到段内坏行时整体保留原文，不投影部分路径", () => {
+  const head = `${appendFileReferences("把这一段去掉", [reference])}\n\n# 用户在本轮提供的文件\n${factLine(path)}\n`;
+  for (const bad of ["- {坏 JSON", factLine("/workspace/x.png")]) {
+    const input = `${head}${bad}`;
+    expect(projectFileReferencePrompt(input)).toBe(input);
+  }
+});
+
+it("非列表行不属于附件事实段，严格投影在其前结束并把它作为段后正文保留", () => {
+  const nonList = `{"文件地址":"${path}"}`;
+  const input = `${appendFileReferences("把这一段去掉", [reference])}\n\n# 用户在本轮提供的文件\n${factLine(path)}\n${nonList}`;
+  expect(projectFileReferencePrompt(input)).toBe(
+    `把这一段去掉\n\n# 引用的文件\n文件 1："${path}"\n\n# 选中内容\n引用 1：{"文件":1,"预览页码":1,"原文":"删除这里","前文":"前面","后文":"后面"}\n${nonList}`,
+  );
 });

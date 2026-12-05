@@ -5,8 +5,15 @@ import {
   type ResourceVersionId,
   type TenantId,
 } from "@hoox/domain";
+import {
+  ATTACHMENT_FACT_MARKER,
+  type AttachmentFactParseStrategy,
+  parseAttachmentFactSection,
+} from "@hoox/protocol/attachment-facts";
 import type { ResourceCatalog, TrustedResourceContext } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
+
+const LENIENT_ATTACHMENT_FACTS: AttachmentFactParseStrategy = { kind: "lenient" };
 
 export const RESOURCE_FILESYSTEM_ROOT = "/resources" as const;
 export const HISTORY_FILESYSTEM_ROOT_SEGMENT = "history" as const;
@@ -170,59 +177,9 @@ export class ResourceAttachmentResolver implements ResourceAttachmentResolverPor
 
 /**
  * 附件事实只追加到最新 user turn；调用方不得把返回文本拼入 system/developer prompt。
+ * 标题、段定位与 `文件地址` 解析统一在 `@hoox/protocol/attachment-facts`；此处只负责写入与资源语义。
  * JSON 字符串化文件名，避免文件名中的换行或 Markdown 被误解释成额外指令。
  */
-const attachmentFactMarker = "\n\n# 用户在本轮提供的文件\n";
-const legacyAttachmentFactMarker = "\n\n# 用户在本轮上传的文件\n";
-
-/** 定位最新附件事实段，不校验段内路径、归属或版本。 */
-export function findLatestAttachmentFactSection(
-  prompt: string,
-): { readonly start: number; readonly factsStart: number } | undefined {
-  const currentIndex = prompt.lastIndexOf(attachmentFactMarker);
-  const legacyIndex = prompt.lastIndexOf(legacyAttachmentFactMarker);
-  if (currentIndex < 0 && legacyIndex < 0) return undefined;
-  return currentIndex >= legacyIndex
-    ? { start: currentIndex, factsStart: currentIndex + attachmentFactMarker.length }
-    : { start: legacyIndex, factsStart: legacyIndex + legacyAttachmentFactMarker.length };
-}
-
-/** 从 Runtime 追加的文件事实恢复不可变 Resource 引用；非法或重复行直接忽略。 */
-export function attachmentReferencesFromUserPrompt(
-  prompt: string,
-): readonly ResourceAttachmentReference[] {
-  const section = findLatestAttachmentFactSection(prompt);
-  if (section === undefined) return Object.freeze([]);
-  const references: ResourceAttachmentReference[] = [];
-  const seen = new Set<string>();
-  for (const line of prompt.slice(section.factsStart).split(/\r?\n/u)) {
-    const encoded = line.replace(/^\s*-\s*/u, "").trim();
-    if (encoded.length === 0) continue;
-    let fact: unknown;
-    try {
-      fact = JSON.parse(encoded);
-    } catch {
-      continue;
-    }
-    if (typeof fact !== "object" || fact === null) continue;
-    const path = (fact as { readonly 文件地址?: unknown }).文件地址;
-    if (typeof path !== "string") continue;
-    const match = /^\/resources\/([^/]+)\/([^/]+)\/[^/]+$/u.exec(path);
-    if (match === null) continue;
-    const rawResourceId = match[1];
-    const rawVersionId = match[2];
-    if (rawResourceId === undefined || rawVersionId === undefined) continue;
-    const identity = `${rawResourceId}\0${rawVersionId}`;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    references.push({
-      resourceId: rawResourceId as ResourceId,
-      versionId: rawVersionId as ResourceVersionId,
-    });
-  }
-  return Object.freeze(references);
-}
-
 export function appendAttachmentsToLatestUserPrompt(
   prompt: string,
   attachments: readonly ResourceAttachment[],
@@ -232,12 +189,32 @@ export function appendAttachmentsToLatestUserPrompt(
     JSON.stringify({ 文件名: attachment.name, 文件地址: attachment.path }),
   );
   const prefix = prompt.trim().length === 0 ? "请处理本轮提供的文件。" : prompt;
-  return `${prefix}${attachmentFactMarker}${facts.map((fact) => `- ${fact}`).join("\n")}`;
+  return `${prefix}${ATTACHMENT_FACT_MARKER}${facts.map((fact) => `- ${fact}`).join("\n")}`;
+}
+
+/** 从 Runtime 追加的文件事实恢复不可变 Resource 引用；宽松解析，非法或重复行直接忽略。 */
+export function attachmentReferencesFromUserPrompt(
+  prompt: string,
+): readonly ResourceAttachmentReference[] {
+  const section = parseAttachmentFactSection(prompt, LENIENT_ATTACHMENT_FACTS);
+  if (section === undefined) return Object.freeze([]);
+  const references: ResourceAttachmentReference[] = [];
+  const seen = new Set<string>();
+  for (const fact of section.facts) {
+    const identity = `${fact.resourceId}\0${fact.versionId}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    references.push({
+      resourceId: fact.resourceId as ResourceId,
+      versionId: fact.versionId as ResourceVersionId,
+    });
+  }
+  return Object.freeze(references);
 }
 
 /** API 对话投影隐藏 Runtime 追加的附件事实，模型侧持久历史仍保留完整最新 user turn。 */
 export function stripAttachmentsFromUserFacingPrompt(prompt: string): string {
-  const section = findLatestAttachmentFactSection(prompt);
+  const section = parseAttachmentFactSection(prompt, LENIENT_ATTACHMENT_FACTS);
   return section === undefined ? prompt : prompt.slice(0, section.start);
 }
 

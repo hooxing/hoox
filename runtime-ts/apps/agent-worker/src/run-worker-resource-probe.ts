@@ -1,5 +1,5 @@
 // Resource 文件系统数据面与历史入口的 Sandbox 探测；失败只产出脱敏类别，不泄漏路径或输出。
-import { findLatestAttachmentFactSection } from "@hoox/resource";
+import { parseAttachmentFactSection } from "@hoox/protocol/attachment-facts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { UserInputAttachmentReference } from "./ports.js";
 
@@ -15,9 +15,10 @@ export function directAttachmentProbePaths(
   attachments: readonly UserInputAttachmentReference[],
 ): readonly string[] {
   if (attachments.length === 0) return Object.freeze([]);
-  const section = findLatestAttachmentFactSection(input);
   // 老 Run 只有附件 ID、没有 API 追加的结构化路径事实；兼容读取，但不能猜测文件名。
+  const section = parseAttachmentFactSection(input, { kind: "lenient" });
   if (section === undefined) return Object.freeze([]);
+  // 只接受列表项（`- ` 开头）；非列表行不是 API 追加的事实，不能作为可信路径候选。
   const candidates: string[] = [];
   for (const line of input.slice(section.factsStart).split("\n")) {
     if (!line.startsWith("- ")) continue;

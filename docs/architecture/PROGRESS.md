@@ -5,6 +5,15 @@
 - 契约测试 `tests/browser-session-isolation.test.tsx` 覆盖两端键名不同、一端登录或登出不影响另一端存储，以及后台不写用户端键。后台的 admin-access、evaluation-redesign、playground 与浏览器用例改为新键。
 - 未改动的读取方：`apps/trajectory-web` 的内嵌脚本仍读取用户端键 `hoox.auth-session.v2`，其运行方式见 [Demo 当前拓扑](../operations/demo-cd.md#当前拓扑)（Demo 不运行该服务）。
 
+## 第三轮批次五：评测导入幂等键与持久层公开入口门禁（2026-12-05）
+
+- 以 `origin/main@4690d447`（PR #235 合并后）为基线，依据 S1-契约与 S1-规则二范围两项执行。
+- 评测导入提交（`POST cases/import`，`mode=commit`）在缓冲正文前由 `process-runtime` 的 `requireIdempotencyKey` 守卫校验，缺失或非法返回 400 `INVALID_REQUEST`。预检（`mode=validate`）不写入，不要求幂等键。协议 `EvaluationCaseFileCommitHeadersSchema` 与 admin-web 客户端（commit 已带幂等键）一致，未改动。主人已许可该破坏性变更，无部署。
+- 零引用门禁规则二扩展到 `@hoox/persistence` 公开入口的导出链：仅测试引用即失败；未经公开入口的持久层内部导出不受规则二约束。门禁以 `packageEntries` 找到 `@hoox/persistence/*` 入口，沿 `export` 链解析到定义。
+- 命中 13 项，本批**零删除**。逐项核对后全部进白名单，各写理由：测试接缝 5 项（`createInProcessEvaluationAttachmentProxy`、`TestingWaitingRecoveryEffectAdapter`、`TestingWaitingRecoveryReceiptVerifier`、`createTestingPgWaitingRecoveryStore` 及其 `PgWaitingRecoveryStore` 类型）；契约 1 项（`verifyWebhookSignature`，接收方校验算法）；需核对的数据保留、凭据与隔离项 7 项：`StableBlobRetiredTombstoneScrubber`、`createS3RetiredBlobTombstoneScrubber`（退役 Blob 墓碑清扫，生产未接线）、`PgModelWireTraceCleanupRepository` 与其选项类型（模型线路追踪到期清理，生产未接线）、`PgExternalToolRegistry` 与 `ExternalToolAdminProjection`（已被 `PgExternalToolAdminRepository` 取代，仍承担凭据写入与撤销的集成夹具）、`readRunSkillSnapshot`（租户隔离读取，生产无调用）。这些项删除会改变数据保留、凭据或隔离行为，需主人确认是接线还是删除。
+- `EvaluationCaseFileCommitHeadersSchema` 原白名单理由已过时，改写为「生产以守卫执行同一规则，本 Schema 由协议测试固定」。
+- 测试：`tests/unused-exports.test.ts` 新增公开入口仅测试引用失败、内部导出不受影响、公开入口被生产使用通过三条用例；`admin-control-api` 的 `app.test.ts` 新增 commit 缺失或非法幂等键返回 400 且不调用持久层、预检不要求幂等键两条用例。
+
 ## 后台请求头与幂等键收口（H4，2026-12-05）
 
 - `process-runtime` 是幂等键格式、必需校验及原始头读取的单一事实源，三个 API 使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复头与单值逗号头均拒绝为 400 `INVALID_REQUEST`。

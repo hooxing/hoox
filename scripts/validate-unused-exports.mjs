@@ -13,12 +13,16 @@ const referenceRoots = Object.freeze(["runtime-ts", "scripts", "tests", "example
 /**
  * 第二条规则（只被测试引用即失败）适用的生产定义范围。
  * 领域与协议包的导出是业务规则与对外契约，生产代码不再使用时应删除而不是靠测试保活。
- * 持久层暂不纳入：其导出多为测试接缝（夹具、fake），需单独评估。
  */
 const testOnlyRuleRoots = Object.freeze([
   "runtime-ts/packages/domain/",
   "runtime-ts/packages/protocol/",
 ]);
+/**
+ * 持久层只对公开入口（`package.json` exports 指向的 entrypoints）沿导出链解析出的定义适用规则二；
+ * 其内部导出多为仓内模块间接口与测试夹具，不纳入，避免一次性扩大范围。
+ */
+const testOnlyPublicEntrypointPackages = Object.freeze(["@hoox/persistence"]);
 const sourceExtensions = Object.freeze([
   ".ts",
   ".tsx",
@@ -88,7 +92,7 @@ export const unusedExportAllowlist = Object.freeze([
     path: "runtime-ts/packages/protocol/src/admin-evaluation-redesign.ts",
     name: "EvaluationCaseFileCommitHeadersSchema",
     reason:
-      "契约：评测用例文件 commit 请求头要求幂等键，目前仅测试断言。生产 importCaseFile 路由使用可选幂等键的 CaseFileHeaders，两者不一致，需后续统一（需核对，见 PR 说明）",
+      "契约：评测用例文件 commit 请求头的完整形状（必须带幂等键）。生产 importCaseFile 在 onRequest 以 requireIdempotencyKey 守卫执行同一规则，本 Schema 由协议测试固定，仅测试引用",
   }),
   Object.freeze({
     path: "runtime-ts/packages/protocol/src/skill-admin.ts",
@@ -106,6 +110,83 @@ export const unusedExportAllowlist = Object.freeze([
     name: "ErrorEnvelope",
     reason: "公开 SDK 生成类型：sdk 入口以 `export type *` 对外转出该文件，供 SDK 使用方引用",
   }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/blob-store.ts",
+    name: "StableBlobRetiredTombstoneScrubber",
+    reason:
+      "退役 Blob 墓碑 GC 清扫的端口类型，仅被 S3 实现与 createS3RetiredBlobTombstoneScrubber 引用；生产未接线。删除会使远端退役键无法清扫，需核对是否应接入维护任务（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/s3-blob-store.ts",
+    name: "createS3RetiredBlobTombstoneScrubber",
+    reason:
+      "退役 Blob 墓碑 GC 清扫的 S3 工厂，经 `@hoox/persistence/blob` 公开；生产未接线，仅集成测试使用。与 retired_blob_tombstones 的清扫语义绑定，删除会留下不可清理的远端副本（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
+    name: "PgModelWireTraceCleanupRepository",
+    reason:
+      "模型线路追踪到期清理的持久层实现，承载 TTL 与 staging 恢复语义；生产未接线，仅 Blob 生命周期集成测试使用。删除会使到期数据保留失控，需核对是否应接入维护任务（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
+    name: "PgModelWireTraceCleanupRepositoryOptions",
+    reason: "PgModelWireTraceCleanupRepository 的构造选项类型，与上一项一并保留（需核对）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-external-tools.ts",
+    name: "ExternalToolAdminProjection",
+    reason:
+      "外部工具管理投影类型，凭据仅投影 configured 标记；被 PgExternalToolRegistry.getAdminProjection 使用，与下一项一并核对（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-external-tools.ts",
+    name: "PgExternalToolRegistry",
+    reason:
+      "外部工具版本发布、撤销与凭据加密写入的旧持久层实现，生产已由 PgExternalToolAdminRepository 替代；仅集成测试夹具与其单元测试使用。涉及凭据写入与撤销事实，删除需先核对等价保护与夹具迁移，权限相关（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-skill-runtime.ts",
+    name: "readRunSkillSnapshot",
+    reason:
+      "按租户读取 Run 的 Skill 精确快照，含跨租户隔离判定；生产无调用，仅 Skill 集成测试断言其隔离行为。权限相关，需核对生产是否存在等价读取路径后再决定（需核对，不删）",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-evaluation-attachment-proxy.ts",
+    name: "createInProcessEvaluationAttachmentProxy",
+    reason:
+      "测试接缝：把附件处理器以进程内方式注入评测导入集成测试，免去真实 HTTP 代理；生产组装不得引用",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
+    name: "TestingWaitingRecoveryEffectAdapter",
+    reason:
+      "测试接缝：等待恢复的效果适配器注入接口，仅由 createTestingPgWaitingRecoveryStore 的集成测试实现",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
+    name: "TestingWaitingRecoveryReceiptVerifier",
+    reason:
+      "测试接缝：等待恢复的回执校验器注入接口，仅由 createTestingPgWaitingRecoveryStore 的集成测试实现",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
+    name: "PgWaitingRecoveryStore",
+    reason:
+      "createTestingPgWaitingRecoveryStore 返回值的类型别名，随测试工厂保留；文件注释要求生产组装不得引用",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
+    name: "createTestingPgWaitingRecoveryStore",
+    reason:
+      "测试接缝：文件注释明确仅供真实 PostgreSQL 集成测试使用，生产 provider 工厂在真实适配完成前保持不可构造",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/webhook-crypto.ts",
+    name: "verifyWebhookSignature",
+    reason:
+      "Webhook 签名契约的接收方校验算法：发送端签名由 signWebhook 生成，本函数供接收方参考实现与契约测试使用，属于对外契约（需核对是否保留为公开入口）",
+  }),
 ]);
 
 /**
@@ -117,8 +198,8 @@ export const unusedExportAllowlist = Object.freeze([
  * - 生产根：非测试文件的模块根与非导出的顶层声明。定义是否“被使用”以是否可由生产根经引用图到达为准。
  * - 命名空间导入按成员计引用；`import("…").Name` 类型只计具名导出；动态 `import()` 与整体持有命名空间的生产文件视为使用全部导出（保守）。
  * - 规则一：没有任何引用的定义失败（所有生产包）。
- * - 规则二：领域与协议包的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
- *   其他包只适用规则一，避免一次性扩大范围。
+ * - 规则二：领域与协议包的定义，以及持久层公开入口（`@hoox/persistence/*`）导出链解析到的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
+ *   其他包与持久层的内部导出只适用规则一，避免一次性扩大范围。
  * - 声明文件（`.d.*`）不参与扫描，它们镜像实现文件的导出，不能作为使用来源。
  */
 
@@ -577,12 +658,27 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
     }
   }
 
+  // 公开入口导出的源定义集合（仅限 testOnlyPublicEntrypointPackages）。
+  const publicOrigins = new Set();
+  for (const [specifier, entry] of packageEntries) {
+    const isPublic = testOnlyPublicEntrypointPackages.some(
+      (name) => specifier === name || specifier.startsWith(`${name}/`),
+    );
+    if (!isPublic || !modules.has(entry)) continue;
+    for (const name of exportNamesOf(entry)) {
+      const origin = resolveExport(entry, name);
+      if (origin !== null && origin.namespaceOf === undefined)
+        publicOrigins.add(nodeKey(origin.file, origin.localName));
+    }
+  }
+
   const flagged = new Map(); // 导出键 -> { path, name, message }
   for (const info of modules.values()) {
     if (!info.isDefinitionSource || isTestSource(info.path)) continue;
-    const testOnlyScope = testOnlyRuleRoots.some((root) => info.path.startsWith(root));
+    const inTestOnlyPackage = testOnlyRuleRoots.some((root) => info.path.startsWith(root));
     for (const [exportName, definition] of info.definitions) {
       const node = nodeKey(info.path, definition.localName);
+      const testOnlyScope = inTestOnlyPackage || publicOrigins.has(node);
       const referrerFiles = [...new Set([...(reverse.get(node) ?? [])].map(fileOf))].sort();
       const key = `${info.path}\0${exportName}`;
       const location = `${info.path}:${definition.line} 导出 ${exportName}`;

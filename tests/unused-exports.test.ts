@@ -268,3 +268,78 @@ describe("领域与协议包的测试引用规则", () => {
     ).toEqual([]);
   });
 });
+
+describe("持久层公开入口的测试引用规则", () => {
+  const persistenceEntries = new Map([
+    ["@hoox/persistence/postgres", "runtime-ts/packages/persistence/src/entrypoints/postgres.ts"],
+  ]);
+  const persistenceEntrypoint = reference(
+    "runtime-ts/packages/persistence/src/entrypoints/postgres.ts",
+    'export { publicOnlyTests } from "../pg-store.js";\n',
+  );
+  const persistenceStore = production(
+    "runtime-ts/packages/persistence/src/pg-store.ts",
+    "export function publicOnlyTests() { return 1; }\n",
+  );
+  // 内部导出的定义文件；由生产模块顶层语句使用，避免它本身被判为零引用。
+  const internalStore = production(
+    "runtime-ts/packages/persistence/src/pg-internal.ts",
+    "export function internalOnlyTests() { return 2; }\n",
+  );
+  const persistenceConsumer = production(
+    "runtime-ts/packages/persistence/src/pg-consumer.ts",
+    'import { internalOnlyTests } from "./pg-internal.js";\nfunction run() { return internalOnlyTests(); }\nrun();\n',
+  );
+
+  it("公开入口导出链解析到的定义只被测试文件引用时失败", () => {
+    const issues = findIssues(
+      [
+        persistenceStore,
+        persistenceEntrypoint,
+        reference(
+          "tests/persistence/store.test.ts",
+          'import { publicOnlyTests } from "../../runtime-ts/packages/persistence/src/entrypoints/postgres.js";\nexpect(publicOnlyTests()).toBe(1);\n',
+        ),
+      ],
+      [],
+      { packageEntries: persistenceEntries },
+    );
+    expect(issues).toEqual([
+      "runtime-ts/packages/persistence/src/pg-store.ts:1 导出 publicOnlyTests 只被测试文件引用（tests/persistence/store.test.ts）；生产代码不使用，请删除定义及其测试，或在白名单中写明测试接缝或契约理由",
+    ]);
+  });
+
+  it("未经公开入口的持久层内部导出只被测试引用时不失败", () => {
+    expect(
+      findIssues(
+        [
+          internalStore,
+          persistenceConsumer,
+          reference(
+            "tests/persistence/internal.test.ts",
+            'import { internalOnlyTests } from "../../runtime-ts/packages/persistence/src/pg-internal.js";\nexpect(internalOnlyTests()).toBe(2);\n',
+          ),
+        ],
+        [],
+        { packageEntries: persistenceEntries },
+      ),
+    ).toEqual([]);
+  });
+
+  it("公开入口导出被生产代码使用时通过", () => {
+    expect(
+      findIssues(
+        [
+          persistenceStore,
+          persistenceEntrypoint,
+          reference(
+            "runtime-ts/apps/api/src/main.ts",
+            'import { publicOnlyTests } from "@hoox/persistence/postgres";\nconsole.log(publicOnlyTests());\n',
+          ),
+        ],
+        [],
+        { packageEntries: persistenceEntries },
+      ),
+    ).toEqual([]);
+  });
+});

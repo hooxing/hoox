@@ -98,6 +98,11 @@ const threadSandboxSessionTables = new Set([
   "thread_sandbox_leases",
   "sandbox_lifecycle_effects",
 ]);
+const threadContinuityLegacyTables = new Set([
+  "tenant_thread_continuity_policies",
+  "thread_context_legacy_anchors",
+  "thread_continuity_profiles",
+]);
 const threadContinuityMetricTables = new Set(["thread_continuity_metric_observations"]);
 const resourceLibraryTables = new Set([
   "resources",
@@ -330,8 +335,10 @@ const runtimeTablePolicy = new Map<string, ReadonlySet<string>>([
   ["thread_sandbox_sessions", new Set(["SELECT", "INSERT"])],
   ["thread_sandbox_leases", new Set(["SELECT", "INSERT"])],
   ["sandbox_lifecycle_effects", new Set(["SELECT", "INSERT"])],
-  // 回填明细仅供迁移后运维对账，Runtime 不读写。
+  ["tenant_thread_continuity_policies", new Set(["SELECT"])],
+  ["thread_context_legacy_anchors", new Set()],
   ["thread_context_legacy_backfill_items", new Set()],
+  ["thread_continuity_profiles", new Set(["SELECT", "INSERT"])],
   ["thread_continuity_metric_observations", new Set(["SELECT", "INSERT"])],
   ["resources", new Set(["SELECT", "INSERT"])],
   ["resource_versions", new Set(["SELECT", "INSERT"])],
@@ -1120,6 +1127,20 @@ async function hasSandboxProviderIdentityState(
   return result.rows[0]?.present === true;
 }
 
+async function hasThreadContinuityRolloutState(
+  client: PoolClient,
+  schema: string,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', $1::text)) IS NOT NULL
+            AND to_regclass(format('%I.thread_continuity_profiles', $1::text)) IS NOT NULL
+            AND to_regclass(format('%I.thread_continuity_metric_observations', $1::text)) IS NOT NULL
+            AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasThreadContinuityMetricState(
   client: PoolClient,
   schema: string,
@@ -1667,6 +1688,9 @@ export async function activeTablePolicy(
   if (!(await hasThreadSandboxSessionState(client, schema))) {
     for (const table of threadSandboxSessionTables) policy.delete(table);
   }
+  if (!(await hasThreadContinuityRolloutState(client, schema))) {
+    for (const table of threadContinuityLegacyTables) policy.delete(table);
+  }
   if (!(await hasThreadContinuityMetricState(client, schema))) {
     for (const table of threadContinuityMetricTables) policy.delete(table);
   }
@@ -2095,6 +2119,9 @@ export async function activeColumnUpdatePolicy(
         ),
       ),
     );
+  }
+  if (!(await hasThreadContinuityRolloutState(client, schema))) {
+    for (const table of threadContinuityLegacyTables) policy.delete(table);
   }
   if (!(await hasThreadContinuityMetricState(client, schema))) {
     for (const table of threadContinuityMetricTables) policy.delete(table);
@@ -5929,7 +5956,15 @@ export async function bootstrapRuntimeAccessOnClient(
          ${schema}.sandbox_lifecycle_effects TO ${role}`,
     );
   }
-  if (await hasThreadContinuityMetricState(client, context.schema)) {
+  if (await hasThreadContinuityRolloutState(client, context.schema)) {
+    // 仅供退役迁移前的历史 Schema 完成 ACL 收敛；0079 删除后不会再匹配。
+    await client.query(
+      `GRANT SELECT ON TABLE ${schema}.tenant_thread_continuity_policies TO ${role};
+       GRANT SELECT, INSERT ON TABLE
+         ${schema}.thread_continuity_profiles,
+         ${schema}.thread_continuity_metric_observations TO ${role}`,
+    );
+  } else if (await hasThreadContinuityMetricState(client, context.schema)) {
     await client.query(
       `GRANT SELECT, INSERT ON TABLE ${schema}.thread_continuity_metric_observations TO ${role}`,
     );

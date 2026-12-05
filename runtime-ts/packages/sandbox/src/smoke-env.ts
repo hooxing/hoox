@@ -1,7 +1,6 @@
 import { resolveCubeProxyRouting } from "./config.js";
 import type { CubeGatewayOptions } from "./cube-gateway.js";
 import type { E2BGatewayOptions } from "./e2b-gateway.js";
-import { normalizedOptionalText } from "./env-text.js";
 import { SandboxRuntimeError } from "./errors.js";
 import { validateBaseUrl, validateTemplateId } from "./validation.js";
 
@@ -68,6 +67,11 @@ export function e2bConfigFromEnv(
     templateId,
     ...(domain === undefined ? {} : { domain }),
   };
+}
+
+function normalizedOptionalText(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+  return normalized ? normalized : undefined;
 }
 
 function normalizedRequiredText(value: string | undefined, message: string): string {

@@ -282,15 +282,9 @@ importers:
       '@hoox/skill':
         specifier: workspace:*
         version: link:../../packages/skill
-      '@hoox/tool-router':
-        specifier: workspace:*
-        version: link:../../packages/tool-router
       fastify:
         specifier: 5.12.6
         version: 5.12.6
-      jose:
-        specifier: 6.2.10
-        version: 6.2.10
 
   runtime-ts/apps/scheduler:
     dependencies:
@@ -470,9 +464,6 @@ importers:
       '@hoox/sdk':
         specifier: workspace:*
         version: link:../sdk
-      '@hoox/ui-theme':
-        specifier: workspace:*
-        version: link:../ui-theme
       '@hoox/vendor-deepseek-markdown':
         specifier: workspace:*
         version: link:../../vendor/deepseek-markdown

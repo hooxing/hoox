@@ -36,24 +36,24 @@ describe("生产源码零引用导出契约", () => {
     ]);
   });
 
-  it("其他文件的导入（且被使用）或测试引用视为使用", () => {
+  it("生产文件的导入（且被使用）视为使用", () => {
     expect(
       findIssues([
         production("runtime-ts/packages/a/src/a.ts", "export const used = 1;\n"),
         reference(
-          "tests/a.test.ts",
-          'import { used } from "../runtime-ts/packages/a/src/a.ts";\nexport const check = used;\n',
+          "runtime-ts/apps/web/src/main.ts",
+          'import { used } from "../../../packages/a/src/a.ts";\nconsole.log(used);\n',
         ),
       ]),
     ).toEqual([]);
   });
 
-  it("仅在定义文件内部使用的导出不被判为零引用", () => {
+  it("仅在定义文件内部由活跃根使用的导出不被判为零引用", () => {
     expect(
       findIssues([
         production(
           "runtime-ts/packages/a/src/a.ts",
-          "export type Shape = { readonly id: string };\nexport const make = (): Shape => ({ id: 'x' });\nconst reuse = make();\n",
+          "export type Shape = { readonly id: string };\nexport const make = (): Shape => ({ id: 'x' });\nconsole.log(make());\n",
         ),
       ]),
     ).toEqual([]);
@@ -161,13 +161,13 @@ describe("领域与协议包的测试引用规则", () => {
     expect(issues[0]).toContain("导出 FooSchema 只被测试文件引用");
   });
 
-  it("其他包的测试引用不构成违规", () => {
+  it("应用内部未经公开入口暴露的导出只被测试引用时不构成违规", () => {
     expect(
       findIssues([
-        production("runtime-ts/packages/persistence/src/a.ts", "export const onlyTests = 1;\n"),
+        production("runtime-ts/apps/web/src/view.ts", "export const onlyTests = 1;\n"),
         reference(
-          "tests/persistence/a.test.ts",
-          'import { onlyTests } from "../../runtime-ts/packages/persistence/src/a.js";\nexpect(onlyTests).toBe(1);\n',
+          "runtime-ts/apps/web/src/view.test.ts",
+          'import { onlyTests } from "./view.js";\nexpect(onlyTests).toBe(1);\n',
         ),
       ]),
     ).toEqual([]);
@@ -309,7 +309,24 @@ describe("持久层公开入口的测试引用规则", () => {
     ]);
   });
 
-  it("未经公开入口的持久层内部导出只被测试引用时不失败", () => {
+  it("未经公开入口的包内内部导出只被测试引用时失败", () => {
+    const issues = findIssues(
+      [
+        internalStore,
+        reference(
+          "tests/persistence/internal.test.ts",
+          'import { internalOnlyTests } from "../../runtime-ts/packages/persistence/src/pg-internal.js";\nexpect(internalOnlyTests()).toBe(2);\n',
+        ),
+      ],
+      [],
+      { packageEntries: persistenceEntries },
+    );
+    expect(issues).toEqual([
+      "runtime-ts/packages/persistence/src/pg-internal.ts:1 导出 internalOnlyTests 只被测试文件引用（tests/persistence/internal.test.ts）；生产代码不使用，请删除定义及其测试，或在白名单中写明测试接缝或契约理由",
+    ]);
+  });
+
+  it("未经公开入口的持久层内部导出被生产代码使用时通过", () => {
     expect(
       findIssues(
         [
@@ -400,5 +417,81 @@ describe("全部 @hoox 公开入口的测试引用规则", () => {
         { packageEntries: sandboxEntries },
       ),
     ).toEqual([]);
+  });
+});
+
+describe("非导出顶层声明的可达性边界", () => {
+  const entries = new Map([
+    ["@hoox/resource", "runtime-ts/packages/resource/src/index.ts"],
+    ["@hoox/persistence/thread", "runtime-ts/packages/persistence/src/entrypoints/thread.ts"],
+  ]);
+
+  it("死导出类的私有辅助函数不能保活公开导出（即使同文件另有活跃导出）", () => {
+    const issues = findIssues(
+      [
+        production(
+          "runtime-ts/packages/resource/src/index.ts",
+          "export function liveContract() { return 1; }\nexport function deadContract() { return 2; }\n",
+        ),
+        production(
+          "runtime-ts/packages/persistence/src/pg-library.ts",
+          [
+            'import { deadContract, liveContract } from "@hoox/resource";',
+            "export type DeadResult = { readonly ok: boolean };",
+            "export class LiveCatalog { run() { return liveHelper(); } }",
+            "export class DeadPromotion { commit(): DeadResult { return deadHelper(); } }",
+            "function liveHelper() { return liveContract(); }",
+            "function deadHelper(): DeadResult { deadContract(); return { ok: true }; }",
+          ].join("\n"),
+        ),
+        reference(
+          "runtime-ts/packages/persistence/src/entrypoints/thread.ts",
+          'export type { DeadResult } from "../pg-library.js";\n',
+        ),
+        reference(
+          "runtime-ts/apps/api/src/main.ts",
+          'import { LiveCatalog } from "../../../packages/persistence/src/pg-library.js";\nconsole.log(new LiveCatalog().run());\n',
+        ),
+        reference(
+          "tests/integration/resource.test.ts",
+          'import { DeadPromotion } from "../../runtime-ts/packages/persistence/src/pg-library.js";\nexpect(new DeadPromotion().commit()).toEqual({ ok: true });\n',
+        ),
+      ],
+      [],
+      { packageEntries: entries },
+    );
+    expect(issues).toEqual([
+      "runtime-ts/packages/persistence/src/pg-library.ts:2 导出 DeadResult 只被不可达的生产代码引用（runtime-ts/packages/persistence/src/pg-library.ts）；请删除定义及其引用链，或在白名单中写明保留理由",
+      "runtime-ts/packages/persistence/src/pg-library.ts:4 导出 DeadPromotion 只被测试文件引用（tests/integration/resource.test.ts）；生产代码不使用，请删除定义及其测试，或在白名单中写明测试接缝或契约理由",
+      "runtime-ts/packages/resource/src/index.ts:2 导出 deadContract 只被不可达的生产代码引用（runtime-ts/packages/persistence/src/pg-library.ts）；请删除定义及其引用链，或在白名单中写明保留理由",
+    ]);
+  });
+
+  it("应用内死导出类的私有辅助函数也不能保活共享包的公开导出", () => {
+    const issues = findIssues(
+      [
+        production(
+          "runtime-ts/packages/resource/src/index.ts",
+          "export function deadContract() { return 2; }\n",
+        ),
+        production(
+          "runtime-ts/apps/worker/src/dead-worker.ts",
+          [
+            'import { deadContract } from "@hoox/resource";',
+            "export class DeadWorker { run() { return deadHelper(); } }",
+            "function deadHelper() { return deadContract(); }",
+          ].join("\n"),
+        ),
+        reference(
+          "runtime-ts/apps/worker/src/dead-worker.test.ts",
+          'import { DeadWorker } from "./dead-worker.js";\nexpect(new DeadWorker().run()).toBe(2);\n',
+        ),
+      ],
+      [],
+      { packageEntries: entries },
+    );
+    expect(issues).toEqual([
+      "runtime-ts/packages/resource/src/index.ts:1 导出 deadContract 只被不可达的生产代码引用（runtime-ts/apps/worker/src/dead-worker.ts）；请删除定义及其引用链，或在白名单中写明保留理由",
+    ]);
   });
 });

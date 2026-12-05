@@ -10,12 +10,12 @@
 
 | ID／状态 | 问题及真实调用方 | 备选 → 选定及理由 | 风险／价值与成本 |
 | --- | --- | --- | --- |
+| R6-门禁与清理 · 完成（第六轮批次三） | `validate-unused-exports.mjs` 将所有非导出顶层声明无条件作根，使死导出类的私有辅助函数反向保活 5 个公开导出；规则二未覆盖 `runtime-ts/packages/` 内非公开定义；脚本残留未用辅助；`apps/api` 残留无引用依赖 `@hoox/tool-router`、`jose`，`packages/chat-ui` 残留 `@hoox/ui-theme`；`TASKS.md` 存在重复的 `H4 · 待开工` 与已完成的 `R5-待决` | 只修私有根／同步将规则二扩至全部共享包非公开定义 → 后者（排除仅经 `/testing`、`/smoke-env` 导出的定义，应用内部导出维持规则一）；`PgResourcePromotionRepository` 及其 5 项公开导出暂入白名单待主人决定（D-6.1）；4 项包内测试接缝写明理由入白名单；暴露的单调用方冒烟辅助 `packages/sandbox/src/env-text.ts` 内联至 `smoke-env.ts` 后删除；删除 3 项无引用依赖并同步 `pnpm-lock.yaml`；清理台账过期行 | 门禁更严且堵住私有根盲区；无生产运行行为变化；S–M／低，详见下方五问与[进展记录](PROGRESS.md#第六轮批次三零引用导出门禁私有根修复与残余死依赖清理2026-12-05) |
 | R5-持久层瞬态错误 · 完成（批次三及跟进） | PostgreSQL 瞬态错误需统一映射；提交结果未知不得误报可重试；权限消费重试可能放大等待 | 瞬态错误由 `mapPersistenceError` 单源映射；COMMIT 未知独立映射为 `OUTCOME_UNKNOWN`，读回为空仍保留未知语义；公开及管理 API 回 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`；权限消费最多两次 10 秒截止事务，含 SERIALIZABLE 冲突重试 | 瞬态故障维持 503 可重试，提交未知必须先查询结果、禁止自动重试；OpenAPI 与当前 API 说明同步。详见[进展记录](PROGRESS.md#第五轮批次三及跟进提交结果未知与权限消费重试边界2026-12-05) |
 | Agent 恢复 · 后端完成 | 管理者撤销当前 Revision 后，普通发布仍能意外使 Agent 上线；仅单测使用的领域状态机与真实发布规则不一致 | 禁止恢复／保留普通发布恢复／独立恢复 → 独立恢复，持久层统一状态转移和版本栅栏，删除无运行调用方的领域状态机 | 发布兼容边界收紧，追加迁移支持单独审计；后台界面独立交付。见[生命周期约束](agent-definition.md#发布与评测参考) |
 | H1 · 完成（第二轮批次一） | 扫描发现 Plan、Artifact、Sandbox 领域工厂与转换、协议 schema、protocol-mapper 导出无运行路径；文档把 Plan／Sandbox 规则描述为领域事实 | 只去导出／删除定义并同步文档 → 删除定义，去掉不再存在的导出、barrel 转发与文档描述；被测试引用的死代码连同对应测试一起删除 | 无运行路径，行为不变；低／中 |
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |
 | H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
-| H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
 | H5 · 完成（第二轮批次四，收尾见[进展记录](PROGRESS.md)） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 保留 `strict`／`lenient` 两种策略的单源解析，Worker 探测经 `listItemsOnly` 选项接入 | 模型可见字节必须不变；M／中 |
 | 第四轮 D-a／D-b · 完成 | 退役 Blob 的迟到写入缺少清扫消费者，模型原始请求诊断缺少到期清理 | 接入 Scheduler 的周期任务，墓碑永久保留，原始请求按固定到期时间清理；生产诊断默认关闭，启用后须持续验证保留任务心跳 | 运行与部署约束见[诊断配置](../reference/configuration.md#诊断)，验证见[进展记录](PROGRESS.md) |
 | R3-S5 · 完成（第三轮批次三） | 同包逐字相同的纯函数：`shellSingleQuote` 在 Worker 材料化器与资源探测各一份，`normalizedOptionalText` 在 sandbox 的 Cube 与 E2B 配置各一份 | 保留两份／抽同包模块 → `shellSingleQuote` 抽到 `shell-quote.ts` 并补 `sh` 回显测试；`normalizedOptionalText` 抽到 `env-text.ts`，E2B 与冒烟共用 | 注入面单点、行为不变；低／低 |
@@ -36,7 +36,6 @@
 | S1-规则二范围 · 完成（第三轮批次五） | 零引用门禁规则二只覆盖 `domain` 与 `protocol`；持久层公开入口的导出仅被测试引用时不会失败 | 扩入全部持久层导出／仅扩入公开入口导出链 → 后者；命中 13 项，本批零删除，全部进白名单并写明理由（测试接缝、契约、需核对的数据保留与凭据项） | 门禁更严，白名单新增 13 项须逐项核对；中／中，详见[进展记录](PROGRESS.md#第三轮批次五评测导入幂等键与持久层公开入口门禁2026-12-05) |
 | R5-规则二 · 完成（第五轮批次一） | 零引用门禁规则二只覆盖领域、协议与持久层公开入口；其余共享包公开入口中仅被测试保活的导出不会失败，死生产子系统因此积累 | 保留范围／扩至全部 `@hoox/*` 公开入口 → 后者，排除 `/testing` 与 `/smoke-env`；命中 51 项，可删项已删，其余按性质进白名单 | 门禁更严、白名单需维护；无生产行为变化；低／中 |
 | R5-死项 · 完成（第五轮批次一） | `installProcessSignalHandlers`、`usingSandbox`、`externalTargetConnection` 生产零调用；`e2bConfigFromEnv` 仍从根入口导出；`scripts/remove-vendor-dist.mjs`、`CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT` 仓内无读取方 | 删除并同步测试／保留 → 删除；`e2bConfigFromEnv` 迁入 `@hoox/sandbox/smoke-env`；两个 Docker 端点键从环境契约、`.env.example` 与测试移除 | 无生产行为变化；低／低 |
-| R5-待决 · 待主人决定（第五轮 D-1/D-2/D-4） | 旧版交付物发布、旧版资源库、旧会话恢复包装、外部工具未知结果重试授权、对外验签函数：生产零调用或未接线，仅测试保活 | 直接删除／先进白名单、理由标注待决 → 后者，本批不删；D-1、D-2 推荐删除，D-4 推荐迁出服务端入口，待主人裁定 | 无行为变化；删除需主人确认后分批执行；中／低 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -97,6 +96,7 @@
 | D09 · 完成（第四轮批次一，扫描报告 D-c） | `domain/src/content.ts` 的工作区写租约与版本提交函数（`acquire/renew/release/expireWorkspaceLease`、`prepareWorkspaceRevision`）与持久层 SQL 重复；生产零调用，但被测试替身与 `postgres-core` 夹具引用 | 删除领域版本，以持久层 SQL 为唯一来源 → 主人批准删除；替身与夹具改经 `rehydrateWorkspace`／新增的 `rehydrateWorkspaceRevision` 构造；补齐锁冲突、续期、释放、过期接管与版本提交前置条件的集成测试；白名单移除 5 项。恢复路径不直接核对租约到期记为低严重性、生产不可达的观察项（复审意见，不改代码；生产四元组由同一事务原子写入，若单表偏斜则恢复按复合栅栏整体回收，直接给 DELETE 加到期条件会留下孤儿租约）。验证记录见[PROGRESS](PROGRESS.md) | 授权相关；S－M／低（无生产行为变化） |
 | D-2 · 完成（第五轮，主人决定） | 外部工具“未知结果重试对账”（`validateExternalToolRetry`、`ExternalToolUnknownCallReader`、`ExternalToolReconciliationPort` 与 `reconciliation` 端口）及旧会话恢复包装（`recoverSafePiSession`、`compareRecordedContextBudget`）生产零接线，仅测试使用 | 正式接入生产／删除 → 删除，主人决定不做对账重试；生产结果未知处理仍为 `EXTERNAL_TOOL_RESULT_UNKNOWN` 并转入恢复 | 无生产行为变化；S／低 |
 | D-4 · 完成（第五轮，主人决定） | `verifyWebhookSignature` 与 `verifyHttpToolSignature` 是接收方验签，生产只有发送端，却留在服务端公开入口 | 留在服务端入口／迁入对外 SDK → 迁入 `@hoox/sdk/verify` 子路径（根入口面向浏览器，不引入 `node:crypto`）；发送端抽出 `signHttpToolRequest` 由传输层共用；契约测试用服务端签名函数签名后由 SDK 验证 | 对外 SDK 新增接收方验签；S–M／低 |
+| D-6.1 · 待主人确认（第六轮，D-1 同源遗留） | `PgResourcePromotionRepository`（`packages/persistence/src/pg-resource-library.ts`）及其 5 项公开导出（`ResourcePromotionCommitPort`、`ResourcePromotionCommitResult`、`AuthorizedAgentResourceContext`、`PromotionCapabilityVerifier`、`normalizeWorkspaceRelativePath`）生产零构造，仅集成测试使用 | 彻底删除（推荐，保留 `PgResourceCatalog`）／继续登记白名单保留 → 裁定前已暂入 `validate-unused-exports.mjs` 白名单 | 无运行行为变化；S／低 |
 
 ## 开工前价值审查
 
@@ -497,3 +497,13 @@
 5. 不做的后果：用户搜索持续触发冗余 `overview` 请求，跨标签切换无法复用 `QueryClient` 的 `staleTime` 缓存，写操作后继续产生双倍读取请求。
 
 结论：全面改为标准 `useQuery`（含 `identity`），按视图声明 `enabled`，写操作仅按受影响查询键失效，外观与文案零变化，见[进展记录](PROGRESS.md#第五轮后台控制面-react-query-状态与请求收口2026-12-05)。
+
+### 第六轮批次三：零引用导出门禁私有根修复与残余死依赖清理（R6-门禁与清理）
+
+1. 问题与受益者：依赖 `unused-exports:check` 与包依赖清单维护仓库边界的开发者。此前 `validate-unused-exports.mjs` 把每个非测试文件的非导出顶层声明无条件加入生产根，导致死导出类（`PgResourcePromotionRepository`）的私有辅助函数反向保活了 5 个已暴露在公开入口的死契约；规则二也未覆盖 `runtime-ts/packages/` 内的非公开定义；同时 `apps/api` 与 `packages/chat-ui` 残余 3 项零引用的依赖声明，`TASKS.md` 存在重复与过期状态行。
+2. 依据：静态扫描与 `validate-unused-exports.mjs` 图分析证实，移除非导出顶层声明作根并将规则二扩至 `runtime-ts/packages/`（排除仅经 `/testing`、`/smoke-env` 导出的定义）后，精准暴露 `PgResourcePromotionRepository` 及其 5 项公开导出（D-6.1）、4 项明确包内测试接缝（`PgRunExecutionSetup`、`InitializeRunExecutionInput`、`bootstrapRuntimeAccess`、`bindTestingPiModelContextCapability`）以及仅剩 `smoke-env.ts` 单一调用方的 `packages/sandbox/src/env-text.ts`（`normalizedOptionalText`）；`git grep` 确认 `apps/api` 无 `@hoox/tool-router` 与 `jose` 引用，`packages/chat-ui` 无 `@hoox/ui-theme` 引用。
+3. 代价与风险：收紧 `validate-unused-exports.mjs` 判定逻辑并补齐反例与规则二测试；删除单调用方 `env-text.ts`（内联至 `smoke-env.ts`）；移除 3 项未用依赖并同步 `pnpm-lock.yaml`；更新 `repository-map.md`、`TASKS.md` 与 `PROGRESS.md`。风险在于私有辅助可达性变动可能误伤依赖顶层变量初始化副作用的模块，已通过全仓 1,009 文件检查与完整 `pnpm check` 验证无误报。
+4. 更省的办法：只手动把 D-6.1 导出加到文档清单而不修门禁，私有根漏洞会继续放行未来新增的死导出类及其依赖链；只修私有根不扩至共享包非公开定义，则 `PgResourcePromotionRepository` 这类包内死类仍被规则二漏过。
+5. 不做的后果：死类私有辅助持续反向保活公开死契约，`apps/api` 在依赖图上继续携带不存在的 `@hoox/tool-router` 虚假边，台账继续保留过期状态误导维护者。
+
+结论：修复私有根盲区并将规则二扩至全部 `runtime-ts/packages/`（排除 `/testing`、`/smoke-env`），删除未用脚本辅助与 `env-text.ts`，清理 3 项未用依赖及台账过期行，详见[进展记录](PROGRESS.md#第六轮批次三零引用导出门禁私有根修复与残余死依赖清理2026-12-05)。

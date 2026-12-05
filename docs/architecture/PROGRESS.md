@@ -1,3 +1,18 @@
+## 第六轮批次三：零引用导出门禁私有根修复与残余死依赖清理（2026-12-05）
+
+- 以 `origin/main@e89a3eab`（PR #250 合并后）为基线，依据第六轮收敛扫描报告第五节第 3 项执行。
+- 门禁私有根修复与规则二扩展（`scripts/validate-unused-exports.mjs`）：
+  - 不再将非导出顶层声明无条件加入 `roots`，仅以非测试文件的模块顶层非声明语句（`*`）作为生产根；私有函数与内部声明必须由活跃根或可达导出沿引用图触达才算活跃，彻底消除死导出类借私有辅助函数反向保活公开导出的盲区。
+  - 将规则二（只被测试或不可达生产代码引用即失败）从 `domain`/`protocol` 扩至全部 `runtime-ts/packages/` 非公开定义与全部 `@hoox/*` 公开入口，继续排除仅经 `/testing` 与 `/smoke-env` 子入口导出的定义，应用内未经公开入口暴露的导出维持规则一。
+  - 删除脚本中已无调用方的 `pendingOwnerDecisionReason` 与 `pendingEntry` 辅助；同步更新[仓库地图](repository-map.md#依赖规则)中的门禁现状说明。
+- 门禁暴露项处置：
+  - 待主人决定（第六轮 D-6.1，暂入白名单 6 项）：`PgResourcePromotionRepository`、`ResourcePromotionCommitPort`、`ResourcePromotionCommitResult`（`packages/persistence/src/pg-resource-library.ts`）、`AuthorizedAgentResourceContext`、`PromotionCapabilityVerifier`（`packages/resource/src/contracts.ts`）、`normalizeWorkspaceRelativePath`（`packages/resource/src/path.ts`）。
+  - 包内明确测试接缝（写明理由入白名单 4 项）：`PgRunExecutionSetup` 与 `InitializeRunExecutionInput`（`packages/persistence/src/pg-run-worker-state.ts`）、`bootstrapRuntimeAccess`（`packages/persistence/src/role-bootstrap.ts`）、`bindTestingPiModelContextCapability`（`packages/pi-adapter/src/pi-session.ts`）。
+  - 确定无争议的残余死封装（直接删除）：`runtime-ts/packages/sandbox/src/env-text.ts` 的 `normalizedOptionalText` 自第五轮 `e2bConfigFromEnv` 迁入 `smoke-env.ts` 后仅剩 `smoke-env.ts` 单一调用方（零生产路径），已内联为 `smoke-env.ts` 私有函数并删除 `env-text.ts`。
+- 反例与契约测试（`tests/unused-exports.test.ts`）：新增“死导出类的私有辅助函数不能保活公开导出（即使同文件另有活跃导出）”、“应用内死导出类的私有辅助函数也不能保活共享包的公开导出”与“未经公开入口的包内内部导出只被测试引用时失败”用例，同步既有断言以区分共享包规则二与应用内部规则一。
+- 死依赖清理与台账整理：从 `runtime-ts/apps/api/package.json` 移除未使用的 `@hoox/tool-router` 与 `jose`，从 `runtime-ts/packages/chat-ui/package.json` 移除未使用的 `@hoox/ui-theme`，同步更新 `pnpm-lock.yaml`；清理 `docs/architecture/TASKS.md` 中重复的 `H4 · 待开工` 与已完成的 `R5-待决`，登记 `R6-门禁与清理` 与 `D-6.1` 待决项。
+- 验证：见 PR 描述与 CI。
+
 ## 第五轮：后台控制面 React Query 状态与请求收口（2026-12-05）
 
 - 依据第五轮收敛扫描报告第 2.4 节第 1 点与第四节第 6 项，收口 `runtime-ts/apps/admin-web/src/control-console.tsx` 中 `AdminControlConsole` 的混合状态与多余请求，保持外观与文案零变化。

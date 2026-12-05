@@ -22,7 +22,7 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 
 V2 串行队列是唯一执行路径，不设急停或降级开关。升级时从各进程的环境配置删除 `THREAD_SERIAL_QUEUE_V2_ENABLED`；有历史非终态 Run 的 Demo 按[原地升级步骤](demo-cd.md#存量-demo-原地升级)清理，不重建数据库。
 
-V2 Context 写入、重建和 HTTP 读取不再受开关控制。升级时删除 `THREAD_CONTEXT_V2_WRITE_ENABLED`、`THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`、`THREAD_CONTEXT_V2_READ_ENABLED`。`THREAD_INPUT_ROUTING_V2_ENABLED` 暂时保留，缺省为 `true`；配置 `false` 会在 API 和 Worker 装配前失败。
+V2 Context 写入、重建和 HTTP 读取不再受开关控制。升级时删除 `THREAD_CONTEXT_V2_WRITE_ENABLED`、`THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`、`THREAD_CONTEXT_V2_READ_ENABLED`。Web 始终向 `/inputs` 提交；升级时同时删除 `THREAD_INPUT_ROUTING_V2_ENABLED`。入口报错应检查 API 和 Web 版本及路由，不改投 `/runs`；公开 API 的 `/runs` 仍接受显式 FIFO follow-up。
 
 以下功能仍可独立关闭：
 

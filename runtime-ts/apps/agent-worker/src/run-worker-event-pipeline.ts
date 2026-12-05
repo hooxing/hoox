@@ -60,7 +60,6 @@ export class RunEventPipeline {
   constructor(
     private readonly context: ExecutionContext,
     private readonly operations: RunEventPipelineOperations,
-    private readonly threadInputRoutingV2Enabled: boolean,
   ) {}
 
   /** 当前已排队事件全部落盘（或被丢弃）后完成；调用时刻之后入队的事件不在等待范围内。 */
@@ -177,7 +176,7 @@ export class RunEventPipeline {
     }
     applyFinalizationTransition(context, finalization);
     const throughSequence = persisted.receipt.threadContext.lastSequence;
-    if (waitingForClient || !this.threadInputRoutingV2Enabled) return { throughSequence };
+    if (waitingForClient) return { throughSequence };
     // 先持久化完整 assistant/tool 配对，再一次读取当前安全点已经排队的全部 steer；
     // 新到达的输入留给后续安全点，避免持续写入让本次 Provider continuation 饥饿。
     const pending = await operations.readPendingThreadSteers();

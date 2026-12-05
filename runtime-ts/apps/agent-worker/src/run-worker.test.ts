@@ -1386,9 +1386,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       completedTurn,
       { type: "agent.settled" },
     ]);
-    const execution = harness([session], fakeSeed("durable-steer"), {
-      threadInputRoutingV2Enabled: true,
-    });
+    const execution = harness([session], fakeSeed("durable-steer"), {});
     execution.persistence.pendingThreadSteers.push(
       {
         scope: execution.scope,
@@ -1421,9 +1419,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
 
   it("阶段 3 在 Provider stream 与完整 tool call/result 收敛前不读取或消费 steer", async () => {
     const session = new BlockingAgentSession();
-    const execution = harness([session], fakeSeed("durable-steer-safe-point"), {
-      threadInputRoutingV2Enabled: true,
-    });
+    const execution = harness([session], fakeSeed("durable-steer-safe-point"), {});
     execution.persistence.pendingThreadSteers.push({
       scope: execution.scope,
       receiptId: "input-steer-safe-point",

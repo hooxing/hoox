@@ -34,6 +34,8 @@ import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src
 import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+
 import {
   createPostgresPool,
   type Pool,
@@ -133,6 +135,7 @@ beforeAll(async () => {
       createCapability: createApiCreateCapability({
         threadCreation: new PgThreadCreation(runtime),
         enqueueOutbox: new PgRunDispatchCreation(runtime),
+        threadInputs: new PgThreadInputRouting(runtime),
       }),
       archiveThread: new PgArchiveThreadCommand(runtime),
       renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),

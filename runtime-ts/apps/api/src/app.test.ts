@@ -548,7 +548,6 @@ function fixture(
     readonly threadContextUserText?: string;
     readonly threadContextHasClientToolHistory?: boolean;
     readonly enableThreadContinuity?: boolean;
-    readonly enableThreadInputs?: boolean;
     readonly resourceAttachments?: ApiDependencies["resourceAttachments"];
     readonly resourceUploads?: ApiDependencies["resourceUploads"];
     readonly resourceFilesystem?: ApiDependencies["resourceFilesystem"];
@@ -688,7 +687,7 @@ function fixture(
           createCapability: createApiCreateCapability({
             threadCreation: state,
             enqueueOutbox: state,
-            ...(options.enableThreadInputs === true ? { threadInputs: state } : {}),
+            threadInputs: state,
           }),
         }),
     archiveThread: state,
@@ -1089,7 +1088,7 @@ describe("工作台 Agent 路由", () => {
       { input: "转 follow-up", mode: "follow_up", origin: "playground" },
     ],
   ] as const)("普通受理拒绝 Playground 专属字段：%s %j", async (url, payload) => {
-    const { app, state } = fixture({ enableThreadInputs: true });
+    const { app, state } = fixture();
     openApps.push(app);
     const result = await app.inject({
       method: "POST",
@@ -1901,7 +1900,6 @@ describe("API Key 路由授权", () => {
     } as unknown as NonNullable<ApiDependencies["apiKeys"]>;
     const { app } = fixture({
       apiKeys,
-      enableThreadInputs: true,
       enableThreadContext: true,
       enableThreadContinuity: true,
     });
@@ -3997,7 +3995,6 @@ describe("Fastify API 契约", () => {
     const { app, state } = fixture({
       enableExperience: true,
       includeArtifact: true,
-      enableThreadInputs: true,
       resourceAttachments: { resolve },
     });
     openApps.push(app);
@@ -4678,7 +4675,7 @@ describe("Fastify API 契约", () => {
   });
 
   it("统一输入返回 durable receipt、稳定重放，并保留显式 follow-up Run", async () => {
-    const { app, state } = fixture({ enableThreadInputs: true });
+    const { app, state } = fixture();
     openApps.push(app);
     await app.inject({
       method: "POST",
@@ -4742,7 +4739,7 @@ describe("Fastify API 契约", () => {
         },
       ],
     } satisfies NonNullable<ApiDependencies["resourceAttachments"]>;
-    const { app, state } = fixture({ enableThreadInputs: true, resourceAttachments });
+    const { app, state } = fixture({ resourceAttachments });
     openApps.push(app);
     await app.inject({
       method: "POST",
@@ -5083,6 +5080,7 @@ describe("Fastify API 契约", () => {
             },
           },
           enqueueOutbox: threadFixture.state,
+          threadInputs: threadFixture.state,
         }),
       },
       { logger: false },
@@ -5103,6 +5101,7 @@ describe("Fastify API 契约", () => {
         ...runFixture.dependencies,
         createCapability: createApiCreateCapability({
           threadCreation: runFixture.state,
+          threadInputs: runFixture.state,
           enqueueOutbox: {
             replayQueuedRun: runFixture.state.replayQueuedRun.bind(runFixture.state),
             createQueuedRun: async () => {
@@ -5181,6 +5180,7 @@ describe("Fastify API 契约", () => {
     mutableDependencies.createCapability = createApiCreateCapability({
       threadCreation: replacement,
       enqueueOutbox: replacement,
+      threadInputs: replacement,
     });
     const response = await app.inject({
       method: "POST",

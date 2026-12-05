@@ -59,7 +59,6 @@ describe("RuntimeApi", () => {
       await expect(read("route_missing")).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
       await expect(read("thread_next")).rejects.toMatchObject({
         status: 404,
-        code: "route_not_registered",
       });
       await expect(read("thread_other")).rejects.toMatchObject({ status: 404 });
       expect(fetcher).toHaveBeenCalledTimes(4);
@@ -568,70 +567,39 @@ describe("RuntimeApi", () => {
     });
   });
 
-  it("统一输入 route_not_registered 时用 /runs 创建 follow-up 并合成 legacy- 回执", async () => {
-    const run = {
-      id: "run_2",
-      threadId: "thread_1",
-      status: "queued",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ message: "Route POST:/v1/threads/thread_1/inputs not found" }),
-          {
-            status: 404,
-          },
+  it.each([[], [{ resourceId: "resource_1", versionId: "version_1" }]])(
+    "统一输入路由异常不会改投 /runs 或合成回执（附件 %j）",
+    (...attachments) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          Response.json(
+            { message: "Route POST:/v1/threads/thread_1/inputs not found" },
+            { status: 404 },
+          ),
+        );
+      return expect(
+        new RuntimeApi(fetcher).submitThreadInput(
+          "thread_1",
+          "下一任务",
+          "auto",
+          "run_1",
+          attachments,
         ),
       )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ version: "v1", requestId: "req", data: run }), {
-          status: 200,
-        }),
-      );
-
-    await expect(
-      new RuntimeApi(fetcher).submitThreadInput("thread_1", "下一任务", "auto", "run_1"),
-    ).resolves.toEqual({
-      receiptId: "legacy-run_2",
-      inputSequence: 1,
-      requestedMode: "follow_up",
-      disposition: "queued",
-      queuedRunId: run.id,
-      createdAt: run.createdAt,
-      updatedAt: run.updatedAt,
-      queuedRun: run,
-    });
-    expect(
-      fetcher.mock.calls.map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))]),
-    ).toEqual([
-      [
-        "/api/v1/threads/thread_1/inputs",
-        "POST",
-        { input: "下一任务", mode: "auto", expectedRunId: "run_1" },
-      ],
-      ["/api/v1/threads/thread_1/runs", "POST", { input: "下一任务" }],
-    ]);
-  });
-
-  it("统一输入有附件时保留 route_not_registered 错误，不丢弃附件改投 /runs", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({ message: "Route POST:/v1/threads/thread_1/inputs not found" }),
-        {
-          status: 404,
-        },
-      ),
-    );
-    await expect(
-      new RuntimeApi(fetcher).submitThreadInput("thread_1", "附件", "auto", undefined, [
-        { resourceId: "resource_1", versionId: "version_1" },
-      ]),
-    ).rejects.toMatchObject({ status: 404, code: "route_not_registered" });
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
+        .rejects.toMatchObject({ status: 404 })
+        .then(() => {
+          expect(fetcher).toHaveBeenCalledTimes(1);
+          expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/threads/thread_1/inputs");
+          expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({
+            input: "下一任务",
+            mode: "auto",
+            expectedRunId: "run_1",
+            ...(attachments.length === 0 ? {} : { attachments }),
+          });
+        });
+    },
+  );
 
   it("已删除任务的输入 404 不改投旧运行入口", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
@@ -641,7 +609,7 @@ describe("RuntimeApi", () => {
     );
     await expect(
       new RuntimeApi(fetcher).submitThreadInput("thread_deleted", "下一任务"),
-    ).rejects.toMatchObject({ status: 404 });
+    ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

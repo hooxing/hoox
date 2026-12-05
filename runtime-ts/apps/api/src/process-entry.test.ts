@@ -95,27 +95,13 @@ describe("API 进程入口", () => {
       }),
     ).toThrow("UNKNOWN:WEBHOOK_SECRET_ENCRYPTION_KEY");
   });
-  it("Thread V2 串行队列、读取和统一输入接受缺省与显式 true", () => {
-    const defaultEnvironment = developmentEnvironment();
-    const enabledEnvironment = developmentEnvironment({
-      THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-    });
-    for (const env of [defaultEnvironment, enabledEnvironment]) {
-      expect(parseApiProcessEnvironment(env)).toMatchObject({
-        threadInputRoutingV2Enabled: true,
-      });
-    }
-  });
-
-  it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
-    const assembler = { assemble: vi.fn() };
-    await expect(
-      startApiProcess({
-        environment: { ...productionEnvironment(), [key]: "false" },
-        assembler,
+  it("统一输入环境键已退役，不再登记", () => {
+    expect(() =>
+      parseApiProcessEnvironment({
+        ...productionEnvironment(),
+        THREAD_INPUT_ROUTING_V2_ENABLED: "true",
       }),
-    ).rejects.toThrow(`Thread V2 不再支持设为 false：${key}；请设为 true 或移除这些配置`);
-    expect(assembler.assemble).not.toHaveBeenCalled();
+    ).toThrow("UNKNOWN:THREAD_INPUT_ROUTING_V2_ENABLED");
   });
 
   it("production 在解析最早边界拒绝继承的 Node TLS/代理覆盖", () => {

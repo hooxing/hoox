@@ -477,10 +477,7 @@ export class RuntimeApi {
         error?.error?.message ?? "请求失败",
         response.status,
         error?.error?.retryable ?? response.status >= 500,
-        response.status === 404 &&
-          record(body)?.message === `Route ${init.method ?? "GET"}:${path} not found`
-          ? "route_not_registered"
-          : error?.error?.code,
+        error?.error?.code,
       );
     }
     return envelope<T>(body);
@@ -1125,13 +1122,7 @@ export class RuntimeApi {
       tenantId ?? null,
     );
   }
-  createRun(threadId: string, input: string): Promise<Run> {
-    return this.request(`/v1/threads/${encodeURIComponent(threadId)}/runs`, {
-      method: "POST",
-      body: JSON.stringify({ input }),
-    });
-  }
-  async submitThreadInput(
+  submitThreadInput(
     threadId: string,
     input: string,
     mode: "auto" | "follow_up" = "auto",
@@ -1139,53 +1130,23 @@ export class RuntimeApi {
     attachments: readonly Pick<UploadedResource, "resourceId" | "versionId">[] = [],
     fileReferences: readonly import("@hoox/protocol/file-references").FileReference[] = [],
   ): Promise<ThreadInputReceipt> {
-    const tenantId = this.activeTenantId;
-    const accessToken = this.accessToken;
-    try {
-      return await this.request(
-        `/v1/threads/${encodeURIComponent(threadId)}/inputs`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            input,
-            mode,
-            ...(fileReferences.length === 0 ? {} : { fileReferences }),
-            ...(expectedRunId === undefined ? {} : { expectedRunId }),
-            ...(attachments.length === 0
-              ? {}
-              : {
-                  attachments: attachments.map(({ resourceId, versionId }) => ({
-                    resourceId,
-                    versionId,
-                  })),
-                }),
-          }),
-        },
-        tenantId ?? null,
-      );
-    } catch (error) {
-      // Feature Flag 关闭或旧 API：统一入口不存在时保持 /runs=follow_up 的兼容语义。
-      if (
-        !(error instanceof ApiError) ||
-        error.code !== "route_not_registered" ||
-        this.activeTenantId !== tenantId ||
-        this.accessToken !== accessToken ||
-        attachments.length > 0 ||
-        fileReferences.length > 0
-      )
-        throw error;
-      const run = await this.createRun(threadId, input);
-      return {
-        receiptId: `legacy-${run.id}`,
-        inputSequence: 1,
-        requestedMode: "follow_up",
-        disposition: "queued",
-        queuedRunId: run.id,
-        createdAt: run.createdAt,
-        updatedAt: run.updatedAt,
-        queuedRun: run,
-      };
-    }
+    return this.request(`/v1/threads/${encodeURIComponent(threadId)}/inputs`, {
+      method: "POST",
+      body: JSON.stringify({
+        input,
+        mode,
+        ...(fileReferences.length === 0 ? {} : { fileReferences }),
+        ...(expectedRunId === undefined ? {} : { expectedRunId }),
+        ...(attachments.length === 0
+          ? {}
+          : {
+              attachments: attachments.map(({ resourceId, versionId }) => ({
+                resourceId,
+                versionId,
+              })),
+            }),
+      }),
+    });
   }
   async uploadResource(file: File, idempotencyKey = createKey()): Promise<UploadedResource> {
     const headers = new Headers({

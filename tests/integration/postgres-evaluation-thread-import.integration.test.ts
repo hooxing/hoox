@@ -898,6 +898,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         createCapability: createApiCreateCapability({
           threadCreation: new PgThreadCreation(runtime),
           enqueueOutbox: new PgRunDispatchCreation(runtime),
+          threadInputs: new PgThreadInputRouting(runtime),
         }),
         archiveThread: new PgArchiveThreadCommand(runtime),
         renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),

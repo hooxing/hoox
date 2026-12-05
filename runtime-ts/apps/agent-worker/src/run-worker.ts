@@ -108,7 +108,6 @@ export interface RunWorkerOptions {
   readonly heartbeatMs?: number;
   readonly runTimeoutMs?: number;
   readonly externalEffectPermitMs?: number;
-  readonly threadInputRoutingV2Enabled?: boolean;
   readonly threadSandboxSessionReuseEnabled?: boolean;
   readonly historyFilesystemEnabled?: boolean;
   readonly subagentsEnabled?: boolean;
@@ -296,19 +295,15 @@ export class RunWorker {
       executionAbort,
       timings,
       requestAbort: stopSignals.requestAbort,
-      events: new RunEventPipeline(
-        context,
-        {
-          applyMutation: (input) => this.applyMutation(context, input),
-          requestAbort: stopSignals.requestAbort,
-          prepareTurnContextAppend: (event, phase) =>
-            this.prepareTurnContextAppend(context, event, phase),
-          applyThreadSteer: (item) => this.applyThreadSteer(context, item),
-          readPendingThreadSteers: () =>
-            this.dependencies.persistence.readPendingThreadSteers({ fence: context.fence }),
-        },
-        this.options.threadInputRoutingV2Enabled === true,
-      ),
+      events: new RunEventPipeline(context, {
+        applyMutation: (input) => this.applyMutation(context, input),
+        requestAbort: stopSignals.requestAbort,
+        prepareTurnContextAppend: (event, phase) =>
+          this.prepareTurnContextAppend(context, event, phase),
+        applyThreadSteer: (item) => this.applyThreadSteer(context, item),
+        readPendingThreadSteers: () =>
+          this.dependencies.persistence.readPendingThreadSteers({ fence: context.fence }),
+      }),
     };
 
     try {
@@ -982,7 +977,6 @@ export class RunWorker {
     | { readonly kind: "steer"; readonly receiptId: string; readonly promptInput: AgentUserInput }
     | { readonly kind: "result"; readonly result: RunWorkerResult }
   > {
-    if (this.options.threadInputRoutingV2Enabled !== true) return { kind: "none" };
     const { context } = run;
     const pending = await this.dependencies.persistence.readPendingThreadSteers({
       fence: context.fence,

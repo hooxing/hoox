@@ -36,6 +36,8 @@ Run 交接必须在 Context、Workspace、租约和 Session 身份完成持久�
 
 ## 输入与恢复
 
+Web 使用 `/inputs` 提交输入并读取服务端持久回执，不合成回执或改投其他入口。公开 API 的 `POST /runs` 仅创建 follow-up，与 `/inputs` 的 follow-up 共用同一 Thread FIFO；Agent 改绑也不改变已排队项的相对顺序。
+
 Web 的未发送文字草稿保存在当前标签页的 sessionStorage，按账号、个人或团队空间以及 Thread 隔离。刷新可恢复文字；附件需要重新选择。新任务创建后草稿迁移至该 Thread，发送成功才清空；发送失败保留，退出账号清除该账号的草稿。浏览器拒绝存储时显示复制提示，内存内容仍可编辑和发送，但不保证刷新恢复。
 
 - steer 作为真实用户输入持久化，在模型安全点按顺序接纳；结束竞态会原子转入 follow-up。

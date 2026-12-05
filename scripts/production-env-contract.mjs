@@ -3,7 +3,6 @@ import {
   validateExternalToolsPrivateAddressesExample,
   validateOtelEnvironmentExample,
   validateS3EnvironmentExample,
-  validateThreadV2EnvironmentExample,
 } from "./env-contract.mjs";
 
 export const expectedProductionEnvironmentKeys = Object.freeze([
@@ -24,7 +23,6 @@ export const expectedProductionEnvironmentKeys = Object.freeze([
   "PROCESS_SHUTDOWN_TIMEOUT_MS",
   "THREAD_CURSOR_ACTIVE_KID",
   "THREAD_CURSOR_SIGNING_KEYS",
-  "THREAD_INPUT_ROUTING_V2_ENABLED",
   "THREAD_CONTEXT_INLINE_BODY_MAX_BYTES",
   "THREAD_CONTEXT_COMPACTION_ENABLED",
   "THREAD_CONTEXT_COMPACTION_PATH",
@@ -251,7 +249,6 @@ export function validateProductionEnvironmentExample(source) {
   ) {
     issues.push("RUN_TRAJECTORY_RETENTION_DAYS 必须为 1–365 天的整数");
   }
-  issues.push(...validateThreadV2EnvironmentExample(values, "生产样例"));
   for (const key of [
     "THREAD_CONTEXT_COMPACTION_ENABLED",
     "THREAD_SANDBOX_SESSION_REUSE_ENABLED",

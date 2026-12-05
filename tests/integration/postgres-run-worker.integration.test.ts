@@ -3658,9 +3658,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const f = await serialQueueFixture(`input-v2-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);
     const inputRouting = new PgThreadInputRouting(runtime);
-    const inputPersistence = new PgExecutionPersistence(runtime, {
-      threadInputRoutingV2Enabled: true,
-    });
+    const inputPersistence = new PgExecutionPersistence(runtime, {});
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
     const activeRun = createRun({ id: runId(`input-active-${suffix}`), thread: f.thread, now });
     await creation.createQueuedRun({
@@ -3954,9 +3952,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const f = await serialQueueFixture(`input-cancel-v2-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);
     const inputRouting = new PgThreadInputRouting(runtime);
-    const inputPersistence = new PgExecutionPersistence(runtime, {
-      threadInputRoutingV2Enabled: true,
-    });
+    const inputPersistence = new PgExecutionPersistence(runtime, {});
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
     const activeRun = createRun({
       id: runId(`input-cancel-active-${suffix}`),
@@ -4921,8 +4917,8 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
   });
 
-  it("真实 PG HTTP API：归档 Thread 后同键 Run 重放优先，不同载荷冲突", async () => {
-    const label = `dispatch-http-${suffix}`;
+  it.each(["runs", "inputs"] as const)("真实 PG HTTP %s：同键重放与不同载荷冲突", async (route) => {
+    const label = `dispatch-http-${route}-${suffix}`;
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
     const user = createUser(userId(`dispatch-user-${label}`), now);
     const personal = createPersonalTenant({
@@ -4955,9 +4951,10 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         auth: { resolve: async () => ({ tenantId: scope.tenantId, userId: scope.userId }) },
         repositories,
         createCapability: createApiCreateCapability({
-          // 此用例只覆盖已存在 Thread 的 Run 路由；Thread 创建仍由单独的原子端口负责。
+          // 已有 Thread 的两种写入口都必须使用持久队列。
           threadCreation: { createThread: async () => ({ outcome: "not_authorized" }) },
           enqueueOutbox: runDispatchCreation,
+          threadInputs: new PgThreadInputRouting(runtime),
         }),
         archiveThread: new PgArchiveThreadCommand(runtime),
         renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),
@@ -4981,26 +4978,42 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     try {
       const request = {
         method: "POST" as const,
-        url: `/v1/threads/${thread.id}/runs`,
+        url: `/v1/threads/${thread.id}/${route}`,
         headers: { authorization: "Bearer integration", "idempotency-key": `http-key-${label}` },
-        payload: { input: "HTTP 原始输入" },
+        payload: { input: "HTTP 原始输入", ...(route === "inputs" ? { mode: "follow_up" } : {}) },
       };
       const first = await app.inject(request);
       expect(first.statusCode).toBe(200);
-      const archived = await app.inject({
-        method: "DELETE",
-        url: `/v1/threads/${thread.id}`,
-        headers: { authorization: "Bearer integration" },
-      });
-      expect(archived.statusCode).toBe(200);
+      if (route === "runs") {
+        const archived = await app.inject({
+          method: "DELETE",
+          url: `/v1/threads/${thread.id}`,
+          headers: { authorization: "Bearer integration" },
+        });
+        expect(archived.statusCode).toBe(200);
+      } else {
+        const data = first.json().data;
+        expect(data).toMatchObject({ disposition: "queued", queueSequence: 1 });
+        const receipt = await app.inject({
+          method: "GET",
+          url: `${request.url}/${data.receiptId}`,
+          headers: { authorization: "Bearer integration" },
+        });
+        expect(receipt.statusCode).toBe(200);
+        expect(receipt.json().data).toEqual(data);
+        const hidden = await app.inject({ ...request, url: `/v1/threads/missing-${label}/inputs` });
+        expect(hidden.statusCode).toBe(404);
+        expect(hidden.json().error.code).toBe("NOT_FOUND");
+      }
       const replay = await app.inject(request);
       expect(replay.statusCode).toBe(200);
       expect(replay.json().data).toEqual(first.json().data);
       const conflict = await app.inject({
         ...request,
-        payload: { input: "HTTP 不同输入" },
+        payload: { ...request.payload, input: "HTTP 不同输入" },
       });
       expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
     } finally {
       await app.close();
     }
@@ -5127,6 +5140,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         createCapability: createApiCreateCapability({
           threadCreation: new PgThreadCreation(runtime),
           enqueueOutbox: new PgRunDispatchCreation(runtime),
+          threadInputs: new PgThreadInputRouting(runtime),
         }),
         archiveThread: new PgArchiveThreadCommand(runtime),
         renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),
@@ -5913,7 +5927,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           }),
         ),
       ).resolves.toEqual({ outcome: "feature_disabled" });
-      const steerAware = new PgExecutionPersistence(runtime, { threadInputRoutingV2Enabled: true });
+      const steerAware = new PgExecutionPersistence(runtime);
       await expect(steerAware.readPendingThreadSteers({ fence })).resolves.toEqual({
         outcome: "none",
       });
@@ -6388,9 +6402,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseMilliseconds: 30_000,
       });
       if (!dispatch) throw new Error("未派发测试 Run");
-      const execution = new PgExecutionPersistence(runtime, {
-        threadInputRoutingV2Enabled: true,
-      });
+      const execution = new PgExecutionPersistence(runtime, {});
       const model = new ScriptedAgentSession([
         { type: "agent.started" },
         { type: "message.delta", delta: "结果已确定" },
@@ -6436,7 +6448,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           workerId: "settle-after-feature",
           leaseDurationMs: 30_000,
           heartbeatMs: 10_000,
-          threadInputRoutingV2Enabled: true,
         },
       );
       try {
@@ -6827,7 +6838,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     f: Awaited<ReturnType<typeof serialQueueFixture>>,
     id: string,
     inputText: string,
-    extra: { readonly mode?: "auto" | "steer" } = {},
+    extra: { readonly mode?: "auto" | "steer" | "follow_up" } = {},
   ) => {
     const next = createRun({ id: runId(id), thread: f.thread, now: f.thread.createdAt });
     return {
@@ -6967,6 +6978,59 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       );
     return { f, persistence, run, scope, claimed, attemptId, clientCallId, wait };
   };
+
+  it("用户端 Agent 改绑后两个 follow-up 按同一队列顺序激活", async () => {
+    const label = `rebind-fifo-${suffix}`;
+    const parked = await parkClientToolRun(label);
+    const { f } = parked;
+    try {
+      await expect(
+        parked.wait(
+          `${parked.attemptId}/wait`,
+          1,
+          parked.claimed.snapshot.attempt.nextEventSequence,
+        ),
+      ).resolves.toMatchObject({ outcome: "applied", run: { status: "waiting" } });
+      await bindUserApp("agent_default");
+      const first = submitUserAppInput(f, `${label}-first`, "第一项", { mode: "follow_up" });
+      await expect(first.result).resolves.toMatchObject({
+        outcome: "accepted",
+        receipt: { disposition: "queued", queueSequence: 2 },
+      });
+      const second = submitUserAppInput(f, `${label}-second`, "第二项", { mode: "follow_up" });
+      await expect(second.result).resolves.toMatchObject({
+        outcome: "accepted",
+        receipt: { disposition: "queued", queueSequence: 3 },
+      });
+      await expect(repositories.runs.get(f.tenantScope, parked.run.id)).resolves.toMatchObject({
+        entity: { status: "cancelled" },
+      });
+      const [active] = await rebindDispatch(f.tenantScope.tenantId, `${label}-first`);
+      expect(active?.scope.runId).toBe(first.next.id);
+      await expect(rebindDispatch(f.tenantScope.tenantId, `${label}-busy`)).resolves.toEqual([]);
+      await cancelScopedRun(
+        repositories.runs,
+        f.tenantScope,
+        f.thread.id,
+        first.next.id,
+        () => f.thread.createdAt,
+      );
+      const [next] = await rebindDispatch(f.tenantScope.tenantId, `${label}-second`);
+      expect(next?.scope.runId).toBe(second.next.id);
+      await expect(
+        parked.persistence.claim({
+          scope: next?.scope as ExecutionScope,
+          workerId: label,
+          leaseDurationMs: 30_000,
+        }),
+      ).resolves.toMatchObject({
+        outcome: "claimed",
+        snapshot: { agent: { definitionId: "agent_default" } },
+      });
+    } finally {
+      await bindUserApp("agent_default");
+    }
+  });
 
   it("改绑回原 Agent（A→B→A）后，已作废等待的工具调用只作为文字进入历史，对话继续可用", async () => {
     const label = `abba-${suffix}`;

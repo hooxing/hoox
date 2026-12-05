@@ -46,6 +46,18 @@ const run = (id: string, threadId: string): Run => ({
   updatedAt: "2026-07-29T00:00:00.000Z",
 });
 
+const queuedReceipt = (queuedRun: Run): ThreadInputReceipt => ({
+  receiptId: `receipt_${queuedRun.id}`,
+  inputSequence: 1,
+  queueSequence: 1,
+  requestedMode: "auto",
+  disposition: "queued",
+  queuedRunId: queuedRun.id,
+  queuedRun,
+  createdAt: queuedRun.createdAt,
+  updatedAt: queuedRun.updatedAt,
+});
+
 const textArtifact = (): Artifact => ({
   id: "artifact_text",
   name: "report.txt",
@@ -67,7 +79,8 @@ function apiFixture(overrides: Partial<AppApi> = {}): AppApi {
     listArtifacts: vi.fn(async () => []),
     createThread: vi.fn(async () => defaultThread),
     archiveThread: vi.fn(async () => defaultThread),
-    createRun: vi.fn(async () => defaultRun),
+    submitThreadInput: vi.fn(async () => queuedReceipt(defaultRun)),
+    getThreadInputReceipt: vi.fn(async () => queuedReceipt(defaultRun)),
     cancelRun: vi.fn(async () => defaultRun),
     downloadArtifact: vi.fn(async () => "https://example.invalid/download"),
     previewArtifact: vi.fn(async () => ({
@@ -491,22 +504,18 @@ describe("Agent 工作台恢复接入", () => {
           created = true;
           return selected;
         },
-        createRun: async () => {
-          throw new ApiError("提交失败", 503, true);
+        submitThreadInput: async () => {
+          if (outcome === "failed") throw new ApiError("提交失败", 503, true);
+          return {
+            receiptId: "rejected_draft",
+            inputSequence: 1,
+            requestedMode: "auto",
+            disposition: "rejected",
+            rejectionCode: "RUN_NOT_RUNNING",
+            createdAt: selected.createdAt,
+            updatedAt: selected.updatedAt,
+          };
         },
-        ...(outcome === "rejected"
-          ? {
-              submitThreadInput: async () => ({
-                receiptId: "rejected_draft",
-                inputSequence: 1,
-                requestedMode: "auto" as const,
-                disposition: "rejected" as const,
-                rejectionCode: "RUN_NOT_RUNNING",
-                createdAt: selected.createdAt,
-                updatedAt: selected.updatedAt,
-              }),
-            }
-          : {}),
       });
       const first = mount(apiClient);
       await settle();
@@ -830,9 +839,9 @@ describe("Agent 工作台恢复接入", () => {
       expect(activeTenant).toBe(team.id);
       return created;
     });
-    const createRun = vi.fn(async () => {
+    const submitThreadInput = vi.fn(async () => {
       expect(activeTenant).toBe(team.id);
-      return run("run_created_in_team", created.id);
+      return queuedReceipt(run("run_created_in_team", created.id));
     });
     const listThreadsForTenant = vi.fn(async (_tenant?: string) => []);
     const setTenantId = vi.fn((tenant?: string) => {
@@ -847,7 +856,7 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(),
       listThreadsForTenant,
       createThread,
-      createRun,
+      submitThreadInput,
       setTenantId,
     });
     const { container } = mount(apiClient);
@@ -894,7 +903,13 @@ describe("Agent 工作台恢复接入", () => {
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
     expect(createThread).toHaveBeenCalledWith("华东冷链协议费率核对");
-    expect(createRun).toHaveBeenCalledWith(created.id, "华东冷链协议费率核对");
+    expect(submitThreadInput).toHaveBeenCalledWith(
+      created.id,
+      "华东冷链协议费率核对",
+      "auto",
+      undefined,
+      [],
+    );
   });
 
   it("个人任务永久保留，团队切换只改变团队任务栏，新建会话始终回到个人空间", async () => {
@@ -1262,7 +1277,7 @@ describe("Agent 工作台恢复接入", () => {
     const apiClient = apiFixture({
       listThreads: vi.fn(async () => []),
       createThread: vi.fn(async () => createdThread),
-      createRun: vi.fn(async () => createdRun),
+      submitThreadInput: vi.fn(async () => queuedReceipt(createdRun)),
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
@@ -1286,7 +1301,13 @@ describe("Agent 工作台恢复接入", () => {
 
     expect(apiClient.createThread).toHaveBeenCalledWith("生成一份周报");
     expect(apiClient.createThread).toHaveBeenCalledTimes(1);
-    expect(apiClient.createRun).toHaveBeenCalledWith(createdThread.id, "生成一份周报");
+    expect(apiClient.submitThreadInput).toHaveBeenCalledWith(
+      createdThread.id,
+      "生成一份周报",
+      "auto",
+      undefined,
+      [],
+    );
     expect(container.querySelector("h1")?.textContent).toBe(createdThread.title);
   });
 
@@ -1308,7 +1329,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
       listAvailableAgents,
       createThread: vi.fn(async () => createdThread),
-      createRun: vi.fn(async () => createdRun),
+      submitThreadInput: vi.fn(async () => queuedReceipt(createdRun)),
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
@@ -1769,7 +1790,7 @@ describe("Agent 工作台恢复接入", () => {
     const apiClient = apiFixture({
       listThreads: vi.fn(async () => [selectedThread]),
       listLatestRuns: vi.fn(() => pendingRecovery.promise),
-      createRun: vi.fn(async () => newRun),
+      submitThreadInput: vi.fn(async () => queuedReceipt(newRun)),
       getRun: vi.fn(async () => newRun),
     });
     const { container } = mount(apiClient);
@@ -1789,7 +1810,13 @@ describe("Agent 工作台恢复接入", () => {
     });
     act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
-    expect(apiClient.createRun).toHaveBeenCalledWith(selectedThread.id, "启动新的分析");
+    expect(apiClient.submitThreadInput).toHaveBeenCalledWith(
+      selectedThread.id,
+      "启动新的分析",
+      "auto",
+      undefined,
+      [],
+    );
     expect(container.querySelector(".conversation-header")?.getAttribute("data-run-id")).toBe(
       "run_new",
     );

@@ -679,12 +679,19 @@ export class PgModelWireTraceCleanupRepository {
       if (replay.outcome === "replayed") return replay;
       return this.collectReleased(input, digest, replay.deletedCount);
     }
-    let recoveryIncomplete: boolean;
-    try {
-      recoveryIncomplete = await this.recoverExpiredInFlight(input, false);
-    } catch (error) {
+    const recovery = await this.recoverExpiredInFlight(input, false).catch((error: unknown) => {
       throw mapPersistenceError(error, "恢复过期模型网络诊断 Blob commit");
-    }
+    });
+    const result = await this.releaseExpired(input, digest, recovery.blocked);
+    if (recovery.retry) throw retentionRecoveryRetry();
+    return result;
+  }
+
+  private async releaseExpired(
+    input: ModelWireTraceCleanupCommand,
+    digest: string,
+    recoveryIncomplete: boolean,
+  ): Promise<ModelWireTraceCleanupResult> {
     let committed = false;
     try {
       const result = await withTenantTransaction(
@@ -816,7 +823,7 @@ export class PgModelWireTraceCleanupRepository {
   private async recoverExpiredInFlight(
     input: ModelWireTraceCleanupResumeInput & { readonly expiresBefore: Date },
     includeTombstones: boolean,
-  ): Promise<boolean> {
+  ): Promise<{ blocked: boolean; retry: boolean }> {
     const recovery = this.options.inFlightRecovery;
     const candidates = await withTenantTransaction(
       this.pool,
@@ -900,12 +907,11 @@ export class PgModelWireTraceCleanupRepository {
         return [...deduplicated.values()];
       },
     );
-    if (candidates.length === 0) return false;
-    if (recovery === undefined) {
-      return true;
-    }
+    if (candidates.length === 0) return { blocked: false, retry: false };
+    if (recovery === undefined) return { blocked: true, retry: false };
     const adapter = new DurableTraceBlobPersistenceAdapter(recovery.commits, recovery.blobs);
-    let incomplete = false;
+    let blocked = false;
+    let retry = false;
     for (const candidate of candidates) {
       const outcome = await adapter.recoverForRetention({
         tenantId: input.tenantId,
@@ -919,22 +925,22 @@ export class PgModelWireTraceCleanupRepository {
           "过期 Trace Blob commit 身份与索引不一致",
         );
       }
-      if (outcome === "retry") {
-        throw new PersistenceError("UNAVAILABLE", "过期 Trace Blob commit 恢复需要重试");
-      }
-      if (outcome === "deferred" && candidate.blocks_cleanup) incomplete = true;
+      if (outcome === "retry") retry = true;
+      if ((outcome === "retry" || outcome === "deferred") && candidate.blocks_cleanup)
+        blocked = true;
     }
-    return incomplete;
+    return { blocked, retry };
   }
 
   /** 周期 consumer 入口：扫描引用已释放但正文 GC 尚未完成的命令，进程重启后可继续。 */
   async resumePending(input: ModelWireTraceCleanupResumeInput): Promise<number> {
     assertCleanupResumeInput(input);
-    try {
-      await this.recoverExpiredInFlight({ ...input, expiresBefore: new Date() }, true);
-    } catch (error) {
+    const recovery = await this.recoverExpiredInFlight(
+      { ...input, expiresBefore: new Date() },
+      true,
+    ).catch((error: unknown) => {
       throw mapPersistenceError(error, "恢复墓碑关联的模型网络诊断 Blob commit");
-    }
+    });
     await this.reconcileTombstoneReferences(input);
     const commands = await withTenantTransaction(
       this.pool,
@@ -973,6 +979,7 @@ export class PgModelWireTraceCleanupRepository {
       );
       if (result.outcome === "completed" || result.outcome === "replayed") completed += 1;
     }
+    if (recovery.retry) throw retentionRecoveryRetry();
     return completed;
   }
 
@@ -1166,6 +1173,10 @@ export class PgModelWireTraceCleanupRepository {
       ),
     ).catch(() => undefined);
   }
+}
+
+function retentionRecoveryRetry(): PersistenceError {
+  return new PersistenceError("UNAVAILABLE", "过期 Trace Blob commit 恢复需要重试");
 }
 
 function capturedCommand(input: ModelWireTracePersistInput): CapturedCommand {

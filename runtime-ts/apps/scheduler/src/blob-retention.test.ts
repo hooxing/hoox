@@ -13,6 +13,8 @@ describe("Scheduler Blob 保留轮询", () => {
       .fn<() => Promise<"scrubbed" | "none">>()
       .mockRejectedValueOnce(new Error("S3 unavailable"))
       .mockResolvedValueOnce("scrubbed")
+      .mockResolvedValueOnce("none")
+      .mockResolvedValueOnce("scrubbed")
       .mockResolvedValue("none");
     const resumePending = vi.fn(async () => 1).mockRejectedValueOnce(new Error("GC unavailable"));
     const hasExpired = vi.fn(async () => false).mockResolvedValueOnce(true);
@@ -29,7 +31,7 @@ describe("Scheduler Blob 保留轮询", () => {
     try {
       loop.start();
       await vi.advanceTimersByTimeAsync(0);
-      expect(scrubNext).toHaveBeenCalledTimes(1);
+      expect(scrubNext).toHaveBeenCalledTimes(3);
       expect(recordSuccess).not.toHaveBeenCalled();
       expect(onFailure.mock.calls.map(([task]) => task)).toEqual(
         expect.arrayContaining(["tombstone", "wire-resume"]),
@@ -42,7 +44,7 @@ describe("Scheduler Blob 保留轮询", () => {
         }),
       );
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(scrubNext).toHaveBeenCalledTimes(3);
+      expect(scrubNext).toHaveBeenCalledTimes(5);
       expect(recordSuccess.mock.calls).toEqual(expect.arrayContaining([["tombstone"], ["wire"]]));
       expect(resumePending).toHaveBeenCalledTimes(2);
       expect(cleanupExpired).toHaveBeenCalledOnce();
@@ -137,6 +139,7 @@ describe("Scheduler Blob 保留轮询", () => {
     const incarnationId = "47a436c5-92b5-460d-882b-e4c52d6215fb";
     const sha256 = "a".repeat(64);
     const completeScrub = vi.fn(async () => undefined);
+    let claims = 0;
     const scrubber = createS3RetiredBlobTombstoneScrubber(
       {
         endpoint: `http://127.0.0.1:${address.port}`,
@@ -150,22 +153,23 @@ describe("Scheduler Blob 保留轮询", () => {
       },
       {
         completeScrub,
-        claimForScrub: async () =>
-          completeScrub.mock.calls.length > 0
-            ? { status: "none" }
-            : {
-                status: "claimed",
-                tombstone: {
-                  tombstoneId: "retired-1",
-                  generation: 1,
-                  tenantId: "tenant-a",
-                  incarnationId,
-                  sha256,
-                  size: 1,
-                  purpose: "trace",
-                  physicalObjectKey: `agent-runtime/stable/tenant-a/trace/sha256/${sha256}/incarnations/${incarnationId}`,
-                },
-              },
+        claimForScrub: async () => {
+          if (completeScrub.mock.calls.length > 0) return { status: "none" };
+          if (++claims === 2) return { status: "in_progress" };
+          return {
+            status: "claimed",
+            tombstone: {
+              tombstoneId: "retired-1",
+              generation: 1,
+              tenantId: "tenant-a",
+              incarnationId,
+              sha256,
+              size: 1,
+              purpose: "trace",
+              physicalObjectKey: `agent-runtime/stable/tenant-a/trace/sha256/${sha256}/incarnations/${incarnationId}`,
+            },
+          };
+        },
       },
     );
     const recordSuccess = vi.fn(async (_job: string) => undefined);

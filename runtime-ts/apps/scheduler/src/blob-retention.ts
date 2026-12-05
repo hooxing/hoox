@@ -69,16 +69,17 @@ export class BlobRetentionPollingLoop {
   private async scrubTenants(tenants: readonly string[]): Promise<boolean> {
     let succeeded = true;
     for (const tenantId of tenants) {
+      let reportedFailure = false;
       for (let attempt = 0; attempt < BATCH_SIZE && !this.stopping; attempt += 1) {
         try {
           const result = await this.scrubber.scrubNext({ tenantId });
           if (result === "in_progress") succeeded = false;
           if (result !== "scrubbed") break;
         } catch {
-          // 失败的键保持已领取直到租约到期；下一轮可领取该租户的其它键。
-          this.onFailure("tombstone");
+          // 失败的键保持已领取，立即继续领取其它键，避免租约到期后坏键长期占据队首。
+          if (!reportedFailure) this.onFailure("tombstone");
+          reportedFailure = true;
           succeeded = false;
-          break;
         }
       }
       if (this.stopping) break;

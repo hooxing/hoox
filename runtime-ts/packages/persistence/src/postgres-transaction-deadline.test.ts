@@ -2,7 +2,11 @@ import { createServer, type Socket } from "node:net";
 import { type Client, Pool, type PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { PgWebhookOutboxStore } from "./pg-webhooks.js";
-import { TransactionCommitUnknownError, withTransaction } from "./postgres.js";
+import {
+  TransactionCommitUnknownError,
+  TransactionDeadlineExceededError,
+  withTransaction,
+} from "./postgres.js";
 
 function fixture(hangOn: string) {
   const release = vi.fn();
@@ -95,10 +99,8 @@ describe("PostgreSQL 客户端事务截止时间", () => {
       );
       if (phase === "COMMIT")
         await expect(pending).rejects.toBeInstanceOf(TransactionCommitUnknownError);
-      else
-        await expect(pending).rejects.toThrow(
-          phase === "ROLLBACK" ? "业务失败" : "POSTGRES_TRANSACTION_DEADLINE_EXCEEDED",
-        );
+      else if (phase === "ROLLBACK") await expect(pending).rejects.toThrow("业务失败");
+      else await expect(pending).rejects.toBeInstanceOf(TransactionDeadlineExceededError);
       expect(release).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
       if (phase === "COMMIT") expect(statements).not.toContain("ROLLBACK");
     },
@@ -113,8 +115,8 @@ describe("PostgreSQL 客户端事务截止时间", () => {
         }),
     } as unknown as Pool;
     const operation = vi.fn();
-    await expect(withTransaction(pool, operation, { deadlineMs: 10 })).rejects.toThrow(
-      "POSTGRES_TRANSACTION_DEADLINE_EXCEEDED",
+    await expect(withTransaction(pool, operation, { deadlineMs: 10 })).rejects.toBeInstanceOf(
+      TransactionDeadlineExceededError,
     );
     const { client, release } = fixture("never");
     connect(client);

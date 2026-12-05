@@ -10,6 +10,7 @@
 
 | ID／状态 | 问题及真实调用方 | 备选 → 选定及理由 | 风险／价值与成本 |
 | --- | --- | --- | --- |
+| R5-持久层瞬态错误 · 完成（批次三） | PostgreSQL 事务截止错误未被持久层统一识别为不可用；SQLSTATE 瞬态判定在 `pg-user-app` 与 Worker 重复，导致不同仓储对同一故障返回不同错误 | 继续局部特判／在 `mapPersistenceError` 单源映射并让 Worker 复用映射 → 后者；截止超时专用错误继承 `PersistenceUnavailableCause`，API 统一回可重试 503 | 旧 `UNEXPECTED` 修正为 `UNAVAILABLE`，调用方可开始重试；自动化覆盖 SQLSTATE、事务截止、API 信封与 retryable。详见[进展记录](PROGRESS.md#第五轮批次三持久层超时与瞬态错误映射2026-12-05) |
 | Agent 恢复 · 后端完成 | 管理者撤销当前 Revision 后，普通发布仍能意外使 Agent 上线；仅单测使用的领域状态机与真实发布规则不一致 | 禁止恢复／保留普通发布恢复／独立恢复 → 独立恢复，持久层统一状态转移和版本栅栏，删除无运行调用方的领域状态机 | 发布兼容边界收紧，追加迁移支持单独审计；后台界面独立交付。见[生命周期约束](agent-definition.md#发布与评测参考) |
 | H1 · 完成（第二轮批次一） | 扫描发现 Plan、Artifact、Sandbox 领域工厂与转换、协议 schema、protocol-mapper 导出无运行路径；文档把 Plan／Sandbox 规则描述为领域事实 | 只去导出／删除定义并同步文档 → 删除定义，去掉不再存在的导出、barrel 转发与文档描述；被测试引用的死代码连同对应测试一起删除 | 无运行路径，行为不变；低／中 |
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |

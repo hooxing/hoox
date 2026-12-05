@@ -41,12 +41,7 @@ import {
 } from "@hoox/run-contracts/mutation-protocol";
 import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import {
-  coercedPgErrorCode,
-  isPgErrorCode,
-  isPgUniqueViolation,
-  PersistenceError,
-} from "./errors.js";
+import { isPgErrorCode, isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
 import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
@@ -172,24 +167,7 @@ function validWorkspaceManifest(value: unknown, tenantId: string): boolean {
 }
 
 function isRetryablePersistenceFailure(error: unknown): boolean {
-  if (error instanceof PersistenceError) return error.code === "UNAVAILABLE";
-  const code = coercedPgErrorCode(error);
-  if (code === undefined) return false;
-  return (
-    code.startsWith("08") ||
-    code === "57P01" ||
-    [
-      "ECONNREFUSED",
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ETIMEDOUT",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ECONNRESET",
-      "ECONNABORTED",
-      "EPIPE",
-    ].includes(code)
-  );
+  return mapPersistenceError(error, "持久层操作").code === "UNAVAILABLE";
 }
 
 function dbTimestamp(value: unknown): ReturnType<typeof isoTimestamp> {

@@ -114,7 +114,7 @@ export function mapPersistenceError(error: unknown, operation: string): Persiste
   if (
     unavailableSystemCodes.has(code ?? "") ||
     code?.startsWith("08") === true ||
-    code === "57P01"
+    ["57014", "55P03", "57P01", "57P02", "57P03", "53300"].includes(code ?? "")
   ) {
     return withSqlState(new PersistenceError("UNAVAILABLE", `${operation}暂时不可用`), error);
   }

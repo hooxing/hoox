@@ -1,3 +1,10 @@
+## 第五轮批次三：持久层超时与瞬态错误映射（2026-12-05）
+
+- 依据第五轮扫描报告第 2.1 节第 2 点与第四节第 4 项。将 PostgreSQL 事务客户端截止时间专用错误改为继承 `PersistenceUnavailableCause`，由 `mapPersistenceError` 收敛到 `UNAVAILABLE`。
+- `mapPersistenceError` 统一将 SQLSTATE `57014`、`55P03`、`57P02`、`57P03`、`53300` 以及既有网络错误、`08*`、`57P01` 判为 `UNAVAILABLE`。删除 `pg-user-app` 的 `55P03`／`57014` 特判；Worker 的重试判断复用映射结果，因此同时识别 `PersistenceUnavailableCause`，不再维护重复错误码表。
+- API 已将持久层 `UNAVAILABLE` 映射为 HTTP 503、`DEPENDENCY_UNAVAILABLE` 且 `retryable: true`。新增持久层 SQLSTATE 与不可用原因映射测试，并加强 API 错误信封断言和事务截止错误类型断言。
+- 兼容影响：原来未纳入映射的五个 SQLSTATE 及事务截止异常，在多数仓储中从 `UNEXPECTED`／HTTP 500／不可重试改为 `UNAVAILABLE`／HTTP 503／可重试；`pg-user-app` 之前已有局部特判的两个 SQLSTATE 行为保持一致。该变化是将临时数据库故障纳入既有重试契约，没有找到需保留旧 `UNEXPECTED` 行为的调用方。
+
 ## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
 
 - 主人确认接入两项 Scheduler 周期任务后允许生产开启原始请求诊断。墓碑永久保留，模型请求按写入时的到期时间回收，原始请求访问控制与采集范围不变。

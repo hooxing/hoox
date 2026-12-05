@@ -1,10 +1,9 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  appendResourceVersion,
   acquireWorkspaceLease,
+  appendResourceVersion,
   archiveThread,
-  createMembership,
   createPersonalTenant,
   createResource,
   createRun,
@@ -12,10 +11,13 @@ import {
   createUser,
   createWorkspace,
   DomainError,
+  type DomainErrorCode,
   expireWorkspaceLease,
   isoTimestamp,
   membershipId,
   prepareWorkspaceRevision,
+  type Run,
+  type RunStatus,
   rehydrateResource,
   rehydrateRun,
   rehydrateWorkspace,
@@ -30,9 +32,6 @@ import {
   userId,
   workspaceId,
   workspaceRevisionId,
-  type DomainErrorCode,
-  type Run,
-  type RunStatus,
 } from "../../runtime-ts/packages/domain/src/index.js";
 
 const now = isoTimestamp("2026-07-26T00:00:00.000Z");
@@ -97,22 +96,6 @@ describe("身份和所有权", () => {
     expect(tenant).toMatchObject({ kind: "personal", ownerUserId: user.id });
     expect(ownerMembership).toMatchObject({ role: "owner", status: "active" });
     expect(Object.isFrozen(tenant)).toBe(true);
-  });
-
-  it("个人 Tenant 拒绝加入其他用户", () => {
-    const { tenant } = fixture();
-    const outsider = createUser(userId("usr_outsider"), now);
-    expectDomainError(
-      () =>
-        createMembership({
-          id: membershipId("mem_outsider"),
-          tenant,
-          user: outsider,
-          role: "member",
-          createdAt: now,
-        }),
-      "NOT_AUTHORIZED",
-    );
   });
 
   it("Run 和 Workspace 的 Tenant 只能从 Thread 继承", () => {

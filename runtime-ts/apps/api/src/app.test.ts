@@ -1,6 +1,6 @@
+import { createConnection } from "node:net";
 import {
   archiveThread,
-  createMembership,
   createPersonalTenant,
   createUser,
   type IsoTimestamp,
@@ -8,6 +8,7 @@ import {
   type MembershipRole,
   membershipId,
   type Run,
+  rehydrateMembership,
   rehydrateTenant,
   renameThread,
   resourceId,
@@ -48,7 +49,6 @@ import {
   ResourceServiceError,
 } from "@hoox/resource";
 import { type SkillCenterPort, SkillCenterService, type SkillInstallation } from "@hoox/skill";
-import { createConnection } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ApiDependencies, createApiApp } from "./app.js";
@@ -515,13 +515,18 @@ function teamBundle(input: {
   return {
     user: input.user,
     tenant: input.tenant,
-    membership: createMembership({
-      id: membershipId(`membership_${input.suffix}`),
-      tenant: input.tenant,
-      user: input.user,
-      role: input.role,
-      createdAt: baseTime,
-    }),
+    membership: rehydrateMembership(
+      {
+        id: membershipId(`membership_${input.suffix}`),
+        tenantId: input.tenant.id,
+        userId: input.user.id,
+        role: input.role,
+        status: "active",
+        createdAt: baseTime,
+      },
+      input.tenant,
+      input.user,
+    ),
   };
 }
 
@@ -2690,6 +2695,27 @@ describe("Fastify API 契约", () => {
       payload: { displayName: " 产品与设计 " },
     });
     expect(rename.json().data).toMatchObject({ displayName: "产品与设计" });
+    // 团队名称规则由 API 层在调用持久层前执行（去首尾空白后 1–200 个字符），不依赖领域工厂。
+    for (const displayName of ["   ", "团".repeat(201)]) {
+      const invalidRename = await app.inject({
+        method: "PATCH",
+        url: `/v1/teams/${team.id}`,
+        headers,
+        payload: { displayName },
+      });
+      expect(invalidRename.statusCode).toBe(400);
+    }
+    const invalidCreate = await app.inject({
+      method: "POST",
+      url: "/v1/teams",
+      headers: {
+        authorization: "Bearer token-a",
+        "x-tenant-id": ownerA.tenant.id,
+        "idempotency-key": "team-name-length-guard",
+      },
+      payload: { displayName: "团".repeat(201) },
+    });
+    expect(invalidCreate.statusCode).toBe(400);
     const leave = await app.inject({ method: "POST", url: `/v1/teams/${team.id}/leave`, headers });
     expect(leave.statusCode).toBe(409);
     expect(leave.json().error.code).toBe("TEAM_LAST_OWNER");

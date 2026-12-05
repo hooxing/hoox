@@ -11,18 +11,21 @@ import {
   artifactId,
   createPersonalTenant,
   createRun,
-  createTeamTenant,
   createThread,
   createUser,
   createWorkspace,
   digestCanonical,
   isoTimestamp,
+  type Membership,
   membershipId,
+  rehydrateMembership,
+  rehydrateTenant,
   rehydrateThread,
   resourceId,
   resourceVersionId,
   runId,
   sha256Digest,
+  type Tenant,
   tenantId,
   threadId,
   transitionRun,
@@ -238,8 +241,8 @@ interface SerialQueueFixture {
     readonly userId: ReturnType<typeof userId>;
   };
   readonly user: ReturnType<typeof createUser>;
-  readonly tenant: ReturnType<typeof createPersonalTenant | typeof createTeamTenant>["tenant"];
-  readonly membership: ReturnType<typeof createPersonalTenant>["ownerMembership"];
+  readonly tenant: Tenant;
+  readonly membership: Membership;
   readonly thread: ReturnType<typeof createThread>;
   readonly workspace: ReturnType<typeof createWorkspace>;
 }
@@ -459,16 +462,35 @@ async function executionTenant(
   now: ReturnType<typeof isoTimestamp>,
   personal: ReturnType<typeof createPersonalTenant>,
 ) {
+  // 团队租户经持久层快照装配，与生产的行映射路径一致；个人租户保持原工厂。
+  const teamTenant = rehydrateTenant(
+    {
+      id: tenantId(`rw-team-${label}`),
+      kind: "team",
+      displayName: "运行功能开关测试团队",
+      createdByUserId: user.id,
+      createdAt: now,
+    },
+    user,
+  );
   const target =
     kind === "personal"
       ? personal
-      : createTeamTenant({
-          id: tenantId(`rw-team-${label}`),
-          owner: user,
-          ownerMembershipId: membershipId(`rw-team-member-${label}`),
-          displayName: "运行功能开关测试团队",
-          createdAt: now,
-        });
+      : {
+          tenant: teamTenant,
+          ownerMembership: rehydrateMembership(
+            {
+              id: membershipId(`rw-team-member-${label}`),
+              tenantId: teamTenant.id,
+              userId: user.id,
+              role: "owner",
+              status: "active",
+              createdAt: now,
+            },
+            teamTenant,
+            user,
+          ),
+        };
   if (target.tenant.kind === "team") {
     await admin.query(
       `INSERT INTO "${schema}".tenants

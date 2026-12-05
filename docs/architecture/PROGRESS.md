@@ -25,6 +25,17 @@
 - 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
 - 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
 
+## 架构治理第三轮 批次二：删除剩余领域成员规则（D08，2026-12-05）
+
+- 主人决定团队 Owner 可以移除或降级另一名 Owner，只保护最后一名 Owner，因此维持持久层现状，不再把这一差异当作缺口。删除生产零引用的 `identity.ts` 函数 `createMembership`、`createTeamTenant`、`revokeMembership`、`revokeMembershipForTeamDissolution` 及只为它们存在的测试；`identity.test.ts` 改为覆盖保留的快照规则（团队名称规范化与 1–200 字符边界、个人租户集成身份 Member 快照、已撤销成员的任务归属）。`domain-model.test.ts` 删除"个人 Tenant 拒绝加入其他用户"用例，该规则只剩领域工厂在执行。`rehydrateTenant`、`rehydrateMembership` 仍是生产行映射路径，保留。
+- 团队名称：生产由 API 层（去首尾空白后 1–200 字符，`apps/api/src/routes/teams.ts`）与 DB CHECK（`length(btrim(display_name)) BETWEEN 1 AND 200`）执行。删除前原本没有覆盖长度边界的测试，因此补充：API 应用测试覆盖创建与改名的空白及 201 字符拒绝；集成测试覆盖 200 字符接受、201 字符以 `23514` 拒绝。
+- 工作区租约与 revision 领域函数未动，因为 `postgres-core` 的夹具仍依赖它们。
+- 个人租户成员 DB 约束未实施（主人决定，方案 C 不在本批次）。约束需要判断租户类型，而 `memberships` 不保存租户类型，因此只能在数据库内额外读取 `tenants` 与 `app_users`。API Key 会在其所属租户（可以是个人租户）插入 `member` 类型的集成身份，约束必须保留这条路径。验证过两种实现，均被阻塞：
+  - 触发器函数：`role-bootstrap` 的 `assertRoutinePrivilegeBoundary` 禁止业务 Schema 包含任何 Routine，新增函数会使迁移失败。放宽该边界属于安全决定，没有擅自改动。
+  - RESTRICTIVE RLS 策略并在策略中子查询 `tenants`／`app_users`：团队协调角色写入时出现 `infinite recursion detected in policy for relation "memberships"`（团队 link 策略链），创建团队失败；API Key 集成身份路径报 `permission denied for table tenants`。
+  - 若要数据库强制保证，只能采用方案 C：在 `memberships` 上冗余租户类型与用户类型列，用复合外键 `(tenant_id, tenant_kind) → tenants(id, kind)` 与 `(user_id, user_kind) → app_users(id, kind)` 保证其正确，并以部分唯一索引或 CHECK 表达规则。这需要改 7 处生产插入与若干测试夹具。
+- 验证（本地）：`format:check`、`lint`、`typecheck` 通过；`integration-suites check` 与 `unused-exports:check` 通过；全量 `vitest run` 362 个文件通过（修改集成测试之前执行）；本地 PostgreSQL 16 的 `postgres-core-remaining`（含新增团队名称用例）与 `postgres-run-worker` 通过。
+
 ## 架构治理第三轮 批次一：删除已由持久层等价保护的领域授权规则（D07，2026-12-05）
 
 - 主人批准以数据库实现为唯一来源，但要求逐条核对等价保护。删除生产零引用且已核对等价的 5 个函数：`identity.ts` 的 `changeTeamMembershipRole`（DB 检查 Owner／Admin 权限、最后 Owner 降级与活动成员）；`agent-definition.ts` 的 `deactivateAgentDefinition`、`revokeAgentRevision`（DB 检查 generation、Revision 归属与状态、当前 Revision 撤销后 Definition 置为 revoked）；`api-key.ts` 的 `apiKeyIsActive`（SQL 中 `revoked_at IS NULL` 与 `expires_at > clock_timestamp()`）和 `apiKeyMetadata`（属性校验由 `apiKeyAttributes` 承担，创建路径已使用）。

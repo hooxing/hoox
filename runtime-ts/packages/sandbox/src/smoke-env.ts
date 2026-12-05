@@ -1,0 +1,63 @@
+import { resolveCubeProxyRouting } from "./config.js";
+import type { CubeGatewayOptions } from "./cube-gateway.js";
+import { normalizedOptionalText } from "./env-text.js";
+import { e2bConfigFromEnv } from "./e2b-config.js";
+import { SandboxRuntimeError } from "./errors.js";
+import { validateBaseUrl, validateTemplateId } from "./validation.js";
+
+/**
+ * 仅供真实冒烟脚本读取供应商环境变量。生产 Worker 与 Scheduler 的同名键由各自入口
+ * 的环境契约解析（默认值、秘密标记与诊断以入口为准）；本模块不被生产代码导入，
+ * 因为冒烟位于包内、不能依赖应用入口。
+ */
+export function cubeSmokeConfigFromEnv(
+  env: NodeJS.ProcessEnv,
+): CubeGatewayOptions & { templateId: string } {
+  const apiUrl = env.CUBESANDBOX_API_URL;
+  const templateId = env.CUBESANDBOX_TEMPLATE_ID;
+  if (!apiUrl || !templateId) {
+    throw new SandboxRuntimeError("INVALID_ARGUMENT", "缺少 CubeSandbox API URL 或模板 ID");
+  }
+  const normalizedApiUrl = validateBaseUrl(apiUrl);
+  validateTemplateId(templateId);
+  const proxyNodeIp = env.CUBESANDBOX_PROXY_NODE_IP;
+  const proxyPort = parseOptionalInt(env.CUBESANDBOX_PROXY_PORT);
+  const proxyScheme = env.CUBESANDBOX_PROXY_SCHEME;
+  const proxyRouting = resolveCubeProxyRouting({
+    apiUrl: normalizedApiUrl,
+    ...(proxyNodeIp === undefined ? {} : { proxyNodeIp }),
+    ...(proxyPort === undefined ? {} : { proxyPort }),
+    ...(proxyScheme === undefined ? {} : { proxyScheme }),
+  });
+  return {
+    apiUrl: normalizedApiUrl,
+    templateId,
+    apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY) ?? null,
+    ...proxyRouting,
+  };
+}
+
+export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {
+  readonly apiKey: string;
+  readonly domain: string;
+  readonly templateId: string;
+} {
+  for (const key of ["TENCENT_AGS_API_KEY", "TENCENT_AGS_DOMAIN", "TENCENT_AGS_TEMPLATE_ID"]) {
+    if (!env[key]?.trim()) throw new SandboxRuntimeError("INVALID_ARGUMENT", `缺少 ${key}`);
+  }
+  const config = e2bConfigFromEnv({
+    E2B_API_KEY: env.TENCENT_AGS_API_KEY,
+    E2B_DOMAIN: env.TENCENT_AGS_DOMAIN,
+    E2B_TEMPLATE_ID: env.TENCENT_AGS_TEMPLATE_ID,
+  });
+  return { apiKey: config.apiKey, domain: config.domain as string, templateId: config.templateId };
+}
+
+function parseOptionalInt(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new SandboxRuntimeError("INVALID_ARGUMENT", "CubeSandbox Proxy 端口非法");
+  }
+  return parsed;
+}

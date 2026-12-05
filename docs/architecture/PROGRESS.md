@@ -315,3 +315,11 @@
 - 删除 agent-worker 的 `waiting-recovery.ts`，包括 `coordinateWaitingRecovery`、`WaitingRecoveryStorePort` 与只为二者存在的类型。`decideWaitingRecovery` 及其输入输出类型移至 `apps/agent-worker/src/testing/waiting-recovery-oracle.ts`，仅作集成测试的期望值；`index.ts` 不再 `export *` 该模块。生产恢复路径（`packages/persistence` 的 `pg-waiting-recovery` 与 `run-execution` 入口）不导入该模块，行为不变。
 - 报告把 `admin-control.ts` 的四个符号列为零引用，核对后保留：`RuntimeSettingsConfigurationDtoSchema` 是 `SaveRuntimeSettingsConfigurationRequestSchema`（admin-control-api 的保存路由）的组成部分；`RuntimeStatisticsDtoSchema` 是 `AdminControlOverviewDtoSchema`（概览路由）的组成部分；`PlatformUserSummaryDtoSchema` 与 `PlatformUserPageDtoSchema` 是平台用户路由成功信封的组成部分。这些是传递引用，删除定义会破坏生产 schema。
 - 台账：H5 标为完成（[PR #222](https://github.com/hooxing/hoox/pull/222)）；F03、F06、F09 按主人 2026-12-05 的决定标为不实施，F05 标为维持现状。D02 同日由主人决定先不拆持久化包与 Worker 进程，标为不实施；出现真实隔离或扩容需求时再重新评估。
+
+## 第三轮批次三：同包纯函数与沙箱环境双源（R3-S5／R3-环境，2026-12-05）
+
+- 以 `origin/main@ed8068b8`（含 PR #227）为基线。`shellSingleQuote` 的 Worker 两份副本合并到 `apps/agent-worker/src/shell-quote.ts`，并新增经 `sh -c` 回显验证的单元测试（空串、单引号、换行与元字符）。`normalizedOptionalText` 的两份副本合并到 `packages/sandbox/src/env-text.ts`。
+- 环境双源：包内 `cubeConfigFromEnv`、`tencentAgsConfigFromEnv` 生产零调用，且与 Worker 入口语义不同（包内会裁剪空白，入口拒绝空白；入口的 AGS TTL 缺省 3600，包内无 TTL；必填性与诊断文案不同）。因此不让入口调用包内解析器，改由生产只保留 Worker 入口一套，包内读取迁入仅供冒烟的 `packages/sandbox/src/smoke-env.ts`（子路径 `@hoox/sandbox/smoke-env`），三处冒烟与 Scheduler 的 Cube 清理冒烟改用它。原包内 Tencent 解析器与其测试删除，其覆盖由 `smoke-env.test.ts` 与 Worker 入口测试承担。
+- 补充入口等价测试：AGS TTL 缺省 3600 与显式覆盖，`CUBESANDBOX_API_KEY` 空白值失败关闭。
+- Scheduler 入口原本也独立声明 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN` 与 `CUBESANDBOX_API_KEY`。现与 Worker 共用 `@hoox/process-runtime` 的 `sandbox-credential-environment.ts`：AGS 凭据字段与 Cube API key 的类型、秘密标记与长度上限来自同一定义；Cube key 的上限仍按进程保留（Worker 4096、Scheduler 8192），必填性、默认值与诊断由各进程装配决定。冒烟仍是第二读取者，因为包不能导入应用入口；它在文件头已注明。
+- 验证：见 PR 描述与 CI；本地执行格式、lint、构建、类型检查及相关 Vitest 套件。

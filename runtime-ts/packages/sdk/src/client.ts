@@ -487,7 +487,9 @@ export class HooxClient {
           ? envelope.requestId
           : (response.headers.get("x-request-id") ?? ""),
       ) || undefined,
-      detail?.retryable === true || [408, 429, 500, 502, 503, 504].includes(response.status),
+      typeof detail?.retryable === "boolean"
+        ? detail.retryable
+        : [408, 429, 500, 502, 503, 504].includes(response.status),
     );
   }
 }

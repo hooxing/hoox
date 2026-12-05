@@ -73,7 +73,7 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/download` | `runs:read` | 获取 Artifact 下载交付 |
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/content` | `runs:read` | 读取有界原始字节 |
 
-反馈通过 `Hoox-End-User` 映射到集成身份下的终端用户；每位用户对同一 Run 只有一条反馈。API Key 请求缺少该头返回 `400 INVALID_REQUEST`，有效声明但作用域不足仍返回 `403 FORBIDDEN`。API 响应只返回当前用户自己的反馈，Run 不存在、不可见或来源为 Playground/评测时返回 `404`。公开 API Schema 及 SDK 类型以 OpenAPI 文档为准。 若错误码为 `TRANSACTION_OUTCOME_UNKNOWN`，表示写入可能已提交但服务端无法确认；响应为 HTTP 500 且 `retryable: false`。客户端必须先按业务幂等键查询操作结果，不得自动重试或盲目重放。
+反馈通过 `Hoox-End-User` 映射到集成身份下的终端用户；每位用户对同一 Run 只有一条反馈。API Key 请求缺少该头返回 `400 INVALID_REQUEST`，有效声明但作用域不足仍返回 `403 FORBIDDEN`。API 响应只返回当前用户自己的反馈，Run 不存在、不可见或来源为 Playground/评测时返回 `404`。公开 API Schema 及 SDK 类型以 OpenAPI 文档为准。
 
 Run 在公开 API 入口创建时，来源由服务端持久化为 `api`；客户端不能在请求体中指定来源。创建 Thread、创建 Run 和上传文件都要求 `Idempotency-Key`；工具回传按 `callId` 去重。相同 Key 与相同请求载荷重放原结果；相同 Key 携带不同载荷返回 409。创建 Thread、创建 Run 和回传工具结果使用 `application/json`，上传使用 `application/octet-stream`；其他媒体类型返回 415。
 
@@ -140,6 +140,8 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/t
 
 ## 错误与版本
 
-JSON 成功响应统一为 `{ "version": "v1", "requestId": "…", "data": … }`；错误响应统一为 `{ "version": "v1", "requestId": "…", "error": { "code": "…", "message": "…", "retryable": false } }`。错误码包括 `INVALID_REQUEST`、`PAYLOAD_TOO_LARGE`、`UNSUPPORTED_MEDIA_TYPE`、`UNAUTHORIZED`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`AGENT_REVISION_UNAVAILABLE`、`INVALID_STATE`、`RATE_LIMITED`、`DEPENDENCY_UNAVAILABLE` 和 `INTERNAL`。内部异常、凭据明文和对象存储签名信息不进入错误正文或日志。
+JSON 成功响应统一为 `{ "version": "v1", "requestId": "…", "data": … }`；错误响应统一为 `{ "version": "v1", "requestId": "…", "error": { "code": "…", "message": "…", "retryable": false } }`。错误码包括 `INVALID_REQUEST`、`PAYLOAD_TOO_LARGE`、`UNSUPPORTED_MEDIA_TYPE`、`UNAUTHORIZED`、`FORBIDDEN`、`NOT_FOUND`、`CONFLICT`、`AGENT_REVISION_UNAVAILABLE`、`INVALID_STATE`、`RATE_LIMITED`、`DEPENDENCY_UNAVAILABLE`、`TRANSACTION_OUTCOME_UNKNOWN` 和 `INTERNAL`。内部异常、凭据明文和对象存储签名信息不进入错误正文或日志。
+
+客户端应优先使用错误信封中的 `retryable` 布尔值；SDK 只在该值缺失或不是布尔值时按 HTTP 状态码判断。HTTP 500 `TRANSACTION_OUTCOME_UNKNOWN` 表示写入可能已提交但无法确认，且 `retryable: false`；必须先查询操作结果（如支持，使用原业务幂等键），不得自动重试或盲目重放。SDK 自动提交客户端工具结果时也不例外。
 
 兼容性契约由 `runtime-ts/packages/protocol` 的 TypeBox Schema 拥有。OpenAPI 3.1 产物位于 `docs/reference/openapi/public-v1.json`；运行 `pnpm api:openapi:generate` 生成，CI 通过 `pnpm api:openapi:check` 校验。破坏性变化通过新版本路径发布。

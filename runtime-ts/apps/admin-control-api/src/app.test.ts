@@ -7,7 +7,12 @@ import {
   AgentDefinitionValidationError,
   UserAppFeatureSettingsError,
 } from "@hoox/persistence/admin";
-import { PersistenceError } from "@hoox/persistence/postgres";
+import {
+  mapPersistenceError,
+  PersistenceError,
+  TransactionCommitUnknownError,
+  withTenantTransaction,
+} from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it, vi } from "vitest";
@@ -782,6 +787,77 @@ describe("后台控制 API", () => {
     expect(response.json()).toMatchObject({ error: { code: "DEPENDENCY_UNAVAILABLE" } });
     await app.close();
   });
+
+  it("控制面总览遇到 PostgreSQL 语句超时返回可重试的 503", async () => {
+    const { app, control } = fixture();
+    control.overview.mockRejectedValueOnce(
+      mapPersistenceError(
+        Object.assign(new Error("内部 SQL 诊断"), { code: "57014" }),
+        "查询控制面总览",
+      ),
+    );
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/v1/admin/control/overview",
+        headers: { authorization: "Bearer admin" },
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error).toMatchObject({
+        code: "DEPENDENCY_UNAVAILABLE",
+        retryable: true,
+      });
+      expect(response.body).not.toContain("内部 SQL 诊断");
+      expect(control.overview).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each(["原始异常", "持久层映射"])(
+    "控制面写入提交未知（%s）返回不可重试的 500",
+    async (shape) => {
+      const { app, control } = fixture();
+      const query = vi.fn(async (sql: string) => {
+        if (sql === "COMMIT") throw new Error("内部连接诊断");
+        return { rows: [], rowCount: 0 };
+      });
+      const client = { query, release: vi.fn() };
+      control.updateUserStatus.mockImplementationOnce(async () => {
+        try {
+          await withTenantTransaction(
+            { connect: async () => client } as never,
+            { tenantId: "tenant_fixture" },
+            async () => {
+              await query("UPDATE platform_users");
+            },
+          );
+        } catch (error) {
+          expect(error).toBeInstanceOf(TransactionCommitUnknownError);
+          throw shape === "原始异常" ? error : mapPersistenceError(error, "更新平台用户");
+        }
+        throw new Error("预期事务提交结果未知");
+      });
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: "/v1/admin/control/users/user_customer/status",
+          headers: { authorization: "Bearer admin", "idempotency-key": "user-status-unknown" },
+          payload: { status: "disabled" },
+        });
+        expect(response.statusCode).toBe(500);
+        expect(response.json().error).toMatchObject({
+          code: "TRANSACTION_OUTCOME_UNKNOWN",
+          retryable: false,
+        });
+        expect(response.body).not.toContain("内部连接诊断");
+        expect(query).toHaveBeenCalledWith("COMMIT");
+        expect(control.updateUserStatus).toHaveBeenCalledOnce();
+      } finally {
+        await app.close();
+      }
+    },
+  );
 
   it("沙箱接口保护身份、严格校验策略且不回显写入密钥", async () => {
     const configuration = {

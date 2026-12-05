@@ -1,6 +1,10 @@
 import { userId, type UserId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
-import { SkillServiceError, type SkillPublicationService } from "@hoox/skill";
+import {
+  isSkillPortOutcomeUnknown,
+  SkillServiceError,
+  type SkillPublicationService,
+} from "@hoox/skill";
 import { authorizationHeader, InvalidRequestHeaderError } from "@hoox/process-runtime";
 import {
   createSuccessEnvelope,
@@ -65,12 +69,15 @@ export function registerSkillNamespaceRoutes(
 ): void {
   void app.register(async (routes) => {
     routes.setErrorHandler(async (error, request, reply) => {
-      const status = routeStatus(error);
+      const outcomeUnknown = isSkillPortOutcomeUnknown(error);
+      const status = outcomeUnknown ? 500 : routeStatus(error);
       // 只记录状态码与请求编号，不记录请求体、用户 ID 或底层依赖的错误文本。
       request.log.warn({ requestId: request.id, status }, "Skill 命名空间管理请求失败");
-      await reply
-        .status(status)
-        .send(createErrorEnvelope(String(request.id), { kind: failureKind(status) }));
+      await reply.status(status).send(
+        createErrorEnvelope(String(request.id), {
+          kind: outcomeUnknown ? "transaction_outcome_unknown" : failureKind(status),
+        }),
+      );
     });
     routes.get(
       "/v1/admin/control/skill-publication-access",

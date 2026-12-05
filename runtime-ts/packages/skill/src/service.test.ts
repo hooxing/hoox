@@ -1,5 +1,5 @@
 import { tenantId, userId, isoTimestamp } from "@hoox/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   SkillCenterPort,
   SkillInstallResult,
@@ -73,6 +73,28 @@ describe("Skill Center 领域服务", () => {
     const page = await service.browse({ context, query: "  Code  ", limit: 30 });
     expect(page.items[0]?.canonicalKey).toBe("code-review");
     expect(port.lastCatalogInput).toMatchObject({ normalizedQuery: "code", limit: 30 });
+  });
+
+  it.each([
+    { name: "UserAppFeatureDisabledError", feature: "skillCenter" },
+    { name: "PersistenceError", code: "OUTCOME_UNKNOWN" },
+    { name: "TransactionCommitUnknownError" },
+  ])("从仓储原样透传 $name", async (shape) => {
+    const port = new FakeSkillCenterPort();
+    const failure = Object.assign(new Error("端口错误"), shape);
+    vi.spyOn(port, "listCatalog").mockRejectedValueOnce(failure);
+    await expect(new SkillCenterService(port).browse({ context })).rejects.toBe(failure);
+  });
+
+  it("未识别的仓储错误仍脱敏为依赖不可用", async () => {
+    const port = new FakeSkillCenterPort();
+    vi.spyOn(port, "listCatalog").mockRejectedValueOnce(
+      Object.assign(new Error("内部诊断"), { code: "OUTCOME_UNKNOWN" }),
+    );
+    await expect(new SkillCenterService(port).browse({ context })).rejects.toMatchObject({
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "Skill Center 暂时不可用",
+    });
   });
 
   it("安装只从可信上下文取用户并生成与请求绑定的内部幂等摘要", async () => {

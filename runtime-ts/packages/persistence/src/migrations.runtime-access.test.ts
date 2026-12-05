@@ -18,6 +18,7 @@ const v75 = m(75, "canonical_remaining_receipts");
 const v76 = m(76, "retire_thread_legacy_anchor_access");
 const v77 = m(77, "public_branding_without_feature_echo");
 const v78 = m(78, "retire_thread_legacy_anchor_role_grants");
+const v79 = m(79, "drop_thread_continuity_legacy_schema");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -39,6 +40,12 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     [
       "退役表授权修复后只校验 ACL",
       { migrations: [v75, v76, v77, v78], pending: [v76, v77, v78] },
+      "verify",
+    ],
+    ["删除遗留表并重复部署时只校验 ACL", { migrations: [v78, v79], pending: [] }, "verify"],
+    [
+      "删除遗留表的迁移只改变对象，不收敛其余 ACL",
+      { migrations: [v78, v79], pending: [v79] },
       "verify",
     ],
     ["全新建库：43 与后续迁移同批", { migrations: all, pending: all }, "bootstrap"],

@@ -234,7 +234,7 @@
       "files": [
         {
           "file": "postgres-artifact.integration.test.ts",
-          "minPassed": 8
+          "minPassed": 1
         },
         {
           "file": "postgres-branding.integration.test.ts",

@@ -30,8 +30,8 @@ it("运行时附件下载名规则只能在 Artifact 包中实现一次", () => 
     }
   }
   expect(definitions.sort()).toEqual([
-    "packages/artifact/src/service.ts:protectWindowsDeviceName",
-    "packages/artifact/src/service.ts:safeDownloadName",
+    "packages/artifact/src/download-name.ts:protectWindowsDeviceName",
+    "packages/artifact/src/download-name.ts:safeDownloadName",
   ]);
   expect(nonCanonicalApiCallers).toEqual([]);
 });

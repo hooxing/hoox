@@ -17,7 +17,6 @@ import {
 import { encodeControlledToolReceipt, ToolObservationPipeline } from "@hoox/context-policy";
 import {
   agentThreadId,
-  artifactId,
   isoTimestamp,
   runId,
   sha256Digest,
@@ -60,10 +59,7 @@ import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
 import { PiWorkerSessionFactory } from "../../runtime-ts/apps/agent-worker/src/pi-session-factory.js";
-import {
-  startWorkerProcess,
-  WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
-} from "../../runtime-ts/apps/agent-worker/src/process-entry.js";
+import { startWorkerProcess } from "../../runtime-ts/apps/agent-worker/src/process-entry.js";
 import {
   AgentWorkerPollingLoop,
   SystemWorkerClock,
@@ -78,9 +74,7 @@ import {
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
 import { startSchedulerProcess } from "../../runtime-ts/apps/scheduler/src/process-entry.js";
 import {
-  ArtifactDeliveryService,
   createArtifactExecutionAuthorizationAuthority,
-  PgArtifactDeliveryRepository,
   PgSimpleDeliveredFileRepository,
   SimpleArtifactDeliveryService,
 } from "../../runtime-ts/packages/artifact/src/index.js";
@@ -1160,24 +1154,6 @@ describe("PostgreSQL stable blob 生命周期", () => {
     );
     expect(published.rows).toHaveLength(1);
     expect(published.rows[0]?.target).toBe("published");
-    const artifactService = new ArtifactDeliveryService(
-      new PgArtifactDeliveryRepository(runtimePool, artifactAuthorization.verifier),
-      blobStore,
-      {
-        runtimeMode: "development",
-        allowInsecureHttpDownload: true,
-        defaultDownloadTtlSeconds: WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
-        maxDownloadTtlSeconds: WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS,
-        executionAuthorizationVerifier: artifactAuthorization.verifier,
-      },
-    );
-    const download = await artifactService.createDownload({
-      request: { tenantId: tenantId(verticalScope.tenantId), userId: actorUserId },
-      artifactId: artifactId(String(published.rows[0]?.artifact_id)),
-    });
-    const response = await fetch(download.url);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe("vertical-deliver-file");
   });
 
   it("真实 PG + MinIO 持久化 Trace 后追加 Rollout，并可在重启后幂等重放", async () => {

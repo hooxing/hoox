@@ -21,7 +21,6 @@ const byteProtocols = [
   "runtime-ts/packages/skill/src/runtime.ts:digestRunSkillSnapshot",
   // 签名绑定线上载荷或 JWT 的传输字节，不是结构化内容指纹。
   "runtime-ts/apps/api/src/cursor.ts:encode:signature",
-  "runtime-ts/packages/resource/src/cursor.ts:encode:signature",
   "runtime-ts/packages/resource/src/resource-filesystem.ts:issue",
   "runtime-ts/packages/resource/src/resource-filesystem.ts:issueHostVolume",
   "runtime-ts/packages/resource/src/resource-filesystem.ts:issueScopedHostVolume",

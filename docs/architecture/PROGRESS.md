@@ -74,6 +74,19 @@
 - 未纳入本批：第五轮其余项（D-3 数据库版本统一、持久层超时映射、Skill 命名空间错误映射、四进程启动基线、`pnpm check` 与 CI 对齐）已由 PR #243、#246、#247 分别合入；管理端查询收口仍未实施。
 - 验证：见 PR 描述。
 
+## 第五轮 D-1：删除旧版交付物发布与资源库服务（2026-12-05）
+
+- 以 `origin/main@3d60e7a7`（含 PR #242）为基线，依据 `arch-rescan-5.md` 第 2.5 节第 1 点与第五节 D-1 执行，主人决定彻底删除，需要时从 Git 历史找回。删除前逐项 `git grep` 核实：`ArtifactDeliveryService`、`PgArtifactDeliveryRepository`、`ResourceLibraryService`、`createPromotionCapabilityRegistry` 在生产源码中无构造，仅出现在旧单测与两个集成测试文件中。
+- 删除：`packages/artifact` 的 `service.ts`、`pg-repository.ts`、`contracts.ts` 及 `service.test.ts`（`contracts.ts` 的接口全部只服务旧路径）；`packages/run-contracts` 的 `ArtifactPublicationPort`；`packages/resource` 的 `service.ts`、`cursor.ts`、`capability.ts` 及 `service.test.ts`，并移除只服务它们的契约类型（`ResourceCursorCodec`、`ResourceSearchResult`、`ResourceContentReader`、`ResourcePreviewResult`、导入计划与晋升请求相关类型、`PromotionCapabilityIssuer`、`PromoteResourceCapability`）。
+- 迁出后保留：`safeDownloadName`（及 `protectWindowsDeviceName`）迁入 `packages/artifact/src/download-name.ts`，`normalizeSearchQuery` 迁入 `packages/resource/src/search-query.ts`，二者各附单测；导出名与调用方导入路径不变。附件下载名契约测试的白名单路径同步更新为新文件。`WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS` 仅余内部使用，取消导出。
+- 集成测试：`postgres-artifact.integration.test.ts` 只保留 `PgRunExperienceReadRepository.listEvents` 的 Attempt 切换快照用例，`suites.json` 中 `minPassed` 由 8 改为 1；其余用例只经旧仓储或其夹具断言，随之删除。`postgres-blob-lifecycle` 的 deliver_file 闭环删去旧服务下载段，发布记录断言保留，因此该用例不再覆盖“下载字节一致”，线上下载的覆盖需由 API 或简单交付的测试承接。`postgres-resource` 的 `PgResourcePromotionRepository` 用例改由测试内夹具签发与校验 promote 能力，断言不变。
+- 门禁：#244 为旧实现登记的 39 项待决白名单条目（`artifactDeliveryDetail`、`resourceLibraryDetail` 两组，以及 `ArtifactPublicationPort`）随删除一并移除，两组说明常量也已删除；`validate-unused-exports` 通过。
+- 孤表与待核对（本批未处理，不新增删表迁移，已执行迁移未改）：
+  - `artifact_deliverable_commands`：生产代码只剩角色授权（`role-bootstrap.ts`），无读写路径，是孤表候选。
+  - `workspace_artifact_publication_intents`：写入方是旧仓储的 `acceptWorkspaceIntent`，已删除；`pg-run-worker-state.ts` 仍有一处读取，需核对后再决定是否保留读取。
+  - `PgResourcePromotionRepository`（`persistence/pg-resource-library.ts`）生产零构造，仅集成测试使用；本批未删，因为超出主人指定范围，建议下一批决定。
+- 验证：见 PR 描述与 CI。
+
 ## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
 
 - 主人确认接入两项 Scheduler 周期任务后允许生产开启原始请求诊断。墓碑永久保留，模型请求按写入时的到期时间回收，原始请求访问控制与采集范围不变。

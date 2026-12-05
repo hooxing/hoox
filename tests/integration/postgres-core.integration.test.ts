@@ -11780,6 +11780,100 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
+  it("团队角色变更在真实 PostgreSQL 上拒绝 Admin 越权、最后 Owner 降级，并把已撤销成员视为不存在", async () => {
+    const target = await createIsolatedMigrationTarget("team_role_change");
+    const schema = target.context.schema;
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({ connectionString: operatorUrl.toString(), schema });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const [owner, admin, member] = await Promise.all([
+        createFixture("role_owner", core),
+        createFixture("role_admin", core),
+        createFixture("role_member", core),
+      ]);
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
+        [owner.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(owner.user.id);
+      await settings.save(owner.user.id, {
+        requestId: "role_settings_0",
+        expectedGeneration: 0,
+        team: { ...initial.team, maxMembersPerTeam: 3 },
+        features: { ...initial.features, teams: true },
+      });
+      const teams = new PgTeamCollaborationRepository(teamPool);
+      const invitations = new PgTeamLinkInvitationRepository(teamPool);
+      const teamId = tenantId("team_role_change");
+      const ownerScope = { tenantId: teamId, userId: owner.user.id };
+      await expect(
+        teams.create({
+          scope: owner.scope,
+          teamId,
+          membershipId: membershipId("member_role_owner"),
+          displayName: "角色变更团队",
+          createdAt: timestamp(0),
+        }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      const join = async (user: typeof owner, role: "admin" | "member", commandId: string) => {
+        const link = await invitations.createLink({ scope: ownerScope, role, commandId });
+        if (link.outcome !== "succeeded" || link.value.token === null)
+          throw new Error("未生成角色测试邀请");
+        await expect(
+          invitations.accept({ actorUserId: user.user.id, proof: { token: link.value.token } }),
+        ).resolves.toMatchObject({ outcome: "succeeded" });
+      };
+      await join(admin, "admin", "role_link_admin");
+      await join(member, "member", "role_link_member");
+      const changeRole = (
+        actorUserId: typeof owner.user.id,
+        targetUserId: typeof owner.user.id,
+        role: "owner" | "admin" | "member",
+      ) =>
+        teams.changeRole({
+          scope: { tenantId: teamId, userId: actorUserId },
+          targetUserId,
+          role,
+        });
+
+      // Admin 只能在 member 之间操作：不能改 owner，也不能把 member 提升为 admin。
+      await expect(changeRole(admin.user.id, owner.user.id, "member")).resolves.toEqual({
+        outcome: "not_authorized",
+      });
+      await expect(changeRole(admin.user.id, member.user.id, "admin")).resolves.toEqual({
+        outcome: "not_authorized",
+      });
+      await expect(changeRole(admin.user.id, member.user.id, "member")).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { role: "member" },
+      });
+
+      // 唯一 Owner 不能降级为 admin 或 member，即使由自己发起。
+      await expect(changeRole(owner.user.id, owner.user.id, "admin")).resolves.toEqual({
+        outcome: "last_owner",
+      });
+      await expect(changeRole(owner.user.id, owner.user.id, "member")).resolves.toEqual({
+        outcome: "last_owner",
+      });
+
+      // 已撤销成员不再是活动成员，角色变更按不存在处理，且不改变其成员记录。
+      await expect(
+        teams.removeMember({ scope: ownerScope, targetUserId: member.user.id }),
+      ).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(changeRole(owner.user.id, member.user.id, "admin")).resolves.toEqual({
+        outcome: "not_found",
+      });
+    } finally {
+      await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
+      await target.close();
+    }
+  });
+
   it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
     const target = await createIsolatedMigrationTarget("team_policy", { throughVersion: 78 });
     const schema = target.context.schema;

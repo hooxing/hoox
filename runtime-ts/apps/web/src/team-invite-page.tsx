@@ -1,4 +1,4 @@
-import { BrandLogo, BrandingFooter, useBranding } from "@hoox/ui-theme/branding";
+import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   AlertTriangle,
   ArrowRight,

@@ -1,9 +1,3 @@
-import {
-  isPublicUserApp,
-  isRunEventPage,
-  isUserAppFeatures,
-  THREAD_RESOURCE_MISSING_HEADER,
-} from "@hoox/protocol";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -14,6 +8,12 @@ import type {
   TeamInvitationProof,
   TeamInviteRole,
   UserAppFeatures,
+} from "@hoox/protocol";
+import {
+  isPublicUserApp,
+  isRunEventPage,
+  isUserAppFeatures,
+  THREAD_RESOURCE_MISSING_HEADER,
 } from "@hoox/protocol";
 import { readServerEvents } from "./server-events.js";
 import {

@@ -11,8 +11,8 @@ import {
   persistPendingInviteToken,
   readPendingInviteToken,
 } from "./site-route.js";
-import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import { teamErrorMessage } from "./team-display.js";
+import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 
 const SAMPLE_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA";
 
@@ -389,6 +389,7 @@ describe("邀请确认页与链接令牌清理", () => {
       }),
     );
     await clickConfirm();
+    expect(container.textContent).toContain("「华东渠道运营部」");
     expect(container.textContent).toContain("团队成员数量已达上限");
     expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
   });

@@ -15,10 +15,10 @@ import type { AdminControlApiContract } from "./control-api.js";
 import {
   isFeatureSettingsConflict,
   type SaveUserAppFeatureSettingsRequest,
-  USER_APP_FEATURE_LABELS,
   type TeamCreatorCandidateDto,
-  type UserAppFeatures,
+  USER_APP_FEATURE_LABELS,
   type UserAppFeatureSettingsDto,
+  type UserAppFeatures,
 } from "./user-app-api.js";
 
 const SECONDARY_FEATURES: readonly {

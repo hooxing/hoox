@@ -36,10 +36,10 @@ import {
   publicUserAppUrl,
   readCustomOidcConfiguration,
   USER_APP_FALLBACK_AGENT_ID,
+  USER_APP_FEATURE_LABELS,
   type UserAppBoundAgentSummary,
   type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
-  USER_APP_FEATURE_LABELS,
 } from "./user-app-api.js";
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";

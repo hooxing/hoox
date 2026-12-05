@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type TeamCapabilities, type TeamMember, type TeamSummary } from "./api.js";
 import {
+  activeInvitationsOf,
   CreateTeamDialog,
   TeamManagementDialog,
   TeamSidebarSection,
@@ -481,5 +482,39 @@ describe("团队改版界面组件", () => {
     });
     await act(async () => undefined);
     expect(container.textContent).toContain("你是当前唯一的负责人");
+  });
+});
+
+describe("生效中邀请筛选", () => {
+  it("只保留 status 为 active 的链接与邮箱邀请，撤销、过期和已接受的不计入", () => {
+    const invitations = [
+      { kind: "link", id: "link_active", role: "member", status: "active" },
+      { kind: "link", id: "link_revoked", role: "member", status: "revoked" },
+      { kind: "link", id: "link_expired", role: "admin", status: "expired" },
+      {
+        kind: "email",
+        id: "mail_active",
+        role: "member",
+        status: "active",
+        deliveryStatus: "sent",
+      },
+      {
+        kind: "email",
+        id: "mail_accepted",
+        role: "member",
+        status: "accepted",
+        deliveryStatus: "sent",
+      },
+      {
+        kind: "email",
+        id: "mail_revoked",
+        role: "admin",
+        status: "revoked",
+        deliveryStatus: "sent",
+      },
+    ] as unknown as Parameters<typeof activeInvitationsOf>[0];
+    const { links, emails } = activeInvitationsOf(invitations);
+    expect(links.map((item) => item.id)).toEqual(["link_active"]);
+    expect(emails.map((item) => item.id)).toEqual(["mail_active"]);
   });
 });

@@ -1,4 +1,3 @@
-import { isAdminUserApp } from "@hoox/protocol";
 import type {
   AdminUserAppFeatureSettings,
   IdentityAdminConfigurationDto,
@@ -7,6 +6,7 @@ import type {
   UpdateIdentityAdminConfigurationRequest,
   UserAppFeatures,
 } from "@hoox/protocol";
+import { isAdminUserApp } from "@hoox/protocol";
 import { AdminApiError } from "./api.js";
 
 /**

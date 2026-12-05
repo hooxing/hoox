@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, type PersonalPersonalization } from "./api.js";
 
 export interface PersonalizationApi {

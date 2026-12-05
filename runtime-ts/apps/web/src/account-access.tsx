@@ -1,3 +1,4 @@
+import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   ArrowUpRight,
   Check,
@@ -11,10 +12,9 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { PendingTeamEmailInvitationDto, TeamCapabilities, TeamSummary } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
-import { BrandLogo, BrandingFooter, useBranding } from "@hoox/ui-theme/branding";
 import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-display.js";
 
 const SESSION_STORAGE_KEY = "hoox.auth-session.v2";

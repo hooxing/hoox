@@ -47,8 +47,9 @@ describe("用户端功能开关名称", () => {
       .filter((name) => /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name))
       .filter((name) => {
         const source = readFileSync(join(srcDir, name), "utf8");
-        return Object.values(USER_APP_FEATURE_LABELS).some((label) =>
-          source.includes(`"${label}"`),
+        // 同时覆盖带引号的字面量与 JSX 文本节点（如 <strong>团队</strong>）。
+        return Object.values(USER_APP_FEATURE_LABELS).some(
+          (label) => source.includes(`"${label}"`) || source.includes(`>${label}<`),
         );
       });
     expect(owners).toEqual(["user-app-api.ts"]);

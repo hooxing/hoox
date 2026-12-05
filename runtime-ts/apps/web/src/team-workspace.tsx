@@ -98,7 +98,7 @@ export interface TeamWorkspaceApi {
 }
 
 /** 生效中的邀请按类型拆分；面板与管理弹窗共用，避免两处状态判定分叉。 */
-function activeInvitationsOf(invitations: readonly TeamInvitationDto[]) {
+export function activeInvitationsOf(invitations: readonly TeamInvitationDto[]) {
   return {
     links: invitations.filter(
       (item): item is Extract<TeamInvitationDto, { kind: "link" }> =>

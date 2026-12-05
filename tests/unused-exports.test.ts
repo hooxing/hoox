@@ -343,3 +343,62 @@ describe("持久层公开入口的测试引用规则", () => {
     ).toEqual([]);
   });
 });
+
+describe("全部 @hoox 公开入口的测试引用规则", () => {
+  const sandboxEntries = new Map([
+    ["@hoox/sandbox", "runtime-ts/packages/sandbox/src/index.ts"],
+    ["@hoox/sandbox/smoke-env", "runtime-ts/packages/sandbox/src/smoke-env.ts"],
+    ["@hoox/sandbox/testing", "runtime-ts/packages/sandbox/src/testing/fake.ts"],
+  ]);
+  const sandboxBarrel = reference(
+    "runtime-ts/packages/sandbox/src/index.ts",
+    'export { rootOnlyTests } from "./root.js";\n',
+  );
+  const sandboxRoot = production(
+    "runtime-ts/packages/sandbox/src/root.ts",
+    "export function rootOnlyTests() { return 1; }\n",
+  );
+  const smokeEnv = production(
+    "runtime-ts/packages/sandbox/src/smoke-env.ts",
+    "export function smokeOnlyTests() { return 2; }\n",
+  );
+  const smokeEnvEntry = reference(
+    "runtime-ts/packages/sandbox/src/smoke-env.ts",
+    "export const marker = 0;\n",
+  );
+
+  it("非领域包的公开入口导出只被测试文件引用时失败", () => {
+    const issues = findIssues(
+      [
+        sandboxRoot,
+        sandboxBarrel,
+        reference(
+          "tests/sandbox/root.test.ts",
+          'import { rootOnlyTests } from "@hoox/sandbox";\nexpect(rootOnlyTests()).toBe(1);\n',
+        ),
+      ],
+      [],
+      { packageEntries: sandboxEntries },
+    );
+    expect(issues).toEqual([
+      "runtime-ts/packages/sandbox/src/root.ts:1 导出 rootOnlyTests 只被测试文件引用（tests/sandbox/root.test.ts）；生产代码不使用，请删除定义及其测试，或在白名单中写明测试接缝或契约理由",
+    ]);
+  });
+
+  it("冒烟子入口（/smoke-env）的导出只被测试引用时不失败", () => {
+    expect(
+      findIssues(
+        [
+          smokeEnv,
+          smokeEnvEntry,
+          reference(
+            "tests/sandbox/smoke-env.test.ts",
+            'import { smokeOnlyTests } from "@hoox/sandbox/smoke-env";\nexpect(smokeOnlyTests()).toBe(2);\n',
+          ),
+        ],
+        [],
+        { packageEntries: sandboxEntries },
+      ),
+    ).toEqual([]);
+  });
+});

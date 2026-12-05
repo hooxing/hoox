@@ -253,17 +253,6 @@ function isAlwaysForbiddenAddress(address: string): boolean {
   return false;
 }
 
-/** Transport 应将该结果作为 socket lookup，不能重新解析 URL 主机名。 */
-export function externalTargetConnection(target: ValidatedExternalTarget) {
-  return Object.freeze({
-    hostname: target.hostname,
-    servername: target.servername,
-    hostHeader: target.hostHeader,
-    addresses: target.addresses,
-    address: target.address,
-  });
-}
-
 export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TSchema {
   const description =
     typeof schema.description === "string" ? { description: schema.description } : {};

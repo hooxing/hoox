@@ -4,7 +4,6 @@ import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createExternalToolAgentTool,
-  externalTargetConnection,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
 } from "./external-tools.js";
@@ -220,7 +219,7 @@ describe("外部工具运行骨架", () => {
   it("传输固定使用校验时的 DNS 地址而不重新解析", async () => {
     const answers = ["8.8.8.8", "127.0.0.1"];
     const resolveAddresses = vi.fn(async () => [answers.shift() ?? "8.8.8.8"]);
-    let connection: ReturnType<typeof externalTargetConnection> | undefined;
+    let observedTarget: unknown;
     const agentTool = createExternalToolAgentTool(
       { ...toolVersion, endpoint: "https://rebind.example/api" },
       {
@@ -235,7 +234,7 @@ describe("外部工具运行骨架", () => {
         resolveAddresses,
         transport: {
           invoke: async ({ target }) => {
-            connection = externalTargetConnection(target);
+            observedTarget = target;
             return { body: new TextEncoder().encode("ok"), contentType: "text/plain" };
           },
         },
@@ -245,7 +244,7 @@ describe("外部工具运行骨架", () => {
     );
     await agentTool.execute("pinned-call", { value: "x" });
     expect(resolveAddresses).toHaveBeenCalledOnce();
-    expect(connection).toMatchObject({
+    expect(observedTarget).toMatchObject({
       address: "8.8.8.8",
       servername: "rebind.example",
       hostHeader: "rebind.example",

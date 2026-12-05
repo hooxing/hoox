@@ -771,9 +771,9 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         revoked_at: boolean;
         granted_by: boolean;
       }>(
-        `SELECT has_column_privilege($1,$2,user_id,SELECT) AS user_id,
-                has_column_privilege($1,$2,revoked_at,SELECT) AS revoked_at,
-                has_column_privilege($1,$2,granted_by,SELECT) AS granted_by`,
+        `SELECT has_column_privilege($1,$2,'user_id','SELECT') AS user_id,
+                has_column_privilege($1,$2,'revoked_at','SELECT') AS revoked_at,
+                has_column_privilege($1,$2,'granted_by','SELECT') AS granted_by`,
         [runtimeRole, `${schema}.skill_namespace_publishers`],
       );
       expect(sessionAcl.rows[0]).toEqual({ user_id: true, revoked_at: true, granted_by: false });

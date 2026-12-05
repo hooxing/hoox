@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isoTimestamp, type UserId, userId } from "@hoox/domain";
 import { isValidIdempotencyKey } from "@hoox/process-runtime";
+import type { SkillPlatformRole } from "@hoox/protocol";
 import type {
   SkillNamespace,
   SkillPublicationAuthorizationPort,
@@ -9,7 +10,6 @@ import type {
   SkillPublicationFileDescriptor,
   SkillPublicationPage,
   SkillPublicationPort,
-  SkillPublicationRole,
   SkillPublicationStatus,
   SkillPublicationSubmission,
   ValidatedSkillPublicationPackage,
@@ -28,7 +28,7 @@ const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
 const digestPattern = /^[0-9a-f]{64}$/u;
 
 interface OperatorRow extends QueryResultRow {
-  readonly role: SkillPublicationRole;
+  readonly role: SkillPlatformRole;
 }
 
 interface CommandRow extends QueryResultRow {
@@ -92,7 +92,7 @@ const submissionProjection = `
 export class PgSkillPublicationAuthorization implements SkillPublicationAuthorizationPort {
   constructor(private readonly pool: Pool) {}
 
-  async resolveRole(actorUserId: UserId): Promise<SkillPublicationRole | undefined> {
+  async resolveRole(actorUserId: UserId): Promise<SkillPlatformRole | undefined> {
     const actor = snapshotActor(actorUserId);
     try {
       return await withActorTransaction(
@@ -693,7 +693,7 @@ interface TransitionCommand {
 
 interface TransitionPlan {
   readonly operation: Exclude<PublicationOperation, "create">;
-  readonly roles: readonly SkillPublicationRole[];
+  readonly roles: readonly SkillPlatformRole[];
   readonly allowedStatuses: readonly SkillPublicationStatus[];
   readonly afterStatus: SkillPublicationStatus;
   readonly enforceOwner?: boolean;
@@ -723,7 +723,7 @@ async function withActorTransaction<T>(
 async function readActiveRole(
   client: PoolClient,
   actorUserId: string,
-): Promise<SkillPublicationRole | undefined> {
+): Promise<SkillPlatformRole | undefined> {
   const result = await client.query<OperatorRow>(
     `SELECT role FROM platform_skill_operators
       WHERE user_id=$1 AND status='active'`,
@@ -761,8 +761,8 @@ function namespaceNameLock(namespace: string): string {
 async function requireRole(
   client: PoolClient,
   actorUserId: string,
-  allowed: readonly SkillPublicationRole[],
-): Promise<SkillPublicationRole> {
+  allowed: readonly SkillPlatformRole[],
+): Promise<SkillPlatformRole> {
   const role = await readActiveRole(client, actorUserId);
   if (role === undefined || !allowed.includes(role)) {
     throw new PersistenceError("CONSTRAINT_VIOLATION", "Skill 发布数据库二次鉴权失败");

@@ -14,6 +14,7 @@ export class SandboxPollingLoop {
     private readonly tenantId: string,
     private readonly intervalMs: number,
     intervalError: string,
+    private readonly failureLabel: string,
   ) {
     if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
       throw new TypeError(intervalError);
@@ -28,7 +29,8 @@ export class SandboxPollingLoop {
         .drainTenant(this.tenantId)
         .then(
           () => undefined,
-          () => undefined,
+          // 只输出稳定的轮询类别；消费器异常可能携带数据库、对象存储或 Provider 响应。
+          () => console.error(`${this.failureLabel}失败`),
         )
         .finally(() => {
           this.inFlight = undefined;

@@ -11,3 +11,6 @@ export * from "./sandbox-credential-environment.js";
 export * from "./development-identity-environment.js";
 export * from "./http-headers.js";
 export * from "./request-header-guards.js";
+export * from "./logging.js";
+export * from "./service-main.js";
+export * from "./startup-diagnostics.js";

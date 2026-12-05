@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { cubeSmokeConfigFromEnv, tencentAgsSmokeConfigFromEnv } from "./smoke-env.js";
+import {
+  cubeSmokeConfigFromEnv,
+  e2bConfigFromEnv,
+  tencentAgsSmokeConfigFromEnv,
+} from "./smoke-env.js";
 
 describe("CubeSandbox 冒烟环境读取", () => {
   it("空白 API key 按匿名配置处理，不覆盖 SDK 的显式 null 边界", () => {
@@ -82,5 +86,24 @@ describe("腾讯云 AGS 冒烟环境读取", () => {
         TENCENT_AGS_TEMPLATE_ID: " hoox ",
       }),
     ).toEqual({ apiKey: "test-ags", domain: "ags.example.invalid", templateId: "hoox" });
+  });
+});
+
+describe("E2B 环境配置", () => {
+  it("读取并裁剪真实冒烟所需配置", () => {
+    expect(
+      e2bConfigFromEnv({
+        E2B_API_KEY: "  test-key  ",
+        E2B_TEMPLATE_ID: "  agent-template  ",
+        E2B_DOMAIN: "  e2b.example.invalid  ",
+      }),
+    ).toEqual({ apiKey: "test-key", templateId: "agent-template", domain: "e2b.example.invalid" });
+  });
+
+  it("缺少凭据或 Template 时只返回稳定错误且不回显值", () => {
+    expect(() => e2bConfigFromEnv({ E2B_TEMPLATE_ID: "agent-template" })).toThrow(
+      "缺少 E2B API Key",
+    );
+    expect(() => e2bConfigFromEnv({ E2B_API_KEY: "secret-value" })).toThrow("缺少 E2B Template ID");
   });
 });

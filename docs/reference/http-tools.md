@@ -34,10 +34,12 @@ POST 请求体为参数对象的 JSON 字节；GET 不带请求体，参数按�
 
 ## 接收端必须执行的检查
 
-1. 以原始请求行的路径与查询、原始正文字节和请求头验签，并拒绝与接收端当前时间相差超过 5 分钟的时间戳；同名签名相关头重复出现时按无效处理。`@hoox/tool-router` 导出的 `verifyHttpToolSignature` 是参考实现（时间窗口可由 `maxSkewMs` 调整），其他语言按上文格式实现即可。
+1. 以原始请求行的路径与查询、原始正文字节和请求头验签，并拒绝与接收端当前时间相差超过 5 分钟的时间戳；同名签名相关头重复出现时按无效处理。TypeScript 接收端可使用 `@hoox/sdk/verify` 导出的 `verifyHttpToolSignature`，它与发送端签名逐字节一致（时间窗口可由 `maxSkewMs` 调整，说明见 [TypeScript SDK](sdk-typescript.md#接收方验签)）；其他语言按上文格式实现即可。
 2. 验签通过后、执行业务副作用前，按 `X-Hoox-Idempotency-Key` 原子去重：用唯一约束或原子写入抢占该键，已存在时不得再次执行，应返回首次执行的结果。去重记录的保留时间不得短于时间窗口。
 
 ```ts
+import { verifyHttpToolSignature } from "@hoox/sdk/verify";
+
 if (!verifyHttpToolSignature({ key: signingKey, method: req.method, path: req.url, body, headers: req.headers }))
   return reply(401);
 // 以 PostgreSQL 为例：唯一约束保证并发请求中只有一个能抢占幂等键。

@@ -29,7 +29,11 @@ import {
   UserAppSettingsError,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
-import { createRequestHeaderGuards } from "@hoox/process-runtime";
+import {
+  beijingPinoTimestamp,
+  createRequestHeaderGuards,
+  FASTIFY_LOG_REDACT_PATHS,
+} from "@hoox/process-runtime";
 import {
   createSuccessEnvelope,
   AdminControlOverviewSuccessEnvelopeSchema,
@@ -205,8 +209,9 @@ export function createAdminControlApiApp(
       options.logger === true
         ? {
             level: "info",
+            timestamp: beijingPinoTimestamp,
             redact: {
-              paths: ["req.headers.authorization", "req.headers.cookie", "req.body"],
+              paths: [...FASTIFY_LOG_REDACT_PATHS, "req.body"],
               censor: "[REDACTED]",
             },
           }

@@ -3,11 +3,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { request } from "node:https";
 import { isIP } from "node:net";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
-import {
-  bytesEqualConstantTime,
-  normalizeExternalToolName,
-  normalizeExternalToolSchema,
-} from "@hoox/domain";
+import { normalizeExternalToolName, normalizeExternalToolSchema } from "@hoox/domain";
 import {
   type ExternalToolTransport,
   ExternalToolTransportError,
@@ -28,7 +24,6 @@ export interface HttpToolDefinition {
 
 export const HTTP_TOOL_SIGNATURE_VERSION = "v1";
 const SIGNATURE_PREFIX = `${HTTP_TOOL_SIGNATURE_VERSION}=`;
-const DEFAULT_MAX_SKEW_MS = 300_000;
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,256}$/u;
 const IDENTITY_HEADERS = [
   "x-hoox-tenant",
@@ -94,65 +89,32 @@ function signingString(fields: SignedFields): string {
   ].join("\n");
 }
 
-function headerValue(
-  headers: Readonly<Record<string, string | readonly string[] | undefined>>,
-  name: string,
-): string | undefined {
-  let found: string | undefined;
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== name) continue;
-    // 同名头重复出现时无法确定接收端业务逻辑读取哪一个，按无效处理。
-    if (found !== undefined || typeof value !== "string") return undefined;
-    found = value;
-  }
-  return found;
-}
-
 /**
- * 校验 `v1` 签名及时间偏差（默认 ±5 分钟）。签名覆盖时间戳、方法、路径与查询、正文摘要、
- * 幂等键和全部身份头。返回 true 只表示请求可信；接收端仍须按幂等键原子去重。
- * `headers` 可直接传 Node `IncomingMessage.headers`。
+ * 发送端 v1 签名。接收方验签由 `@hoox/sdk/verify` 的 `verifyHttpToolSignature` 实现，两者的输入顺序、
+ * 编码与密钥派生必须保持一致；契约测试用本函数签名后再由 SDK 验证，防止两边分叉。
+ * 返回不带 `v1=` 前缀的小写十六进制 MAC。
  */
-export function verifyHttpToolSignature(input: {
-  readonly key: string | Uint8Array;
+export function signHttpToolRequest(input: {
+  readonly key: Uint8Array;
+  readonly timestamp: string;
   readonly method: string;
   readonly path: string;
   readonly body: Uint8Array;
-  readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;
-  readonly nowMs?: number;
-  readonly maxSkewMs?: number;
-}): boolean {
-  const signature = headerValue(input.headers, "x-hoox-signature");
-  const timestamp = headerValue(input.headers, "x-hoox-timestamp");
-  const idempotencyKey = headerValue(input.headers, "x-hoox-idempotency-key");
-  const identities = IDENTITY_HEADERS.map((name) => headerValue(input.headers, name));
-  if (
-    !signature?.startsWith(SIGNATURE_PREFIX) ||
-    !/^[0-9a-f]{64}$/u.test(signature.slice(SIGNATURE_PREFIX.length)) ||
-    !timestamp ||
-    !/^\d{13}$/u.test(timestamp) ||
-    !idempotencyKey ||
-    !IDEMPOTENCY_KEY.test(idempotencyKey) ||
-    identities.some((value) => !value || !/^[0-9a-f]{64}$/u.test(value)) ||
-    /[\r\n]/u.test(input.path)
-  )
-    return false;
-  const now = input.nowMs ?? Date.now();
-  if (Math.abs(now - Number(timestamp)) > (input.maxSkewMs ?? DEFAULT_MAX_SKEW_MS)) return false;
-  const expected = createHmac("sha256", input.key)
+  readonly idempotencyKey: string;
+  readonly identities: readonly string[];
+}): string {
+  return createHmac("sha256", input.key)
     .update(
       signingString({
-        timestamp,
+        timestamp: input.timestamp,
         method: input.method.toUpperCase(),
         path: input.path,
         bodyDigest: createHash("sha256").update(input.body).digest("hex"),
-        idempotencyKey,
-        identities: identities as string[],
+        idempotencyKey: input.idempotencyKey,
+        identities: input.identities,
       }),
     )
-    .digest();
-  const received = Buffer.from(signature.slice(SIGNATURE_PREFIX.length), "hex");
-  return bytesEqualConstantTime(received, expected);
+    .digest("hex");
 }
 
 export interface HttpExternalToolTransportOptions {
@@ -232,21 +194,15 @@ export function createHttpExternalToolTransport(
       ];
       const timestamp = String(Date.now());
       // 线上签名绑定实际请求体的 SHA-256，不重新编码 JSON。
-      const signature = createHmac(
-        "sha256",
-        deriveHttpToolSigningKey(input.credential, input.tool.toolVersionId),
-      )
-        .update(
-          signingString({
-            timestamp,
-            method,
-            path,
-            bodyDigest: createHash("sha256").update(body).digest("hex"),
-            idempotencyKey: input.idempotencyKey,
-            identities,
-          }),
-        )
-        .digest("hex");
+      const signature = signHttpToolRequest({
+        key: deriveHttpToolSigningKey(input.credential, input.tool.toolVersionId),
+        timestamp,
+        method,
+        path,
+        body,
+        idempotencyKey: input.idempotencyKey,
+        identities,
+      });
       const headers: Record<string, string> = {
         host: input.target.hostHeader,
         "content-type": "application/json",

@@ -28,7 +28,6 @@ const byteProtocols = [
   "runtime-ts/packages/identity/src/production-jwt-auth.test.ts:sign:signature",
   "runtime-ts/packages/identity/src/production-jwt-auth.test.ts:signature",
   "tests/integration/postgres-cli.integration.test.ts:credential",
-  "runtime-ts/packages/tool-router/src/http-external-tool.ts:invoke:bodyDigest",
   "runtime-ts/packages/tool-router/src/http-external-tool.ts:invoke:signature",
   // 文件、轨迹 Blob、固定 Tool Receipt 的摘要验证实际持久化字节。
   "runtime-ts/packages/persistence/src/pg-skill-filesystem.ts:readMarketMetadata:digest",

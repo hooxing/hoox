@@ -50,9 +50,6 @@ function validExample(): string {
       ) {
         return `${key}=postgresql://user:replace-me@localhost/db`;
       }
-      if (key === "DATABASE_DOCKER_URL") {
-        return `${key}=postgresql://user:replace-me@database/db`;
-      }
       if (key === "MODEL_BASE_URL" || key === "HISTORY_TITLE_MODEL_BASE_URL") {
         return `${key}=https://provider.example.invalid/v1`;
       }
@@ -86,12 +83,7 @@ const objectStorageFields = objectStorageEnvironmentFields(parseS3ConditionalWri
 
 it("共用 S3 字段的键与必填范围符合开发部署契约", () => {
   const processKeys = (keys: readonly string[]) =>
-    keys
-      .filter(
-        (key) =>
-          key.startsWith("S3_") && key !== "S3_DOCKER_ENDPOINT" && key !== "S3_PUBLIC_ENDPOINT",
-      )
-      .sort();
+    keys.filter((key) => key.startsWith("S3_") && key !== "S3_PUBLIC_ENDPOINT").sort();
   const fields = Object.entries(objectStorageFields);
   expect(
     fields
@@ -263,7 +255,6 @@ describe("环境变量示例契约", () => {
     const bootstrap = new URL(values.get("DATABASE_BOOTSTRAP_URL") ?? "");
     for (const [roleKey, urlKey] of [
       ["DATABASE_RUNTIME_ROLE", "DATABASE_URL"],
-      ["DATABASE_RUNTIME_ROLE", "DATABASE_DOCKER_URL"],
       ["DATABASE_MIGRATOR_ROLE", "MIGRATION_DATABASE_URL"],
       ["DATABASE_SKILL_PUBLISHER_ROLE", "SKILL_PUBLISHER_DATABASE_URL"],
       ["DATABASE_WORKER_COORDINATOR_ROLE", "DATABASE_WORKER_COORDINATOR_URL"],
@@ -276,9 +267,7 @@ describe("环境变量示例契约", () => {
       expect(url.protocol, urlKey).toBe(bootstrap.protocol);
       expect(url.port, urlKey).toBe(bootstrap.port);
       expect(url.pathname, urlKey).toBe(bootstrap.pathname);
-      expect(url.hostname, urlKey).toBe(
-        urlKey === "DATABASE_DOCKER_URL" ? "host.docker.internal" : bootstrap.hostname,
-      );
+      expect(url.hostname, urlKey).toBe(bootstrap.hostname);
       expect(decodeURIComponent(url.username), urlKey).toBe(values.get(roleKey));
     }
   });

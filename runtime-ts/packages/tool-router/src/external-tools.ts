@@ -12,7 +12,6 @@ import {
 import {
   type ExternalEffectPermit,
   type ExternalToolCallContext,
-  type ExternalToolReconciliationPort,
   type ExternalToolTransport,
   ExternalToolTransportError,
   type ExternalToolTransportResponse,
@@ -253,17 +252,6 @@ function isAlwaysForbiddenAddress(address: string): boolean {
   return false;
 }
 
-/** Transport 应将该结果作为 socket lookup，不能重新解析 URL 主机名。 */
-export function externalTargetConnection(target: ValidatedExternalTarget) {
-  return Object.freeze({
-    hostname: target.hostname,
-    servername: target.servername,
-    hostHeader: target.hostHeader,
-    addresses: target.addresses,
-    address: target.address,
-  });
-}
-
 export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TSchema {
   const description =
     typeof schema.description === "string" ? { description: schema.description } : {};
@@ -335,7 +323,6 @@ export interface ExternalToolExecutionPorts {
   }) => Promise<{ readonly permit: Pick<ExternalEffectPermit, "toolVersionId"> }>;
   readonly transport: ExternalToolTransport;
   readonly getCallContext: (callId: string) => ExternalToolCallContext;
-  readonly reconciliation?: ExternalToolReconciliationPort;
   readonly recordReceipt: (input: {
     readonly callId: string;
     readonly receipt: string;
@@ -346,11 +333,6 @@ export interface ExternalToolExecutionPorts {
     readonly code: "EXTERNAL_TOOL_RESULT_UNKNOWN";
   }) => Promise<void>;
   readonly maxModelVisibleBytes?: number;
-  readonly isExplicitlyReconciledRetry?: (input: {
-    readonly toolVersionId: string;
-    readonly argsDigest: Sha256Digest;
-    readonly idempotencyKey: string;
-  }) => Promise<boolean>;
 }
 
 export function createExternalToolAgentTool(
@@ -409,28 +391,7 @@ export function createExternalToolAgentTool(
       }
       let invocation: Parameters<ExternalToolTransport["invoke"]>[0];
       try {
-        const retry = ports.isExplicitlyReconciledRetry
-          ? await ports.isExplicitlyReconciledRetry({
-              toolVersionId: tool.toolVersionId,
-              argsDigest,
-              idempotencyKey: callId,
-            })
-          : false;
-        if (retry) {
-          if (
-            !tool.idempotent ||
-            !ports.reconciliation ||
-            (await ports.reconciliation.authorizeRetry({
-              toolVersionId: tool.toolVersionId,
-              argsDigest,
-              idempotencyKey: callId,
-              idempotent: tool.idempotent,
-            })) !== "authorized"
-          )
-            throw new Error("EXTERNAL_TOOL_RETRY_REJECTED");
-        } else {
-          await ports.persistStarted({ callId, toolName: tool.modelToolName });
-        }
+        await ports.persistStarted({ callId, toolName: tool.modelToolName });
         // 总超时从 DNS 预检开始计算，Transport 共用同一绝对截止时间。
         const deadlineAt = Date.now() + tool.timeoutMs;
         const target = await withDeadline(
@@ -461,7 +422,7 @@ export function createExternalToolAgentTool(
           error instanceof ExternalToolTransportError ? error.safeCode : "EXTERNAL_TOOL_FAILED",
         );
       }
-      // 对账只许可重试原调用，不替代本次发包许可。消费失败由 Worker 分类，不能变成可继续的模型结果。
+      // 发包许可由 Worker 在此一次性领取。消费失败由 Worker 分类，不能变成可继续的模型结果。
       try {
         const consumed = await ports.authorizeAndConsume({
           ...(ports.runOrigin === "evaluation" ? { evaluationArguments: args } : {}),

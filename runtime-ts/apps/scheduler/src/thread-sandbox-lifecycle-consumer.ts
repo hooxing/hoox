@@ -168,6 +168,12 @@ export class ThreadSandboxLifecycleConsumer {
 
 export class ThreadSandboxLifecyclePollingLoop extends SandboxPollingLoop {
   constructor(consumer: ThreadSandboxLifecycleConsumer, tenantId: string, intervalMs: number) {
-    super(consumer, tenantId, intervalMs, "Thread Sandbox lifecycle 轮询间隔无效");
+    super(
+      consumer,
+      tenantId,
+      intervalMs,
+      "Thread Sandbox lifecycle 轮询间隔无效",
+      "Thread Sandbox lifecycle 轮询",
+    );
   }
 }

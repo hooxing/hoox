@@ -23,6 +23,48 @@
 - `mapPersistenceError` 统一将 SQLSTATE `57014`、`55P03`、`57P02`、`57P03`、`53300` 以及既有网络错误、`08*`、`57P01` 判为 `UNAVAILABLE`。删除 `pg-user-app` 的 `55P03`／`57014` 特判；Worker 的重试判断复用映射结果，因此同时识别 `PersistenceUnavailableCause`，不再维护重复错误码表。
 - API 已将持久层 `UNAVAILABLE` 映射为 HTTP 503、`DEPENDENCY_UNAVAILABLE` 且 `retryable: true`。新增持久层 SQLSTATE 与不可用原因映射测试，并加强 API 错误信封断言和事务截止错误类型断言。
 - 兼容影响：原来未纳入映射的五个 SQLSTATE 及事务截止异常，在多数仓储中从 `UNEXPECTED`／HTTP 500／不可重试改为 `UNAVAILABLE`／HTTP 503／可重试；`pg-user-app` 之前已有局部特判的两个 SQLSTATE 行为保持一致。该变化是将临时数据库故障纳入既有重试契约，没有找到需保留旧 `UNEXPECTED` 行为的调用方。
+## 第五轮跟进：PR #247 复审非阻断项（2026-12-05）
+
+- 以 PR #247 合并后的 `origin/main` 为基线，依据只读复审报告 `pr247-review.md` 的非阻断项执行；未修改 PR #247 分支。
+- 命名空间路由：不支持的 `Content-Type` 返回 415（`UNSUPPORTED_MEDIA_TYPE`），5 条路由补 415 响应 Schema；`FST_ERR_CTP_INVALID_CONTENT_LENGTH` 返回 400。此前两者都被报为 500。
+- `LIMIT_EXCEEDED` 在命名空间路由删除：该错误只由 Skill 安装路径抛出，命名空间管理路径不会产生，原映射与测试仅覆盖不可达分支。API 应用对其返回 409，Skill 管理 API 返回 400，两者仍不一致；公开行为未改，待主人决定统一语义。
+- 日志脱敏：`FASTIFY_LOG_REDACT_PATHS` 的注释改为如实说明兜底性质。Fastify 5.12 默认请求序列化器不输出请求头，因此这些路径只在自定义序列化器把请求头写入日志时生效。本条未改为自定义序列化器。
+- 启动就绪：`failedChecks` 为空的未就绪状态按阻断处理，不再因无失败项而被当作可容忍未就绪并报告已启动。
+- 测试：补 415、Content-Length 不一致、空失败清单、API 与 Worker 入口的就绪编排与 RUNTIME_ENV 守卫（含 `DEVELOPMENT_API_ONLY`）、Scheduler 仅沙箱未就绪的等待说明；诊断测试改为真实覆盖 URL 编码替换。
+- 未处理：Sandbox 轮询失败日志无节流（N-L1）；正文过大在命名空间路由仍为 400、API 应用为 413（N-S3，两者未统一）。
+
+## 第五轮批次二：错误映射与四进程启动基线（2026-12-05）
+
+- 以 `origin/main@45147614` 为基线，依据第五轮只读扫描报告第二节 2.1 第 1 点、2.2 节与第四节第 2、3 项执行。
+- Skill 命名空间路由（`skill-namespace-routes.ts`）：`DEPENDENCY_UNAVAILABLE` 映射为 503 与 `dependency_unavailable`（`retryable: true`），5 条路由补 503 响应 Schema；Fastify 参数校验、JSON 解析与正文过大错误，以及 `LIMIT_EXCEEDED`，统一返回 400；角色 Schema 改用 `SkillPlatformRoleSchema`。
+- 启动编排抽到 `@hoox/process-runtime` 的 `runServiceProcessMain`：四个进程（API、Agent Worker、Scheduler、Admin Control API）的生产与开发入口共用同一启动流程，包含脱敏的失败日志、`onShutdownFailure`、启动后的就绪校验与启动完成日志。未就绪检查失败时先关闭已启动资源再以失败退出；Worker 与 Scheduler 的容忍清单保持原语义。
+- 配置错误统一输出脱敏的 `CODE:KEY` 诊断（`describeServiceStartupFailure`）；其他异常只输出稳定文案。API 开发入口的 Quickstart 诊断模式改用 `describeRedactedStartupError`，脱敏规则与原实现一致。API 开发入口补 `RUNTIME_ENV` 守卫。
+- 日志基线：`beijingPinoTimestamp` 与 `formatBeijingLogTimestamp` 从 `apps/api` 迁入 `process-runtime/logging.ts`；`FASTIFY_LOG_REDACT_PATHS` 统一脱敏 `req.headers.authorization`、`req.headers.cookie` 与 `res.headers.set-cookie`，API 与后台两侧共用。后台 Fastify 日志因此补上 `set-cookie` 脱敏与北京时间戳。
+- 评测重设计路由的错误处理补脱敏 warn 日志，只记录请求编号、状态码与稳定错误码。Scheduler Sandbox 轮询消费失败改为输出 `Sandbox cleanup 轮询失败` 等稳定类别，不再静默吞错。
+- 测试：`process-runtime` 新增 `service-main.test.ts`、`startup-diagnostics.test.ts`，`logging.test.ts` 随迁移保留；Admin Control API 新增 `main.test.ts`；`skill-namespace-routes.test.ts` 补 503、LIMIT_EXCEEDED、非法 JSON／字段／超大正文、未知内部错误用例；`sandbox-polling.test.ts` 补失败日志用例。
+- 未在本批处理：持久层超时与瞬态错误映射（报告 2.1 第 2、4 点）、外部工具重试对账（2.1 第 3 点）、`admin-control-api` 在 development 关闭 Fastify 日志（2.2 第 2 点，`production-assembly.ts`）、`pnpm check` 与 CI 门禁对齐（第四节第 5 项）、管理端 React Query 收口（第四节第 6 项）。
+## 架构治理第五轮：删除对账重试与旧恢复包装，迁移接收方验签（D-2／D-4，2026-12-05）
+
+- 依据第五轮扫描报告第五节 D-2、D-4，主人决定：不做对账重试，连同旧会话恢复包装一并删除；接收方验签辅助迁入对外 SDK。以 `origin/main@3d60e7a7`（PR #242 合并后）为基线。
+- 删除前 `git grep` 确认生产零接线：`validateExternalToolRetry`、`ExternalToolUnknownCallReader`、`ExternalToolReconciliationPort`、`reconciliation` 与 `isExplicitlyReconciledRetry` 在 `agent-worker` 装配中均未传入。`isExplicitlyReconciledRetry` 只能触发对账分支，与 `reconciliation` 一并删除，发包前只剩一次 `persistStarted`。结果未知的现行处理（`requireRecovery(EXTERNAL_TOOL_RESULT_UNKNOWN)`）不变。
+- 删除 `recoverSafePiSession`、`RecoverSafePiSessionResult`、`compareRecordedContextBudget`、`ContextBudgetCompatibilityDecision`，以及只服务于它们的 `RecordedContextBudgetIdentity` 与 `RuntimeRolloutLoadRecoveryResult.recordedBudget` 字段（生产无写入方）。生产继续经 `projectLoadedRuntimeRecovery` 投影、再由 `createSafePiSession` 创建 Session，与 `pg-observation-assembly` 同路径。原 Session 恢复测试改走同一路径，继续覆盖 Playground Mock 回执、PTC 安全选项与 allowlist、`context_too_large` 结构化错误；仅验证包装分支的用例删除。
+- 验签迁移：`@hoox/sdk/verify` 导出 `verifyWebhookSignature`（对象参数）与 `verifyHttpToolSignature`，比较为常数时间，输入不合法返回 `false`。不从根入口导出，原因是根入口面向浏览器，`node:crypto` 不能进入其中。服务端发送端保持 `signWebhook`，并把 HTTP 工具的内联签名抽成 `signHttpToolRequest`，由传输层共用。
+- 契约测试 `tests/sdk-signature-contract.test.ts`：用服务端真实签名函数签名，再由 SDK 验证；覆盖密钥错误、字段篡改、截断、大小写、重复头、缺失头、时间窗口边界、路径换行与随机正文。`http-transport` 测试改为断言线上签名等于共享签名函数的输出。
+- 白名单移除 `verifyWebhookSignature` 条目。`verifyHttpToolSignature` 原本不在白名单，SDK 中由契约测试引用。
+- 文档：[TypeScript SDK](../reference/sdk-typescript.md#接收方验签) 新增接收方验签说明，[Webhook 参考](../reference/webhooks.md#签名验证) 指向 SDK 辅助函数。
+- 复审修正（PR #251 复审报告 B1、N1、N2）：`verifyWebhookSignature` 与 `verifyHttpToolSignature` 对缺失（`undefined`）、空串、非字符串、数组头、错误类型的输入一律返回 `false`，不再抛出 `TypeError`；契约测试逐项固定。真实 TLS 传输的 HTTP 请求与 Webhook 派发的原始正文字节，分别由 http-transport 与 webhook-dispatcher 测试用 `@hoox/sdk/verify` 验签。`verify.ts` 的 `/// <reference types="node" />` 仅用于源码编译，发出的 `verify.d.ts` 不含 Node 类型引用，因此不需要为消费方声明 `@types/node`。
+
+## 第五轮批次一：零引用门禁规则二扩至全部公开入口与无争议死项（2026-12-05）
+
+- 以 `origin/main@45147614`（PR #241 合并后）为基线，依据第五轮收敛扫描第二节 2.5、第四节第 1 项与第五节 D-1／D-2／D-4 执行。
+- 门禁：规则二适用于全部 `@hoox/*` 公开入口（`package.json` exports），排除 `/testing` 与 `/smoke-env`。扩展后命中 51 项：46 项属待主人决定的旧实现，5 项为测试接缝或契约常量。两类均进白名单并写明理由；待决项理由以“待主人决定（第五轮 D-1/D-2/D-4）”开头。
+- 删除：`installProcessSignalHandlers` 及其专属的两个信号单测（服务进程的信号处理由 `service-process.ts` 的 `installStartupSafeSignalHandlers` 与既有测试覆盖）、`usingSandbox` 及其单测、`externalTargetConnection`（DNS 固定测试改为断言传输收到的目标）、`scripts/remove-vendor-dist.mjs`。
+- 迁移：`e2bConfigFromEnv` 从 `@hoox/sandbox` 根入口迁入 `@hoox/sandbox/smoke-env`，测试并入 `smoke-env.test.ts`；`pi-adapter` 冒烟与 `e2b-real-smoke.ts` 改用子路径。
+- 环境键：核实 Compose、`deploy/`、`runtime-ts/`、`scripts/` 与测试无读取方后，删除 `CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT`，同步 `scripts/env-contract.mjs`、`.env.example` 与 `tests/env-contract.test.ts`（含 `.env.example` 中数据库地址注释）。
+- 待决 D-1（旧版交付物发布子系统与旧版资源库）、D-2（`recoverSafePiSession`、`compareRecordedContextBudget`、`validateExternalToolRetry` 及外部工具对账端口）、D-4（`verifyHttpToolSignature`、`verifyWebhookSignature`）未删除，主人裁定前保留在白名单。
+- 测试：`tests/unused-exports.test.ts` 新增非领域包公开入口的测试引用失败用例，以及 `/smoke-env` 子入口排除用例。
+- 未纳入本批：第五轮其余项（D-3 数据库版本统一、持久层超时映射、Skill 命名空间错误映射、四进程启动基线、`pnpm check` 与 CI 对齐）已由 PR #243、#246、#247 分别合入；管理端查询收口仍未实施。
+- 验证：见 PR 描述。
 
 ## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
 

@@ -4,7 +4,6 @@ import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createExternalToolAgentTool,
-  externalTargetConnection,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
 } from "./external-tools.js";
@@ -220,7 +219,7 @@ describe("外部工具运行骨架", () => {
   it("传输固定使用校验时的 DNS 地址而不重新解析", async () => {
     const answers = ["8.8.8.8", "127.0.0.1"];
     const resolveAddresses = vi.fn(async () => [answers.shift() ?? "8.8.8.8"]);
-    let connection: ReturnType<typeof externalTargetConnection> | undefined;
+    let observedTarget: unknown;
     const agentTool = createExternalToolAgentTool(
       { ...toolVersion, endpoint: "https://rebind.example/api" },
       {
@@ -235,7 +234,7 @@ describe("外部工具运行骨架", () => {
         resolveAddresses,
         transport: {
           invoke: async ({ target }) => {
-            connection = externalTargetConnection(target);
+            observedTarget = target;
             return { body: new TextEncoder().encode("ok"), contentType: "text/plain" };
           },
         },
@@ -245,7 +244,7 @@ describe("外部工具运行骨架", () => {
     );
     await agentTool.execute("pinned-call", { value: "x" });
     expect(resolveAddresses).toHaveBeenCalledOnce();
-    expect(connection).toMatchObject({
+    expect(observedTarget).toMatchObject({
       address: "8.8.8.8",
       servername: "rebind.example",
       hostHeader: "rebind.example",
@@ -446,10 +445,9 @@ describe("外部工具运行骨架", () => {
     });
   });
   it.each([
-    ["缺少版本", {}, false],
-    ["同名不同版本", { toolVersionId: "tv2" }, false],
-    ["已显式对账但许可版本不符", { toolVersionId: "tv2" }, true],
-  ] as const)("许可%s 时拒绝发包", async (_case, permit, retry) => {
+    ["缺少版本", {}],
+    ["同名不同版本", { toolVersionId: "tv2" }],
+  ] as const)("许可%s 时拒绝发包", async (_case, permit) => {
     const invoke = vi.fn();
     const recordReceipt = vi.fn();
     const requireRecovery = vi.fn();
@@ -460,8 +458,6 @@ describe("外部工具运行骨架", () => {
       transport: { invoke },
       recordReceipt,
       requireRecovery,
-      reconciliation: { authorizeRetry: async () => "authorized" },
-      isExplicitlyReconciledRetry: async () => retry,
     });
     await expect(agentTool.execute("wrong-version", { value: "x" })).rejects.toThrow(
       "EXTERNAL_EFFECT_NOT_AUTHORIZED",
@@ -772,36 +768,6 @@ describe("外部工具运行骨架", () => {
       callId: "invalid-json",
       code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
     });
-  });
-  it("显式对账才允许幂等重试，原幂等键被复用", async () => {
-    const invoke = vi.fn(async () => ({
-      body: new TextEncoder().encode('{"ok":true}'),
-      contentType: "application/json",
-    }));
-    const authorizeRetry = vi.fn(async () => "authorized" as const);
-    const authorizeAndConsume = vi.fn(consumePermit);
-    const agentTool = createExternalToolAgentTool(toolVersion, {
-      getCallContext: () => ({
-        tenantId: "tenant-fake",
-        endUserId: "user-fake",
-        threadId: "thread-fake",
-        runId: "run-fake",
-      }),
-      persistStarted: vi.fn(),
-      authorizeAndConsume,
-      transport: { invoke },
-      reconciliation: { authorizeRetry },
-      isExplicitlyReconciledRetry: async () => true,
-      recordReceipt: vi.fn(async () => undefined),
-      requireRecovery: vi.fn(async () => undefined),
-    });
-    await agentTool.execute("same-key", { value: "x" });
-    expect(authorizeRetry).toHaveBeenCalledWith(
-      expect.objectContaining({ idempotencyKey: "same-key", idempotent: true }),
-    );
-    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "same-key" }));
-    expect(authorizeAndConsume).toHaveBeenCalledOnce();
-    expect(invoke).toHaveBeenCalledOnce();
   });
   it("HTTP 方法只来自版本绑定，缺失时不向 Transport 补默认方法", async () => {
     const invoke = vi.fn(async (_input: { readonly method?: string }) => ({

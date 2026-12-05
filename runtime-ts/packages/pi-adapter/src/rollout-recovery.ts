@@ -1,13 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   assertControlledToolObservation,
-  type ContextBudgetCompatibilityDecision,
-  type ContextBudgetDecision,
   type ControlledToolReceipt,
-  compareRecordedContextBudget,
   encodeControlledToolReceipt,
   parseControlledToolReceipt,
-  type RecordedContextBudgetIdentity,
 } from "@hoox/context-policy";
 import {
   digestCanonical,
@@ -15,14 +11,7 @@ import {
   type RuntimeRolloutCheckpoint,
   type RuntimeRolloutEntry,
 } from "@hoox/domain";
-import {
-  assessSafePiSessionContext,
-  type ControlledRolloutProjection,
-  type CreateSafePiSessionOptions,
-  createSafePiSession,
-  deriveSafePiSessionCompatibility,
-  type PiSessionController,
-} from "./pi-session.js";
+import type { ControlledRolloutProjection } from "./pi-session.js";
 
 /** PgRuntimeRolloutRepository.loadRecovery 的公开结果形状；结构端口避免 pi-adapter 反向依赖 persistence。 */
 export type RuntimeRolloutLoadRecoveryResult =
@@ -42,8 +31,6 @@ export type RuntimeRolloutLoadRecoveryResult =
         | "toolSchemaHash"
         | "skillManifestHash"
       )[];
-      /** 只能由持久层从原 stream 记录返回，禁止 API/调用方提交。 */
-      readonly recordedBudget?: RecordedContextBudgetIdentity;
     }
   | { readonly outcome: "not_found" };
 
@@ -56,55 +43,12 @@ export type RuntimeRecoveryProjectionResult =
       readonly pendingToolCallSequence: number;
     };
 
-export type RecoverSafePiSessionResult =
-  | { readonly outcome: "session_created"; readonly controller: PiSessionController }
-  | Exclude<RuntimeRolloutLoadRecoveryResult, { readonly outcome: "loaded" }>
-  | Extract<RuntimeRecoveryProjectionResult, { readonly outcome: "requires_tool_reconciliation" }>
-  | Exclude<ContextBudgetDecision, { readonly outcome: "ready" }>
-  | Exclude<ContextBudgetCompatibilityDecision, { readonly outcome: "compatible" }>;
-
 /** 恢复事实被篡改或已损坏时只公开稳定错误码，不回显正文、路径或内部身份。 */
 export class RuntimeRecoveryError extends Error {
   constructor(readonly code: "MALFORMED_FACTS") {
     super(code);
     this.name = "RuntimeRecoveryError";
   }
-}
-
-/**
- * 唯一公开的 Session 恢复入口。当前五项身份从实际 Session 选项派生后交给 PG loadRecovery；
- * mismatch/rebuild 和未配对工具尾部均作为专门结果返回，并保证此时尚未创建 Pi Session。
- */
-export async function recoverSafePiSession(
-  options: Omit<CreateSafePiSessionOptions, "rolloutProjection"> & {
-    readonly loadRecovery: (
-      compatibility: RolloutCompatibilityIdentity,
-    ) => Promise<RuntimeRolloutLoadRecoveryResult>;
-  },
-): Promise<RecoverSafePiSessionResult> {
-  const sessionOptions = safeSessionOptions(options);
-  const currentCompatibility = deriveSafePiSessionCompatibility(sessionOptions);
-  const loaded = await options.loadRecovery(currentCompatibility);
-  if (loaded.outcome === "compatibility_mismatch" && loaded.recordedBudget !== undefined) {
-    const currentBudget = assessSafePiSessionContext(sessionOptions).policy;
-    const compared = compareRecordedContextBudget(loaded.recordedBudget, currentBudget);
-    if (compared.outcome === "rebuild_required") return compared;
-  }
-  if (loaded.outcome !== "loaded") return loaded;
-  assertCompatibility(currentCompatibility, loaded.recordedCompatibility);
-  const projected = projectLoadedRuntimeRecovery(loaded);
-  if (projected.outcome !== "ready") return projected;
-  // 先做模型感知预算，再创建 Pi；超窗事实保留在 Rollout 中，调用方获得可处理的稳定结果。
-  const budget = assessSafePiSessionContext({
-    ...sessionOptions,
-    rolloutProjection: projected.projection,
-  });
-  if (budget.outcome === "context_too_large") return budget;
-  const controller = await createSafePiSession({
-    ...sessionOptions,
-    rolloutProjection: projected.projection,
-  });
-  return Object.freeze({ outcome: "session_created", controller });
 }
 
 /** 纯事实投影器供持久层契约测试；它不能创建 Session，也不接受调用方自造兼容身份。 */
@@ -165,16 +109,6 @@ export function projectLoadedRuntimeRecovery(
       items: Object.freeze(items.map((item) => Object.freeze({ ...item }))),
     }),
   });
-}
-
-function safeSessionOptions(
-  options: Omit<CreateSafePiSessionOptions, "rolloutProjection"> & {
-    readonly loadRecovery: unknown;
-  },
-): CreateSafePiSessionOptions {
-  // 恢复必须保留与新建会话相同的权限和续行边界，只剔除恢复仓储端口。
-  const { loadRecovery: _loadRecovery, ...sessionOptions } = options;
-  return sessionOptions;
 }
 
 function recoverToolObservation(
@@ -390,21 +324,6 @@ function boundedText(value: string): string {
   const text = value.trim();
   if (!text || new TextEncoder().encode(text).byteLength > 16 * 1024) malformed();
   return text;
-}
-
-function assertCompatibility(
-  expected: RolloutCompatibilityIdentity,
-  actual: RolloutCompatibilityIdentity,
-): void {
-  if (
-    expected.modelId !== actual.modelId ||
-    expected.modelCompatibilityHash !== actual.modelCompatibilityHash ||
-    expected.promptPolicyHash !== actual.promptPolicyHash ||
-    expected.toolSchemaHash !== actual.toolSchemaHash ||
-    expected.skillManifestHash !== actual.skillManifestHash
-  ) {
-    malformed();
-  }
 }
 
 function assertDigestMatches(value: unknown, expected: string): void {

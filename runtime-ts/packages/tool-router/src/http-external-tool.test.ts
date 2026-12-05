@@ -5,7 +5,7 @@ import {
   deriveHttpToolSigningKey,
   importOpenApiOperation,
   previewHttpToolDeclaration,
-  verifyHttpToolSignature,
+  signHttpToolRequest,
 } from "./http-external-tool.js";
 
 describe("HTTP 外部工具签名与 OpenAPI 导入", () => {
@@ -36,30 +36,17 @@ describe("HTTP 外部工具签名与 OpenAPI 导入", () => {
       "call-1",
       ...ids,
     ].join("\n");
-    const headers = {
-      "x-hoox-signature": `v1=${createHmac("sha256", key).update(signed).digest("hex")}`,
-      "x-hoox-timestamp": timestamp,
-      "x-hoox-idempotency-key": "call-1",
-      "x-hoox-tenant": ids[0],
-      "x-hoox-end-user": ids[1],
-      "x-hoox-thread": ids[2],
-      "x-hoox-run": ids[3],
-    };
-    const nowMs = Number(timestamp) + 1000;
-    const check = (overrides: Partial<Parameters<typeof verifyHttpToolSignature>[0]>) =>
-      verifyHttpToolSignature({ key, method: "post", path, body, headers, nowMs, ...overrides });
-    expect(check({})).toBe(true);
-    expect(check({ body: Buffer.from("{}") })).toBe(false);
-    expect(check({ path: "/v1/items?mode=lite" })).toBe(false);
-    expect(check({ headers: { ...headers, "x-hoox-thread": "e".repeat(64) } })).toBe(false);
-    expect(check({ headers: { ...headers, "x-hoox-idempotency-key": "call-2" } })).toBe(false);
-    expect(check({ nowMs: Number(timestamp) - 300_001 })).toBe(false);
     expect(
-      check({
-        headers: { ...headers, "x-hoox-signature": headers["x-hoox-signature"].slice(3) },
+      signHttpToolRequest({
+        key,
+        timestamp,
+        method: "post",
+        path,
+        body,
+        idempotencyKey: "call-1",
+        identities: ids,
       }),
-    ).toBe(false);
-    expect(check({ headers: { ...headers, "X-Hoox-Run": ids[3] } })).toBe(false);
+    ).toBe(createHmac("sha256", key).update(signed).digest("hex"));
   });
 
   it("身份派生根密钥过短时拒绝创建 Transport", () => {

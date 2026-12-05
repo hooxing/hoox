@@ -7,6 +7,8 @@ import {
   createErrorEnvelope,
   ErrorEnvelopeSchema,
   IdSchema,
+  SkillPlatformRoleSchema,
+  type PublicFailure,
 } from "@hoox/protocol";
 import { Type, type Static } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -64,21 +66,11 @@ export function registerSkillNamespaceRoutes(
   void app.register(async (routes) => {
     routes.setErrorHandler(async (error, request, reply) => {
       const status = routeStatus(error);
+      // 只记录状态码与请求编号，不记录请求体、用户 ID 或底层依赖的错误文本。
       request.log.warn({ requestId: request.id, status }, "Skill 命名空间管理请求失败");
-      await reply.status(status).send(
-        createErrorEnvelope(String(request.id), {
-          kind:
-            status === 400
-              ? "bad_request"
-              : status === 401
-                ? "unauthorized"
-                : status === 404
-                  ? "not_found"
-                  : status === 409
-                    ? "conflict"
-                    : "internal",
-        }),
-      );
+      await reply
+        .status(status)
+        .send(createErrorEnvelope(String(request.id), { kind: failureKind(status) }));
     });
     routes.get(
       "/v1/admin/control/skill-publication-access",
@@ -90,7 +82,7 @@ export function registerSkillNamespaceRoutes(
                 version: Type.Literal("v1"),
                 requestId: Type.String(),
                 data: Type.Object(
-                  { role: Type.String(), namespaces: Type.Array(Type.String()) },
+                  { role: SkillPlatformRoleSchema, namespaces: Type.Array(Type.String()) },
                   strict,
                 ),
               },
@@ -99,6 +91,8 @@ export function registerSkillNamespaceRoutes(
             401: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
           },
         },
       },
@@ -117,6 +111,8 @@ export function registerSkillNamespaceRoutes(
             401: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
           },
         },
       },
@@ -135,6 +131,8 @@ export function registerSkillNamespaceRoutes(
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
           },
         },
       },
@@ -157,6 +155,8 @@ export function registerSkillNamespaceRoutes(
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
           },
         },
       },
@@ -180,6 +180,8 @@ export function registerSkillNamespaceRoutes(
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
           },
         },
       },
@@ -219,10 +221,20 @@ class NamespaceRouteFailure extends Error {
   }
 }
 
+// Fastify 的参数校验、JSON 解析与正文过大错误都属于客户端输入问题，统一返回 400。
+// Content-Length 与声明不一致同属请求格式错误；不支持的媒体类型单独映射为 415。
+const fastifyRequestErrorCodes = new Set([
+  "FST_ERR_CTP_INVALID_JSON_BODY",
+  "FST_ERR_CTP_EMPTY_JSON_BODY",
+  "FST_ERR_CTP_BODY_TOO_LARGE",
+  "FST_ERR_CTP_INVALID_CONTENT_LENGTH",
+]);
+
 function routeStatus(error: unknown): number {
   if (error instanceof NamespaceRouteFailure) return error.status;
   if (error instanceof SkillServiceError) {
     switch (error.code) {
+      // LIMIT_EXCEEDED 只由 Skill 安装路径产生，命名空间管理路径不会抛出，故不在此映射。
       case "INVALID_REQUEST":
         return 400;
       case "NOT_FOUND":
@@ -233,5 +245,43 @@ function routeStatus(error: unknown): number {
         return 503;
     }
   }
+  if (isUnsupportedMediaTypeError(error)) return 415;
+  if (isFastifyRequestError(error)) return 400;
   return 500;
+}
+
+function isUnsupportedMediaTypeError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { readonly code?: unknown }).code === "FST_ERR_CTP_INVALID_MEDIA_TYPE"
+  );
+}
+
+function isFastifyRequestError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const shape = error as { readonly validation?: unknown; readonly code?: unknown };
+  return (
+    Array.isArray(shape.validation) ||
+    (typeof shape.code === "string" && fastifyRequestErrorCodes.has(shape.code))
+  );
+}
+
+function failureKind(status: number): PublicFailure["kind"] {
+  switch (status) {
+    case 400:
+      return "bad_request";
+    case 401:
+      return "unauthorized";
+    case 404:
+      return "not_found";
+    case 415:
+      return "unsupported_media_type";
+    case 409:
+      return "conflict";
+    case 503:
+      return "dependency_unavailable";
+    default:
+      return "internal";
+  }
 }

@@ -6,12 +6,12 @@ import {
   PublicUserAppFeaturesSuccessEnvelopeSchema,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
+import { beijingPinoTimestamp, FASTIFY_LOG_REDACT_PATHS } from "@hoox/process-runtime";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
 import type { ApiDependencies } from "./dependencies.js";
 import { success } from "./http.js";
 import { registerHttpMiddleware } from "./http-middleware.js";
-import { beijingPinoTimestamp } from "./logging.js";
 import { createRequestAuthentication } from "./request-auth.js";
 import { registerResourceFilesystemHttp } from "./resource-filesystem-http.js";
 import { registerAgentRoutes } from "./routes/agents.js";
@@ -96,7 +96,7 @@ export function createApiApp(
             level: "info",
             timestamp: beijingPinoTimestamp,
             redact: {
-              paths: ["req.headers.authorization", "req.headers.cookie", "res.headers.set-cookie"],
+              paths: [...FASTIFY_LOG_REDACT_PATHS],
               censor: "[REDACTED]",
             },
           },

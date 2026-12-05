@@ -132,6 +132,6 @@ export class SandboxCleanupConsumer {
  */
 export class SandboxCleanupPollingLoop extends SandboxPollingLoop {
   constructor(consumer: SandboxCleanupConsumer, tenantId: string, intervalMs: number) {
-    super(consumer, tenantId, intervalMs, "cleanup 轮询间隔无效");
+    super(consumer, tenantId, intervalMs, "cleanup 轮询间隔无效", "Sandbox cleanup 轮询");
   }
 }

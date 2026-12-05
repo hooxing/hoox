@@ -19,10 +19,12 @@ const testOnlyRuleRoots = Object.freeze([
   "runtime-ts/packages/protocol/",
 ]);
 /**
- * 持久层只对公开入口（`package.json` exports 指向的 entrypoints）沿导出链解析出的定义适用规则二；
- * 其内部导出多为仓内模块间接口与测试夹具，不纳入，避免一次性扩大范围。
+ * 所有 `@hoox/*` 公开入口（`package.json` exports 指向的 entrypoints）沿导出链解析出的定义适用规则二。
+ * 公开入口即对外契约面，只被测试保活的导出同样是死代码。
+ * 例外：`/testing` 与 `/smoke-env` 子入口仅供测试与冒烟脚本使用，整体排除在规则二之外。
  */
-const testOnlyPublicEntrypointPackages = Object.freeze(["@hoox/persistence"]);
+const testOnlyPublicEntrypointPrefix = "@hoox/";
+const testOnlyPublicEntrypointExcludedSuffixes = Object.freeze(["/testing", "/smoke-env"]);
 const sourceExtensions = Object.freeze([
   ".ts",
   ".tsx",
@@ -46,10 +48,23 @@ const resolutionSuffixes = Object.freeze([
 ]);
 const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo", "vendor"]);
 
+/** 待主人决定项的统一理由前缀；这些项仍有测试或门禁外引用，本轮只登记、不删除。 */
+const pendingOwnerDecisionReason = "待主人决定（第五轮 D-1/D-2/D-4）：";
+
+/** 生成一条待主人决定的白名单项；`detail` 说明该项属于哪类旧实现及待决方向。 */
+function pendingEntry(path, name, detail) {
+  return Object.freeze({ path, name, reason: `${pendingOwnerDecisionReason}${detail}` });
+}
+
+const artifactDeliveryDetail =
+  "D-1 旧版交付物发布子系统（ArtifactDeliveryService / PgArtifactDeliveryRepository），生产已由 SimpleArtifactDeliveryService 取代；待决定是否整体删除";
+const resourceLibraryDetail =
+  "D-1 旧版 ResourceLibraryService 子系统（含游标编解码与晋升凭据），生产已由 resource-filesystem、history-library 与 upload 取代；待决定是否整体删除";
 /**
  * 零引用导出白名单。只放确有理由保留的公共、契约或测试接缝项；每项必须写明理由。
  * 失效项（定义已删除或已不再违规）会使检查失败，避免白名单积累噪音。
  * 条目形如 `{ path, name, reason }`，`name` 为导出名（默认导出为 `default`）。
+ * 理由以“待主人决定（第五轮 D-1/D-2/D-4）”开头的项是待决旧实现：删除或保留由主人裁定后再处理，不得在无决定时删除。
  */
 export const unusedExportAllowlist = Object.freeze([
   Object.freeze({
@@ -105,11 +120,254 @@ export const unusedExportAllowlist = Object.freeze([
     reason:
       "测试接缝：文件注释明确仅供真实 PostgreSQL 集成测试使用，生产 provider 工厂在真实适配完成前保持不可构造",
   }),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "BeginArtifactPublicationResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "FinishArtifactPublicationResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "ReadArtifactPublicationResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "DeclareDeliverablesResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "CompletionInspectionResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "AuthorizeArtifactDownloadResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "ArtifactDeliveryRepositoryPort",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "AcceptWorkspaceArtifactIntentResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "ReadWorkspaceArtifactIntentResult",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/contracts.ts",
+    "ArtifactRepositoryFailure",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/pg-repository.ts",
+    "PgArtifactDeliveryRepository",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/service.ts",
+    "ArtifactDeliveryServiceOptions",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/service.ts",
+    "AcceptWorkspaceArtifactIntentCommand",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/service.ts",
+    "ArtifactDownloadProjection",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/artifact/src/service.ts",
+    "ArtifactDeliveryService",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/run-contracts/src/ports.ts",
+    "ArtifactPublicationPort",
+    artifactDeliveryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/capability.ts",
+    "PromotionCapabilityRegistry",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/capability.ts",
+    "createPromotionCapabilityRegistry",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "PromoteResourceCapability",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "PromotionCapabilityIssuer",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceCursorCodec",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceByteRange",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceContentReader",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourcePreviewResult",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "WorkspaceImportTargetInspection",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "WorkspaceImportTargetInspector",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceImportPlan",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceImportPlanResult",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "WorkspacePromotionSnapshotAuthorization",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "WorkspacePromotionAuthorizer",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "PromoteResourceRequest",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "PromoteResourceRequestResult",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/contracts.ts",
+    "ResourceSearchResult",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/cursor.ts",
+    "ResourceCursorKey",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/cursor.ts",
+    "ResourceCursorKeyRing",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/cursor.ts",
+    "createResourceCursorCodec",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/service.ts",
+    "ResourceLibraryConfig",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/service.ts",
+    "ResourceLibraryDependencies",
+    resourceLibraryDetail,
+  ),
+  pendingEntry(
+    "runtime-ts/packages/resource/src/service.ts",
+    "ResourceLibraryService",
+    resourceLibraryDetail,
+  ),
   Object.freeze({
-    path: "runtime-ts/packages/persistence/src/webhook-crypto.ts",
+    path: "runtime-ts/packages/sdk/src/verify.ts",
     name: "verifyWebhookSignature",
     reason:
-      "Webhook 签名契约的接收方校验算法：发送端签名由 signWebhook 生成，本函数供接收方参考实现与契约测试使用，属于对外契约（需核对是否保留为公开入口）",
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "WebhookSignatureInput",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "verifyHttpToolSignature",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/verify.ts",
+    name: "HttpToolSignatureInput",
+    reason:
+      "对外 SDK 接收方验签公开 API（@hoox/sdk/verify），生产服务端不调用；与发送端算法的一致性由 tests/sdk-signature-contract.test.ts 固定",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/admin-control/src/evaluation.ts",
+    name: "EVALUATION_REVIEWER_PROMPT_VERSION",
+    reason:
+      "测试期望值：评测审阅提示词版本号，生产 evaluation.ts 内部使用；evaluation.test 固定其取值，防止无意漂移",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/prompt-builder/src/index.ts",
+    name: "DEFAULT_AGENT_OPERATOR_INSTRUCTIONS",
+    reason:
+      "契约常量：默认 Agent 指令的权威文本，0004 迁移注释要求与之保持等价；pi-adapter 对外转出，测试与冒烟以其固定默认指令语义",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/run-contracts/src/ports.ts",
+    name: "PersistedRuntimeEventV1",
+    reason:
+      "测试接缝：agent-worker 测试假体（testing/fakes.ts）据此声明持久化运行事件形状，生产不引用该类型",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/run-contracts/src/ports.ts",
+    name: "PersistedRuntimeOutboxV1",
+    reason:
+      "测试接缝：agent-worker 测试假体（testing/fakes.ts）据此声明持久化 Outbox 形状，生产不引用该类型",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/tool-router/src/tools.ts",
+    name: "SANDBOX_TOOL_NAMES",
+    reason:
+      "测试期望值：沙箱工具名称清单，pi-session 与 tool-router 观测测试固定其取值；生产工具集由 createSandboxTools 直接构造",
   }),
 ]);
 
@@ -122,8 +380,8 @@ export const unusedExportAllowlist = Object.freeze([
  * - 生产根：非测试文件的模块根与非导出的顶层声明。定义是否“被使用”以是否可由生产根经引用图到达为准。
  * - 命名空间导入按成员计引用；`import("…").Name` 类型只计具名导出；动态 `import()` 与整体持有命名空间的生产文件视为使用全部导出（保守）。
  * - 规则一：没有任何引用的定义失败（所有生产包）。
- * - 规则二：领域与协议包的定义，以及持久层公开入口（`@hoox/persistence/*`）导出链解析到的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
- *   其他包与持久层的内部导出只适用规则一，避免一次性扩大范围。
+ * - 规则二：领域与协议包的定义，以及全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）导出链解析到的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
+ *   包内未经公开入口暴露的内部导出只适用规则一。
  * - 声明文件（`.d.*`）不参与扫描，它们镜像实现文件的导出，不能作为使用来源。
  */
 
@@ -414,7 +672,7 @@ function analyzeModule(file) {
  * 生产根 = 非测试文件的顶层语句与非导出声明（保守：私有辅助函数视为存活）。
  * 定义不可达于生产根时才判违规：
  * - 无任何引用：规则一；
- * - 引用全部来自测试文件：领域与协议包内为规则二，其他包不判；
+ * - 引用全部来自测试文件：领域、协议包内，以及全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）导出链解析到的定义为规则二；其他内部导出不判；
  * - 有生产引用但它们自身不可达（死代码引用死代码）：规则一。
  *
  * @param {readonly { path: string; source: string; definitions: boolean }[]} files
@@ -582,12 +840,12 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
     }
   }
 
-  // 公开入口导出的源定义集合（仅限 testOnlyPublicEntrypointPackages）。
+  // 公开入口导出的源定义集合（规则二适用范围，见 testOnlyPublicEntrypointPrefix）。
   const publicOrigins = new Set();
   for (const [specifier, entry] of packageEntries) {
-    const isPublic = testOnlyPublicEntrypointPackages.some(
-      (name) => specifier === name || specifier.startsWith(`${name}/`),
-    );
+    const isPublic =
+      specifier.startsWith(testOnlyPublicEntrypointPrefix) &&
+      !testOnlyPublicEntrypointExcludedSuffixes.some((suffix) => specifier.endsWith(suffix));
     if (!isPublic || !modules.has(entry)) continue;
     for (const name of exportNamesOf(entry)) {
       const origin = resolveExport(entry, name);

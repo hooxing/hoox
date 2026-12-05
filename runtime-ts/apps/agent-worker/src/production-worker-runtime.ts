@@ -23,7 +23,6 @@ import type {
   SandboxSettlementResult,
   ScheduledTask,
   ThreadSandboxProviderPort,
-  WorkspaceRevisionVerifierPort,
 } from "@hoox/run-contracts";
 import {
   type CubeGatewayOptions,
@@ -153,39 +152,6 @@ export class ProcessShutdown {
   request(): void {
     this.controller.abort(new Error("Agent Worker 正在关闭"));
   }
-}
-
-/**
- * 发布的候选引用尚未能与 RuntimeMutation 原子交接时，生产 Worker 必须保持 fail-closed。
- * 这一检查放在模型 Session 创建之前：模板残留、上次执行残留或 /workspace 缺失都不能被模型
- * 读取，更不能在后续 verify 中被误当成用户变更发布。
- */
-export class FailClosedWorkspaceRevisionVerifier implements WorkspaceRevisionVerifierPort {
-  async materialize(
-    input: Parameters<WorkspaceRevisionVerifierPort["materialize"]>[0],
-  ): Promise<void> {
-    // 空目录 verifier 不具备将 committed head 物化为 Sandbox 的能力。带 checkpoint 仍继续执行
-    // 会让模型在空目录中工作并把文件静默丢失，因此必须在模型前拒绝。
-    if (input.expectedCurrentRevisionId !== undefined) {
-      throw new Error("WORKSPACE_REVISION_MATERIALIZATION_REQUIRED");
-    }
-    await assertEmptyWorkspaceRoot(input.sandbox);
-  }
-
-  async verify(input: Parameters<WorkspaceRevisionVerifierPort["verify"]>[0]): Promise<undefined> {
-    // Session 内模型/工具可能写入文件；模型结束后的再次检查保证不会把未发布内容成功关闭。
-    await assertEmptyWorkspaceRoot(input.sandbox);
-    return undefined;
-  }
-}
-
-async function assertEmptyWorkspaceRoot(session: SandboxSessionRef): Promise<void> {
-  const result = await session.sandbox.command(
-    `if [ ! -d /workspace ] || [ -L /workspace ]; then exit 72; fi
-if ! workspace_entry=$(find -P /workspace -mindepth 1 -print -quit); then exit 74; fi
-if [ -n "$workspace_entry" ]; then exit 73; fi`,
-  );
-  if (result.exitCode !== 0) throw new Error("WORKSPACE_REVISION_PUBLICATION_REQUIRED");
 }
 
 interface SandboxSessionInitializerPort {

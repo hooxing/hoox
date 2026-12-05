@@ -11,6 +11,17 @@
   - 确定无争议的残余死封装（直接删除）：`runtime-ts/packages/sandbox/src/env-text.ts` 的 `normalizedOptionalText` 自第五轮 `e2bConfigFromEnv` 迁入 `smoke-env.ts` 后仅剩 `smoke-env.ts` 单一调用方（零生产路径），已内联为 `smoke-env.ts` 私有函数并删除 `env-text.ts`。
 - 反例与契约测试（`tests/unused-exports.test.ts`）：新增“死导出类的私有辅助函数不能保活公开导出（即使同文件另有活跃导出）”、“应用内死导出类的私有辅助函数也不能保活共享包的公开导出”与“未经公开入口的包内内部导出只被测试引用时失败”用例，同步既有断言以区分共享包规则二与应用内部规则一。
 - 死依赖清理与台账整理：从 `runtime-ts/apps/api/package.json` 移除未使用的 `@hoox/tool-router` 与 `jose`，从 `runtime-ts/packages/chat-ui/package.json` 移除未使用的 `@hoox/ui-theme`，同步更新 `pnpm-lock.yaml`；清理 `docs/architecture/TASKS.md` 中重复的 `H4 · 待开工` 与已完成的 `R5-待决`，登记 `R6-门禁与清理` 与 `D-6.1` 待决项。
+## 第六轮批次二：清理 D-1 遗留空转路径与非公开入口死模块（2026-12-05）
+
+- 以 `origin/main@e89a3eab`（PR #250 合并后）为基线，依据第六轮扫描报告第 3.2 节第 1、3 点与第五节第 2 项执行。删除前逐项 `git grep` 核实：除被删除文件与其测试外，生产源码零引用。
+- 删除 `settleWorkspaceArtifactIntents` 及其在 Run 提交事务中的调用。该函数每次提交查询 `workspace_artifact_publication_intents`，唯一写入方已于 PR #250 删除，表恒为空。它也是 `readCloudDriveGate` 在提交路径上的唯一调用，因此提交事务不再获取云盘功能共享锁。未改迁移、表结构与角色授权。
+- 删除 `apps/scheduler/src/run-dispatch.ts`（`RunDispatchScheduler`）及单测；生产 Worker 直接消费 `PgRunDispatchOutbox`。集成测试的派发改用同一 Outbox 的领取与确认协议，执行结果到确认结果的映射与原调度器一致。
+- 删除 `FailClosedWorkspaceRevisionVerifier` 及其 4 项单测，以及 `playground-mocks.ts`（`playgroundMockFor`）与单测。
+- 删除 `CubeSandboxCleanupResolver` 与 `CubeThreadSandboxLifecycleResolver`。Cleanup 真实冒烟脚本改用 `SandboxCleanupRouterResolver`，装配方式为 `SandboxProviderRegistry`；线程 Sandbox 生命周期单测改用 `ThreadSandboxLifecycleRouterResolver`。
+- 删除 `pg-webhooks.ts` 的 `artifactWebhookPayload`，因其唯一生产调用方随 settle 删除；对应单测删除，集成测试的 Run 探查用例改为内联同形载荷，断言不变。同理删除仅被 settle 使用的 `workspace-artifact-media.ts` 及其单测。
+- 集成套件 `postgres-run-worker` 中“cleanup、Revision 终态与 Artifact 结算同事务”用例改为“cleanup 与 Revision 终态同事务，COMMIT 响应丢失后按幂等键重放”，删去 Artifact intent 相关夹具与断言；cleanup 与 Revision 终态的同事务和幂等断言保留。
+- 未动：`PgResourcePromotionRepository`（待主人决定）。
+- 待主人决定：`artifact.published` 公开事件在删除后不再有生产入队路径，见 [待主人确认](TASKS.md#待主人确认) 中 R6-待决。
 - 验证：见 PR 描述与 CI。
 
 ## 第五轮：后台控制面 React Query 状态与请求收口（2026-12-05）
@@ -98,7 +109,7 @@
 - 门禁：#244 为旧实现登记的 39 项待决白名单条目（`artifactDeliveryDetail`、`resourceLibraryDetail` 两组，以及 `ArtifactPublicationPort`）随删除一并移除，两组说明常量也已删除；`validate-unused-exports` 通过。
 - 孤表与待核对（本批未处理，不新增删表迁移，已执行迁移未改）：
   - `artifact_deliverable_commands`：生产代码只剩角色授权（`role-bootstrap.ts`），无读写路径，是孤表候选。
-  - `workspace_artifact_publication_intents`：写入方是旧仓储的 `acceptWorkspaceIntent`，已删除；`pg-run-worker-state.ts` 仍有一处读取，需核对后再决定是否保留读取。
+  - `workspace_artifact_publication_intents`：写入方是旧仓储的 `acceptWorkspaceIntent`，已删除；`pg-run-worker-state.ts` 仍有一处读取，需要核对后再决定是否保留读取；该读取已于第六轮批次二删除。
   - `PgResourcePromotionRepository`（`persistence/pg-resource-library.ts`）生产零构造，仅集成测试使用；本批未删，因为超出主人指定范围，建议下一批决定。
 - 验证：见 PR 描述与 CI。
 

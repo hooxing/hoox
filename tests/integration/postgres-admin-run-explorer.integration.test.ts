@@ -11,7 +11,6 @@ import {
   migrateUp,
 } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import {
-  artifactWebhookPayload,
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
 } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
@@ -1015,12 +1014,12 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await enqueueWebhookEvent({
         client,
         tenantId: "tenant_a",
-        payload: artifactWebhookPayload({
-          tenantId: "tenant_a",
-          artifactId: "artifact_playground",
-          runId: "run_a1",
-          occurredAt: "2026-11-21T00:00:00.000Z",
-        }),
+        payload: {
+          id: "artifact-published-playground-fixture",
+          type: "artifact.published",
+          createdAt: "2026-11-21T00:00:00.000Z",
+          data: { artifactId: "artifact_playground", runId: "run_a1" },
+        },
       });
       const pending = await client.query<{ readonly count: string }>(
         `SELECT count(*)::text AS count FROM webhook_outbox WHERE tenant_id='tenant_a'`,

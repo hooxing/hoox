@@ -1,3 +1,10 @@
+## 登录会话拆分：后台独立会话键（F14，2026-12-05）
+
+- 后台改用 `hoox.admin-session.v1`，只读写自己的键，且只持久化 `accessToken` 与 `expiresAt`；用户端保持 `hoox.auth-session.v2` 与 `profile` 的完整载荷校验。删除为共享键保留的宽松解析与相关注释。
+- 破坏性变更，主人已确认：已登录的后台用户需重新登录一次，不迁移旧键；未改 API、令牌格式或服务端权限判定。
+- 契约测试 `tests/browser-session-isolation.test.tsx` 覆盖两端键名不同、一端登录或登出不影响另一端存储，以及后台不写用户端键。后台的 admin-access、evaluation-redesign、playground 与浏览器用例改为新键。
+- 未改动的读取方：`apps/trajectory-web` 的内嵌脚本仍读取用户端键 `hoox.auth-session.v2`，其运行方式见 [Demo 当前拓扑](../operations/demo-cd.md#当前拓扑)（Demo 不运行该服务）。
+
 ## 后台请求头与幂等键收口（H4，2026-12-05）
 
 - `process-runtime` 是幂等键格式、必需校验及原始头读取的单一事实源，三个 API 使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复头与单值逗号头均拒绝为 400 `INVALID_REQUEST`。

@@ -72,7 +72,7 @@
 - 删除：`packages/artifact` 的 `service.ts`、`pg-repository.ts`、`contracts.ts` 及 `service.test.ts`（`contracts.ts` 的接口全部只服务旧路径）；`packages/run-contracts` 的 `ArtifactPublicationPort`；`packages/resource` 的 `service.ts`、`cursor.ts`、`capability.ts` 及 `service.test.ts`，并移除只服务它们的契约类型（`ResourceCursorCodec`、`ResourceSearchResult`、`ResourceContentReader`、`ResourcePreviewResult`、导入计划与晋升请求相关类型、`PromotionCapabilityIssuer`、`PromoteResourceCapability`）。
 - 迁出后保留：`safeDownloadName`（及 `protectWindowsDeviceName`）迁入 `packages/artifact/src/download-name.ts`，`normalizeSearchQuery` 迁入 `packages/resource/src/search-query.ts`，二者各附单测；导出名与调用方导入路径不变。附件下载名契约测试的白名单路径同步更新为新文件。`WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS` 仅余内部使用，取消导出。
 - 集成测试：`postgres-artifact.integration.test.ts` 只保留 `PgRunExperienceReadRepository.listEvents` 的 Attempt 切换快照用例，`suites.json` 中 `minPassed` 由 8 改为 1；其余用例只经旧仓储或其夹具断言，随之删除。`postgres-blob-lifecycle` 的 deliver_file 闭环删去旧服务下载段，发布记录断言保留，因此该用例不再覆盖“下载字节一致”，线上下载的覆盖需由 API 或简单交付的测试承接。`postgres-resource` 的 `PgResourcePromotionRepository` 用例改由测试内夹具签发与校验 promote 能力，断言不变。
-- 门禁：零引用门禁白名单中没有本次删除涉及的条目，无需移除；`validate-unused-exports` 通过。
+- 门禁：#244 为旧实现登记的 39 项待决白名单条目（`artifactDeliveryDetail`、`resourceLibraryDetail` 两组，以及 `ArtifactPublicationPort`）随删除一并移除，两组说明常量也已删除；`validate-unused-exports` 通过。
 - 孤表与待核对（本批未处理，不新增删表迁移，已执行迁移未改）：
   - `artifact_deliverable_commands`：生产代码只剩角色授权（`role-bootstrap.ts`），无读写路径，是孤表候选。
   - `workspace_artifact_publication_intents`：写入方是旧仓储的 `acceptWorkspaceIntent`，已删除；`pg-run-worker-state.ts` 仍有一处读取，需核对后再决定是否保留读取。

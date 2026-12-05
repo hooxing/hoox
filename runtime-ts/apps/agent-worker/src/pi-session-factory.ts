@@ -226,7 +226,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     private readonly prepareThreadHistory?: (
       input: Parameters<AgentSessionFactoryPort["create"]>[0],
       compatibility: ReturnType<typeof deriveSafePiSessionCompatibility>,
-    ) => Promise<ThreadActiveHistoryV1 | undefined>,
+    ) => Promise<ThreadActiveHistoryV1>,
     private readonly prepareRuntimeCompaction?: (
       input: Parameters<AgentSessionFactoryPort["create"]>[0],
       compatibility: ReturnType<typeof deriveSafePiSessionCompatibility>,
@@ -1213,7 +1213,6 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 if (this.prepareThreadHistory !== undefined) {
                   const nextInput = { ...input, contextThroughSequence: persisted.throughSequence };
                   const rebuilt = await this.prepareThreadHistory(nextInput, compatibility);
-                  if (rebuilt === undefined) throw new Error("Thread Context 安全点重建失败");
                   replacement =
                     this.prepareRuntimeCompaction === undefined
                       ? rebuilt

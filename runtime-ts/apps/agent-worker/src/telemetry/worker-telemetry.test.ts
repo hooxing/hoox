@@ -110,6 +110,7 @@ async function workerRun(
     ...options.seed,
   });
   const sandboxes = new FakeSandboxRegistry();
+  const history = options.history;
   const baseSessions = new PiWorkerSessionFactory(
     model,
     modelRuntime,
@@ -124,7 +125,7 @@ async function workerRun(
     undefined,
     options.modelWireTraces as never,
     undefined,
-    options.history === undefined ? undefined : async () => options.history,
+    history === undefined ? undefined : async () => history,
     undefined,
     undefined,
     undefined,

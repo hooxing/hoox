@@ -3315,13 +3315,62 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     if (!dispatch) throw new Error("新 Run 不能激活");
     const scope = dispatch.scope as ExecutionScope;
-    const claimed = await persistence.claim({
+    const initialClaim = await persistence.claim({
       scope,
       workerId: "legacy-context-worker",
       leaseDurationMs: 30_000,
     });
-    if (claimed.outcome !== "claimed") throw new Error(`新 Run 不能领取：${claimed.outcome}`);
+    if (initialClaim.outcome !== "claimed")
+      throw new Error(`新 Run 不能领取：${initialClaim.outcome}`);
+    const featurePause = signed({
+      idempotencyKey: `${initialClaim.snapshot.attempt.attemptId}/legacy-feature-pause`,
+      fence: initialClaim.fence,
+      expectedAttemptVersion: 0,
+      pauseForFeaturePolicy: true,
+      nextRunStatus: "queued",
+      nextAttemptStatus: "abandoned",
+      nextStage: "finished",
+      releaseFences: true,
+      events: [],
+      outbox: [],
+    });
+    let resumedClaim: Awaited<ReturnType<typeof persistence.claim>> | undefined;
+    await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=false`);
+    try {
+      await expect(
+        persistence.checkProviderFeaturePolicy({ fence: initialClaim.fence }),
+      ).resolves.toEqual({
+        outcome: "feature_disabled",
+      });
+      await expect(persistence.mutate(featurePause)).resolves.toMatchObject({
+        outcome: "applied",
+        run: { status: "queued" },
+      });
+      await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
+      const [resumeDispatch] = await runDispatchOutbox.claim({
+        tenantId: tenantScope.tenantId,
+        dispatcherId: "legacy-context-resume",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      if (!resumeDispatch) throw new Error("旧 Thread Run 暂停后未重新投递");
+      resumedClaim = await persistence.claim({
+        scope,
+        workerId: "legacy-context-resumed-worker",
+        leaseDurationMs: 30_000,
+      });
+    } finally {
+      await admin.query(`UPDATE "${schema}".user_app_feature_settings SET personalization=true`);
+    }
+    if (resumedClaim?.outcome !== "claimed") throw new Error("旧 Thread Run 暂停后未重领");
+    const claimed = resumedClaim;
     expect(claimed.snapshot.contextThroughSequence).toBe(1);
+    const gapCount = await admin.query<{ readonly count: string }>(
+      `SELECT count(*)::text AS count FROM "${schema}".thread_context_entries
+       WHERE tenant_id=$1 AND thread_id=$2 AND kind='legacy_history_gap'`,
+      [tenantScope.tenantId, f.thread.id],
+    );
+    expect(gapCount.rows[0]?.count).toBe("1");
     const history = new PgThreadContextHistoryRepository(runtime, {} as BlobStore);
     const identity = {
       modelId: "legacy-context",
@@ -3356,6 +3405,56 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     await expect(read({ ...readInput, contextThroughSequence: 4 }, identity)).rejects.toThrow(
       "THREAD_CONTEXT_UNAVAILABLE",
     );
+    const checkpointCompatibility = sha256Digest("e".repeat(64));
+    const checkpointMessage = {
+      sequence: 1,
+      role: "user" as const,
+      text: "checkpoint history",
+      timestamp: 1,
+    };
+    await admin.query(
+      `INSERT INTO "${schema}".thread_context_compaction_checkpoints(
+         tenant_id,thread_id,checkpoint_id,operation_id,request_digest,window_number,
+         previous_checkpoint_id,source_from_sequence,source_prefix_through_sequence,
+         through_sequence,checkpoint_fact_sequence,compatibility_digest,policy_digest,
+         source_history_digest,replacement_history_digest,tokenizer_identity,tokens_before,
+         tokens_after,compaction_path
+       ) VALUES ($1,$2,$3,$4,$5,1,NULL,1,2,2,3,$6,$7,$8,$9,$10,2,1,$11)`,
+      [
+        tenantScope.tenantId,
+        f.thread.id,
+        "ctx-corrupt-checkpoint",
+        "ctx-corrupt-operation",
+        requestDigest("ctx-corrupt-checkpoint"),
+        checkpointCompatibility,
+        sha256Digest("a".repeat(64)),
+        sha256Digest("b".repeat(64)),
+        sha256Digest("f".repeat(64)),
+        "integration-test",
+        "local",
+      ],
+    );
+    await admin.query(
+      `INSERT INTO "${schema}".thread_context_compaction_replacement_items(
+         tenant_id,thread_id,checkpoint_id,item_ordinal,history_sequence,item_kind,message,message_digest
+       ) VALUES ($1,$2,$3,0,1,$4,$5::jsonb,$6)`,
+      [
+        tenantScope.tenantId,
+        f.thread.id,
+        "ctx-corrupt-checkpoint",
+        "user",
+        JSON.stringify(checkpointMessage),
+        digestCanonical(checkpointMessage),
+      ],
+    );
+    await expect(
+      history.readActiveHistory({
+        scope,
+        attemptId: claimed.snapshot.attempt.attemptId,
+        throughSequence: 3,
+        compatibilityDigest: checkpointCompatibility,
+      }),
+    ).resolves.toEqual({ outcome: "unavailable" });
     await admin.query(
       `DELETE FROM "${schema}".thread_context_append_commands
        WHERE tenant_id=$1 AND thread_id=$2 AND idempotency_key='legacy-context-gap'`,
@@ -3378,6 +3477,19 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         compatibilityDigest: digestCanonical(identity),
       }),
     ).toEqual({ outcome: "ready", history: recovered });
+    await admin.query(
+      `UPDATE "${schema}".thread_context_entries SET body_sha256=$3
+       WHERE tenant_id=$1 AND thread_id=$2 AND sequence=2`,
+      [tenantScope.tenantId, f.thread.id, "f".repeat(64)],
+    );
+    await expect(
+      history.readActiveHistory({
+        scope,
+        attemptId: readInput.attemptId,
+        throughSequence: 3,
+        compatibilityDigest: digestCanonical(identity),
+      }),
+    ).resolves.toEqual({ outcome: "unavailable" });
   });
 
   it("阶段 2 让 Run B 只读取激活时冻结的 Run A 历史，重启重建 digest 稳定", async () => {

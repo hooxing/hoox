@@ -17,7 +17,7 @@
 ## C7：P2 Context 唯一化（2026-12-04）
 
 - 删除三项 Context V2 环境配置及每 Run Session 回退。Worker 写入后由单一持久读路径重建；API 常注册 Context／Continuity，已注册的读取路由标记资源 `NOT_FOUND`，Web 不掩盖路由异常。
-- 可识别的旧历史缺口呈现为低信任 Runtime 提示；不造 Assistant 消息，不让缺口本身导致 Attempt 失败。无效游标、坏摘要与依赖错误仍失败关闭。独立的 Compaction、Sandbox 能力和统一输入开关不变，未改迁移。
+- 可识别的旧历史缺口呈现为低信任 Runtime 提示；功能策略暂停后重领仍保留缺口游标且不重复落库；不造 Assistant 消息，不让缺口本身导致 Attempt 失败。损坏的 checkpoint digest 或被缺口跳过的正文摘要仍失败关闭。无效游标、坏摘要与依赖错误仍失败关闭。独立的 Compaction、Sandbox 能力和统一输入开关不变，未改迁移。
 - 回归覆盖旧历史缺口中的真实 Faux Pi 执行、无效游标、claim 与 Context `run_started` 的原子边界、`model_start` 后的保守恢复、waiting 重启和 Agent 交接 digest。Web 仅容忍明确标记的资源 404；本地完整单测、PostgreSQL Run Worker／迁移／恢复及 PostgreSQL + 对象存储回归通过。
 
 ## C7：P1 串行队列唯一化（2026-12-04）

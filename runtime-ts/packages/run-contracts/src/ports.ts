@@ -1302,7 +1302,6 @@ export type ThreadContinuityMetricName =
   | "context_tokens_after_compaction"
   | "compaction_latency_ms"
   | "compaction_total"
-  | "context_recovery_digest_mismatch_total"
   | "context_window_number"
   | "sandbox_handoff_total"
   | "sandbox_resume_total"

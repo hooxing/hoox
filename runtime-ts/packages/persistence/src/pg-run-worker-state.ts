@@ -1169,7 +1169,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                   [input.scope.tenantId, input.scope.threadId],
                 )
               ).rows[0]?.cursor ?? contextThroughSequence;
-          if (threadHead.context_through_sequence === null) {
+          if (
+            contextThroughSequence === null &&
+            (threadHead.context_through_sequence === null || featureResume)
+          ) {
             contextThroughSequence =
               (await recordLegacyThreadContextGap(client, input.scope, databaseNow)) ??
               contextThroughSequence;

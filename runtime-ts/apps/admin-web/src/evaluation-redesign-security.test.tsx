@@ -351,14 +351,14 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       revoked = true;
       if (scenario === "会话切换") {
         localStorage.setItem(
-          "hoox.auth-session.v2",
+          "hoox.admin-session.v1",
           JSON.stringify({
             accessToken: "hoox_session_redesign_rotated",
             expiresAt: new Date(Date.now() + 60_000).toISOString(),
           }),
         );
         act(() =>
-          window.dispatchEvent(new StorageEvent("storage", { key: "hoox.auth-session.v2" })),
+          window.dispatchEvent(new StorageEvent("storage", { key: "hoox.admin-session.v1" })),
         );
       } else {
         await act(() => client.invalidateQueries({ queryKey: detailQuery.queryKey }));
@@ -370,7 +370,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
         expect(q.state.data).toBeUndefined();
       }
       if (scenario === "会话切换") {
-        localStorage.removeItem("hoox.auth-session.v2");
+        localStorage.removeItem("hoox.admin-session.v1");
       } else {
         expect(page.textContent).toContain("会话失效或权限已变化");
       }

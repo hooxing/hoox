@@ -9,7 +9,7 @@
 - 单机 Docker Compose 运行 PostgreSQL、MinIO、API、Web、Admin Control、Admin Web、Scheduler 和 Worker。PostgreSQL 与 MinIO 端口只绑定宿主机回环地址。
 - API、Web、Admin Control 与 Admin Web 使用 host network，分别只监听 `127.0.0.1:3001`、`127.0.0.1:4173`、`127.0.0.1:3003` 和 `127.0.0.1:4174`。
 - 宿主机 Nginx 在 `hoox.aisay.cc` 提供 TLS。`/api/` 转发用户 API，`/agent-runtime-demo/` 转发 Demo 对象桶，其余普通路径转发用户 Web；`/admin/` 提供后台静态页面，`/v1/admin/` 转发统一后台 API，默认通过内部 `auth_request` 校验 Hoox 会话；旧 `/trajectory` 与 `/trajectory/` 重定向至 `/admin/runs`。HTTP 重定向和后台 API 上游 Host 使用配置域名，不接受请求 Host 覆盖。
-- Admin Web 从同源工作台的 `hoox.auth-session.v2` 读取未过期 Hoox access token。Nginx 仅在会话属于配置的 Demo 管理员用户时放行后台 API；上游 `Authorization` 由 root-only 配置覆盖为 Admin Control development Token。
+- 用户工作台与 Admin Web 使用各自的浏览器会话键，互不读写：工作台为 `hoox.auth-session.v2`（需要 `profile`），后台为 `hoox.admin-session.v1`（只保存 `accessToken` 与 `expiresAt`）。后台只读取自己登录写入的未过期 Hoox access token，登录、过期与登出只作用于本端；两端登录或退出互不影响，后台需单独登录。Nginx 仅在会话属于配置的 Demo 管理员用户时放行后台 API；上游 `Authorization` 由 root-only 配置覆盖为 Admin Control development Token。
 - [CLI](../reference/cli.md#后台凭据与连接) 使用同一站点 origin。仅 Agent Definition 的 Revision 列表、Revision 导出（`GET`）以及新建或指定 Definition 的导入（`POST`）可携带 `hoox_at_` 后台访问令牌直接进入 Admin Control；代理不注入开发令牌。后台逐请求验证令牌、当前角色和作用域。其他后台路径仍经过 Demo 管理员会话关卡。
 - 公开资源上传由 Nginx 精确转发到 API 上传路由并保留请求缓冲，避免慢速请求占用 API handler；网关上限为 17 MiB，应用上限为 16 MiB。16–17 MiB 请求由应用返回公开契约定义的 JSON `413 PAYLOAD_TOO_LARGE`，超过网关上限时由该入口返回同契约 JSON 413。
 - API 与 Worker 的历史文件系统由 Compose 强制启用（`HISTORY_FILESYSTEM_ENABLED=true`），不受各自 shared env 中同名设置覆盖。
@@ -121,7 +121,7 @@ ls -l /opt/hoox-demo/shared/*.env
 - 证书或 Nginx 失败：检查 DNS、80/443、证书路径、`sudo nginx -t` 和站点冲突；发布失败会尝试恢复原站点。
 - 迁移或数据库连接失败：检查数据库健康状态、各角色和 schema、连接地址及迁移日志；checksum 不一致时停止，勿修改已执行迁移或迁移记录。
 - API 正常但任务不运行：查看 Worker、Scheduler 容器状态与日志，检查后台模型和沙箱配置、分配及实际依赖连通性；Worker 未就绪会停止领取任务。
-- 管理页面无法访问数据：先从同源工作台以固定 Demo 管理员登录，检查会话、管理员授权及 Nginx 配置；不要公开后台 Token。
+- 管理页面无法访问数据：先在 `/admin/` 登录页以固定 Demo 管理员登录，检查后台会话、管理员授权及 Nginx 配置；不要公开后台 Token。
 
 定位时可使用上一节验证命令中的 Compose 参数加 `logs --tail=100 <服务名>`。日志可能包含运行信息，应在受控环境查看并在分享前脱敏。
 
@@ -184,7 +184,7 @@ docker compose --project-name hoox-demo \
   -f /opt/hoox-demo/current/docker-compose.yml ps
 ```
 
-`/` 展示公开介绍页，首页的工作台入口应跳转到 `/app`；两条路径均应支持直接访问和刷新。未登录访问 `/admin/` 应成功加载不含敏感数据的页面外壳；旧 `/trajectory/` 应重定向到 `/admin/runs`。未携带 Hoox Bearer 的 `/v1/admin/` 必须返回 `401`。在同源工作台使用 Demo 管理员账号登录后，后台应能读取管理数据与运行记录。还应创建 Thread、触发一次 Run，并确认 Worker 能消费同一 Tenant 的 dispatch，Run 出现在后台运行记录中。账号密码保存在运维人员的受限凭据文件中，不得复制到 issue、PR、Actions 日志或本页。
+`/` 展示公开介绍页，首页的工作台入口应跳转到 `/app`；两条路径均应支持直接访问和刷新。未登录访问 `/admin/` 应成功加载不含敏感数据的页面外壳；旧 `/trajectory/` 应重定向到 `/admin/runs`。未携带 Hoox Bearer 的 `/v1/admin/` 必须返回 `401`。在 `/admin/` 使用 Demo 管理员账号登录后，后台应能读取管理数据与运行记录。还应创建 Thread、触发一次 Run，并确认 Worker 能消费同一 Tenant 的 dispatch，Run 出现在后台运行记录中。账号密码保存在运维人员的受限凭据文件中，不得复制到 issue、PR、Actions 日志或本页。
 
 ### 核对 HTTPS 响应头
 

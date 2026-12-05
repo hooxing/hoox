@@ -1,8 +1,9 @@
-const SESSION_STORAGE_KEY = "hoox.auth-session.v2";
+// 后台只读写自己的会话键；用户端工作台使用独立键，两端登录、过期与登出互不影响。
+export const ADMIN_SESSION_STORAGE_KEY = "hoox.admin-session.v1";
 
-type StoredSession = {
-  readonly accessToken?: unknown;
-  readonly expiresAt?: unknown;
+type AdminSessionRecord = {
+  readonly accessToken: string;
+  readonly expiresAt: string;
 };
 
 function readSession(
@@ -10,9 +11,9 @@ function readSession(
   now: () => number = Date.now,
 ): { accessToken: string; expiresAt: number } | undefined {
   try {
-    const serialized = storage.getItem(SESSION_STORAGE_KEY);
+    const serialized = storage.getItem(ADMIN_SESSION_STORAGE_KEY);
     if (serialized === null) return undefined;
-    const session = JSON.parse(serialized) as StoredSession;
+    const session = JSON.parse(serialized) as Partial<AdminSessionRecord>;
     if (
       typeof session.accessToken !== "string" ||
       !session.accessToken.startsWith("hoox_session_") ||
@@ -37,12 +38,14 @@ export function readAdminAccessToken(
 }
 
 const sessionChanged = "hoox-admin-session-change";
-export function storeAdminSession(session?: {
-  readonly accessToken: string;
-  readonly expiresAt: string;
-}) {
-  if (session) localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-  else localStorage.removeItem(SESSION_STORAGE_KEY);
+// 只持久化后台鉴权所需的两个字段；登录响应中的其他字段不写入本地。
+export function storeAdminSession(session?: AdminSessionRecord) {
+  if (session)
+    localStorage.setItem(
+      ADMIN_SESSION_STORAGE_KEY,
+      JSON.stringify({ accessToken: session.accessToken, expiresAt: session.expiresAt }),
+    );
+  else localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   window.dispatchEvent(new Event(sessionChanged));
 }
 
@@ -59,7 +62,7 @@ export function subscribeAdminSession(notify: () => void) {
     notify();
   };
   const storage = (event: StorageEvent) => {
-    if (event.key === null || event.key === SESSION_STORAGE_KEY) refresh();
+    if (event.key === null || event.key === ADMIN_SESSION_STORAGE_KEY) refresh();
   };
   window.addEventListener(sessionChanged, refresh);
   window.addEventListener("storage", storage);

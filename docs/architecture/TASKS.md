@@ -20,6 +20,7 @@
 | R3-环境 · 完成（第三轮批次三） | 腾讯云 AGS 与 CUBESANDBOX 键在包内解析器和 Worker 入口各有一套，包内解析器生产零调用 | 让入口复用包内解析器 → 不采用，两套语义不同（入口不裁剪、按启用 Provider 条件必填、TTL 缺省 3600、诊断文案不同）；改为生产只留入口一套，包内读取移入仅冒烟使用的 `smoke-env.ts`，生产不导入 | 生产行为不变；低／低，详见下方五问 |
 | R3-边界 · 完成（第三轮批次四） | 宿主机命令边界只靠人工审查：`tool-router` 是唯一允许执行宿主命令的包，但 `apps`／`packages` 的 `child_process` 导入没有门禁（当前无违规） | 保持人工检查／在 `deps:check` 加禁用清单 → 后者；非测试源码（含 `.js`、`.mjs`、`.cjs`）禁止直接导入 `child_process`，白名单三项各写理由：`tool-router`、`build-info.ts`、`generate-types.mjs` | 只覆盖静态导入与字面量动态导入，`require` 与 `createRequire` 不在覆盖范围；低／低，详见 [仓库地图](repository-map.md) |
 | R3-残留 · 完成（第三轮批次四） | `probeMcpServer` 在 tool-router 生产零调用，仅测试经它断言；PR #232 复审指出 trajectory 401 文案指向已拆分的同源工作台、诊断文档声明一个不存在的“打开内部轨迹”入口、用户端登录方向缺契约测试 | 保留薄包装／删除，测试改用内部真实入口 `probeMcpServerReport` → 删除；401 文案改为准确描述（查看器不做会话校验，401 只能来自前置网关）；诊断文档改为无入口、需手动打开；补“用户端登录不改变后台会话”测试 | 无生产行为变化；低／低，详见[进展记录](PROGRESS.md#第三轮批次四宿主进程边界门禁与小残留2026-12-05) |
+| R3-S1 · 完成（第三轮批次二） | 零引用门禁把测试引用计为使用，领域与协议包的导出大量只被测试保活；按标识符计数，同名方法（如 admin-web 的 `deactivate`）会放行无导入的领域函数 | 保留计数／改为 TypeScript 导入解析的引用图并以生产根判定可达 → 后者；领域与协议包新增“只被测试引用即失败”规则；删除无调用的 Dto 别名、死 schema 与两处 `serviceName`，授权与租约规则进白名单并标注需核对 | 门禁更严，误报由白名单与解析覆盖；低－中／中，详见下方五问 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -437,3 +438,13 @@
 5. 不做的后果：引号实现仍有两份；同一组键的默认值与裁剪规则仍可能在冒烟与生产间分叉。
 
 结论：生产环境只保留入口的解析规则；Worker 与 Scheduler 共用同一组 AGS 凭据与 Cube API key 字段定义（`@hoox/process-runtime`），Cube key 的长度上限按进程保留。包内读取仅服务真实冒烟，与生产语义的差异写明在 `smoke-env.ts` 文件头，见[进展记录](PROGRESS.md)。
+
+### 第三轮批次二：零引用门禁补强（R3-S1）
+
+1. 问题与受益者：维护领域与协议契约的开发者。门禁此前把测试引用计为使用，测试保活的死规则与死契约不会被拦下；同名标识符也会让无导入的导出被误判为使用。
+2. 依据：以 `git grep` 与门禁输出核实。`admin-web` 的 `ControlApi.deactivate` 与 domain 的 `deactivateAgentDefinition` 同名；改用导入解析后，生产中无导入的 domain 函数不再被放行。协议层残留的 `*Dto` 别名、`CreateAgentDefinitionRequestSchema` 与两处 `serviceName` 经确认无生产引用。
+3. 代价与风险：门禁读取 TypeScript AST，新增 `typescript` 依赖（已在根目录）；白名单为 23 项，每项写明理由，其中授权与租约相关项标注“需核对”。风险是误报；通过 `tests/unused-exports.test.ts` 的 19 个用例覆盖。
+4. 更省的办法：只扩大测试引用的排除而不解析导入，不能修复同名漏报；把领域或协议整体加入白名单则失去门禁意义。持久层暂不纳入规则二，其导出多为测试夹具，需单独评估。
+5. 不做的后果：domain 与 protocol 的死规则和死契约会随测试一起保活，下次开发者仍会误以为它们在生产中使用。
+
+结论：删除无生产引用的协议别名、死 schema 与两处 `serviceName`；授权（成员、租约、Agent 发布、平台角色）、测试接缝与公开 SDK 类型进白名单，见[进展记录](PROGRESS.md#第三轮批次二零引用门禁补强r3-s1)。

@@ -151,16 +151,6 @@ export const AgentRevisionDtoSchema = Type.Object(
   { ...strict, $id: "v1.AgentRevisionDto" },
 );
 export type AgentRevisionDto = Static<typeof AgentRevisionDtoSchema>;
-export const CreateAgentDefinitionRequestSchema = Type.Object(
-  {
-    id: IdSchema,
-    content: AgentRevisionContentSchema,
-    versionNotes: Type.Optional(AgentVersionNotesSchema),
-    idempotencyKey: boundedText(200),
-    expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { ...strict, $id: "v1.CreateAgentDefinitionRequest" },
-);
 export const AgentDefinitionResponseSchema = Type.Object(
   { definition: AgentDefinitionDtoSchema, revision: Type.Optional(AgentRevisionDtoSchema) },
   { additionalProperties: false, $id: "v1.AgentDefinitionResponse" },

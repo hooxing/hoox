@@ -23,6 +23,5 @@ export const AvailableAgentListSchema = Type.Object(
   { items: Type.Array(AvailableAgentDtoSchema, { maxItems: 1000 }) },
   { ...strict, $id: "v1.AvailableAgentList" },
 );
-export type AvailableAgentList = Static<typeof AvailableAgentListSchema>;
 export const AvailableAgentListSuccessEnvelopeSchema =
   successEnvelopeSchema(AvailableAgentListSchema);

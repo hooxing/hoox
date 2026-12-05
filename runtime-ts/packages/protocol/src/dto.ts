@@ -57,4 +57,3 @@ export const ArtifactDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ArtifactDto" },
 );
-export type ArtifactDto = Static<typeof ArtifactDtoSchema>;

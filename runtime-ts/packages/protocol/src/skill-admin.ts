@@ -90,7 +90,6 @@ export const SkillSubmissionFileDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.SkillSubmissionFileDto" },
 );
-export type SkillSubmissionFileDto = Static<typeof SkillSubmissionFileDtoSchema>;
 
 export const SkillSubmissionDtoSchema = Type.Object(
   {

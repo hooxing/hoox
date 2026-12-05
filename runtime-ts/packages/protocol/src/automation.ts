@@ -32,7 +32,6 @@ export const ScheduledTaskDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ScheduledTaskDto" },
 );
-export type ScheduledTaskDto = Static<typeof ScheduledTaskDtoSchema>;
 
 export const CreateScheduledTaskRequestSchema = Type.Object(
   {

@@ -229,7 +229,6 @@ export const RunEventDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.RunEventDto" },
 );
-export type RunEventDto = Static<typeof RunEventDtoSchema>;
 
 export const RunEventPageDtoSchema = Type.Object(
   {
@@ -257,7 +256,6 @@ export const ThreadContextAttachmentDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ThreadContextAttachmentDto" },
 );
-export type ThreadContextAttachmentDto = Static<typeof ThreadContextAttachmentDtoSchema>;
 
 export const ThreadContextMessageDtoSchema = Type.Object(
   {
@@ -271,7 +269,6 @@ export const ThreadContextMessageDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ThreadContextMessageDto" },
 );
-export type ThreadContextMessageDto = Static<typeof ThreadContextMessageDtoSchema>;
 
 export const ThreadContextPageDtoSchema = Type.Object(
   {
@@ -280,7 +277,6 @@ export const ThreadContextPageDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ThreadContextPageDto" },
 );
-export type ThreadContextPageDto = Static<typeof ThreadContextPageDtoSchema>;
 
 export const ThreadContinuityStatusDtoSchema = Type.Object(
   {
@@ -300,13 +296,11 @@ export const ThreadContinuityStatusDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ThreadContinuityStatusDto" },
 );
-export type ThreadContinuityStatusDto = Static<typeof ThreadContinuityStatusDtoSchema>;
 
 export const ThreadRunPageDtoSchema = Type.Object(
   { items: Type.Array(RunDtoSchema, { maxItems: 100 }) },
   { ...strict, $id: "v1.ThreadRunPageDto" },
 );
-export type ThreadRunPageDto = Static<typeof ThreadRunPageDtoSchema>;
 
 const ThreadInputDispositionSchema = Type.Union([
   Type.Literal("pending_steer"),
@@ -400,13 +394,11 @@ export const ArtifactDeliveryDtoSchema = Type.Union(
   [ArtifactDeliveryUrlDtoSchema, ArtifactTextPreviewDtoSchema],
   { $id: "v1.ArtifactDeliveryDto" },
 );
-export type ArtifactDeliveryDto = Static<typeof ArtifactDeliveryDtoSchema>;
 
 export const ArtifactListDtoSchema = Type.Object(
   { items: Type.Array(ArtifactDtoSchema, { maxItems: 200 }) },
   { ...strict, $id: "v1.ArtifactListDto" },
 );
-export type ArtifactListDto = Static<typeof ArtifactListDtoSchema>;
 
 export const ResourceDownloadDtoSchema = Type.Object(
   {
@@ -461,7 +453,6 @@ export const ModelWireTraceListDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.ModelWireTraceListDto" },
 );
-export type ModelWireTraceListDto = Static<typeof ModelWireTraceListDtoSchema>;
 
 export const ThreadSuccessEnvelopeSchema = successEnvelopeSchema(ThreadDtoSchema);
 export const ThreadPageSuccessEnvelopeSchema = successEnvelopeSchema(ThreadPageDtoSchema);

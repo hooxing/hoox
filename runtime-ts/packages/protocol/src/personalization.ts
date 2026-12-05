@@ -15,7 +15,6 @@ export const PersonalPersonalizationDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.PersonalPersonalizationDto" },
 );
-export type PersonalPersonalizationDto = Static<typeof PersonalPersonalizationDtoSchema>;
 
 export const TeamPersonalizationDtoSchema = Type.Object(
   {
@@ -27,7 +26,6 @@ export const TeamPersonalizationDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.TeamPersonalizationDto" },
 );
-export type TeamPersonalizationDto = Static<typeof TeamPersonalizationDtoSchema>;
 
 export const UpdatePersonalPersonalizationRequestSchema = Type.Object(
   {

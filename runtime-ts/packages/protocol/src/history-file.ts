@@ -38,7 +38,6 @@ export const HistoryFileDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.HistoryFileDto" },
 );
-export type HistoryFileDto = Static<typeof HistoryFileDtoSchema>;
 
 export const HistoryFileTaskDtoSchema = Type.Object(
   {
@@ -51,7 +50,6 @@ export const HistoryFileTaskDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.HistoryFileTaskDto" },
 );
-export type HistoryFileTaskDto = Static<typeof HistoryFileTaskDtoSchema>;
 
 const HistoryFileRangeDtoSchema = Type.Object(
   {
@@ -76,7 +74,6 @@ export const HistoryFilePageDtoSchema = Type.Object(
   },
   { ...strict, $id: "v1.HistoryFilePageDto" },
 );
-export type HistoryFilePageDto = Static<typeof HistoryFilePageDtoSchema>;
 
 export const HistoryFileDownloadDtoSchema = Type.Object(
   {

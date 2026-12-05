@@ -14,6 +14,7 @@ export interface RequestHeaderGuardOptions {
   readonly badRequest: () => never;
   readonly unsupportedMediaType: () => never;
   readonly authorizationSpecialCase?: boolean;
+  // API 旧实现先确认值为字符串；其他调用方保留直接 split 的失败语义。
   readonly strictJsonContentType?: boolean;
 }
 

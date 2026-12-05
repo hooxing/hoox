@@ -12,6 +12,10 @@ const requestHeaderGuards = createRequestHeaderGuards({
   },
   strictJsonContentType: true,
 });
+export function singleHeader(request: FastifyRequest, name: string): string | undefined {
+  return requestHeaderGuards.singleHeader(request, name);
+}
+
 export function requireIdempotencyKey(request: FastifyRequest): string {
   return requestHeaderGuards.requireIdempotencyKey(request);
 }

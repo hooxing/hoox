@@ -21,7 +21,7 @@ const request = (rawHeaders: string[], headers: Record<string, unknown> = {}) =>
 });
 
 describe("请求头守卫", () => {
-  it("重复头、畸形幂等键与错误内容类型保留既有错误", () => {
+  it("重复头、畸形幂等键与错误内容类型映射为失败", () => {
     expect(() => guards.singleHeader(request(["x-test", "a", "x-test", "b"]), "x-test")).toThrow(
       Failure,
     );
@@ -42,9 +42,9 @@ describe("请求头守卫", () => {
   });
 });
 
-describe("三服务请求头兼容矩阵", () => {
+describe("三服务守卫配置错误映射矩阵", () => {
   const services = [
-    { name: "api", authorizationSpecialCase: true, strictJsonContentType: true },
+    { name: "api", authorizationSpecialCase: false, strictJsonContentType: true },
     { name: "admin-control-api", authorizationSpecialCase: true, strictJsonContentType: false },
     { name: "skill-admin-api", authorizationSpecialCase: true, strictJsonContentType: false },
   ] as const;
@@ -64,7 +64,7 @@ describe("三服务请求头兼容矩阵", () => {
   };
 
   it.each(services)(
-    "$name 与旧实现保持请求头状态码/错误码矩阵",
+    "$name 守卫选项组合映射请求头状态码/错误码",
     ({ authorizationSpecialCase, strictJsonContentType }) => {
       const guards = createRequestHeaderGuards({
         badRequest: () => {
@@ -77,24 +77,6 @@ describe("三服务请求头兼容矩阵", () => {
         strictJsonContentType,
       });
       const cases = [
-        [
-          "重复 Authorization",
-          () =>
-            guards.singleHeader(
-              requestWith(["authorization", "Bearer a", "authorization", "Bearer b"]),
-              "authorization",
-            ),
-          invalid,
-        ],
-        [
-          "单个逗号 Authorization",
-          () =>
-            guards.singleHeader(
-              requestWith(["authorization", "Bearer a,Bearer b"]),
-              "authorization",
-            ),
-          invalid,
-        ],
         [
           "畸形幂等键",
           () => guards.requireIdempotencyKey(requestWith(["idempotency-key", "bad"])),

@@ -1,4 +1,3 @@
-import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import { safeDownloadName } from "@hoox/artifact";
 import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore } from "@hoox/persistence/blob";
@@ -19,18 +18,9 @@ import type {
 import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
 import type { FastifyInstance } from "fastify";
 import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
-import { requireIdempotencyKey, success } from "../http.js";
+import { requireIdempotencyKey, singleHeader, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
-
-const { singleHeader } = createRequestHeaderGuards({
-  badRequest: () => {
-    throw new ApiFailure("bad_request");
-  },
-  unsupportedMediaType: () => {
-    throw new ApiFailure("unsupported_media_type");
-  },
-});
 
 export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
 

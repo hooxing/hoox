@@ -153,8 +153,6 @@ function fixture(): AdminControlApiContract {
     ),
     saveMemoryConfiguration: vi.fn(),
     saveRuntimeSettingsConfiguration: vi.fn(),
-    createModelDraft: vi.fn(),
-    createMemoryDraft: vi.fn(),
     createRuntimeSettingsDraft: vi.fn(),
     probe: vi.fn(),
     publish: vi.fn(),
@@ -1121,7 +1119,6 @@ describe("统一平台管理导航", () => {
       reuseCredentialFromRevision: activeMemory.revision,
       enabled: !enabled,
     });
-    expect(api.createMemoryDraft).not.toHaveBeenCalled();
     expect(api.probe).not.toHaveBeenCalled();
     expect(api.publish).not.toHaveBeenCalled();
     act(() => root.unmount());
@@ -1549,7 +1546,6 @@ describe("统一平台管理导航", () => {
     expect(request?.expectedGeneration).toBe(3);
     expect(api.saveModelConfiguration).toHaveBeenCalledOnce();
     expect(api.publish).not.toHaveBeenCalled();
-    expect(api.createModelDraft).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain("变更原因");
     expect(container.textContent).not.toContain("探测连接");
 
@@ -1594,7 +1590,6 @@ describe("统一平台管理导航", () => {
     });
     expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).not.toHaveProperty("apiKey");
     expect(api.publish).not.toHaveBeenCalled();
-    expect(api.createModelDraft).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "配置已被更新，请刷新后重试",
     );

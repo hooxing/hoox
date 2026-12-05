@@ -151,7 +151,7 @@ listener 与管理身份，但必须保留两套数据库连接池，Skill Publi
    继续验证完整配置结构，但必须先允许既有对象键进入受控投影，不能在脱敏前把整次概览读取变成服务端错误。
 3. 空安装可通过首次运行页面原子创建唯一初始管理员；已有安装的授权变更仍由受控数据库运维事务向
    `platform_control_operators(user_id, role, status)` 写入 `viewer`、`operator` 或 `admin`。授权事务先锁定 `installation_state` 单行；控制 API 不提供既有安装的自助提权
-   路由。日常模型与记忆的一次保存生效均要求 admin；operator 仍可通过旧兼容接口创建草稿和测试。
+   路由。日常模型与记忆的一次保存生效均要求 admin；旧草稿 POST 路由（`POST /v1/admin/control/model-providers`、`POST /v1/admin/control/memory-providers`）已移除并返回 404，operator 不能再通过它们创建草稿；连接测试仍经探测接口进行。
    模型与记忆的新保存接口和旧发布接口均不以连接测试为启用门禁；兼容探测接口仍可诊断连接，服务端授权与并发检查继续有效，不能以导航或按钮替代。
 
 模型配置以 Provider 为聚合根：一个 Provider revision 可以维护多个模型条目，并指定一个默认模型。管理 Web 左侧列出

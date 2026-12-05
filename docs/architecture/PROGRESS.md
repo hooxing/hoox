@@ -15,6 +15,12 @@
 - `agent-collaboration.md` 的事实归属改为：Agent 状态规则唯一来源是 `persistence/src/pg-agent-control.ts`；`TASKS.md` 的 D06 标记完成。
 - 测试：删除 `tests/domain/domain-model.test.ts` 中针对已删函数的断言（终态 Run 不能建 Tree、JSON 恢复 Tree、子 Agent 终态顺序、Turn 生命周期），其余 Workspace、Resource 与 Run 状态机断言保持不变。行为不变：这些函数无运行路径。
 
+## 架构治理第二轮 批次二：移除旧草稿 POST 路由（H2，2026-12-05）
+
+- 主人已批准删除。删除 `admin-control-api` 的 `POST /v1/admin/control/model-providers` 与 `POST /v1/admin/control/memory-providers`，去掉对应 Schema 导入与控制面依赖声明；admin-web 的 `createModelDraft`、`createMemoryDraft` 客户端方法同步删除。这是对外能力移除。
+- 保留：`PUT …/current` 保存、`probe`／`publish`、运行设置写入口；控制面服务与持久层的草稿方法保留（集成测试仍在使用），协议中的草稿 Schema 仍是保存请求的组成部分。
+- 测试：新增回归断言两条旧 POST 返回 404 且不调用保存；删除针对旧路由的 200／400 断言及两处 `not.toHaveBeenCalled`。运行设置与模型／记忆保存的既有测试不变。
+
 ## 架构治理第二轮 批次四：附件事实段解析单源化（H5，2026-12-04）
 
 - 段标题、段定位与 `文件地址` 行解析收口到 `@hoox/protocol/attachment-facts`，以 `strict`／`lenient` 策略保留两种语义。模型投影改用严格策略；资源引用恢复、历史剥离与写入端使用同一标题与宽松策略；Worker 探测只复用段定位。删除 `@hoox/resource` 的旧定位导出及 `file-reference-prompt.ts` 的正则，`@hoox/resource` 新增 Protocol 运行依赖。

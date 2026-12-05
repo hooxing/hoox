@@ -390,7 +390,6 @@ export const CreateModelProviderDraftRequestSchema = Type.Composite(
   ],
   strict,
 );
-export type CreateModelProviderDraftRequest = Static<typeof CreateModelProviderDraftRequestSchema>;
 
 export const ModelProviderControlRevisionRequestSchema = Type.Object(
   { expectedVersionToken: VersionTokenSchema },
@@ -407,9 +406,6 @@ export const CreateMemoryProviderDraftRequestSchema = Type.Composite(
   ],
   strict,
 );
-export type CreateMemoryProviderDraftRequest = Static<
-  typeof CreateMemoryProviderDraftRequestSchema
->;
 
 const SaveConfigurationExpectationSchema = Type.Object(
   { expectedGeneration: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }) },

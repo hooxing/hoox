@@ -1,3 +1,11 @@
+## 第五轮：后台控制面 React Query 状态与请求收口（2026-12-05）
+
+- 依据第五轮收敛扫描报告第 2.4 节第 1 点与第四节第 6 项，收口 `runtime-ts/apps/admin-web/src/control-console.tsx` 中 `AdminControlConsole` 的混合状态与多余请求，保持外观与文案零变化。
+- 移除 6 份本地镜像 `useState`（`overview`、`items`、`audits`、`catalogProviders`、`users`、`identity`）、手动 `refreshSequence` 序号守卫以及 `useEffect` + `queryClient.fetchQuery({ staleTime: 0 })` 壳层，改为按当前 `view` 声明 `enabled` 的 6 个标准 `useQuery`（含 `identity` 视图）；共享单一 `["admin-control", "overview"]` 键，并在 `AdminControlConsole` 内层按 `key={view}` 隔离挂载边界，使跨共享视图切换在缓存 fresh（10s 内）时零请求复用、超过 `staleTime` 或曾失败时按 `refetchOnMount` 自动重拉，同时避免写操作失败后切换视图再切回时旧错误横幅重现。
+- `users` 视图与 `audits` 视图不再启用 `overview` 查询；`users` 查询配置 `placeholderData: keepPreviousData`，搜索期间保留当前列表且不触发 `overview` 请求。`RuntimeSettingsWorkspace` 的会话标题模型 `<select>` 在 `overview` 已缓存而 `model-providers` 稍后返回时通过选项就绪键正确回显已保存选项。
+- 写操作（用户状态更新、身份配置保存、运行设置保存、模型配置保存／探测／发布、记忆配置保存）不再在 `invalidateQueries` 后紧接手动 `refresh()`，改为仅对受影响的查询键调用 `invalidateQueries`：当前激活视图按需刷新一次，未激活视图仅标脏并在下次切换时拉取，避免二次拉取与无关目录重拉；手动「刷新」按钮仅重拉当前视图激活的查询并清除错误横幅关闭态。
+- 测试与视觉核验：`control-console.test.tsx` 修正离线模型目录夹具并新增 7 项单测（用户搜索不清空列表／清除重拉且不触发 `overview`、各标签页切换缓存复用与操作单次刷新、`identity` 视图标准 `useQuery`、错误横幅关闭恢复、超过 `staleTime` 与瞬态失败跨共享视图重拉、写操作失败切走再切回不重现旧错误、以及 `overview` 缓存命中而 `model-providers` 晚到时的标题模型回显）；新增 Playwright 浏览器用例 `runtime-ts/apps/admin-web/browser-tests/control-console.spec.ts`（2 项测试覆盖全标签页切换、用户搜索、记忆／模型／运行设置保存单次刷新、瞬态 503 切页恢复与 409 错误切页清理），并在 1440×960 视口对比改造前后 8 张控制面截图，外观与文案零变化。
+
 ## 第五轮批次四：本地 pnpm check 与 CI 门禁对齐、工作流与 PostgreSQL 版本统一（2026-12-05）
 
 - 以 `origin/main@f92493a2` 为基线，依据第五轮收敛扫描报告第 2.5 节第 3 点、第四节第 5 项与主人批准的 D-3（PostgreSQL 镜像统一到 `postgres:17.12-alpine`）执行。

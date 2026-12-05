@@ -86,6 +86,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [78, "retire_thread_legacy_anchor_role_grants"],
   [80, "agent_definition_restore"],
   [81, "scheduler_retention_directory"],
+  [82, "scheduler_retention_heartbeats"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

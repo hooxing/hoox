@@ -919,11 +919,10 @@ export class PgModelWireTraceCleanupRepository {
           "过期 Trace Blob commit 身份与索引不一致",
         );
       }
-      if (outcome === "retry" || outcome === "deferred") {
-        if (candidate.blocks_cleanup) {
-          incomplete = true;
-        }
+      if (outcome === "retry") {
+        throw new PersistenceError("UNAVAILABLE", "过期 Trace Blob commit 恢复需要重试");
       }
+      if (outcome === "deferred" && candidate.blocks_cleanup) incomplete = true;
     }
     return incomplete;
   }

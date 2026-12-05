@@ -86,6 +86,10 @@ import {
 } from "../../runtime-ts/packages/artifact/src/index.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
+import {
+  PgSchedulerRetentionHealth,
+  schedulerRetentionStorageScope,
+} from "../../runtime-ts/packages/persistence/src/scheduler-retention-health.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
@@ -159,7 +163,7 @@ const scopeA = { tenantId: `blob_tenant_a_${unique}` } as const;
 const scopeB = { tenantId: `blob_tenant_b_${unique}` } as const;
 const prefix = `pg-blob-integration/${unique}`;
 
-function minioConfig(): CreateS3BlobStoreConfig {
+function minioConfig() {
   const publicEndpoint = process.env.S3_PUBLIC_ENDPOINT;
   return {
     bucket: requiredEnvironment("S3_BUCKET"),
@@ -172,7 +176,7 @@ function minioConfig(): CreateS3BlobStoreConfig {
     prefix,
     maxPresignTtlSeconds: 60,
     maxBlobSizeBytes: 1024 * 1024,
-  };
+  } satisfies CreateS3BlobStoreConfig;
 }
 
 function s3Client(): S3Client {
@@ -503,6 +507,12 @@ describe("PostgreSQL stable blob 生命周期", () => {
       connectionString: trajectoryDirectoryDatabaseUrl.href,
       schema,
     });
+    const storageScope = schedulerRetentionStorageScope(config, config.prefix);
+    const heartbeat = new PgSchedulerRetentionHealth(runtimePool, storageScope);
+    const otherBucket = new PgSchedulerRetentionHealth(
+      runtimePool,
+      schedulerRetentionStorageScope({ ...config, bucket: "other-bucket" }, config.prefix),
+    );
     const getTraceRows = () =>
       withTenantTransaction(runtimePool, scope, (connection) =>
         connection.query<{ model_turn: string; physical_object_key: string }>(
@@ -568,6 +578,8 @@ describe("PostgreSQL stable blob 生命周期", () => {
       await expect(
         runtimePool.query("SELECT * FROM scheduler_retention_tenants"),
       ).rejects.toMatchObject({ code: "42501" });
+      await expect(heartbeat.freshForMs()).resolves.toBe(0);
+      await expect(heartbeat.recordSuccess("wire")).rejects.toMatchObject({ code: "42501" });
       for (let modelTurn = 0; modelTurn < 3; modelTurn += 1) {
         const body = new TextEncoder().encode(`scheduler-wire-${modelTurn}-${unique}`);
         await wire.persist({
@@ -617,6 +629,8 @@ describe("PostgreSQL stable blob 生命周期", () => {
         rows: [{ model_turn: "2", physical_object_key: currentKey }],
       });
       await object(currentKey);
+      await expect.poll(() => heartbeat.freshForMs(), { timeout: 10_000 }).toBeGreaterThan(0);
+      await expect(otherBucket.freshForMs()).resolves.toBe(0);
 
       await Promise.all([service.close(), replica.close()]);
       replica = undefined;
@@ -636,6 +650,15 @@ describe("PostgreSQL stable blob 生命周期", () => {
         rows: [{ model_turn: "2", physical_object_key: currentKey }],
       });
       await object(currentKey);
+      await expect.poll(() => heartbeat.freshForMs(), { timeout: 10_000 }).toBeGreaterThan(0);
+      await service.close();
+      service = undefined;
+      await directory.query(
+        `UPDATE scheduler_retention_heartbeats SET succeeded_at=clock_timestamp()-interval '6 minutes'
+          WHERE storage_scope=$1 AND job='wire'`,
+        [storageScope],
+      );
+      await expect(heartbeat.freshForMs()).resolves.toBe(0);
     } finally {
       await Promise.all([service?.close(), replica?.close()]);
       await directory.end();

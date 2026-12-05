@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as blobPersistence from "@hoox/persistence/blob";
+import { PgSchedulerRetentionHealth } from "@hoox/persistence/maintenance";
 import * as postgres from "@hoox/persistence/postgres";
 import {
   PgWorkerDispatchWakeListener,
@@ -631,38 +632,47 @@ describe("Agent Worker 进程入口", () => {
     ).rejects.toThrow("PRODUCTION_ASSEMBLY_UNAVAILABLE:agent-worker");
   });
 
-  it("production 启用模型报文诊断后通过正式入口启动消费", async () => {
-    using pg = vi.spyOn(postgres, "probePostgres").mockResolvedValue(undefined);
-    using storage = vi.spyOn(blobPersistence, "probeS3BlobStore").mockResolvedValue(undefined);
-    using wake = vi.spyOn(PgWorkerTenantAssignments.prototype, "wake").mockResolvedValue(undefined);
-    using listen = vi
-      .spyOn(PgWorkerDispatchWakeListener.prototype, "start")
-      .mockImplementation(() => undefined);
-    using consume = vi
-      .spyOn(AgentWorkerPollingLoop.prototype, "start")
-      .mockImplementation(() => undefined);
-    using capture = vi
-      .spyOn(modelWireTrace, "installModelWireFetchInstrumentation")
-      .mockImplementation(() => undefined);
-    const platform = Object.getOwnPropertyDescriptor(process, "platform");
-    if (platform === undefined) throw new Error("无法设置生产启动测试平台");
-    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
-    let service: Awaited<ReturnType<typeof startWorkerProcess>> | undefined;
-    try {
-      service = await startWorkerProcess({
-        environment: { ...productionEnvironment(), MODEL_WIRE_TRACE_ENABLED: "true" },
-      });
-      expect(capture).toHaveBeenCalledOnce();
-      expect(pg).toHaveBeenCalledTimes(2);
-      expect(storage).toHaveBeenCalledOnce();
-      expect(wake).toHaveBeenCalledOnce();
-      expect(listen).toHaveBeenCalledOnce();
-      expect(consume).toHaveBeenCalledOnce();
-    } finally {
-      Object.defineProperty(process, "platform", platform);
-      await service?.close();
-    }
-  });
+  it.each([240_000, 0])(
+    "production 请求诊断开启、心跳剩余 %d ms 时均可启动消费",
+    async (freshForMs) => {
+      using heartbeat = vi
+        .spyOn(PgSchedulerRetentionHealth.prototype, "freshForMs")
+        .mockResolvedValue(freshForMs);
+      using pg = vi.spyOn(postgres, "probePostgres").mockResolvedValue(undefined);
+      using storage = vi.spyOn(blobPersistence, "probeS3BlobStore").mockResolvedValue(undefined);
+      using wake = vi
+        .spyOn(PgWorkerTenantAssignments.prototype, "wake")
+        .mockResolvedValue(undefined);
+      using listen = vi
+        .spyOn(PgWorkerDispatchWakeListener.prototype, "start")
+        .mockImplementation(() => undefined);
+      using consume = vi
+        .spyOn(AgentWorkerPollingLoop.prototype, "start")
+        .mockImplementation(() => undefined);
+      using capture = vi
+        .spyOn(modelWireTrace, "installModelWireFetchInstrumentation")
+        .mockImplementation(() => undefined);
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      if (platform === undefined) throw new Error("无法设置生产启动测试平台");
+      Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+      let service: Awaited<ReturnType<typeof startWorkerProcess>> | undefined;
+      try {
+        service = await startWorkerProcess({
+          environment: { ...productionEnvironment(), MODEL_WIRE_TRACE_ENABLED: "true" },
+        });
+        expect(heartbeat).toHaveBeenCalledOnce();
+        expect(capture).toHaveBeenCalledOnce();
+        expect(pg).toHaveBeenCalledTimes(2);
+        expect(storage).toHaveBeenCalledOnce();
+        expect(wake).toHaveBeenCalledOnce();
+        expect(listen).toHaveBeenCalledOnce();
+        expect(consume).toHaveBeenCalledOnce();
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+        await service?.close();
+      }
+    },
+  );
 
   it("development 严格解析并按开关原子装配模型报文诊断", () => {
     const enabled = parseWorkerProcessEnvironment({

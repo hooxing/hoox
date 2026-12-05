@@ -2,3 +2,4 @@
 export * from "../pg-sandbox-cleanup-consumer.js";
 export * from "../pg-thread-sandbox-lifecycle-consumer.js";
 export { listSchedulerRetentionTenants } from "../scheduler-retention-directory.js";
+export * from "../scheduler-retention-health.js";

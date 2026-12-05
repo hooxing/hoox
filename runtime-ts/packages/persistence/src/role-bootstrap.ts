@@ -1610,6 +1610,8 @@ export async function activeTablePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeTablePolicy);
+  if (await tableExists(client, schema, "scheduler_retention_heartbeats"))
+    policy.set("scheduler_retention_heartbeats", new Set(["SELECT"]));
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -2796,6 +2798,8 @@ async function activeTeamCoordinatorTablePolicy(
   policy.delete("sandbox_resource_volumes");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
+  if (policy.has("scheduler_retention_heartbeats"))
+    policy.set("scheduler_retention_heartbeats", new Set());
   policy.delete("better_auth_mailbox_proofs");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
@@ -4115,6 +4119,30 @@ async function assertActiveRuntimeWhitelist(
       context.trajectoryDirectoryRole === undefined ? [] : [context.trajectoryDirectoryRole],
     );
   }
+  if (await tableExists(client, context.schema, "scheduler_retention_heartbeats")) {
+    const privileges = await client.query<{ valid: boolean }>(
+      `SELECT bool_and(
+         has_any_column_privilege(role_name,relation,'SELECT')=(role_name=$3 OR role_name=$4)
+         AND has_table_privilege(role_name,relation,'INSERT')=(role_name=$4)
+         AND has_table_privilege(role_name,relation,'UPDATE')=(role_name=$4)
+         AND has_any_column_privilege(role_name,relation,'INSERT')=(role_name=$4)
+         AND has_any_column_privilege(role_name,relation,'UPDATE')=(role_name=$4)
+         AND NOT has_table_privilege(role_name,relation,'DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         AND NOT has_any_column_privilege(role_name,relation,
+           'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
+       ) AS valid
+       FROM unnest($1::text[]) role_name
+       CROSS JOIN to_regclass(format('%I.scheduler_retention_heartbeats',$2::text)) relation`,
+      [
+        databaseRoles(context).filter((role) => role !== context.migratorRole),
+        context.schema,
+        context.runtimeRole,
+        context.trajectoryDirectoryRole ?? "",
+      ],
+    );
+    if (privileges.rows[0]?.valid !== true)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "Scheduler 保留心跳权限偏离白名单");
+  }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -5315,6 +5343,7 @@ async function findStaleSchedulerRoles(
         ...webhookTables,
         "run_trajectory_cleanup_tenants",
         "scheduler_retention_tenants",
+        "scheduler_retention_heartbeats",
         "webhook_paused_team_tenants",
       ],
       [...databaseRoles(context)],
@@ -5765,6 +5794,15 @@ export async function bootstrapRuntimeAccessOnClient(
     const directory = quoteIdentifier(context.trajectoryDirectoryRole);
     await client.query(`GRANT USAGE ON SCHEMA ${schema} TO ${directory};
       GRANT SELECT ON TABLE ${schema}.scheduler_retention_tenants TO ${directory}`);
+  }
+  if (await tableExists(client, context.schema, "scheduler_retention_heartbeats")) {
+    await client.query(`GRANT SELECT ON TABLE ${schema}.scheduler_retention_heartbeats TO ${role}`);
+    if (context.trajectoryDirectoryRole !== undefined) {
+      const directory = quoteIdentifier(context.trajectoryDirectoryRole);
+      await client.query(
+        `GRANT SELECT, INSERT, UPDATE ON TABLE ${schema}.scheduler_retention_heartbeats TO ${directory}`,
+      );
+    }
   }
   if (await hasRunDispatchState(client, context.schema)) {
     await client.query(

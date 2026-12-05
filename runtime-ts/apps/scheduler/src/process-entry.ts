@@ -17,7 +17,10 @@ import {
 import {
   listSchedulerRetentionTenants,
   PgSandboxCleanupConsumerStore,
+  PgSchedulerRetentionHealth,
   PgThreadSandboxLifecycleConsumerStore,
+  SCHEDULER_RETENTION_IO_TIMEOUT_MS,
+  schedulerRetentionStorageScope,
 } from "@hoox/persistence/maintenance";
 import {
   createPostgresPool,
@@ -510,6 +513,16 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
       expectedRuntimeRole: configuration.databaseRuntimeRole,
       applicationName: "hoox-scheduler-cleanup",
     });
+    const blobRetentionPool = createPostgresPool({
+      connectionString: configuration.databaseUrl,
+      ...(configuration.databaseSsl === undefined ? {} : { ssl: configuration.databaseSsl }),
+      schema: configuration.databaseSchema,
+      expectedRuntimeRole: configuration.databaseRuntimeRole,
+      applicationName: "hoox-scheduler-blob-retention",
+      maxConnections: 2,
+      statementTimeoutMs: SCHEDULER_RETENTION_IO_TIMEOUT_MS,
+      transactionDeadlineMs: SCHEDULER_RETENTION_IO_TIMEOUT_MS,
+    });
     const directoryPool = createPostgresPool({
       connectionString: configuration.trajectoryDirectoryUrl,
       ...(configuration.trajectoryDirectorySsl === undefined
@@ -519,6 +532,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
       expectedRuntimeRole: configuration.trajectoryDirectoryRole,
       applicationName: "hoox-scheduler-trajectory-retention-directory",
       maxConnections: 2,
+      transactionDeadlineMs: SCHEDULER_RETENTION_IO_TIMEOUT_MS,
     });
     const webhookPool =
       configuration.webhookDispatch === undefined
@@ -700,16 +714,38 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         configuration.cleanup.tenantId,
         configuration.titleGeneration?.pollIntervalMs ?? 1_000,
       );
+      const retentionS3Config = {
+        ...s3Config,
+        retentionRequestTimeoutMs: SCHEDULER_RETENTION_IO_TIMEOUT_MS,
+      };
+      const retentionBlobs = new PgBlobLifecycleRepository(blobRetentionPool, {
+        objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX,
+      });
+      const retentionHealth = new PgSchedulerRetentionHealth(
+        directoryPool,
+        schedulerRetentionStorageScope(configuration.objectStorage, RUNTIME_BLOB_OBJECT_PREFIX),
+      );
       const blobRetention = new BlobRetentionPollingLoop(
         () => listSchedulerRetentionTenants(directoryPool),
-        createS3RetiredBlobTombstoneScrubber(s3Config, blobRepository),
-        new PgModelWireTraceCleanupRepository(pool, gc, {
-          inFlightRecovery: { commits: blobRepository, blobs },
-        }),
-        (task) => console.error(`Scheduler Blob 保留任务失败：${task}`),
+        createS3RetiredBlobTombstoneScrubber(retentionS3Config, retentionBlobs),
+        new PgModelWireTraceCleanupRepository(
+          blobRetentionPool,
+          createS3StableBlobGarbageCollector(retentionS3Config, retentionBlobs),
+          {
+            inFlightRecovery: {
+              commits: retentionBlobs,
+              blobs: createS3BlobStore(retentionS3Config, retentionBlobs),
+            },
+          },
+        ),
+        (job) => retentionHealth.recordSuccess(job),
+        (task, job) =>
+          console.error(
+            `Scheduler Blob 保留任务失败：${job === undefined ? task : `${job}/${task}`}`,
+          ),
       );
       blobRetentionLoop = blobRetention;
-      await blobRetention.start();
+      blobRetention.start();
       console.info("Scheduler 已启用退役 Blob 墓碑清扫和模型原始请求到期清理");
       void runTrajectoryCleanup().catch(() => console.error("运行轨迹保留清理协调失败"));
       trajectoryTimer = setInterval(
@@ -744,6 +780,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         // loop 必须先停止并等待在途远端调用，再关闭连接池。
         resources: Object.freeze([
           Object.freeze({ name: "postgres", close: () => pool.end() }),
+          Object.freeze({ name: "blob-retention-postgres", close: () => blobRetentionPool.end() }),
           Object.freeze({
             name: "trajectory-directory-postgres",
             close: () => directoryPool.end(),
@@ -787,6 +824,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         trajectoryCleanupInFlight,
       ]);
       await pool.end().catch(() => undefined);
+      await blobRetentionPool.end().catch(() => undefined);
       await directoryPool.end().catch(() => undefined);
       await webhookPool?.end().catch(() => undefined);
       throw error;

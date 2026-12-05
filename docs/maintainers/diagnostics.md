@@ -12,7 +12,7 @@ MODEL_WIRE_TRACE_RETENTION_DAYS=7
 MODEL_WIRE_TRACE_MAX_BYTES=1048576
 ```
 
-修改后必须重启 Worker；运行中的进程不会动态开启采集。
+变更开关后必须重启 Worker。启用时需要同一数据库和对象存储上的 Scheduler 心跳；本地也需启动 Scheduler。
 
 - `MODEL_WIRE_TRACE_RETENTION_DAYS` 决定新记录的到期时间。
 - `MODEL_WIRE_TRACE_MAX_BYTES` 是每个 request 正文的独立字节上限。
@@ -124,7 +124,7 @@ Attempt 下拉框支持切换单次 Attempt，默认组合各 Run 的最新 Atte
 - 禁止将 `model-wire-traces`、截图或正文粘贴到公开 Issue。
 - 删除诊断数据前确认相关故障证据已经完成受控留存。
 - 关闭 `MODEL_WIRE_TRACE_ENABLED` 只停止新增采集，不立即删除既有记录；Scheduler 仍按各记录的到期时间清理。
-- production 在保留清理 consumer 完成部署前若开启该变量，Worker 应在触达外部依赖之前失败关闭。
+- `MODEL_WIRE_TRACE_ENABLED=true` 不会绕过保留清理检查。Worker 在启动消费前及运行中验证两项 Scheduler 心跳；没有可验证的有效心跳时不新增原始请求诊断（包括本地请求镜像），模型调用与既有访问权限不受影响。采集恢复条件及检查频率见[诊断配置](../reference/configuration.md#诊断)。
 
 ## 导出到 OpenTelemetry
 

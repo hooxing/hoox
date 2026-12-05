@@ -38,10 +38,10 @@
 | E22 · 完成 | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 只替换等价比较，保留 JWT 补零的例外调用点；本地口令比较于 H5 收尾批次改用共享函数 |
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
-| F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
+| F03 · 不实施（主人 2026-12-05 决定维持现状；前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
 | F04 · 价值不明（前端分片） | 管理端 5 个 API 类各自做成功信封解析与“无法识别的数据”错误映射（`AdminControlApi`、`EvaluationRedesignApi`、`RunExplorerApi`、`IntegrationApi`、`api.ts`） | 各自保留／抽取共享解包函数 → 先补错误映射基线测试，再抽取，保留各类的错误子类与幂等逻辑；`AdminControlApi`/`EvaluationRedesignApi` 的幂等与重试路径不改 | 权限与幂等边界须等价；中/中 |
-| F05 · 待评估（前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
-| F06 · 待主人确认（前端分片） | 后台 `formatBytes` 固定一位小数并显示 KiB／MiB；用户端 `formatArtifactSize` 显示 KB／MB，位数随大小变化 | 维持原样／统一可见契约 → 两者不等价；是否统一由设计确认，暂不建共享包 | 跨应用且改变文案，详见下方五问 |
+| F05 · 维持现状（主人 2026-12-05 决定；前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
+| F06 · 不实施（主人 2026-12-05 决定维持现状；前端分片） | 后台 `formatBytes` 固定一位小数并显示 KiB／MiB；用户端 `formatArtifactSize` 显示 KB／MB，位数随大小变化 | 维持原样／统一可见契约 → 两者不等价；是否统一由设计确认，暂不建共享包 | 跨应用且改变文案，详见下方五问 |
 | F07 · 完成（扫描结论，前端分片） | 用户端 `formatDate` 与管理端时间格式语义不同（只显示月日、非法值抛错）；`accountErrorMessage` 只有用户端一处定义，无同语义副本；两应用 knip 扫描得 27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖，另有 2 个 knip 误报文件 | 逐项核对后不合并，无价值明确项，本批不改代码 → 候选分别记入 F09–F12 | 低/低，详见下方五问 |
 | F08 · 完成（前端分片） | 团队、邀请、功能开关前端存在同语义重复：邀请失败码映射两处、团队邀请“生效中”筛选两处、个性化长度上限在团队页硬编码、功能开关失败关闭默认值三处、管理端五项开关名称两处、管理端 409 冲突判定两份；团队展示函数由账号菜单与邀请页依赖工作台组件模块 | 逐条核对真实调用方后，只做外观零变化的收口：新增 `team-display.tsx` 承载团队纯展示规则，`account-access`、邀请页改从它导入；抽取上述各处共享函数或常量，删除旧副本；死类型 `UserAppSettingsApiContract` 删除。未改 API 契约、认证与权限判定、可见文字及样式；候选登记为 F16–F20 | 行为基线与防回归契约测试已补；低/低，详见下方五问；[PR #220](https://github.com/hooxing/hoox/pull/220) |
 | F16 · 价值不明（需设计稿，前端分片） | `TeamInvitePanel`（自 L190 起，生效中链接列表自 L489、邮箱列表自 L580）与 `TeamManagementDialog`（自 L1011 起，对应行结构约 L1490–1560）各渲染一份近似的“生效中邀请链接／邮箱邀请”行结构 | 保留两份／抽取行组件 → 保留；抽取会改变 DOM 结构与按钮顺序，需设计稿或视觉回归确认 | 中/中 |
@@ -49,7 +49,7 @@
 | F18 · 价值不明（前端分片） | Skill 版本短号规则在用户端 `skill-center.tsx` 的 `displaySkillVersion` 与管理端 `skill-version-format.ts` 的 `formatSkillVersionLabel` 中逐行相同，仅空值降级不同（前者无空值分支） | 保留两份／抽到共享位置 → 保留；`@hoox/protocol` 不承载展示规则，建包不在本批范围 | 低/低 |
 | F19 · 价值不明（前端分片） | 团队、邀请、功能开关相关导出中，`TeamInvitePanel`、`TeamInviteDialog`、`TeamSettingsTab`、`TeamCloudDriveSource`、`historyFileKey`、`HistoryFileListOptions`、`HistoryFileTask`、`SkillCenterDialogProps`、`AutomationCenterDialogProps`、`CustomOidcUpdateInput`、`DEFAULT_TEAM_POLICY`、`DEFAULT_ADMIN_USER_APP_FEATURES`、`USER_APP_FEATURE_CONFLICT_ERROR_CODE`、`SkillMetadataPrefill`、`SkillVersionLabelEntry`、`SkillSubmissionViewPageDto` 仅本文件或同模块内部使用；`CloudDrivePanel`、`CUSTOM_OIDC_CALLBACK_PATH`、`prefillFromSkillMarkdown`、`formatSkillVersionLabel` 仅测试引用 | 去掉导出／保留 → 保留，沿用 F10 判断：去 `export` 不影响运行或维护 | 低/低 |
 | F20 · 价值不明（前端分片） | 团队错误码字符串（`FEATURE_DISABLED`、`TEAM_MEMBER_LIMIT_REACHED` 等）分散在 `team-display.tsx`、`team-invite-page.tsx`、`main.tsx`、`team-workspace.tsx` 的 `ApiError.code` 比较中 | 集中常量／保留字面量 → 保留；只改可读性，无漂移证据 | 低/低 |
-| F09 · 待决定（需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
+| F09 · 不实施（主人 2026-12-05 决定维持现状；需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
 | F10 · 完成（前端分片） | 管理端 `AgentPublishGateModal`（别名）、`formatBpsAsPercent`、`gateStateInfo` 与用户端 `canCreateThread` 在定义后无引用；其余约 23 个 knip 导出仍被本文件内部使用 | 删除或去掉导出／保留 → 删除 4 个死符号及其别名；23 个内部辅助保留原样（去导出无收益）；`AgentPublishModal` 本体仍被发布页引用，只删别名 | 外观与行为零变化，无测试或样式引用；低/低，详见下方五问 |
 | F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
 | F12 · 价值不明（前端分片） | 用户端 `formatDate` 对非法时间戳会抛 `RangeError`（管理端同类显示“—”）；`lastFileAt` 在服务端 DTO 受 IsoTimestampSchema 约束，客户端不做解析，未观察到故障 | 加兜底／不改 → 不改；若需防御，作为独立缺陷另开评估 | 仅在数据异常时崩溃，无已发生证据；低/低 |
@@ -65,7 +65,7 @@
 | ID／状态 | 问题及真实调用方 | 备选 → 当前选择 | 风险／价值与成本 |
 | --- | --- | --- | --- |
 | D01 · 待主人确认（需设计稿，前端分片） | 工作台和后台的组件统一若改变视觉、交互或空态，影响两侧真实用户 | 先保持现状／按新设计稿统一 → 保持现状，结构治理单独进行 | 产品与无障碍验收；中／高 |
-| D02 · 待主人确认 | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
+| D02 · 不实施（主人决定先不拆，出现真实隔离／扩容需求再议） | 如拆 `persistence` 或 Worker 部署进程，需要迁移 Repository 消费方和协调边界 | 进程拆分／使用现有职责子入口 → 先使用子入口并遵守依赖方向；没有可验证收益不拆 | 发布、栅栏、回滚、安全边界；待估／高 |
 | D03 · 分批实施 | 清理经盘点的旧入口、冗余兼容与空转契约；各批范围与验证见下方记录及[验证记录](PROGRESS.md) | 项目尚无部署、Demo 数据不重要，允许移除经确认的兼容层；保留现行能力、已执行迁移及历史数据 | 持久旧格式须单独追踪现行写入方；Demo 保留同拓扑回滚、迁移保护与首次安装 |
 | C7 · 完成 | Web 回退可绕过回执且改变 steer／附件语义；旧连续性表不再有运行时消费者 | `/inputs` 是工作台唯一入口；公开 `/runs` 保留 FIFO follow-up；唯一执行路径固定为 V2，移除退役策略、anchor 与 profile 表，保留回填对账明细 | 每阶段 PR 与验证见[进展记录](PROGRESS.md)；迁移仅追加，未改已执行迁移 |
 | D04 · 待主人确认 | 合并身份/权限门禁或改变诊断数据采集会影响 Tenant 数据的可见性 | 等价整理／改变授权或留存 → 只做验证过的等价整理 | 安全和隐私边界，产品确认与故障测试；待估／高 |

@@ -199,7 +199,3 @@ export function successEnvelopeSchema<T extends TSchema>(data: T) {
     { additionalProperties: false },
   );
 }
-
-export function createNotFoundEnvelope(requestId: unknown): ErrorEnvelope {
-  return createErrorEnvelope(requestId, { kind: "not_found" });
-}

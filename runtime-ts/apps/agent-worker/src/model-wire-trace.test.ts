@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
 import {
   installModelWireFetchInstrumentation,
   type ModelWireTracePort,
@@ -41,6 +42,50 @@ async function eventually(predicate: () => boolean): Promise<void> {
 }
 
 describe("模型网络原始报文诊断", () => {
+  it("陈旧心跳阻止既有 Session 采集；恢复后自动采集，心跳不可读时再次暂停", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+    installModelWireFetchInstrumentation();
+    const freshForMs = vi.fn(async () => 0);
+    const gate = new ModelWireRetentionGate(freshForMs, vi.fn());
+    const server = createServer((_request, response) => response.end("model response"));
+    const port = await listen(server);
+    const traces = new TracePort();
+    const baseUrl = `http://127.0.0.1:${port}/v1`;
+    const session = new ModelWireTraceSession(traces, 1024, baseUrl, gate.canCapture).createAttempt(
+      "attempt-a",
+    );
+    const modelCall = async () => {
+      const response = await session.run(
+        { tenantId: "tenant-a", threadId: "thread-a", runId: "run-a", attemptId: "attempt-a" },
+        () => fetch(`${baseUrl}/chat/completions`, { method: "POST", body: "request" }),
+      );
+      expect(await response.text()).toBe("model response");
+      await session.drain();
+      return traces.records.length;
+    };
+    try {
+      await gate.start();
+      expect(await modelCall()).toBe(0);
+      freshForMs.mockResolvedValue(5_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await modelCall()).toBe(1);
+      // 不等下次轮询，已读心跳的剩余有效期一到就禁止采集。
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await modelCall()).toBe(1);
+      freshForMs.mockResolvedValueOnce(240_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(await modelCall()).toBe(2);
+      freshForMs.mockRejectedValueOnce(new Error("database unavailable"));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await modelCall()).toBe(2);
+    } finally {
+      await gate.close();
+      session.release();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("只保存最终 request 字节，不复制或保存 response，且不保存 Authorization", async () => {
     installModelWireFetchInstrumentation();
     const cloneResponse = vi.spyOn(Response.prototype, "clone");

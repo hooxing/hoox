@@ -1,0 +1,2 @@
+DROP VIEW scheduler_retention_tenants;
+DROP POLICY scheduler_retention_tenant_projection ON tenants;

@@ -133,6 +133,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      minio:
+        condition: service_healthy
 
   worker:
     <<: *runtime
@@ -149,6 +151,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      scheduler:
+        condition: service_started
 
 volumes:
   # 一次性测试数据 epoch 必须成对切换；旧卷保留给候选发布失败后的上一 release。

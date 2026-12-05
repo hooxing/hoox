@@ -14,6 +14,8 @@ export interface PostgresPoolOptions {
   readonly idleTimeoutMs?: number;
   readonly connectionTimeoutMs?: number;
   readonly statementTimeoutMs?: number;
+  /** withTransaction / withTenantTransaction 的默认客户端截止时间。 */
+  readonly transactionDeadlineMs?: number;
   /**
    * 为带参数的单语句查询自动使用按 SQL 文本哈希命名的预备语句，让每条连接复用执行计划。
    * 只用于直连 PostgreSQL 的进程；事务级连接池（如 PgBouncer transaction 模式）不能开启。
@@ -23,6 +25,7 @@ export interface PostgresPoolOptions {
 }
 
 const schemaPattern = /^[a-z][a-z0-9_]{0,62}$/;
+const transactionDeadlines = new WeakMap<Pool, number>();
 const isolationLevels = new Set(["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
 
 function boundedInteger(
@@ -80,6 +83,11 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
     ...(options.schema === undefined ? {} : { options: `-c search_path=${options.schema}` }),
   };
   const pool = new Pool(config);
+  if (options.transactionDeadlineMs !== undefined)
+    transactionDeadlines.set(
+      pool,
+      boundedInteger(options.transactionDeadlineMs, 10_000, 100, 600_000, "transactionDeadlineMs"),
+    );
   if (options.preparedStatements === true) {
     pool.on("connect", (client) => installPreparedStatementCache(client));
   }
@@ -232,11 +240,9 @@ export async function withTransaction<T>(
   operation: (client: PoolClient) => Promise<T>,
   options: TransactionOptions = {},
 ): Promise<T> {
+  const deadlineMs = options.deadlineMs ?? transactionDeadlines.get(pool);
   const isolation = options.isolationLevel ?? "READ COMMITTED";
-  if (
-    options.deadlineMs !== undefined &&
-    (!Number.isSafeInteger(options.deadlineMs) || options.deadlineMs < 1)
-  )
+  if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 1))
     throw new TypeError("POSTGRES_TRANSACTION_DEADLINE_INVALID");
   if (!isolationLevels.has(isolation)) throw new TypeError("事务隔离级别不在运行时白名单中");
   let client: PoolClient | undefined;
@@ -246,17 +252,17 @@ export async function withTransaction<T>(
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const deadlineError = new Error("POSTGRES_TRANSACTION_DEADLINE_EXCEEDED");
   const deadline = new Promise<never>((_resolve, reject) => {
-    if (options.deadlineMs === undefined) return;
+    if (deadlineMs === undefined) return;
     deadlineTimer = setTimeout(() => {
       expired = true;
       releaseError = deadlineError;
       reject(
         committing ? new TransactionCommitUnknownError({ cause: deadlineError }) : deadlineError,
       );
-    }, options.deadlineMs);
+    }, deadlineMs);
   });
   const bounded = <Result>(pending: Promise<Result>): Promise<Result> =>
-    options.deadlineMs === undefined ? pending : Promise.race([pending, deadline]);
+    deadlineMs === undefined ? pending : Promise.race([pending, deadline]);
   try {
     const connecting = pool
       .connect()

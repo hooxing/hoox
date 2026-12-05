@@ -47,6 +47,7 @@ interface ActiveTrace {
   readonly state: TraceState;
   readonly provider: ProviderBoundary;
   readonly maxBytes: number;
+  readonly canCapture: () => boolean;
   readonly modelTurn: number;
   nextTransportAttempt: number;
 }
@@ -90,7 +91,11 @@ export function installModelWireFetchInstrumentation(): void {
   const originalFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async (input: FetchInput, init?: RequestInit): Promise<Response> => {
     const current = activeTrace.getStore();
-    if (current === undefined || !isChatCompletions(input, init, current.provider))
+    if (
+      current === undefined ||
+      !current.canCapture() ||
+      !isChatCompletions(input, init, current.provider)
+    )
       return originalFetch(input, init);
     // 只构造这一份 outbound Request：capture 读取 clone，原对象随后交给真实 fetch，二者字节一致。
     const outbound = new Request(input, init);
@@ -128,6 +133,7 @@ export class ModelWireTraceSession {
     private readonly port: ModelWireTracePort,
     private readonly maxBytes: number,
     providerBaseUrl: string,
+    private readonly canCapture: () => boolean = () => true,
     private readonly allocator: TraceTurnAllocator = { nextTurn: 0 },
     private readonly attemptAllocators: TraceAttemptAllocators = { byAttempt: new Map() },
     private readonly attemptAllocation?: TraceAttemptAllocation,
@@ -148,6 +154,7 @@ export class ModelWireTraceSession {
       this.port,
       this.maxBytes,
       `${this.provider.origin}${this.provider.completionsPath.replace(/\/chat\/completions$/u, "")}`,
+      this.canCapture,
       allocator,
       this.attemptAllocators,
       { attemptId, allocator },
@@ -163,6 +170,7 @@ export class ModelWireTraceSession {
         state: this.state,
         provider: this.provider,
         maxBytes: this.maxBytes,
+        canCapture: this.canCapture,
         modelTurn: this.allocator.nextTurn++,
         nextTransportAttempt: 0,
       },
@@ -222,6 +230,7 @@ async function safePersistRequest(
   transportAttempt: number,
   captured: { readonly body: Uint8Array; readonly status: ModelWireCaptureStatus },
 ): Promise<void> {
+  if (!trace.canCapture()) return;
   try {
     await trace.port.persist({
       context: trace.context,
@@ -244,6 +253,7 @@ async function safeFailure(
   part: ModelWirePart,
   code: "CAPTURE_UNAVAILABLE" | "BODY_UNREADABLE",
 ): Promise<void> {
+  if (!trace.canCapture()) return;
   try {
     await trace.port.captureFailed({
       context: trace.context,

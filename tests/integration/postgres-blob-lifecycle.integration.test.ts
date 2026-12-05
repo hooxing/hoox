@@ -1,6 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { CopyObjectCommand, DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import {
   createModels,
   fauxAssistantMessage,
@@ -29,6 +35,7 @@ import {
   createS3RetiredBlobTombstoneScrubber,
   createS3StableBlobGarbageCollector,
   DurableResourceBlobWriter,
+  RUNTIME_BLOB_OBJECT_PREFIX,
   type StableBlobLifecycleAllocation,
   type StableBlobRef,
   type StagedBlobRef,
@@ -69,6 +76,7 @@ import {
   FakeRevisionVerifier,
   FakeThreadContextBodies,
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
+import { startSchedulerProcess } from "../../runtime-ts/apps/scheduler/src/process-entry.js";
 import {
   ArtifactDeliveryService,
   createArtifactExecutionAuthorizationAuthority,
@@ -78,6 +86,10 @@ import {
 } from "../../runtime-ts/packages/artifact/src/index.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
+import {
+  PgSchedulerRetentionHealth,
+  schedulerRetentionStorageScope,
+} from "../../runtime-ts/packages/persistence/src/scheduler-retention-health.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
@@ -109,6 +121,8 @@ const skillPublisherRole = `it_bl_pub_${process.pid}_${Date.now().toString(36)}`
 const skillPublisherPassword = randomBytes(24).toString("hex");
 const workerCoordinatorRole = `it_bl_coord_${process.pid}_${Date.now().toString(36)}`;
 const teamCoordinatorRole = workerCoordinatorRole.replace("_coord_", "_team_");
+const trajectoryDirectoryRole = workerCoordinatorRole.replace("_coord_", "_dir_");
+const trajectoryDirectoryPassword = randomBytes(24).toString("hex");
 const adminControlRole = workerCoordinatorRole.replace("_coord_", "_control_");
 const workerCoordinatorPassword = randomBytes(24).toString("hex");
 const teamCoordinatorPassword = randomBytes(24).toString("hex");
@@ -122,7 +136,11 @@ testMigrationUrl.password = migratorPassword;
 const workerCoordinatorDatabaseUrl = new URL(migrationDatabaseUrl);
 workerCoordinatorDatabaseUrl.username = workerCoordinatorRole;
 workerCoordinatorDatabaseUrl.password = workerCoordinatorPassword;
+const trajectoryDirectoryDatabaseUrl = new URL(migrationDatabaseUrl);
+trajectoryDirectoryDatabaseUrl.username = trajectoryDirectoryRole;
+trajectoryDirectoryDatabaseUrl.password = trajectoryDirectoryPassword;
 const migrationSecurity = {
+  trajectoryDirectoryRole,
   runtimeRole,
   migratorRole,
   skillPublisherRole,
@@ -145,7 +163,7 @@ const scopeA = { tenantId: `blob_tenant_a_${unique}` } as const;
 const scopeB = { tenantId: `blob_tenant_b_${unique}` } as const;
 const prefix = `pg-blob-integration/${unique}`;
 
-function minioConfig(): CreateS3BlobStoreConfig {
+function minioConfig() {
   const publicEndpoint = process.env.S3_PUBLIC_ENDPOINT;
   return {
     bucket: requiredEnvironment("S3_BUCKET"),
@@ -158,7 +176,7 @@ function minioConfig(): CreateS3BlobStoreConfig {
     prefix,
     maxPresignTtlSeconds: 60,
     maxBlobSizeBytes: 1024 * 1024,
-  };
+  } satisfies CreateS3BlobStoreConfig;
 }
 
 function s3Client(): S3Client {
@@ -201,8 +219,12 @@ async function migrationTenantQuery(
   });
 }
 
-async function seedModelWireAttempt(label: string, scope: TenantBlobScope) {
-  const actorUserId = `blob_user_${scope === scopeA ? "a" : "b"}_${unique}`;
+async function seedModelWireAttempt(
+  label: string,
+  scope: TenantBlobScope,
+  suffix = scope === scopeA ? "a" : "b",
+) {
+  const actorUserId = `blob_user_${suffix}_${unique}`;
   const context = {
     tenantId: scope.tenantId,
     threadId: `wire_thread_${label}_${unique}`,
@@ -260,11 +282,13 @@ beforeAll(async () => {
        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
      CREATE ROLE "${workerCoordinatorRole}" LOGIN PASSWORD '${workerCoordinatorPassword}'
        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+     CREATE ROLE "${trajectoryDirectoryRole}" LOGIN PASSWORD '${trajectoryDirectoryPassword}'
+       NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
      CREATE ROLE "${teamCoordinatorRole}" LOGIN PASSWORD '${teamCoordinatorPassword}'
        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
      CREATE ROLE "${adminControlRole}" LOGIN PASSWORD '${adminControlPassword}'
        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-     GRANT CONNECT ON DATABASE "${databaseName}" TO "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}";
+     GRANT CONNECT ON DATABASE "${databaseName}" TO "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}", "${trajectoryDirectoryRole}";
      CREATE SCHEMA "${schema}" AUTHORIZATION "${migratorRole}"`,
   );
   migratorCreated = true;
@@ -317,9 +341,10 @@ afterAll(async () => {
   if (schemaCreated) await administrativePool.query(`DROP SCHEMA "${schema}" CASCADE`);
   if (migratorCreated) {
     await administrativePool.query(
-      `REVOKE CONNECT ON DATABASE "${databaseName}" FROM "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}";
+      `REVOKE CONNECT ON DATABASE "${databaseName}" FROM "${migratorRole}", "${skillPublisherRole}", "${workerCoordinatorRole}", "${teamCoordinatorRole}", "${adminControlRole}", "${trajectoryDirectoryRole}";
        DROP ROLE "${adminControlRole}";
        DROP ROLE "${teamCoordinatorRole}";
+       DROP ROLE "${trajectoryDirectoryRole}";
        DROP ROLE "${workerCoordinatorRole}";
        DROP ROLE "${skillPublisherRole}";
        DROP ROLE "${migratorRole}"`,
@@ -466,6 +491,181 @@ async function preparePromotion(
 }
 
 describe("PostgreSQL stable blob 生命周期", () => {
+  it("Scheduler 用真实 PostgreSQL 与 MinIO 清扫退役键并清理到期模型请求，重启后可重复执行", async () => {
+    // Scheduler 的固定对象前缀不同于本文件其余夹具，须在其它用例写入墓碑前测试真实入口。
+    const scope = { tenantId: `blob_tenant_scheduler_${unique}` };
+    await seedTenant(scope, "s");
+    const context = await seedModelWireAttempt("scheduler", scope, "s");
+    const config = { ...minioConfig(), prefix: RUNTIME_BLOB_OBJECT_PREFIX };
+    const lifecycle = new PgBlobLifecycleRepository(runtimePool, { objectPrefix: config.prefix });
+    const blobs = createS3BlobStore(config, lifecycle);
+    const wire = new PgModelWireTraceRepository(runtimePool, lifecycle, blobs, 7);
+    const gc = createS3StableBlobGarbageCollector(config, lifecycle);
+    const setupCleanup = new PgModelWireTraceCleanupRepository(runtimePool, gc);
+    const client = s3Client();
+    const directory = createPostgresPool({
+      connectionString: trajectoryDirectoryDatabaseUrl.href,
+      schema,
+    });
+    const storageScope = schedulerRetentionStorageScope(config, config.prefix);
+    const heartbeat = new PgSchedulerRetentionHealth(runtimePool, storageScope);
+    const otherBucket = new PgSchedulerRetentionHealth(
+      runtimePool,
+      schedulerRetentionStorageScope({ ...config, bucket: "other-bucket" }, config.prefix),
+    );
+    const getTraceRows = () =>
+      withTenantTransaction(runtimePool, scope, (connection) =>
+        connection.query<{ model_turn: string; physical_object_key: string }>(
+          `SELECT model_turn, physical_object_key FROM model_wire_trace_records
+             WHERE tenant_id=$1 AND attempt_id=$2 ORDER BY model_turn`,
+          [scope.tenantId, context.attemptId],
+        ),
+      );
+    const getTombstone = (key: string) =>
+      withTenantTransaction(runtimePool, scope, async (connection) => {
+        const result = await connection.query<{
+          generation: string;
+          last_scrubbed_at: Date | null;
+        }>(
+          `SELECT generation, last_scrubbed_at FROM retired_blob_tombstones
+             WHERE tenant_id=$1 AND physical_object_key=$2`,
+          [scope.tenantId, key],
+        );
+        return result.rows[0];
+      });
+    const object = (key: string) =>
+      client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }));
+    const expire = (modelTurn: number) =>
+      migrationTenantQuery(
+        scope,
+        `UPDATE model_wire_trace_records SET expires_at=clock_timestamp()-interval '1 second'
+          WHERE tenant_id=$1 AND attempt_id=$2 AND model_turn=$3`,
+        [scope.tenantId, context.attemptId, modelTurn],
+      );
+    const start = () =>
+      startSchedulerProcess({
+        environment: {
+          RUNTIME_ENV: "development",
+          DATABASE_URL: runtimeDatabaseUrl,
+          DATABASE_SCHEMA: schema,
+          DATABASE_RUNTIME_ROLE: runtimeRole,
+          DATABASE_TRAJECTORY_DIRECTORY_URL: trajectoryDirectoryDatabaseUrl.href,
+          DATABASE_TRAJECTORY_DIRECTORY_ROLE: trajectoryDirectoryRole,
+          S3_ENDPOINT: config.endpoint,
+          S3_BUCKET: config.bucket,
+          S3_REGION: config.region,
+          S3_ACCESS_KEY_ID: config.accessKeyId,
+          S3_SECRET_ACCESS_KEY: config.secretAccessKey,
+          S3_FORCE_PATH_STYLE: "true",
+          SCHEDULER_TENANT_ID: scopeA.tenantId,
+          SCHEDULER_WORKER_ID: "integration-retention",
+          CLEANUP_POLL_INTERVAL_MS: "1000",
+          CLEANUP_LEASE_MS: "210000",
+          PROCESS_SHUTDOWN_TIMEOUT_MS: "15000",
+        },
+      });
+    let service: Awaited<ReturnType<typeof startSchedulerProcess>> | undefined;
+    let replica: Awaited<ReturnType<typeof startSchedulerProcess>> | undefined;
+    try {
+      await expect(
+        directory.query("SELECT tenant_id FROM scheduler_retention_tenants WHERE tenant_id=$1", [
+          scope.tenantId,
+        ]),
+      ).resolves.toMatchObject({ rows: [{ tenant_id: scope.tenantId }] });
+      await expect(directory.query("SELECT * FROM model_wire_trace_records")).rejects.toMatchObject(
+        { code: "42501" },
+      );
+      await expect(
+        runtimePool.query("SELECT * FROM scheduler_retention_tenants"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(heartbeat.freshForMs()).resolves.toBe(0);
+      await expect(heartbeat.recordSuccess("wire")).rejects.toMatchObject({ code: "42501" });
+      for (let modelTurn = 0; modelTurn < 3; modelTurn += 1) {
+        const body = new TextEncoder().encode(`scheduler-wire-${modelTurn}-${unique}`);
+        await wire.persist({
+          context,
+          modelTurn,
+          transportAttempt: 0,
+          part: "request",
+          body,
+          sha256: sha256Hex(body),
+          size: body.length,
+          status: "complete",
+        });
+      }
+      const keys = (await getTraceRows()).rows.map((row) => row.physical_object_key);
+      const [retiredKey, expiredKey, currentKey] = keys;
+      if (retiredKey === undefined || expiredKey === undefined || currentKey === undefined) {
+        throw new Error("未构造完整的诊断正文夹具");
+      }
+      await expire(0);
+      await setupCleanup.cleanupExpired({
+        tenantId: scope.tenantId,
+        commandId: randomUUID(),
+        expiresBefore: new Date(),
+        batchSize: 10,
+      });
+      // 模拟 GC 完成后仍写回原物理键的迟到操作。
+      await client.send(
+        new PutObjectCommand({ Bucket: config.bucket, Key: retiredKey, Body: "late-copy" }),
+      );
+      await object(retiredKey);
+      await object(expiredKey);
+      await expect(getTombstone(retiredKey)).resolves.toMatchObject({ last_scrubbed_at: null });
+      await expire(1);
+
+      [service, replica] = await Promise.all([start(), start()]);
+      await expect
+        .poll(() => getTombstone(retiredKey), { timeout: 10_000 })
+        .toMatchObject({ generation: "1", last_scrubbed_at: expect.any(Date) });
+      await expect.poll(() => getTombstone(expiredKey), { timeout: 10_000 }).toBeDefined();
+      await expect(object(retiredKey)).rejects.toMatchObject({
+        $metadata: { httpStatusCode: 404 },
+      });
+      await expect(object(expiredKey)).rejects.toMatchObject({
+        $metadata: { httpStatusCode: 404 },
+      });
+      await expect(getTraceRows()).resolves.toMatchObject({
+        rows: [{ model_turn: "2", physical_object_key: currentKey }],
+      });
+      await object(currentKey);
+      await expect.poll(() => heartbeat.freshForMs(), { timeout: 10_000 }).toBeGreaterThan(0);
+      await expect(otherBucket.freshForMs()).resolves.toBe(0);
+
+      await Promise.all([service.close(), replica.close()]);
+      replica = undefined;
+      await migrationTenantQuery(
+        scope,
+        "UPDATE retired_blob_tombstones SET next_scrub_at=clock_timestamp() WHERE tenant_id=$1 AND physical_object_key=$2",
+        [scope.tenantId, retiredKey],
+      );
+      service = await start();
+      await expect
+        .poll(() => getTombstone(retiredKey), { timeout: 10_000 })
+        .toMatchObject({ generation: "2", last_scrubbed_at: expect.any(Date) });
+      await expect(object(retiredKey)).rejects.toMatchObject({
+        $metadata: { httpStatusCode: 404 },
+      });
+      await expect(getTraceRows()).resolves.toMatchObject({
+        rows: [{ model_turn: "2", physical_object_key: currentKey }],
+      });
+      await object(currentKey);
+      await expect.poll(() => heartbeat.freshForMs(), { timeout: 10_000 }).toBeGreaterThan(0);
+      await service.close();
+      service = undefined;
+      await directory.query(
+        `UPDATE scheduler_retention_heartbeats SET succeeded_at=clock_timestamp()-interval '6 minutes'
+          WHERE storage_scope=$1 AND job='wire'`,
+        [storageScope],
+      );
+      await expect(heartbeat.freshForMs()).resolves.toBe(0);
+    } finally {
+      await Promise.all([service?.close(), replica?.close()]);
+      await directory.end();
+      client.destroy();
+    }
+  }, 30_000);
+
   it("deliver_file 清理失败后由 released anchor 周期恢复真实 MinIO stable Blob", async () => {
     const idempotencyKey = `delivery-failed-${unique}`;
     const body = new TextEncoder().encode(`delivery-cleanup-${unique}`);

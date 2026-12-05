@@ -32,6 +32,7 @@
 | R5-Skill 命名空间错误映射 · 完成（第五轮批次二） | `skill-namespace-routes.ts` 把 `DEPENDENCY_UNAVAILABLE` 返回的 503 与 Fastify 校验、JSON 解析、正文过大错误、`LIMIT_EXCEEDED` 统一报为 `500 INTERNAL_ERROR`（`retryable: false`），5 条路由未声明 503 响应 Schema；第 93 行角色仍为 `Type.String()` | 逐条补映射与 Schema／抽统一错误表 → 503 映射为 `dependency_unavailable`，请求类错误映射为 400，`LIMIT_EXCEEDED` 映射为 400，5 条路由补 503 Schema，角色改用 `SkillPlatformRoleSchema`；持久层错误映射不在本条范围内 | 客户端可见状态码变化（500 → 400／503）；S／极低 |
 | R5-四进程启动与日志基线 · 完成（第五轮批次二） | `admin-control-api` 入口裸调启动、无 `try/catch`、无 `onShutdownFailure`、不校验就绪；其余三进程各自复制启动模板；`EnvironmentConfigurationError` 的脱敏 CODE:KEY 只有 scheduler 输出；API 开发入口缺 `RUNTIME_ENV` 守卫；后台 Fastify 日志缺 `set-cookie` 脱敏与北京时间戳；评测路由错误不写脱敏 warn；Scheduler Sandbox 轮询吞错 | 四份复制改为 `@hoox/process-runtime` 的 `runServiceProcessMain`、`describeServiceStartupFailure`、`describeRedactedStartupError`，日志常量与北京时间戳迁入 `process-runtime/logging.ts`；各入口仅保留自身的配置选择与容忍的就绪检查 | 启动失败与日志输出的文案保持原有前缀；S–M／低 |
 | R5-PR #247 复审跟进 · 完成（第五轮跟进） | 复审指出：不支持的 Content-Type 与不一致的 Content-Length 在命名空间路由被报为 500；`LIMIT_EXCEEDED` 映射在命名空间路由不可达，三个入口对其映射为 409（API）与 400（Skill 管理 API、命名空间）；`FASTIFY_LOG_REDACT_PATHS` 在 Fastify 5.12 默认序列化器下不生效；空失败清单可被当作可容忍未就绪；API 与 Worker 入口缺入口级测试 | 不支持媒体类型返回 415，Content-Length 不一致返回 400；命名空间路由删除不可达的 LIMIT 映射；日志常量注释改为兜底说明；就绪判定把空失败清单视为阻断；补入口与 API 开发守卫测试 | API 与 Skill 管理 API 的 LIMIT 映射仍不一致，本条不改其公开行为，待主人决定 | S／低 |
+| R5-控制面查询收口 · 完成（第五轮） | `AdminControlConsole` 在 `useEffect` 内手工执行 `fetchQuery({ staleTime: 0 })` 并复制进 6 份 `useState`，`identity` 绕过 React Query；用户搜索会清空 `items` 并重拉 `overview`，操作后 `invalidateQueries` 与 `refresh()` 造成二次拉取 | 改用标准 `useQuery`（含 `identity` 视图）并删除 6 份本地状态与手动序号守卫；`users` 搜索以 `keepPreviousData` 保留当前列表且不启用 `overview`；各操作仅按受影响键组 `invalidateQueries`，手动刷新只重拉当前视图激活查询 | 外观与文案零变化，已以前后截图核验；S–M／低，详见下方五问与[进展记录](PROGRESS.md#第五轮后台控制面-react-query-状态与请求收口2026-12-05) |
 | S1-规则二范围 · 完成（第三轮批次五） | 零引用门禁规则二只覆盖 `domain` 与 `protocol`；持久层公开入口的导出仅被测试引用时不会失败 | 扩入全部持久层导出／仅扩入公开入口导出链 → 后者；命中 13 项，本批零删除，全部进白名单并写明理由（测试接缝、契约、需核对的数据保留与凭据项） | 门禁更严，白名单新增 13 项须逐项核对；中／中，详见[进展记录](PROGRESS.md#第三轮批次五评测导入幂等键与持久层公开入口门禁2026-12-05) |
 | R5-规则二 · 完成（第五轮批次一） | 零引用门禁规则二只覆盖领域、协议与持久层公开入口；其余共享包公开入口中仅被测试保活的导出不会失败，死生产子系统因此积累 | 保留范围／扩至全部 `@hoox/*` 公开入口 → 后者，排除 `/testing` 与 `/smoke-env`；命中 51 项，可删项已删，其余按性质进白名单 | 门禁更严、白名单需维护；无生产行为变化；低／中 |
 | R5-死项 · 完成（第五轮批次一） | `installProcessSignalHandlers`、`usingSandbox`、`externalTargetConnection` 生产零调用；`e2bConfigFromEnv` 仍从根入口导出；`scripts/remove-vendor-dist.mjs`、`CUBESANDBOX_WEB_URL`、`DATABASE_DOCKER_URL`、`S3_DOCKER_ENDPOINT` 仓内无读取方 | 删除并同步测试／保留 → 删除；`e2bConfigFromEnv` 迁入 `@hoox/sandbox/smoke-env`；两个 Docker 端点键从环境契约、`.env.example` 与测试移除 | 无生产行为变化；低／低 |
@@ -486,3 +487,13 @@
 5. 不做的后果：其余共享包的死代码与门禁盲区继续积累，死子系统与线上路径的边界继续模糊。
 
 结论：规则二覆盖全部公开入口；无争议死项删除或迁移；旧交付物与资源库子系统、旧会话恢复包装、外部工具重试授权与对外验签函数进白名单，理由标注“待主人决定（第五轮 D-1/D-2/D-4）”，见[进展记录](PROGRESS.md)。第五轮其余项（D-3 数据库版本统一、`skill-namespace-routes` 错误映射、进程启动基线、持久层超时映射、`pnpm check` 对齐、管理端查询收口）不在本批。
+
+### 第五轮：后台控制面 React Query 状态与请求收口（R5-控制面查询收口）
+
+1. 问题与受益者：维护管理后台控制面（`AdminControlConsole`）的开发者与使用用户管理搜索的管理员。页面同时维护 React Query 缓存与 6 份本地 `useState`，用户搜索会清空本地 `items` 并触发多余 `overview` 请求，写操作后会先 `invalidateQueries` 再执行 `refresh()` 造成二次拉取。
+2. 依据：`runtime-ts/apps/admin-web/src/control-console.tsx`（原 L1410–L1505）在 `useCallback` + `useEffect` 内手工调用 `queryClient.fetchQuery({ staleTime: 0 })` 后回填 6 个 `useState`，`refresh` 依赖 `userQuery` 并在每次触发前执行 `setItems([])`，`view === "identity"` 直接调用 `api.getIdentityConfiguration()` 绕过缓存，`performOperation` 连续触发失效与全量 `refresh()`。
+3. 代价与风险：仅修改 `control-console.tsx` 及对应单测／浏览器用例，不改 API 契约、样式或文案。主要风险是 `RuntimeSettingsWorkspace` 标题模型 `<select>` 在 `overview` 命中缓存而 `model-providers` 仍在加载时的初始选中值，以及控制 API 不可用时的本地 Pi 模型目录回退，已通过受控初始化键与单测覆盖。
+4. 更省的办法：只从 `refresh` 依赖拆出 `userQuery` 仍会保留双份状态、`staleTime: 0` 与操作二次拉取；直接改用标准 `useQuery` 是最小且彻底的收口。
+5. 不做的后果：用户搜索持续触发冗余 `overview` 请求，跨标签切换无法复用 `QueryClient` 的 `staleTime` 缓存，写操作后继续产生双倍读取请求。
+
+结论：全面改为标准 `useQuery`（含 `identity`），按视图声明 `enabled`，写操作仅按受影响查询键失效，外观与文案零变化，见[进展记录](PROGRESS.md#第五轮后台控制面-react-query-状态与请求收口2026-12-05)。

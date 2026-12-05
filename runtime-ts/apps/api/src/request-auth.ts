@@ -1,6 +1,10 @@
-import { headerValues } from "@hoox/process-runtime";
 import type { ApiKeyScope, UserId } from "@hoox/domain";
 import { isExternalEndUserId } from "@hoox/identity";
+import {
+  authorizationHeader,
+  headerValues,
+  InvalidRequestHeaderError,
+} from "@hoox/process-runtime";
 import type { FastifyRequest } from "fastify";
 import { requestId } from "./http.js";
 import type { TenantSelector } from "./ports.js";
@@ -76,8 +80,12 @@ function endUserId(request: FastifyRequest): string | undefined {
 }
 
 export function authorization(request: FastifyRequest): string | undefined {
-  const values = headerValues(request, "authorization");
-  return values.length === 1 ? values[0] : undefined;
+  try {
+    return authorizationHeader(request);
+  } catch (error) {
+    if (error instanceof InvalidRequestHeaderError) throw new ApiFailure("bad_request");
+    throw error;
+  }
 }
 
 function tenantSelector(request: FastifyRequest): TenantSelector {

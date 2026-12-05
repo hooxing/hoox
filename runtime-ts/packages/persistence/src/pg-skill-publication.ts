@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isoTimestamp, type UserId, userId } from "@hoox/domain";
+import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import type {
   SkillNamespace,
   SkillPublicationAuthorizationPort,
@@ -24,7 +25,6 @@ import type {
 } from "./skill-publication-object-store.js";
 
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
-const idempotencyKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 const digestPattern = /^[0-9a-f]{64}$/u;
 
 interface OperatorRow extends QueryResultRow {
@@ -1331,7 +1331,7 @@ function snapshotRevokeInput(input: Parameters<SkillPublicationPort["revoke"]>[0
 function assertCommandIdentity(submissionId: string, key: string, digest: string): void {
   if (
     !identifierPattern.test(submissionId) ||
-    !idempotencyKeyPattern.test(key) ||
+    !isValidIdempotencyKey(key) ||
     !digestPattern.test(digest)
   ) {
     throw new TypeError("Skill 发布命令身份无效");

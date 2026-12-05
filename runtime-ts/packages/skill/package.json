@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@hoox/process-runtime": "workspace:*",
     "@hoox/domain": "workspace:*"
   },
   "exports": "./dist/index.js",

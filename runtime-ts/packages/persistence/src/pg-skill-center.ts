@@ -1,4 +1,5 @@
 import { isoTimestamp } from "@hoox/domain";
+import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import type {
   SkillCatalogItem,
   SkillCatalogPage,
@@ -18,7 +19,6 @@ import { pgTimestamp } from "./row-mappers.js";
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
 const invocationNamePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/u;
-const idempotencyKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 const digestPattern = /^[0-9a-f]{64}$/u;
 
 interface CatalogRow extends QueryResultRow {
@@ -528,7 +528,7 @@ function assertCommandBase(input: {
 }): void {
   if (
     !canonicalKeyPattern.test(input.canonicalKey) ||
-    !idempotencyKeyPattern.test(input.idempotencyKey) ||
+    !isValidIdempotencyKey(input.idempotencyKey) ||
     !digestPattern.test(input.requestDigest)
   ) {
     throw new TypeError("Skill 安装命令无效");

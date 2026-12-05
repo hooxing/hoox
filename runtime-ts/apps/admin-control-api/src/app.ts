@@ -1,36 +1,48 @@
 import { randomUUID } from "node:crypto";
-import { Value } from "@sinclair/typebox/value";
-import {
-  BrandingError,
-  type BrandingAdminPort,
-  EvaluationRedesignError,
-} from "@hoox/admin-control";
-import {
-  AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
-  SaveUserAppFeatureSettingsRequestSchema,
-  type SaveUserAppFeatureSettingsRequest,
-  SaveBrandingRequestSchema,
-  type SaveBrandingRequest,
-} from "@hoox/protocol";
-import { digestCanonical, DomainError } from "@hoox/domain";
 import {
   type AdminControlService,
   AdminControlServiceError,
+  type BrandingAdminPort,
+  BrandingError,
   type ControlMutationContext,
-  type MemoryProviderConfiguration,
-  type ModelProviderConfiguration,
+  EvaluationRedesignError,
   ExternalToolAdminError,
   type ExternalToolAdminService,
+  type MemoryProviderConfiguration,
+  type ModelProviderConfiguration,
   RunExplorerError,
   type SandboxControlServicePort,
 } from "@hoox/admin-control";
+import { DomainError, digestCanonical } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
-  AgentConfigurationError,
+  AdminAccessTokenQuotaError,
+  type AdminAccessTokenScope,
+  AgentDefinitionAccessError,
+  type AgentDefinitionAdminRepositoryPort,
+  AgentDefinitionValidationError,
+  IntegrationAdminError,
+  type PgAdminAccessTokenRepository,
+  type PgUserAppFeatureSettingsRepository,
+  type PgUserAppRepository,
+  UserAppFeatureSettingsError,
+  UserAppSettingsError,
+} from "@hoox/persistence/admin";
+import { PersistenceError } from "@hoox/persistence/postgres";
+import {
+  authorizationHeader,
+  headerValues,
+  InvalidRequestHeaderError,
+  requireIdempotencyKey as requireSharedIdempotencyKey,
+} from "@hoox/process-runtime";
+import {
   AdminControlOverviewSuccessEnvelopeSchema,
+  AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
+  AdminUserAppSuccessEnvelopeSchema,
+  AgentConfigurationError,
+  type AgentMetricsQueryDto,
   AgentMetricsQueryDtoSchema,
   AgentMetricsSuccessEnvelopeSchema,
-  type AgentMetricsQueryDto,
   ControlAuditListSuccessEnvelopeSchema,
   type ControlRevisionPath,
   ControlRevisionPathSchema,
@@ -39,11 +51,7 @@ import {
   type CreateModelProviderDraftRequest,
   CreateModelProviderDraftRequestSchema,
   createErrorEnvelope,
-  normalizeRuntimeToolSelection,
   ErrorEnvelopeSchema,
-  AdminUserAppSuccessEnvelopeSchema,
-  SaveUserAppRequestSchema,
-  type SaveUserAppRequest,
   IdentityAdminConfigurationSuccessEnvelopeSchema,
   MemoryProviderRevisionListSuccessEnvelopeSchema,
   MemoryProviderRevisionSuccessEnvelopeSchema,
@@ -51,6 +59,7 @@ import {
   ModelProviderControlRevisionRequestSchema,
   ModelProviderRevisionListSuccessEnvelopeSchema,
   ModelProviderRevisionSuccessEnvelopeSchema,
+  normalizeRuntimeToolSelection,
   PiModelCatalogModelListSuccessEnvelopeSchema,
   PiModelCatalogProviderListSuccessEnvelopeSchema,
   PlatformUserPageSuccessEnvelopeSchema,
@@ -68,12 +77,11 @@ import {
   RuntimeSettingsRevisionSuccessEnvelopeSchema,
   SandboxControlSuccessSchema,
   SandboxProbeSuccessSchema,
-  type TeamCreatorSearchQuery,
-  TeamCreatorSearchQuerySchema,
-  TeamCreatorSearchSuccessEnvelopeSchema,
   type SandboxProfilePath,
   SandboxProfilePathSchema,
   SandboxProfileSuccessSchema,
+  type SaveBrandingRequest,
+  SaveBrandingRequestSchema,
   type SaveMemoryProviderConfigurationRequest,
   SaveMemoryProviderConfigurationRequestSchema,
   type SaveModelProviderConfigurationRequest,
@@ -82,45 +90,37 @@ import {
   SaveRuntimeSettingsConfigurationRequestSchema,
   type SaveSandboxProfileRequest,
   SaveSandboxProfileRequestSchema,
+  type SaveUserAppFeatureSettingsRequest,
+  SaveUserAppFeatureSettingsRequestSchema,
+  type SaveUserAppRequest,
+  SaveUserAppRequestSchema,
+  type TeamCreatorSearchQuery,
+  TeamCreatorSearchQuerySchema,
+  TeamCreatorSearchSuccessEnvelopeSchema,
   type UpdateIdentityAdminConfigurationRequest,
   UpdateIdentityAdminConfigurationRequestSchema,
   type UpdatePlatformUserStatusRequest,
   UpdatePlatformUserStatusRequestSchema,
 } from "@hoox/protocol";
+import type { SkillPublicationService } from "@hoox/skill";
 import {
   registerSkillAdminApiRoutes,
   type SkillAdminApiRouteDependencies,
 } from "@hoox/skill-admin-api";
-import {
-  AgentDefinitionAccessError,
-  type AgentDefinitionAdminRepositoryPort,
-  AgentDefinitionValidationError,
-  IntegrationAdminError,
-} from "@hoox/persistence/admin";
-import { PersistenceError } from "@hoox/persistence/postgres";
-import {
-  AdminAccessTokenQuotaError,
-  UserAppSettingsError,
-  type PgUserAppRepository,
-  type PgUserAppFeatureSettingsRepository,
-  UserAppFeatureSettingsError,
-  type AdminAccessTokenScope,
-  type PgAdminAccessTokenRepository,
-} from "@hoox/persistence/admin";
 import { Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
-import { EXTERNAL_TOOL_ROUTE_PREFIX, registerExternalToolRoutes } from "./external-tool-routes.js";
 import { registerAgentDefinitionRoutes } from "./agent-definition-routes.js";
-import type { IdentityAdminService } from "./identity-configuration.js";
-import type { PiModelCatalogPort } from "./pi-model-catalog.js";
-import { registerIntegrationRoutes, type IntegrationAdminPort } from "./integration-routes.js";
-import { registerRunExplorerRoutes, type RunExplorerRouteService } from "./run-explorer-routes.js";
 import {
-  registerEvaluationRedesignRoutes,
   type IndependentEvaluationAdminPort,
+  registerEvaluationRedesignRoutes,
 } from "./evaluation-redesign-routes.js";
+import { EXTERNAL_TOOL_ROUTE_PREFIX, registerExternalToolRoutes } from "./external-tool-routes.js";
+import type { IdentityAdminService } from "./identity-configuration.js";
+import { type IntegrationAdminPort, registerIntegrationRoutes } from "./integration-routes.js";
+import type { PiModelCatalogPort } from "./pi-model-catalog.js";
+import { type RunExplorerRouteService, registerRunExplorerRoutes } from "./run-explorer-routes.js";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
-import type { SkillPublicationService } from "@hoox/skill";
 
 const strict = { additionalProperties: false } as const;
 const agentDefinitionBase = "/v1/admin/control/agent-definitions";
@@ -1251,10 +1251,18 @@ function success(request: FastifyRequest, data: unknown) {
 }
 
 function singleHeader(request: FastifyRequest, name: string): string | undefined {
-  const value = request.headers[name];
-  if (value === undefined) return undefined;
-  if (Array.isArray(value)) throw new AdminControlApiFailure("bad_request");
-  return String(value);
+  if (name === "authorization") {
+    try {
+      return authorizationHeader(request);
+    } catch (error) {
+      if (error instanceof InvalidRequestHeaderError)
+        throw new AdminControlApiFailure("bad_request");
+      throw error;
+    }
+  }
+  const values = headerValues(request, name);
+  if (values.length > 1) throw new AdminControlApiFailure("bad_request");
+  return values[0];
 }
 
 function requireJson(request: FastifyRequest): void {
@@ -1263,14 +1271,12 @@ function requireJson(request: FastifyRequest): void {
 }
 
 function requireIdempotencyKey(request: FastifyRequest): string {
-  const idempotencyKey = singleHeader(request, "idempotency-key");
-  if (
-    idempotencyKey === undefined ||
-    !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(idempotencyKey)
-  ) {
-    throw new AdminControlApiFailure("bad_request");
+  try {
+    return requireSharedIdempotencyKey(request);
+  } catch (error) {
+    if (error instanceof InvalidRequestHeaderError) throw new AdminControlApiFailure("bad_request");
+    throw error;
   }
-  return idempotencyKey;
 }
 
 function mutationContext(request: FastifyRequest, actorUserId: string): ControlMutationContext {

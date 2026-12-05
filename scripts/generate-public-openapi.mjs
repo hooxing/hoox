@@ -29,6 +29,7 @@ import {
   ThreadSuccessEnvelopeSchema,
   UploadedResourceSuccessEnvelopeSchema,
 } from "../runtime-ts/packages/protocol/src/index.ts";
+import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "../runtime-ts/packages/process-runtime/src/http-headers.ts";
 
 const target = new URL("../docs/reference/openapi/public-v1.json", import.meta.url);
 const json = (schema) => ({ "application/json": { schema: cleanSchema(schema) } });
@@ -282,7 +283,7 @@ function operation(item) {
               type: "string",
               minLength: 8,
               maxLength: 128,
-              pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$",
+              pattern: IDEMPOTENCY_KEY_PATTERN_SOURCE,
             },
           },
         ]

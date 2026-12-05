@@ -9,6 +9,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 架构治理第二轮 批次四：附件事实段解析单源化（H5，2026-12-04）
+
+- 段标题、段定位与 `文件地址` 行解析收口到 `@hoox/protocol/attachment-facts`，以 `strict`／`lenient` 策略保留两种语义。模型投影改用严格策略；资源引用恢复、历史剥离与写入端使用同一标题与宽松策略；Worker 探测只复用段定位。删除 `@hoox/resource` 的旧定位导出及 `file-reference-prompt.ts` 的正则，`@hoox/resource` 新增 Protocol 运行依赖。
+- 模型可见 prompt 字节不变：`file-reference-prompt.test.ts` 新增旧标题、重复事实、段后记忆及段内坏行的黄金断言；Protocol 单测覆盖两种策略的坏行、重复行与旧标题；`tests/attachment-fact-single-source.test.ts` 禁止标题字面量或正则出现在生产源码的唯一定义之外。
+- Worker 探测仍只接受列表项并拒绝缺失路径，因此保留其本地行解析；它是后续需要决定的剩余一份。
+
 ## 前端分片：第 5 批（F08 团队、邀请与功能开关收口，2026-12-04）
 
 - 对应 [PR #220](https://github.com/hooxing/hoox/pull/220)。以 `main@e9eae6ab` 为基线（#176 与 #191 已合并）重建基线。收口：邀请失败码映射由预览与接受两处合为一个函数（`team-invite-page.tsx`）；团队“生效中”链接与邮箱筛选合为一处（`team-workspace.tsx`）；个性化 2000 字符／8 KiB 上限由 `personalization.tsx` 导出，团队页不再硬编码；用户端功能开关的失败关闭默认值合为 `CONSERVATIVE_USER_APP_FEATURES`（`main.tsx` 两处）；管理端五项开关名称合为 `USER_APP_FEATURE_LABELS`；两个 409 冲突判定共用一个内部判定；团队网页分页查询串合为 `pageQuerySuffix`。

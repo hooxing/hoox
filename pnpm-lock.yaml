@@ -683,6 +683,9 @@ importers:
       '@hoox/process-runtime':
         specifier: workspace:*
         version: link:../process-runtime
+      '@hoox/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   runtime-ts/packages/run-contracts:
     dependencies:

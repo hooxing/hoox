@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./attachment-facts": {
+      "types": "./src/attachment-facts.ts",
+      "default": "./dist/attachment-facts.js"
+    },
     "./file-references": {
       "types": "./src/file-references.ts",
       "default": "./dist/file-references.js"

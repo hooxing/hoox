@@ -14,6 +14,16 @@
 - `mapPersistenceError` 统一将 SQLSTATE `57014`、`55P03`、`57P02`、`57P03`、`53300` 以及既有网络错误、`08*`、`57P01` 判为 `UNAVAILABLE`。删除 `pg-user-app` 的 `55P03`／`57014` 特判；Worker 的重试判断复用映射结果，因此同时识别 `PersistenceUnavailableCause`，不再维护重复错误码表。
 - API 已将持久层 `UNAVAILABLE` 映射为 HTTP 503、`DEPENDENCY_UNAVAILABLE` 且 `retryable: true`。新增持久层 SQLSTATE 与不可用原因映射测试，并加强 API 错误信封断言和事务截止错误类型断言。
 - 兼容影响：原来未纳入映射的五个 SQLSTATE 及事务截止异常，在多数仓储中从 `UNEXPECTED`／HTTP 500／不可重试改为 `UNAVAILABLE`／HTTP 503／可重试；`pg-user-app` 之前已有局部特判的两个 SQLSTATE 行为保持一致。该变化是将临时数据库故障纳入既有重试契约，没有找到需保留旧 `UNEXPECTED` 行为的调用方。
+## 第五轮跟进：PR #247 复审非阻断项（2026-12-05）
+
+- 以 PR #247 合并后的 `origin/main` 为基线，依据只读复审报告 `pr247-review.md` 的非阻断项执行；未修改 PR #247 分支。
+- 命名空间路由：不支持的 `Content-Type` 返回 415（`UNSUPPORTED_MEDIA_TYPE`），5 条路由补 415 响应 Schema；`FST_ERR_CTP_INVALID_CONTENT_LENGTH` 返回 400。此前两者都被报为 500。
+- `LIMIT_EXCEEDED` 在命名空间路由删除：该错误只由 Skill 安装路径抛出，命名空间管理路径不会产生，原映射与测试仅覆盖不可达分支。API 应用对其返回 409，Skill 管理 API 返回 400，两者仍不一致；公开行为未改，待主人决定统一语义。
+- 日志脱敏：`FASTIFY_LOG_REDACT_PATHS` 的注释改为如实说明兜底性质。Fastify 5.12 默认请求序列化器不输出请求头，因此这些路径只在自定义序列化器把请求头写入日志时生效。本条未改为自定义序列化器。
+- 启动就绪：`failedChecks` 为空的未就绪状态按阻断处理，不再因无失败项而被当作可容忍未就绪并报告已启动。
+- 测试：补 415、Content-Length 不一致、空失败清单、API 与 Worker 入口的就绪编排与 RUNTIME_ENV 守卫（含 `DEVELOPMENT_API_ONLY`）、Scheduler 仅沙箱未就绪的等待说明；诊断测试改为真实覆盖 URL 编码替换。
+- 未处理：Sandbox 轮询失败日志无节流（N-L1）；正文过大在命名空间路由仍为 400、API 应用为 413（N-S3，两者未统一）。
+
 ## 第五轮批次二：错误映射与四进程启动基线（2026-12-05）
 
 - 以 `origin/main@45147614` 为基线，依据第五轮只读扫描报告第二节 2.1 第 1 点、2.2 节与第四节第 2、3 项执行。

@@ -24,12 +24,23 @@ describe("启动失败诊断", () => {
     );
   });
 
+  it("诊断模式按原值与 URL 编码形式替换环境秘密", () => {
+    const secret = "p@ss w0rd!";
+    const diagnostic = describeRedactedStartupError(
+      new Error(`login failed for ${secret} and ${encodeURIComponent(secret)}`),
+      { DB_PASSWORD: secret },
+    );
+    expect(diagnostic).not.toContain("w0rd");
+    expect(diagnostic).not.toContain(encodeURIComponent(secret).slice(0, 8));
+    expect(diagnostic).toContain("[REDACTED]");
+  });
+
   it("诊断模式替换环境秘密、连接串与凭据字段，并截断长度", () => {
     // 环境中的完整连接串会先按秘密值替换，这里刻意不放入环境以覆盖连接串规则本身。
     const diagnostic = describeRedactedStartupError(
       new Error(
         "connect postgres://user:pw@db/hoox failed; env-secret-value password=hunter2 " +
-          "encoded env%2Dsecret%2Dvalue ".repeat(40),
+          "padding ".repeat(80),
       ),
       { API_KEY: "env-secret-value", SHORT: "abc" },
     );

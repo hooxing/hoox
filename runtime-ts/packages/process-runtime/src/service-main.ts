@@ -32,7 +32,11 @@ export async function runServiceProcessMain<TRunning extends RunningServiceProce
     const readiness: ReadinessStatus = await running.readiness();
     if (readiness.status !== "ready") {
       const tolerable = new Set(options.tolerableNotReadyChecks ?? []);
-      if (readiness.failedChecks.some((name) => !tolerable.has(name))) {
+      // 空的失败清单不代表就绪，无法证明仅由容忍项导致未就绪时一律按阻断处理。
+      if (
+        readiness.failedChecks.length === 0 ||
+        readiness.failedChecks.some((name) => !tolerable.has(name))
+      ) {
         await closeQuietly(running);
         throw new ServiceNotReadyError();
       }

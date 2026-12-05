@@ -9,9 +9,9 @@ import {
   membershipId,
   type Run,
   rehydrateTenant,
+  renameThread,
   resourceId,
   resourceVersionId,
-  renameThread,
   runId,
   type Tenant,
   type Thread,
@@ -23,34 +23,35 @@ import {
   type Workspace,
   workspaceId,
 } from "@hoox/domain";
+import { createApiKeyToken } from "@hoox/identity";
 import { type BlobStore, BlobStoreError, sha256Hex } from "@hoox/persistence/blob";
 import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
   PersistenceError,
-  UserAppFeatureDisabledError,
   type RenamePersonalThreadCommandPort,
-  type RunReadSnapshot,
   type RunExperienceReadPort,
+  type RunReadSnapshot,
   type TenantBundle,
   type TenantScope,
-  type ThreadListPage,
   type ThreadInputReceiptView,
   type ThreadInputRoutingPort,
+  type ThreadListPage,
+  UserAppFeatureDisabledError,
   type Versioned,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceBody, ModelWireTraceReadPort } from "@hoox/persistence/thread";
+import { DEFAULT_BRANDING } from "@hoox/protocol";
 import {
-  HistoryFileLibraryService,
   type HistoryFileLibraryFile,
+  HistoryFileLibraryService,
   ResourceServiceError,
 } from "@hoox/resource";
+import { type SkillCenterPort, SkillCenterService, type SkillInstallation } from "@hoox/skill";
+import { createConnection } from "node:net";
 import type { FastifyInstance } from "fastify";
-import { SkillCenterService, type SkillCenterPort, type SkillInstallation } from "@hoox/skill";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApiKeyToken } from "@hoox/identity";
 import { type ApiDependencies, createApiApp } from "./app.js";
-import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { createApiCreateCapability } from "./capabilities.js";
 import { createThreadCursorCodec } from "./cursor.js";
 import type {
@@ -524,6 +525,48 @@ function teamBundle(input: {
   };
 }
 
+async function sendRepeatedAuthorization(
+  app: FastifyInstance,
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: string,
+) {
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = new URL(address);
+  try {
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection(Number(port), "127.0.0.1");
+      let response = "";
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        const contentHeaders =
+          body === undefined
+            ? ""
+            : `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+        socket.write(
+          `${method} ${path} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Idempotency-Key: socket-contract-key-0001\r\n" +
+            contentHeaders +
+            "Connection: close\r\n\r\n" +
+            (body ?? ""),
+        );
+      });
+      socket.on("data", (chunk: string) => (response += chunk));
+      socket.on("end", () => resolve(response));
+      socket.on("error", reject);
+      socket.setTimeout(5000, () => socket.destroy(new Error("HTTP socket timeout")));
+    });
+    const [statusLine, ...rest] = rawResponse.split("\r\n");
+    const statusCode = Number(statusLine?.split(" ")[1] ?? 0);
+    const rawBody = rest.join("\r\n").split("\r\n\r\n").slice(1).join("\r\n\r\n");
+    return { statusCode, body: rawBody };
+  } finally {
+    await app.close();
+  }
+}
 function fixture(
   options: {
     readonly enableCreate?: boolean;
@@ -5047,6 +5090,28 @@ describe("Fastify API 契约", () => {
       payload: { title: "缺少幂等键" },
     });
     expect(missingIdempotency.statusCode).toBe(400);
+    expect(missingIdempotency.json().error.code).toBe("INVALID_REQUEST");
+    const sharedHeaderCases = [
+      { authorization: "Bearer token-a", "idempotency-key": "bad" },
+      {
+        authorization: "Bearer token-a",
+        "idempotency-key": ["thread-create-key-0001", "thread-create-key-0002"],
+      },
+      {
+        authorization: "Bearer token-a, Bearer token-a",
+        "idempotency-key": "thread-create-key-0001",
+      },
+    ];
+    for (const headers of sharedHeaderCases) {
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        headers,
+        payload: { title: "header contract" },
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+    }
     const cursor = await app.inject({
       method: "GET",
       url: "/v1/threads?cursor=not-a-cursor",
@@ -5656,3 +5721,12 @@ function readWithin(
   });
   return Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
 }
+
+describe("请求头真实 HTTP 契约", () => {
+  it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
+    const { app } = fixture();
+    const response = await sendRepeatedAuthorization(app, "/v1/threads");
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
+  });
+});

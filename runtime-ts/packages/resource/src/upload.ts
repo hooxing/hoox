@@ -8,13 +8,14 @@ import {
   resourceId,
   resourceVersionId,
 } from "@hoox/domain";
+import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import type { TrustedResourceContext } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
 import { assertResourceName } from "./path.js";
 import {
   type ResourceAttachment,
-  resourceFilesystemPath,
   type ResourceFilesystemStoredObject,
+  resourceFilesystemPath,
 } from "./resource-filesystem.js";
 
 export const evaluationUploadBlobKeyPrefix = "api-evaluation-upload.";
@@ -225,7 +226,7 @@ export class ResourceUploadService implements ResourceUploadPort {
       "上传文件超过大小限制",
     );
     resourceInvariant(
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(input.idempotencyKey),
+      isValidIdempotencyKey(input.idempotencyKey),
       "INVALID_REQUEST",
       "上传幂等键格式无效",
     );

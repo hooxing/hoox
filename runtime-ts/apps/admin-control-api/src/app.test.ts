@@ -8,9 +8,53 @@ import {
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { createConnection } from "node:net";
+import type { FastifyInstance } from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
 
+async function sendRepeatedAuthorization(
+  app: FastifyInstance,
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: string,
+) {
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = new URL(address);
+  try {
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection(Number(port), "127.0.0.1");
+      let response = "";
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        const contentHeaders =
+          body === undefined
+            ? ""
+            : `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+        socket.write(
+          `${method} ${path} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Idempotency-Key: socket-contract-key-0001\r\n" +
+            contentHeaders +
+            "Connection: close\r\n\r\n" +
+            (body ?? ""),
+        );
+      });
+      socket.on("data", (chunk: string) => (response += chunk));
+      socket.on("end", () => resolve(response));
+      socket.on("error", reject);
+      socket.setTimeout(5000, () => socket.destroy(new Error("HTTP socket timeout")));
+    });
+    const [statusLine, ...rest] = rawResponse.split("\r\n");
+    const statusCode = Number(statusLine?.split(" ")[1] ?? 0);
+    const rawBody = rest.join("\r\n").split("\r\n\r\n").slice(1).join("\r\n\r\n");
+    return { statusCode, body: rawBody };
+  } finally {
+    await app.close();
+  }
+}
 const modelRevision = {
   revision: 1,
   versionToken: 1,
@@ -987,6 +1031,32 @@ describe("后台控制 API", () => {
       expect.not.objectContaining({ reason: expect.anything() }),
     );
     expect(response.body).not.toContain("apiKey");
+    for (const headers of [
+      {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "bad",
+      },
+      {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": ["control-create-contract-0001", "control-create-contract-0002"],
+      },
+      {
+        authorization: "Bearer admin, Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "control-create-contract-0001",
+      },
+    ]) {
+      const rejected = await app.inject({
+        method: "POST",
+        url: "/v1/admin/control/model-providers",
+        headers,
+        payload: { ...configuration, apiKey: "placeholder-key" },
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+    }
     await app.close();
   });
 
@@ -1552,5 +1622,14 @@ describe("仅提供独立评测路由", () => {
       await app.close();
       await base.app.close();
     }
+  });
+});
+
+describe("请求头真实 HTTP 契约", () => {
+  it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
+    const { app } = fixture();
+    const response = await sendRepeatedAuthorization(app, "/v1/admin/control/agent-definitions");
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
   });
 });

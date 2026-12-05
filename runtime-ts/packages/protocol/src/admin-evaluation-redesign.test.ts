@@ -197,3 +197,30 @@ describe("评测改版接口契约", () => {
     expect(Value.Check(routes.listSuites.query, { gatedOnly: true })).toBe(false);
   });
 });
+
+describe("幂等键执行校验与协议 Schema 契约", () => {
+  it("保持模式逐字一致，并对合法与非法样例作相同判定", async () => {
+    const { IDEMPOTENCY_KEY_PATTERN_SOURCE, isValidIdempotencyKey } = await import(
+      "@hoox/process-runtime"
+    );
+    const schemaPattern =
+      EvaluationCaseFileCommitHeadersSchema.properties["idempotency-key"]?.pattern;
+    expect(schemaPattern).toBe(IDEMPOTENCY_KEY_PATTERN_SOURCE);
+    const samples = [
+      ["Abcdefg8", true],
+      [`a${"b".repeat(127)}`, true],
+      ["short7", false],
+      ["bad key 000", false],
+      [`a${"b".repeat(128)}`, false],
+    ] as const;
+    for (const [key, expected] of samples) {
+      expect(isValidIdempotencyKey(key)).toBe(expected);
+      expect(
+        Value.Check(EvaluationCaseFileCommitHeadersSchema, {
+          "content-type": "text/csv",
+          "idempotency-key": key,
+        }),
+      ).toBe(expected);
+    }
+  });
+});

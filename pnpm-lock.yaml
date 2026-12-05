@@ -573,6 +573,9 @@ importers:
       '@hoox/memory':
         specifier: workspace:*
         version: link:../memory
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -658,6 +661,10 @@ importers:
       yaml:
         specifier: 2.9.0
         version: 2.9.0
+    devDependencies:
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
 
   runtime-ts/packages/protocol-mapper:
     dependencies:
@@ -673,6 +680,9 @@ importers:
       '@hoox/domain':
         specifier: workspace:*
         version: link:../domain
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -717,6 +727,9 @@ importers:
       '@hoox/domain':
         specifier: workspace:*
         version: link:../domain
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
 
   runtime-ts/packages/thread-title: {}
 

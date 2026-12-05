@@ -34,5 +34,8 @@
     "build": "tsc -p tsconfig.json",
     "clean": "tsc -b tsconfig.json --clean",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@hoox/process-runtime": "workspace:*"
   }
 }

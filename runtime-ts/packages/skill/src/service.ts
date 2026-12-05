@@ -1,4 +1,5 @@
 import { digestCanonical } from "@hoox/domain";
+import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import type {
   SkillCatalogItem,
   SkillCatalogPage,
@@ -12,7 +13,6 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
 const invocationNamePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/u;
-const idempotencyKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 const reservedInvocationNames = new Set(["clear", "help", "new", "settings", "skills"]);
 
 export class SkillCenterService {
@@ -225,7 +225,7 @@ function assertInvocationName(value: string): void {
 }
 
 function assertIdempotencyKey(value: string): void {
-  skillInvariant(idempotencyKeyPattern.test(value), "INVALID_REQUEST", "幂等键无效");
+  skillInvariant(isValidIdempotencyKey(value), "INVALID_REQUEST", "幂等键无效");
 }
 
 function assertVersionToken(value: number): void {

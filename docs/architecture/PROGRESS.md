@@ -24,6 +24,12 @@
 - 待主人决定：`artifact.published` 公开事件在删除后不再有生产入队路径，见 [待主人确认](TASKS.md#待主人确认) 中 R6-待决。
 - 验证：见 PR 描述与 CI。
 
+## 第六轮批次一：错误边界与重试语义（2026-12-05）
+
+- SDK 尊重服务端 `retryable` 的显式布尔值，客户端工具结果遇到提交未知时不自动重放；CLI 在按 HTTP 状态重试前读取后台错误信封，`push` 遇到提交未知时提示先核对草稿。
+- Skill 领域服务保留仓储的功能关闭与提交未知信号，不新增包依赖。用户端关闭 Skill Center 返回 403 `FEATURE_DISABLED`；控制面不再按路径限制 `UNAVAILABLE` 的 503 映射，控制面、Skill 发布与命名空间统一保留 500 `TRANSACTION_OUTCOME_UNKNOWN` 的不可重试语义。
+- 回归测试贯通 SDK 客户端工具提交、CLI `push`、公开 Skill 安装及管理写入路由；Skill 安装与命名空间用真实 PostgreSQL 仓储和模拟驱动触发功能门禁与 COMMIT 断连。公开 OpenAPI、[公开接口参考](../reference/public-api.md)和 [CLI 参考](../reference/cli.md)同步说明。
+
 ## 第五轮：后台控制面 React Query 状态与请求收口（2026-12-05）
 
 - 依据第五轮收敛扫描报告第 2.4 节第 1 点与第四节第 6 项，收口 `runtime-ts/apps/admin-web/src/control-console.tsx` 中 `AdminControlConsole` 的混合状态与多余请求，保持外观与文案零变化。

@@ -2,6 +2,7 @@ import type { UserId } from "@hoox/domain";
 import { digestCanonical } from "@hoox/domain";
 import { isValidIdempotencyKey } from "@hoox/process-runtime";
 import { SkillServiceError, skillInvariant } from "./errors.js";
+import { isSkillPortBoundaryError } from "./port-errors.js";
 import type {
   SkillNamespace,
   SkillPublicationAuthorizationPort,
@@ -318,7 +319,7 @@ async function callPort<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof SkillServiceError) throw error;
+    if (isSkillPortBoundaryError(error)) throw error;
     throw new SkillServiceError("DEPENDENCY_UNAVAILABLE", "管理员 Skill 发布服务暂时不可用");
   }
 }
@@ -327,7 +328,7 @@ async function callNamespacePort<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof SkillServiceError) throw error;
+    if (isSkillPortBoundaryError(error)) throw error;
     const code =
       typeof error === "object" && error !== null && "code" in error
         ? String((error as { readonly code?: unknown }).code)

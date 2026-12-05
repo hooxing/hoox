@@ -226,6 +226,29 @@ describe("SDK 客户端工具", () => {
     );
   });
 
+  it("客户端工具结果的提交未知时不自动重放写入", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        { error: { code: "TRANSACTION_OUTCOME_UNKNOWN", retryable: false } },
+        { status: 500 },
+      ),
+    );
+    const client = new HooxClient({ baseUrl: "https://api.example.invalid", fetch: fetcher });
+    const handler = vi.fn(() => "工具结果");
+    const tools = new ClientTools().register("lookup", handler);
+
+    await expect(tools.handle(client, action(), { retry })).rejects.toMatchObject({
+      status: 500,
+      code: "TRANSACTION_OUTCOME_UNKNOWN",
+      retryable: false,
+    });
+    expect(handler).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ pathname: "/v1/threads/thread_sdk/runs/run_sdk/tool-results" }),
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   it("提交失败后再次处理不重新执行；不同客户端不共享幂等身份", async () => {
     const handler = vi.fn(() => "result");
     const fetcher = vi

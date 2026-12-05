@@ -329,7 +329,13 @@ function operation(item) {
     401: { description: "认证失败", content: json(ErrorEnvelopeSchema) },
     403: { description: "作用域不足", content: json(ErrorEnvelopeSchema) },
     404: { description: "资源不存在或不可见", content: json(ErrorEnvelopeSchema) },
-    500: { description: "内部错误", content: json(ErrorEnvelopeSchema) },
+    500: {
+      description:
+        item.method === "get"
+          ? "内部错误"
+          : "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
+      content: json(ErrorEnvelopeSchema),
+    },
     503: { description: "依赖暂不可用", content: json(ErrorEnvelopeSchema) },
   };
   if (item.id === "uploadResource") {

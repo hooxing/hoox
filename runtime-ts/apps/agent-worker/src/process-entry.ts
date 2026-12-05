@@ -278,9 +278,6 @@ const workerEnvironmentSchema = Object.freeze({
   AGENT_WORKER_DISPATCH_LEASE_MS: integerEnvironmentField({ minimum: 1_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_LEASE_MS: integerEnvironmentField({ minimum: 9_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_TIMEOUT_MS: integerEnvironmentField({ minimum: 1_000, maximum: 86_400_000 }),
-  THREAD_CONTEXT_V2_WRITE_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
-  THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
-  THREAD_CONTEXT_V2_READ_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_INPUT_ROUTING_V2_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_CONTEXT_INLINE_BODY_MAX_BYTES: integerEnvironmentField({
     minimum: 256,
@@ -416,9 +413,6 @@ export interface WorkerProcessConfiguration {
     runTimeoutMs: number;
   }>;
   readonly threadContext: Readonly<{
-    writeEnabled: boolean;
-    shadowReadEnabled: boolean;
-    readEnabled: boolean;
     inputRoutingEnabled: boolean;
     inlineBodyMaxBytes: number;
     compaction: Readonly<{
@@ -578,9 +572,6 @@ export function parseWorkerProcessEnvironment(
   if (parsed.runtimeEnvironment === "production" && wireTraceEnabled) {
     throw new TypeError("MODEL_WIRE_TRACE_ENABLED 在 production 需要已部署保留清理消费者");
   }
-  const contextWriteEnabled = parsed.values.THREAD_CONTEXT_V2_WRITE_ENABLED ?? true;
-  const contextShadowReadEnabled = parsed.values.THREAD_CONTEXT_V2_SHADOW_READ_ENABLED ?? true;
-  const contextReadEnabled = parsed.values.THREAD_CONTEXT_V2_READ_ENABLED ?? true;
   const inputRoutingEnabled = parsed.values.THREAD_INPUT_ROUTING_V2_ENABLED ?? true;
   const compactionEnabled = parsed.values.THREAD_CONTEXT_COMPACTION_ENABLED ?? true;
   const sandboxSessionReuseEnabled = parsed.values.THREAD_SANDBOX_SESSION_REUSE_ENABLED ?? true;
@@ -599,23 +590,6 @@ export function parseWorkerProcessEnvironment(
   const compactionPath = parsed.values.THREAD_CONTEXT_COMPACTION_PATH ?? "local";
   if (compactionPath !== "local" && compactionPath !== "remote") {
     throw new TypeError("THREAD_CONTEXT_COMPACTION_PATH 只能是 local 或 remote");
-  }
-  if (contextShadowReadEnabled && !contextWriteEnabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_SHADOW_READ_ENABLED 依赖 V2 write");
-  }
-  if (contextReadEnabled && !contextShadowReadEnabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_READ_ENABLED 依赖 shadow read");
-  }
-  if (inputRoutingEnabled && !contextReadEnabled) {
-    throw new TypeError("THREAD_INPUT_ROUTING_V2_ENABLED 依赖串行队列与 V2 Context read");
-  }
-  if (compactionEnabled && (!contextWriteEnabled || !contextReadEnabled)) {
-    throw new TypeError("THREAD_CONTEXT_COMPACTION_ENABLED 依赖串行队列与 V2 Context write/read");
-  }
-  if (sandboxSessionReuseEnabled && (!contextWriteEnabled || !contextReadEnabled)) {
-    throw new TypeError(
-      "THREAD_SANDBOX_SESSION_REUSE_ENABLED 依赖串行队列与 V2 Context write/read",
-    );
   }
   // Provider TTL 从创建时开始倒计时；它必须覆盖整个 Run 以及超时后的安全收敛窗口，
   // 否则活跃任务会在 Worker 截止时间前被平台主动销毁。
@@ -745,9 +719,6 @@ export function parseWorkerProcessEnvironment(
       runTimeoutMs,
     }),
     threadContext: Object.freeze({
-      writeEnabled: contextWriteEnabled,
-      shadowReadEnabled: contextShadowReadEnabled,
-      readEnabled: contextReadEnabled,
       inputRoutingEnabled,
       inlineBodyMaxBytes: parsed.values.THREAD_CONTEXT_INLINE_BODY_MAX_BYTES ?? 16 * 1024,
       compaction: Object.freeze({
@@ -1241,13 +1212,7 @@ async function assembleWorkerRuntime(
       durableObservation.prepare,
       modelWireTraces,
       deliverFileTools,
-      configuration.threadContext.shadowReadEnabled
-        ? createThreadHistoryReader(
-            threadContextHistory,
-            threadContinuityMetrics,
-            configuration.threadContext.readEnabled,
-          )
-        : undefined,
+      createThreadHistoryReader(threadContextHistory, threadContinuityMetrics),
       async (input, compatibility, history, availableHistoryTokens, additionalVisibleTokens) =>
         await runtimeCompaction.prepare({
           fence: input.fence,
@@ -1422,7 +1387,6 @@ async function assembleWorkerRuntime(
       {
         persistence: new PgExecutionPersistence(pool, {
           evaluationArgumentRetentionDays: configuration.model.trajectoryRetentionDays,
-          threadContextWriteEnabled: configuration.threadContext.writeEnabled,
           threadInputRoutingV2Enabled: configuration.threadContext.inputRoutingEnabled,
           threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
           threadSandboxHandoffLeaseMs: configuration.worker.runLeaseMs,
@@ -1448,7 +1412,7 @@ async function assembleWorkerRuntime(
         ...(runEventDiagnostics === undefined ? {} : { runEventDiagnostics }),
         ...(startupTimingDiagnostics === undefined ? {} : { startupTimingDiagnostics }),
         ...(phaseTimingDiagnostics === undefined ? {} : { phaseTimingDiagnostics }),
-        ...(configuration.threadContext.writeEnabled ? { threadContextBodies } : {}),
+        threadContextBodies,
         ...(configuration.threadSandbox.reuseEnabled ? { threadSandboxes } : {}),
         ...(configuration.subagents.enabled
           ? { agentControl: new PgAgentControlRepository(pool) }
@@ -1460,7 +1424,6 @@ async function assembleWorkerRuntime(
         leaseDurationMs: configuration.worker.runLeaseMs,
         heartbeatMs: Math.floor(configuration.worker.runLeaseMs / 3),
         runTimeoutMs: configuration.worker.runTimeoutMs,
-        threadContextWriteEnabled: configuration.threadContext.writeEnabled,
         threadInputRoutingV2Enabled: configuration.threadContext.inputRoutingEnabled,
         threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
         historyFilesystemEnabled: configuration.historyFilesystemEnabled,

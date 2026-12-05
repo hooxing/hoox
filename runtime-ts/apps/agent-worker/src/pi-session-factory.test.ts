@@ -196,6 +196,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
       const sandboxes = new FakeSandboxRegistry();
       const worker = new RunWorker(
         {
+          threadContextBodies: new FakeThreadContextBodies(),
           persistence,
           revisions: new FakeRevisionVerifier(),
           sandboxes,
@@ -297,7 +298,6 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
       {
         workerId: "pi-batched-durable-steer-worker",
         runTimeoutMs: 60_000,
-        threadContextWriteEnabled: true,
         threadInputRoutingV2Enabled: true,
       },
     );
@@ -357,6 +357,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     const sandboxes = new FakeSandboxRegistry();
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -686,6 +687,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
       const sandboxes = new FakeSandboxRegistry();
       const worker = new RunWorker(
         {
+          threadContextBodies: new FakeThreadContextBodies(),
           persistence,
           revisions: new FakeRevisionVerifier(),
           sandboxes,
@@ -840,6 +842,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions,
         sandboxes,
@@ -918,6 +921,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     const sandboxes = new FakeSandboxRegistry();
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -998,6 +1002,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     ]);
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions,
         sandboxes,
@@ -1076,6 +1081,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     modelRuntime.setProvider(faux.provider);
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1168,6 +1174,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     };
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         phaseTimingDiagnostics: {
           persist: async (span) => {
@@ -1297,6 +1304,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     };
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1353,6 +1361,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     }));
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1438,6 +1447,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1496,6 +1506,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     }));
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1569,6 +1580,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1700,6 +1712,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,
@@ -1813,6 +1826,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence,
         revisions: new FakeRevisionVerifier(),
         sandboxes,

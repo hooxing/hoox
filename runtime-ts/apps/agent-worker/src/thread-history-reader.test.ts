@@ -6,7 +6,11 @@ import {
   threadId,
   workspaceId,
 } from "@hoox/domain";
-import type { ThreadContextHistoryPort, ThreadContinuityMetricsPort } from "@hoox/run-contracts";
+import {
+  type ThreadContextHistoryPort,
+  type ThreadContinuityMetricsPort,
+  threadActiveHistoryDigest,
+} from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { createThreadHistoryReader } from "./thread-history-reader.js";
 
@@ -27,43 +31,63 @@ const input = {
     workspaceId: workspaceId("workspace"),
   },
   attemptId: "attempt",
-  contextThroughSequence: -1,
+  contextThroughSequence: 1,
 };
 
+function harness(result: Awaited<ReturnType<ThreadContextHistoryPort["readActiveHistory"]>>) {
+  const readActiveHistory = vi
+    .fn<ThreadContextHistoryPort["readActiveHistory"]>()
+    .mockResolvedValue(result);
+  const record = vi.fn<ThreadContinuityMetricsPort["record"]>().mockResolvedValue(undefined);
+  return {
+    read: createThreadHistoryReader({ readActiveHistory }, { record }),
+    readActiveHistory,
+    record,
+  };
+}
+
 describe("Worker Thread Context 读取", () => {
-  it("即使已启用 V2 读取，unsupported 仍只做一次 shadow 读取并回退每 Run Session", async () => {
-    const readActiveHistory = vi
-      .fn<ThreadContextHistoryPort["readActiveHistory"]>()
-      .mockResolvedValue({ outcome: "unsupported" });
-    const record = vi.fn<ThreadContinuityMetricsPort["record"]>().mockResolvedValue(undefined);
-    const read = createThreadHistoryReader({ readActiveHistory }, { record }, true);
+  it.each(["unsupported", "unavailable"] as const)(
+    "%s 失败关闭，不回退每 Run Session",
+    async (outcome) => {
+      const { read, readActiveHistory, record } = harness({ outcome });
+      await expect(read(input, compatibility)).rejects.toThrow(
+        `THREAD_CONTEXT_${outcome.toUpperCase()}`,
+      );
+      expect(readActiveHistory).toHaveBeenCalledExactlyOnceWith({
+        scope: input.scope,
+        attemptId: input.attemptId,
+        throughSequence: 1,
+        compatibilityDigest: digestCanonical(compatibility),
+      });
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          metricName: "context_rebuild_latency_ms",
+          outcome,
+        }),
+      );
+    },
+  );
 
-    await expect(read(input, compatibility)).resolves.toBeUndefined();
-    expect(readActiveHistory).toHaveBeenCalledExactlyOnceWith({
-      scope: input.scope,
-      attemptId: input.attemptId,
-      throughSequence: -1,
-      compatibilityDigest: digestCanonical(compatibility),
-      mode: "shadow",
-    });
-    expect(record).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        metricName: "context_rebuild_latency_ms",
-        outcome: "unsupported",
-      }),
-    );
-  });
-
-  it.each(["legacy_gap", "unavailable"] as const)("V2 读取的 %s 不回退", async (outcome) => {
-    const readActiveHistory = vi
-      .fn<ThreadContextHistoryPort["readActiveHistory"]>()
-      .mockResolvedValue({ outcome });
-    const record = vi.fn<ThreadContinuityMetricsPort["record"]>().mockResolvedValue(undefined);
-    const read = createThreadHistoryReader({ readActiveHistory }, { record }, true);
-
-    await expect(read({ ...input, contextThroughSequence: 1 }, compatibility)).rejects.toThrow(
-      `THREAD_CONTEXT_${outcome.toUpperCase()}`,
-    );
+  it("历史缺口保持为 V2 runtime 提示，不回退、不使 Attempt 失败", async () => {
+    const unsigned = {
+      schemaVersion: 1,
+      projectionSchemaVersion: 1,
+      throughSequence: 1,
+      messages: [
+        {
+          sequence: 1,
+          role: "runtimeNotice",
+          code: "legacy_history_gap",
+          text: "旧会话缺失历史",
+          timestamp: 0,
+        },
+      ],
+    } as const;
+    const history = { ...unsigned, digest: threadActiveHistoryDigest(unsigned) };
+    const { read, readActiveHistory, record } = harness({ outcome: "ready", history });
+    await expect(read(input, compatibility)).resolves.toEqual(history);
     expect(readActiveHistory).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ outcome: "legacy_gap" }));
   });
 });

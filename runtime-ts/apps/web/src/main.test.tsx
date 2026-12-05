@@ -1677,6 +1677,23 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it.each(["listThreadContext", "getThreadContinuity"] as const)(
+    "%s 不隐藏非资源缺失的 404",
+    async (method) => {
+      const selected = thread("thread_context_route_error");
+      const { container } = mount(
+        apiFixture({
+          listThreads: async () => [selected],
+          [method]: async () => {
+            throw new ApiError("读取路由不可用", 404, false, "NOT_FOUND");
+          },
+        }),
+      );
+      await settle();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("读取路由不可用");
+    },
+  );
+
   it("轮询真实的 500 退避并显示错误，恢复后清除错误", async () => {
     vi.useFakeTimers();
     const selected = thread("thread_poll_retry");

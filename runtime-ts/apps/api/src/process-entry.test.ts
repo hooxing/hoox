@@ -98,25 +98,16 @@ describe("API 进程入口", () => {
   it("Thread V2 串行队列、读取和统一输入接受缺省与显式 true", () => {
     const defaultEnvironment = developmentEnvironment();
     const enabledEnvironment = developmentEnvironment({
-      THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
-      THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
-      THREAD_CONTEXT_V2_READ_ENABLED: "true",
       THREAD_INPUT_ROUTING_V2_ENABLED: "true",
     });
     for (const env of [defaultEnvironment, enabledEnvironment]) {
       expect(parseApiProcessEnvironment(env)).toMatchObject({
-        threadContextV2ReadEnabled: true,
         threadInputRoutingV2Enabled: true,
       });
     }
   });
 
-  it.each([
-    "THREAD_CONTEXT_V2_WRITE_ENABLED",
-    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-    "THREAD_CONTEXT_V2_READ_ENABLED",
-    "THREAD_INPUT_ROUTING_V2_ENABLED",
-  ])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
+  it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
     const assembler = { assemble: vi.fn() };
     await expect(
       startApiProcess({

@@ -67,6 +67,7 @@ import {
   FakeCancellationPort,
   FakeRecoveryMetrics,
   FakeRevisionVerifier,
+  FakeThreadContextBodies,
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
 import {
   ArtifactDeliveryService,
@@ -853,6 +854,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     const sandboxes = new PgBackedSandboxSessionRegistry(runtimePool, upstream, 120);
     const worker = new RunWorker(
       {
+        threadContextBodies: new FakeThreadContextBodies(),
         persistence: new PgExecutionPersistence(runtimePool),
         revisions: new FakeRevisionVerifier(),
         sandboxes,

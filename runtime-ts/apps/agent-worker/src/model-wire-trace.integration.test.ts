@@ -17,6 +17,7 @@ import {
   FakeRevisionVerifier,
   FakeSandboxRegistry,
   fakeSeed,
+  FakeThreadContextBodies,
 } from "./testing/fakes.js";
 
 class MemoryWirePort implements ModelWireTracePort {
@@ -279,6 +280,7 @@ function createRunWorker(
 ): RunWorker {
   return new RunWorker(
     {
+      threadContextBodies: new FakeThreadContextBodies(),
       persistence,
       revisions: new FakeRevisionVerifier(),
       sandboxes,

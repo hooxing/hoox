@@ -74,7 +74,7 @@ import {
   withTenantTransaction,
 } from "./postgres.js";
 import { mapRun, mapTenant, mapThread, mapWorkspace, pgTimestamp } from "./row-mappers.js";
-import { appendThreadContext } from "./thread-context.js";
+import { appendThreadContext, recordLegacyThreadContextGap } from "./thread-context.js";
 import { applyThreadSandboxTerminal } from "./thread-sandbox-session.js";
 import { workspaceArtifactMediaType } from "./workspace-artifact-media.js";
 
@@ -95,7 +95,6 @@ export interface PgRunWorkerStateOptions {
   readonly evaluationArgumentRetentionDays?: number;
   /** 故障测试可在 COMMIT 后抛错，模拟客户端没有收到提交响应。 */
   readonly afterCommit?: (operation: "mutate") => void | Promise<void>;
-  readonly threadContextWriteEnabled?: boolean;
   readonly threadInputRoutingV2Enabled?: boolean;
   readonly threadSandboxSessionReuseEnabled?: boolean;
   readonly threadSandboxHandoffLeaseMs?: number;
@@ -1163,58 +1162,61 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               )
             ).rowCount === 1;
           let contextThroughSequence = row.context_through_sequence;
-          if (this.options.threadContextWriteEnabled === true) {
-            if (clientResume)
-              contextThroughSequence =
-                (
-                  await client.query(
-                    `SELECT next_sequence-1 AS cursor FROM thread_context_streams WHERE tenant_id=$1 AND thread_id=$2`,
-                    [input.scope.tenantId, input.scope.threadId],
-                  )
-                ).rows[0]?.cursor ?? contextThroughSequence;
-            const userText = String(row.answer_text ?? row.input_text);
-            const startedBody = {
-              attemptId,
-              runId: input.scope.runId,
-              baseRevisionId: input.scope.baseRevisionId ?? null,
-            };
-            const userBody = { role: "user", text: userText };
-            await appendThreadContext(
-              client,
-              { scope: input.scope, attemptId },
-              {
-                schemaVersion: 1,
-                idempotencyKey: `${attemptId}/claim`,
-                entries: [
-                  {
-                    entryId: `${attemptId}/run-started`,
-                    kind: "run_started",
-                    body: {
-                      storage: "inline",
-                      value: startedBody,
-                      sha256: digestCanonical(startedBody),
-                      size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
-                    },
-                  },
-                  ...(featureResume
-                    ? []
-                    : [
-                        {
-                          entryId: `${attemptId}/user-message`,
-                          kind: "user_message" as const,
-                          body: {
-                            storage: "inline" as const,
-                            value: userBody,
-                            sha256: digestCanonical(userBody),
-                            size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
-                          },
-                        },
-                      ]),
-                ],
-              },
-              databaseNow,
-            );
+          if (clientResume)
+            contextThroughSequence =
+              (
+                await client.query(
+                  `SELECT next_sequence-1 AS cursor FROM thread_context_streams WHERE tenant_id=$1 AND thread_id=$2`,
+                  [input.scope.tenantId, input.scope.threadId],
+                )
+              ).rows[0]?.cursor ?? contextThroughSequence;
+          if (threadHead.context_through_sequence === null) {
+            contextThroughSequence =
+              (await recordLegacyThreadContextGap(client, input.scope, databaseNow)) ??
+              contextThroughSequence;
           }
+          const userText = String(row.answer_text ?? row.input_text);
+          const startedBody = {
+            attemptId,
+            runId: input.scope.runId,
+            baseRevisionId: input.scope.baseRevisionId ?? null,
+          };
+          const userBody = { role: "user", text: userText };
+          await appendThreadContext(
+            client,
+            { scope: input.scope, attemptId },
+            {
+              schemaVersion: 1,
+              idempotencyKey: `${attemptId}/claim`,
+              entries: [
+                {
+                  entryId: `${attemptId}/run-started`,
+                  kind: "run_started",
+                  body: {
+                    storage: "inline",
+                    value: startedBody,
+                    sha256: digestCanonical(startedBody),
+                    size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
+                  },
+                },
+                ...(featureResume
+                  ? []
+                  : [
+                      {
+                        entryId: `${attemptId}/user-message`,
+                        kind: "user_message" as const,
+                        body: {
+                          storage: "inline" as const,
+                          value: userBody,
+                          sha256: digestCanonical(userBody),
+                          size: Buffer.byteLength(JSON.stringify(userBody), "utf8"),
+                        },
+                      },
+                    ]),
+              ],
+            },
+            databaseNow,
+          );
           await client.query(
             `INSERT INTO rollout_projections(tenant_id,run_id,attempt_id,version,projection,digest)
              VALUES ($1,$2,$3,$4,$5::jsonb,$6)
@@ -2308,7 +2310,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     if (command.threadSteer !== undefined) {
       if (
         this.options.threadInputRoutingV2Enabled !== true ||
-        this.options.threadContextWriteEnabled !== true ||
         row.attempt_stage !== "model_execution_started" ||
         row.head_active_run_id !== command.fence.scope.runId ||
         row.head_active_turn_id !== command.threadSteer.targetTurnId

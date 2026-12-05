@@ -51,7 +51,7 @@ async function within<Value>(promise: Promise<Value>): Promise<Value> {
   }
 }
 
-function harness(sessions: WorkerAgentSessionPort[], threadContextWriteEnabled = false) {
+function harness(sessions: WorkerAgentSessionPort[]) {
   const persistence = new FakeExecutionPersistence();
   const scope = persistence.addSeed(fakeSeed("external-tool-recovery-interleaving"));
   const sandboxes = new FakeSandboxRegistry();
@@ -83,7 +83,7 @@ function harness(sessions: WorkerAgentSessionPort[], threadContextWriteEnabled =
       clock: new FakeClock(),
       metrics: new FakeRecoveryMetrics(),
       agentControl,
-      ...(threadContextWriteEnabled ? { threadContextBodies: new FakeThreadContextBodies() } : {}),
+      threadContextBodies: new FakeThreadContextBodies(),
     },
     {
       workerId: "worker-unknown-interleaving",
@@ -91,16 +91,15 @@ function harness(sessions: WorkerAgentSessionPort[], threadContextWriteEnabled =
       heartbeatMs: 10_000,
       runTimeoutMs: 60_000,
       subagentsEnabled: true,
-      threadContextWriteEnabled,
     },
   );
   return { worker, persistence, scope, inputs };
 }
 
-function concurrentHarness(threadContextWriteEnabled = false) {
+function concurrentHarness() {
   const root = new BlockingAgentSession();
   const child = new ScriptedAgentSession([]);
-  const execution = harness([root, child], threadContextWriteEnabled);
+  const execution = harness([root, child]);
   const rootStarted = Promise.withResolvers<void>();
   const childStarted = Promise.withResolvers<void>();
   const triggerUnknown = Promise.withResolvers<boolean>();
@@ -220,7 +219,7 @@ describe("外部工具 UNKNOWN 的根恢复交错", () => {
   });
 
   it("在途终答安全点提交后，UNKNOWN 使用最新序号且安全点返回不覆盖根恢复", async () => {
-    const execution = concurrentHarness(true);
+    const execution = concurrentHarness();
     const safePointEntered = Promise.withResolvers<RuntimeMutation>();
     const releaseSafePoint = Promise.withResolvers<void>();
     const mutate = execution.persistence.mutate.bind(execution.persistence);

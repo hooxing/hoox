@@ -62,6 +62,7 @@ import {
   FakeThreadContextBodies,
   ScriptedAgentSession,
 } from "../../runtime-ts/apps/agent-worker/src/testing/fakes.js";
+import { createThreadHistoryReader } from "../../runtime-ts/apps/agent-worker/src/thread-history-reader.js";
 import { performWorkerMaintenance } from "../../runtime-ts/apps/agent-worker/src/worker-maintenance.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
@@ -161,6 +162,7 @@ import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persist
 import {
   PgThreadContextCompactionRepository,
   PgThreadContextHistoryRepository,
+  PgThreadContextReadRepository,
 } from "../../runtime-ts/packages/persistence/src/thread-context.js";
 import { PgThreadContinuityReadRepository } from "../../runtime-ts/packages/persistence/src/thread-continuity.js";
 import { PgThreadSandboxSessionLifecycle } from "../../runtime-ts/packages/persistence/src/thread-sandbox-session.js";
@@ -3087,7 +3089,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       };
       const creation = new PgRunDispatchCreation(runtime);
       const memoryPersistence = new PgExecutionPersistence(runtime, {
-        threadContextWriteEnabled: true,
         memoryIngestionEnabled: true,
       });
       await creation.createQueuedRun({
@@ -3289,11 +3290,100 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     },
   );
 
+  it("旧 Thread 无 Context 时为后续 Run 写入可见缺口，不合成 Assistant 或回退 Session", async () => {
+    const f = await fixture(`ctx-legacy-${suffix}`, undefined, "personal", "succeeded");
+    const tenantScope = { tenantId: f.scope.tenantId, userId: f.user.id };
+    const command = {
+      scope: tenantScope,
+      thread: f.thread,
+      run: createRun({
+        id: runId(`ctx-legacy-next-${suffix}`),
+        thread: f.thread,
+        now: f.thread.createdAt,
+      }),
+      inputText: "继续核对已保存事实",
+      idempotency: { key: "ctx-legacy-next", requestHash: requestDigest("ctx-legacy-next") },
+    };
+    await expect(runDispatchCreation.createQueuedRun(command)).resolves.toMatchObject({
+      outcome: "created",
+    });
+    const [dispatch] = await runDispatchOutbox.claim({
+      tenantId: tenantScope.tenantId,
+      dispatcherId: "legacy-context-dispatch",
+      limit: 1,
+      leaseMilliseconds: 30_000,
+    });
+    if (!dispatch) throw new Error("新 Run 不能激活");
+    const scope = dispatch.scope as ExecutionScope;
+    const claimed = await persistence.claim({
+      scope,
+      workerId: "legacy-context-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error(`新 Run 不能领取：${claimed.outcome}`);
+    expect(claimed.snapshot.contextThroughSequence).toBe(1);
+    const history = new PgThreadContextHistoryRepository(runtime, {} as BlobStore);
+    const identity = {
+      modelId: "legacy-context",
+      modelCompatibilityHash: sha256Digest("a".repeat(64)),
+      promptPolicyHash: sha256Digest("b".repeat(64)),
+      toolSchemaHash: sha256Digest("c".repeat(64)),
+      skillManifestHash: sha256Digest("d".repeat(64)),
+    };
+    const readInput = {
+      scope,
+      attemptId: claimed.snapshot.attempt.attemptId,
+      contextThroughSequence: 1,
+    };
+    const read = createThreadHistoryReader(history, { record: async () => undefined });
+    await expect(read(readInput, identity)).resolves.toMatchObject({
+      messages: [{ role: "runtimeNotice", code: "legacy_history_gap" }],
+    });
+    const messages = await new PgThreadContextReadRepository(runtime, {} as BlobStore).listMessages(
+      {
+        scope: tenantScope,
+        threadId: f.thread.id,
+        after: 0,
+        limit: 10,
+      },
+    );
+    expect(messages).toMatchObject({
+      items: [
+        { sequence: 1, role: "runtime", text: expect.stringContaining("缺失") },
+        { sequence: 3, role: "user", text: command.inputText },
+      ],
+    });
+    await expect(read({ ...readInput, contextThroughSequence: 4 }, identity)).rejects.toThrow(
+      "THREAD_CONTEXT_UNAVAILABLE",
+    );
+    await admin.query(
+      `DELETE FROM "${schema}".thread_context_append_commands
+       WHERE tenant_id=$1 AND thread_id=$2 AND idempotency_key='legacy-context-gap'`,
+      [tenantScope.tenantId, f.thread.id],
+    );
+    await admin.query(
+      `DELETE FROM "${schema}".thread_context_entries WHERE tenant_id=$1 AND thread_id=$2 AND sequence=1`,
+      [tenantScope.tenantId, f.thread.id],
+    );
+    const recovered = await read({ ...readInput, contextThroughSequence: 3 }, identity);
+    expect(recovered.messages).toMatchObject([
+      { sequence: 1, role: "runtimeNotice", code: "legacy_history_gap" },
+      { sequence: 3, role: "user", text: command.inputText },
+    ]);
+    expect(
+      await new PgThreadContextHistoryRepository(runtime, {} as BlobStore).readActiveHistory({
+        scope,
+        attemptId: readInput.attemptId,
+        throughSequence: 3,
+        compatibilityDigest: digestCanonical(identity),
+      }),
+    ).toEqual({ outcome: "ready", history: recovered });
+  });
+
   it("阶段 2 让 Run B 只读取激活时冻结的 Run A 历史，重启重建 digest 稳定", async () => {
     const f = await serialQueueFixture(`context-v2-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);
     const contextPersistence = new PgExecutionPersistence(runtime, {
-      threadContextWriteEnabled: true,
       memoryIngestionEnabled: true,
     });
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
@@ -3537,7 +3627,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       attemptId: claimedB.snapshot.attempt.attemptId,
       throughSequence,
       compatibilityDigest,
-      mode: "shadow",
     });
     if (first.outcome !== "ready") throw new Error("首次 history 重建失败");
     const restartedReader = new PgThreadContextHistoryRepository(runtime, noBlobReads);
@@ -3546,7 +3635,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       attemptId: claimedB.snapshot.attempt.attemptId,
       throughSequence,
       compatibilityDigest,
-      mode: "read",
     });
     if (restarted.outcome !== "ready") throw new Error("重启 history 重建失败");
     expect(restarted.history.digest).toBe(first.history.digest);
@@ -3571,7 +3659,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const creation = new PgRunDispatchCreation(runtime);
     const inputRouting = new PgThreadInputRouting(runtime);
     const inputPersistence = new PgExecutionPersistence(runtime, {
-      threadContextWriteEnabled: true,
       threadInputRoutingV2Enabled: true,
     });
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
@@ -3868,7 +3955,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const creation = new PgRunDispatchCreation(runtime);
     const inputRouting = new PgThreadInputRouting(runtime);
     const inputPersistence = new PgExecutionPersistence(runtime, {
-      threadContextWriteEnabled: true,
       threadInputRoutingV2Enabled: true,
     });
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
@@ -4053,84 +4139,155 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
   });
 
-  it("V2 writer 过期后 recovery 原子失败当前 Run 并激活 FIFO 下一项", async () => {
-    const f = await serialQueueFixture(`writer-recovery-${suffix}`);
-    const creation = new PgRunDispatchCreation(runtime);
-    const now = isoTimestamp("2099-07-26T00:00:00.000Z");
-    const firstRun = createRun({ id: runId(`recovery-first-${suffix}`), thread: f.thread, now });
-    const secondRun = createRun({ id: runId(`recovery-second-${suffix}`), thread: f.thread, now });
-    const runs = [firstRun, secondRun] as const;
-    for (const [index, run] of runs.entries()) {
-      const inputText = `崩溃恢复输入 ${index}`;
-      await creation.createQueuedRun({
-        scope: f.tenantScope,
-        run,
+  it.each(["claim", "model_start"] as const)(
+    "V2 writer 在 %s 后崩溃：Context 与队列按持久边界恢复",
+    async (boundary) => {
+      const f = await serialQueueFixture(`writer-recovery-${boundary}-${suffix}`);
+      const creation = new PgRunDispatchCreation(runtime);
+      const now = isoTimestamp("2099-07-26T00:00:00.000Z");
+      const firstRun = createRun({
+        id: runId(`recovery-first-${boundary}-${suffix}`),
         thread: f.thread,
-        inputText,
-        idempotency: {
-          key: `writer-recovery-key-${suffix}-${index}`,
-          requestHash: requestDigest(inputText),
-        },
+        now,
       });
-    }
-    const dispatch = (
-      await runDispatchOutbox.claim({
-        tenantId: f.tenantScope.tenantId,
-        dispatcherId: "writer-recovery-dispatcher",
-        limit: 10,
-        leaseMilliseconds: 30_000,
-      })
-    )[0];
-    if (dispatch === undefined) throw new Error("恢复测试 dispatch 缺失");
-    const claimed = await persistence.claim({
-      scope: dispatch.scope as ExecutionScope,
-      workerId: "crashed-thread-writer",
-      leaseDurationMs: 1_000,
-    });
-    if (claimed.outcome !== "claimed") throw new Error("恢复测试 writer claim 失败");
-    await withTenantTransaction(runtime, f.tenantScope, (client) =>
-      client.query("SELECT pg_sleep(1.05)"),
-    );
-    await expect(
-      persistence.recoverExpiredAttempt({
+      const secondRun = createRun({
+        id: runId(`recovery-second-${boundary}-${suffix}`),
+        thread: f.thread,
+        now,
+      });
+      const runs = [firstRun, secondRun] as const;
+      for (const [index, run] of runs.entries()) {
+        const inputText = `崩溃恢复输入 ${index}`;
+        await creation.createQueuedRun({
+          scope: f.tenantScope,
+          run,
+          thread: f.thread,
+          inputText,
+          idempotency: {
+            key: `writer-recovery-key-${suffix}-${index}`,
+            requestHash: requestDigest(inputText),
+          },
+        });
+      }
+      const dispatch = (
+        await runDispatchOutbox.claim({
+          tenantId: f.tenantScope.tenantId,
+          dispatcherId: "writer-recovery-dispatcher",
+          limit: 10,
+          leaseMilliseconds: 30_000,
+        })
+      )[0];
+      if (dispatch === undefined) throw new Error("恢复测试 dispatch 缺失");
+      const claimed = await persistence.claim({
         scope: dispatch.scope as ExecutionScope,
-        decision: "safe_fail",
-      }),
-    ).resolves.toBe("recovered");
-    const recovered = await withTenantTransaction(runtime, f.tenantScope, async (client) => {
-      const queue = await client.query<{ run_id: string; state: string }>(
-        `SELECT run_id,state FROM thread_follow_up_queue
+        workerId: "crashed-thread-writer",
+        leaseDurationMs: 2_000,
+      });
+      if (claimed.outcome !== "claimed") throw new Error("恢复测试 writer claim 失败");
+      const scope = dispatch.scope as ExecutionScope;
+      const attemptId = claimed.snapshot.attempt.attemptId;
+      // Context run_started 与 claim 同一事务，不能观察到已领取但未写 Context 起点。
+      const contextStart = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query(
+          `SELECT kind FROM thread_context_entries
+          WHERE tenant_id=$1 AND thread_id=$2 AND attempt_id=$3 ORDER BY sequence`,
+          [scope.tenantId, scope.threadId, attemptId],
+        ),
+      );
+      expect(contextStart.rows).toEqual([{ kind: "run_started" }, { kind: "user_message" }]);
+      if (boundary === "model_start") {
+        const start = await persistence.mutate(
+          signed({
+            idempotencyKey: `${attemptId}/model-checkpoint`,
+            fence: claimed.fence,
+            expectedAttemptVersion: 0,
+            nextAttemptStatus: "running",
+            nextStage: "model_execution_started",
+            events: [],
+            outbox: [],
+          }),
+        );
+        if (start.outcome !== "applied") throw new Error("模型 checkpoint 未提交");
+        const permit = await persistence.issueExternalEffectPermit({
+          fence: claimed.fence,
+          expectedAttemptVersion: start.attemptVersion,
+          effect: "model_start",
+          call: {
+            callId: `${attemptId}/model`,
+            toolName: "model",
+            argsDigest: sha256Digest(requestDigest("model")),
+          },
+          permitDurationMs: 500,
+        });
+        if (permit.outcome !== "authorized") throw new Error("模型许可未签发");
+        await expect(
+          persistence.consumeExternalEffectPermit({
+            fence: claimed.fence,
+            expectedAttemptVersion: start.attemptVersion,
+            permit: permit.permit,
+          }),
+        ).resolves.toMatchObject({ outcome: "consumed" });
+      }
+      await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query("SELECT pg_sleep(2.05)"),
+      );
+      await expect(
+        persistence.recoverExpiredAttempt({
+          scope: dispatch.scope as ExecutionScope,
+          decision: "safe_fail",
+        }),
+      ).resolves.toBe("recovered");
+      const recovered = await withTenantTransaction(runtime, f.tenantScope, async (client) => {
+        const queue = await client.query<{ run_id: string; state: string }>(
+          `SELECT run_id,state FROM thread_follow_up_queue
           WHERE tenant_id=$1 AND thread_id=$2 ORDER BY queue_sequence`,
-        [f.tenantScope.tenantId, f.thread.id],
-      );
-      const head = await client.query<{ active_run_id: string; writer_token: string | null }>(
-        `SELECT active_run_id,writer_token FROM thread_execution_heads
+          [f.tenantScope.tenantId, f.thread.id],
+        );
+        const head = await client.query<{ active_run_id: string; writer_token: string | null }>(
+          `SELECT active_run_id,writer_token FROM thread_execution_heads
           WHERE tenant_id=$1 AND thread_id=$2`,
-        [f.tenantScope.tenantId, f.thread.id],
-      );
-      const result = await client.query<{ outcome: string }>(
-        `SELECT outcome FROM run_workspace_results WHERE tenant_id=$1 AND run_id=$2`,
-        [f.tenantScope.tenantId, firstRun.id],
-      );
-      const nextInput = await client.query(
-        `SELECT 1 FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
-        [f.tenantScope.tenantId, secondRun.id],
-      );
-      return {
-        queue: queue.rows,
-        head: head.rows[0],
-        result: result.rows[0],
-        nextInputCount: nextInput.rowCount,
-      };
-    });
-    expect(recovered.queue).toEqual([
-      { run_id: firstRun.id, state: "failed" },
-      { run_id: secondRun.id, state: "active" },
-    ]);
-    expect(recovered.head).toEqual({ active_run_id: secondRun.id, writer_token: null });
-    expect(recovered.result).toEqual({ outcome: "failed_before_commit" });
-    expect(recovered.nextInputCount).toBe(1);
-  });
+          [f.tenantScope.tenantId, f.thread.id],
+        );
+        const result = await client.query<{ outcome: string }>(
+          `SELECT outcome FROM run_workspace_results WHERE tenant_id=$1 AND run_id=$2`,
+          [f.tenantScope.tenantId, firstRun.id],
+        );
+        const nextInput = await client.query(
+          `SELECT 1 FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2`,
+          [f.tenantScope.tenantId, secondRun.id],
+        );
+        const attempt = await client.query(
+          `SELECT status FROM execution_attempts WHERE tenant_id=$1 AND attempt_id=$2`,
+          [scope.tenantId, attemptId],
+        );
+        return {
+          attempt: attempt.rows[0],
+          queue: queue.rows,
+          head: head.rows[0],
+          result: result.rows[0],
+          nextInputCount: nextInput.rowCount,
+        };
+      });
+      if (boundary === "model_start") {
+        expect(recovered.attempt).toEqual({ status: "recovery_required" });
+        expect(recovered.queue).toEqual([
+          { run_id: firstRun.id, state: "active" },
+          { run_id: secondRun.id, state: "queued" },
+        ]);
+        expect(recovered.head).toEqual({ active_run_id: firstRun.id, writer_token: null });
+        expect(recovered.nextInputCount).toBe(0);
+        return;
+      }
+      expect(recovered.attempt).toEqual({ status: "failed" });
+      expect(recovered.queue).toEqual([
+        { run_id: firstRun.id, state: "failed" },
+        { run_id: secondRun.id, state: "active" },
+      ]);
+      expect(recovered.head).toEqual({ active_run_id: secondRun.id, writer_token: null });
+      expect(recovered.result).toEqual({ outcome: "failed_before_commit" });
+      expect(recovered.nextInputCount).toBe(1);
+    },
+  );
 
   it("过期 ack 不能覆盖重领，两个连接只会产生一个下一代 claim", async () => {
     const f = await fixture(`dispatch-reclaim-${suffix}`);
@@ -5110,6 +5267,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           expect(await continuity.json()).toMatchObject({
             data: { queueDepth: 0, contextSequence: 0, compactionWindow: 0 },
           });
+          await admin.query(
+            `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at)
+             VALUES ($1,$2,$3,'succeeded',clock_timestamp(),clock_timestamp())`,
+            [tenantA.tenant.id, `m4-legacy-run-${label}`, generatedThreadId],
+          );
         }
         const runRequest = {
           method: "POST",
@@ -5310,19 +5472,25 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         rolloutRepository,
         policy: { maxModelObservationBytes: 4096 },
       });
+      const prepareHistory = vi.fn(
+        createThreadHistoryReader(new PgThreadContextHistoryRepository(runtime, blobs), {
+          record: async () => undefined,
+        }),
+      );
       const sessions = new PiWorkerSessionFactory(
         faux.getModel(),
         modelRuntime,
         observations.createRecorder,
         undefined,
         observations.prepare,
+        undefined,
+        undefined,
+        prepareHistory,
       );
       const registeredSandboxes = new PgBackedSandboxSessionRegistry(runtime, upstream, 120);
       const worker = new RunWorker(
         {
-          persistence: new PgExecutionPersistence(runtime, {
-            threadContextWriteEnabled: origin !== "workbench",
-          }),
+          persistence: new PgExecutionPersistence(runtime),
           threadContextBodies: new FakeThreadContextBodies(),
           revisions: new FakeRevisionVerifier(),
           sandboxes: registeredSandboxes,
@@ -5336,7 +5504,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           workerId: "m4-development-worker",
           leaseDurationMs: 30_000,
           heartbeatMs: 10_000,
-          threadContextWriteEnabled: origin !== "workbench",
         },
       );
       const createDispatcher = () =>
@@ -5378,6 +5545,12 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         }),
       ).toBe(0);
       expect(faux.state.callCount).toBe(origin === "playground" ? 2 : 1);
+      if (origin === "workbench") {
+        expect(prepareHistory).toHaveBeenCalled();
+        await expect(prepareHistory.mock.results[0]?.value).resolves.toMatchObject({
+          messages: [{ role: "runtimeNotice", code: "legacy_history_gap" }],
+        });
+      }
       const modelPermit = await withTenantTransaction(
         runtime,
         { tenantId: tenantA.tenant.id },
@@ -5880,7 +6053,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         });
       const [first] = await claimDispatch();
       if (!first) throw new Error("未派发受控 Run");
-      const execution = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+      const execution = new PgExecutionPersistence(runtime);
       const successful = () =>
         new ScriptedAgentSession([
           { type: "agent.started" },
@@ -5914,7 +6087,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           workerId: "active-feature-worker",
           leaseDurationMs: 30_000,
           heartbeatMs: 10_000,
-          threadContextWriteEnabled: true,
         },
       );
       try {
@@ -5946,7 +6118,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
   it("功能策略变化时可安全回队，保持 FIFO、释放双栅栏且不重复写入用户上下文", async () => {
     const f = await serialQueueFixture(`feature-pause-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);
-    const worker = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+    const worker = new PgExecutionPersistence(runtime);
     const runs = [0, 1].map((i) =>
       createRun({
         id: runId(`feature-pause-${i}-${suffix}`),
@@ -6057,7 +6229,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       const f = await serialQueueFixture(`pending-${effect}-${suffix}`);
       const creation = new PgRunDispatchCreation(runtime);
       const worker = new PgExecutionPersistence(runtime, {
-        threadContextWriteEnabled: true,
         threadSandboxSessionReuseEnabled: true,
       });
       const run = createRun({
@@ -6218,7 +6389,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       if (!dispatch) throw new Error("未派发测试 Run");
       const execution = new PgExecutionPersistence(runtime, {
-        threadContextWriteEnabled: true,
         threadInputRoutingV2Enabled: true,
       });
       const model = new ScriptedAgentSession([
@@ -6266,7 +6436,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           workerId: "settle-after-feature",
           leaseDurationMs: 30_000,
           heartbeatMs: 10_000,
-          threadContextWriteEnabled: true,
           threadInputRoutingV2Enabled: true,
         },
       );
@@ -6679,7 +6848,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
   /** 用户端 Run 1（Agent A）发起客户端工具调用并进入 waiting；工具调用已写入 Thread 历史但没有 tool_result。 */
   const parkClientToolRun = async (label: string) => {
     const f = await serialQueueFixture(label, 300_000);
-    const persistence = new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true });
+    const persistence = new PgExecutionPersistence(runtime);
     await bindUserApp(f.thread.agentDefinitionId);
     const run = createRun({
       id: runId(`parked-${label}`),
@@ -6908,16 +7077,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       if (claimedA.outcome !== "claimed") throw new Error("回滚后领取失败");
       expect(claimedA.snapshot.agent).toMatchObject({ definitionId: f.thread.agentDefinitionId });
-      const history = await new PgThreadContextHistoryRepository(
-        runtime,
-        {} as BlobStore,
-      ).readActiveHistory({
-        scope: activatedA.scope as ExecutionScope,
-        attemptId: claimedA.snapshot.attempt.attemptId,
-        compatibilityDigest: sha256Digest("c".repeat(64)),
-        mode: "read",
-        throughSequence: claimedA.snapshot.contextThroughSequence ?? 0,
-      });
+      const read = () =>
+        new PgThreadContextHistoryRepository(runtime, {} as BlobStore).readActiveHistory({
+          scope: activatedA.scope as ExecutionScope,
+          attemptId: claimedA.snapshot.attempt.attemptId,
+          compatibilityDigest: sha256Digest("c".repeat(64)),
+          throughSequence: claimedA.snapshot.contextThroughSequence ?? 0,
+        });
+      const history = await read();
+      await expect(read()).resolves.toEqual(history);
       expect(history).toMatchObject({ outcome: "ready", history: { agentHandoff: true } });
       if (history.outcome !== "ready") throw new Error("回滚后历史构造失败");
       const encoded = JSON.stringify(history.history.messages);
@@ -7233,7 +7401,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         });
         return new RunWorker(
           {
-            persistence: new PgExecutionPersistence(runtime, { threadContextWriteEnabled: true }),
+            persistence: new PgExecutionPersistence(runtime),
             threadContextBodies: new FakeThreadContextBodies(),
             revisions: new FakeRevisionVerifier(),
             sandboxes: registry,
@@ -7246,29 +7414,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
               observations.prepare,
               undefined,
               undefined,
-              mode !== "submit"
-                ? undefined
-                : async (input, compatibility) => {
-                    const history = await new PgThreadContextHistoryRepository(
-                      runtime,
-                      blobs,
-                    ).readActiveHistory({
-                      scope: input.scope,
-                      attemptId: input.attemptId,
-                      throughSequence: input.contextThroughSequence ?? 0,
-                      compatibilityDigest: digestCanonical(compatibility),
-                      mode: "read",
-                    });
-                    if (history.outcome !== "ready") throw new Error("无法从 Thread 事实重建会话");
-                    return history.history;
-                  },
+              createThreadHistoryReader(new PgThreadContextHistoryRepository(runtime, blobs), {
+                record: async () => undefined,
+              }),
             ),
             cancellation: new FakeCancellationPort(),
             clock: new FakeClock(),
             metrics: new FakeRecoveryMetrics(),
           },
           {
-            threadContextWriteEnabled: true,
             workerId: `client-${randomUUID()}`,
             leaseDurationMs: 30_000,
             heartbeatMs: 10_000,
@@ -7365,9 +7519,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         const [activated] = await dispatch();
         expect(activated?.scope.runId).toBe(next.id);
         if (!activated) throw new Error("交接投递缺失");
-        const persistence = new PgExecutionPersistence(runtime, {
-          threadContextWriteEnabled: true,
-        });
+        const persistence = new PgExecutionPersistence(runtime);
         const nextScope = activated.scope as ExecutionScope;
         const claimed = await persistence.claim({
           scope: nextScope,
@@ -7385,7 +7537,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           scope: nextScope,
           attemptId: claimed.snapshot.attempt.attemptId,
           compatibilityDigest,
-          mode: "read" as const,
         };
         const history = await reader.readActiveHistory({
           ...readScope,

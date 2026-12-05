@@ -3806,7 +3806,7 @@ describe("Fastify API 契约", () => {
     }
   });
 
-  it("V2 read 开启时按 Thread 返回跨 Run 对话，关闭时路由不存在", async () => {
+  it("已装配 Context 返回跨 Run 对话，资源缺失与未注册路由可区分", async () => {
     const enabled = fixture({ enableThreadContext: true, enableThreadContinuity: true });
     openApps.push(enabled.app);
     await enabled.app.inject({
@@ -3833,6 +3833,7 @@ describe("Fastify API 契约", () => {
       headers: { authorization: "Bearer token-b" },
     });
     expect(crossTenant.statusCode).toBe(404);
+    expect(crossTenant.headers["x-hoox-thread-resource-missing"]).toBe("1");
     const continuity = await enabled.app.inject({
       method: "GET",
       url: "/v1/threads/thread_1/continuity",
@@ -3845,15 +3846,13 @@ describe("Fastify API 契约", () => {
       compactionWindow: 1,
       sandboxState: "resuming",
     });
-    expect(
-      (
-        await enabled.app.inject({
-          method: "GET",
-          url: "/v1/threads/thread_1/continuity",
-          headers: { authorization: "Bearer token-b" },
-        })
-      ).statusCode,
-    ).toBe(404);
+    const unreadableContinuity = await enabled.app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_1/continuity",
+      headers: { authorization: "Bearer token-b" },
+    });
+    expect(unreadableContinuity.statusCode).toBe(404);
+    expect(unreadableContinuity.headers["x-hoox-thread-resource-missing"]).toBe("1");
 
     const disabled = fixture();
     openApps.push(disabled.app);
@@ -3863,6 +3862,8 @@ describe("Fastify API 契约", () => {
       headers: { authorization: "Bearer token-a" },
     });
     expect(missingRoute.statusCode).toBe(404);
+    expect(missingRoute.json().error).toEqual(crossTenant.json().error);
+    expect(missingRoute.headers["x-hoox-thread-resource-missing"]).toBeUndefined();
     expect(
       (
         await disabled.app.inject({

@@ -38,6 +38,7 @@ import {
   FakeRevisionVerifier,
   FakeSandboxRegistry,
   fakeSeed,
+  FakeThreadContextBodies,
 } from "./testing/fakes.js";
 
 const credential = "placeholder-external-credential";
@@ -163,6 +164,7 @@ function worker(
   const sandboxes = new FakeSandboxRegistry();
   return new RunWorker(
     {
+      threadContextBodies: new FakeThreadContextBodies(),
       persistence,
       sessions,
       revisions: new FakeRevisionVerifier(),

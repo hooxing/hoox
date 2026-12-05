@@ -1,4 +1,9 @@
-import { isPublicUserApp, isRunEventPage, isUserAppFeatures } from "@hoox/protocol";
+import {
+  isPublicUserApp,
+  isRunEventPage,
+  isUserAppFeatures,
+  THREAD_RESOURCE_MISSING_HEADER,
+} from "@hoox/protocol";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -359,6 +364,8 @@ export class ApiError extends Error {
   }
 }
 
+class MissingThreadResourceError extends ApiError {}
+
 function createKey(): string {
   return crypto.randomUUID();
 }
@@ -389,7 +396,6 @@ export class RuntimeApi {
   private activeTenantId: string | undefined;
   private accessToken: string | undefined;
   private sessionInvalidationHandler: (() => void) | undefined;
-  private readonly unavailableThreadReads = new Set<"context" | "continuity">();
 
   constructor(
     private readonly fetcher: typeof fetch = defaultFetcher,
@@ -453,7 +459,13 @@ export class RuntimeApi {
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = body as ErrorEnvelope | undefined;
-      throw new ApiError(
+      const ResponseError =
+        response.status === 404 &&
+        error?.error?.code === "NOT_FOUND" &&
+        response.headers.get(THREAD_RESOURCE_MISSING_HEADER) === "1"
+          ? MissingThreadResourceError
+          : ApiError;
+      throw new ResponseError(
         error?.error?.message ?? "请求失败",
         response.status,
         error?.error?.retryable ?? response.status >= 500,
@@ -977,7 +989,6 @@ export class RuntimeApi {
     ) as readonly Run[];
   }
   async listThreadContext(threadId: string): Promise<readonly ThreadContextMessage[] | undefined> {
-    if (this.unavailableThreadReads.has("context")) return undefined;
     const tenantId = this.activeTenantId ?? null;
     const items: ThreadContextMessage[] = [];
     let after = 0;
@@ -990,7 +1001,7 @@ export class RuntimeApi {
           tenantId,
         );
       } catch (error) {
-        if (this.ignoreMissingThreadRead("context", error)) return undefined;
+        if (error instanceof MissingThreadResourceError) return undefined;
         throw error;
       }
       const page = record(data);
@@ -1004,21 +1015,14 @@ export class RuntimeApi {
     }
     throw new ApiError("Thread 历史超过当前客户端分页上限", 422, false);
   }
-  private ignoreMissingThreadRead(kind: "context" | "continuity", reason: unknown): boolean {
-    if (!(reason instanceof ApiError) || reason.status !== 404) return false;
-    if (reason.code === "route_not_registered") this.unavailableThreadReads.add(kind);
-    return true;
-  }
-
   async getThreadContinuity(threadId: string): Promise<ThreadContinuityStatus | undefined> {
-    if (this.unavailableThreadReads.has("continuity")) return undefined;
     try {
       const value = await this.request<unknown>(
         `/v1/threads/${encodeURIComponent(threadId)}/continuity`,
       );
       return isThreadContinuityStatus(value) ? value : undefined;
     } catch (error) {
-      if (this.ignoreMissingThreadRead("continuity", error)) return undefined;
+      if (error instanceof MissingThreadResourceError) return undefined;
       throw error;
     }
   }

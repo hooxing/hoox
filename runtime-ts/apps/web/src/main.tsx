@@ -1060,7 +1060,7 @@ function AuthenticatedWorkspace({
         }
       })
       .catch((reason: unknown) => {
-        if (!stopped && navigationRef.current.isCurrent(expected) && !isUnavailableResource(reason))
+        if (!stopped && navigationRef.current.isCurrent(expected))
           setError(workspaceError(reason, "加载对话历史失败"));
       });
     return () => {
@@ -1082,7 +1082,7 @@ function AuthenticatedWorkspace({
         if (!stopped && navigationRef.current.isCurrent(expected)) setContinuity(status);
       })
       .catch((reason: unknown) => {
-        if (!stopped && navigationRef.current.isCurrent(expected) && !isUnavailableResource(reason))
+        if (!stopped && navigationRef.current.isCurrent(expected))
           setError(workspaceError(reason, "加载对话连续性状态失败"));
       });
     return () => {

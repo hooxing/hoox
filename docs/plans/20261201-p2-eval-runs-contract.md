@@ -4,9 +4,9 @@
 
 ## 发布
 
-发布仍使用 `POST /admin/agents/:definitionId/revisions/:revisionId/publish`，请求携带 `Idempotency-Key` 与 `expectedGeneration`。评测结果不是发布前置条件；无论评测未运行、未通过或没有可用结果，服务端均不因评测门槛返回 409。发布请求不接受 `evaluationGate` 字段。为兼容旧前端，响应暂保留已弃用的 `evaluationGateWarnings`，值恒为 `[]`；旧门槛绑定已清理且不能重新配置，历史批次及结果保留。归档不再返回 `suite_in_use`，仍检查管理权限和 `If-Match`；前端无需提供解绑流程。
+使用[评测管理 API 的发布与恢复端点](../reference/admin-evaluations.md#agent-发布)。归档仍检查管理权限和 `If-Match`，无需提供解绑流程。
 
-任一属于该 Agent 且未撤销的 Revision（草稿或已发布）均可成为当前 Revision。服务端在 Definition 行锁内以不可逆的撤销事实拒绝已撤销 Revision。停用后可重新发布仍保留在指针上的未撤销版本；撤销当前版本后不自动回退，但可以人工确认发布同 Agent 的另一未撤销版本。前端仅在 Definition 为 `published` 且指针指向该 Revision 时，将它标为当前线上版本。将已发布 Revision 再次设为当前版本时，发布审计 `reason` 记录“重新发布历史版本：第 N 版”。
+发布普通 Agent 时可确认选择同 Agent 的任一未撤销历史版本或草稿；停用后仍可发布。对已撤销的 Definition 则应提供单独的恢复操作，由操作者选择未撤销版本并确认，不发普通发布请求。前端仅在 Definition 为 `published` 且指针指向该 Revision 时，将它标为当前线上版本。
 
 最近评测结果只供发布确认参考，不参与发布判定。用批次接口的 `definitionId`、`revisionId` 服务端过滤获取目标版本的最新批次；若无法确认相关评测集均已覆盖，显示“未查到”，不推断“从未评测”。确认不等待查询结束，也不因查询失败而禁用。错误展示仅使用现有错误码和 message，不新增诊断字段。
 

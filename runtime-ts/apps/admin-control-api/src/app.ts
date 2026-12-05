@@ -474,6 +474,9 @@ export function createAdminControlApiApp(
       notFound: () => {
         throw new AdminControlApiFailure("not_found");
       },
+      forbidden: () => {
+        throw new AdminControlApiFailure("forbidden");
+      },
     });
   }
   if (dependencies.independentEvaluations || dependencies.agents) {

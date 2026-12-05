@@ -31,9 +31,11 @@
 
 ## Agent 发布
 
-`POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish` 需要有效平台 `admin` 或 `operator` 权限、`Idempotency-Key`，正文只含 `expectedGeneration`。成功返回 Agent 定义；同键重试同一请求返回原发布结果，不再次发布。同一键用于不同请求或并发版本冲突返回 `409 CONFLICT`。未撤销的历史 Revision 可以重新发布，即使 Agent 已停用或当前版本已撤销。
+`POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish` 需要有效平台 `admin` 或 `operator` 权限、`Idempotency-Key`，正文只含 `expectedGeneration`。成功返回 Agent 定义；同键重试同一请求返回原发布结果，不再次发布。同一键用于不同请求或并发版本冲突返回 `409 CONFLICT`。停用后仍可发布同一 Agent 未撤销的版本。对 `revoked` Definition 发起新的普通发布请求返回 `409 AGENT_REVOKED`，此前已保存的草稿和已发布的历史版本也不例外。
 
-评测只作参考，不阻断发布；不再提供门槛配置与预检接口。归档无需解绑。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
+`POST /v1/admin/control/agent-definitions/:definitionId/restore` 使用同样的会话权限和 `Idempotency-Key`，正文为 `{ revisionId, expectedGeneration }`。未认证返回 `401 UNAUTHORIZED`，已认证但权限不足返回 `403 FORBIDDEN`。Definition 不存在返回 `404 NOT_FOUND`；目标 Revision 不存在、不属于该 Agent 或已撤销时返回 `400 INVALID_REQUEST`，可恢复的目标包括未撤销的草稿和已发布的历史版本。成功返回 `200`，`data` 为 `status: "published"` 且 `currentRevisionId` 指向目标版本的 Agent 定义。并发 generation 或跨命令复用幂等键返回 `409 CONFLICT`；generation 匹配但 Definition 未撤销时返回 `409 AGENT_NOT_REVOKED`。恢复仅重新上线 Definition，审计动作为 `restored`，不会解除旧版本的撤销。
+
+评测只作参考，不阻断发布或恢复；不再提供门槛配置与预检接口。归档无需解绑。发布判定与锁边界见 [Agent 定义架构](../architecture/agent-definition.md#发布与评测参考)。
 
 ## 真实 Thread 导入与受保护附件副本
 

@@ -100,6 +100,7 @@ export interface AgentDefinitionAdminRepositoryPort
     AgentDefinitionRepositoryPort,
     "createDraft" | "createDraftRevision" | "publish" | "deactivate" | "revoke"
   > {
+  restore(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
   validateImport(
     actorUserId: string,
     configuration: {

@@ -50,6 +50,24 @@ describe("后台控制 Web API", () => {
     );
   });
 
+  it("恢复 Agent 发送目标版本、generation 与幂等键", async () => {
+    const input = { revisionId: "revision_example", expectedGeneration: 4 };
+    const published = {
+      id: "agent_example",
+      status: "published",
+      currentRevisionId: input.revisionId,
+      generation: 5,
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ data: published }));
+    const api = new AdminControlApi(fetcher, "/v1/admin/control", () => "restore-key-0001");
+    await expect(api.restoreAgentDefinition(published.id, input)).resolves.toEqual(published);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      "/v1/admin/control/agent-definitions/agent_example/restore",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(input) }),
+    );
+    expect(requestKeys(fetcher)).toEqual(["restore-key-0001"]);
+  });
+
   it("Agent 权限探针使用无缓存只读请求并传递取消信号", async () => {
     const permissions = { canRead: true, canWrite: false, canPublish: false };
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ data: permissions }));

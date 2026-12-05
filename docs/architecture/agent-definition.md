@@ -28,7 +28,9 @@ Harness 只影响模型行为，不是权限边界。工具可用范围仍由 Re
 
 ## 发布与评测参考
 
-发布和撤销锁同一 AgentDefinition 行，并按 `generation` 校验并发写入。发布只接受属于该 Agent 且无不可逆撤销事实的 Revision，并重新检查模型、Skill、工具等引用。撤销当前版本会使 Agent 下线，不自动回退。操作者可确认发布另一个未撤销版本；停用后也可确认重新发布原线上版本。成功时当前指针、审计和幂等事实一起提交，不改写旧 Revision 正文或版本号。
+普通发布可选择本 Agent 任一未撤销 Revision（草稿或已发布的历史版本），也可在停用后重新发布原线上版本。撤销当前版本会使 Definition 进入 `revoked`、Agent 下线，不自动回退；此时只有独立的恢复操作可以重新上线，并且必须选择该 Agent 另一未撤销版本。恢复只改变 Definition 的状态与当前版本，不移除任何 Revision 撤销事实，不恢复已停止的 Run。
+
+发布、恢复和撤销共用 Definition 行锁与 `generation` 栅栏。持久层在锁内拒绝不可逆的 Revision 撤销事实，发布和恢复都重新检查模型、Skill、工具等引用。成功时状态、当前指针、审计和幂等事实一起提交，不改写旧 Revision 正文或版本号。恢复记录 `restored`，而不是 `published`；幂等回执只返回原结果，不再次改变状态。
 
 评测不限制发布。确认界面可以引用目标 Revision 的最近评测批次；缺少、未通过或未完成的评测不改变发布判定。发布门槛已下线：活动绑定不再保存，历史配置和发布审计仍保留。不提供门槛配置或预检接口。见[评测管理 API](../reference/admin-evaluations.md#agent-发布)。
 
@@ -41,7 +43,7 @@ Harness 只影响模型行为，不是权限边界。工具可用范围仍由 Re
 - `platform_default` 模型和工具仍由平台配置控制。显式固定模型使用 `providerKey + providerRevision + modelId` 精确引用；解析必须命中对应已保存 Revision 和模型条目，否则失败关闭，绝不退回 active 或平台默认模型。显式内置工具清单只保留平台允许且实际存在的工具；子 Agent 还受父 Agent 的委派边界约束；外部工具默认不下放，显式授权持久化精确 `toolVersionId`，恢复与 Worker 重启不变。跨 Run 复用时仅保留新 Run 快照仍包含的同一版本，不按工具名换绑。Operator 指令来自快照，Revision 摘要只进入 Prompt 审计和恢复身份，不进入模型可见前缀。
 - Agent 自带 Skill 的精确版本引用随 Agent 快照固定，并按 Revision 的 `includeTenantSkills` 合并为该 Run 的可调用目录；冲突裁决与失败语义见 [Skill Runtime](skill-runtime.md#run-快照)。长期记忆支持显式开关或跟随平台设置；默认 Agent 的新 Revision 跟随平台，兼容改造前的平台记忆行为。Sandbox 的 `kill` 不允许暂停或交接，但 `pause` 不扩大平台的保留权限。
 - `sandboxTemplateId` 当前没有执行装配；快照出现非默认模板引用时以 `AGENT_CONFIGURATION_UNSUPPORTED` 失败关闭，不静默使用默认模板。
-- 外部工具白名单由后台选择视图提供，Agent Revision 写入和发布时重新校验引用仍指向已发布且未撤销的匹配类型版本，并拒绝模型工具名重复。Worker 按 Run 快照授权读取精确版本与凭据，在 Worker 内解密后装配 Session；执行经过 Tool Router，不在运行时重新发现工具或换绑版本。
+- 外部工具白名单由后台选择视图提供，保存草稿、发布和恢复时重新校验 Agent Revision 的引用仍指向已发布且未撤销的匹配类型版本，并拒绝模型工具名重复。Worker 按 Run 快照授权读取精确版本与凭据，在 Worker 内解密后装配 Session；执行经过 Tool Router，不在运行时重新发现工具或换绑版本。
 - Worker 只在当前 Tenant/Run 的 Agent 快照作用域内读取额外的模型配置版本；端口不写运行快照，不读取其他未发布配置。模型条目必须已启用，且凭据必须能用 Worker 的平台密钥解密。引用缺失、不匹配或凭据不可用时，Worker 在创建模型 Session 前以 `PROVIDER` 失败，不使用 active 或部署模型。
 
 ## 客户端工具配置

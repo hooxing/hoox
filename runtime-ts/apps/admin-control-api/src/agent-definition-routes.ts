@@ -1,5 +1,6 @@
-import { validateAgentRevisionContent } from "@hoox/domain";
 import { createHash } from "node:crypto";
+import { EvaluationRedesignError } from "@hoox/admin-control";
+import { validateAgentRevisionContent } from "@hoox/domain";
 import {
   AgentDefinitionAccessError,
   type AgentDefinitionAdminRepositoryPort,
@@ -8,24 +9,29 @@ import {
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
+  AdminAgentDefinitionConflictSchema,
   AdminAgentDefinitionListSchema,
   type AdminAgentGeneration,
   AdminAgentGenerationSchema,
   AdminAgentRevisionHistorySchema,
   type AdminCreateAgentDefinition,
   AdminCreateAgentDefinitionSchema,
+  type AdminRestoreAgentDefinition,
+  AdminRestoreAgentDefinitionResponseSchema,
+  AdminRestoreAgentDefinitionSchema,
   type AdminRevokeAgentRevision,
   AdminRevokeAgentRevisionSchema,
   type AdminSaveAgentRevision,
   AdminSaveAgentRevisionSchema,
+  AgentConfigurationError,
+  AgentConfigurationImportRequestSchema,
   AgentDefinitionDtoSchema,
   AgentDefinitionResponseSchema,
   AgentRevisionDtoSchema,
-  AgentConfigurationError,
-  AgentConfigurationImportRequestSchema,
+  createAdminAgentDefinitionStateError,
+  IdSchema,
   parseAgentConfiguration,
   serializeAgentConfiguration,
-  IdSchema,
   successEnvelopeSchema,
 } from "@hoox/protocol";
 import { type TSchema, Type } from "@sinclair/typebox";
@@ -49,10 +55,12 @@ export function registerAgentDefinitionRoutes(
     requireJson: (request: FastifyRequest) => void;
     idempotencyKey: (request: FastifyRequest) => string;
     notFound: () => never;
+    forbidden: () => never;
     responseSchemas: (schema: object) => object;
   },
 ): void {
-  const { actor, success, requireJson, idempotencyKey, notFound, responseSchemas } = helpers;
+  const { actor, success, requireJson, idempotencyKey, notFound, forbidden, responseSchemas } =
+    helpers;
   const response = (schema: TSchema) => responseSchemas(successEnvelopeSchema(schema));
   const json = async (request: FastifyRequest) => requireJson(request);
   const command = async (request: FastifyRequest) => ({
@@ -307,6 +315,41 @@ export function registerAgentDefinitionRoutes(
         ...request.body,
       });
       return reply.code(201).send(success(request, result));
+    },
+  );
+  app.post<{ Params: DefinitionPath; Body: AdminRestoreAgentDefinition }>(
+    `${base}/:definitionId/restore`,
+    {
+      preValidation: json,
+      schema: {
+        params: definitionPath,
+        body: AdminRestoreAgentDefinitionSchema,
+        response: {
+          ...response(AdminRestoreAgentDefinitionResponseSchema),
+          409: AdminAgentDefinitionConflictSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const context = await command(request);
+      try {
+        return success(
+          request,
+          await agents.restore({
+            ...context,
+            ...request.params,
+            ...request.body,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof AgentDefinitionAccessError) return forbidden();
+        if (error instanceof EvaluationRedesignError && error.code === "NOT_FOUND")
+          return notFound();
+        if (!(error instanceof PersistenceError) || error.code !== "AGENT_NOT_REVOKED") throw error;
+        return reply
+          .code(409)
+          .send(createAdminAgentDefinitionStateError(String(request.id), error.code));
+      }
     },
   );
   app.post<{ Params: DefinitionPath; Body: AdminAgentGeneration }>(

@@ -12,6 +12,7 @@ import {
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
+import { shellSingleQuote } from "./shell-quote.js";
 
 const RESOURCE_ROOT = "/resources";
 const DEFAULT_MAX_FILES = 512;
@@ -660,10 +661,6 @@ function positiveLimit(value: number | undefined, fallback: number, name: string
 
 function sha256(value: Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 function chunks<T>(values: readonly T[], size: number): readonly (readonly T[])[] {

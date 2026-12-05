@@ -2,6 +2,7 @@
 import { parseAttachmentFactSection } from "@hoox/protocol/attachment-facts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { UserInputAttachmentReference } from "./ports.js";
+import { shellSingleQuote } from "./shell-quote.js";
 
 export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
@@ -76,10 +77,6 @@ export async function probeResourceFilesystemDataPlane(
   return [70, 71, 72, 75].includes(result.exitCode)
     ? { outcome: "missing", category }
     : { outcome: "failed", category };
-}
-
-export function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 export async function prepareHistoryEntrypoints(

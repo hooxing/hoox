@@ -42,7 +42,7 @@ describe("Hoox 项目身份契约", () => {
 
     const sandboxManifest = readJson("runtime-ts/packages/sandbox/package.json");
     expect(sandboxManifest.dependencies).toMatchObject({ "@cubesandbox/sdk": "workspace:*" });
-    expect(readText("runtime-ts/packages/sandbox/src/config.ts")).toContain("CUBESANDBOX_API_URL");
+    expect(readText("runtime-ts/packages/sandbox/src/smoke-env.ts")).toContain("CUBESANDBOX_API_URL");
   });
 
   it("第一方协议、浏览器偏好、运行时和制品属性使用 Hoox", () => {

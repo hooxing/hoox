@@ -46,10 +46,6 @@ import {
   ControlAuditListSuccessEnvelopeSchema,
   type ControlRevisionPath,
   ControlRevisionPathSchema,
-  type CreateMemoryProviderDraftRequest,
-  CreateMemoryProviderDraftRequestSchema,
-  type CreateModelProviderDraftRequest,
-  CreateModelProviderDraftRequestSchema,
   createErrorEnvelope,
   ErrorEnvelopeSchema,
   IdentityAdminConfigurationSuccessEnvelopeSchema,
@@ -149,8 +145,6 @@ type ControlServiceContract = Pick<
   | "listAudits"
   | "listUsers"
   | "updateUserStatus"
-  | "createModelDraft"
-  | "createMemoryDraft"
   | "saveModelConfiguration"
   | "saveMemoryConfiguration"
   | "saveRuntimeSettingsConfiguration"
@@ -691,23 +685,6 @@ export function createAdminControlApiApp(
       );
     },
   );
-  app.post<{ Body: CreateModelProviderDraftRequest }>(
-    "/v1/admin/control/model-providers",
-    {
-      schema: {
-        body: CreateModelProviderDraftRequestSchema,
-        response: responseSchemas(ModelProviderRevisionSuccessEnvelopeSchema),
-      },
-    },
-    async (request) => {
-      requireJson(request);
-      const userId = await actor(request);
-      return success(
-        request,
-        await dependencies.control.createModelDraft(mutationContext(request, userId), request.body),
-      );
-    },
-  );
   app.post<{ Params: PlatformUserPath; Body: UpdatePlatformUserStatusRequest }>(
     "/v1/admin/control/users/:userId/status",
     {
@@ -727,26 +704,6 @@ export function createAdminControlApiApp(
           status: request.body.status,
           ...(request.body.reason === undefined ? {} : { reason: request.body.reason }),
         }),
-      );
-    },
-  );
-  app.post<{ Body: CreateMemoryProviderDraftRequest }>(
-    "/v1/admin/control/memory-providers",
-    {
-      schema: {
-        body: CreateMemoryProviderDraftRequestSchema,
-        response: responseSchemas(MemoryProviderRevisionSuccessEnvelopeSchema),
-      },
-    },
-    async (request) => {
-      requireJson(request);
-      const userId = await actor(request);
-      return success(
-        request,
-        await dependencies.control.createMemoryDraft(
-          mutationContext(request, userId),
-          request.body,
-        ),
       );
     },
   );

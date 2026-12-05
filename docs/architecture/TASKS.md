@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | H1 · 完成（第二轮批次一） | 扫描发现 Plan、Artifact、Sandbox 领域工厂与转换、协议 schema、protocol-mapper 导出无运行路径；文档把 Plan／Sandbox 规则描述为领域事实 | 只去导出／删除定义并同步文档 → 删除定义，去掉不再存在的导出、barrel 转发与文档描述；被测试引用的死代码连同对应测试一起删除 | 无运行路径，行为不变；低／中 |
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |
-| H2 · 待主人确认（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 待主人确认是否取消 operator 通过旧接口创建草稿的能力 | 权限面与兼容性；S／中 |
+| H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
 | H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
 | H5 · 待开工（第二轮批次四） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 待批次四确认，需黄金 prompt 测试 | 模型可见字节必须不变；M／中 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |

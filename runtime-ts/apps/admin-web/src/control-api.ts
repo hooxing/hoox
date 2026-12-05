@@ -22,8 +22,6 @@ import type {
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
   ControlAuditEventDto,
-  CreateMemoryProviderDraftRequest,
-  CreateModelProviderDraftRequest,
   CreateRuntimeSettingsDraftRequest,
   IdentityAdminConfigurationDto,
   MemoryProviderRevisionDto,
@@ -584,14 +582,6 @@ export class AdminControlApi {
     });
   }
 
-  createModelDraft(input: CreateModelProviderDraftRequest): Promise<ModelProviderRevisionDto> {
-    return this.request("/model-providers", { method: "POST", body: JSON.stringify(input) });
-  }
-
-  createMemoryDraft(input: CreateMemoryProviderDraftRequest): Promise<MemoryProviderRevisionDto> {
-    return this.request("/memory-providers", { method: "POST", body: JSON.stringify(input) });
-  }
-
   createRuntimeSettingsDraft(
     input: CreateRuntimeSettingsDraftRequest,
   ): Promise<RuntimeSettingsRevisionDto> {
@@ -692,8 +682,6 @@ export type AdminControlApiContract = Pick<
   | "updateUserStatus"
   | "saveModelConfiguration"
   | "saveMemoryConfiguration"
-  | "createModelDraft"
-  | "createMemoryDraft"
   | "createRuntimeSettingsDraft"
   | "saveRuntimeSettingsConfiguration"
   | "probe"

@@ -148,8 +148,6 @@ function fixture(
       conversationCount: 2,
       runCount: 5,
     })),
-    createModelDraft: vi.fn(async () => modelRevision),
-    createMemoryDraft: vi.fn(),
     saveModelConfiguration: vi.fn(async () => ({ ...modelRevision, status: "active" as const })),
     saveMemoryConfiguration: vi.fn(),
     saveRuntimeSettingsConfiguration: vi.fn(),
@@ -1011,26 +1009,28 @@ describe("后台控制 API", () => {
     await app.close();
   });
 
-  it("写操作要求 JSON 和幂等键，actor 只来自认证主体", async () => {
+  it("已移除的模型与记忆草稿 POST 路由返回 404 且不调用控制面", async () => {
     const { app, control } = fixture();
-    const { credentialConfigured: _credentialConfigured, ...configuration } =
-      modelRevision.configuration;
-    const response = await app.inject({
-      method: "POST",
-      url: "/v1/admin/control/model-providers",
-      headers: {
-        authorization: "Bearer admin",
-        "content-type": "application/json",
-        "idempotency-key": "control-create-0001",
-      },
-      payload: { ...configuration, apiKey: "write-only-model-key" },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(control.createModelDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ actorUserId: "user_admin", idempotencyKey: "control-create-0001" }),
-      expect.not.objectContaining({ reason: expect.anything() }),
-    );
-    expect(response.body).not.toContain("apiKey");
+    for (const url of ["/v1/admin/control/model-providers", "/v1/admin/control/memory-providers"]) {
+      const response = await app.inject({
+        method: "POST",
+        url,
+        headers: {
+          authorization: "Bearer admin",
+          "content-type": "application/json",
+          "idempotency-key": "control-create-0001",
+        },
+        payload: { apiKey: "write-only-key" },
+      });
+      expect(response.statusCode).toBe(404);
+    }
+    expect(control.saveModelConfiguration).not.toHaveBeenCalled();
+    expect(control.saveMemoryConfiguration).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("写路由的幂等键与认证头在解析前被拒绝且不调用控制面", async () => {
+    const { app, control } = fixture();
     for (const headers of [
       {
         authorization: "Bearer admin",
@@ -1050,13 +1050,14 @@ describe("后台控制 API", () => {
     ]) {
       const rejected = await app.inject({
         method: "POST",
-        url: "/v1/admin/control/model-providers",
+        url: "/v1/admin/control/users/user_customer/status",
         headers,
-        payload: { ...configuration, apiKey: "placeholder-key" },
+        payload: { status: "disabled" },
       });
       expect(rejected.statusCode).toBe(400);
       expect(rejected.json().error.code).toBe("INVALID_REQUEST");
     }
+    expect(control.updateUserStatus).not.toHaveBeenCalled();
     await app.close();
   });
 
@@ -1294,7 +1295,6 @@ describe("后台控制 API", () => {
       expect.objectContaining({ actorUserId: "user_admin" }),
       payload,
     );
-    expect(control.createModelDraft).not.toHaveBeenCalled();
     expect(control.publish).not.toHaveBeenCalled();
     const { expectedGeneration: _expectedGeneration, ...invalid } = payload;
     const rejected = await app.inject({
@@ -1353,7 +1353,6 @@ describe("后台控制 API", () => {
       }),
     );
     expect(control.probe).not.toHaveBeenCalled();
-    expect(control.createMemoryDraft).not.toHaveBeenCalled();
     await app.close();
   });
   it("探测路由只传递已读取 revision，不接受客户端伪造配置", async () => {
@@ -1377,26 +1376,6 @@ describe("后台控制 API", () => {
         expectedVersionToken: 1,
       }),
     );
-    await app.close();
-  });
-
-  it("把领域层配置校验失败稳定映射为 400", async () => {
-    const { app, control } = fixture();
-    const { credentialConfigured: _credentialConfigured, ...configuration } =
-      modelRevision.configuration;
-    control.createModelDraft.mockRejectedValueOnce(new TypeError("Provider 地址必须使用 HTTPS"));
-    const response = await app.inject({
-      method: "POST",
-      url: "/v1/admin/control/model-providers",
-      headers: {
-        authorization: "Bearer admin",
-        "content-type": "application/json",
-        "idempotency-key": "control-create-0002",
-      },
-      payload: { ...configuration, apiKey: "write-only-model-key" },
-    });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe("Provider 地址必须使用 HTTPS");
     await app.close();
   });
 

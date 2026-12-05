@@ -180,10 +180,20 @@ export function parseStrictEnvironment<TFields extends EnvironmentFields>(
 }
 
 /** 只读取显式声明的键，宿主 PATH/CI 等变量不进入严格应用配置。 */
+const retiredThreadV2EnvironmentKeys = Object.freeze([
+  "THREAD_SERIAL_QUEUE_V2_ENABLED",
+  "THREAD_CONTEXT_V2_WRITE_ENABLED",
+  "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+  "THREAD_CONTEXT_V2_READ_ENABLED",
+  "THREAD_INPUT_ROUTING_V2_ENABLED",
+]);
+
 export function selectDeclaredEnvironment(
   source: NodeJS.ProcessEnv,
   keys: readonly string[],
 ): Readonly<Record<string, string | undefined>> {
+  const retiredKey = retiredThreadV2EnvironmentKeys.find((key) => source[key] !== undefined);
+  if (retiredKey !== undefined) throw new Error(`RETIRED_ENVIRONMENT:${retiredKey}`);
   const selected: Record<string, string | undefined> = { RUNTIME_ENV: source.RUNTIME_ENV };
   for (const key of keys) selected[key] = source[key];
   return Object.freeze(selected);

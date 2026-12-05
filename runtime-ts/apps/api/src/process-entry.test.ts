@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseThreadCursorSigningKeys } from "./development-assembly.js";
-import { parseApiProcessEnvironment, startApiProcess } from "./process-entry.js";
+import {
+  parseApiProcessEnvironment,
+  selectApiProcessEnvironment,
+  startApiProcess,
+} from "./process-entry.js";
 
 function productionEnvironment(): Record<string, string> {
   return {
@@ -95,13 +99,18 @@ describe("API 进程入口", () => {
       }),
     ).toThrow("UNKNOWN:WEBHOOK_SECRET_ENCRYPTION_KEY");
   });
-  it("统一输入环境键已退役，不再登记", () => {
-    expect(() =>
-      parseApiProcessEnvironment({
-        ...productionEnvironment(),
-        THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-      }),
-    ).toThrow("UNKNOWN:THREAD_INPUT_ROUTING_V2_ENABLED");
+  it("所有已退役的 Thread V2 环境键都会在进程选择时被拒绝", () => {
+    for (const key of [
+      "THREAD_SERIAL_QUEUE_V2_ENABLED",
+      "THREAD_CONTEXT_V2_WRITE_ENABLED",
+      "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+      "THREAD_CONTEXT_V2_READ_ENABLED",
+      "THREAD_INPUT_ROUTING_V2_ENABLED",
+    ]) {
+      expect(() =>
+        selectApiProcessEnvironment({ ...productionEnvironment(), [key]: "false" }),
+      ).toThrow(`RETIRED_ENVIRONMENT:${key}`);
+    }
   });
 
   it("production 在解析最早边界拒绝继承的 Node TLS/代理覆盖", () => {

@@ -11,7 +11,7 @@
 - 验证：`corepack pnpm format:check`、`lint`（仅既有警告，无错误）、`typecheck`、`deps:check` 通过；本批 17 个改动文件经 `biome check`（含 import 整理，复审后修正 7 个文件的导入顺序）无诊断。
 ## C7：P3 统一输入唯一化（2026-12-04）
 
-- 退役 `THREAD_INPUT_ROUTING_V2_ENABLED`；API 写入装配始终开放 `/inputs` 与回执读取，Worker 安全点始终处理 steer。Web 不再改投 `/runs` 或合成回执，发送失败保留草稿。公开 `/runs` 仍走同一 FIFO。
+- 退役 `THREAD_INPUT_ROUTING_V2_ENABLED`；API 写入装配始终开放 `/inputs` 与回执读取，Worker 安全点始终处理 steer。Web 不再改投 `/runs` 或合成回执，发送失败保留草稿。公开 `/runs` 仍走同一 FIFO；所有已退役 Thread V2 环境键在进程选择配置时拒绝，持久层不再装配非队列 `runSetup` 写入口。
 - 真实 PostgreSQL HTTP 覆盖同键回执重放、异载荷冲突与真实资源 404；Agent 改绑后 follow-up 保持 FIFO。环境样例不再登记已退役键；不改迁移。
 
 ## C7：P2 Context 唯一化（2026-12-04）

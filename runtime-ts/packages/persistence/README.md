@@ -6,7 +6,7 @@ Resource Library 已增加 PostgreSQL 目录与显式提升提交：生产装配
 
 ## Run Worker PostgreSQL 约束
 
-- API/调度器先用 `PgRunExecutionSetup` 写入不可变执行 scope、输入和初始 RolloutProjection；Worker 只能通过 `PgExecutionPersistence` claim；
+- Run 创建统一通过队列写入 scope、输入与初始 RolloutProjection；Worker 只能通过 `PgExecutionPersistence` claim；
 - 初始化重放会锁行并逐字段核对，不同内容返回 `conflict`；waiting 回答必须同时提供预期 Run version 与旧回答；
 - claim 同时创建 ExecutionAttempt、Run claim 与 Workspace lease，租约和所有发生时间只使用数据库时钟；
 - `mutate` 在一个 SERIALIZABLE 事务内处理事件、EffectInvocation、Outbox、Projection、WorkspaceRevision、Run/Attempt 与不可变 receipt；

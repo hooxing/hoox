@@ -39,7 +39,7 @@ import { PgResourceUploadRepository } from "./pg-resource-upload.js";
 import { PgRunDispatchCreation, PgRunDispatchOutbox } from "./pg-run-dispatch.js";
 import { PgRunEventWakeListener } from "./pg-run-event-wake.js";
 import { PgRunFeedbackRepository } from "./pg-run-feedback.js";
-import { PgExecutionPersistence, PgRunExecutionSetup } from "./pg-run-worker-state.js";
+import { PgExecutionPersistence } from "./pg-run-worker-state.js";
 import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
@@ -76,7 +76,6 @@ export interface PersistenceRuntime {
   readonly archiveThread: ArchiveThreadCommandPort;
   readonly renamePersonalThread: RenamePersonalThreadCommandPort;
   readonly execution: PgExecutionPersistence;
-  readonly runSetup: PgRunExecutionSetup;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly runDispatchOutbox: PgRunDispatchOutbox;
   readonly resourceCatalog: ResourceCatalog;
@@ -441,7 +440,6 @@ export function createPersistenceRuntime(
     archiveThread: new PgArchiveThreadCommand(pool),
     renamePersonalThread: new PgRenamePersonalThreadCommand(pool),
     execution: new PgExecutionPersistence(pool),
-    runSetup: new PgRunExecutionSetup(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool),
     runDispatchOutbox: new PgRunDispatchOutbox(pool),
     resourceCatalog: new PgResourceCatalog(pool),

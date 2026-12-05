@@ -437,13 +437,13 @@ describe("Agent Worker 进程入口", () => {
     });
   });
 
-  it("统一输入环境键已退役，不再登记", () => {
+  it("已退役的 Thread V2 环境键在 Worker 进程选择时被拒绝", () => {
     expect(() =>
-      parseWorkerProcessEnvironment({
+      selectWorkerProcessEnvironment({
         ...productionEnvironment(),
-        THREAD_INPUT_ROUTING_V2_ENABLED: "true",
+        THREAD_CONTEXT_V2_READ_ENABLED: "false",
       }),
-    ).toThrow("UNKNOWN:THREAD_INPUT_ROUTING_V2_ENABLED");
+    ).toThrow("RETIRED_ENVIRONMENT:THREAD_CONTEXT_V2_READ_ENABLED");
   });
 
   it("Thread Sandbox reuse 默认开启且策略参数可配置", () => {

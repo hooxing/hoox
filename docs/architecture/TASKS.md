@@ -445,8 +445,8 @@
 
 1. 问题与受益者：维护领域与协议契约的开发者。门禁此前把测试引用计为使用，测试保活的死规则与死契约不会被拦下；同名标识符也会让无导入的导出被误判为使用。
 2. 依据：以 `git grep` 与门禁输出核实。`admin-web` 的 `ControlApi.deactivate` 与 domain 的 `deactivateAgentDefinition` 同名；改用导入解析后，生产中无导入的 domain 函数不再被放行。协议层残留的 `*Dto` 别名、`CreateAgentDefinitionRequestSchema` 与两处 `serviceName` 经确认无生产引用。
-3. 代价与风险：门禁读取 TypeScript AST，新增 `typescript` 依赖（已在根目录）；白名单为 23 项，每项写明理由，其中授权与租约相关项标注“需核对”。风险是误报；通过 `tests/unused-exports.test.ts` 的 19 个用例覆盖。
+3. 代价与风险：门禁读取 TypeScript AST，新增 `typescript` 依赖（已在根目录）；白名单初始 23 项，每项写明理由；#233、#234 合并后剩余 10 项，其中授权与租约相关项标注“需核对”。风险是误报；通过 `tests/unused-exports.test.ts` 的 19 个用例覆盖。
 4. 更省的办法：只扩大测试引用的排除而不解析导入，不能修复同名漏报；把领域或协议整体加入白名单则失去门禁意义。持久层暂不纳入规则二，其导出多为测试夹具，需单独评估。
 5. 不做的后果：domain 与 protocol 的死规则和死契约会随测试一起保活，下次开发者仍会误以为它们在生产中使用。
 
-结论：删除无生产引用的协议别名、死 schema 与两处 `serviceName`；授权（成员、租约、Agent 发布、平台角色）、测试接缝与公开 SDK 类型进白名单，见[进展记录](PROGRESS.md#第三轮批次二零引用门禁补强r3-s1)。
+结论：删除无生产引用的协议别名、死 schema 与两处 `serviceName`；授权（租约、平台角色）、测试接缝与公开 SDK 类型进白名单（成员与 Agent 发布链随 #233、#234 删除），见[进展记录](PROGRESS.md#第三轮批次二零引用门禁补强r3-s1)。

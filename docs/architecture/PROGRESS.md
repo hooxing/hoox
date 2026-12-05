@@ -353,10 +353,10 @@
 - 台账：报告中 H5 的“待开工”残留在 `origin/main` 上已改为完成，本批不再改动。
 ## 第三轮批次二：零引用门禁补强（R3-S1，2026-12-05）
 
-- 以 `origin/main@616bc402` 为基线（#229、#231 已合并；#233、#234 未合并，#234 的成员规则删除与白名单有重叠，合并后按门禁提示移除对应项）。
+- 以 `origin/main@616bc402` 为基线开工；合并前 #233（删除 Agent 发布链）与 #234（删除成员规则与 createTeamTenant）先后合并，rebase 后门禁按白名单失效规则报告 13 项，已移除。
 - 门禁改为 TypeScript AST 解析的引用图：导入绑定须真正被使用，经包入口与 barrel 的 `export *` 解析回定义；命名空间导入按成员计，`import("…").Name` 只计具名导出，动态 `import()` 与整体持有命名空间的生产文件保守地视为使用全部导出。规则二仅适用于 `domain` 与 `protocol`：不能由生产根到达、且只被测试文件或不可达代码引用即失败。其他包仍只要求存在引用。持久层暂不纳入规则二，其导出多为测试夹具，需单独评估。
 - 删除：protocol 中 24 个无引用的 `*Dto` 类型别名，`CreateAgentDefinitionRequestSchema` 及其两处测试断言（无任何路由使用），`agent-worker` 与 `scheduler` 入口中无引用的 `serviceName`。
-- 白名单 23 项，每项写明理由。标注“需核对”的授权相关项：Agent 发布链（`publishAgentRevision` 与其依赖的类型和构造函数）、工作区写入租约（`acquire/renew/release/expireWorkspaceLease`、`prepareWorkspaceRevision`）、团队成员授予与撤销（`createMembership`、`revokeMembership`、`revokeMembershipForTeamDissolution`）、平台角色（`SkillPlatformRoleSchema`、`SkillPlatformRole`）。测试接缝：`createTeamTenant`、`EXTERNAL_TOOL_LIMITS`。契约：`EvaluationCaseFileCommitHeadersSchema`（测试断言 commit 必须有幂等键，而生产 `importCaseFile` 路由使用可选幂等键的 `CaseFileHeaders`，两者不一致，需后续统一）。公开 SDK：`ErrorEnvelope`。
+- 白名单初始 23 项，每项写明理由；#233、#234 合并后剩余 10 项。标注“需核对”的授权相关项：工作区写入租约（`acquire/renew/release/expireWorkspaceLease`、`prepareWorkspaceRevision`）、平台角色（`SkillPlatformRoleSchema`、`SkillPlatformRole`）。测试接缝：`EXTERNAL_TOOL_LIMITS`。契约：`EvaluationCaseFileCommitHeadersSchema`（测试断言 commit 必须有幂等键，而生产 `importCaseFile` 路由使用可选幂等键的 `CaseFileHeaders`，两者不一致，需后续统一）。公开 SDK：`ErrorEnvelope`。
 - 测试：`tests/unused-exports.test.ts` 覆盖仅测试引用失败、同名碰撞仍失败、barrel 与命名空间解析、类型导入、死代码链、白名单放行与失效、缺少理由失败；仓库全量扫描用例放宽为 60 秒（全仓解析 AST，并行全量测试时超过默认 5 秒）。
 - 门禁读取 `packages/*` 与 `apps/*` 的 `package.json` 解析裸包名，`types` 指向 `dist` 时优先回退到同名 `src`，结果不依赖本地是否已构建。
 - 验证：见 PR 描述；`typecheck`、`unused-exports:check`、`deps:check`、`format:check`、`lint` 与 `tests/unused-exports.test.ts` 通过。

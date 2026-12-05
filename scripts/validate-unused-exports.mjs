@@ -49,60 +49,6 @@ const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo"
  */
 export const unusedExportAllowlist = Object.freeze([
   Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentDefinitionStatus",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentRevisionStatus",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentDefinitionData",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentDefinition",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentRevisionData",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "AgentRevision",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "createAgentDefinition",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "createAgentRevision",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/agent-definition.ts",
-    name: "publishAgentRevision",
-    reason:
-      "仅服务于 publishAgentRevision 的 Agent 定义/修订领域规则；发布属于授权语义，需核对持久层 SQL 等价保护后再决定删除（需核对）",
-  }),
-  Object.freeze({
     path: "runtime-ts/packages/domain/src/content.ts",
     name: "acquireWorkspaceLease",
     reason:
@@ -131,30 +77,6 @@ export const unusedExportAllowlist = Object.freeze([
     name: "prepareWorkspaceRevision",
     reason:
       "工作区修订准备属于写入授权链路的一部分，与租约规则一并需核对持久层等价保护（需核对）。目前仅由测试夹具与测试文件引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/identity.ts",
-    name: "createMembership",
-    reason:
-      "团队成员授予、撤销与解散撤销规则属于授权语义；生产成员写入在持久层 SQL 中，需核对等价保护（需核对）。与未合并的 #234 删除范围重叠，#234 合并后按门禁提示移除",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/identity.ts",
-    name: "revokeMembership",
-    reason:
-      "团队成员授予、撤销与解散撤销规则属于授权语义；生产成员写入在持久层 SQL 中，需核对等价保护（需核对）。与未合并的 #234 删除范围重叠，#234 合并后按门禁提示移除",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/identity.ts",
-    name: "revokeMembershipForTeamDissolution",
-    reason:
-      "团队成员授予、撤销与解散撤销规则属于授权语义；生产成员写入在持久层 SQL 中，需核对等价保护（需核对）。与未合并的 #234 删除范围重叠，#234 合并后按门禁提示移除",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/domain/src/identity.ts",
-    name: "createTeamTenant",
-    reason:
-      "测试接缝：集成测试与领域测试用它构造团队租户夹具；生产团队创建走持久层。与未合并的 #234 范围重叠，#234 合并后按门禁提示核对移除",
   }),
   Object.freeze({
     path: "runtime-ts/packages/domain/src/external-tool.ts",

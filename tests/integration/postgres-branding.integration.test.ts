@@ -247,7 +247,7 @@ describe("PostgreSQL 平台品牌", () => {
       await Promise.all([runtimeMigrationPool.end(), migrationPool.end()]);
       await administrator.query(`DROP SCHEMA IF EXISTS "${migrationSchema}" CASCADE`);
       await administrator.query(
-        `REVOKE CONNECT ON DATABASE "${database}" FROM "${migrationRole}"; DROP ROLE "${migrationRole}"`,
+        `REVOKE CONNECT ON DATABASE "${database}" FROM "${migrationRole}"; DROP OWNED BY "${migrationRole}"; DROP ROLE "${migrationRole}"`,
       );
       await rm(directory, { recursive: true, force: true });
     }

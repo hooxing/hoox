@@ -760,6 +760,7 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
           `${schema}.skill_namespace_publishers`,
         ]),
       ).toMatchObject({ rows: [{ absent: true }] });
+      if (replayMigrationDirectory === undefined) throw new Error("缺少退役前迁移目录");
       const replayed = await migrateUp(migrator, {
         ...migrationSecurity,
         directory: replayMigrationDirectory,

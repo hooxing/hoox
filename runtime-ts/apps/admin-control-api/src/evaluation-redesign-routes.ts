@@ -12,6 +12,7 @@ import {
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import {
+  createSuccessEnvelope,
   type EvaluationRedesignErrorEnvelope,
   EvaluationRedesignErrorEnvelopeSchema,
   type EvaluationRedesignRequest,
@@ -202,7 +203,7 @@ export function registerEvaluationRedesignRoutes(
           const data = await action(actor, args, reply);
           return reply
             .code(definition.status)
-            .send(download ? data : { version: "v1", requestId: String(request.id), data });
+            .send(download ? data : createSuccessEnvelope(String(request.id), data));
         },
       });
     }

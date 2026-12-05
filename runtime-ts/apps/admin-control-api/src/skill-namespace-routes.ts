@@ -2,7 +2,12 @@ import { userId, type UserId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import { SkillServiceError, type SkillPublicationService } from "@hoox/skill";
 import { authorizationHeader, InvalidRequestHeaderError } from "@hoox/process-runtime";
-import { createErrorEnvelope, ErrorEnvelopeSchema, IdSchema } from "@hoox/protocol";
+import {
+  createSuccessEnvelope,
+  createErrorEnvelope,
+  ErrorEnvelopeSchema,
+  IdSchema,
+} from "@hoox/protocol";
 import { Type, type Static } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
@@ -205,7 +210,7 @@ async function actor(request: FastifyRequest, auth: AuthContextResolver): Promis
 }
 
 function wrap<T>(request: FastifyRequest, data: T) {
-  return { version: "v1" as const, requestId: String(request.id), data };
+  return createSuccessEnvelope(String(request.id), data);
 }
 
 class NamespaceRouteFailure extends Error {

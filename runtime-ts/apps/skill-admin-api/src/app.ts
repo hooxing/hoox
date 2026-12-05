@@ -1,13 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { UserId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
+import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
-  authorizationHeader,
-  headerValues,
-  InvalidRequestHeaderError,
-  requireIdempotencyKey as requireSharedIdempotencyKey,
-} from "@hoox/process-runtime";
-import {
+  createSuccessEnvelope,
   type CreateSkillSubmissionRequest,
   CreateSkillSubmissionRequestSchema,
   CreateSkillSubmissionSuccessEnvelopeSchema,
@@ -257,37 +253,20 @@ async function authenticate(request: FastifyRequest, resolver: AuthContextResolv
   return principal.userId;
 }
 
-function requireJson(request: FastifyRequest): void {
-  const type = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-  if (type !== "application/json") throw new AdminApiFailure("unsupported_media_type");
-}
-
-function requireIdempotencyKey(request: FastifyRequest): string {
-  try {
-    return requireSharedIdempotencyKey(request);
-  } catch (error) {
-    if (error instanceof InvalidRequestHeaderError) throw new AdminApiFailure("bad_request");
-    throw error;
-  }
-}
-
-function singleHeader(request: FastifyRequest, name: string): string | undefined {
-  if (name === "authorization") {
-    try {
-      return authorizationHeader(request);
-    } catch (error) {
-      if (error instanceof InvalidRequestHeaderError) throw new AdminApiFailure("bad_request");
-      throw error;
-    }
-  }
-  const values = headerValues(request, name);
-  if (values.length > 1) throw new AdminApiFailure("bad_request");
-  return values[0];
-}
-
 function success<T>(request: FastifyRequest, data: T) {
-  return { version: "v1" as const, requestId: String(request.id), data };
+  return createSuccessEnvelope(String(request.id), data);
 }
+
+const requestHeaderGuards = createRequestHeaderGuards({
+  badRequest: () => {
+    throw new AdminApiFailure("bad_request");
+  },
+  unsupportedMediaType: () => {
+    throw new AdminApiFailure("unsupported_media_type");
+  },
+  authorizationSpecialCase: true,
+});
+const { singleHeader, requireJson, requireIdempotencyKey } = requestHeaderGuards;
 
 function responseSchemas(successSchema: object) {
   return {

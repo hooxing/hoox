@@ -29,13 +29,9 @@ import {
   UserAppSettingsError,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
+import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
-  authorizationHeader,
-  headerValues,
-  InvalidRequestHeaderError,
-  requireIdempotencyKey as requireSharedIdempotencyKey,
-} from "@hoox/process-runtime";
-import {
+  createSuccessEnvelope,
   AdminControlOverviewSuccessEnvelopeSchema,
   AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
   AdminUserAppSuccessEnvelopeSchema,
@@ -1204,37 +1200,19 @@ function requiredAgentConfigurationScope(
 }
 
 function success(request: FastifyRequest, data: unknown) {
-  return { version: "v1" as const, requestId: String(request.id), data };
+  return createSuccessEnvelope(String(request.id), data);
 }
 
-function singleHeader(request: FastifyRequest, name: string): string | undefined {
-  if (name === "authorization") {
-    try {
-      return authorizationHeader(request);
-    } catch (error) {
-      if (error instanceof InvalidRequestHeaderError)
-        throw new AdminControlApiFailure("bad_request");
-      throw error;
-    }
-  }
-  const values = headerValues(request, name);
-  if (values.length > 1) throw new AdminControlApiFailure("bad_request");
-  return values[0];
-}
-
-function requireJson(request: FastifyRequest): void {
-  const type = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
-  if (type !== "application/json") throw new AdminControlApiFailure("unsupported_media_type");
-}
-
-function requireIdempotencyKey(request: FastifyRequest): string {
-  try {
-    return requireSharedIdempotencyKey(request);
-  } catch (error) {
-    if (error instanceof InvalidRequestHeaderError) throw new AdminControlApiFailure("bad_request");
-    throw error;
-  }
-}
+const requestHeaderGuards = createRequestHeaderGuards({
+  badRequest: () => {
+    throw new AdminControlApiFailure("bad_request");
+  },
+  unsupportedMediaType: () => {
+    throw new AdminControlApiFailure("unsupported_media_type");
+  },
+  authorizationSpecialCase: true,
+});
+const { singleHeader, requireJson, requireIdempotencyKey } = requestHeaderGuards;
 
 function mutationContext(request: FastifyRequest, actorUserId: string): ControlMutationContext {
   return Object.freeze({

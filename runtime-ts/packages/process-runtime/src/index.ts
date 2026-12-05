@@ -10,3 +10,4 @@ export * from "./object-storage-environment.js";
 export * from "./sandbox-credential-environment.js";
 export * from "./development-identity-environment.js";
 export * from "./http-headers.js";
+export * from "./request-header-guards.js";

@@ -5722,11 +5722,31 @@ function readWithin(
   return Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
 }
 
-describe("请求头真实 HTTP 契约", () => {
+describe("请求头真实路由契约", () => {
   it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
     const { app } = fixture();
     const response = await sendRepeatedAuthorization(app, "/v1/threads");
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
+  });
+
+  it("API 真实路由拒绝逗号连接的单个 Authorization 头", async () => {
+    const { app } = fixture();
+    try {
+      for (const authorization of [
+        ["Bearer token-a", "Bearer token-a"],
+        "Bearer token-a, Bearer token-a",
+      ]) {
+        const response = await app.inject({
+          method: "GET",
+          url: "/v1/threads",
+          headers: { authorization: authorization as unknown as string },
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.code).toBe("INVALID_REQUEST");
+      }
+    } finally {
+      await app.close();
+    }
   });
 });

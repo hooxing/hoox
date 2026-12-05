@@ -1,5 +1,9 @@
 import { BlobStoreError } from "@hoox/persistence/blob";
-import { PersistenceError, UserAppFeatureDisabledError } from "@hoox/persistence/postgres";
+import {
+  PersistenceError,
+  TransactionCommitUnknownError,
+  UserAppFeatureDisabledError,
+} from "@hoox/persistence/postgres";
 import { createErrorEnvelope, type ErrorEnvelope } from "@hoox/protocol";
 import { ResourceServiceError } from "@hoox/resource";
 import { SkillServiceError } from "@hoox/skill";
@@ -56,6 +60,12 @@ export function registerHttpMiddleware(app: FastifyInstance): void {
       kind = "feature_disabled";
     } else if (error instanceof ApiFailure) {
       kind = error.kind;
+    } else if (
+      error instanceof TransactionCommitUnknownError ||
+      (error instanceof Error && error.name === "TransactionCommitUnknownError")
+    ) {
+      kind = "internal";
+      envelope = createErrorEnvelope(requestId(request), { kind: "transaction_outcome_unknown" });
     } else if (error instanceof PersistenceError) {
       kind = persistenceFailure(error);
       if (error.code === "OUTCOME_UNKNOWN") {

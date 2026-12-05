@@ -30,6 +30,8 @@ import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
   PersistenceError,
+  TransactionCommitUnknownError,
+  withTenantTransaction,
   type RenamePersonalThreadCommandPort,
   type RunExperienceReadPort,
   type RunReadSnapshot,
@@ -590,7 +592,7 @@ function fixture(
     readonly modelWireTraceConfirmationBody?: ModelWireTraceBody;
     readonly modelWireTraceConfirmationMissing?: boolean;
     readonly modelWireTraceBlobFailure?: BlobStoreError;
-    readonly modelWireTraceListFailure?: PersistenceError;
+    readonly modelWireTraceListFailure?: Error | (() => Promise<never>);
     readonly modelWireTracePaginated?: boolean;
     readonly enableThreadContext?: boolean;
     readonly threadContextUserText?: string;
@@ -999,7 +1001,11 @@ function fixture(
           modelWireTraces: {
             list: async ({ runId, threadId, after }) => {
               if (options.modelWireTraceListFailure !== undefined) {
-                throw options.modelWireTraceListFailure;
+                if (typeof options.modelWireTraceListFailure === "function") {
+                  await options.modelWireTraceListFailure();
+                } else {
+                  throw options.modelWireTraceListFailure;
+                }
               }
               if (
                 options.modelWireTracePaginated === true &&
@@ -3450,7 +3456,23 @@ describe("Fastify API 契约", () => {
   it("提交结果未知返回不可自动重试的 500 明确错误", async () => {
     const { app } = fixture({
       enableModelWireTrace: true,
-      modelWireTraceListFailure: new PersistenceError("OUTCOME_UNKNOWN", "不得泄漏"),
+      modelWireTraceListFailure: async () => {
+        const client = {
+          query: vi.fn(async (sql: string) => {
+            if (sql === "COMMIT") throw new Error("连接在 COMMIT 后断开");
+            return { rows: [], rowCount: 0 };
+          }),
+          release: vi.fn(),
+        };
+        const pool = { connect: vi.fn(async () => client) } as never;
+        try {
+          await withTenantTransaction(pool, { tenantId: "tenant_1" }, async () => undefined);
+        } catch (error) {
+          expect(error).toBeInstanceOf(TransactionCommitUnknownError);
+          throw error;
+        }
+        throw new Error("预期事务提交结果未知");
+      },
     });
     openApps.push(app);
     await createModelWireTraceRun(app);

@@ -157,7 +157,7 @@ function translate(error: unknown, action: string): Error {
   if (error instanceof TransactionCommitUnknownError)
     return new ExternalToolAdminError(
       "PUBLISH_RESULT_UNKNOWN",
-      "操作结果暂时无法确认；请使用相同幂等键查询或重试，不要创建新请求",
+      "发布结果未知，请先查询操作结果；不要自动重试。",
     );
   const code = coercedPgErrorCode(error);
   if (code === pgUniqueViolationCode)

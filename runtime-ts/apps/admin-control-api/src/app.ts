@@ -247,6 +247,14 @@ export function createAdminControlApiApp(
     tokenPrincipals.set(request, principal);
   });
   app.setErrorHandler(async (error, request, reply) => {
+    if (error instanceof ExternalToolAdminError && error.code === "PUBLISH_RESULT_UNKNOWN") {
+      const envelope = createErrorEnvelope(String(request.id), {
+        kind: "transaction_outcome_unknown",
+      });
+      request.log.warn({ failure: "internal", requestId: request.id }, "后台控制面请求失败");
+      await reply.status(500).send(envelope);
+      return;
+    }
     const failure = failureKind(error, request);
     request.log.warn({ failure, requestId: request.id }, "后台控制面请求失败");
     const response = failureResponse(
@@ -1028,8 +1036,9 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
       case "CONFLICT":
         return "conflict";
       case "PROBE_UNAVAILABLE":
-      case "PUBLISH_RESULT_UNKNOWN":
         return "dependency_unavailable";
+      case "PUBLISH_RESULT_UNKNOWN":
+        return "internal";
       case "INVALID":
       case "PUBLISH_REJECTED":
         return "bad_request";

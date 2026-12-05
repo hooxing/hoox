@@ -14,6 +14,9 @@
 - 权限消费此前最多六次事务、每次客户端截止约 10 秒，最坏等待约 60 秒。权限消费控制外部副作用的准入，额外等待会延长 Worker 阻塞；将其收紧到最多两次事务（约 20 秒上限，不含调度误差），仍保留一次确认机会，同时避免六次串行截止放大。重试仍只对 `mapPersistenceError` 判定为 `UNAVAILABLE` 的故障开放，COMMIT 结果未知走专门读回流程。
 - 修正 `postgres.ts` 中提交结果未知语义注释的位置，使其紧邻 `TransactionCommitUnknownError`。
 
+- 后续复审修正：Resource 上传或提升在 COMMIT 未知且幂等读回为空时仍是 `OUTCOME_UNKNOWN`；读回为空无法证明初始事务已回滚。公开 API 中间件也直接识别原始 `TransactionCommitUnknownError`，管理端发布结果未知改为 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`，不再提示自动重试。
+- 权限消费改为单层最多两次事务：正式非外部工具消费在 SERIALIZABLE 下自行处理一次明确回滚的序列化冲突/死锁重试，避免内部通用重试与外层确认次数相乘；补充上限配置测试、API 原始提交未知错误类型测试及 Resource 空读回测试。
+
 ## 第五轮批次三：持久层超时与瞬态错误映射（2026-12-05）
 
 - 依据第五轮扫描报告第 2.1 节第 2 点与第四节第 4 项。将 PostgreSQL 事务客户端截止时间专用错误改为继承 `PersistenceUnavailableCause`，由 `mapPersistenceError` 收敛到 `UNAVAILABLE`。

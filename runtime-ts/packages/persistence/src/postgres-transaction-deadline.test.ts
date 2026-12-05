@@ -1,6 +1,7 @@
 import { createServer, type Socket } from "node:net";
 import { type Client, Pool, type PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
+import { mapPersistenceError } from "./errors.js";
 import { PgWebhookOutboxStore } from "./pg-webhooks.js";
 import {
   TransactionCommitUnknownError,
@@ -97,10 +98,15 @@ describe("PostgreSQL 客户端事务截止时间", () => {
         },
         { deadlineMs: 10 },
       );
-      if (phase === "COMMIT")
-        await expect(pending).rejects.toBeInstanceOf(TransactionCommitUnknownError);
-      else if (phase === "ROLLBACK") await expect(pending).rejects.toThrow("业务失败");
-      else await expect(pending).rejects.toBeInstanceOf(TransactionDeadlineExceededError);
+      const failure = await pending.catch((error: unknown) => error);
+      if (phase === "COMMIT") {
+        expect(failure).toBeInstanceOf(TransactionCommitUnknownError);
+        expect(mapPersistenceError(failure, "事务").code).toBe("OUTCOME_UNKNOWN");
+      } else if (phase === "ROLLBACK") {
+        expect(failure).toMatchObject({ message: "业务失败" });
+      } else {
+        expect(failure).toBeInstanceOf(TransactionDeadlineExceededError);
+      }
       expect(release).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
       if (phase === "COMMIT") expect(statements).not.toContain("ROLLBACK");
     },

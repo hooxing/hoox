@@ -24,7 +24,7 @@ Runtime 在接近模型窗口时创建持久 compaction checkpoint。Checkpoint 
 
 Runtime 在完整 `turn_end` 后提交事实并准备下一轮历史，Provider 请求前重新复核预算、工具能力和可信模型绑定。Runtime 在请求前产生的预算、绑定或受控续轮拒绝按调用 generation 归属，内存消息和未消费 steer 回滚到该次调用的检查点，已经持久化的工具事实保留。底层 `agent_end` 不表示 Runtime 已空闲；回滚完成后才发出 `agent.settled`，`abort()` 等待它捕获的执行事务跨过同步屏障，在此之前不允许新 prompt 重入。
 
-V2 队列是所有可执行 Run 的唯一入口。Outbox 领取和 Worker 写栅栏要求当前 Run 是 Thread 的活跃队首；没有队列事实的历史终态 Run 仍可读取和重放原幂等结果。升级必须先通过[历史 Run 盘点](../operations/demo-cd.md#存量-demo-原地升级)，不为历史非终态 Run 补造回执。
+V2 队列是所有可执行 Run 的唯一入口。Outbox 领取和 Worker 写栅栏要求当前 Run 是 Thread 的活跃队首；没有队列事实的历史终态 Run 仍可读取和重放原幂等结果。升级必须先通过[历史 Run 盘点](../operations/demo-cd.md#存量-demo-原地升级)，不为历史非终态 Run 补造回执。 不提供旧路径或急停降级开关。退役的租户连续性策略、历史 anchor 与 profile 表由追加迁移删除；回填明细保留作数据库运维对账，不参与当前 Runtime 执行。
 
 ## Sandbox 与 Workspace
 

@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isoTimestamp, tenantId, userId } from "@hoox/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -47,6 +50,9 @@ function requiredEnvironment(name: string): string {
 const runtimeDatabaseUrl = requiredEnvironment("DATABASE_URL");
 const bootstrapDatabaseUrl = requiredEnvironment("DATABASE_BOOTSTRAP_URL");
 const migrationDatabaseUrl = requiredEnvironment("MIGRATION_DATABASE_URL");
+const sourceMigrationDirectory = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
 const runtimeRole = requiredEnvironment("DATABASE_RUNTIME_ROLE");
 const configuredMigratorRole = requiredEnvironment("DATABASE_MIGRATOR_ROLE");
 const databaseName = new URL(bootstrapDatabaseUrl).pathname.slice(1);
@@ -103,6 +109,7 @@ let repository!: PgSkillCenterRepository;
 let filesystem!: PgSkillFilesystemCatalog;
 let schemaCreated = false;
 let migratorCreated = false;
+let replayMigrationDirectory: string | undefined;
 
 async function seedPrincipal(scope: typeof scopeA): Promise<void> {
   await withTenantTransaction(runtime, scope, async (client) => {
@@ -226,6 +233,18 @@ beforeAll(async () => {
     maxConnections: 4,
   });
   runtime = createPostgresPool({ connectionString: runtimeDatabaseUrl, schema, maxConnections: 8 });
+  replayMigrationDirectory = await mkdtemp(
+    join(tmpdir(), "hoox-skill-center-migrations-before-retirement-"),
+  );
+  for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+    const prefix = String(migration.version).padStart(4, "0");
+    for (const direction of ["up", "down"] as const) {
+      await copyFile(
+        join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        join(replayMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+      );
+    }
+  }
   const contract = await loadPostgreSqlMigrationContract();
   expect(
     (
@@ -237,9 +256,10 @@ beforeAll(async () => {
         teamCoordinatorRole,
         adminControlRole,
         schema,
+        directory: replayMigrationDirectory,
       })
     ).map((record) => record.version),
-  ).toEqual(contract.versions);
+  ).toEqual(contract.versions.filter((version) => version <= 78));
   await Promise.all([seedPrincipal(scopeA), seedPrincipal(scopeB)]);
   await seedTeam(teamScope);
 
@@ -308,6 +328,9 @@ afterAll(async () => {
     );
   }
   if (admin !== undefined) await admin.end();
+  if (replayMigrationDirectory !== undefined) {
+    await rm(replayMigrationDirectory, { recursive: true, force: true });
+  }
 });
 
 describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
@@ -711,6 +734,14 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         "revoke",
       ]);
 
+      const migrations = await loadMigrations();
+      const namespaceVersion = migrations.find((item) => item.name === "skill_namespaces")?.version;
+      const replayVersion = migrations.find((item) => item.version === 78)?.version;
+      if (namespaceVersion === undefined || replayVersion === undefined)
+        throw new Error("缺少 Skill 命名空间迁移或退役前迁移");
+      if (replayMigrationDirectory === undefined) throw new Error("缺少退役前迁移目录");
+
+      // 0079 的 down 会重建空结构；本用例需在 0078 边界验证 Skill 命名空间回退，因此使用截止 0078 的目录。
       const migrationSecurity = {
         runtimeRole,
         migratorRole,
@@ -719,13 +750,8 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         teamCoordinatorRole,
         adminControlRole,
         schema,
+        directory: replayMigrationDirectory,
       } as const;
-      // 按名称定位命名空间迁移；其后追加的迁移不应改变本用例的回退与重放目标。
-      const migrations = await loadMigrations();
-      const namespaceVersion = migrations.find((item) => item.name === "skill_namespaces")?.version;
-      const latestVersion = migrations.at(-1)?.version;
-      if (namespaceVersion === undefined || latestVersion === undefined)
-        throw new Error("缺少 Skill 命名空间迁移");
       const rolledBack = await migrateDown(migrator, {
         ...migrationSecurity,
         targetVersion: namespaceVersion - 1,
@@ -739,7 +765,7 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
         ]),
       ).toMatchObject({ rows: [{ absent: true }] });
       const replayed = await migrateUp(migrator, migrationSecurity);
-      expect(replayed.at(-1)?.version).toBe(latestVersion);
+      expect(replayed.at(-1)?.version).toBe(replayVersion);
       const sessionAcl = await admin.query<{
         user_id: boolean;
         revoked_at: boolean;

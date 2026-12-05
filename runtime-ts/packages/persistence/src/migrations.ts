@@ -102,6 +102,14 @@ export function runtimeAccessPath(input: {
 }): RuntimeAccessPath {
   const head = input.migrations.at(-1);
   if (input.customDirectory || head === undefined) return "bootstrap";
+  // 0079 撤销回填明细的旧 Runtime 授权，因此应用该迁移时必须收敛 ACL；
+  // 后续重复部署不再改变授权，只校验白名单，避免默默修复漂移。
+  if (
+    head.version === 79 &&
+    head.name === "drop_thread_continuity_legacy_schema" &&
+    input.pending.length === 0
+  )
+    return "verify";
   if (verifyOnlyMigrations.get(head.version) !== head.name) return "bootstrap";
   return input.pending.every(
     (migration) => verifyOnlyMigrations.get(migration.version) === migration.name,

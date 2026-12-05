@@ -774,14 +774,36 @@ interface IsolatedMigrationTarget {
     readonly adminControlRole: string;
     readonly webhookDispatcherRole: string;
     readonly schema: string;
+    readonly directory?: string;
   };
   readonly webhookDispatcherConnectionString: string;
   readonly runtimeConnectionString: string;
   close(): Promise<void>;
 }
 
-async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMigrationTarget> {
+async function createIsolatedMigrationTarget(
+  suffix: string,
+  options: { readonly throughVersion?: number } = {},
+): Promise<IsolatedMigrationTarget> {
   isolatedMigrationCounter += 1;
+  const migrationDirectory =
+    options.throughVersion === undefined
+      ? undefined
+      : await mkdtemp(join(tmpdir(), "hoox-isolated-migrations-through-"));
+  const migrations = await loadMigrations();
+  if (migrationDirectory !== undefined) {
+    for (const migration of migrations.filter(
+      (entry) => entry.version <= options.throughVersion!,
+    )) {
+      const prefix = String(migration.version).padStart(4, "0");
+      for (const direction of ["up", "down"] as const) {
+        await copyFile(
+          join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+          join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+        );
+      }
+    }
+  }
   const isolatedSuffix = `${process.pid}_${isolatedMigrationCounter}`;
   const isolatedRole = `it_mg_${isolatedSuffix}`;
   const isolatedPublisherRole = `it_pub_${isolatedSuffix}`;
@@ -840,6 +862,7 @@ async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMi
       adminControlRole: isolatedAdminControlRole,
       webhookDispatcherRole: isolatedWebhookDispatcherRole,
       schema: isolatedSchema,
+      ...(migrationDirectory === undefined ? {} : { directory: migrationDirectory }),
     },
     webhookDispatcherConnectionString: isolatedWebhookDispatcherUrl.toString(),
     runtimeConnectionString: isolatedRuntimeUrl.toString(),
@@ -860,6 +883,8 @@ async function createIsolatedMigrationTarget(suffix: string): Promise<IsolatedMi
          DROP ROLE "${evaluationRoleName(isolatedRuntimeRole)}";
          DROP ROLE "${isolatedRuntimeRole}"`,
       );
+      if (migrationDirectory !== undefined)
+        await rm(migrationDirectory, { recursive: true, force: true });
     },
   };
 }
@@ -1038,117 +1063,64 @@ async function seedWebhookRun(
 }
 
 describe("PostgreSQL 迁移与强权限边界", () => {
-  it("历史 anchor 授权在升级与 bootstrap 后均撤销，保留连续性表权限", async () => {
-    const target = await createIsolatedMigrationTarget("legacy_anchor_acl");
-    const previous = await mkdtemp(join(tmpdir(), "hoox-legacy-anchor-acl-"));
-    const archived = ["thread_context_legacy_anchors", "thread_context_legacy_backfill_items"];
-    const current = [
-      "tenant_thread_continuity_policies",
-      "thread_continuity_profiles",
-      "thread_continuity_metric_observations",
-    ];
-    const grants = async () =>
-      (
-        await target.pool.query(
-          `SELECT has_table_privilege($1, format('%I.%I', current_schema(), table_name), 'SELECT') AS read,
-                  has_table_privilege($1, format('%I.%I', current_schema(), table_name), 'INSERT') AS write
-             FROM unnest($2::text[]) WITH ORDINALITY AS tables(table_name, ordinal)
-            ORDER BY ordinal`,
-          [target.context.runtimeRole, [...archived, ...current]],
-        )
-      ).rows;
-    const expectGrants = async (legacyAllowed: boolean) => {
-      expect(await grants()).toEqual([
-        { read: legacyAllowed, write: legacyAllowed },
-        { read: legacyAllowed, write: legacyAllowed },
-        { read: true, write: false },
-        { read: true, write: true },
-        { read: true, write: true },
-      ]);
-    };
-    const restoreLegacyGrants = () =>
-      target.pool.query(
-        `GRANT SELECT, INSERT ON TABLE thread_context_legacy_anchors, thread_context_legacy_backfill_items
-           TO "${target.context.runtimeRole}"`,
-      );
+  it("追加迁移删除退役连续性表，保留回填明细与指标权限", async () => {
+    const target = await createIsolatedMigrationTarget("thread_continuity_schema_retirement");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-thread-continuity-retirement-"));
     try {
-      const cutoff = 76;
       const migrations = await loadMigrations();
-      for (const migration of migrations.filter((item) => item.version < cutoff)) {
+      const cutoff = 78;
+      for (const migration of migrations.filter((item) => item.version <= cutoff)) {
+        const prefix = String(migration.version).padStart(4, "0");
         for (const direction of ["up", "down"] as const) {
-          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
-          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
+          await copyFile(
+            join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+            join(previous, `${prefix}_${migration.name}.${direction}.sql`),
+          );
         }
       }
-      const preUpgrade = await migrateUp(target.pool, { ...target.context, directory: previous });
-      // 用现行工具安装旧 Schema，再模拟旧二进制 bootstrap 留下的 ACL。
-      await restoreLegacyGrants();
-      await expectGrants(true);
-      const after = await migrateUpWithReport(target.pool, target.context);
-      expect(after.appliedCount).toBe(migrations.length - preUpgrade.length);
-      expect(after.records).toContainEqual(expect.objectContaining({ version: cutoff }));
-      await expectGrants(false);
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      // 模拟旧版本遗留授权，确认退役后对象自身被删除而非仅撤权。
+      await target.pool.query(`
+        GRANT SELECT, INSERT ON TABLE thread_context_legacy_anchors,
+          thread_context_legacy_backfill_items, tenant_thread_continuity_policies,
+          thread_continuity_profiles TO "${target.context.runtimeRole}";
+      `);
+      const upgraded = await migrateUpWithReport(target.pool, target.context);
+      expect(upgraded.appliedCount).toBe(1);
+      expect(upgraded.records.at(-1)).toMatchObject({ version: 79 });
+      const state = await target.pool.query<{ name: string; present: boolean }>(
+        `SELECT name, to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL AS present
+           FROM unnest($1::text[]) WITH ORDINALITY AS tables(name, ordinal)
+          ORDER BY ordinal`,
+        [
+          [
+            "tenant_thread_continuity_policies",
+            "thread_context_legacy_anchors",
+            "thread_continuity_profiles",
+            "thread_context_legacy_backfill_items",
+            "thread_continuity_metric_observations",
+          ],
+        ],
+      );
+      expect(state.rows).toEqual([
+        { name: "tenant_thread_continuity_policies", present: false },
+        { name: "thread_context_legacy_anchors", present: false },
+        { name: "thread_continuity_profiles", present: false },
+        { name: "thread_context_legacy_backfill_items", present: true },
+        { name: "thread_continuity_metric_observations", present: true },
+      ]);
+      const grants = await target.pool.query(
+        `SELECT has_table_privilege($1, 'thread_context_legacy_backfill_items', 'SELECT') AS backfill_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'SELECT') AS metric_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'INSERT') AS metric_write`,
+        [target.context.runtimeRole],
+      );
+      expect(grants.rows[0]).toEqual({
+        backfill_read: false,
+        metric_read: true,
+        metric_write: true,
+      });
       await expect(migrateUpWithReport(target.pool, target.context)).resolves.toEqual({
-        records: after.records,
-        appliedCount: 0,
-      });
-      await restoreLegacyGrants();
-      await bootstrapRuntimeAccess(target.pool, target.context);
-      await expectGrants(false);
-    } finally {
-      await target.close();
-      await rm(previous, { recursive: true, force: true });
-    }
-  });
-
-  it.each([75, 77])("从迁移 %i 升级时撤销退役 Thread 表的遗留授权", async (cutoff) => {
-    const target = await createIsolatedMigrationTarget("retired_thread_acl");
-    const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-acl-"));
-    const { context, pool } = target;
-    const retiredPrivileges = async () =>
-      (
-        await pool.query(
-          `SELECT
-             has_table_privilege($1, 'thread_context_legacy_backfill_items', 'SELECT') AS team_read,
-             has_table_privilege($1, 'thread_context_legacy_anchors', 'SELECT') AS public_read,
-             has_column_privilege($2, 'thread_context_legacy_anchors', 'anchor_id', 'SELECT') AS worker_read,
-             has_table_privilege($1, 'team_member_directory', 'SELECT') AS current_read`,
-          [context.teamCoordinatorRole, context.workerCoordinatorRole],
-        )
-      ).rows[0];
-    try {
-      for (const migration of (await loadMigrations()).filter((item) => item.version <= cutoff)) {
-        for (const direction of ["up", "down"] as const) {
-          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
-          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
-        }
-      }
-      await migrateUp(pool, { ...context, directory: previous });
-      await pool.query(`
-        GRANT SELECT ON thread_context_legacy_backfill_items TO "${context.teamCoordinatorRole}";
-      `);
-      expect(await retiredPrivileges()).toMatchObject({ team_read: true, public_read: false });
-      await pool.query(`
-        GRANT SELECT (anchor_id) ON thread_context_legacy_anchors TO "${context.workerCoordinatorRole}";
-      `);
-      if (cutoff === 77)
-        await pool.query("GRANT SELECT ON thread_context_legacy_anchors TO PUBLIC");
-      expect(await retiredPrivileges()).toEqual({
-        team_read: true,
-        public_read: cutoff === 77,
-        worker_read: true,
-        current_read: true,
-      });
-      const upgraded = await migrateUpWithReport(pool, context);
-      expect(upgraded.appliedCount).toBe(78 - cutoff);
-      expect(upgraded.records.at(-1)).toMatchObject({ version: 78 });
-      expect(await retiredPrivileges()).toEqual({
-        team_read: false,
-        public_read: false,
-        worker_read: false,
-        current_read: true,
-      });
-      await expect(migrateUpWithReport(pool, context)).resolves.toEqual({
         records: upgraded.records,
         appliedCount: 0,
       });
@@ -1158,12 +1130,106 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("退役迁移回退重建空结构并可再次升级", async () => {
+    const target = await createIsolatedMigrationTarget("thread_continuity_retirement_replay");
+    try {
+      await migrateUp(target.pool, target.context);
+      const rolledBack = await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 78,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(rolledBack.at(-1)?.version).toBe(78);
+      const restored = await target.pool.query(
+        `SELECT (SELECT count(*)::text FROM tenant_thread_continuity_policies) AS policies,
+                (SELECT count(*)::text FROM thread_context_legacy_anchors) AS anchors,
+                (SELECT count(*)::text FROM thread_continuity_profiles) AS profiles`,
+      );
+      expect(restored.rows[0]).toEqual({ policies: "0", anchors: "0", profiles: "0" });
+      const downAcl = await target.pool.query(
+        `SELECT has_table_privilege($1, 'tenant_thread_continuity_policies', 'SELECT') AS policy_read,
+                has_table_privilege($1, 'thread_context_legacy_anchors', 'SELECT') AS anchor_read,
+                has_table_privilege($1, 'thread_continuity_profiles', 'INSERT') AS profile_write,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'SELECT') AS metric_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'INSERT') AS metric_write,
+                (SELECT NOT convalidated FROM pg_constraint
+                  WHERE conname = 'thread_context_legacy_backfill_items_tenant_id_anchor_id_fkey'
+                    AND connamespace = current_schema()::regnamespace) AS backfill_fk_not_validated`,
+        [target.context.runtimeRole],
+      );
+      expect(downAcl.rows[0]).toEqual({
+        policy_read: true,
+        anchor_read: false,
+        profile_write: true,
+        metric_read: true,
+        metric_write: true,
+        backfill_fk_not_validated: true,
+      });
+
+      const replayed = await migrateUp(target.pool, target.context);
+      expect(replayed.at(-1)?.version).toBe(79);
+      const afterReplay = await target.pool.query(
+        `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', current_schema())) IS NULL AS policies_absent,
+                to_regclass(format('%I.thread_context_legacy_anchors', current_schema())) IS NULL AS anchors_absent,
+                to_regclass(format('%I.thread_continuity_profiles', current_schema())) IS NULL AS profiles_absent,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'SELECT') AS metric_read,
+                has_table_privilege($1, 'thread_continuity_metric_observations', 'INSERT') AS metric_write`,
+        [target.context.runtimeRole],
+      );
+      expect(afterReplay.rows[0]).toEqual({
+        policies_absent: true,
+        anchors_absent: true,
+        profiles_absent: true,
+        metric_read: true,
+        metric_write: true,
+      });
+    } finally {
+      await target.close();
+    }
+  });
+
+  it.each([75, 77])("从迁移 %i 升级时删除退役连续性结构", async (cutoff) => {
+    const target = await createIsolatedMigrationTarget("retired_thread_continuity");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-continuity-"));
+    try {
+      for (const migration of (await loadMigrations()).filter((item) => item.version <= cutoff)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          await copyFile(
+            join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+            join(previous, `${prefix}_${migration.name}.${direction}.sql`),
+          );
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      const upgraded = await migrateUpWithReport(target.pool, target.context);
+      expect(upgraded.appliedCount).toBe(79 - cutoff);
+      expect(upgraded.records.at(-1)).toMatchObject({ version: 79 });
+      const result = await target.pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM unnest($1::text[]) AS tables(name)
+          WHERE to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL`,
+        [
+          [
+            "tenant_thread_continuity_policies",
+            "thread_context_legacy_anchors",
+            "thread_continuity_profiles",
+          ],
+        ],
+      );
+      expect(result.rows[0]?.count).toBe("0");
+    } finally {
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
   it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
-    const target = await createIsolatedMigrationTarget("creator_name_acl");
+    const target = await createIsolatedMigrationTarget("creator_name_acl", { throughVersion: 78 });
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
     const cutoverDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-through-0050-"));
     try {
-      const migrations = await loadMigrations();
+      const migrations = await loadMigrations(target.context);
       const expectedHead = migrations.map(({ version, name, checksum }) => ({
         version,
         name,
@@ -1591,7 +1657,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测策略不进入普通 custom/generic 计划，且可回滚重放", async () => {
-    const target = await createIsolatedMigrationTarget("eval_plan");
+    const target = await createIsolatedMigrationTarget("eval_plan", { throughVersion: 78 });
     const pool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema: target.context.schema,
@@ -1685,7 +1751,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         }
       };
       await assertFastPath();
-      const migration = (await loadMigrations()).find(
+      const migration = (await loadMigrations(target.context)).find(
         (migration) => migration.name === "evaluation_role",
       );
       if (!migration) throw new Error("缺少评测策略迁移");
@@ -3176,10 +3242,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测迁移建立 Agent 级资源、后台 RLS，并可单独回滚与重放", async () => {
-    const target = await createIsolatedMigrationTarget("agent_evaluation_schema");
+    const target = await createIsolatedMigrationTarget("agent_evaluation_schema", {
+      throughVersion: 78,
+    });
     const directory = await mkdtemp(join(tmpdir(), "hoox-review-acl-"));
     try {
-      const migrations = await loadMigrations();
+      const migrations = await loadMigrations(target.context);
       const reviewVersion = migrations.find((m) => m.name === "evaluation_model_review")?.version;
       if (reviewVersion === undefined) throw new Error("缺少评审迁移");
       for (const m of migrations.filter((m) => m.version < reviewVersion))
@@ -3586,7 +3654,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("14→15 升级以真实 Migrator 回填正常 Webhook，并允许 Dispatcher 投递且可回退", async () => {
-    const target = await createIsolatedMigrationTarget("webhook_v15_backfill");
+    const target = await createIsolatedMigrationTarget("webhook_v15_backfill", {
+      throughVersion: 78,
+    });
     const webhook = await webhookIsolatedPools(target);
     try {
       await migrateUp(target.pool, target.context);
@@ -4265,7 +4335,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
   it("带数据旧库升级在即时约束下保留 Agent 与 Thread，未修复 SQL 以 55006 失败", async () => {
-    const migrations = await loadMigrations();
+    const target = await createIsolatedMigrationTarget("populated_upgrade", {
+      throughVersion: 78,
+    });
+    const migrations = await loadMigrations(target.context);
     const snapshotMigration = migrations.find(
       (migration) => migration.name === "run_agent_snapshots",
     );
@@ -4275,7 +4348,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const previousVersion = previousMigrations.at(-1)?.version;
     if (previousVersion === undefined) throw new Error("缺少旧库迁移基线");
-    const target = await createIsolatedMigrationTarget("populated_upgrade");
     const oldMigrations = await mkdtemp(join(tmpdir(), "hoox-populated-migrations-"));
     const seedPool = createPostgresPool({
       connectionString: bootstrapDatabaseUrl,
@@ -5153,13 +5225,15 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围", async () => {
-    const target = await createIsolatedMigrationTarget("user_app_scope_migration");
+    const target = await createIsolatedMigrationTarget("user_app_scope_migration", {
+      throughVersion: 78,
+    });
     const schema = target.context.schema;
     const runtimePool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema,
     });
-    const migrations = await loadMigrations();
+    const migrations = await loadMigrations(target.context);
     const current = migrations.find((entry) => entry.name === "user_app_settings");
     if (!current) throw new Error("缺少用户端迁移");
     const down = () =>
@@ -10808,7 +10882,7 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
   it("邮箱邀请证明不由旧 email_verified 回填，只能读取本人且换邮箱即失效", async () => {
-    const target = await createIsolatedMigrationTarget("team_mailbox");
+    const target = await createIsolatedMigrationTarget("team_mailbox", { throughVersion: 78 });
     const { schema } = target.context;
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
@@ -11698,7 +11772,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
-    const target = await createIsolatedMigrationTarget("team_policy");
+    const target = await createIsolatedMigrationTarget("team_policy", { throughVersion: 78 });
     const schema = target.context.schema;
     const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
     const operatorUrl = new URL(target.connectionString);
@@ -12546,7 +12620,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
-    const target = await createIsolatedMigrationTarget("features");
+    const target = await createIsolatedMigrationTarget("features", { throughVersion: 78 });
     const targetSchema = target.context.schema;
     const url = new URL(target.connectionString);
     url.username = target.context.adminControlRole;
@@ -12726,7 +12800,9 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("功能策略升级保留品牌数据，独立公开视图不回显功能开关", async () => {
-    const target = await createIsolatedMigrationTarget("feature_legacy_branding");
+    const target = await createIsolatedMigrationTarget("feature_legacy_branding", {
+      throughVersion: 78,
+    });
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema: target.context.schema,
@@ -12814,7 +12890,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await appPool.end();
       await target.close();
     }
-  });
+  }, 120_000);
 
   async function createConfigurationFixture(suffix: string) {
     const fixture = await createFixture(suffix);

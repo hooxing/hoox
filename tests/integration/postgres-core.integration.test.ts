@@ -11021,7 +11021,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
     const leased = await acquireLease(fixture);
     const contender = leasedWorkspace(fixture, leased, {
       epoch: 2,
-      expiresAt: timestamp(60),
+      expiresAt: timestamp(59),
       now: timestamp(7),
     });
     expect(
@@ -11053,7 +11053,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
 
     const reacquired = leasedWorkspace(fixture, released, {
       epoch: 2,
-      expiresAt: timestamp(70),
+      expiresAt: timestamp(58),
       now: timestamp(10),
     });
     expect(
@@ -11068,7 +11068,7 @@ describe("PostgreSQL Repository 与并发条件", () => {
     );
     const takeover = leasedWorkspace(fixture, reacquired, {
       epoch: 3,
-      expiresAt: timestamp(80),
+      expiresAt: timestamp(57),
       now: timestamp(11),
     });
     expect(

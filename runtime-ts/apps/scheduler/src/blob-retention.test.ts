@@ -17,14 +17,13 @@ describe("Scheduler Blob 保留轮询", () => {
       .mockResolvedValueOnce("scrubbed")
       .mockResolvedValue("none");
     const resumePending = vi.fn(async () => 1).mockRejectedValueOnce(new Error("GC unavailable"));
-    const hasExpired = vi.fn(async () => false).mockResolvedValueOnce(true);
-    const cleanupExpired = vi.fn(async () => ({ outcome: "completed" as const, deletedCount: 1 }));
+    const cleanupNextExpired = vi.fn(async () => undefined);
     const onFailure = vi.fn();
     const recordSuccess = vi.fn(async (_job: string) => undefined);
     const loop = new BlobRetentionPollingLoop(
       listTenants,
       { scrubNext },
-      { resumePending, hasExpired, cleanupExpired },
+      { resumePending, cleanupNextExpired },
       recordSuccess,
       onFailure,
     );
@@ -32,11 +31,10 @@ describe("Scheduler Blob 保留轮询", () => {
       loop.start();
       await vi.advanceTimersByTimeAsync(0);
       expect(scrubNext).toHaveBeenCalledTimes(3);
-      expect(recordSuccess).not.toHaveBeenCalled();
-      expect(onFailure.mock.calls.map(([task]) => task)).toEqual(
-        expect.arrayContaining(["tombstone", "wire-resume"]),
-      );
-      expect(cleanupExpired).toHaveBeenCalledWith(
+      expect(recordSuccess).toHaveBeenCalledExactlyOnceWith("tombstone");
+      expect(onFailure).toHaveBeenCalledWith("tombstone", "tenant-a");
+      expect(onFailure).toHaveBeenCalledWith("wire-resume", "tenant-a");
+      expect(cleanupNextExpired).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: "tenant-a",
           expiresBefore: expect.any(Date),
@@ -45,9 +43,103 @@ describe("Scheduler Blob 保留轮询", () => {
       );
       await vi.advanceTimersByTimeAsync(60_000);
       expect(scrubNext).toHaveBeenCalledTimes(5);
-      expect(recordSuccess.mock.calls).toEqual(expect.arrayContaining([["tombstone"], ["wire"]]));
+      expect(recordSuccess).toHaveBeenCalledWith("wire");
       expect(resumePending).toHaveBeenCalledTimes(2);
-      expect(cleanupExpired).toHaveBeenCalledOnce();
+      expect(cleanupNextExpired).toHaveBeenCalledTimes(2);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it("单轮积压处理超过五分钟时，两项任务均会在轮内按成功进度续约", async () => {
+    vi.useFakeTimers();
+    const period = 45_000;
+    const listTenants = vi.fn(async () => ["tenant-a"]);
+    const scrubNext = vi.fn(async (): Promise<"scrubbed"> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, period));
+      return "scrubbed";
+    });
+    const blocked = Promise.withResolvers<void>();
+    const cleanupNextExpired = vi.fn(
+      async ({ onProgress }: { onProgress?: () => Promise<void> }) => {
+        for (let item = 0; item < 8; item += 1) {
+          await new Promise<void>((resolve) => setTimeout(resolve, period));
+          await onProgress?.();
+        }
+        await blocked.promise;
+      },
+    );
+    const heartbeats: { job: string; time: number }[] = [];
+    const loop = new BlobRetentionPollingLoop(
+      listTenants,
+      { scrubNext },
+      { resumePending: async () => 0, cleanupNextExpired },
+      async (job) => {
+        heartbeats.push({ job, time: performance.now() });
+      },
+      vi.fn(),
+    );
+    try {
+      loop.start();
+      await vi.advanceTimersByTimeAsync(8 * period);
+      expect(listTenants).toHaveBeenCalledOnce();
+      expect(cleanupNextExpired).toHaveBeenCalledOnce();
+      expect(scrubNext).toHaveBeenCalledTimes(9);
+      for (const job of ["tombstone", "wire"]) {
+        expect(heartbeats.filter((entry) => entry.job === job).map((entry) => entry.time)).toEqual([
+          period,
+          3 * period,
+          5 * period,
+          7 * period,
+        ]);
+      }
+    } finally {
+      const closing = loop.close();
+      blocked.resolve();
+      await vi.advanceTimersByTimeAsync(9 * period);
+      await closing;
+    }
+  });
+
+  it("一个租户持续失败不阻止其它租户续约，日志包含失败租户", async () => {
+    vi.useFakeTimers();
+    const failingTenant = "tenant-stuck";
+    const failure = new Error("不应记录底层错误");
+    const recordSuccess = vi.fn(async (_job: string) => undefined);
+    const onFailure = vi.fn();
+    const loop = new BlobRetentionPollingLoop(
+      async () => [failingTenant, "tenant-healthy"],
+      {
+        scrubNext: async ({ tenantId }) => {
+          if (tenantId === failingTenant) throw failure;
+          return "none";
+        },
+      },
+      {
+        resumePending: async ({ tenantId }) => {
+          if (tenantId === failingTenant) throw failure;
+          return 0;
+        },
+        cleanupNextExpired: async ({ tenantId }) => {
+          if (tenantId === failingTenant) throw failure;
+        },
+      },
+      recordSuccess,
+      onFailure,
+    );
+    try {
+      loop.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(recordSuccess.mock.calls).toEqual(expect.arrayContaining([["tombstone"], ["wire"]]));
+      expect(onFailure.mock.calls).toEqual([
+        ["tombstone", failingTenant],
+        ["wire-resume", failingTenant],
+        ["wire-expiry", failingTenant],
+      ]);
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      for (const job of ["tombstone", "wire"]) {
+        expect(recordSuccess.mock.calls.filter(([recorded]) => recorded === job)).toHaveLength(7);
+      }
     } finally {
       await loop.close();
     }
@@ -63,8 +155,7 @@ describe("Scheduler Blob 保留轮询", () => {
       { scrubNext },
       {
         resumePending: async () => 0,
-        hasExpired: async () => false,
-        cleanupExpired: async () => ({ outcome: "completed", deletedCount: 0 }),
+        cleanupNextExpired: async () => undefined,
       },
       async () => undefined,
       vi.fn(),
@@ -99,8 +190,7 @@ describe("Scheduler Blob 保留轮询", () => {
       { scrubNext: async () => "none" },
       {
         resumePending: async () => 0,
-        hasExpired: async () => false,
-        cleanupExpired: async () => ({ outcome: "completed", deletedCount: 0 }),
+        cleanupNextExpired: async () => undefined,
       },
       recordSuccess,
       onFailure,
@@ -179,8 +269,7 @@ describe("Scheduler Blob 保留轮询", () => {
       scrubber,
       {
         resumePending: async () => 0,
-        hasExpired: async () => false,
-        cleanupExpired: async () => ({ outcome: "completed", deletedCount: 0 }),
+        cleanupNextExpired: async () => undefined,
       },
       recordSuccess,
       onFailure,
@@ -188,7 +277,7 @@ describe("Scheduler Blob 保留轮询", () => {
     try {
       loop.start();
       await expect.poll(() => disconnected, { timeout: 3_000 }).toBe(true);
-      expect(onFailure).toHaveBeenCalledWith("tombstone");
+      expect(onFailure).toHaveBeenCalledWith("tombstone", "tenant-a");
       expect(recordSuccess).not.toHaveBeenCalledWith("tombstone");
       expect(completeScrub).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60_000);

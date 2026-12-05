@@ -64,11 +64,9 @@ export interface PgModelWireTraceRepositoryOptions {
   readonly beforeFinalizeStored?: () => void | Promise<void>;
 }
 
-export interface ModelWireTraceCleanupCommand {
-  readonly tenantId: string;
+export interface ModelWireTraceCleanupCommand extends ModelWireTraceCleanupResumeInput {
   readonly commandId: string;
   readonly expiresBefore: Date;
-  readonly batchSize: number;
 }
 
 export interface ModelWireTraceCleanupResult {
@@ -79,7 +77,13 @@ export interface ModelWireTraceCleanupResult {
 export interface ModelWireTraceCleanupResumeInput {
   readonly tenantId: string;
   readonly batchSize: number;
+  /** 仅在清理有实际进展后通知；观测失败由调用方自行处理。 */
+  readonly onProgress?: () => Promise<void>;
 }
+
+type ModelWireTraceCleanupScan = ModelWireTraceCleanupResumeInput & {
+  readonly expiresBefore: Date;
+};
 
 export interface PgModelWireTraceCleanupRepositoryOptions {
   readonly afterCommit?: (operation: "cleanup") => void | Promise<void>;
@@ -643,6 +647,17 @@ export class PgModelWireTraceRepository implements ModelWireTracePort {
   }
 }
 
+// 探测和事务内领取使用同一资格条件；未收敛的 Blob commit 由独立的恢复步骤推进。
+const EXPIRED_CLEANUP_CANDIDATE = `candidate.tenant_id=$1 AND candidate.expires_at<=$2
+      AND candidate.expires_at<=clock_timestamp() AND candidate.cleanup_command_id IS NULL
+      AND (candidate.processing_token IS NULL OR candidate.processing_lease_expires_at<=clock_timestamp())
+      AND NOT EXISTS (
+        SELECT 1 FROM blob_commits commit
+         WHERE commit.tenant_id=candidate.tenant_id
+           AND commit.operation_id=candidate.blob_operation_id
+           AND commit.status NOT IN ('completed','abandoned')
+      )`;
+
 /** 到期清理命令与被清理记录在同一事务提交；COMMIT 响应未知时只读回同一 commandId。 */
 export class PgModelWireTraceCleanupRepository {
   constructor(
@@ -655,15 +670,27 @@ export class PgModelWireTraceCleanupRepository {
     return withTenantTransaction(this.pool, { tenantId }, async (client) => {
       const result = await client.query<{ present: boolean }>(
         `SELECT EXISTS (
-           SELECT 1 FROM model_wire_trace_records
-            WHERE tenant_id=$1 AND expires_at<=$2 AND expires_at<=clock_timestamp()
-              AND cleanup_command_id IS NULL
-              AND (processing_token IS NULL OR processing_lease_expires_at<=clock_timestamp())
+           SELECT 1 FROM model_wire_trace_records candidate
+            WHERE ${EXPIRED_CLEANUP_CANDIDATE}
          ) AS present`,
         [tenantId, expiresBefore],
       );
       return result.rows[0]?.present === true;
     });
+  }
+
+  /** 先恢复在途 commit；预检没有可领取的到期记录时不创建持久命令。 */
+  async cleanupNextExpired(input: ModelWireTraceCleanupScan): Promise<void> {
+    const command = { ...input, commandId: randomUUID() };
+    assertCleanupInput(command);
+    const recovery = await this.recoverExpiredRecords(input);
+    if (await this.hasExpired(input.tenantId, input.expiresBefore)) {
+      const result = await this.releaseExpired(command, cleanupDigest(command), recovery.blocked);
+      if (result.deletedCount > 0) await input.onProgress?.();
+    } else if (recovery.blocked) {
+      throw new PersistenceError("UNAVAILABLE", "过期 Trace Blob commit 尚未收敛");
+    }
+    if (recovery.retry) throw retentionRecoveryRetry();
   }
 
   async cleanupExpired(input: ModelWireTraceCleanupCommand): Promise<ModelWireTraceCleanupResult> {
@@ -679,9 +706,7 @@ export class PgModelWireTraceCleanupRepository {
       if (replay.outcome === "replayed") return replay;
       return this.collectReleased(input, digest, replay.deletedCount);
     }
-    const recovery = await this.recoverExpiredInFlight(input, false).catch((error: unknown) => {
-      throw mapPersistenceError(error, "恢复过期模型网络诊断 Blob commit");
-    });
+    const recovery = await this.recoverExpiredRecords(input);
     const result = await this.releaseExpired(input, digest, recovery.blocked);
     if (recovery.retry) throw retentionRecoveryRetry();
     return result;
@@ -708,28 +733,16 @@ export class PgModelWireTraceCleanupRepository {
           );
           const claimed = await client.query(
             `UPDATE model_wire_trace_records record
-                SET cleanup_command_id=$2,updated_at=clock_timestamp()
+                SET cleanup_command_id=$3,updated_at=clock_timestamp()
               WHERE record.ctid IN (
                 SELECT candidate.ctid FROM model_wire_trace_records candidate
-                 WHERE candidate.tenant_id=$1 AND candidate.expires_at<=$3
-                   AND candidate.expires_at<=clock_timestamp()
-                   AND candidate.cleanup_command_id IS NULL
-                    AND (
-                      candidate.processing_token IS NULL
-                      OR candidate.processing_lease_expires_at<=clock_timestamp()
-                    )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM blob_commits commit
-                       WHERE commit.tenant_id=candidate.tenant_id
-                         AND commit.operation_id=candidate.blob_operation_id
-                         AND commit.status NOT IN ('completed','abandoned')
-                    )
+                 WHERE ${EXPIRED_CLEANUP_CANDIDATE}
                  ORDER BY candidate.expires_at,candidate.attempt_id,candidate.model_turn,
                           candidate.transport_attempt,candidate.part
                  FOR UPDATE SKIP LOCKED LIMIT $4
               )
               RETURNING record.attempt_id`,
-            [input.tenantId, input.commandId, input.expiresBefore, input.batchSize],
+            [input.tenantId, input.expiresBefore, input.commandId, input.batchSize],
           );
           if (claimed.rowCount === 0 && recoveryIncomplete) {
             throw new PersistenceError("UNAVAILABLE", "过期 Trace Blob commit 尚未收敛");
@@ -820,8 +833,14 @@ export class PgModelWireTraceCleanupRepository {
     }
   }
 
+  private async recoverExpiredRecords(input: ModelWireTraceCleanupScan) {
+    return this.recoverExpiredInFlight(input, false).catch((error: unknown) => {
+      throw mapPersistenceError(error, "恢复过期模型网络诊断 Blob commit");
+    });
+  }
+
   private async recoverExpiredInFlight(
-    input: ModelWireTraceCleanupResumeInput & { readonly expiresBefore: Date },
+    input: ModelWireTraceCleanupScan,
     includeTombstones: boolean,
   ): Promise<{ blocked: boolean; retry: boolean }> {
     const recovery = this.options.inFlightRecovery;
@@ -926,8 +945,10 @@ export class PgModelWireTraceCleanupRepository {
         );
       }
       if (outcome === "retry") retry = true;
-      if ((outcome === "retry" || outcome === "deferred") && candidate.blocks_cleanup)
-        blocked = true;
+      if (candidate.blocks_cleanup) {
+        if (outcome === "retry" || outcome === "deferred") blocked = true;
+        else await input.onProgress?.();
+      }
     }
     return { blocked, retry };
   }
@@ -966,7 +987,7 @@ export class PgModelWireTraceCleanupRepository {
     for (const command of commands) {
       const result = await this.collectReleased(
         {
-          tenantId: input.tenantId,
+          ...input,
           commandId: command.command_id,
           expiresBefore:
             command.expires_before instanceof Date
@@ -1105,6 +1126,7 @@ export class PgModelWireTraceCleanupRepository {
         item.blob_reference_id,
         outcome,
       );
+      await input.onProgress?.();
     }
     let committed = false;
     try {

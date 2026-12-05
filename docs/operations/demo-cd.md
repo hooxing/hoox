@@ -40,7 +40,7 @@
 
 Demo 的部署类型以服务端 `RUNTIME_ENV` 为准，不能由前端 production 构建推断。数据库、身份和 S3 仍由部署配置管理；沙箱供应商与运行策略可在后台管理，环境配置保留为未托管实例的回退连接。配置项存在不等于外部服务可达，仍需完成部署预检；模型、记忆与沙箱的生效边界见[配置参考](../reference/configuration.md)。
 
-Demo 的 Worker 允许在 Scheduler 首轮保留任务完成前启动并正常消费，但只在两项心跳有效时采集原始模型请求。发布后以 Worker 的诊断启用日志确认采集已经放行。若需人工降级数据库迁移，先关闭诊断并停止新版 Worker 与 Scheduler，再撤销心跳表和保留目录迁移；不要让旧版已启用诊断的 Worker 在没有相应清理任务时启动。
+Demo 的 Worker 无需等待 Scheduler 写入保留任务心跳即可启动并正常消费，但只在两项心跳有效时采集原始模型请求。发布后以 Worker 的诊断启用日志确认采集已经放行。若需人工降级数据库迁移，先关闭诊断并停止新版 Worker 与 Scheduler，再撤销心跳表和保留目录迁移；不要让旧版已启用诊断的 Worker 在没有相应清理任务时启动。
 
 启用后台沙箱配置前，`admin-control.env`、`worker.env` 和 `scheduler.env` 必须具有相同的稳定 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。部署不得生成新的随机值覆盖已有加密根，否则旧实例凭据和配置将无法恢复。
 

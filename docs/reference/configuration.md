@@ -116,8 +116,8 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - 模型报文诊断默认关闭，因为请求和轨迹可能包含用户内容；只新增保存原始请求正文，不保存原始响应正文，详见[诊断指南](../maintainers/diagnostics.md)。
 - 旧版本地报文/轨迹镜像只允许写入被 Git 忽略的本地路径；后台逻辑轨迹写入 S3/MinIO trace Blob。
 - `RUN_TRAJECTORY_RETENTION_DAYS` 限制后台逻辑轨迹的保留期；原始 request body 诊断使用 `MODEL_WIRE_TRACE_RETENTION_DAYS`（写入时固定 `expires_at`）和 `MODEL_WIRE_TRACE_MAX_BYTES`。Scheduler 启动时运行首轮到期清理，之后每分钟检查到期记录并重试待回收对象，即使诊断开关已关闭也继续清理。
-- 生产默认关闭 `MODEL_WIRE_TRACE_ENABLED`。启用前先执行数据库迁移，并启动连接同一数据库 Schema 和对象存储（S3 Endpoint、Bucket、Region）的 Scheduler。退役墓碑清扫和原始请求到期清理每轮成功分别由目录角色更新数据库心跳；相关 S3 请求和数据库事务各有 10 秒截止时间。失败不续约，保留待清理状态供后续重试。
-- 启用开关的 Worker 在开始消费前以及每 30 秒检查心跳。两项心跳均在 5 分钟内才采集；缺失、过期或无法读取时暂停原始请求采集，不影响模型调用和 Run 消费，恢复后自动重新采集。检查 Worker 的「模型原始请求诊断已启用」日志；Scheduler 的启动日志只代表任务已调度，不代表首轮已完成。
+- 生产默认关闭 `MODEL_WIRE_TRACE_ENABLED`。启用前先执行数据库迁移，并启动连接同一数据库 Schema 和对象存储（S3 Endpoint、Bucket、Region）的 Scheduler。退役墓碑清扫和原始请求到期清理分别在成功推进或确认无待处理项时，由目录角色更新同一存储范围的数据库心跳，每项任务每个 Scheduler 实例最多每分钟尝试写入一次。相关 S3 请求和数据库事务各有 10 秒截止时间。租户级失败记入带 Tenant ID 的日志并留待重试，不阻止其他租户的成功进度续约；心跳不证明每个租户的积压都已清完。
+- 启用开关的 Worker 在开始消费前以及每 30 秒检查心跳。两项心跳均在 5 分钟内才采集；缺失、过期或无法读取时暂停原始请求采集，不影响模型调用和 Run 消费，恢复后自动重新采集。检查 Worker 的「模型原始请求诊断已启用」日志；Scheduler 的启动日志只代表任务已调度，不代表已有有效心跳。
 
 ### 外部工具出站地址
 

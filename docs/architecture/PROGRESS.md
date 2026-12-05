@@ -4,6 +4,8 @@
 
 ## 前端分片：第 5 批（F08 团队、邀请与功能开关收口，2026-12-04）
 
+- 对应 [PR #220](https://github.com/hooxing/hoox/pull/220)。
+
 - 以 `main@e9eae6ab` 为基线（#176 与 #191 已合并）重建基线。收口：邀请失败码映射由预览与接受两处合为一个函数（`team-invite-page.tsx`）；团队“生效中”链接与邮箱筛选合为一处（`team-workspace.tsx`）；个性化 2000 字符／8 KiB 上限由 `personalization.tsx` 导出，团队页不再硬编码；用户端功能开关的失败关闭默认值合为 `CONSERVATIVE_USER_APP_FEATURES`（`main.tsx` 两处）；管理端五项开关名称合为 `USER_APP_FEATURE_LABELS`；两个 409 冲突判定共用一个内部判定；团队网页分页查询串合为 `pageQuerySuffix`。
 - 团队展示函数与团队错误文案迁至 `team-display.tsx`，账号菜单与邀请确认页不再依赖工作台组件模块。删除管理端未引用的 `UserAppSettingsApiContract` 类型。
 - 保持：所有可见文字、样式、交互与空态不变（个性化计数的显示文本仍为 `2000`）；未改 API 契约、认证、会话、权限判定、后端与迁移。候选 F16–F20 只登记未实施，见[任务池](TASKS.md)。

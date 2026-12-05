@@ -20,7 +20,27 @@ compose_services() {
 docker() {
   printf 'docker %s\n' "$*" >>"$MOCK_LOG"
   local compose_file="" previous_argument="" argument service declared_services
-  if [[ "$1" == compose ]]; then
+  if [[ "$1" == image ]]; then
+    case "$2" in
+      inspect)
+        if [[ "${!#}" == "$HOOX_DEMO_IMAGE" ]]; then
+          printf '%s\n' "$MOCK_CURRENT_IMAGE_ID"
+        elif [[ "${MOCK_IMAGE_CLEANUP:-}" == previous-missing ]]; then
+          return 1
+        else
+          printf '%s\n' "$MOCK_PREVIOUS_IMAGE_ID"
+        fi ;;
+      ls)
+        grep '^HOOX_DEMO_IMAGE=' "$FIXTURE_ROOT/shared/accepted-release.env" >>"$MOCK_LOG"
+        printf '%s\n' "$MOCK_IMAGE_ROWS"
+        # 模拟列表部分写出后失败；不能根据不完整结果删除镜像。
+        [[ "${MOCK_IMAGE_CLEANUP:-}" != list-failure ]] ;;
+      rm)
+        [[ "${MOCK_IMAGE_CLEANUP:-}:${!#}" != remove-failure:*:expired ]] ;;
+      *) return 2 ;;
+    esac
+    return $?
+  elif [[ "$1" == compose ]]; then
     local env_file=""
     for argument in "$@"; do
       if [[ "$previous_argument" == --env-file ]]; then env_file="$argument"; fi

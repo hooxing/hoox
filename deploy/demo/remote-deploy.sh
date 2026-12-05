@@ -29,6 +29,7 @@ compose_file="$release_dir/docker-compose.yml"
 compose_env="$shared_dir/compose.env"
 compose_input_env="$compose_env"
 previous_release=""
+previous_image="$image"
 accepted_env="$shared_dir/accepted-release.env"
 forward_repair="$shared_dir/forward-repair-required"
 temporary_files=()
@@ -137,6 +138,7 @@ fi
 
 if [[ -f "$accepted_env" ]]; then
   previous_release="$(shared_value accepted-release.env HOOX_DEMO_RELEASE_DIR)"
+  previous_image="$(shared_value accepted-release.env HOOX_DEMO_IMAGE)" || previous_image=""
 fi
 
 # 临时文件在创建后立即登记，不依赖下一次创建或复制成功。
@@ -633,4 +635,53 @@ find "$root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
       fi
     done
 
+cleanup_demo_images() {
+  local repository=ghcr.io/hooxing/hoox-demo current_id previous_id removals ref
+  [[ "$image" == "$repository@"* ]] || return 0
+
+  # 保留当前和上一次已验收的镜像及其全部别名，剩余名额按镜像创建时间补足 3 个不同 ID。
+  if [[ "$previous_image" != "$repository@"* ]] ||
+    ! current_id="$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null)" ||
+    ! previous_id="$(docker image inspect --format '{{.Id}}' "$previous_image" 2>/dev/null)" ||
+    ! removals="$(TZ=UTC docker image ls --digests --no-trunc \
+      --format '{{.CreatedAt}}|{{.Repository}}|{{.Tag}}|{{.Digest}}|{{.ID}}' 2>/dev/null \
+      | LC_ALL=C sort -r \
+      | awk -F '|' -v repo="$repository" -v current="$current_id" -v previous="$previous_id" \
+          -v current_ref="$image" -v previous_ref="$previous_image" '
+        $2 == repo {
+          id = $5
+          if (NF != 5 || id !~ /^sha256:[0-9a-f]+$/ || length(id) != 71) exit 1
+          canonical = repo "@" $4
+          if (id == current || canonical == current_ref) { keep[id] = 1; found_current = 1 }
+          if (id == previous || canonical == previous_ref) { keep[id] = 1; found_previous = 1 }
+          if (!(id in ordered)) {
+            ordered[id] = 1
+            ids[++n] = id
+          }
+          if ($3 ~ /^[[:alnum:]_][[:alnum:]_.-]*$/) ref = repo ":" $3
+          else if ($3 == "<none>" && $4 ~ /^sha256:[0-9a-f]+$/ && length($4) == 71) ref = canonical
+          else exit 1
+          if ((ref in refs) && refs[ref] != id) exit 1
+          refs[ref] = id
+        }
+        END {
+          if (!found_current || !found_previous) exit 1
+          for (id in keep) kept++
+          for (i = 1; i <= n && kept < 3; i++) {
+            if (!(ids[i] in keep)) { keep[ids[i]] = 1; kept++ }
+          }
+          for (ref in refs) if (!(refs[ref] in keep)) print ref
+        }
+      ')"; then
+    echo "无法确认 Demo 镜像保留范围，跳过旧镜像清理" >&2
+    return 0
+  fi
+  while IFS= read -r ref; do
+    if [[ -n "$ref" ]] && ! docker image rm --no-prune "$ref" >/dev/null 2>&1; then
+      echo "无法清理旧 Demo 镜像：$ref" >&2
+    fi
+  done <<<"$removals"
+}
+
+cleanup_demo_images
 echo "Hoox Demo 发布完成：$release_id"

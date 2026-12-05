@@ -946,6 +946,95 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.log).toContain("curl signin");
   });
 
+  describe("Demo 本地镜像保留", () => {
+    const repository = "ghcr.io/hooxing/hoox-demo";
+    const sha = (digit: string) => `sha256:${digit.repeat(64)}`;
+    const current = `${repository}@${sha("a")}`;
+    const previous = `${repository}@${sha("b")}`;
+    const inventory = [
+      `2026-12-01|${repository}|<none>|${sha("d")}|${sha("4")}`,
+      `2026-12-02|${repository}|expired|<none>|${sha("5")}`,
+      `2026-12-03|${repository}|newest|<none>|${sha("3")}`,
+      `2026-11-17|${repository}|previous-alias|${sha("b")}|${sha("2")}`,
+      `2026-12-03|${repository}|newest-alias|<none>|${sha("3")}`,
+      `2026-11-18|${repository}|current-alias|${sha("e")}|${sha("1")}`,
+      `2026-12-04|${repository}-other|untouched|<none>|${sha("5")}`,
+      `2026-12-04|<none>|<none>|<none>|${sha("6")}`,
+    ].join("\n");
+    const environment = {
+      HOOX_DEMO_IMAGE: current,
+      MOCK_CURRENT_IMAGE_ID: sha("1"),
+      MOCK_PREVIOUS_IMAGE_ID: sha("2"),
+      MOCK_IMAGE_ROWS: inventory,
+    };
+    const deployWithImages = (mode: string, cleanup = "") =>
+      deploy(
+        mode,
+        (root) => {
+          for (const file of ["compose.env", "accepted-release.env"]) {
+            const path = join(root, "shared", file);
+            writeFileSync(
+              path,
+              readFileSync(path, "utf8").replace("test/previous@sha256:previous", previous),
+            );
+          }
+        },
+        {},
+        { ...environment, MOCK_IMAGE_CLEANUP: cleanup },
+      );
+    const expectedRemovals = [
+      `docker image rm --no-prune ${repository}:expired`,
+      `docker image rm --no-prune ${repository}@${sha("d")}`,
+    ].sort();
+    const removals = (log: string) =>
+      log
+        .split("\n")
+        .filter((line) => line.startsWith("docker image rm "))
+        .sort();
+
+    it("只清理超出三个不同镜像的 Demo 引用，保留较早的现行和回滚镜像及其别名", () => {
+      const result = deployWithImages("success");
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.log).toContain(`docker image inspect --format {{.Id}} ${previous}`);
+      expect(result.log).toContain(`HOOX_DEMO_IMAGE=${current}`);
+      expect(removals(result.log)).toEqual(expectedRemovals);
+    });
+
+    it("首发没有回滚镜像，第三个保留名额不被当前镜像的重复引用占用", () => {
+      const result = deployFresh("success", {}, environment);
+      expect(result.status, result.stderr).toBe(0);
+      expect(removals(result.log)).toEqual(
+        [
+          `docker image rm --no-prune ${repository}:previous-alias`,
+          `docker image rm --no-prune ${repository}@${sha("d")}`,
+        ].sort(),
+      );
+    });
+
+    it.each(["list-failure", "previous-missing"])("%s 时跳过镜像清理并保留发布成功", (cleanup) => {
+      const result = deployWithImages("success", cleanup);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("无法确认 Demo 镜像保留范围");
+      expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
+      expect(removals(result.log)).toEqual([]);
+    });
+
+    it("某个镜像无法删除时告警，仍尝试其他旧镜像并保留发布成功", () => {
+      const result = deployWithImages("success", "remove-failure");
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain(`无法清理旧 Demo 镜像：${repository}:expired`);
+      expect(result.stdout).toContain("Hoox Demo 发布完成：candidate");
+      expect(removals(result.log)).toEqual(expectedRemovals);
+    });
+
+    it("候选接管后失败并回滚时不扫描或删除镜像", () => {
+      const result = deployWithImages("scheduler-startup-failure");
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain("已尝试恢复上一应用版本");
+      expect(result.log).not.toContain("docker image ");
+    });
+  });
+
   it("已有 Demo 账号跳过注册并继续验证登录，不受重复注册失败影响", () => {
     const result = deploy("existing-account");
     expect(result.status, result.stderr).toBe(0);

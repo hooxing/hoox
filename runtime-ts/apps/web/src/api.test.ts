@@ -1109,4 +1109,20 @@ describe("RuntimeApi", () => {
     expect(new Headers(previewInit?.headers).get("X-Tenant-ID")).toBeNull();
     expect(previewInit?.cache).toBe("no-store");
   });
+
+  it("团队邀请列表只把传入的游标与条数写入查询串", async () => {
+    const page = () => Response.json({ version: "v1", requestId: "req_1", data: { items: [] } });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => page());
+    const api = new RuntimeApi(fetcher, "/api");
+    await api.listTeamInvitations("team_1", { cursor: "c 1", limit: 20 });
+    await api.listTeamInvitations("team_1");
+    await api.listPendingTeamInvitations({ limit: 5 });
+    await api.listPendingTeamInvitations();
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      "/api/v1/teams/team_1/invitations?cursor=c+1&limit=20",
+      "/api/v1/teams/team_1/invitations",
+      "/api/v1/me/team-invitations?limit=5",
+      "/api/v1/me/team-invitations",
+    ]);
+  });
 });

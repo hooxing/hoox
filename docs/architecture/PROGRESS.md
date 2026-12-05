@@ -2,6 +2,14 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 前端分片：第 5 批（F08 团队、邀请与功能开关收口，2026-12-04）
+
+- 以 `main@e9eae6ab` 为基线（#176 与 #191 已合并）重建基线。收口：邀请失败码映射由预览与接受两处合为一个函数（`team-invite-page.tsx`）；团队“生效中”链接与邮箱筛选合为一处（`team-workspace.tsx`）；个性化 2000 字符／8 KiB 上限由 `personalization.tsx` 导出，团队页不再硬编码；用户端功能开关的失败关闭默认值合为 `CONSERVATIVE_USER_APP_FEATURES`（`main.tsx` 两处）；管理端五项开关名称合为 `USER_APP_FEATURE_LABELS`；两个 409 冲突判定共用一个内部判定；团队网页分页查询串合为 `pageQuerySuffix`。
+- 团队展示函数与团队错误文案迁至 `team-display.tsx`，账号菜单与邀请确认页不再依赖工作台组件模块。删除管理端未引用的 `UserAppSettingsApiContract` 类型。
+- 保持：所有可见文字、样式、交互与空态不变（个性化计数的显示文本仍为 `2000`）；未改 API 契约、认证、会话、权限判定、后端与迁移。候选 F16–F20 只登记未实施，见[任务池](TASKS.md)。
+- 测试：新增团队展示基线与单一来源契约、邀请预览／接受的 400 与成员上限映射基线、个性化上限边界、团队邀请分页 URL、失败关闭默认值、管理端冲突判定与开关名称单一来源契约。web 与 admin-web 测试 66 个文件、668 个用例通过（改动前 64 个文件、652 个用例）。
+- 验证：`corepack pnpm format:check`、`lint`（仅既有警告，无错误）、`typecheck`、`deps:check` 通过；改动文件 Biome 检查无诊断。
+
 ## C7：P2 Context 唯一化（2026-12-04）
 
 - 删除三项 Context V2 环境配置及每 Run Session 回退。Worker 写入后由单一持久读路径重建；API 常注册 Context／Continuity，已注册的读取路由标记资源 `NOT_FOUND`，Web 不掩盖路由异常。

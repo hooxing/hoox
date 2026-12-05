@@ -15,7 +15,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } fr
 import type { PendingTeamEmailInvitationDto, TeamCapabilities, TeamSummary } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { BrandLogo, BrandingFooter, useBranding } from "@hoox/ui-theme/branding";
-import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-workspace.js";
+import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-display.js";
 
 const SESSION_STORAGE_KEY = "hoox.auth-session.v2";
 export type AccountProfile = {

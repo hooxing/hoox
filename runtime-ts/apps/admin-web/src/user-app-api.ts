@@ -98,13 +98,6 @@ export type UpdateIdentityWithCustomOidcRequest = UpdateIdentityAdminConfigurati
   readonly customOidc?: CustomOidcUpdateInput;
 };
 
-export interface UserAppSettingsApiContract {
-  readonly getUserAppSettings?: () => Promise<UserAppSettingsDto>;
-  readonly updateUserAppSettings?: (
-    input: UpdateUserAppSettingsInput,
-  ) => Promise<UserAppSettingsDto>;
-}
-
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
@@ -152,12 +145,12 @@ export function createDegradedUserAppSettings(): UserAppSettingsDto {
   };
 }
 
+function isUserAppConflictWithCode(error: unknown, code: string): boolean {
+  return error instanceof AdminApiError && error.status === 409 && error.code === code;
+}
+
 export function isBoundToUserAppConflict(error: unknown): boolean {
-  return (
-    error instanceof AdminApiError &&
-    error.status === 409 &&
-    error.code === USER_APP_BOUND_ERROR_CODE
-  );
+  return isUserAppConflictWithCode(error, USER_APP_BOUND_ERROR_CODE);
 }
 
 export function formatBoundAgentConflictMessage(): string {
@@ -289,6 +282,16 @@ export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
   skillCenter: true,
 });
 
+/** 后台展示用户端五项开关时的统一名称；功能面板与设置摘要共用，避免文案分叉。 */
+export const USER_APP_FEATURE_LABELS: Readonly<Record<keyof UserAppFeatures, string>> =
+  Object.freeze({
+    teams: "团队",
+    personalization: "个性化",
+    cloudDrive: "云盘",
+    scheduledTasks: "定时任务",
+    skillCenter: "技能中心",
+  });
+
 export const DEFAULT_TEAM_POLICY: TeamPolicy = Object.freeze({
   creationMode: "all",
   creatorUserIds: [],
@@ -402,9 +405,5 @@ export function normalizeTeamCreatorCandidates(raw: unknown): readonly TeamCreat
 }
 
 export function isFeatureSettingsConflict(error: unknown): boolean {
-  return (
-    error instanceof AdminApiError &&
-    error.status === 409 &&
-    error.code === USER_APP_FEATURE_CONFLICT_ERROR_CODE
-  );
+  return isUserAppConflictWithCode(error, USER_APP_FEATURE_CONFLICT_ERROR_CODE);
 }

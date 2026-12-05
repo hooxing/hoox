@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { CONSERVATIVE_USER_APP_FEATURES } from "./user-app-client.js";
 import { RuntimeApi } from "./api.js";
 
 const agent = {
@@ -64,5 +65,16 @@ describe("自带用户端公开配置", () => {
     await expect(api.getPublicUserAppFeatures()).resolves.toEqual({ status: "unavailable" });
     await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 502 });
     await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("功能开关未确认时团队默认关闭，其余开关保持开启", () => {
+    expect(CONSERVATIVE_USER_APP_FEATURES).toEqual({
+      teams: false,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    });
+    expect(Object.isFrozen(CONSERVATIVE_USER_APP_FEATURES)).toBe(true);
   });
 });

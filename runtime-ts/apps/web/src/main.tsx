@@ -82,7 +82,7 @@ import {
   TeamSidebarSection,
   type TeamWorkspaceApi,
 } from "./team-workspace.js";
-import { DEFAULT_USER_APP_FEATURES } from "./user-app-client.js";
+import { CONSERVATIVE_USER_APP_FEATURES, DEFAULT_USER_APP_FEATURES } from "./user-app-client.js";
 import "@hoox/ui-theme/theme.css";
 import "@hoox/chat-ui/styles.css";
 import "./styles.css";
@@ -455,13 +455,7 @@ function AuthenticatedWorkspace({
   const [userAppFeatures, setUserAppFeatures] = useState<UserAppFeatures>(() =>
     apiClient.getPublicUserAppFeatures === undefined
       ? DEFAULT_USER_APP_FEATURES
-      : {
-          teams: false,
-          personalization: true,
-          cloudDrive: true,
-          scheduledTasks: true,
-          skillCenter: true,
-        },
+      : CONSERVATIVE_USER_APP_FEATURES,
   );
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
@@ -662,13 +656,7 @@ function AuthenticatedWorkspace({
         setUserAppFeatures(result.features);
       } else {
         // 契约约定：新路由 404 或不可用时绝不把 404 当作团队已启用。
-        setUserAppFeatures({
-          teams: false,
-          personalization: true,
-          cloudDrive: true,
-          scheduledTasks: true,
-          skillCenter: true,
-        });
+        setUserAppFeatures(CONSERVATIVE_USER_APP_FEATURES);
       }
     } catch {
       // 网络抖动时保留上次已确认的功能状态，不误删用户当前视图。

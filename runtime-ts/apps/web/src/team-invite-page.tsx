@@ -36,7 +36,7 @@ import {
   teamMonogram,
   teamRoleBadgeClass,
   teamRoleLabel,
-} from "./team-workspace.js";
+} from "./team-display.js";
 
 export type TeamInvitePageApi = AccountAccessApi & {
   readonly getPublicUserAppFeatures?: () => Promise<PublicUserAppFeaturesResult>;
@@ -59,6 +59,24 @@ type InviteViewState =
   | { readonly kind: "ready"; readonly preview: TeamInvitationPreviewDto }
   | { readonly kind: "joined"; readonly result: AcceptTeamInvitationResult }
   | { readonly kind: "error"; readonly message: string };
+
+/**
+ * 邀请失败码到确认页状态的唯一映射。返回 undefined 表示交由调用方决定通用文案；
+ * 调用方需先调用本函数并清理待处理令牌，不得在映射之外遗漏清理。
+ */
+function inviteFailureView(
+  reason: ApiError,
+  teamDisplayName?: string,
+): InviteViewState | undefined {
+  if (reason.code === "FEATURE_DISABLED") return { kind: "disabled" };
+  if (reason.code === "TEAM_INVITATION_EXPIRED") return { kind: "expired" };
+  if (reason.code === "TEAM_INVITATION_REVOKED") return { kind: "revoked" };
+  if (reason.code === "TEAM_MEMBER_LIMIT_REACHED") {
+    return teamDisplayName === undefined ? { kind: "full" } : { kind: "full", teamDisplayName };
+  }
+  if (reason.status === 404 || reason.code === "NOT_FOUND") return { kind: "invalid" };
+  return undefined;
+}
 
 export function TeamInvitePage({
   api,
@@ -120,29 +138,13 @@ export function TeamInvitePage({
       }
     } catch (reason) {
       if (reason instanceof ApiError) {
-        if (reason.code === "FEATURE_DISABLED") {
+        // 预览阶段的 400 与 404 同样表示链接无效；接受阶段保持原有的 400 通用文案。
+        const failureView =
+          inviteFailureView(reason) ??
+          (reason.status === 400 ? { kind: "invalid" as const } : undefined);
+        if (failureView !== undefined) {
           clearPendingInviteToken();
-          setView({ kind: "disabled" });
-          return;
-        }
-        if (reason.code === "TEAM_INVITATION_EXPIRED") {
-          clearPendingInviteToken();
-          setView({ kind: "expired" });
-          return;
-        }
-        if (reason.code === "TEAM_INVITATION_REVOKED") {
-          clearPendingInviteToken();
-          setView({ kind: "revoked" });
-          return;
-        }
-        if (reason.code === "TEAM_MEMBER_LIMIT_REACHED") {
-          clearPendingInviteToken();
-          setView({ kind: "full" });
-          return;
-        }
-        if (reason.status === 404 || reason.status === 400 || reason.code === "NOT_FOUND") {
-          clearPendingInviteToken();
-          setView({ kind: "invalid" });
+          setView(failureView);
           return;
         }
       }
@@ -194,32 +196,13 @@ export function TeamInvitePage({
       setView({ kind: "joined", result });
     } catch (reason) {
       if (reason instanceof ApiError) {
-        if (reason.code === "FEATURE_DISABLED") {
+        const failureView = inviteFailureView(
+          reason,
+          view.kind === "ready" ? view.preview.teamDisplayName : undefined,
+        );
+        if (failureView !== undefined) {
           clearPendingInviteToken();
-          setView({ kind: "disabled" });
-          return;
-        }
-        if (reason.code === "TEAM_INVITATION_EXPIRED") {
-          clearPendingInviteToken();
-          setView({ kind: "expired" });
-          return;
-        }
-        if (reason.code === "TEAM_INVITATION_REVOKED") {
-          clearPendingInviteToken();
-          setView({ kind: "revoked" });
-          return;
-        }
-        if (reason.code === "TEAM_MEMBER_LIMIT_REACHED") {
-          clearPendingInviteToken();
-          setView({
-            kind: "full",
-            ...(view.kind === "ready" ? { teamDisplayName: view.preview.teamDisplayName } : {}),
-          });
-          return;
-        }
-        if (reason.status === 404 || reason.code === "NOT_FOUND") {
-          clearPendingInviteToken();
-          setView({ kind: "invalid" });
+          setView(failureView);
           return;
         }
       }

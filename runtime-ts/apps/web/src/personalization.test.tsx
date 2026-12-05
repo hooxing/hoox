@@ -3,7 +3,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PersonalizationDialog, personalizationSize } from "./personalization.js";
+import {
+  isPersonalizationTooLarge,
+  PERSONALIZATION_MAX_BYTES,
+  PERSONALIZATION_MAX_CHARACTERS,
+  PersonalizationDialog,
+  personalizationSize,
+} from "./personalization.js";
 
 describe("个人个性化弹窗", () => {
   let container: HTMLDivElement;
@@ -134,5 +140,16 @@ describe("个人个性化弹窗", () => {
     await act(async () => root.render(null));
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+describe("个性化内容上限", () => {
+  it("字符数以 2000 为界；上限常量与既有取值一致", () => {
+    expect(isPersonalizationTooLarge(personalizationSize("a".repeat(2_000)))).toBe(false);
+    expect(isPersonalizationTooLarge(personalizationSize("a".repeat(2_001)))).toBe(true);
+    // 2000 个 3 字节汉字为 6000 字节，仍在 8 KiB 之内；字符上限先于字节上限生效。
+    expect(isPersonalizationTooLarge(personalizationSize("汉".repeat(2_000)))).toBe(false);
+    expect(PERSONALIZATION_MAX_CHARACTERS).toBe(2_000);
+    expect(PERSONALIZATION_MAX_BYTES).toBe(8_192);
   });
 });

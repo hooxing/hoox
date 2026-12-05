@@ -12,7 +12,7 @@ import {
   readPendingInviteToken,
 } from "./site-route.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
-import { teamErrorMessage } from "./team-workspace.js";
+import { teamErrorMessage } from "./team-display.js";
 
 const SAMPLE_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA";
 
@@ -321,5 +321,89 @@ describe("邀请确认页与链接令牌清理", () => {
     await act(async () => undefined);
     expect(container.textContent).toContain(title);
     expect(api.previewTeamInvitation).not.toHaveBeenCalled();
+  });
+
+  // 行为基线：预览与接受阶段的失败码映射在统一函数中收口后，状态与令牌清理须保持不变。
+  const renderLoggedIn = async (api: TeamInvitePageApi) => {
+    await act(async () =>
+      root.render(
+        <BrandingProvider load={false}>
+          <TeamInvitePage
+            api={api}
+            token={SAMPLE_TOKEN}
+            accountProfile={{
+              id: "user_chen",
+              displayName: "陈思语",
+              email: "chen.siyu@qinghe-ops.cn",
+            }}
+            onAuthenticated={vi.fn()}
+            onSwitchAccount={vi.fn()}
+            onNavigateWorkspace={vi.fn()}
+          />
+        </BrandingProvider>,
+      ),
+    );
+    await act(async () => undefined);
+  };
+  const clickConfirm = async () => {
+    const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent === "确认加入团队",
+    );
+    await act(async () => confirmBtn?.click());
+    await act(async () => undefined);
+  };
+
+  it("预览返回 400 与 404 一样显示链接无效并清理暂存令牌", async () => {
+    persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
+    await renderLoggedIn(
+      makeBaseApi({
+        previewTeamInvitation: vi.fn(async () => {
+          throw new ApiError("bad token", 400, false, "VALIDATION_FAILED");
+        }),
+      }),
+    );
+    expect(container.textContent).toContain("邀请链接无效");
+    expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+  });
+
+  it("预览返回成员上限时展示已满状态，不带团队名", async () => {
+    persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
+    await renderLoggedIn(
+      makeBaseApi({
+        previewTeamInvitation: vi.fn(async () => {
+          throw new ApiError("full", 409, false, "TEAM_MEMBER_LIMIT_REACHED");
+        }),
+      }),
+    );
+    expect(container.textContent).toContain("团队成员数量已达上限");
+    expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+  });
+
+  it("接受阶段返回成员上限时展示已满状态", async () => {
+    persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
+    await renderLoggedIn(
+      makeBaseApi({
+        acceptTeamInvitation: vi.fn(async () => {
+          throw new ApiError("full", 409, false, "TEAM_MEMBER_LIMIT_REACHED");
+        }),
+      }),
+    );
+    await clickConfirm();
+    expect(container.textContent).toContain("团队成员数量已达上限");
+    expect(readPendingInviteToken(window.sessionStorage)).toBeUndefined();
+  });
+
+  it("接受阶段返回 400 不切换为无效状态，仅显示接受失败的通用文案", async () => {
+    persistPendingInviteToken(SAMPLE_TOKEN, window.sessionStorage);
+    await renderLoggedIn(
+      makeBaseApi({
+        acceptTeamInvitation: vi.fn(async () => {
+          throw new ApiError("bad request", 400, false, "VALIDATION_FAILED");
+        }),
+      }),
+    );
+    await clickConfirm();
+    expect(container.textContent).not.toContain("邀请链接无效");
+    expect(container.textContent).toContain("加入团队失败，请稍后重试。");
   });
 });

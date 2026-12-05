@@ -5,7 +5,6 @@ import { ExternalToolTransportError, type ValidatedExternalTarget } from "@hoox/
 import {
   McpExternalToolTransport,
   McpStreamableHttpClient,
-  probeMcpServer,
   probeMcpEndpoint,
   probeMcpServerReport,
   type McpExchange,
@@ -222,13 +221,14 @@ describe("MCP Streamable HTTP transport", () => {
         },
       };
     });
-    const tools = await probeMcpServer({
+    const tools = await probeMcpServerReport({
       client: new McpStreamableHttpClient(exchange),
       target,
       serverName: "srv",
       timeoutMs: 1000,
       maxResponseBytes: 1024,
     });
+    expect(tools[0]?.accepted).toBe(true);
     expect(tools[0]?.remoteToolName).toBe("lookup");
     expect(methods).toEqual(["initialize", "notifications/initialized", "tools/list"]);
     const rejected = await fakeMcp((rpc) =>
@@ -264,15 +264,16 @@ describe("MCP Streamable HTTP transport", () => {
               },
             },
     );
-    await expect(
-      probeMcpServer({
-        client: new McpStreamableHttpClient(rejected.exchange),
-        target: rejected.target,
-        serverName: "srv",
-        timeoutMs: 1000,
-        maxResponseBytes: 1024,
-      }),
-    ).rejects.toThrow("MCP_SCHEMA_REJECTED");
+    const rejectedReport = await probeMcpServerReport({
+      client: new McpStreamableHttpClient(rejected.exchange),
+      target: rejected.target,
+      serverName: "srv",
+      timeoutMs: 1000,
+      maxResponseBytes: 1024,
+    });
+    const rejectedTool = rejectedReport[0];
+    if (!rejectedTool || rejectedTool.accepted) throw new Error("预期工具被 Schema 拒绝");
+    expect(rejectedTool.reason).toContain("MCP_SCHEMA_REJECTED");
   });
 
   it("逐工具报告合规结果与受控 Schema 拒绝原因", async () => {

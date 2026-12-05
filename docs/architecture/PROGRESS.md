@@ -334,3 +334,14 @@
 - 补充入口等价测试：AGS TTL 缺省 3600 与显式覆盖，`CUBESANDBOX_API_KEY` 空白值失败关闭。
 - Scheduler 入口原本也独立声明 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN` 与 `CUBESANDBOX_API_KEY`。现与 Worker 共用 `@hoox/process-runtime` 的 `sandbox-credential-environment.ts`：AGS 凭据字段与 Cube API key 的类型、秘密标记与长度上限来自同一定义；Cube key 的上限仍按进程保留（Worker 4096、Scheduler 8192），必填性、默认值与诊断由各进程装配决定。冒烟仍是第二读取者，因为包不能导入应用入口；它在文件头已注明。
 - 验证：见 PR 描述与 CI；本地执行格式、lint、构建、类型检查及相关 Vitest 套件。
+
+## 第三轮批次四：宿主进程边界门禁与小残留（2026-12-05）
+
+- 以 `origin/main@52ff00ab` 为基线，依据第三轮扫描第五节（tool-router 边界门禁、`probeMcpServer`）与 PR #232 复审非阻断清单执行。
+- 边界门禁：`scripts/validate-workspace-dependencies.mjs` 的 `hostProcessModules` 规则禁止应用与共享包的非测试源码直接导入 `child_process`。白名单为 `runtime-ts/packages/tool-router`、`runtime-ts/apps/admin-web/build-info.ts`（仅 `vite.config.ts` 构建期调用）与 `runtime-ts/packages/sdk/scripts/generate-types.mjs`（构建期生成类型），每项写明理由。扫描范围由 TS 扩展名扩到 `.js`、`.mjs`、`.cjs`；纳入后的构建脚本未发现未声明依赖。测试文件与 `testing/` 不受约束。覆盖范围不含 `require` 与 `createRequire`。
+- `packages/tool-router` 的 `probeMcpServer` 薄包装已删除。核实：仓内生产源码无调用，仅 `mcp-client.test.ts` 使用。两处测试改用其包装的内部真实入口 `probeMcpServerReport`，分别断言工具被接受，以及 Schema 拒绝原因含 `MCP_SCHEMA_REJECTED`。
+- PR #232 复审残留：
+  - trajectory-web 内嵌脚本的 401 文案由“请先在同源工作台登录 Demo 管理员账号”改为“轨迹服务本身不校验会话，收到 401 说明前置网关拒绝了请求，请检查网关的鉴权配置”。服务端代码确认不做鉴权、不返回 401，文案描述与实现一致；`server.test.ts` 锁定旧文案不再出现。
+  - `docs/maintainers/diagnostics.md` 删除“数据运营页显示打开内部轨迹链接”的声明。`admin-web` 源码中无该链接，只有未被引用的 `trajectory-viewer-link` 样式；文档改为说明管理 Web 没有入口，需手动打开默认地址。
+  - `tests/browser-session-isolation.test.tsx` 补“用户端登录不改变已存在的后台会话”用例，覆盖反向方向。跨标签页 `storage` 事件同步未补，仍只有推断，不作为契约宣称。
+- 台账：报告中 H5 的“待开工”残留在 `origin/main` 上已改为完成，本批不再改动。

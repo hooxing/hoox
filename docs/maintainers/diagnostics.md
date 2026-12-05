@@ -92,7 +92,7 @@ http://127.0.0.1:4188
 
 查看器从仓库根目录 `model-wire-traces` 聚合 durable Run 事件，展示近似模型步骤、思考、回复、工具生命周期、Attempt 状态、稳定错误类别和 request 原文。`Model wire` 只列出 request；所有历史 response 文件均不列出，直接请求查看器文件 API 也返回 404。旧文件保留在原目录，不由查看器删除。
 
-development 管理 Web 的“数据运营”页显示“打开内部轨迹”链接。该链接在新窗口打开回环地址，不把轨迹正文交给 Admin API；仍需维护者单独启动上述命令。
+管理 Web 当前没有指向内部轨迹查看器的入口。维护者需单独运行上述命令，并在浏览器中手动打开默认地址；查看器只读取本机镜像，不经过 Admin API。
 
 Demo 不部署查看器；旧 `/trajectory/` 只重定向到后台运行记录。完整逻辑轨迹按 Attempt 写入配置的 S3/MinIO 对象存储，由后台按管理员权限、独立审计和字节受限分页读取；数据库仅保存索引与保留元数据。Worker 可在 development 额外写入本地镜像供本机查看器使用，该镜像不是后台数据源。轨迹保留期由 Scheduler 全局清理，默认 30 天；清理目录只暴露 Tenant ID，不使用 Worker Coordinator 身份。
 

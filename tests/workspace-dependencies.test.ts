@@ -162,6 +162,56 @@ describe("Workspace 依赖契约", () => {
     ).toEqual(["@hoox/pi-adapter 不得依赖 @hoox/sandbox"]);
   });
 
+  it("运行时源码直接导入 child_process 时失败，仅白名单内的构建脚本与 tool-router 豁免", () => {
+    const issues = validateWorkspaceDependencies({
+      rootManifest,
+      workspaces: [
+        workspace("@hoox/api", "app", {}, [
+          { path: "src/a.ts", specifiers: ["node:child_process"] },
+          { path: "src/b.ts", specifiers: ["child_process"] },
+          { path: "src/c.ts", specifiers: ["node:child_process/promises"] },
+        ]),
+        workspace("@hoox/tool-router", "package", {}, [
+          { path: "src/exec.ts", specifiers: ["node:child_process"] },
+        ]),
+        workspace("@hoox/sdk", "package", {}, [
+          { path: "scripts/generate-types.mjs", specifiers: ["node:child_process"] },
+          { path: "scripts/other.mjs", specifiers: ["node:child_process"] },
+        ]),
+        workspace("@hoox/admin-web", "app", {}, [
+          { path: "build-info.ts", specifiers: ["node:child_process"] },
+          { path: "src/app.tsx", specifiers: ["node:child_process"] },
+        ]),
+      ],
+    });
+    expect(issues).toEqual([
+      "runtime-ts/apps/admin-web/src/app.tsx 直接导入宿主进程模块 node:child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+      "runtime-ts/apps/api/src/a.ts 直接导入宿主进程模块 node:child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+      "runtime-ts/apps/api/src/b.ts 直接导入宿主进程模块 child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+      "runtime-ts/apps/api/src/c.ts 直接导入宿主进程模块 node:child_process/promises；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+      "runtime-ts/packages/sdk/scripts/other.mjs 直接导入宿主进程模块 node:child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+    ]);
+  });
+
+  it("测试源码与白名单前缀外的相似路径不受宿主进程白名单影响", () => {
+    const issues = validateWorkspaceDependencies({
+      rootManifest,
+      workspaces: [
+        workspace("@hoox/api", "app", {}, [
+          { path: "src/a.test.ts", specifiers: ["node:child_process"] },
+          { path: "src/spawn-helper.ts", specifiers: ["node:child_process"] },
+        ]),
+        workspace("@hoox/tool-router-extra", "package", {}, [
+          { path: "src/exec.ts", specifiers: ["node:child_process"] },
+        ]),
+      ],
+    });
+    expect(issues).toEqual([
+      "runtime-ts/apps/api/src/spawn-helper.ts 直接导入宿主进程模块 node:child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+      "runtime-ts/packages/tool-router-extra/src/exec.ts 直接导入宿主进程模块 node:child_process；宿主机命令只能经 tool-router 执行，新增白名单须写明理由",
+    ]);
+  });
+
   it("拒绝契约层反向依赖实现与应用间依赖", () => {
     const issues = validateWorkspaceDependencies({
       rootManifest,

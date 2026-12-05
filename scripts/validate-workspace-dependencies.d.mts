@@ -1,6 +1,10 @@
 export interface WorkspaceDependencyRules {
   readonly allowedAppDependencies: Readonly<Record<string, readonly string[]>>;
   readonly forbiddenDependencies: Readonly<Record<string, readonly string[]>>;
+  readonly hostProcessModules: {
+    readonly forbidden: readonly string[];
+    readonly allowed: readonly { readonly path: string; readonly reason: string }[];
+  };
 }
 
 export interface WorkspaceDependencyInputs {

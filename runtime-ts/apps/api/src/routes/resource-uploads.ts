@@ -1,4 +1,4 @@
-import { headerValues } from "@hoox/process-runtime";
+import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import { safeDownloadName } from "@hoox/artifact";
 import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore } from "@hoox/persistence/blob";
@@ -17,11 +17,20 @@ import type {
   ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
 import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { requireIdempotencyKey, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
+
+const { singleHeader } = createRequestHeaderGuards({
+  badRequest: () => {
+    throw new ApiFailure("bad_request");
+  },
+  unsupportedMediaType: () => {
+    throw new ApiFailure("unsupported_media_type");
+  },
+});
 
 export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
 
@@ -218,12 +227,6 @@ function sameResourceFile(left: ResourceFilesystemFile, right: ResourceFilesyste
     left.object.incarnationId === right.object.incarnationId &&
     left.object.physicalObjectKey === right.object.physicalObjectKey
   );
-}
-
-function singleHeader(request: FastifyRequest, name: string): string | undefined {
-  const values = headerValues(request, name);
-  if (values.length > 1) throw new ApiFailure("bad_request");
-  return values[0];
 }
 
 function decodeUploadFileName(value: string | undefined): string {

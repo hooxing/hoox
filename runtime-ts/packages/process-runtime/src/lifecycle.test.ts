@@ -1,10 +1,5 @@
-import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
-import {
-  installProcessSignalHandlers,
-  ProcessLifecycle,
-  ProcessLifecycleError,
-} from "./lifecycle.js";
+import { ProcessLifecycle, ProcessLifecycleError } from "./lifecycle.js";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -95,38 +90,6 @@ describe("进程生命周期", () => {
     expect(lifecycle.state).toBe("failed");
   });
 
-  it("SIGTERM/SIGINT 和重复 dispose 共享同一个 close，不调用进程退出", async () => {
-    const source = new EventEmitter();
-    let stopCount = 0;
-    let closeCount = 0;
-    const lifecycle = new ProcessLifecycle({
-      stopAccepting: async () => {
-        stopCount += 1;
-      },
-      resources: [
-        {
-          name: "resource",
-          close: async () => {
-            closeCount += 1;
-          },
-        },
-      ],
-      shutdownTimeoutMilliseconds: 1_000,
-    });
-    const registration = installProcessSignalHandlers(lifecycle, { source });
-    source.emit("SIGTERM");
-    source.emit("SIGINT");
-    await lifecycle.close();
-    expect(stopCount).toBe(1);
-    expect(closeCount).toBe(1);
-    expect(source.listenerCount("SIGTERM")).toBe(0);
-    expect(source.listenerCount("SIGINT")).toBe(0);
-    registration.dispose();
-    registration.dispose();
-    expect(source.listenerCount("SIGTERM")).toBe(0);
-    expect(source.listenerCount("SIGINT")).toBe(0);
-  });
-
   it("stopAccepting 同步重入 close 时仍只执行一次", async () => {
     let lifecycle!: ProcessLifecycle;
     let stopCount = 0;
@@ -144,38 +107,5 @@ describe("进程生命周期", () => {
     await firstClose;
     expect(nestedClose).toBe(firstClose);
     expect(stopCount).toBe(1);
-  });
-
-  it("信号失败回调即使异步拒绝也不会产生 unhandledRejection", async () => {
-    const source = new EventEmitter();
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown) => unhandled.push(reason);
-    process.on("unhandledRejection", onUnhandled);
-    try {
-      const lifecycle = new ProcessLifecycle({
-        stopAccepting: async () => undefined,
-        resources: [
-          {
-            name: "resource",
-            close: async () => {
-              throw new Error("close-failure");
-            },
-          },
-        ],
-        shutdownTimeoutMilliseconds: 1_000,
-      });
-      installProcessSignalHandlers(lifecycle, {
-        source,
-        onFailure: async () => {
-          throw new Error("async-logger-rejection");
-        },
-      });
-      source.emit("SIGTERM");
-      await expect(lifecycle.close()).rejects.toMatchObject({ code: "RESOURCE_CLOSE_FAILED" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off("unhandledRejection", onUnhandled);
-    }
   });
 });

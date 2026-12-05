@@ -3,7 +3,6 @@ export * from "./config.js";
 export * from "./configured-gateway.js";
 export * from "./cube-gateway.js";
 export * from "./cube-volume.js";
-export * from "./e2b-config.js";
 export * from "./e2b-errors.js";
 export * from "./e2b-gateway.js";
 export * from "./errors.js";

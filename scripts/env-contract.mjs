@@ -2,7 +2,6 @@ import { parseEnv } from "node:util";
 
 export const expectedEnvironmentKeys = Object.freeze([
   "DATABASE_URL",
-  "DATABASE_DOCKER_URL",
   "DATABASE_BOOTSTRAP_URL",
   "MIGRATION_DATABASE_URL",
   "DATABASE_RUNTIME_ROLE",
@@ -44,7 +43,6 @@ export const expectedEnvironmentKeys = Object.freeze([
   "MINIO_HOST_PORT",
   "MINIO_CONSOLE_HOST_PORT",
   "S3_ENDPOINT",
-  "S3_DOCKER_ENDPOINT",
   "S3_PUBLIC_ENDPOINT",
   "S3_REGION",
   "S3_BUCKET",
@@ -119,7 +117,6 @@ export const optionalEnvironmentKeys = Object.freeze([
   "SANDBOX_DEFAULT_PROVIDER",
   "SANDBOX_ENABLED_PROVIDERS",
   "CUBESANDBOX_API_URL",
-  "CUBESANDBOX_WEB_URL",
   "CUBESANDBOX_TEMPLATE_ID",
   "CUBESANDBOX_API_KEY",
   "CUBESANDBOX_PROXY_NODE_IP",
@@ -176,7 +173,6 @@ const placeholderOnlyKeys = new Set([
   "DATABASE_TRAJECTORY_DIRECTORY_URL",
   "DATABASE_TEAM_COORDINATOR_URL",
   "WEBHOOK_DISPATCHER_DATABASE_URL",
-  "DATABASE_DOCKER_URL",
   "DATABASE_BOOTSTRAP_URL",
   "MIGRATION_DATABASE_URL",
   "HISTORY_TITLE_MODEL_BASE_URL",
@@ -227,7 +223,6 @@ function looksLikePlaceholder(key, value) {
     key === "DATABASE_TRAJECTORY_DIRECTORY_URL" ||
     key === "DATABASE_TEAM_COORDINATOR_URL" ||
     key === "WEBHOOK_DISPATCHER_DATABASE_URL" ||
-    key === "DATABASE_DOCKER_URL" ||
     key === "DATABASE_BOOTSTRAP_URL" ||
     key === "MIGRATION_DATABASE_URL" ||
     key === "SKILL_PUBLISHER_DATABASE_URL" ||

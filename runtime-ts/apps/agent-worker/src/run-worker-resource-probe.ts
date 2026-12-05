@@ -16,21 +16,11 @@ export function directAttachmentProbePaths(
 ): readonly string[] {
   if (attachments.length === 0) return Object.freeze([]);
   // 老 Run 只有附件 ID、没有 API 追加的结构化路径事实；兼容读取，但不能猜测文件名。
-  const section = parseAttachmentFactSection(input, { kind: "lenient" });
-  if (section === undefined) return Object.freeze([]);
   // 只接受列表项（`- ` 开头）；非列表行不是 API 追加的事实，不能作为可信路径候选。
-  const candidates: string[] = [];
-  for (const line of input.slice(section.factsStart).split("\n")) {
-    if (!line.startsWith("- ")) continue;
-    try {
-      const fact: unknown = JSON.parse(line.slice(2));
-      if (typeof fact !== "object" || fact === null || Array.isArray(fact)) continue;
-      const path = (fact as Readonly<Record<string, unknown>>).文件地址;
-      if (typeof path === "string") candidates.push(path);
-    } catch {
-      // marker 后的事实由 API 生成；解析失败最终会按缺失可信路径拒绝，而不是采用部分结果。
-    }
-  }
+  // 坏 JSON 与不合法地址由协议解析跳过，最终按缺失可信路径拒绝，而不是采用部分结果。
+  const section = parseAttachmentFactSection(input, { kind: "lenient", listItemsOnly: true });
+  if (section === undefined) return Object.freeze([]);
+  const candidates = section.facts.map((fact) => fact.path);
   const paths = attachments.map((attachment) => {
     const prefix = `/resources/${attachment.resourceId}/${attachment.versionId}/`;
     const matches = candidates.filter((path) => {

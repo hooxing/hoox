@@ -9,6 +9,15 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 架构治理收尾：附件守卫、Worker 探测与等长比较（H5／E22 收尾，2026-12-05）
+
+- 附件单源守卫 `tests/attachment-fact-single-source.test.ts` 按类别检查：附件标题与 `文件地址` 行解析的结构性写法（转义斜杠的地址正则字面量、`.文件地址` 读取、`文件地址?:` 类型形状、`["文件地址"]` 索引）只允许 protocol 的 `attachment-facts.ts` 出现。扫描范围增加 `scripts/`，并覆盖 `.js`／`.mjs`／`.cjs`。这是文本护栏，拆分字符串或别名等等价写法仍会漏过；未转义的 API Schema 路径 pattern `"^/resources/"` 不解析附件事实行，不计入。
+- Worker 探测改用 `@hoox/protocol/attachment-facts` 的宽松策略，新增可选项 `listItemsOnly`（默认行为不变）。它只接受精确 `- ` 前缀的行、不去除首尾空白，因而与旧门槛逐字节等价；路径形状校验由协议完成，前缀匹配、长度、子路径和控制字符过滤保留。Worker 中的第三份事实行解析已删除。
+- 本地口令比较改用 `@hoox/domain` 的 `bytesEqualConstantTime`。派生值与记录长度不一致时直接按未授权处理，不再抛出 Node 的长度错误；新增回归测试锁定该行为。`byte-comparison-contract` 的允许清单删除本地口令项，只保留 JWT 补零调用点。
+- 幂等键静态门禁（PR #223 N2）：确认是纯文本匹配，`[\w.:-]`、`{7, 127}` 或拆分常量等等价写法仍会漏过。AST 改造需要识别跨文件常量拼接，成本高于收益，因此保留文本护栏，并在 `scripts/check-idempotency-key-single-source.mjs` 头部注释写明局限；防漂移依靠协议契约测试。
+- 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
+- 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
+
 ## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
 
 - 主人决定以持久层 SQL 为准。删除 `domain/src/agents.ts`（Agent Tree 与 Thread 的创建、转换、恢复）与 `domain/src/agent-turn.ts`（Turn 排队与转换）；两者在仓库内零引用，仅被对应领域测试调用。`domain` barrel 不再转发这两个模块，`AgentThreadId` 等仍被使用的 ID 保留；`validation.ts` 的 `arrayValue` 因失去唯一调用方而一并删除。

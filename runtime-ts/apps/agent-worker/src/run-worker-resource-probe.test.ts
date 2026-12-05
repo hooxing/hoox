@@ -31,3 +31,15 @@ it("不接受旧段中的正确路径，也不接受最新段中的错误版本�
   expect(directAttachmentProbePaths(input, [])).toEqual([]);
   expect(directAttachmentProbePaths("没有持久路径", [attachment])).toEqual([]);
 });
+
+it("列表项门槛按精确的 `- ` 前缀判断：缩进列表项与非列表行都不作为可信路径", () => {
+  const path = "/resources/resource-a/version-1/文件.txt";
+  const indented = `  - ${JSON.stringify({ 文件地址: path })}`;
+  expect(() => directAttachmentProbePaths(`分析${current}${indented}`, [attachment])).toThrow(
+    "当前输入附件路径事实不完整",
+  );
+  // CRLF 文本的列表项仍可被识别；JSON 允许的尾部 `\r` 不改变解析结果。
+  expect(directAttachmentProbePaths(`分析${current}${pathFact(path)}\r\n`, [attachment])).toEqual([
+    path,
+  ]);
+});

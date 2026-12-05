@@ -73,3 +73,18 @@ it("宽松策略没有任何标题时返回 undefined", () => {
   expect(parseAttachmentFactSection("没有附件", { kind: "lenient" })).toBeUndefined();
   expect(parseAttachmentFactSection("没有附件", { kind: "strict", at: 0 })).toBeUndefined();
 });
+
+it("宽松的列表项模式只接受精确 `- ` 前缀的事实行，缩进行与非列表行不进入结果", () => {
+  const indented = `  - ${JSON.stringify({ 文件地址: validPath })}`;
+  const bare = JSON.stringify({ 文件地址: "/resources/resource-a/version-2/无列表.txt" });
+  const prompt = `${current}${fact(validPath)}\r\n${indented}\n${bare}\n- ${JSON.stringify({ 文件地址: "/bad" })}`;
+  const items = parseAttachmentFactSection(prompt, { kind: "lenient", listItemsOnly: true });
+  expect(items?.facts.map((item) => item.path)).toEqual([validPath]);
+  // 默认宽松模式保持原有语义：缩进行与非列表行仍被接受。
+  const lenient = parseAttachmentFactSection(prompt, { kind: "lenient" });
+  expect(lenient?.facts.map((item) => item.path)).toEqual([
+    validPath,
+    validPath,
+    "/resources/resource-a/version-2/无列表.txt",
+  ]);
+});

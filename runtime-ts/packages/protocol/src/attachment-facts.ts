@@ -36,10 +36,12 @@ export interface AttachmentFactSection {
  *   用于模型可见投影：不能把部分可信的事实当作完整的文件清单发给模型。
  * 宽松：取文本中最后一个段（现行或旧标题），忽略空行、坏 JSON 与不合法地址，读到文本末尾。
  *   用于恢复资源引用与历史剥离：旧数据或被改写的行不应让整个引用失效。
+ *   `listItemsOnly` 为真时只接受以 `- ` 精确开头的列表项（Worker 探测的 fail-closed 门槛），
+ *   非列表行不进入 `facts`；其余规则与宽松策略相同。
  */
 export type AttachmentFactParseStrategy =
   | { readonly kind: "strict"; readonly at: number }
-  | { readonly kind: "lenient" };
+  | { readonly kind: "lenient"; readonly listItemsOnly?: boolean };
 
 export function parseAttachmentFactSection(
   prompt: string,
@@ -47,7 +49,7 @@ export function parseAttachmentFactSection(
 ): AttachmentFactSection | undefined {
   return strategy.kind === "strict"
     ? parseStrictSection(prompt, strategy.at)
-    : parseLenientSection(prompt);
+    : parseLenientSection(prompt, strategy.listItemsOnly === true);
 }
 
 /** 解析单个事实 JSON 的 `文件地址`；非对象、缺字段或路径形状不符都返回 `undefined`。 */
@@ -85,7 +87,10 @@ function parseStrictSection(prompt: string, at: number): AttachmentFactSection |
   });
 }
 
-function parseLenientSection(prompt: string): AttachmentFactSection | undefined {
+function parseLenientSection(
+  prompt: string,
+  listItemsOnly: boolean,
+): AttachmentFactSection | undefined {
   const currentIndex = prompt.lastIndexOf(ATTACHMENT_FACT_MARKER);
   const legacyIndex = prompt.lastIndexOf(LEGACY_ATTACHMENT_FACT_MARKER);
   if (currentIndex < 0 && legacyIndex < 0) return undefined;
@@ -95,6 +100,13 @@ function parseLenientSection(prompt: string): AttachmentFactSection | undefined 
   const factsStart = start + marker.length;
   const facts: AttachmentFileAddress[] = [];
   for (const line of prompt.slice(factsStart).split(/\r?\n/u)) {
+    if (listItemsOnly) {
+      // 不去除首尾空白：与只接受 `- ` 精确前缀的 Worker 旧门槛逐字节等价。
+      if (!line.startsWith("- ")) continue;
+      const address = addressOfFactLine(line.slice(2));
+      if (address !== undefined) facts.push(address);
+      continue;
+    }
     const encoded = line.replace(/^\s*-\s*/u, "").trim();
     if (encoded.length === 0) continue;
     const address = addressOfFactLine(encoded);

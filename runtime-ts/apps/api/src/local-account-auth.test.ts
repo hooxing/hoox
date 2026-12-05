@@ -139,6 +139,22 @@ describe("本地账号认证服务", () => {
       .catch((reason: unknown) => expectFailureKind(reason, "unauthorized"));
   });
 
+  it("口令摘要长度与派生结果不一致时按未授权处理，不抛出内部长度错误", async () => {
+    const repository = new MemoryLocalAccounts();
+    const service = createLocalAccountAuthService({ repository, clock });
+    await service.register({ displayName: "林晓", email: "lin@example.com", password: "secret12" });
+    const account = repository.accounts.get("lin@example.com");
+    if (account === undefined) throw new Error("EXPECTED_ACCOUNT");
+    repository.accounts.set("lin@example.com", { ...account, passwordHash: new Uint8Array(31) });
+
+    await service
+      .login({ email: "lin@example.com", password: "secret12" })
+      .then(() => {
+        throw new Error("EXPECTED_UNAUTHORIZED");
+      })
+      .catch((reason: unknown) => expectFailureKind(reason, "unauthorized"));
+  });
+
   it("登录签发新会话，退出后该令牌不再可解析", async () => {
     const repository = new MemoryLocalAccounts();
     const service = createLocalAccountAuthService({ repository, clock });

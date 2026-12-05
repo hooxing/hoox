@@ -41,3 +41,76 @@ describe("请求头守卫", () => {
     }
   });
 });
+
+describe("三服务请求头兼容矩阵", () => {
+  const services = [
+    { name: "api", authorizationSpecialCase: true, strictJsonContentType: true },
+    { name: "admin-control-api", authorizationSpecialCase: true, strictJsonContentType: false },
+    { name: "skill-admin-api", authorizationSpecialCase: true, strictJsonContentType: false },
+  ] as const;
+  const invalid = { status: 400, code: "INVALID_REQUEST" } as const;
+  const mediaType = { status: 415, code: "UNSUPPORTED_MEDIA_TYPE" } as const;
+  const requestWith = (headers: string[], values: Record<string, unknown> = {}) => ({
+    raw: { rawHeaders: headers },
+    headers: values,
+  });
+  const result = (run: () => unknown) => {
+    try {
+      run();
+      return { status: 204, code: "OK" };
+    } catch (error) {
+      return error instanceof Failure ? JSON.parse(error.kind) : "unexpected";
+    }
+  };
+
+  it.each(services)(
+    "$name 与旧实现保持请求头状态码/错误码矩阵",
+    ({ authorizationSpecialCase, strictJsonContentType }) => {
+      const guards = createRequestHeaderGuards({
+        badRequest: () => {
+          throw new Failure(JSON.stringify(invalid));
+        },
+        unsupportedMediaType: () => {
+          throw new Failure(JSON.stringify(mediaType));
+        },
+        authorizationSpecialCase,
+        strictJsonContentType,
+      });
+      const cases = [
+        [
+          "重复 Authorization",
+          () =>
+            guards.singleHeader(
+              requestWith(["authorization", "Bearer a", "authorization", "Bearer b"]),
+              "authorization",
+            ),
+          invalid,
+        ],
+        [
+          "单个逗号 Authorization",
+          () =>
+            guards.singleHeader(
+              requestWith(["authorization", "Bearer a,Bearer b"]),
+              "authorization",
+            ),
+          invalid,
+        ],
+        [
+          "畸形幂等键",
+          () => guards.requireIdempotencyKey(requestWith(["idempotency-key", "bad"])),
+          invalid,
+        ],
+        ["缺失幂等键", () => guards.requireIdempotencyKey(requestWith([])), invalid],
+        [
+          "错误 Content-Type",
+          () => guards.requireJson(requestWith([], { "content-type": "text/plain" })),
+          mediaType,
+        ],
+        ["缺失 Content-Type", () => guards.requireJson(requestWith([])), mediaType],
+      ] as const;
+      for (const [input, run, expected] of cases) {
+        expect(result(run), input).toEqual(expected);
+      }
+    },
+  );
+});

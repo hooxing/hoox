@@ -92,19 +92,39 @@ describe("Skill 命名空间管理路由", () => {
     await app.close();
   });
 
-  it("业务上限视为客户端请求错误，返回 400 而不是 500", async () => {
+  it("不支持的请求媒体类型返回 415，不进入领域服务", async () => {
     const { app, publications } = fixture();
-    publications.createNamespace.mockRejectedValueOnce(
-      new SkillServiceError("LIMIT_EXCEEDED", "已达到 Skill 安装上限"),
-    );
     const response = await app.inject({
       method: "POST",
       url: "/v1/admin/control/skill-namespaces",
-      headers: { authorization: "Bearer valid" },
-      payload: { namespace: "team-tools" },
+      headers: { authorization: "Bearer valid", "content-type": "application/xml" },
+      payload: "<namespace>team-tools</namespace>",
+    });
+    expect(response.statusCode).toBe(415);
+    expect(response.json().error).toEqual({
+      code: "UNSUPPORTED_MEDIA_TYPE",
+      message: "不支持的媒体类型",
+      retryable: false,
+    });
+    expect(publications.createNamespace).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("Content-Length 与正文不一致返回 400，而不是 500", async () => {
+    const { app, publications } = fixture();
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: {
+        authorization: "Bearer valid",
+        "content-type": "application/json",
+        "content-length": "3",
+      },
+      payload: JSON.stringify({ namespace: "team-tools" }),
     });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe("INVALID_REQUEST");
+    expect(publications.createNamespace).not.toHaveBeenCalled();
     await app.close();
   });
 

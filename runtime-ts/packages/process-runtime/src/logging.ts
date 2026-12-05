@@ -1,4 +1,8 @@
-/** Fastify/Pino 日志中必须脱敏的请求与响应凭据头；各服务在此基础上只可追加路径。 */
+/**
+ * Fastify/Pino 日志中必须脱敏的请求与响应凭据头。Fastify 5.12 的默认请求序列化器只输出
+ * method/url/host 等字段，不输出请求头，因此这些路径是兜底：仅在自定义序列化器或
+ * bindings 扩展把请求头写入日志时才真正生效。各服务只可在此基础上追加路径。
+ */
 export const FASTIFY_LOG_REDACT_PATHS: readonly string[] = Object.freeze([
   "req.headers.authorization",
   "req.headers.cookie",

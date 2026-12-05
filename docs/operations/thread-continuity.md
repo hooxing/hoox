@@ -68,6 +68,8 @@ Provider 当前没有统一可信的 snapshot byte size 回执；未知值不得
 
 ## 异常对账
 
+- `/context`、`/continuity` 确认资源不可见时返回带 `X-Hoox-Thread-Resource-Missing: 1` 的 404；没有该标记的 404 要检查部署和路由，不视作空历史。
+
 - 历史中的 gap 事实是诚实边界，不得改写成 Assistant 内容；
 - Sandbox `unknown` 由 Scheduler 查询原 Provider 后收敛，禁止在其他 Provider 重放原 effect；
 - continuity endpoint 是用户可理解状态，不是 Provider 控制面；

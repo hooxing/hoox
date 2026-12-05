@@ -1,3 +1,4 @@
+import { THREAD_RESOURCE_MISSING_HEADER } from "@hoox/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { canPreviewArtifact, RuntimeApi } from "./api.js";
 
@@ -32,6 +33,15 @@ describe("RuntimeApi", () => {
     async (kind) => {
       const fetcher = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          Response.json(
+            { error: { code: "NOT_FOUND" } },
+            {
+              status: 404,
+              headers: { [THREAD_RESOURCE_MISSING_HEADER]: "1" },
+            },
+          ),
+        )
         .mockResolvedValueOnce(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }))
         .mockImplementationOnce(async (request) =>
           Response.json(
@@ -46,12 +56,13 @@ describe("RuntimeApi", () => {
       const read = (id: string) =>
         kind === "context" ? api.listThreadContext(id) : api.getThreadContinuity(id);
       await expect(read("thread_deleted")).resolves.toBeUndefined();
+      await expect(read("route_missing")).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
       await expect(read("thread_next")).rejects.toMatchObject({
         status: 404,
         code: "route_not_registered",
       });
       await expect(read("thread_other")).rejects.toMatchObject({ status: 404 });
-      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher).toHaveBeenCalledTimes(4);
     },
   );
 

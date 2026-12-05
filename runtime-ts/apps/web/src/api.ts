@@ -1,4 +1,9 @@
-import { isPublicUserApp, isRunEventPage, isUserAppFeatures } from "@hoox/protocol";
+import {
+  isPublicUserApp,
+  isRunEventPage,
+  isUserAppFeatures,
+  THREAD_RESOURCE_MISSING_HEADER,
+} from "@hoox/protocol";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -359,6 +364,8 @@ export class ApiError extends Error {
   }
 }
 
+class MissingThreadResourceError extends ApiError {}
+
 function createKey(): string {
   return crypto.randomUUID();
 }
@@ -452,7 +459,13 @@ export class RuntimeApi {
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = body as ErrorEnvelope | undefined;
-      throw new ApiError(
+      const ResponseError =
+        response.status === 404 &&
+        error?.error?.code === "NOT_FOUND" &&
+        response.headers.get(THREAD_RESOURCE_MISSING_HEADER) === "1"
+          ? MissingThreadResourceError
+          : ApiError;
+      throw new ResponseError(
         error?.error?.message ?? "请求失败",
         response.status,
         error?.error?.retryable ?? response.status >= 500,
@@ -988,8 +1001,7 @@ export class RuntimeApi {
           tenantId,
         );
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND")
-          return undefined;
+        if (error instanceof MissingThreadResourceError) return undefined;
         throw error;
       }
       const page = record(data);
@@ -1010,8 +1022,7 @@ export class RuntimeApi {
       );
       return isThreadContinuityStatus(value) ? value : undefined;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND")
-        return undefined;
+      if (error instanceof MissingThreadResourceError) return undefined;
       throw error;
     }
   }

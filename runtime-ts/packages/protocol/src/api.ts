@@ -475,6 +475,9 @@ export const RunSuccessEnvelopeSchema = successEnvelopeSchema(RunDtoSchema);
 export const ThreadRunPageSuccessEnvelopeSchema = successEnvelopeSchema(ThreadRunPageDtoSchema);
 export const HealthSuccessEnvelopeSchema = successEnvelopeSchema(HealthDtoSchema);
 export const RunEventPageSuccessEnvelopeSchema = successEnvelopeSchema(RunEventPageDtoSchema);
+// 与未注册路径共用 404 信封，只给已注册的 Thread 读取路由标记资源缺失。
+export const THREAD_RESOURCE_MISSING_HEADER = "x-hoox-thread-resource-missing";
+
 export const ThreadContextPageSuccessEnvelopeSchema = successEnvelopeSchema(
   ThreadContextPageDtoSchema,
 );

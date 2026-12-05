@@ -21,6 +21,7 @@ import {
   type ThreadContextListQuery,
   ThreadContextListQuerySchema,
   ThreadContextPageSuccessEnvelopeSchema,
+  THREAD_RESOURCE_MISSING_HEADER,
   ThreadContinuityStatusSuccessEnvelopeSchema,
   ThreadForkSuccessEnvelopeSchema,
   type ThreadInputReceiptPath,
@@ -489,7 +490,7 @@ export function registerThreadAndRunRoutes(
           },
         },
       },
-      async (request) => {
+      async (request, reply) => {
         const auth = await authenticate(request);
         const read = await dependencies.threadContext?.listMessages({
           scope: auth.scope,
@@ -497,7 +498,10 @@ export function registerThreadAndRunRoutes(
           after: request.query.after ?? 0,
           limit: request.query.limit ?? 100,
         });
-        if (read === undefined || read.outcome === "not_found") throw new ApiFailure("not_found");
+        if (read === undefined || read.outcome === "not_found") {
+          reply.header(THREAD_RESOURCE_MISSING_HEADER, "1");
+          throw new ApiFailure("not_found");
+        }
         const items = await Promise.all(
           read.items.map(async (item) => {
             if (item.role !== "user") return item;
@@ -562,13 +566,16 @@ export function registerThreadAndRunRoutes(
           },
         },
       },
-      async (request) => {
+      async (request, reply) => {
         const auth = await authenticate(request);
         const read = await dependencies.threadContinuity?.getStatus({
           scope: auth.scope,
           threadId: threadId(request.params.threadId),
         });
-        if (read === undefined || read.outcome === "not_found") throw new ApiFailure("not_found");
+        if (read === undefined || read.outcome === "not_found") {
+          reply.header(THREAD_RESOURCE_MISSING_HEADER, "1");
+          throw new ApiFailure("not_found");
+        }
         return success(request, read.status);
       },
     );

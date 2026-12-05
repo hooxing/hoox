@@ -42,12 +42,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
       { migrations: [v75, v76, v77, v78], pending: [v76, v77, v78] },
       "verify",
     ],
-    ["删除遗留表并重复部署时只校验 ACL", { migrations: [v78, v79], pending: [] }, "verify"],
-    [
-      "删除遗留表的迁移只改变对象，不收敛其余 ACL",
-      { migrations: [v78, v79], pending: [v79] },
-      "verify",
-    ],
+    ["遗留表迁移应用时收敛 ACL", { migrations: [v78, v79], pending: [v79] }, "bootstrap"],
+    ["删除遗留表后重复部署只校验 ACL", { migrations: [v78, v79], pending: [] }, "verify"],
     ["全新建库：43 与后续迁移同批", { migrations: all, pending: all }, "bootstrap"],
     [
       "待执行包含集合外的 43",

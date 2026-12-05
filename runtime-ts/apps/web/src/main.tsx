@@ -461,7 +461,7 @@ function AuthenticatedWorkspace({
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
   const threadListRequestRef = useRef(0);
-  const { input, setInput, moveInputTo, clearSentInput, draftPersistenceFailed } =
+  const { input, setInput, moveInputTo, clearSentInput, idempotencyKey, draftPersistenceFailed } =
     useConversationDraft(accountProfile.id, activeTeamId, state.selectedThreadId);
   const referenceDraft = useFileReferenceDraft(
     accountProfile.id,
@@ -1431,8 +1431,10 @@ function AuthenticatedWorkspace({
         mode,
         state.run?.status === "running" ? state.run.id : undefined,
         attachments,
-        ...(fileReferences.length === 0 ? [] : ([fileReferences] as const)),
+        fileReferences,
+        idempotencyKey(threadId),
       );
+      if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       const run =
         receipt.queuedRun ??
@@ -1457,7 +1459,6 @@ function AuthenticatedWorkspace({
       referenceDraft.setItems([]);
       snapshotUploads.current.clear();
       if (run === undefined || state.run?.status === "running") {
-        clearSentInput(threadId);
         setUploadFiles([]);
         setHistoryFiles([]);
         setError(undefined);
@@ -1471,7 +1472,6 @@ function AuthenticatedWorkspace({
       eventAfterRef.current = -1;
       eventAttemptRef.current = undefined;
       dispatch({ type: "startRun", run });
-      clearSentInput(threadId);
       setUploadFiles([]);
       setHistoryFiles([]);
       setError(undefined);

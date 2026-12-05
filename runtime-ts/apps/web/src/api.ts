@@ -455,7 +455,10 @@ export class RuntimeApi {
     headers.set("Accept", "application/json");
     if (tenantId !== undefined && tenantId !== null) headers.set("X-Tenant-ID", tenantId);
     if (init.body !== undefined) headers.set("Content-Type", "application/json");
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(init.method ?? "GET")) {
+    if (
+      ["POST", "PUT", "PATCH", "DELETE"].includes(init.method ?? "GET") &&
+      !headers.has("Idempotency-Key")
+    ) {
       headers.set("Idempotency-Key", createKey());
     }
     let response: Response;
@@ -1129,9 +1132,11 @@ export class RuntimeApi {
     expectedRunId?: string,
     attachments: readonly Pick<UploadedResource, "resourceId" | "versionId">[] = [],
     fileReferences: readonly import("@hoox/protocol/file-references").FileReference[] = [],
+    idempotencyKey = createKey(),
   ): Promise<ThreadInputReceipt> {
     return this.request(`/v1/threads/${encodeURIComponent(threadId)}/inputs`, {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({
         input,
         mode,

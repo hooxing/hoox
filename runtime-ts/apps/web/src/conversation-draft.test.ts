@@ -30,6 +30,22 @@ describe("会话文字草稿", () => {
     expect(drafts.read(undefined, "other")).toBe("其他草稿");
   });
 
+  it("草稿重试复用幂等键，内容改变后轮换且新会话迁移时保留", () => {
+    let sequence = 0;
+    const drafts = new ConversationDrafts("user_a", () => `key_${++sequence}`);
+    drafts.write(undefined, undefined, "待重试");
+    const original = drafts.idempotencyKey(undefined, undefined);
+    expect(drafts.idempotencyKey(undefined, undefined)).toBe(original);
+    drafts.move(undefined, undefined, "created");
+    expect(drafts.idempotencyKey(undefined, "created")).toBe(original);
+    const restored = new ConversationDrafts("user_a", () => `other_${++sequence}`);
+    expect(restored.idempotencyKey(undefined, "created")).toBe(original);
+    restored.write(undefined, "created", "修改后的草稿");
+    expect(restored.idempotencyKey(undefined, "created")).not.toBe(original);
+    restored.write(undefined, "created", "");
+    expect(new ConversationDrafts("user_a").read(undefined, "created")).toBe("");
+  });
+
   it("退出只删除当前账号草稿", () => {
     new ConversationDrafts("user_a").write(undefined, "one", "a");
     new ConversationDrafts("user_b").write(undefined, "one", "b");

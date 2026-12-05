@@ -20,16 +20,52 @@ export function clearAccountDrafts(userId: string): void {
 
 export class ConversationDrafts {
   private readonly values = new Map<string, string>();
+  private readonly idempotencyKeys = new Map<string, string>();
   private readonly failedKeys = new Set<string>();
+  private readonly failedIdempotencyKeys = new Set<string>();
 
   get persistenceFailed(): boolean {
-    return this.failedKeys.size > 0;
+    return this.failedKeys.size > 0 || this.failedIdempotencyKeys.size > 0;
   }
 
-  constructor(private readonly userId: string) {}
+  constructor(
+    private readonly userId: string,
+    private readonly createIdempotencyKey: () => string = () => crypto.randomUUID(),
+  ) {}
 
   private key(tenantId: string | undefined, threadId: string | undefined): string {
     return `${accountPrefix(this.userId)}${JSON.stringify([tenantId ?? null, threadId ?? null])}`;
+  }
+
+  private idempotencyStorageKey(draftKey: string): string {
+    return `${draftKey}:idempotency`;
+  }
+
+  idempotencyKey(tenantId: string | undefined, threadId: string | undefined): string {
+    const draftKey = this.key(tenantId, threadId);
+    const cached = this.idempotencyKeys.get(draftKey);
+    if (cached !== undefined) return cached;
+    let value: string | null = null;
+    try {
+      value = window.sessionStorage.getItem(this.idempotencyStorageKey(draftKey));
+    } catch {
+      this.failedIdempotencyKeys.add(draftKey);
+    }
+    const key = value ?? this.createIdempotencyKey();
+    this.idempotencyKeys.set(draftKey, key);
+    if (value === null) this.persistIdempotencyKey(draftKey, key);
+    return key;
+  }
+
+  private persistIdempotencyKey(draftKey: string, value: string | undefined): void {
+    try {
+      if (value === undefined)
+        window.sessionStorage.removeItem(this.idempotencyStorageKey(draftKey));
+      else window.sessionStorage.setItem(this.idempotencyStorageKey(draftKey), value);
+      this.failedIdempotencyKeys.delete(draftKey);
+    } catch {
+      this.failedIdempotencyKeys.add(draftKey);
+    }
   }
 
   read(tenantId: string | undefined, threadId: string | undefined): string {
@@ -48,6 +84,7 @@ export class ConversationDrafts {
 
   write(tenantId: string | undefined, threadId: string | undefined, value: string): void {
     const key = this.key(tenantId, threadId);
+    const previous = this.read(tenantId, threadId);
     this.values.set(key, value);
     try {
       if (value === "") window.sessionStorage.removeItem(key);
@@ -56,12 +93,31 @@ export class ConversationDrafts {
     } catch {
       this.failedKeys.add(key);
     }
+    if (value === "") {
+      this.idempotencyKeys.delete(key);
+      this.persistIdempotencyKey(key, undefined);
+    } else if (value !== previous || !this.idempotencyKeys.has(key)) {
+      this.idempotencyKeys.set(key, this.createIdempotencyKey());
+      this.persistIdempotencyKey(key, this.idempotencyKeys.get(key));
+    }
   }
 
   move(tenantId: string | undefined, from: string | undefined, to: string): void {
-    this.write(tenantId, to, this.read(tenantId, from));
+    const targetKey = this.key(tenantId, to);
+    const value = this.read(tenantId, from);
+    const idempotencyKey = this.idempotencyKey(tenantId, from);
+    this.values.set(targetKey, value);
+    this.idempotencyKeys.set(targetKey, idempotencyKey);
+    try {
+      if (value === "") window.sessionStorage.removeItem(targetKey);
+      else window.sessionStorage.setItem(targetKey, value);
+      window.sessionStorage.setItem(this.idempotencyStorageKey(targetKey), idempotencyKey);
+      this.failedKeys.delete(targetKey);
+    } catch {
+      this.failedKeys.add(targetKey);
+    }
     // 目标存储失败时保留来源，避免刷新后两个位置都没有草稿。
-    if (!this.failedKeys.has(this.key(tenantId, to))) this.write(tenantId, from, "");
+    if (!this.failedKeys.has(targetKey)) this.write(tenantId, from, "");
   }
 }
 
@@ -85,9 +141,14 @@ export function useConversationDraft(
       drafts.move(tenantId, threadId, targetThreadId);
       refresh();
     },
-    clearSentInput(targetThreadId: string) {
-      drafts.write(tenantId, targetThreadId, "");
-      refresh();
+    clearSentInput(targetThreadId: string, expectedValue?: string) {
+      if (expectedValue === undefined || drafts.read(tenantId, targetThreadId) === expectedValue) {
+        drafts.write(tenantId, targetThreadId, "");
+        refresh();
+      }
+    },
+    idempotencyKey(targetThreadId: string | undefined = threadId) {
+      return drafts.idempotencyKey(tenantId, targetThreadId);
     },
   };
 }

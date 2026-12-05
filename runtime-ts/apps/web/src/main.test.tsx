@@ -379,6 +379,7 @@ describe("Agent 工作台恢复接入", () => {
       undefined,
       [],
       [reference],
+      expect.any(String),
     );
     expect(sessionStorage.getItem(storageKey)).toBeNull();
     expect(container.querySelector('[aria-label="引用的文件区域"]')?.textContent).toContain(
@@ -498,14 +499,21 @@ describe("Agent 工作台恢复接入", () => {
     async (outcome) => {
       let created = false;
       const selected = thread("draft_failed");
+      const submittedKeys: string[] = [];
+      let submitAttempts = 0;
       const apiClient = apiFixture({
         listThreads: async () => (created ? [selected] : []),
         createThread: async () => {
           created = true;
           return selected;
         },
-        submitThreadInput: async () => {
-          if (outcome === "failed") throw new ApiError("提交失败", 503, true);
+        submitThreadInput: async (...args) => {
+          submittedKeys.push(args[6] ?? "");
+          submitAttempts += 1;
+          if (outcome === "failed" && submitAttempts === 1) {
+            throw new ApiError("提交失败", 503, true);
+          }
+          if (outcome === "failed") return queuedReceipt(run("retried_run", selected.id));
           return {
             receiptId: "rejected_draft",
             inputSequence: 1,
@@ -538,6 +546,17 @@ describe("Agent 工作台恢复接入", () => {
       const restored = mount(apiClient);
       await settle();
       expect(restored.container.querySelector("textarea")?.value).toBe("失败重试草稿");
+      if (outcome === "failed") {
+        await act(async () =>
+          restored.container
+            .querySelector("form")
+            ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+        );
+        await settle();
+        expect(submittedKeys).toHaveLength(2);
+        expect(submittedKeys[1]).toBe(submittedKeys[0]);
+        expect(restored.container.querySelector("textarea")?.value).toBe("");
+      }
     },
   );
 
@@ -909,6 +928,8 @@ describe("Agent 工作台恢复接入", () => {
       "auto",
       undefined,
       [],
+      [],
+      expect.any(String),
     );
   });
 
@@ -1307,6 +1328,8 @@ describe("Agent 工作台恢复接入", () => {
       "auto",
       undefined,
       [],
+      [],
+      expect.any(String),
     );
     expect(container.querySelector("h1")?.textContent).toBe(createdThread.title);
   });
@@ -1401,9 +1424,15 @@ describe("Agent 工作台恢复接入", () => {
     await settle();
 
     expect(apiClient.uploadResource).toHaveBeenCalledWith(image, expect.any(String));
-    expect(submitThreadInput).toHaveBeenCalledWith(active.id, "这是啥东西", "auto", undefined, [
-      uploaded,
-    ]);
+    expect(submitThreadInput).toHaveBeenCalledWith(
+      active.id,
+      "这是啥东西",
+      "auto",
+      undefined,
+      [uploaded],
+      [],
+      expect.any(String),
+    );
     expect(previewHistoryFile).toHaveBeenCalledWith(uploaded);
     expect(container.querySelector<HTMLImageElement>(".user-request-attachment img")?.src).toBe(
       "https://example.test/sunflower-preview",
@@ -1497,6 +1526,8 @@ describe("Agent 工作台恢复接入", () => {
       "auto",
       undefined,
       [historyFile],
+      [],
+      expect.any(String),
     );
     expect(apiClient.uploadResource).not.toHaveBeenCalled();
     expect(container.querySelector(".composer-file.is-history")).toBeNull();
@@ -1816,6 +1847,8 @@ describe("Agent 工作台恢复接入", () => {
       "auto",
       undefined,
       [],
+      [],
+      expect.any(String),
     );
     expect(container.querySelector(".conversation-header")?.getAttribute("data-run-id")).toBe(
       "run_new",

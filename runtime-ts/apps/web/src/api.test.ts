@@ -555,11 +555,12 @@ describe("RuntimeApi", () => {
       }),
     );
     const api = new RuntimeApi(fetcher, "/api");
-    await expect(api.submitThreadInput("thread_1", "只改配色", "auto", "run_1")).resolves.toEqual(
-      receipt,
-    );
+    await expect(
+      api.submitThreadInput("thread_1", "只改配色", "auto", "run_1", [], [], "input-key"),
+    ).resolves.toEqual(receipt);
     const requestInit = fetcher.mock.calls[0]?.[1] as RequestInit | undefined;
     expect(requestInit).toBeDefined();
+    expect(new Headers(requestInit?.headers).get("Idempotency-Key")).toBe("input-key");
     expect(JSON.parse(String(requestInit?.body))).toEqual({
       input: "只改配色",
       mode: "auto",

@@ -9,11 +9,15 @@
 - 保持：所有可见文字、样式、交互与空态不变（个性化计数的显示文本仍为 `2000`）；未改 API 契约、认证、会话、权限判定、后端与迁移。候选 F16–F20 只登记未实施，见[任务池](TASKS.md)。
 - 测试：新增团队展示基线与单一来源契约、邀请预览／接受的 400 与成员上限映射基线、个性化上限边界、团队邀请分页 URL、失败关闭默认值、管理端冲突判定与开关名称单一来源契约。复审后补充四项防回归：生效中邀请筛选（撤销、过期、已接受均不计入）、管理端开关名称的 JSX 文本、首次读取前开关状态（经 `initialUserAppFeatures` 且工作台必须调用它）、接受阶段“已满”视图的团队名。四项变异（去掉 active 过滤、JSX 标题还原字面量、初始状态改回全开、接受阶段不传团队名）均被对应测试捕获。命令 `vitest run runtime-ts/apps/web/src runtime-ts/apps/admin-web/src`：改动前 64 个文件、652 个用例；改动后 66 个文件、671 个用例全部通过。
 - 验证：`corepack pnpm format:check`、`lint`（仅既有警告，无错误）、`typecheck`、`deps:check` 通过；本批 17 个改动文件经 `biome check`（含 import 整理，复审后修正 7 个文件的导入顺序）无诊断。
+## C7：P3 统一输入唯一化（2026-12-04）
+
+- 退役 `THREAD_INPUT_ROUTING_V2_ENABLED`；API 写入装配始终开放 `/inputs` 与回执读取，Worker 安全点始终处理 steer。Web 不再改投 `/runs` 或合成回执，发送失败保留草稿。公开 `/runs` 仍走同一 FIFO；所有已退役 Thread V2 环境键在进程选择配置时拒绝，持久层不再装配非队列 `runSetup` 写入口。
+- 真实 PostgreSQL HTTP 覆盖同键回执重放、异载荷冲突与真实资源 404；Agent 改绑后 follow-up 保持 FIFO。环境样例不再登记已退役键；不改迁移。
 
 ## C7：P2 Context 唯一化（2026-12-04）
 
 - 删除三项 Context V2 环境配置及每 Run Session 回退。Worker 写入后由单一持久读路径重建；API 常注册 Context／Continuity，已注册的读取路由标记资源 `NOT_FOUND`，Web 不掩盖路由异常。
-- 可识别的旧历史缺口呈现为低信任 Runtime 提示；不造 Assistant 消息，不让缺口本身导致 Attempt 失败。无效游标、坏摘要与依赖错误仍失败关闭。独立的 Compaction、Sandbox 能力和统一输入开关不变，未改迁移。
+- 可识别的旧历史缺口呈现为低信任 Runtime 提示；功能策略暂停后重领仍保留缺口游标且不重复落库；不造 Assistant 消息，不让缺口本身导致 Attempt 失败。损坏的 checkpoint digest 或被缺口跳过的正文摘要仍失败关闭。无效游标、坏摘要与依赖错误仍失败关闭。独立的 Compaction、Sandbox 能力和统一输入开关不变，未改迁移。
 - 回归覆盖旧历史缺口中的真实 Faux Pi 执行、无效游标、claim 与 Context `run_started` 的原子边界、`model_start` 后的保守恢复、waiting 重启和 Agent 交接 digest。Web 仅容忍明确标记的资源 404；本地完整单测、PostgreSQL Run Worker／迁移／恢复及 PostgreSQL + 对象存储回归通过。
 
 ## C7：P1 串行队列唯一化（2026-12-04）

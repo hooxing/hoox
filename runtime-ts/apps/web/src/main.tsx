@@ -169,7 +169,8 @@ type WorkspaceApi = Pick<
   RuntimeApi,
   | "archiveThread"
   | "cancelRun"
-  | "createRun"
+  | "submitThreadInput"
+  | "getThreadInputReceipt"
   | "createThread"
   | "downloadArtifact"
   | "getRun"
@@ -191,8 +192,6 @@ type WorkspaceApi = Pick<
   readonly previewHistoryFile?: RuntimeApi["previewHistoryFile"];
   readonly getThread?: RuntimeApi["getThread"];
   readonly getThreadContinuity?: RuntimeApi["getThreadContinuity"];
-  readonly submitThreadInput?: RuntimeApi["submitThreadInput"];
-  readonly getThreadInputReceipt?: RuntimeApi["getThreadInputReceipt"];
   readonly listAvailableAgents?: RuntimeApi["listAvailableAgents"];
 } & Partial<SkillCenterApi & CloudDriveApi & AutomationCenterApi>;
 
@@ -462,7 +461,7 @@ function AuthenticatedWorkspace({
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
   const threadListRequestRef = useRef(0);
-  const { input, setInput, moveInputTo, clearSentInput, draftPersistenceFailed } =
+  const { input, setInput, moveInputTo, clearSentInput, idempotencyKey, draftPersistenceFailed } =
     useConversationDraft(accountProfile.id, activeTeamId, state.selectedThreadId);
   const referenceDraft = useFileReferenceDraft(
     accountProfile.id,
@@ -1278,16 +1277,8 @@ function AuthenticatedWorkspace({
   useEffect(() => {
     const pendingReceipts = pendingInputs
       .map((item) => item.receipt)
-      .filter(
-        (receipt): receipt is ThreadInputReceipt =>
-          receipt?.disposition === "pending_steer" && !receipt.receiptId.startsWith("legacy-"),
-      );
-    if (
-      pendingReceipts.length === 0 ||
-      state.selectedThreadId === undefined ||
-      apiClient.getThreadInputReceipt === undefined
-    )
-      return;
+      .filter((receipt): receipt is ThreadInputReceipt => receipt?.disposition === "pending_steer");
+    if (pendingReceipts.length === 0 || state.selectedThreadId === undefined) return;
     const threadId = state.selectedThreadId;
     const getThreadInputReceipt = apiClient.getThreadInputReceipt.bind(apiClient);
     const expected = navigationRef.current.capture();
@@ -1376,8 +1367,6 @@ function AuthenticatedWorkspace({
     setActionLoading(true);
     try {
       const request = input.trim() || "请处理本轮提供的文件。";
-      if (referenceDraft.items.length > 0 && apiClient.submitThreadInput === undefined)
-        throw new ApiError("当前服务不支持文件引用，请更新服务后重试。", 422, false);
       const fileReferences: FileReference[] = [];
       const snapshotAttachments: UploadedResource[] = [];
       for (const draft of referenceDraft.items) {
@@ -1436,25 +1425,22 @@ function AuthenticatedWorkspace({
         setPendingInputs([]);
         threadId = thread.id;
       }
-      const receipt =
-        apiClient.submitThreadInput === undefined
-          ? undefined
-          : await apiClient.submitThreadInput(
-              threadId,
-              request,
-              mode,
-              state.run?.status === "running" ? state.run.id : undefined,
-              attachments,
-              ...(fileReferences.length === 0 ? [] : ([fileReferences] as const)),
-            );
+      const receipt = await apiClient.submitThreadInput(
+        threadId,
+        request,
+        mode,
+        state.run?.status === "running" ? state.run.id : undefined,
+        attachments,
+        fileReferences,
+        idempotencyKey(threadId),
+      );
+      if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       const run =
-        receipt === undefined
-          ? await apiClient.createRun(threadId, request)
-          : (receipt.queuedRun ??
-            (receipt.queuedRunId === undefined
-              ? undefined
-              : await apiClient.getRun(threadId, receipt.queuedRunId)));
+        receipt.queuedRun ??
+        (receipt.queuedRunId === undefined
+          ? undefined
+          : await apiClient.getRun(threadId, receipt.queuedRunId));
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       setPendingInputs((current) => [
         ...current,
@@ -1463,17 +1449,16 @@ function AuthenticatedWorkspace({
           text: appendFileReferences(request, fileReferences),
           attachments,
           expectedUserOccurrence,
-          disposition: receipt?.disposition ?? "queued",
-          ...(receipt === undefined ? {} : { receipt }),
-          ...(receipt?.queueSequence === undefined ? {} : { queueSequence: receipt.queueSequence }),
-          ...(receipt?.rejectionCode === undefined ? {} : { rejectionCode: receipt.rejectionCode }),
+          disposition: receipt.disposition,
+          receipt,
+          ...(receipt.queueSequence === undefined ? {} : { queueSequence: receipt.queueSequence }),
+          ...(receipt.rejectionCode === undefined ? {} : { rejectionCode: receipt.rejectionCode }),
         },
       ]);
-      if (receipt?.disposition === "rejected") return;
+      if (receipt.disposition === "rejected") return;
       referenceDraft.setItems([]);
       snapshotUploads.current.clear();
       if (run === undefined || state.run?.status === "running") {
-        clearSentInput(threadId);
         setUploadFiles([]);
         setHistoryFiles([]);
         setError(undefined);
@@ -1487,7 +1472,6 @@ function AuthenticatedWorkspace({
       eventAfterRef.current = -1;
       eventAttemptRef.current = undefined;
       dispatch({ type: "startRun", run });
-      clearSentInput(threadId);
       setUploadFiles([]);
       setHistoryFiles([]);
       setError(undefined);

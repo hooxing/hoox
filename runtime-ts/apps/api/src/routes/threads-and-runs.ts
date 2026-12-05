@@ -232,71 +232,69 @@ export function registerThreadAndRunRoutes(
       },
     );
 
-    if (createCapability.threadInputs !== undefined) {
-      app.post<{ Params: ThreadPath; Body: CreateThreadInputRequest }>(
-        "/v1/threads/:threadId/inputs",
-        {
-          preValidation: async (request) => requireJsonContentType(request),
-          schema: {
-            params: ThreadPathSchema,
-            body: CreateThreadInputRequestSchema,
-            response: {
-              200: ThreadInputReceiptSuccessEnvelopeSchema,
-              400: ErrorEnvelopeSchema,
-              401: ErrorEnvelopeSchema,
-              403: ErrorEnvelopeSchema,
-              404: ErrorEnvelopeSchema,
-              409: ErrorEnvelopeSchema,
-              415: ErrorEnvelopeSchema,
-              422: ErrorEnvelopeSchema,
-              500: ErrorEnvelopeSchema,
-              503: ErrorEnvelopeSchema,
-            },
+    app.post<{ Params: ThreadPath; Body: CreateThreadInputRequest }>(
+      "/v1/threads/:threadId/inputs",
+      {
+        preValidation: async (request) => requireJsonContentType(request),
+        schema: {
+          params: ThreadPathSchema,
+          body: CreateThreadInputRequestSchema,
+          response: {
+            200: ThreadInputReceiptSuccessEnvelopeSchema,
+            400: ErrorEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            409: ErrorEnvelopeSchema,
+            415: ErrorEnvelopeSchema,
+            422: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
           },
         },
-        async (request) => {
-          const auth = await authenticate(request);
-          return success(
-            request,
-            await service.submitThreadInput(
-              auth,
-              request.params.threadId,
-              request.body,
-              requireIdempotencyKey(request),
-            ),
-          );
-        },
-      );
+      },
+      async (request) => {
+        const auth = await authenticate(request);
+        return success(
+          request,
+          await service.submitThreadInput(
+            auth,
+            request.params.threadId,
+            request.body,
+            requireIdempotencyKey(request),
+          ),
+        );
+      },
+    );
 
-      app.get<{ Params: ThreadInputReceiptPath }>(
-        "/v1/threads/:threadId/inputs/:receiptId",
-        {
-          schema: {
-            params: ThreadInputReceiptPathSchema,
-            response: {
-              200: ThreadInputReceiptSuccessEnvelopeSchema,
-              400: ErrorEnvelopeSchema,
-              401: ErrorEnvelopeSchema,
-              403: ErrorEnvelopeSchema,
-              404: ErrorEnvelopeSchema,
-              500: ErrorEnvelopeSchema,
-              503: ErrorEnvelopeSchema,
-            },
+    app.get<{ Params: ThreadInputReceiptPath }>(
+      "/v1/threads/:threadId/inputs/:receiptId",
+      {
+        schema: {
+          params: ThreadInputReceiptPathSchema,
+          response: {
+            200: ThreadInputReceiptSuccessEnvelopeSchema,
+            400: ErrorEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
           },
         },
-        async (request) => {
-          const auth = await authenticate(request);
-          return success(
-            request,
-            await service.getThreadInputReceipt(
-              auth,
-              request.params.threadId,
-              request.params.receiptId,
-            ),
-          );
-        },
-      );
-    }
+      },
+      async (request) => {
+        const auth = await authenticate(request);
+        return success(
+          request,
+          await service.getThreadInputReceipt(
+            auth,
+            request.params.threadId,
+            request.params.receiptId,
+          ),
+        );
+      },
+    );
   }
 
   app.get<{ Querystring: ThreadListQuery }>(

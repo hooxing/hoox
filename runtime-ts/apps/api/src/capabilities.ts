@@ -10,34 +10,31 @@ const issuedCapabilities = new WeakSet<object>();
 export interface ApiCreateCapability {
   readonly threadCreation: ThreadCreationPort;
   readonly enqueueOutbox: EnqueueOutboxPort;
-  readonly threadInputs?: ThreadInputRoutingPort;
+  readonly threadInputs: ThreadInputRoutingPort;
   readonly [createCapabilityBrand]: true;
 }
 
 /**
- * 只有调用方明确提供两项同事务能力时才开放创建路由；
+ * 只有调用方明确提供所需的同事务写入能力时才开放创建路由；
  * 普通 Repository 不能被 API 静默拼装成非原子写入。
  */
 export function createApiCreateCapability(input: {
   readonly threadCreation: ThreadCreationPort;
   readonly enqueueOutbox: EnqueueOutboxPort;
-  readonly threadInputs?: ThreadInputRoutingPort;
+  readonly threadInputs: ThreadInputRoutingPort;
 }): ApiCreateCapability {
   // 签发时同时快照并绑定方法，调用方之后替换端口对象或方法都不能改变已开放路由的能力。
   const createThread = input.threadCreation.createThread.bind(input.threadCreation);
   const replayQueuedRun = input.enqueueOutbox.replayQueuedRun.bind(input.enqueueOutbox);
   const createQueuedRun = input.enqueueOutbox.createQueuedRun.bind(input.enqueueOutbox);
-  const threadInputs =
-    input.threadInputs === undefined
-      ? undefined
-      : Object.freeze({
-          submit: input.threadInputs.submit.bind(input.threadInputs),
-          get: input.threadInputs.get.bind(input.threadInputs),
-        });
+  const threadInputs = Object.freeze({
+    submit: input.threadInputs.submit.bind(input.threadInputs),
+    get: input.threadInputs.get.bind(input.threadInputs),
+  });
   const capability = Object.freeze({
     threadCreation: Object.freeze({ createThread }),
     enqueueOutbox: Object.freeze({ replayQueuedRun, createQueuedRun }),
-    ...(threadInputs === undefined ? {} : { threadInputs }),
+    threadInputs,
     [createCapabilityBrand]: true as const,
   });
   issuedCapabilities.add(capability);

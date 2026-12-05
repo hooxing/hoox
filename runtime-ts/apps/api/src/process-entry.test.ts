@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseThreadCursorSigningKeys } from "./development-assembly.js";
-import { parseApiProcessEnvironment, startApiProcess } from "./process-entry.js";
+import {
+  parseApiProcessEnvironment,
+  selectApiProcessEnvironment,
+  startApiProcess,
+} from "./process-entry.js";
 
 function productionEnvironment(): Record<string, string> {
   return {
@@ -95,27 +99,18 @@ describe("API 进程入口", () => {
       }),
     ).toThrow("UNKNOWN:WEBHOOK_SECRET_ENCRYPTION_KEY");
   });
-  it("Thread V2 串行队列、读取和统一输入接受缺省与显式 true", () => {
-    const defaultEnvironment = developmentEnvironment();
-    const enabledEnvironment = developmentEnvironment({
-      THREAD_INPUT_ROUTING_V2_ENABLED: "true",
-    });
-    for (const env of [defaultEnvironment, enabledEnvironment]) {
-      expect(parseApiProcessEnvironment(env)).toMatchObject({
-        threadInputRoutingV2Enabled: true,
-      });
+  it("所有已退役的 Thread V2 环境键都会在进程选择时被拒绝", () => {
+    for (const key of [
+      "THREAD_SERIAL_QUEUE_V2_ENABLED",
+      "THREAD_CONTEXT_V2_WRITE_ENABLED",
+      "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+      "THREAD_CONTEXT_V2_READ_ENABLED",
+      "THREAD_INPUT_ROUTING_V2_ENABLED",
+    ]) {
+      expect(() =>
+        selectApiProcessEnvironment({ ...productionEnvironment(), [key]: "false" }),
+      ).toThrow(`RETIRED_ENVIRONMENT:${key}`);
     }
-  });
-
-  it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
-    const assembler = { assemble: vi.fn() };
-    await expect(
-      startApiProcess({
-        environment: { ...productionEnvironment(), [key]: "false" },
-        assembler,
-      }),
-    ).rejects.toThrow(`Thread V2 不再支持设为 false：${key}；请设为 true 或移除这些配置`);
-    expect(assembler.assemble).not.toHaveBeenCalled();
   });
 
   it("production 在解析最早边界拒绝继承的 Node TLS/代理覆盖", () => {

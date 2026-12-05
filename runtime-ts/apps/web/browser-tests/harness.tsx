@@ -61,7 +61,6 @@ const api: NonNullable<ComponentProps<typeof App>["apiClient"]> = {
     },
   ],
   createThread: async () => thread,
-  createRun: async () => run,
   cancelRun: async () => run,
   archiveThread: async () => thread,
   downloadArtifact: async () => "/unused",
@@ -79,6 +78,9 @@ const api: NonNullable<ComponentProps<typeof App>["apiClient"]> = {
     sizeBytes: file.size,
     path: "/resources/screenshot.png",
   }),
+  getThreadInputReceipt: async () => {
+    throw new Error("没有待查询回执");
+  },
   submitThreadInput: async () => ({
     receiptId: crypto.randomUUID(),
     inputSequence: 1,

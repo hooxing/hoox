@@ -183,7 +183,6 @@ describe("production 部署配置契约", () => {
     expect(expectedProductionEnvironmentKeys).not.toContain("DEV_AUTH_ENABLED");
     expect([...expectedProductionEnvironmentKeys, ...optionalProductionEnvironmentKeys]).toEqual(
       expect.arrayContaining([
-        "THREAD_INPUT_ROUTING_V2_ENABLED",
         "THREAD_CONTEXT_INLINE_BODY_MAX_BYTES",
         "THREAD_CONTEXT_COMPACTION_ENABLED",
         "THREAD_CONTEXT_COMPACTION_PATH",
@@ -233,15 +232,11 @@ describe("production 部署配置契约", () => {
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
   ])("样例不再登记 %s", (key) => {
     expect(validateProductionEnvironmentExample(`${example}\n${key}=true`)).toContain(
       `未登记的生产环境变量：${key}`,
     );
-  });
-
-  it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("生产样例不允许关闭 %s", (key) => {
-    const disabled = example.replace(`${key}=true`, `${key}=false`);
-    expect(validateProductionEnvironmentExample(disabled)).toContain(`生产样例 ${key} 必须为 true`);
   });
 
   it("development 身份、明文端点和真实样式密钥都会失败且不回显其值", () => {

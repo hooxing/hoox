@@ -88,7 +88,6 @@ import {
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
-  assertThreadV2Environment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
@@ -278,7 +277,6 @@ const workerEnvironmentSchema = Object.freeze({
   AGENT_WORKER_DISPATCH_LEASE_MS: integerEnvironmentField({ minimum: 1_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_LEASE_MS: integerEnvironmentField({ minimum: 9_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_TIMEOUT_MS: integerEnvironmentField({ minimum: 1_000, maximum: 86_400_000 }),
-  THREAD_INPUT_ROUTING_V2_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_CONTEXT_INLINE_BODY_MAX_BYTES: integerEnvironmentField({
     minimum: 256,
     maximum: 1_048_576,
@@ -413,7 +411,6 @@ export interface WorkerProcessConfiguration {
     runTimeoutMs: number;
   }>;
   readonly threadContext: Readonly<{
-    inputRoutingEnabled: boolean;
     inlineBodyMaxBytes: number;
     compaction: Readonly<{
       enabled: boolean;
@@ -463,7 +460,6 @@ export function parseWorkerProcessEnvironment(
   assertProductionInheritedEnvironment(source);
   const memory = parseMem0DevelopmentEnvironment(source);
   const parsed = parseStrictEnvironment(source, workerEnvironmentSchema);
-  assertThreadV2Environment(parsed.values);
   const identityRootKey = parsed.values.EXTERNAL_TOOL_IDENTITY_ROOT_KEY;
   // 身份派生不能使用公开样例，也不能与供应商鉴权或凭据加密共用密钥。
   if (
@@ -572,7 +568,6 @@ export function parseWorkerProcessEnvironment(
   if (parsed.runtimeEnvironment === "production" && wireTraceEnabled) {
     throw new TypeError("MODEL_WIRE_TRACE_ENABLED 在 production 需要已部署保留清理消费者");
   }
-  const inputRoutingEnabled = parsed.values.THREAD_INPUT_ROUTING_V2_ENABLED ?? true;
   const compactionEnabled = parsed.values.THREAD_CONTEXT_COMPACTION_ENABLED ?? true;
   const sandboxSessionReuseEnabled = parsed.values.THREAD_SANDBOX_SESSION_REUSE_ENABLED ?? true;
   const historyFilesystemEnabled = parsed.values.HISTORY_FILESYSTEM_ENABLED ?? false;
@@ -719,7 +714,6 @@ export function parseWorkerProcessEnvironment(
       runTimeoutMs,
     }),
     threadContext: Object.freeze({
-      inputRoutingEnabled,
       inlineBodyMaxBytes: parsed.values.THREAD_CONTEXT_INLINE_BODY_MAX_BYTES ?? 16 * 1024,
       compaction: Object.freeze({
         enabled: compactionEnabled,
@@ -1387,7 +1381,6 @@ async function assembleWorkerRuntime(
       {
         persistence: new PgExecutionPersistence(pool, {
           evaluationArgumentRetentionDays: configuration.model.trajectoryRetentionDays,
-          threadInputRoutingV2Enabled: configuration.threadContext.inputRoutingEnabled,
           threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
           threadSandboxHandoffLeaseMs: configuration.worker.runLeaseMs,
           historyFilesystemEnabled: configuration.historyFilesystemEnabled,
@@ -1424,7 +1417,6 @@ async function assembleWorkerRuntime(
         leaseDurationMs: configuration.worker.runLeaseMs,
         heartbeatMs: Math.floor(configuration.worker.runLeaseMs / 3),
         runTimeoutMs: configuration.worker.runTimeoutMs,
-        threadInputRoutingV2Enabled: configuration.threadContext.inputRoutingEnabled,
         threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
         historyFilesystemEnabled: configuration.historyFilesystemEnabled,
         subagentsEnabled: configuration.subagents.enabled,

@@ -95,7 +95,6 @@ export interface PgRunWorkerStateOptions {
   readonly evaluationArgumentRetentionDays?: number;
   /** 故障测试可在 COMMIT 后抛错，模拟客户端没有收到提交响应。 */
   readonly afterCommit?: (operation: "mutate") => void | Promise<void>;
-  readonly threadInputRoutingV2Enabled?: boolean;
   readonly threadSandboxSessionReuseEnabled?: boolean;
   readonly threadSandboxHandoffLeaseMs?: number;
   readonly historyFilesystemEnabled?: boolean;
@@ -1170,7 +1169,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                   [input.scope.tenantId, input.scope.threadId],
                 )
               ).rows[0]?.cursor ?? contextThroughSequence;
-          if (threadHead.context_through_sequence === null) {
+          if (
+            contextThroughSequence === null &&
+            (threadHead.context_through_sequence === null || featureResume)
+          ) {
             contextThroughSequence =
               (await recordLegacyThreadContextGap(client, input.scope, databaseNow)) ??
               contextThroughSequence;
@@ -1731,7 +1733,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   async readPendingThreadSteers(input: {
     readonly fence: ExecutionFence;
   }): ReturnType<ExecutionPersistencePort["readPendingThreadSteers"]> {
-    if (this.options.threadInputRoutingV2Enabled !== true) return { outcome: "none" };
     try {
       return await withRetriedSerializableTenantTransaction(
         this.pool,
@@ -2309,7 +2310,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       | undefined;
     if (command.threadSteer !== undefined) {
       if (
-        this.options.threadInputRoutingV2Enabled !== true ||
         row.attempt_stage !== "model_execution_started" ||
         row.head_active_run_id !== command.fence.scope.runId ||
         row.head_active_turn_id !== command.threadSteer.targetTurnId

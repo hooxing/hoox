@@ -163,8 +163,8 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 V2 串行队列接管前，必须取消没有队列行且仍处于 `queued`、`running` 或 `waiting` 的历史 Run。部署在停止旧业务写入者后、迁移前复核；发现剩余记录或无法完成核验时阻断发布，不自动取消、重建数据库或回滚迁移。
 
 1. 从候选版本取出 `deploy/demo/` 中的 `cancel-legacy-runs.sh`、`cancel-legacy-runs.mjs`、`legacy-run-inventory.sh` 和 `legacy-run-inventory.sql`，放在 Demo 主机的同一目录。脚本通过 `shared/accepted-release.env` 定位已验收 Compose，使用已运行版本的取消命令，不需要启动候选镜像。根目录不是 `/opt/hoox-demo` 时显式指定 `HOOX_DEMO_ROOT`。
-2. 运行 `bash cancel-legacy-runs.sh --check` 只读盘点。若数量非零，在维护窗口停用公开入口，以已验收的 Compose 停止 `api admin-control scheduler worker`，保留 PostgreSQL，不要同时触发 CD。运行 `bash cancel-legacy-runs.sh --execute`；脚本仅取消盘点命中的 Run，保留终态记录、队列事实、幂等记录和数据库卷。若租户没有活动成员、命令失败或复查仍非零，保持维护窗口，通过既有权限和取消流程处理，禁止直接改状态绕过取消。
-3. 复查为零后发布。删除原环境中的 `THREAD_SERIAL_QUEUE_V2_ENABLED`。若迁移前发布失败，按[失败恢复](#失败与回滚)处理；不要用环境变量恢复旧执行路径。
+2. 运行 `bash cancel-legacy-runs.sh --check` 只读盘点。若数量非零，在维护窗口停用公开入口，以已验收的 Compose 停止 `api admin-control scheduler worker`，保留 PostgreSQL，不要同时触发 CD。运行 `bash cancel-legacy-runs.sh --execute`；脚本仅取消盘点命中的 Run，保留终态记录、队列事实、幂等记录和数据库卷；每次取消会触发对应的 `run.cancelled` Webhook。取消不会立即清理旧 Attempt、claim 或 Workspace lease，这些行会在租约到期后失效。若租户没有活动成员、命令失败或复查仍非零，保持维护窗口，通过既有权限和取消流程处理，禁止直接改状态绕过取消。
+3. 复查为零后发布。从原环境删除 `THREAD_SERIAL_QUEUE_V2_ENABLED`、`THREAD_CONTEXT_V2_WRITE_ENABLED`、`THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`、`THREAD_CONTEXT_V2_READ_ENABLED` 和 `THREAD_INPUT_ROUTING_V2_ENABLED`；进程启动会拒绝残留的已退役键。若迁移前发布失败，按[失败恢复](#失败与回滚)处理；不要用环境变量恢复旧执行路径。
 
 ## 验证
 

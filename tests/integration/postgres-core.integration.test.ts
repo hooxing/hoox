@@ -6707,6 +6707,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         createCapability: createApiCreateCapability({
           threadCreation: new PgThreadCreation(runtimePool),
           enqueueOutbox: creation,
+          threadInputs: new PgThreadInputRouting(runtimePool),
         }),
         archiveThread: new PgArchiveThreadCommand(runtimePool),
         renamePersonalThread: new PgRenamePersonalThreadCommand(runtimePool),

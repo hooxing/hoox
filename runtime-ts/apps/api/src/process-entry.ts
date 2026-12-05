@@ -6,7 +6,6 @@ import { parseS3ConditionalWrite, type S3ConditionalWrite } from "@hoox/persiste
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
-  assertThreadV2Environment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
   integerEnvironmentField,
@@ -75,7 +74,6 @@ const apiEnvironmentSchema = Object.freeze({
   }),
   THREAD_CURSOR_ACTIVE_KID: stringEnvironmentField({ maxLength: 128 }),
   THREAD_CURSOR_SIGNING_KEYS: stringEnvironmentField({ secret: true, maxLength: 16_384 }),
-  THREAD_INPUT_ROUTING_V2_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   API_JWT_ISSUER: stringEnvironmentField({ requiredIn: productionEnvironment, maxLength: 512 }),
   API_JWT_AUDIENCE: stringEnvironmentField({ requiredIn: productionEnvironment, maxLength: 512 }),
   API_JWT_SIGNING_KEYS: stringEnvironmentField({
@@ -179,7 +177,6 @@ export interface ApiProcessConfiguration {
     readonly trustedOrigins: readonly string[];
   }>;
   readonly cursorSigningKeys: string;
-  readonly threadInputRoutingV2Enabled: boolean;
   readonly developmentPrincipals?: readonly [ApiDevelopmentPrincipal, ApiDevelopmentPrincipal];
   readonly demoPublicAccessEnabled: boolean;
   readonly demoAdminUserId?: string;
@@ -233,7 +230,6 @@ export function parseApiProcessEnvironment(
 ): ApiProcessConfiguration {
   assertProductionInheritedEnvironment(source);
   const parsed = parseStrictEnvironment(source, apiEnvironmentSchema);
-  assertThreadV2Environment(parsed.values);
   if (parsed.runtimeEnvironment === "production") {
     assertProductionHasNoDevelopmentIdentity(source, [
       "DEMO_PUBLIC_ACCESS_ENABLED",
@@ -380,11 +376,10 @@ export function parseApiProcessEnvironment(
           objectStoragePublicEndpoint: objectStorage.publicEndpoint,
         })
       : undefined;
-  const inputRoutingEnabled = parsed.values.THREAD_INPUT_ROUTING_V2_ENABLED ?? true;
   const historyFilesystemEnabled = parsed.values.HISTORY_FILESYSTEM_ENABLED ?? false;
   const historyTitleGenerationEnabled = parsed.values.HISTORY_TITLE_GENERATION_ENABLED ?? false;
-  if (historyTitleGenerationEnabled && (!historyFilesystemEnabled || !inputRoutingEnabled)) {
-    throw new TypeError("HISTORY_TITLE_GENERATION_ENABLED 依赖历史文件系统与 V2 输入路由");
+  if (historyTitleGenerationEnabled && !historyFilesystemEnabled) {
+    throw new TypeError("HISTORY_TITLE_GENERATION_ENABLED 依赖历史文件系统");
   }
 
   const historyDirectoryTimeZone = parsed.values.HISTORY_DIRECTORY_TIME_ZONE ?? "Asia/Shanghai";
@@ -439,7 +434,6 @@ export function parseApiProcessEnvironment(
     }),
     cursorActiveKeyId: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_ACTIVE_KID"),
     cursorSigningKeys: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_SIGNING_KEYS"),
-    threadInputRoutingV2Enabled: inputRoutingEnabled,
     ...(developmentPrincipals === undefined ? {} : { developmentPrincipals }),
     demoPublicAccessEnabled,
     ...(configuredDemoAdminUserId === undefined

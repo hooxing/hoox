@@ -16,8 +16,6 @@ function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
     .map((key) => {
       switch (key) {
-        case "THREAD_INPUT_ROUTING_V2_ENABLED":
-          return `${key}=true`;
         case "S3_CONDITIONAL_WRITE":
           return `${key}=if-none-match`;
         case "EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES":
@@ -79,11 +77,6 @@ function validExample(): string {
     })
     .join("\n");
 }
-
-it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("开发样例不允许关闭 %s", (key) => {
-  const disabled = validExample().replace(`${key}=true`, `${key}=false`);
-  expect(validateEnvironmentExample(disabled)).toContain(`开发样例 ${key} 必须为 true`);
-});
 
 const objectStorageFields = objectStorageEnvironmentFields(parseS3ConditionalWrite);
 
@@ -179,6 +172,7 @@ describe("环境变量示例契约", () => {
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",
+    "THREAD_INPUT_ROUTING_V2_ENABLED",
   ])("样例不再登记 %s", (key) => {
     expect(validateEnvironmentExample(`${validExample()}\n${key}=true`)).toContain(
       `未登记的环境变量：${key}`,
@@ -381,7 +375,6 @@ describe("环境变量示例契约", () => {
   it("接受完整且只包含占位凭据的示例", () => {
     expect([...expectedEnvironmentKeys, ...optionalEnvironmentKeys]).toEqual(
       expect.arrayContaining([
-        "THREAD_INPUT_ROUTING_V2_ENABLED",
         "THREAD_CONTEXT_INLINE_BODY_MAX_BYTES",
         "THREAD_CONTEXT_COMPACTION_ENABLED",
         "THREAD_CONTEXT_COMPACTION_PATH",

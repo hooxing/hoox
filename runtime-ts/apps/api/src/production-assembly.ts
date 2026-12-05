@@ -249,9 +249,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           createCapability: createApiCreateCapability({
             threadCreation: persistence.threadCreation,
             enqueueOutbox: persistence.runDispatchCreation,
-            ...(configuration.threadInputRoutingV2Enabled
-              ? { threadInputs: persistence.threadInputs }
-              : {}),
+            threadInputs: persistence.threadInputs,
           }),
           archiveThread: persistence.archiveThread,
           renamePersonalThread: persistence.renamePersonalThread,

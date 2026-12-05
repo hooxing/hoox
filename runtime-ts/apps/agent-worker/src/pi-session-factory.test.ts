@@ -298,7 +298,6 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
       {
         workerId: "pi-batched-durable-steer-worker",
         runTimeoutMs: 60_000,
-        threadInputRoutingV2Enabled: true,
       },
     );
 

@@ -1,3 +1,8 @@
+export interface ToolchainVersionFile {
+  readonly name: string;
+  readonly content: string;
+}
+
 export interface ToolchainVersionInputs {
   readonly packageJson: {
     readonly engines?: { readonly node?: string };
@@ -7,11 +12,10 @@ export interface ToolchainVersionInputs {
   };
   readonly nodeVersionFile: string;
   readonly nvmrc: string;
-  readonly ciWorkflow: string;
-  readonly dockerfiles: readonly {
-    readonly name: string;
-    readonly content: string;
-  }[];
+  readonly workflows: readonly ToolchainVersionFile[];
+  readonly composeFiles: readonly ToolchainVersionFile[];
+  readonly scripts?: readonly ToolchainVersionFile[];
+  readonly dockerfiles: readonly ToolchainVersionFile[];
 }
 
 export declare function readToolchainVersionInputs(): ToolchainVersionInputs;

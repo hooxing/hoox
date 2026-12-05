@@ -6,9 +6,10 @@
 
 - Node.js `24.18.0`
 - pnpm `10.15.1`
+- PostgreSQL `17.12`（CI、Demo、本地开发与 Quickstart 统一固定 `postgres:17.12-alpine`）
 - Docker Compose v2（只在校验和本地基础设施中使用）
 
-版本同时固定在 `package.json`、`.node-version`、`.nvmrc` 和 CI 中。依赖版本必须精确锁定，不能使用 `^`、`~` 或浮动标签。
+版本同时固定在 `package.json`、`.node-version`、`.nvmrc`、Compose 配置、Dockerfile 与 GitHub Actions 工作流中，并由 `pnpm toolchain:check` 校验一致性。依赖版本必须精确锁定，不能使用 `^`、`~` 或浮动标签。
 
 ## 常用命令
 
@@ -22,11 +23,11 @@ corepack pnpm build
 corepack pnpm config:check
 ```
 
-独立的 `typecheck` 和 `test` 会先构建所需产物；`pnpm check` 先检查工具链、模型目录、格式和 lint，只执行一次全工作区构建，再复用产物执行补充类型检查、测试和配置校验。`pnpm check:clean-workspace` 先删除工作区 `dist`，验证构建不依赖历史产物。格式修复使用 `pnpm format`。配置校验只读取可提交的 `.env.example`，不会读取真实 `.env`；错误也只能输出变量名，不能输出值。
+独立的 `typecheck` 和 `test` 会先构建所需产物；`pnpm check` 先检查工具链（含全部 GitHub Actions 工作流）、依赖、导出、模型目录、OpenAPI 产物、格式和 lint，只执行一次全工作区构建，再复用产物执行补充类型检查、测试、集成测试套件清单以及 development／production 配置校验。`pnpm check:clean-workspace` 先删除工作区 `dist`，验证构建不依赖历史产物。格式修复使用 `pnpm format`。配置校验只读取可提交的 `.env.example` 与 `deploy/production.env.example`，不会读取真实 `.env`；错误也只能输出变量名与稳定分类，不能输出值。本地缺少 Docker 或 Docker Compose v2 时，`config:check` 会明确提示跳过 Compose 展开校验，而在 CI 环境中该项为必选门禁。
 
 ## CI 合并门禁
 
-CI 并行执行三个独立 Job：工程构建与测试（含生产配置契约校验与生产依赖漏洞审计）、Linux/Windows 进程测试和 M4 PostgreSQL 黑盒。工程检查保留完整 clean build；进程专项与 M4 各自清理并构建依赖，不从其他 Job 下载工作区产物。
+CI 并行执行独立 Job：工程构建与测试经 `pnpm check:clean-workspace` 复用统一的 `pnpm check` 工程门禁并追加联网的生产依赖漏洞审计，其余 Job 分别负责跨平台进程测试、PostgreSQL 集成与 M4 黑盒以及浏览器测试。工程检查保留完整 clean build；进程专项与 M4 各自清理并构建依赖，不从其他 Job 下载工作区产物。
 
 “工程基线校验”汇总工程 Job 结果，在依赖结束后始终检查，只有成功才通过；失败、取消或跳过均不能放行。PR 新提交取消过期 CI，main CI 不取消。
 

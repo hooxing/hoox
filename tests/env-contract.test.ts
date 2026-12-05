@@ -10,7 +10,11 @@ import {
   optionalEnvironmentKeys,
   validateEnvironmentExample,
 } from "../scripts/env-contract.mjs";
-import { validateComposePostgresBootstrap } from "../scripts/validate-env-example.mjs";
+import {
+  isCiEnvironment,
+  validateComposeConfig,
+  validateComposePostgresBootstrap,
+} from "../scripts/validate-env-example.mjs";
 
 function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
@@ -499,5 +503,63 @@ describe("环境变量示例契约", () => {
         ),
       ),
     ).toEqual(["DATABASE_BOOTSTRAP_URL 与 Compose PostgreSQL bootstrap 用户配置不一致"]);
+  });
+
+  it("Docker Compose 展开校验在本地缺 Docker 时明确提示跳过，在 CI 中失败关闭", () => {
+    const enoent = Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" });
+    const missingDocker = () => ({ status: null, error: enoent });
+    const missingComposePlugin = () => ({ status: 1 });
+
+    expect(isCiEnvironment({})).toBe(false);
+    expect(isCiEnvironment({ CI: "true" })).toBe(true);
+    expect(isCiEnvironment({ GITHUB_ACTIONS: "true" })).toBe(true);
+
+    expect(validateComposeConfig({ spawn: missingDocker, env: {} })).toEqual({
+      status: "skipped",
+      message: expect.stringContaining("跳过 Docker Compose 配置展开校验"),
+    });
+    expect(validateComposeConfig({ spawn: missingDocker, env: { CI: "true" } })).toEqual({
+      status: "failed",
+      message: expect.stringContaining("CI 环境缺少 docker 命令"),
+    });
+
+    expect(validateComposeConfig({ spawn: missingComposePlugin, env: {} })).toEqual({
+      status: "skipped",
+      message: expect.stringContaining("未启用 docker compose v2"),
+    });
+    expect(
+      validateComposeConfig({ spawn: missingComposePlugin, env: { GITHUB_ACTIONS: "true" } }),
+    ).toEqual({
+      status: "failed",
+      message: expect.stringContaining("CI 环境未启用 docker compose v2"),
+    });
+
+    const invalidComposeCalls: string[][] = [];
+    const invalidCompose = (_command: string, args: readonly string[]) => {
+      invalidComposeCalls.push([...args]);
+      return args[1] === "version" ? { status: 0 } : { status: 1 };
+    };
+    expect(validateComposeConfig({ spawn: invalidCompose, env: {} })).toEqual({
+      status: "failed",
+      message: "Docker Compose 配置展开校验失败（退出码 1）",
+    });
+    expect(invalidComposeCalls).toEqual([
+      ["compose", "version"],
+      [
+        "compose",
+        "--env-file",
+        ".env.example",
+        "-f",
+        "docker-compose.dev.yml",
+        "config",
+        "--quiet",
+      ],
+    ]);
+
+    const passingCompose = () => ({ status: 0 });
+    expect(validateComposeConfig({ spawn: passingCompose, env: { CI: "true" } })).toEqual({
+      status: "passed",
+      message: "Docker Compose 配置展开校验通过",
+    });
   });
 });

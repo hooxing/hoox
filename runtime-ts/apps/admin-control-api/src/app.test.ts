@@ -1,3 +1,4 @@
+import { createConnection } from "node:net";
 import { BrandingError } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
@@ -8,7 +9,6 @@ import {
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
-import { createConnection } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
@@ -1541,6 +1541,73 @@ describe("仅提供独立评测路由", () => {
       });
       expect(response.statusCode).toBe(400);
       expect(response.json().error.code).toBe("INVALID_REQUEST");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("提交导入文件必须带合法幂等键，缺失或非法时在缓冲前返回 400 且不写入", async () => {
+    const evaluations = evaluationFixture();
+    evaluations.checkImportContentAccess.mockResolvedValue({ contentAccess: true });
+    evaluations.independent.importCaseFile.mockResolvedValue({
+      mode: "commit",
+      suiteId: "suite_1",
+      contentVersion: 2,
+      addedCaseIds: ["case_new"],
+    });
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    const url = `${suite}/cases/import?format=csv&mode=commit&expectedContentVersion=1`;
+    const headers = { authorization: "Bearer admin", "content-type": "text/csv" };
+    const payload = "name,inputText\n用例,hello\n";
+    try {
+      for (const idempotencyHeaders of [{}, { "idempotency-key": "short" }]) {
+        const response = await app.inject({
+          method: "POST",
+          url,
+          headers: { ...headers, ...idempotencyHeaders },
+          payload,
+        });
+        expect(response.statusCode, JSON.stringify(idempotencyHeaders)).toBe(400);
+        expect(response.json().error.code).toBe("INVALID_REQUEST");
+      }
+      expect(evaluations.independent.importCaseFile).not.toHaveBeenCalled();
+
+      const accepted = await app.inject({
+        method: "POST",
+        url,
+        headers: { ...headers, "idempotency-key": "file-import-key" },
+        payload,
+      });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      expect(evaluations.independent.importCaseFile).toHaveBeenCalledWith(
+        "user_admin",
+        "suite_1",
+        { format: "csv", mode: "commit", expectedContentVersion: 1 },
+        "file-import-key",
+        expect.any(Buffer),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("预检导入文件不要求幂等键", async () => {
+    const evaluations = evaluationFixture();
+    evaluations.checkImportContentAccess.mockResolvedValue({ contentAccess: true });
+    evaluations.independent.importCaseFile.mockResolvedValue({
+      mode: "validate",
+      report: { valid: true, rowCount: 1, issues: [], hasMoreIssues: false },
+    });
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `${suite}/cases/import?format=csv&mode=validate`,
+        headers: { authorization: "Bearer admin", "content-type": "text/csv" },
+        payload: "name,inputText\n用例,hello\n",
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(evaluations.independent.importCaseFile).toHaveBeenCalledOnce();
     } finally {
       await app.close();
     }

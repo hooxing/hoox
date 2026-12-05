@@ -3463,6 +3463,10 @@ describe("Fastify API 契约", () => {
       headers: { authorization: "Bearer token-a" },
     });
     expect(response.statusCode).toBe(503);
+    expect(response.json().error).toMatchObject({
+      code: "DEPENDENCY_UNAVAILABLE",
+      retryable: true,
+    });
     expect(response.body).not.toContain("model_wire_trace_records");
     expect(response.headers["cache-control"]).toContain("no-store");
     expect(

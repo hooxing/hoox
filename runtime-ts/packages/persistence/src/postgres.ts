@@ -207,6 +207,13 @@ export interface TransactionOptions {
  * COMMIT 已发出但客户端没有取得可判定响应。此时禁止把它降格为普通 unavailable，
  * 调用方必须按业务幂等键读回事实；该错误不暴露驱动原始消息。
  */
+export class TransactionDeadlineExceededError extends PersistenceUnavailableCause {
+  constructor() {
+    super("POSTGRES_TRANSACTION_DEADLINE_EXCEEDED");
+    this.name = "TransactionDeadlineExceededError";
+  }
+}
+
 export class TransactionCommitUnknownError extends PersistenceUnavailableCause {
   constructor(options?: { readonly cause?: unknown }) {
     super("PostgreSQL COMMIT 结果未知", options);
@@ -250,7 +257,7 @@ export async function withTransaction<T>(
   let expired = false;
   let committing = false;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-  const deadlineError = new Error("POSTGRES_TRANSACTION_DEADLINE_EXCEEDED");
+  const deadlineError = new TransactionDeadlineExceededError();
   const deadline = new Promise<never>((_resolve, reject) => {
     if (deadlineMs === undefined) return;
     deadlineTimer = setTimeout(() => {

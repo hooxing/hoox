@@ -1,12 +1,9 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  agentThreadId,
   appendResourceVersion,
   acquireWorkspaceLease,
   archiveThread,
-  createAgentTree,
-  queueAgentTurn,
   createMembership,
   createPersonalTenant,
   createResource,
@@ -19,7 +16,6 @@ import {
   isoTimestamp,
   membershipId,
   prepareWorkspaceRevision,
-  rehydrateAgentTree,
   rehydrateResource,
   rehydrateRun,
   rehydrateWorkspace,
@@ -28,11 +24,8 @@ import {
   resourceVersionId,
   runId,
   sha256Digest,
-  spawnAgentThread,
   tenantId,
   threadId,
-  transitionAgentThread,
-  transitionAgentTurn,
   transitionRun,
   userId,
   workspaceId,
@@ -192,22 +185,9 @@ describe("状态机", () => {
       }),
     );
   });
-
-  it.each(["succeeded", "failed", "cancelled"] as const)(
-    "终态 Run（%s）不能新建 AgentTree",
-    (status) => {
-      const { thread } = fixture(`terminal_${status}`);
-      const base = createRun({ id: runId(`run_terminal_${status}`), thread, now });
-      const terminal = rehydrateRun({ ...base, status }, thread);
-      expectDomainError(
-        () => createAgentTree({ run: terminal, rootId: agentThreadId(`agent_${status}`), now }),
-        "INVALID_STATE_TRANSITION",
-      );
-    },
-  );
 });
 
-describe("不可变版本与 Agent Tree", () => {
+describe("不可变版本", () => {
   it("拒绝跨 Tenant 的 Workspace Revision 写入", () => {
     const first = fixture("first");
     const firstRun = runningRun("first");
@@ -361,7 +341,7 @@ describe("不可变版本与 Agent Tree", () => {
     );
   });
 
-  it("JSON 恢复会复验 Workspace、Resource 和 AgentTree 关联", () => {
+  it("JSON 恢复会复验 Workspace 与 Resource 关联", () => {
     const { thread, tenant } = fixture("rehydrate");
     const run = runningRun("rehydrate");
     const workspace = acquireWorkspaceLease({
@@ -395,9 +375,6 @@ describe("不可变版本与 Agent Tree", () => {
     expect(
       rehydrateResource(JSON.parse(JSON.stringify(resourceResult.resource)), tenant.id).id,
     ).toBe(resourceResult.resource.id);
-
-    const tree = createAgentTree({ run, rootId: agentThreadId("agent_rehydrate"), now });
-    expect(rehydrateAgentTree(JSON.parse(JSON.stringify(tree)), run).rootId).toBe(tree.rootId);
     expectDomainError(
       () =>
         rehydrateWorkspace(
@@ -485,80 +462,5 @@ describe("不可变版本与 Agent Tree", () => {
         );
       }),
     );
-  });
-
-  it("任意 Agent 进入终态前都必须等待所有后代显式结束", () => {
-    const run = runningRun("agents");
-    let tree = createAgentTree({ run, rootId: agentThreadId("agt_root"), now });
-    tree = spawnAgentThread({
-      tree,
-      parentId: tree.rootId,
-      id: agentThreadId("agt_child"),
-      now,
-    });
-    tree = spawnAgentThread({
-      tree,
-      parentId: agentThreadId("agt_child"),
-      id: agentThreadId("agt_grandchild"),
-      now,
-    });
-    expectDomainError(
-      () =>
-        transitionAgentThread({
-          tree,
-          id: agentThreadId("agt_child"),
-          target: "failed",
-          now: later,
-        }),
-      "INVALID_STATE_TRANSITION",
-    );
-    tree = transitionAgentThread({
-      tree,
-      id: agentThreadId("agt_grandchild"),
-      target: "completed",
-      now: later,
-    });
-    tree = transitionAgentThread({
-      tree,
-      id: agentThreadId("agt_child"),
-      target: "failed",
-      now: later,
-    });
-    expect(
-      transitionAgentThread({ tree, id: tree.rootId, target: "completed", now: later }).agents[0]
-        ?.status,
-    ).toBe("completed");
-  });
-
-  it("Agent Turn 完成后 Thread 仍可排队 follow-up", () => {
-    const run = runningRun("agent_turns");
-    let tree = createAgentTree({ run, rootId: agentThreadId("agt_turn_root"), now });
-    tree = spawnAgentThread({
-      tree,
-      parentId: tree.rootId,
-      id: agentThreadId("agt_turn_child"),
-      now,
-    });
-    const child = tree.agents.find((agent) => agent.id === agentThreadId("agt_turn_child"));
-    if (child === undefined) throw new Error("测试缺少子 Agent");
-    let first = queueAgentTurn({
-      thread: child,
-      id: "turn_1",
-      ordinal: 1,
-      trigger: "spawn",
-      now,
-    });
-    first = transitionAgentTurn({ turn: first, target: "running", now: later });
-    first = transitionAgentTurn({ turn: first, target: "completed", now: later });
-    expect(first.status).toBe("completed");
-    expect(
-      queueAgentTurn({
-        thread: child,
-        id: "turn_2",
-        ordinal: 2,
-        trigger: "follow_up",
-        now: later,
-      }).status,
-    ).toBe("queued");
   });
 });

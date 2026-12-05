@@ -43,9 +43,3 @@ export function enumValue<const Values extends readonly string[]>(
   domainInvariant(values.includes(value), "INVALID_ARGUMENT", `${key} 字段取值无效`);
   return value as Values[number];
 }
-
-export function arrayValue(record: Record<string, unknown>, key: string): readonly unknown[] {
-  const value = record[key];
-  domainInvariant(Array.isArray(value), "INVALID_ARGUMENT", `${key} 字段格式无效`);
-  return value;
-}

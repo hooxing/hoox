@@ -9,6 +9,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
+
+- 主人决定以持久层 SQL 为准。删除 `domain/src/agents.ts`（Agent Tree 与 Thread 的创建、转换、恢复）与 `domain/src/agent-turn.ts`（Turn 排队与转换）；两者在仓库内零引用，仅被对应领域测试调用。`domain` barrel 不再转发这两个模块，`AgentThreadId` 等仍被使用的 ID 保留；`validation.ts` 的 `arrayValue` 因失去唯一调用方而一并删除。
+- `agent-collaboration.md` 的事实归属改为：Agent 状态规则唯一来源是 `persistence/src/pg-agent-control.ts`；`TASKS.md` 的 D06 标记完成。
+- 测试：删除 `tests/domain/domain-model.test.ts` 中针对已删函数的断言（终态 Run 不能建 Tree、JSON 恢复 Tree、子 Agent 终态顺序、Turn 生命周期），其余 Workspace、Resource 与 Run 状态机断言保持不变。行为不变：这些函数无运行路径。
+
 ## 架构治理第二轮 批次四：附件事实段解析单源化（H5，2026-12-04）
 
 - 段标题、段定位与 `文件地址` 行解析收口到 `@hoox/protocol/attachment-facts`，以 `strict`／`lenient` 策略保留两种语义。模型投影改用严格策略；资源引用恢复、历史剥离与写入端使用同一标题与宽松策略；Worker 探测只复用段定位。删除 `@hoox/resource` 的旧定位导出及 `file-reference-prompt.ts` 的正则，`@hoox/resource` 新增 Protocol 运行依赖。

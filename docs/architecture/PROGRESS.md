@@ -14,6 +14,16 @@
 - `mapPersistenceError` 统一将 SQLSTATE `57014`、`55P03`、`57P02`、`57P03`、`53300` 以及既有网络错误、`08*`、`57P01` 判为 `UNAVAILABLE`。删除 `pg-user-app` 的 `55P03`／`57014` 特判；Worker 的重试判断复用映射结果，因此同时识别 `PersistenceUnavailableCause`，不再维护重复错误码表。
 - API 已将持久层 `UNAVAILABLE` 映射为 HTTP 503、`DEPENDENCY_UNAVAILABLE` 且 `retryable: true`。新增持久层 SQLSTATE 与不可用原因映射测试，并加强 API 错误信封断言和事务截止错误类型断言。
 - 兼容影响：原来未纳入映射的五个 SQLSTATE 及事务截止异常，在多数仓储中从 `UNEXPECTED`／HTTP 500／不可重试改为 `UNAVAILABLE`／HTTP 503／可重试；`pg-user-app` 之前已有局部特判的两个 SQLSTATE 行为保持一致。该变化是将临时数据库故障纳入既有重试契约，没有找到需保留旧 `UNEXPECTED` 行为的调用方。
+## 第五轮批次二：错误映射与四进程启动基线（2026-12-05）
+
+- 以 `origin/main@45147614` 为基线，依据第五轮只读扫描报告第二节 2.1 第 1 点、2.2 节与第四节第 2、3 项执行。
+- Skill 命名空间路由（`skill-namespace-routes.ts`）：`DEPENDENCY_UNAVAILABLE` 映射为 503 与 `dependency_unavailable`（`retryable: true`），5 条路由补 503 响应 Schema；Fastify 参数校验、JSON 解析与正文过大错误，以及 `LIMIT_EXCEEDED`，统一返回 400；角色 Schema 改用 `SkillPlatformRoleSchema`。
+- 启动编排抽到 `@hoox/process-runtime` 的 `runServiceProcessMain`：四个进程（API、Agent Worker、Scheduler、Admin Control API）的生产与开发入口共用同一启动流程，包含脱敏的失败日志、`onShutdownFailure`、启动后的就绪校验与启动完成日志。未就绪检查失败时先关闭已启动资源再以失败退出；Worker 与 Scheduler 的容忍清单保持原语义。
+- 配置错误统一输出脱敏的 `CODE:KEY` 诊断（`describeServiceStartupFailure`）；其他异常只输出稳定文案。API 开发入口的 Quickstart 诊断模式改用 `describeRedactedStartupError`，脱敏规则与原实现一致。API 开发入口补 `RUNTIME_ENV` 守卫。
+- 日志基线：`beijingPinoTimestamp` 与 `formatBeijingLogTimestamp` 从 `apps/api` 迁入 `process-runtime/logging.ts`；`FASTIFY_LOG_REDACT_PATHS` 统一脱敏 `req.headers.authorization`、`req.headers.cookie` 与 `res.headers.set-cookie`，API 与后台两侧共用。后台 Fastify 日志因此补上 `set-cookie` 脱敏与北京时间戳。
+- 评测重设计路由的错误处理补脱敏 warn 日志，只记录请求编号、状态码与稳定错误码。Scheduler Sandbox 轮询消费失败改为输出 `Sandbox cleanup 轮询失败` 等稳定类别，不再静默吞错。
+- 测试：`process-runtime` 新增 `service-main.test.ts`、`startup-diagnostics.test.ts`，`logging.test.ts` 随迁移保留；Admin Control API 新增 `main.test.ts`；`skill-namespace-routes.test.ts` 补 503、LIMIT_EXCEEDED、非法 JSON／字段／超大正文、未知内部错误用例；`sandbox-polling.test.ts` 补失败日志用例。
+- 未在本批处理：持久层超时与瞬态错误映射（报告 2.1 第 2、4 点）、外部工具重试对账（2.1 第 3 点）、`admin-control-api` 在 development 关闭 Fastify 日志（2.2 第 2 点，`production-assembly.ts`）、`pnpm check` 与 CI 门禁对齐（第四节第 5 项）、管理端 React Query 收口（第四节第 6 项）。
 
 ## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
 

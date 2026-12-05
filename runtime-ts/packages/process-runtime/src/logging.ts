@@ -1,3 +1,10 @@
+/** Fastify/Pino 日志中必须脱敏的请求与响应凭据头；各服务在此基础上只可追加路径。 */
+export const FASTIFY_LOG_REDACT_PATHS: readonly string[] = Object.freeze([
+  "req.headers.authorization",
+  "req.headers.cookie",
+  "res.headers.set-cookie",
+]);
+
 const beijingLogTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   calendar: "gregory",
   numberingSystem: "latn",

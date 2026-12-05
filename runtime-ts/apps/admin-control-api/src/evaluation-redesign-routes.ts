@@ -139,6 +139,11 @@ export function registerEvaluationRedesignRoutes(
     );
     scoped.setErrorHandler(async (error, request, reply) => {
       if (error instanceof PersistenceError && error.code === "AGENT_REVOKED") {
+        // 只记录稳定错误码与请求编号，不记录请求体、评测样本或底层数据库错误文本。
+        request.log.warn(
+          { requestId: request.id, status: 409, code: error.code },
+          "评测重设计请求失败",
+        );
         await reply
           .code(409)
           .send(createAdminAgentDefinitionStateError(String(request.id), error.code));
@@ -147,6 +152,7 @@ export function registerEvaluationRedesignRoutes(
       const code = failureCode(error);
       if (!code) throw error;
       const [status, message] = failure[code];
+      request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
       const body = {
         version: "v1",
         requestId: String(request.id),

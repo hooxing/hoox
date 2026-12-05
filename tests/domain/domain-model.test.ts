@@ -1,7 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  acquireWorkspaceLease,
   appendResourceVersion,
   archiveThread,
   createPersonalTenant,
@@ -12,16 +11,14 @@ import {
   createWorkspace,
   DomainError,
   type DomainErrorCode,
-  expireWorkspaceLease,
   isoTimestamp,
   membershipId,
-  prepareWorkspaceRevision,
   type Run,
   type RunStatus,
   rehydrateResource,
   rehydrateRun,
   rehydrateWorkspace,
-  releaseWorkspaceLease,
+  rehydrateWorkspaceRevision,
   resourceId,
   resourceVersionId,
   runId,
@@ -31,13 +28,11 @@ import {
   transitionRun,
   userId,
   workspaceId,
-  workspaceRevisionId,
 } from "../../runtime-ts/packages/domain/src/index.js";
 
 const now = isoTimestamp("2026-07-26T00:00:00.000Z");
 const later = isoTimestamp("2026-07-26T00:01:00.000Z");
 const leaseExpiry = isoTimestamp("2026-07-26T01:00:00.000Z");
-const afterLeaseExpiry = isoTimestamp("2026-07-26T02:00:00.000Z");
 const digest = sha256Digest("a".repeat(64));
 
 function expectDomainError(operation: () => unknown, code: DomainErrorCode): void {
@@ -171,144 +166,52 @@ describe("状态机", () => {
 });
 
 describe("不可变版本", () => {
-  it("拒绝跨 Tenant 的 Workspace Revision 写入", () => {
-    const first = fixture("first");
-    const firstRun = runningRun("first");
-    const workspace = acquireWorkspaceLease({
-      workspace: createWorkspace({ id: workspaceId("wsp_first"), thread: first.thread, now }),
-      rootRun: firstRun,
-      epoch: 1,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
-    const otherRun = runningRun("second");
-    expectDomainError(
-      () =>
-        prepareWorkspaceRevision({
-          workspace,
-          rootRun: otherRun,
-          leaseEpoch: 1,
-          revisionId: workspaceRevisionId("wrv_first"),
-          objectKey: "workspace/revision.tar",
-          digest,
-          now,
-        }),
-      "OWNERSHIP_MISMATCH",
+  it("Workspace Revision 恢复复验版本号、父版本、对象键与当前版本关联", () => {
+    const { thread } = fixture("revision_rehydrate");
+    const run = runningRun("revision_rehydrate");
+    const workspace = rehydrateWorkspace(
+      {
+        ...createWorkspace({ id: workspaceId("workspace_revision_rehydrate"), thread, now }),
+        currentRevisionNumber: 1,
+        currentRevisionId: "wrv_restored",
+        leaseEpoch: 1,
+        writerLease: { rootRunId: run.id, epoch: 1, expiresAt: leaseExpiry },
+        updatedAt: later,
+      },
+      thread,
+      run,
     );
-  });
-
-  it("Workspace Revision 只追加并生成供 Repository 原子提交的 CAS 条件", () => {
-    const { thread } = fixture();
-    const run = transitionRun(
-      createRun({ id: runId("run_workspace"), thread, now }),
-      "running",
-      later,
-    );
-    const original = createWorkspace({ id: workspaceId("wsp_versions"), thread, now });
-    const leased = acquireWorkspaceLease({
-      workspace: original,
-      rootRun: run,
-      epoch: 1,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
-    const first = prepareWorkspaceRevision({
-      workspace: leased,
-      rootRun: run,
+    const snapshot = {
+      id: "wrv_restored",
+      workspaceId: workspace.id,
+      tenantId: workspace.tenantId,
+      threadId: workspace.threadId,
+      revisionNumber: 1,
+      createdByRunId: run.id,
       leaseEpoch: 1,
-      revisionId: workspaceRevisionId("wrv_one"),
-      objectKey: "workspace/1.tar",
+      objectKey: "workspace/restored.tar",
       digest,
-      now,
-    });
-    const second = prepareWorkspaceRevision({
-      workspace: first.workspace,
-      rootRun: run,
-      leaseEpoch: 1,
-      revisionId: workspaceRevisionId("wrv_two"),
-      objectKey: "workspace/2.tar",
-      digest,
-      now: later,
-    });
-    expect(original.currentRevisionNumber).toBe(0);
-    expect(first.revision.revisionNumber).toBe(1);
-    expect(first.revision.parentRevisionId).toBeUndefined();
-    expect(second.revision).toMatchObject({
-      revisionNumber: 2,
-      parentRevisionId: first.revision.id,
-    });
-    expect(Object.isFrozen(first.revision)).toBe(true);
-    expect(first).toMatchObject({ expectedCurrentRevisionNumber: 0, expectedLeaseEpoch: 1 });
-    expect(second).toMatchObject({ expectedCurrentRevisionNumber: 1, expectedLeaseEpoch: 1 });
-  });
-
-  it("Workspace 写入必须持有未过期的 rootRun 租约和匹配 epoch", () => {
-    const { thread } = fixture("lease");
-    const run = runningRun("lease");
-    let workspace = acquireWorkspaceLease({
-      workspace: createWorkspace({ id: workspaceId("workspace_lease"), thread, now }),
-      rootRun: run,
-      epoch: 1,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
-    expectDomainError(
-      () =>
-        prepareWorkspaceRevision({
-          workspace,
-          rootRun: run,
-          leaseEpoch: 2,
-          revisionId: workspaceRevisionId("revision_wrong_epoch"),
-          objectKey: "workspace/wrong-epoch.tar",
-          digest,
-          now: later,
-        }),
-      "OWNERSHIP_MISMATCH",
-    );
-    expectDomainError(
-      () =>
-        prepareWorkspaceRevision({
-          workspace,
-          rootRun: run,
-          leaseEpoch: 1,
-          revisionId: workspaceRevisionId("revision_expired"),
-          objectKey: "workspace/expired.tar",
-          digest,
-          now: afterLeaseExpiry,
-        }),
-      "INVALID_STATE_TRANSITION",
-    );
-    workspace = releaseWorkspaceLease({ workspace, rootRun: run, epoch: 1, now: later });
-    expect(workspace.writerLease).toBeUndefined();
-    workspace = acquireWorkspaceLease({
-      workspace,
-      rootRun: run,
-      epoch: 2,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
-    expect(workspace.writerLease?.epoch).toBe(2);
-  });
-
-  it("只有恢复协调器确认 DB 时钟已过期后才能清理 Workspace lease", () => {
-    const { thread } = fixture("lease_recovery");
-    const run = runningRun("lease_recovery");
-    const workspace = acquireWorkspaceLease({
-      workspace: createWorkspace({ id: workspaceId("workspace_lease_recovery"), thread, now }),
-      rootRun: run,
-      epoch: 1,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
-
-    expectDomainError(
-      () => expireWorkspaceLease({ workspace, rootRun: run, epoch: 1, now: later }),
-      "INVALID_STATE_TRANSITION",
-    );
+      createdAt: later,
+    };
     expect(
-      expireWorkspaceLease({ workspace, rootRun: run, epoch: 1, now: afterLeaseExpiry })
-        .writerLease,
-    ).toBeUndefined();
+      rehydrateWorkspaceRevision(JSON.parse(JSON.stringify(snapshot)), workspace),
+    ).toMatchObject({ id: "wrv_restored", revisionNumber: 1, objectKey: "workspace/restored.tar" });
+    expectDomainError(
+      () => rehydrateWorkspaceRevision({ ...snapshot, workspaceId: "workspace_other" }, workspace),
+      "OWNERSHIP_MISMATCH",
+    );
+    expectDomainError(
+      () => rehydrateWorkspaceRevision({ ...snapshot, id: "wrv_stale" }, workspace),
+      "OWNERSHIP_MISMATCH",
+    );
+    expectDomainError(
+      () => rehydrateWorkspaceRevision({ ...snapshot, objectKey: "   " }, workspace),
+      "INVALID_ARGUMENT",
+    );
+    expectDomainError(
+      () => rehydrateWorkspaceRevision({ ...snapshot, parentRevisionId: "wrv_zero" }, workspace),
+      "INVALID_ARGUMENT",
+    );
   });
 
   it("Workspace 恢复强制零版本与 currentRevisionId 同时为空", () => {
@@ -327,13 +230,16 @@ describe("不可变版本", () => {
   it("JSON 恢复会复验 Workspace 与 Resource 关联", () => {
     const { thread, tenant } = fixture("rehydrate");
     const run = runningRun("rehydrate");
-    const workspace = acquireWorkspaceLease({
-      workspace: createWorkspace({ id: workspaceId("workspace_rehydrate"), thread, now }),
-      rootRun: run,
-      epoch: 1,
-      expiresAt: leaseExpiry,
-      now: later,
-    });
+    const workspace = rehydrateWorkspace(
+      {
+        ...createWorkspace({ id: workspaceId("workspace_rehydrate"), thread, now }),
+        leaseEpoch: 1,
+        writerLease: { rootRunId: run.id, epoch: 1, expiresAt: leaseExpiry },
+        updatedAt: later,
+      },
+      thread,
+      run,
+    );
     expect(rehydrateWorkspace(JSON.parse(JSON.stringify(workspace)), thread, run).id).toBe(
       workspace.id,
     );

@@ -7,6 +7,13 @@
 - 门禁白名单移除 `ExternalToolAdminProjection`、`PgExternalToolRegistry`、`readRunSkillSnapshot`、`SkillPlatformRoleSchema` 与 `SkillPlatformRole` 五项。
 - 文档：`docs/architecture/adr/0004-external-tool-version-write.md` 删去对旧入口的现行描述。
 
+## 架构治理第四轮 批次一：删除工作区写租约领域函数（D09，2026-12-05）
+
+- 以 `origin/main@bc160c83` 为基线，依据第四轮只读扫描报告 2.1(a) 与第四节 D-c（主人 2026-12-05 批准“核对后删除”）执行。删除 `domain/src/content.ts` 的 `acquireWorkspaceLease`、`renewWorkspaceLease`、`releaseWorkspaceLease`、`expireWorkspaceLease`、`prepareWorkspaceRevision` 及其私有辅助函数，同时移除零引用门禁白名单中对应的 5 项；新增 1 项测试接缝白名单 `rehydrateWorkspaceRevision`（WorkspaceRevision 的快照恢复入口，夹具据此构造版本提交命令，生产无读取路径）。
+- 更正扫描报告：报告称“五个领域函数无调用”仅对生产代码成立。这些函数还被 `agent-worker` 的测试替身（`testing/fakes.ts`）、领域单元测试与 `postgres-core` 集成夹具引用。替身与夹具已改为经持久化快照入口 `rehydrateWorkspace` 构造，并新增 `rehydrateWorkspaceRevision`（WorkspaceRevision 的 rehydrate 入口，即上一轮记录的前置条件）。`WorkspaceRevisionCommit` 类型仍被持久层端口使用，保留。
+- 等价性核对（规则 → 数据库保护 → 测试）见 PR 说明中的对照表。核对中补充的集成测试：`postgres-core` 新增“有效租约拒绝并发取得、续期、释放后由下一 epoch 重新取得、过期后由新 epoch 接管”，以及“版本提交要求未过期且 epoch 匹配的租约”；`postgres-run-worker` 新增“未过期的 claim 与工作区租约不能被恢复协调器清理”。
+- 缺口（未修改授权逻辑，见 PR 说明）：恢复路径 `recoverExpiredAttempt` 不直接判断 `workspace_write_leases.expires_at` 是否过期，而是依赖 claim、队列与 writer 的组合条件；若 writer 或队列认领已过期而工作区租约仍有效，恢复会删除仍有效的租约。当前未找到可达路径（续租与认领在同一事务中同步写入），也未复现。复审意见：定为低严重性、生产不可达的观察项，记入 TASKS D09，不改代码。
+
 ## 登录会话拆分：后台独立会话键（F14，2026-12-05）
 
 - 后台改用 `hoox.admin-session.v1`，只读写自己的键，且只持久化 `accessToken` 与 `expiresAt`；用户端保持 `hoox.auth-session.v2` 与 `profile` 的完整载荷校验。删除为共享键保留的宽松解析与相关注释。

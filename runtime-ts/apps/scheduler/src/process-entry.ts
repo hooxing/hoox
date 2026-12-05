@@ -739,10 +739,8 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
           },
         ),
         (job) => retentionHealth.recordSuccess(job),
-        (task, job) =>
-          console.error(
-            `Scheduler Blob 保留任务失败：${job === undefined ? task : `${job}/${task}`}`,
-          ),
+        (task, tenantId, job) =>
+          console.error("Scheduler Blob 保留任务失败", { task, tenantId, job }),
       );
       blobRetentionLoop = blobRetention;
       blobRetention.start();

@@ -86,10 +86,6 @@ import {
 } from "../../runtime-ts/packages/artifact/src/index.js";
 import { migrateDown, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
-import {
-  PgSchedulerRetentionHealth,
-  schedulerRetentionStorageScope,
-} from "../../runtime-ts/packages/persistence/src/scheduler-retention-health.js";
 import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
@@ -97,6 +93,10 @@ import {
   type Pool,
   withTenantTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import {
+  PgSchedulerRetentionHealth,
+  schedulerRetentionStorageScope,
+} from "../../runtime-ts/packages/persistence/src/scheduler-retention-health.js";
 import { PgToolObservationRolloutAdapter } from "../../runtime-ts/packages/persistence/src/tool-observation-rollout-adapter.js";
 import { DeliverFileToolRouterFactory } from "../../runtime-ts/packages/tool-router/src/deliver-file.js";
 
@@ -2168,7 +2168,9 @@ describe("PostgreSQL stable blob 生命周期", () => {
   });
 
   it("Trace promotion in-flight 崩溃后从 durable anchor 恢复并完成真实对象回收", async () => {
-    const context = await seedModelWireAttempt("in-flight-anchor", scopeA);
+    const scope = { tenantId: `blob_tenant_anchor_${unique}` };
+    await seedTenant(scope, "anchor");
+    const context = await seedModelWireAttempt("in-flight-anchor", scope, "anchor");
     const body = new TextEncoder().encode("model-wire-in-flight-anchor");
     const sha256 = sha256Hex(body);
     const baseStore = createS3BlobStore(minioConfig(), repository);
@@ -2196,7 +2198,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
         status: "complete",
       }),
     ).resolves.toBeUndefined();
-    const anchored = await withTenantTransaction(runtimePool, scopeA, (client) =>
+    const anchored = await withTenantTransaction(runtimePool, scope, (client) =>
       client.query<{
         persistence_status: string;
         cleanup_command_id: string | null;
@@ -2212,7 +2214,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
              ON reference.tenant_id=record.tenant_id
             AND reference.operation_id=record.blob_operation_id
           WHERE record.tenant_id=$1 AND record.attempt_id=$2`,
-        [scopeA.tenantId, context.attemptId],
+        [scope.tenantId, context.attemptId],
       ),
     );
     expect(anchored.rows).toEqual([
@@ -2224,33 +2226,37 @@ describe("PostgreSQL stable blob 生命周期", () => {
       },
     ]);
     await migrationTenantQuery(
-      scopeA,
+      scope,
       `UPDATE model_wire_trace_records
           SET expires_at=clock_timestamp()-interval '1 second'
         WHERE tenant_id=$1 AND attempt_id=$2`,
-      [scopeA.tenantId, context.attemptId],
+      [scope.tenantId, context.attemptId],
     );
-    const commandId = `wire-cleanup-in-flight-${unique}`;
+    const batch = { tenantId: scope.tenantId, expiresBefore: new Date(), batchSize: 10 };
     const unconfiguredCleanup = new PgModelWireTraceCleanupRepository(
       runtimePool,
       createS3StableBlobGarbageCollector(minioConfig(), repository),
     );
+    await expect(unconfiguredCleanup.hasExpired(scope.tenantId, batch.expiresBefore)).resolves.toBe(
+      false,
+    );
+    await expect(unconfiguredCleanup.cleanupNextExpired(batch)).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
     await expect(
       unconfiguredCleanup.cleanupExpired({
-        tenantId: scopeA.tenantId,
-        commandId,
-        expiresBefore: new Date(),
-        batchSize: 10,
+        ...batch,
+        commandId: `wire-cleanup-in-flight-${unique}`,
       }),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
-    const failClosed = await withTenantTransaction(runtimePool, scopeA, (client) =>
+    const failClosed = await withTenantTransaction(runtimePool, scope, (client) =>
       client.query<{ command_count: string; record_count: string }>(
         `SELECT
            (SELECT count(*)::text FROM model_wire_trace_cleanup_commands
-             WHERE tenant_id=$1 AND command_id=$3) AS command_count,
+             WHERE tenant_id=$1) AS command_count,
            (SELECT count(*)::text FROM model_wire_trace_records
              WHERE tenant_id=$1 AND attempt_id=$2) AS record_count`,
-        [scopeA.tenantId, context.attemptId, commandId],
+        [scope.tenantId, context.attemptId],
       ),
     );
     expect(failClosed.rows).toEqual([{ command_count: "0", record_count: "1" }]);
@@ -2259,15 +2265,17 @@ describe("PostgreSQL stable blob 生命周期", () => {
       createS3StableBlobGarbageCollector(minioConfig(), repository),
       { inFlightRecovery: { commits: repository, blobs: baseStore } },
     );
+    let progress = 0;
     await expect(
-      cleanup.cleanupExpired({
-        tenantId: scopeA.tenantId,
-        commandId,
-        expiresBefore: new Date(),
-        batchSize: 10,
+      cleanup.cleanupNextExpired({
+        ...batch,
+        onProgress: async () => {
+          progress += 1;
+        },
       }),
-    ).resolves.toMatchObject({ outcome: "completed", deletedCount: 1 });
-    const recovered = await withTenantTransaction(runtimePool, scopeA, (client) =>
+    ).resolves.toBeUndefined();
+    expect(progress).toBeGreaterThanOrEqual(2);
+    const recovered = await withTenantTransaction(runtimePool, scope, (client) =>
       client.query<{
         commit_status: string;
         record_count: string;
@@ -2293,7 +2301,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
              ON item.tenant_id=tombstone.tenant_id
             AND item.cleanup_command_id=tombstone.cleanup_command_id
           WHERE commit.tenant_id=$1 AND tombstone.attempt_id=$2`,
-        [scopeA.tenantId, context.attemptId],
+        [scope.tenantId, context.attemptId],
       ),
     );
     expect(recovered.rows).toHaveLength(1);
@@ -2307,9 +2315,9 @@ describe("PostgreSQL stable blob 生命周期", () => {
     const removed = recovered.rows[0];
     if (removed === undefined) throw new Error("缺少 promotion recovery 清理 item");
     await expect(
-      baseStore.getBytes(scopeA, {
+      baseStore.getBytes(scope, {
         kind: "stable",
-        tenantId: scopeA.tenantId,
+        tenantId: scope.tenantId,
         purpose: "trace",
         sha256,
         size: body.byteLength,

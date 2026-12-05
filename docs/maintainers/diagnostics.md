@@ -124,7 +124,7 @@ Attempt 下拉框支持切换单次 Attempt，默认组合各 Run 的最新 Atte
 - 禁止将 `model-wire-traces`、截图或正文粘贴到公开 Issue。
 - 删除诊断数据前确认相关故障证据已经完成受控留存。
 - 关闭 `MODEL_WIRE_TRACE_ENABLED` 只停止新增采集，不立即删除既有记录；Scheduler 仍按各记录的到期时间清理。
-- `MODEL_WIRE_TRACE_ENABLED=true` 不会绕过保留清理检查。Worker 在启动消费前及运行中验证两项 Scheduler 心跳；没有可验证的有效心跳时不新增原始请求诊断（包括本地请求镜像），模型调用与既有访问权限不受影响。采集恢复条件及检查频率见[诊断配置](../reference/configuration.md#诊断)。
+- `MODEL_WIRE_TRACE_ENABLED=true` 不会绕过保留清理检查。Worker 在启动消费前及运行中验证两项 Scheduler 心跳；没有可验证的有效心跳时不新增原始请求诊断（包括本地请求镜像），模型调用与既有访问权限不受影响。心跳反映同一存储范围的清理进度，不保证单个租户无积压；应监控 Scheduler 的租户级清理失败日志。采集恢复条件及检查频率见[诊断配置](../reference/configuration.md#诊断)。
 
 ## 导出到 OpenTelemetry
 

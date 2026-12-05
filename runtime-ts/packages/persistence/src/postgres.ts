@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
-import { coercedPgErrorCode, mapPersistenceError, PersistenceUnavailableCause } from "./errors.js";
+import {
+  coercedPgErrorCode,
+  mapPersistenceError,
+  PersistenceOutcomeUnknownCause,
+  PersistenceUnavailableCause,
+} from "./errors.js";
 
 export interface PostgresPoolOptions {
   readonly connectionString: string;
@@ -203,10 +208,7 @@ export interface TransactionOptions {
   readonly deadlineMs?: number;
 }
 
-/**
- * COMMIT 已发出但客户端没有取得可判定响应。此时禁止把它降格为普通 unavailable，
- * 调用方必须按业务幂等键读回事实；该错误不暴露驱动原始消息。
- */
+/** 客户端侧事务截止到期；提交前失败时可由调用方按策略重试。 */
 export class TransactionDeadlineExceededError extends PersistenceUnavailableCause {
   constructor() {
     super("POSTGRES_TRANSACTION_DEADLINE_EXCEEDED");
@@ -214,7 +216,11 @@ export class TransactionDeadlineExceededError extends PersistenceUnavailableCaus
   }
 }
 
-export class TransactionCommitUnknownError extends PersistenceUnavailableCause {
+/**
+ * COMMIT 已发出但客户端没有取得可判定响应。调用方必须按业务幂等键读回事实，禁止自动重试。
+ * 该错误不暴露驱动原始消息。
+ */
+export class TransactionCommitUnknownError extends PersistenceOutcomeUnknownCause {
   constructor(options?: { readonly cause?: unknown }) {
     super("PostgreSQL COMMIT 结果未知", options);
     this.name = "TransactionCommitUnknownError";

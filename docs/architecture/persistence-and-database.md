@@ -64,7 +64,7 @@ Thread 创建时记录平台拥有的 AgentDefinition；迁移为既有 Thread �
 ## 事务与幂等
 
 - 命令式写入使用显式幂等键，并以 canonical JSON 摘要绑定完整请求；同键异摘要稳定冲突。
-- COMMIT 响应未知（`TransactionCommitUnknownError`）时只按原幂等键精确读回，禁止再次 INSERT 或重写。
+- COMMIT 响应未知（`TransactionCommitUnknownError`）时只按原幂等键精确读回，禁止再次 INSERT 或重写。读回为空不能证明事务未提交，Resource 上传、提升等路径仍返回结果未知；不能将其降级为 `UNAVAILABLE`。公开与管理 API 均以 HTTP 500 `TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false` 响应，客户端必须先查询结果，不得自动重放。
 - Webhook Dispatcher 的领取、发送前复核与结算使用覆盖连接池等待及整个事务的客户端截止时间；超时淘汰连接，不能只依赖服务端 `statement_timeout`。提交结果未知时不立即重放领取或结算，由领取令牌与数据库租约恢复收敛。
 - 序列化冲突只重放完全相同的命令；重试范围和次数见 [Run 执行与恢复](run-execution-and-recovery.md#重试与未知结果)。
 - 租约、TTL、`created_at` 等时间只使用数据库时钟，应用不得提交发生时间。

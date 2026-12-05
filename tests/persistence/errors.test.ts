@@ -32,13 +32,16 @@ describe("持久层公开错误脱敏", () => {
     expect("cause" in mapped).toBe(false);
   });
 
-  it("将 COMMIT 结果未知通过共享错误边界映射为脱敏 UNAVAILABLE", () => {
+  it("将 COMMIT 结果未知通过共享错误边界映射为脱敏且不可重试的结果未知", () => {
     const original = new TransactionCommitUnknownError({
       cause: new Error("包含数据库地址的驱动错误"),
     });
     const mapped = mapPersistenceError(original, "预留 Blob");
 
-    expect(mapped).toMatchObject({ code: "UNAVAILABLE", message: "预留 Blob暂时不可用" });
+    expect(mapped).toMatchObject({
+      code: "OUTCOME_UNKNOWN",
+      message: "预留 Blob结果未知，请勿自动重试",
+    });
     expect("cause" in mapped).toBe(false);
     expect(mapped.message).not.toContain("数据库地址");
   });

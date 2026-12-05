@@ -221,7 +221,7 @@ describe("统一后台外部工具 API", () => {
         ["CONFLICT", 409],
         ["NOT_FOUND", 404],
         ["PROBE_UNAVAILABLE", 503],
-        ["PUBLISH_RESULT_UNKNOWN", 503],
+        ["PUBLISH_RESULT_UNKNOWN", 500],
         ["PUBLISH_REJECTED", 400],
       ] as const) {
         repository.overview.mockRejectedValueOnce(new ExternalToolAdminError(code, "受控错误"));
@@ -235,9 +235,9 @@ describe("统一后台外部工具 API", () => {
       await app.close();
     }
   });
-  it("发布结果未知返回 503 并要求使用原幂等键查询，不重复写入", async () => {
+  it("发布结果未知返回不可自动重试的 500，不重复写入", async () => {
     const { app, repository } = fixture();
-    const message = "发布结果暂时无法确认；请使用相同幂等键查询或重试";
+    const message = "发布结果未知，请先查询操作结果；不要自动重试。";
     repository.publishMcpBatch.mockRejectedValueOnce(
       new ExternalToolAdminError("PUBLISH_RESULT_UNKNOWN", message),
     );
@@ -248,8 +248,14 @@ describe("统一后台外部工具 API", () => {
         headers,
         payload: { expectedGeneration: 1 },
       });
-      expect(response.statusCode).toBe(503);
-      expect(response.json()).toMatchObject({ error: { message } });
+      expect(response.statusCode).toBe(500);
+      expect(response.json()).toMatchObject({
+        error: {
+          code: "TRANSACTION_OUTCOME_UNKNOWN",
+          message: "写入结果未知，请先查询操作结果；不要自动重试。",
+          retryable: false,
+        },
+      });
       expect(repository.publishMcpBatch).toHaveBeenCalledTimes(1);
       expect(repository.publishMcpBatch).toHaveBeenCalledWith(
         expect.objectContaining({ leaseOwner: "test-lease-owner" }),

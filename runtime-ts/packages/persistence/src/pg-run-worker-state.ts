@@ -98,7 +98,8 @@ export interface PgRunWorkerStateOptions {
 }
 
 const mutationSerializableRetryDelaysMs = Object.freeze([5, 15, 45]);
-const permitConsumptionRetryDelaysMs = Object.freeze([0, 25, 100, 250, 500]);
+// 权限消费最多两次 10 秒截止事务，明确回滚重试与 COMMIT 未知确认共用同一上限。
+const permitConsumptionRetryDelaysMs = Object.freeze([0]);
 
 export interface InitializeRunExecutionInput {
   readonly scope: ExecutionScope;
@@ -166,7 +167,7 @@ function validWorkspaceManifest(value: unknown, tenantId: string): boolean {
   }
 }
 
-function isRetryablePersistenceFailure(error: unknown): boolean {
+export function isRetryablePersistenceFailure(error: unknown): boolean {
   return mapPersistenceError(error, "持久层操作").code === "UNAVAILABLE";
 }
 
@@ -1785,11 +1786,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     let commitOutcomeUnknown = false;
     for (let retry = 0; ; retry += 1) {
       try {
-        const transact =
-          input.permit.toolVersionId === undefined
-            ? withRetriedSerializableTenantTransaction
-            : withTenantTransaction;
-        const result = await transact(
+        const result = await withTenantTransaction(
           this.pool,
           { tenantId: input.fence.scope.tenantId },
           async (client) => {
@@ -1874,6 +1871,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             }
             return { outcome: "consumed", databaseNow } as const;
           },
+          input.permit.toolVersionId === undefined ? { isolationLevel: "SERIALIZABLE" } : {},
         );
         if (result.outcome === "already_consumed") {
           // 只有本次调用已经遇到 COMMIT 响应未知时，读回 consumed 才能证明第一次提交成功。
@@ -1893,7 +1891,13 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         }
         if (error instanceof TransactionCommitUnknownError) {
           commitOutcomeUnknown = true;
-        } else if (!isRetryablePersistenceFailure(error)) {
+        } else if (
+          !isRetryablePersistenceFailure(error) &&
+          !(
+            input.permit.toolVersionId === undefined &&
+            (isPgErrorCode(error, "40001") || isPgErrorCode(error, "40P01"))
+          )
+        ) {
           return { outcome: "unavailable" };
         }
         const retryDelay = permitConsumptionRetryDelaysMs[retry];

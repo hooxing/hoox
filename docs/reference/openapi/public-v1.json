@@ -1323,7 +1323,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -1529,7 +1529,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -1733,7 +1733,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -2021,7 +2021,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -2613,7 +2613,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -2897,7 +2897,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {
@@ -3395,7 +3395,7 @@
             }
           },
           "500": {
-            "description": "内部错误",
+            "description": "内部错误；TRANSACTION_OUTCOME_UNKNOWN 表示写入可能已提交，retryable 为 false，不得自动重试",
             "content": {
               "application/json": {
                 "schema": {

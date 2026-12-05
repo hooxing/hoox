@@ -1,5 +1,5 @@
 import { isoTimestamp, type UserId, userId } from "@hoox/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   SkillPublicationAuthorizationPort,
   SkillPublicationCommandResult,
@@ -141,6 +141,20 @@ describe("管理员 Skill 发布领域服务", () => {
     await service.list({ userId: administrator });
     expect(port.lastList).not.toHaveProperty("latestOnly");
   });
+  it.each([
+    { name: "UserAppFeatureDisabledError", feature: "skillCenter" },
+    { name: "PersistenceError", code: "OUTCOME_UNKNOWN" },
+    { name: "TransactionCommitUnknownError" },
+  ])("发布与命名空间共用仓储错误透传语义：$name", async (shape) => {
+    const port = new FakePort();
+    const service = new SkillPublicationService(new FakeAuthorization(), port);
+    const failure = Object.assign(new Error("端口错误"), shape);
+    vi.spyOn(port, "list").mockRejectedValueOnce(failure);
+    vi.spyOn(port, "createNamespace").mockRejectedValueOnce(failure);
+    await expect(service.list({ userId: administrator })).rejects.toBe(failure);
+    await expect(service.createNamespace(administrator, "team")).rejects.toBe(failure);
+  });
+
   it("只有发布者或管理员可以创建，并把规范包摘要绑定到幂等请求", async () => {
     const port = new FakePort();
     const service = new SkillPublicationService(new FakeAuthorization(), port);

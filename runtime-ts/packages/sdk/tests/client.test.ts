@@ -203,6 +203,24 @@ describe("SDK HTTP", () => {
     expect(`${failure?.message} ${failure?.stack}`).not.toContain("secret-key");
   });
 
+  it("HTTP 500 优先使用信封的 retryable 布尔值，缺失或无效时回退到状态码", async () => {
+    for (const retryable of [false, true, undefined, "false"]) {
+      const client = new HooxClient({
+        baseUrl: "https://api.example.invalid",
+        fetch: async () =>
+          Response.json(
+            { error: { code: "TRANSACTION_OUTCOME_UNKNOWN", retryable } },
+            { status: 500 },
+          ),
+      });
+      await expect(client.getRun("thread_sdk", "run_sdk")).rejects.toMatchObject({
+        status: 500,
+        code: "TRANSACTION_OUTCOME_UNKNOWN",
+        retryable: retryable !== false,
+      });
+    }
+  });
+
   it("原始 Artifact 内容限制实际读取字节并取消超限流", async () => {
     let cancelled = false;
     const client = new HooxClient({

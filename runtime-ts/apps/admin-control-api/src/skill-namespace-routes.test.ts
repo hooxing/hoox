@@ -1,6 +1,10 @@
 import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
-import { SkillServiceError } from "@hoox/skill";
+import {
+  PgSkillPublicationAuthorization,
+  PgSkillPublicationRepository,
+} from "@hoox/persistence/admin";
+import { SkillPublicationService, SkillServiceError } from "@hoox/skill";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
@@ -90,6 +94,50 @@ describe("Skill 命名空间管理路由", () => {
     });
     expect(response.body).not.toContain("secret");
     await app.close();
+  });
+
+  it("创建命名空间的写事务 COMMIT 断开时返回不可重试的 500", async () => {
+    let wroteNamespace = false;
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM platform_skill_operators"))
+        return { rows: [{ role: "admin" }], rowCount: 1 };
+      if (sql.startsWith("INSERT INTO skill_namespaces")) wroteNamespace = true;
+      if (sql === "COMMIT" && wroteNamespace) {
+        throw Object.assign(new Error("内部连接诊断"), { code: "ECONNRESET" });
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = { connect: async () => ({ query, release: vi.fn() }) } as never;
+    const repository = new PgSkillPublicationRepository(pool, {
+      read: vi.fn(),
+      publishPackage: vi.fn(),
+    });
+    const app = Fastify();
+    registerSkillNamespaceRoutes(app, {
+      auth: { resolve: async () => ({ userId: actorId }) },
+      publications: new SkillPublicationService(
+        new PgSkillPublicationAuthorization(pool),
+        repository,
+      ),
+    });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/admin/control/skill-namespaces",
+        headers: { authorization: "Bearer valid" },
+        payload: { namespace: "team-tools" },
+      });
+      expect(response.statusCode).toBe(500);
+      expect(response.json().error).toMatchObject({
+        code: "TRANSACTION_OUTCOME_UNKNOWN",
+        retryable: false,
+      });
+      expect(response.body).not.toContain("内部连接诊断");
+      expect(wroteNamespace).toBe(true);
+      expect(query.mock.calls.at(-1)).toEqual(["COMMIT"]);
+    } finally {
+      await app.close();
+    }
   });
 
   it("不支持的请求媒体类型返回 415，不进入领域服务", async () => {

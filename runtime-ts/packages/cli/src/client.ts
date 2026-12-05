@@ -133,14 +133,40 @@ export class ControlClient {
             "后台凭据无效、已过期或当前身份无权执行此操作",
           );
         }
-        if (retryStatuses.has(response.status) && attempt < 2) {
-          await response.body?.cancel();
-          await this.sleep(250 * 2 ** attempt);
-          continue;
-        }
-        if (response.status >= 500) {
-          void response.body?.cancel().catch(() => {});
-          throw new CliError("service", "HTTP_ERROR", "后台服务暂时不可用");
+        if (response.status >= 500 || retryStatuses.has(response.status)) {
+          let detail: Record<string, unknown> | undefined;
+          const mediaType = response.headers
+            .get("content-type")
+            ?.split(";", 1)[0]
+            ?.trim()
+            .toLowerCase();
+          if (!mediaType || mediaType === "application/json" || mediaType.endsWith("+json")) {
+            try {
+              detail = record(record(JSON.parse(await readResponse(response))).error);
+            } catch {
+              // 网关可能没有返回有效信封，保留按 HTTP 状态判断的退路。
+            }
+          } else {
+            void response.body?.cancel().catch(() => {});
+          }
+          if (detail?.retryable !== false && retryStatuses.has(response.status) && attempt < 2) {
+            await this.sleep(250 * 2 ** attempt);
+            continue;
+          }
+          if (detail?.code === "TRANSACTION_OUTCOME_UNKNOWN") {
+            throw new CliError(
+              "service",
+              "TRANSACTION_OUTCOME_UNKNOWN",
+              "写入结果未知，请先核对后台草稿，不要直接重复推送",
+            );
+          }
+          throw new CliError(
+            "service",
+            response.status >= 500 ? "HTTP_ERROR" : `HTTP_${response.status}`,
+            detail?.retryable === false || response.status < 500
+              ? "后台服务未能完成请求"
+              : "后台服务暂时不可用",
+          );
         }
         text = await readResponse(response);
       } catch (error) {

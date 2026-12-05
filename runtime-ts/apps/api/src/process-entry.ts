@@ -75,11 +75,6 @@ const apiEnvironmentSchema = Object.freeze({
   }),
   THREAD_CURSOR_ACTIVE_KID: stringEnvironmentField({ maxLength: 128 }),
   THREAD_CURSOR_SIGNING_KEYS: stringEnvironmentField({ secret: true, maxLength: 16_384 }),
-  THREAD_CONTEXT_V2_WRITE_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
-  THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: booleanEnvironmentField({
-    requiredIn: optionalEnvironments,
-  }),
-  THREAD_CONTEXT_V2_READ_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   THREAD_INPUT_ROUTING_V2_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   API_JWT_ISSUER: stringEnvironmentField({ requiredIn: productionEnvironment, maxLength: 512 }),
   API_JWT_AUDIENCE: stringEnvironmentField({ requiredIn: productionEnvironment, maxLength: 512 }),
@@ -184,7 +179,6 @@ export interface ApiProcessConfiguration {
     readonly trustedOrigins: readonly string[];
   }>;
   readonly cursorSigningKeys: string;
-  readonly threadContextV2ReadEnabled: boolean;
   readonly threadInputRoutingV2Enabled: boolean;
   readonly developmentPrincipals?: readonly [ApiDevelopmentPrincipal, ApiDevelopmentPrincipal];
   readonly demoPublicAccessEnabled: boolean;
@@ -386,19 +380,7 @@ export function parseApiProcessEnvironment(
           objectStoragePublicEndpoint: objectStorage.publicEndpoint,
         })
       : undefined;
-  const contextWriteEnabled = parsed.values.THREAD_CONTEXT_V2_WRITE_ENABLED ?? true;
-  const contextShadowEnabled = parsed.values.THREAD_CONTEXT_V2_SHADOW_READ_ENABLED ?? true;
-  const contextReadEnabled = parsed.values.THREAD_CONTEXT_V2_READ_ENABLED ?? true;
   const inputRoutingEnabled = parsed.values.THREAD_INPUT_ROUTING_V2_ENABLED ?? true;
-  if (contextShadowEnabled && !contextWriteEnabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_SHADOW_READ_ENABLED 依赖 V2 write");
-  }
-  if (contextReadEnabled && !contextShadowEnabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_READ_ENABLED 依赖 shadow read");
-  }
-  if (inputRoutingEnabled && !contextReadEnabled) {
-    throw new TypeError("THREAD_INPUT_ROUTING_V2_ENABLED 依赖串行队列与 V2 Context read");
-  }
   const historyFilesystemEnabled = parsed.values.HISTORY_FILESYSTEM_ENABLED ?? false;
   const historyTitleGenerationEnabled = parsed.values.HISTORY_TITLE_GENERATION_ENABLED ?? false;
   if (historyTitleGenerationEnabled && (!historyFilesystemEnabled || !inputRoutingEnabled)) {
@@ -457,7 +439,6 @@ export function parseApiProcessEnvironment(
     }),
     cursorActiveKeyId: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_ACTIVE_KID"),
     cursorSigningKeys: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_SIGNING_KEYS"),
-    threadContextV2ReadEnabled: contextReadEnabled,
     threadInputRoutingV2Enabled: inputRoutingEnabled,
     ...(developmentPrincipals === undefined ? {} : { developmentPrincipals }),
     demoPublicAccessEnabled,

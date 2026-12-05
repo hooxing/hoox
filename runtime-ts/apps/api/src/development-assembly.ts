@@ -322,12 +322,8 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
               contents: new BlobSkillContentStore(skillBlobs),
             },
           },
-          ...(configuration.threadContextV2ReadEnabled
-            ? {
-                threadContext: persistence.threadContext(blobs),
-                threadContinuity: persistence.threadContinuity,
-              }
-            : {}),
+          threadContext: persistence.threadContext(blobs),
+          threadContinuity: persistence.threadContinuity,
           cursorCodec,
           readiness: Object.freeze({ probe: () => persistence.probe() }),
           clock,

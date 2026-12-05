@@ -152,6 +152,8 @@ describe("生产 API 默认装配", () => {
       const firstCall = calls[0];
       if (firstCall === undefined) throw new Error("未创建 API 应用");
       const [dependencies, options] = firstCall;
+      expect(dependencies.threadContext).toBeDefined();
+      expect(dependencies.threadContinuity).toBe(mocks.persistence.threadContinuity);
       expect(
         await dependencies.auth.resolve({ authorization: "Bearer dev-user-a", requestId: "r" }),
       ).toBeUndefined();

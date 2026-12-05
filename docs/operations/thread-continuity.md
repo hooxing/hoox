@@ -13,7 +13,7 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 1. API、Worker、Scheduler readiness 通过；
 2. 新 Thread 能创建 execution head 与 Context stream；
 3. follow-up 保持 FIFO，steer 在安全点接纳；
-4. Context 重建和 digest 校验没有异常增长；
+4. Context 重建的 `unavailable`／`unsupported` 没有异常增长，历史 `legacy_gap` 提示如实显示；
 5. Sandbox pause、resume、cold rebuild 和 cleanup 能按持久 Provider 身份收敛。
 
 涉及大表的指标迁移可能回填历史观测并延长数据库迁移锁持有时间。升级应安排维护窗口；上线前在结构和数据量接近目标环境的副本上测量迁移耗时，并记录回填候选行数、表大小、索引状态与实际锁持有时间。按目标环境候选行数与副本行数比例外推耗时作为窗口初估，再为 I/O、索引维护和并发差异预留余量；小型开发库耗时不能作为生产窗口承诺。若副本测量或预计窗口不可接受，应先制定分批/在线回填方案，不在发布时临时扩大锁等待。
@@ -22,12 +22,7 @@ API、Worker 和 Scheduler 必须来自同一发布版本，并共同识别当�
 
 V2 串行队列是唯一执行路径，不设急停或降级开关。升级时从各进程的环境配置删除 `THREAD_SERIAL_QUEUE_V2_ENABLED`；有历史非终态 Run 的 Demo 按[原地升级步骤](demo-cd.md#存量-demo-原地升级)清理，不重建数据库。
 
-以下尚保留的 Thread V2 配置缺省为 `true`。API 和 Agent Worker 不再支持设为 `false`；任一项显式为 `false`，进程会在装配依赖前拒绝启动并指出配置键。已有部署应将这些值改为 `true` 或移除对应配置，不要使用它们作为急停开关。
-
-- `THREAD_CONTEXT_V2_WRITE_ENABLED`：V2 Context 写入；
-- `THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`：V2 Context 影子读取与比对；
-- `THREAD_CONTEXT_V2_READ_ENABLED`：V2 Context 读取；
-- `THREAD_INPUT_ROUTING_V2_ENABLED`：统一输入路由和 steer。
+V2 Context 写入、重建和 HTTP 读取不再受开关控制。升级时删除 `THREAD_CONTEXT_V2_WRITE_ENABLED`、`THREAD_CONTEXT_V2_SHADOW_READ_ENABLED`、`THREAD_CONTEXT_V2_READ_ENABLED`。`THREAD_INPUT_ROUTING_V2_ENABLED` 暂时保留，缺省为 `true`；配置 `false` 会在 API 和 Worker 装配前失败。
 
 以下功能仍可独立关闭：
 

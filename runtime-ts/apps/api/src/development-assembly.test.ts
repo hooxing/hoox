@@ -112,7 +112,11 @@ describe("开发 API 默认装配", () => {
       environment: { ...developmentEnvironment(), DEV_AUTH_ENABLED: "false" },
     });
     expect(mocks.createApiApp).toHaveBeenCalledWith(
-      expect.objectContaining({ installation: expect.any(Object) }),
+      expect.objectContaining({
+        installation: expect.any(Object),
+        threadContext: expect.any(Object),
+        threadContinuity: mocks.persistence.threadContinuity,
+      }),
       expect.anything(),
     );
     await running.close();

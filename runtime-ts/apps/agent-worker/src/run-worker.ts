@@ -108,7 +108,6 @@ export interface RunWorkerOptions {
   readonly heartbeatMs?: number;
   readonly runTimeoutMs?: number;
   readonly externalEffectPermitMs?: number;
-  readonly threadContextWriteEnabled?: boolean;
   readonly threadInputRoutingV2Enabled?: boolean;
   readonly threadSandboxSessionReuseEnabled?: boolean;
   readonly historyFilesystemEnabled?: boolean;
@@ -170,7 +169,7 @@ interface WorkerDependencies {
   readonly clock: ClockPort;
   readonly metrics: RecoveryMetricsPort;
   readonly telemetry?: WorkerTelemetry;
-  readonly threadContextBodies?: ThreadContextBodyPersistencePort;
+  readonly threadContextBodies: ThreadContextBodyPersistencePort;
   readonly threadSandboxes?: ThreadSandboxSessionLifecyclePort;
   readonly continuityMetrics?: ThreadContinuityMetricsPort;
   /** development 敏感诊断镜像；失败不得改变 durable Run 语义。 */
@@ -223,18 +222,6 @@ export class RunWorker {
       throw new Error("外部副作用许可必须短于租约");
     }
     if (!options.workerId.trim()) throw new Error("workerId 不能为空");
-    if (
-      options.threadContextWriteEnabled === true &&
-      dependencies.threadContextBodies === undefined
-    ) {
-      throw new Error("Thread Context 写入已启用但缺少 body persistence");
-    }
-    if (
-      options.threadInputRoutingV2Enabled === true &&
-      options.threadContextWriteEnabled !== true
-    ) {
-      throw new Error("Thread steer 依赖 Thread Context 写入");
-    }
     if (
       options.threadSandboxSessionReuseEnabled === true &&
       dependencies.threadSandboxes === undefined
@@ -805,12 +792,8 @@ export class RunWorker {
       ...(snapshot.contextThroughSequence === undefined
         ? {}
         : { contextThroughSequence: snapshot.contextThroughSequence }),
-      ...(this.options.threadContextWriteEnabled !== true
-        ? {}
-        : {
-            onTurnSafePoint: (event, waitingForClient) =>
-              run.events.commitTurnSafePoint(event, waitingForClient),
-          }),
+      onTurnSafePoint: (event, waitingForClient) =>
+        run.events.commitTurnSafePoint(event, waitingForClient),
       startCompactionRequest: (digest, invoke) =>
         this.startCompactionRequest(context, cancellation, digest, invoke),
       onExternalToolSnapshotFailure: (code) => this.#stopForSnapshotFailure(run, code),
@@ -1140,9 +1123,7 @@ export class RunWorker {
       ...(context.threadSandboxLease === undefined
         ? {}
         : { threadSandboxTerminal: terminalSandboxCommand(context.threadSandboxLease) }),
-      ...(this.options.threadContextWriteEnabled === true
-        ? { threadContextAppend: terminalContextAppend(context, "waiting") }
-        : {}),
+      threadContextAppend: terminalContextAppend(context, "waiting"),
     });
     if (!isApplied(waiting)) return await this.handleMutationFailure(waiting);
     if (sandbox !== undefined) {
@@ -1192,11 +1173,7 @@ export class RunWorker {
       ...(context.threadSandboxLease === undefined
         ? {}
         : { threadSandboxTerminal: terminalSandboxCommand(context.threadSandboxLease) }),
-      ...(this.options.threadContextWriteEnabled === true
-        ? {
-            threadContextAppend: terminalContextAppend(context, "succeeded", workspaceChange),
-          }
-        : {}),
+      threadContextAppend: terminalContextAppend(context, "succeeded", workspaceChange),
     });
     if (!isApplied(final)) return await this.handleMutationFailure(final);
     if (sandbox !== undefined) {
@@ -1795,7 +1772,6 @@ export class RunWorker {
     context.contextTurnOrdinal += 1;
     const key = `${context.attemptId}/context/turn/${ordinal}`;
     const bodies = this.dependencies.threadContextBodies;
-    if (bodies === undefined) throw new Error("Thread Context body persistence 缺失");
     const entries: ThreadContextAppendCommandV1["entries"][number][] = [];
     const assistantText = event.assistant.content
       .filter((item): item is Extract<typeof item, { type: "text" }> => item.type === "text")
@@ -2109,9 +2085,7 @@ export class RunWorker {
       ...(retainedSandbox === undefined || context.threadSandboxLease === undefined
         ? {}
         : { threadSandboxTerminal: terminalSandboxCommand(context.threadSandboxLease) }),
-      ...(this.options.threadContextWriteEnabled === true
-        ? { threadContextAppend: terminalContextAppend(context, runStatus, undefined, code) }
-        : {}),
+      threadContextAppend: terminalContextAppend(context, runStatus, undefined, code),
     });
     if (!isApplied(final)) return await this.handleMutationFailure(final);
     if (retainedSandbox !== undefined) {

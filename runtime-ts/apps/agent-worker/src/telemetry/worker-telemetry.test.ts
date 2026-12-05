@@ -29,6 +29,7 @@ import {
   FakeSandboxRegistry,
   type FakeSeed,
   fakeSeed,
+  FakeThreadContextBodies,
 } from "../testing/fakes.js";
 import { assembleWorkerTelemetry, type TelemetryConfiguration } from "./configuration.js";
 import { createWorkerTelemetry, type WorkerTelemetry } from "./runtime.js";
@@ -147,6 +148,7 @@ async function workerRun(
   );
   const worker = new RunWorker(
     {
+      threadContextBodies: new FakeThreadContextBodies(),
       persistence,
       revisions: new FakeRevisionVerifier(),
       sandboxes,

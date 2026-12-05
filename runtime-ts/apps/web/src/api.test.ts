@@ -27,24 +27,33 @@ describe("RuntimeApi", () => {
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
-  it("仅在确认连续性路由未注册时停止该探测，不把单个任务的 404 当成部署能力", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: { code: "NOT_FOUND" } }), { status: 404 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ message: "Route GET:/v1/threads/thread_next/continuity not found" }),
-          { status: 404 },
-        ),
-      );
-    const api = new RuntimeApi(fetcher);
-    await expect(api.getThreadContinuity("thread_deleted")).resolves.toBeUndefined();
-    await expect(api.getThreadContinuity("thread_next")).resolves.toBeUndefined();
-    await expect(api.getThreadContinuity("thread_other")).resolves.toBeUndefined();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  });
+  it.each(["context", "continuity"] as const)(
+    "%s 仅忽略资源 404，不回退或记忆路由缺失",
+    async (kind) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 }))
+        .mockImplementationOnce(async (request) =>
+          Response.json(
+            {
+              message: `Route GET:${String(request)} not found`,
+            },
+            { status: 404 },
+          ),
+        )
+        .mockResolvedValueOnce(Response.json({ message: "Not Found" }, { status: 404 }));
+      const api = new RuntimeApi(fetcher, "");
+      const read = (id: string) =>
+        kind === "context" ? api.listThreadContext(id) : api.getThreadContinuity(id);
+      await expect(read("thread_deleted")).resolves.toBeUndefined();
+      await expect(read("thread_next")).rejects.toMatchObject({
+        status: 404,
+        code: "route_not_registered",
+      });
+      await expect(read("thread_other")).rejects.toMatchObject({ status: 404 });
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    },
+  );
 
   it("按当前用户读取、提交及撤销 Run 反馈", async () => {
     const fetcher = vi.fn(
@@ -794,7 +803,7 @@ describe("RuntimeApi", () => {
     });
   });
 
-  it("Thread Context 跨页读取且旧 API 404 时回到旧投影", async () => {
+  it("Thread Context 跨页读取并保留附件引用", async () => {
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(
@@ -856,18 +865,9 @@ describe("RuntimeApi", () => {
       { sequence: 2, text: "B" },
     ]);
     expect(fetcher.mock.calls[1]?.[0]).toBe("/api/v1/threads/thread_1/context?after=1&limit=500");
-
-    const legacy = new RuntimeApi(
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(JSON.stringify({ error: { message: "不存在" } }), { status: 404 }),
-        ),
-    );
-    await expect(legacy.listThreadContext("thread_1")).resolves.toBeUndefined();
   });
 
-  it("读取连续性状态，并在独立开关关闭时兼容 404", async () => {
+  it("读取连续性状态", async () => {
     const status = {
       queueDepth: 2,
       contextSequence: 17,
@@ -882,15 +882,6 @@ describe("RuntimeApi", () => {
     const api = new RuntimeApi(fetcher, "/api");
     await expect(api.getThreadContinuity("thread/1")).resolves.toEqual(status);
     expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/threads/thread%2F1/continuity");
-
-    const disabled = new RuntimeApi(
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(JSON.stringify({ error: { message: "不存在" } }), { status: 404 }),
-        ),
-    );
-    await expect(disabled.getThreadContinuity("thread_1")).resolves.toBeUndefined();
   });
 
   it("技能安装、配置和卸载请求都携带幂等键与 CAS 版本", async () => {

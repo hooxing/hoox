@@ -288,6 +288,52 @@ export class ThreadContextBodyPersistence implements ThreadContextBodyPersistenc
   }
 }
 
+/** 首次 V2 Context 写入时，只为确实存在的旧 Run 标记无法回填的前缀。 */
+export async function recordLegacyThreadContextGap(
+  client: PoolClient,
+  scope: ExecutionScope,
+  occurredAt: string,
+): Promise<number | null> {
+  const historical = await client.query(
+    `SELECT 1 FROM runs run
+      WHERE run.tenant_id=$1 AND run.thread_id=$2 AND run.id<>$3
+        AND (run.status IN ('succeeded','failed')
+          OR (run.status='cancelled' AND EXISTS (
+            SELECT 1 FROM execution_attempts attempt
+            WHERE attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id
+          )))
+      LIMIT 1`,
+    [scope.tenantId, scope.threadId, scope.runId],
+  );
+  if (historical.rowCount !== 1) return null;
+  const body = { reason: "legacy_run_without_context" };
+  const marker = await appendThreadContext(
+    client,
+    { scope },
+    {
+      schemaVersion: 1,
+      idempotencyKey: "legacy-context-gap",
+      entries: [
+        {
+          entryId: "legacy-context-gap",
+          kind: "legacy_history_gap",
+          body: {
+            storage: "inline",
+            value: body,
+            sha256: digestCanonical(body),
+            size: Buffer.byteLength(JSON.stringify(body), "utf8"),
+          },
+        },
+      ],
+    },
+    occurredAt,
+  );
+  return marker.lastSequence;
+}
+
+const legacyHistoryGapText =
+  "旧 Thread 历史不完整；只可依赖其后明确列出的可验证事实，不得推断缺失对话。";
+
 export class PgThreadContextHistoryRepository implements ThreadContextHistoryPort {
   constructor(
     private readonly pool: Pool,
@@ -307,8 +353,18 @@ export class PgThreadContextHistoryRepository implements ThreadContextHistoryPor
         async (client) => {
           const attempt = await client.query(
             `SELECT 1 FROM execution_attempts
-              WHERE tenant_id=$1 AND attempt_id=$2 AND run_id=$3 AND thread_id=$4`,
-            [input.scope.tenantId, input.attemptId, input.scope.runId, input.scope.threadId],
+              WHERE tenant_id=$1 AND attempt_id=$2 AND run_id=$3 AND thread_id=$4
+                AND ($5::bigint=0 OR EXISTS (
+                   SELECT 1 FROM thread_context_streams
+                    WHERE tenant_id=$1 AND thread_id=$4 AND next_sequence>$5
+                ))`,
+            [
+              input.scope.tenantId,
+              input.attemptId,
+              input.scope.runId,
+              input.scope.threadId,
+              input.throughSequence,
+            ],
           );
           if (attempt.rowCount !== 1) return { outcome: "unavailable" } as const;
           const history = await readCheckpointAwareHistory(
@@ -320,12 +376,11 @@ export class PgThreadContextHistoryRepository implements ThreadContextHistoryPor
             input.throughSequence,
             input.compatibilityDigest,
           );
-          if (history === undefined) return { outcome: "legacy_gap" } as const;
           await client.query(
             `INSERT INTO thread_context_history_audits(
                tenant_id,thread_id,run_id,attempt_id,mode,through_sequence,
                compatibility_digest,history_digest
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ) VALUES ($1,$2,$3,$4,'read',$5,$6,$7)
              ON CONFLICT (
                tenant_id,attempt_id,mode,through_sequence,compatibility_digest,history_digest
              )
@@ -335,7 +390,6 @@ export class PgThreadContextHistoryRepository implements ThreadContextHistoryPor
               input.scope.threadId,
               input.scope.runId,
               input.attemptId,
-              input.mode,
               input.throughSequence,
               input.compatibilityDigest,
               history.digest,
@@ -491,7 +545,7 @@ export class PgThreadContextCompactionRepository implements ThreadContextCompact
             input.replacement.throughSequence,
             input.compatibilityDigest,
           );
-          if (current === undefined || current.digest !== input.sourceHistoryDigest) {
+          if (current.digest !== input.sourceHistoryDigest) {
             return { outcome: "stale" } as const;
           }
           const stream = await client.query<{
@@ -752,8 +806,10 @@ async function readCheckpointAwareHistory(
   runId: string,
   throughSequence: number,
   compatibilityDigest: string,
-): Promise<ThreadActiveHistoryV1 | undefined> {
-  if (!Number.isSafeInteger(throughSequence) || throughSequence < 0) return undefined;
+): Promise<ThreadActiveHistoryV1> {
+  if (!Number.isSafeInteger(throughSequence) || throughSequence < 0) {
+    throw new TypeError("Thread Context cursor 无效");
+  }
   const selected = await client.query<CompactionCheckpointRow>(
     `SELECT checkpoint_id,window_number::text,previous_checkpoint_id,through_sequence::text,
             replacement_history_digest
@@ -776,7 +832,7 @@ async function readCheckpointAwareHistory(
         ORDER BY thread_context_compaction_checkpoints.window_number`,
       [tenantId, threadId, windowNumber],
     );
-    if (chain.rows.length !== windowNumber) return undefined;
+    if (chain.rows.length !== windowNumber) throw new TypeError("Context checkpoint 链不完整");
     for (let index = 0; index < chain.rows.length; index += 1) {
       const item = chain.rows[index];
       if (
@@ -784,7 +840,7 @@ async function readCheckpointAwareHistory(
         Number(item.window_number) !== index + 1 ||
         item.previous_checkpoint_id !== (index === 0 ? null : chain.rows[index - 1]?.checkpoint_id)
       ) {
-        return undefined;
+        throw new TypeError("Context checkpoint 前驱不匹配");
       }
     }
     const items = await client.query<{
@@ -805,7 +861,8 @@ async function readCheckpointAwareHistory(
         ORDER BY item_ordinal`,
       [tenantId, threadId, checkpoint.checkpoint_id],
     );
-    if (items.rows.length < 1 || items.rows.length > 10_000) return undefined;
+    if (items.rows.length < 1 || items.rows.length > 10_000)
+      throw new TypeError("Context checkpoint replacement 无效");
     const messages = items.rows.map((item, ordinal) => {
       const message = typeof item.message === "string" ? JSON.parse(item.message) : item.message;
       if (digestCanonical(message) !== item.message_digest)
@@ -872,7 +929,8 @@ async function readCheckpointAwareHistory(
       digest: threadActiveHistoryDigest(unsigned),
     };
     assertThreadActiveHistory(base);
-    if (base.digest !== checkpoint.replacement_history_digest) return undefined;
+    if (base.digest !== checkpoint.replacement_history_digest)
+      throw new TypeError("Context checkpoint digest 不匹配");
     baseMessages = base.messages;
   }
   // 边界取原始历史，而不是 checkpoint 保留的尾部；切回同一 Agent 也不能恢复边界前的协议。
@@ -909,17 +967,45 @@ async function readCheckpointAwareHistory(
     ],
   );
   const tail = rows.rows.filter((row) => Number(row.sequence) > baseThrough);
-  if (
-    tail.length !== throughSequence - baseThrough ||
-    (throughSequence > baseThrough && safeSequence(tail.at(-1)?.sequence) !== throughSequence)
-  ) {
-    return undefined;
+  let previous = baseThrough;
+  let missingThrough = 0;
+  let verifiedStart = 0;
+  for (const [index, row] of tail.entries()) {
+    const sequence = safeSequence(row.sequence);
+    if (sequence !== previous + 1) {
+      missingThrough = sequence - 1;
+      verifiedStart = index;
+    }
+    previous = sequence;
+  }
+  if (previous < throughSequence) {
+    missingThrough = throughSequence;
+    verifiedStart = tail.length;
+  }
+  // 尾段从完整的 user 边界恢复，避免把缺少前驱的 assistant/tool 协议交给模型。
+  if (missingThrough > 0) {
+    while (verifiedStart < tail.length && tail[verifiedStart]?.kind !== "user_message") {
+      verifiedStart += 1;
+    }
+    // 缺失序号允许降为提示；已经存在的正文损坏仍是读取故障。
+    for (const row of tail.slice(0, verifiedStart)) await loadBody(tenantId, row, blobs);
   }
   const handoffSequences = new Set(
     rows.rows.filter((row) => row.handoff).map((row) => safeSequence(row.sequence)),
   );
-  const projectedTail = await projectRows(tenantId, tail, blobs);
-  const messages = [...baseMessages, ...projectedTail];
+  const verifiedTail = tail.slice(verifiedStart);
+  const messages: ThreadHistoryMessageV1[] = [...baseMessages];
+  if (missingThrough > 0) {
+    messages.push({
+      sequence: missingThrough,
+      role: "runtimeNotice",
+      code: "legacy_history_gap",
+      text: legacyHistoryGapText,
+      timestamp:
+        verifiedTail[0] === undefined ? 0 : new Date(verifiedTail[0].occurred_at).getTime(),
+    });
+  }
+  messages.push(...(await projectRows(tenantId, verifiedTail, blobs)));
   const unsigned = {
     schemaVersion: 1 as const,
     projectionSchemaVersion: 1 as const,
@@ -1085,7 +1171,7 @@ async function projectRows(
         sequence,
         role: "runtimeNotice",
         code: "legacy_history_gap",
-        text: "旧 Thread 历史不完整；只可依赖其后明确列出的可验证事实，不得推断缺失对话。",
+        text: legacyHistoryGapText,
         timestamp: occurred,
       });
     }

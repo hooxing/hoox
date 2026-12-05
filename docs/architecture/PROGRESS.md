@@ -2,6 +2,12 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## C7：P2 Context 唯一化（2026-12-04）
+
+- 删除三项 Context V2 环境配置及每 Run Session 回退。Worker 写入后由单一持久读路径重建；API 常注册 Context／Continuity，Web 只把公开资源 `NOT_FOUND` 作为缺失。
+- 可识别的旧历史缺口呈现为低信任 Runtime 提示；不造 Assistant 消息，不让缺口本身导致 Attempt 失败。无效游标、坏摘要与依赖错误仍失败关闭。独立的 Compaction、Sandbox 能力和统一输入开关不变，未改迁移。
+- 回归覆盖旧历史缺口中的真实 Faux Pi 执行、无效游标、claim 与 Context `run_started` 的原子边界、`model_start` 后的保守恢复、waiting 重启和 Agent 交接 digest。Web 仅容忍明确的资源 404。
+
 ## C7：P1 串行队列唯一化（2026-12-04）
 
 - `/runs`、统一输入与其他生产 Run 创建入口共享 V2 FIFO；Outbox 领取和 Worker 写入不再接受无队列 Run。新的队首初始投影字节不变；历史终态仍可读取和按原键重放。

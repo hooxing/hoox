@@ -407,9 +407,6 @@ describe("Agent Worker 进程入口", () => {
 
   it("Thread V2 默认开启，接受显式 true 且阈值可配置", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).threadContext).toEqual({
-      writeEnabled: true,
-      shadowReadEnabled: true,
-      readEnabled: true,
       inputRoutingEnabled: true,
       inlineBodyMaxBytes: 16 * 1024,
       compaction: {
@@ -425,9 +422,6 @@ describe("Agent Worker 进程入口", () => {
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),
-        THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
-        THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
-        THREAD_CONTEXT_V2_READ_ENABLED: "true",
         THREAD_INPUT_ROUTING_V2_ENABLED: "true",
         THREAD_CONTEXT_INLINE_BODY_MAX_BYTES: "32768",
         THREAD_CONTEXT_COMPACTION_ENABLED: "true",
@@ -435,9 +429,6 @@ describe("Agent Worker 进程入口", () => {
         THREAD_CONTEXT_COMPACTION_TARGET_PERCENT: "50",
       }).threadContext,
     ).toMatchObject({
-      writeEnabled: true,
-      shadowReadEnabled: true,
-      readEnabled: true,
       inputRoutingEnabled: true,
       inlineBodyMaxBytes: 32768,
       compaction: expect.objectContaining({
@@ -449,12 +440,7 @@ describe("Agent Worker 进程入口", () => {
     });
   });
 
-  it.each([
-    "THREAD_CONTEXT_V2_WRITE_ENABLED",
-    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-    "THREAD_CONTEXT_V2_READ_ENABLED",
-    "THREAD_INPUT_ROUTING_V2_ENABLED",
-  ])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
+  it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("启动时拒绝关闭 %s，且不装配依赖", async (key) => {
     const assembler = { assemble: vi.fn() };
     await expect(
       startWorkerProcess({
@@ -493,9 +479,6 @@ describe("Agent Worker 进程入口", () => {
     expect(
       parseWorkerProcessEnvironment({
         ...productionEnvironment(),
-        THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
-        THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
-        THREAD_CONTEXT_V2_READ_ENABLED: "true",
         THREAD_SANDBOX_SESSION_REUSE_ENABLED: "true",
         CUBESANDBOX_SESSION_TTL_SECONDS: "86400",
         THREAD_SANDBOX_PAUSED_RETENTION_SECONDS: "1800",

@@ -1232,10 +1232,9 @@ export interface ThreadContextHistoryPort {
     readonly attemptId: string;
     readonly throughSequence: number;
     readonly compatibilityDigest: Sha256Digest;
-    readonly mode: "shadow" | "read";
   }): Promise<
     | { readonly outcome: "ready"; readonly history: ThreadActiveHistoryV1 }
-    | { readonly outcome: "legacy_gap" | "unsupported" | "unavailable" }
+    | { readonly outcome: "unsupported" | "unavailable" }
   >;
 }
 

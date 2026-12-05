@@ -16,9 +16,6 @@ function validExample(): string {
   return [...expectedEnvironmentKeys, ...optionalEnvironmentKeys]
     .map((key) => {
       switch (key) {
-        case "THREAD_CONTEXT_V2_WRITE_ENABLED":
-        case "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED":
-        case "THREAD_CONTEXT_V2_READ_ENABLED":
         case "THREAD_INPUT_ROUTING_V2_ENABLED":
           return `${key}=true`;
         case "S3_CONDITIONAL_WRITE":
@@ -83,12 +80,7 @@ function validExample(): string {
     .join("\n");
 }
 
-it.each([
-  "THREAD_CONTEXT_V2_WRITE_ENABLED",
-  "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-  "THREAD_CONTEXT_V2_READ_ENABLED",
-  "THREAD_INPUT_ROUTING_V2_ENABLED",
-])("开发样例不允许关闭 %s", (key) => {
+it.each(["THREAD_INPUT_ROUTING_V2_ENABLED"])("开发样例不允许关闭 %s", (key) => {
   const disabled = validExample().replace(`${key}=true`, `${key}=false`);
   expect(validateEnvironmentExample(disabled)).toContain(`开发样例 ${key} 必须为 true`);
 });
@@ -182,10 +174,15 @@ it("S3 条件写入覆盖可省略但不能为无效值", () => {
 });
 
 describe("环境变量示例契约", () => {
-  it("开发样例不再登记串行队列开关", () => {
-    expect(
-      validateEnvironmentExample(`${validExample()}\nTHREAD_SERIAL_QUEUE_V2_ENABLED=true`),
-    ).toContain("未登记的环境变量：THREAD_SERIAL_QUEUE_V2_ENABLED");
+  it.each([
+    "THREAD_SERIAL_QUEUE_V2_ENABLED",
+    "THREAD_CONTEXT_V2_WRITE_ENABLED",
+    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
+    "THREAD_CONTEXT_V2_READ_ENABLED",
+  ])("样例不再登记 %s", (key) => {
+    expect(validateEnvironmentExample(`${validExample()}\n${key}=true`)).toContain(
+      `未登记的环境变量：${key}`,
+    );
   });
 
   it("按运行时 dotenv 解析带引号值、行尾注释和 CRLF", () => {
@@ -384,9 +381,6 @@ describe("环境变量示例契约", () => {
   it("接受完整且只包含占位凭据的示例", () => {
     expect([...expectedEnvironmentKeys, ...optionalEnvironmentKeys]).toEqual(
       expect.arrayContaining([
-        "THREAD_CONTEXT_V2_WRITE_ENABLED",
-        "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-        "THREAD_CONTEXT_V2_READ_ENABLED",
         "THREAD_INPUT_ROUTING_V2_ENABLED",
         "THREAD_CONTEXT_INLINE_BODY_MAX_BYTES",
         "THREAD_CONTEXT_COMPACTION_ENABLED",

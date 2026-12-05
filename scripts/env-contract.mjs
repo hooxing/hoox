@@ -22,9 +22,6 @@ export const expectedEnvironmentKeys = Object.freeze([
   "PROCESS_SHUTDOWN_TIMEOUT_MS",
   "THREAD_CURSOR_ACTIVE_KID",
   "THREAD_CURSOR_SIGNING_KEYS",
-  "THREAD_CONTEXT_V2_WRITE_ENABLED",
-  "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-  "THREAD_CONTEXT_V2_READ_ENABLED",
   "THREAD_INPUT_ROUTING_V2_ENABLED",
   "THREAD_CONTEXT_INLINE_BODY_MAX_BYTES",
   "THREAD_CONTEXT_COMPACTION_ENABLED",
@@ -306,12 +303,7 @@ export function validateEnvironmentExample(source) {
 }
 
 export function validateThreadV2EnvironmentExample(values, exampleLabel) {
-  return [
-    "THREAD_CONTEXT_V2_WRITE_ENABLED",
-    "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
-    "THREAD_CONTEXT_V2_READ_ENABLED",
-    "THREAD_INPUT_ROUTING_V2_ENABLED",
-  ]
+  return ["THREAD_INPUT_ROUTING_V2_ENABLED"]
     .filter((key) => values.has(key) && values.get(key) !== "true")
     .map((key) => `${exampleLabel} ${key} 必须为 true`);
 }

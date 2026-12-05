@@ -126,7 +126,7 @@ function harness(
       ...(runEventDiagnostics === undefined ? {} : { runEventDiagnostics }),
       ...(startupTimingDiagnostics === undefined ? {} : { startupTimingDiagnostics }),
       ...(phaseTimingDiagnostics === undefined ? {} : { phaseTimingDiagnostics }),
-      ...(workerOptions.threadContextWriteEnabled === true ? { threadContextBodies } : {}),
+      threadContextBodies,
       ...(workerOptions.threadSandboxSessionReuseEnabled === true ? { threadSandboxes } : {}),
       ...(workerOptions.subagentsEnabled === true ? { agentControl } : {}),
       ...(memoryRetriever === undefined ? {} : { memoryRetriever }),
@@ -1387,7 +1387,6 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       { type: "agent.settled" },
     ]);
     const execution = harness([session], fakeSeed("durable-steer"), {
-      threadContextWriteEnabled: true,
       threadInputRoutingV2Enabled: true,
     });
     execution.persistence.pendingThreadSteers.push(
@@ -1423,7 +1422,6 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
   it("阶段 3 在 Provider stream 与完整 tool call/result 收敛前不读取或消费 steer", async () => {
     const session = new BlockingAgentSession();
     const execution = harness([session], fakeSeed("durable-steer-safe-point"), {
-      threadContextWriteEnabled: true,
       threadInputRoutingV2Enabled: true,
     });
     execution.persistence.pendingThreadSteers.push({
@@ -1537,7 +1535,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         ]),
       ],
       fakeSeed("thread-context-write"),
-      { threadContextWriteEnabled: true },
+      {},
     );
     const commands: RuntimeMutation[] = [];
     execution.persistence.afterMutation = (command) => commands.push(command);
@@ -1654,9 +1652,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         },
       ],
     );
-    const execution = harness([session], fakeSeed("final-answer-length"), {
-      threadContextWriteEnabled: true,
-    });
+    const execution = harness([session], fakeSeed("final-answer-length"), {});
 
     await expect(execution.worker.execute(execution.scope)).resolves.toEqual({
       outcome: "succeeded",
@@ -1755,9 +1751,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       },
       { type: "agent.settled" },
     ]);
-    const execution = harness([session], fakeSeed("final-answer-cancel"), {
-      threadContextWriteEnabled: true,
-    });
+    const execution = harness([session], fakeSeed("final-answer-cancel"), {});
 
     await expect(execution.worker.execute(execution.scope)).resolves.toEqual({
       outcome: "succeeded",
@@ -1813,7 +1807,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         ]),
       ],
       fakeSeed("thread-context-event-order"),
-      { threadContextWriteEnabled: true },
+      {},
     );
 
     await expect(execution.worker.execute(execution.scope)).resolves.toEqual({
@@ -2780,9 +2774,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const h = sandboxHarness(
       [new ScriptedAgentSession(successfulEvents)],
       fakeSeed("cancelled-context"),
-      {
-        threadContextWriteEnabled: true,
-      },
+      {},
     );
     const commands: RuntimeMutation[] = [];
     h.persistence.afterMutation = (command) => commands.push(command);
@@ -3030,7 +3022,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         ]),
       ],
       fakeSeed("failed-context"),
-      { threadContextWriteEnabled: true },
+      {},
     );
     const commands: RuntimeMutation[] = [];
     h.persistence.afterMutation = (command) => commands.push(command);

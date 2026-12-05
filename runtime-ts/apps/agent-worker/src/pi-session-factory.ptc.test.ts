@@ -31,6 +31,7 @@ import {
   FakeRevisionVerifier,
   FakeSandboxRegistry,
   fakeSeed,
+  FakeThreadContextBodies,
 } from "./testing/fakes.js";
 
 type RecorderFactory = ConstructorParameters<typeof PiWorkerSessionFactory>[2];
@@ -206,6 +207,7 @@ async function fixture(
   const cancellation = new FakeCancellationPort();
   const worker = new RunWorker(
     {
+      threadContextBodies: new FakeThreadContextBodies(),
       persistence,
       revisions: new FakeRevisionVerifier(),
       sandboxes,

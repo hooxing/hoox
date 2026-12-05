@@ -389,7 +389,6 @@ export class RuntimeApi {
   private activeTenantId: string | undefined;
   private accessToken: string | undefined;
   private sessionInvalidationHandler: (() => void) | undefined;
-  private readonly unavailableThreadReads = new Set<"context" | "continuity">();
 
   constructor(
     private readonly fetcher: typeof fetch = defaultFetcher,
@@ -977,7 +976,6 @@ export class RuntimeApi {
     ) as readonly Run[];
   }
   async listThreadContext(threadId: string): Promise<readonly ThreadContextMessage[] | undefined> {
-    if (this.unavailableThreadReads.has("context")) return undefined;
     const tenantId = this.activeTenantId ?? null;
     const items: ThreadContextMessage[] = [];
     let after = 0;
@@ -990,7 +988,8 @@ export class RuntimeApi {
           tenantId,
         );
       } catch (error) {
-        if (this.ignoreMissingThreadRead("context", error)) return undefined;
+        if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND")
+          return undefined;
         throw error;
       }
       const page = record(data);
@@ -1004,21 +1003,15 @@ export class RuntimeApi {
     }
     throw new ApiError("Thread 历史超过当前客户端分页上限", 422, false);
   }
-  private ignoreMissingThreadRead(kind: "context" | "continuity", reason: unknown): boolean {
-    if (!(reason instanceof ApiError) || reason.status !== 404) return false;
-    if (reason.code === "route_not_registered") this.unavailableThreadReads.add(kind);
-    return true;
-  }
-
   async getThreadContinuity(threadId: string): Promise<ThreadContinuityStatus | undefined> {
-    if (this.unavailableThreadReads.has("continuity")) return undefined;
     try {
       const value = await this.request<unknown>(
         `/v1/threads/${encodeURIComponent(threadId)}/continuity`,
       );
       return isThreadContinuityStatus(value) ? value : undefined;
     } catch (error) {
-      if (this.ignoreMissingThreadRead("continuity", error)) return undefined;
+      if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND")
+        return undefined;
       throw error;
     }
   }

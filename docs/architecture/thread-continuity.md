@@ -1,6 +1,6 @@
 # Thread 连续上下文
 
-本文面向需要理解 Thread、Run、Context 和 Sandbox 恢复关系的开发者。它描述当前运行语义；指标和紧急回退见[运维手册](../operations/thread-continuity.md)。
+本文面向需要理解 Thread、Run、Context 和 Sandbox 恢复关系的开发者。它描述当前运行语义；指标与故障处理见[运维手册](../operations/thread-continuity.md)。
 
 ## 所有权与顺序
 
@@ -8,13 +8,13 @@ Thread 是连续对话和 Workspace 的所有权根，Run 是一次待执行意�
 
 Run 只有成为队首后才能绑定 Context 与 Workspace 基线。完成、失败或取消不会删除 Thread 历史；新的 Run 从持久事实重建当前上下文。
 
-启用 Context V2 读取时，`GET /v1/threads/{threadId}/continuity` 返回授权可见 Thread 的队列深度、上下文序号及压缩窗口。尚未建立执行头或 Context 流时，缺失状态以零值表示；没有 Sandbox Session 时不返回 `sandboxState`。不存在或对当前调用者不可见的 Thread 仍返回 404。
+API 始终注册 `/context` 和 `/continuity`；`GET /v1/threads/{threadId}/continuity` 返回授权可见 Thread 的队列深度、上下文序号及压缩窗口。尚未建立执行头或 Context 流时，缺失状态以零值表示；没有 Sandbox Session 时不返回 `sandboxState`。不存在或对当前调用者不可见的 Thread 仍返回 404。
 
 ## Context 事实与压缩
 
 用户消息、Assistant 结果、工具事实和控制输入写入 Thread 级持久事实流。Canonical Context 根据当前可信配置从这些事实重建。`pi-adapter` 直接向 `pi-agent-core` 的 `Agent` 提供有序消息；内存消息不是恢复事实源，也不建立 Pi Session 文件、entry/leaf 或分支树。
 
-Runtime 在接近模型窗口时创建持久 compaction checkpoint。Checkpoint 保存可恢复的 replacement history，原始事实不因压缩删除；后续重建可以组合 checkpoint 和未压缩事实。若配置、摘要或事实不一致，恢复路径失败关闭，不能静默截断或猜测历史。
+Runtime 在接近模型窗口时创建持久 compaction checkpoint。Checkpoint 保存可恢复的 replacement history，原始事实不因压缩删除；后续重建可以组合 checkpoint 和未压缩事实。Checkpoint 链、正文摘要或游标无效时失败关闭，不能改读每 Run Session。旧 Thread 没有上下文前缀时，首次继续执行写入一条可读的 Runtime 缺口提示。重建遇到不连续历史时保留可信 checkpoint 和最后一个缺口后的完整消息边界；用同类提示说明缺口，不伪造 Assistant 或工具回执。
 
 压缩参数按 Run 固定，区别于压缩 checkpoint 中的历史正文。Worker 首次建立 Session 时先解析模型，解析后台当前压缩设置（未配置则回退部署值），把五项参数存入 `run_compaction_settings_snapshots`；使用部署回退模型的 Run 也会建立该快照。同一 Run 的重试和进程重启优先读取压缩快照，不改用之后的环境变量或后台运行参数。恢复时执行输出预算仍受实际使用模型的最大输出约束；若模型上限降低，执行预算会进一步裁剪，但不改写原快照，其余四项保持不变。
 
@@ -41,7 +41,7 @@ Web 的未发送文字草稿保存在当前标签页的 sessionStorage，按账�
 - steer 作为真实用户输入持久化，在模型安全点按顺序接纳；结束竞态会原子转入 follow-up。
 - follow-up 按 FIFO 逐项创建后续 Run，Worker 崩溃或当前 Run 取消不能丢失它。
 - 所有通过 Thread 创建入口建立的 Thread 都直接使用持久 Context 读取路径；无法恢复的历史以明确 gap 表达，不伪造 Assistant 内容。
-- API 与 Agent Worker 拒绝用启动配置关闭 Thread V2；可独立关闭的功能见[运维手册](../operations/thread-continuity.md#启动配置与紧急回退)。恢复和回退不得删除 checkpoint 或输入事实。
+- V2 是唯一 Context 写入与读取路径；可独立关闭的功能见[运维手册](../operations/thread-continuity.md#启动配置)。恢复和回退不得删除 checkpoint 或输入事实。
 
 当前行为由 `runtime-ts/packages/persistence`、`runtime-ts/apps/agent-worker`、`runtime-ts/apps/api` 和 `runtime-ts/apps/scheduler` 共同实现。
 

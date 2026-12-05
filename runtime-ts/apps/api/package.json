@@ -19,9 +19,7 @@
     "@hoox/protocol-mapper": "workspace:*",
     "@hoox/resource": "workspace:*",
     "@hoox/skill": "workspace:*",
-    "fastify": "5.12.6",
-    "jose": "6.2.10",
-    "@hoox/tool-router": "workspace:*"
+    "fastify": "5.12.6"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

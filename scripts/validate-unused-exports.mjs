@@ -11,13 +11,10 @@ const definitionRoots = Object.freeze([join("runtime-ts", "packages"), join("run
 /** 引用来源：仓内所有代码，包括测试、脚本与顶层集成测试。第三方、生成与依赖目录不计入。 */
 const referenceRoots = Object.freeze(["runtime-ts", "scripts", "tests", "examples"]);
 /**
- * 第二条规则（只被测试引用即失败）适用的生产定义范围。
- * 领域与协议包的导出是业务规则与对外契约，生产代码不再使用时应删除而不是靠测试保活。
+ * 第二条规则（只被测试或不可达生产代码引用即失败）适用的生产定义范围。
+ * 共享包（`runtime-ts/packages/`）内所有非排除子入口的定义均适用规则二，避免公开入口或包内死类靠测试保活。
  */
-const testOnlyRuleRoots = Object.freeze([
-  "runtime-ts/packages/domain/",
-  "runtime-ts/packages/protocol/",
-]);
+const testOnlyRuleRoots = Object.freeze(["runtime-ts/packages/"]);
 /**
  * 所有 `@hoox/*` 公开入口（`package.json` exports 指向的 entrypoints）沿导出链解析出的定义适用规则二。
  * 公开入口即对外契约面，只被测试保活的导出同样是死代码。
@@ -47,14 +44,6 @@ const resolutionSuffixes = Object.freeze([
   ".cjs",
 ]);
 const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo", "vendor"]);
-
-/** 待主人决定项的统一理由前缀；这些项仍有测试或门禁外引用，本轮只登记、不删除。 */
-const pendingOwnerDecisionReason = "待主人决定（第五轮 D-1/D-2/D-4）：";
-
-/** 生成一条待主人决定的白名单项；`detail` 说明该项属于哪类旧实现及待决方向。 */
-function pendingEntry(path, name, detail) {
-  return Object.freeze({ path, name, reason: `${pendingOwnerDecisionReason}${detail}` });
-}
 
 const unusedExportAllowlist = Object.freeze([
   Object.freeze({
@@ -164,6 +153,65 @@ const unusedExportAllowlist = Object.freeze([
     reason:
       "测试期望值：沙箱工具名称清单，pi-session 与 tool-router 观测测试固定其取值；生产工具集由 createSandboxTools 直接构造",
   }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
+    name: "PgResourcePromotionRepository",
+    reason:
+      "待主人决定（第六轮 D-6.1）：D-1 同源遗留的显式资源提升仓储，生产零构造，仅集成测试使用；待主人裁定是否一并删除",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
+    name: "ResourcePromotionCommitPort",
+    reason:
+      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 实现的公开提升提交端口，随 D-6.1 裁定处置",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
+    name: "ResourcePromotionCommitResult",
+    reason:
+      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 与 ResourcePromotionCommitPort 引用的公开提升结果类型，随 D-6.1 裁定处置",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/resource/src/contracts.ts",
+    name: "AuthorizedAgentResourceContext",
+    reason:
+      "待主人决定（第六轮 D-6.1）：仅由 PromotionCapabilityVerifier 与 PgResourcePromotionRepository 引用的公开资源授权上下文类型，随 D-6.1 裁定处置",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/resource/src/contracts.ts",
+    name: "PromotionCapabilityVerifier",
+    reason:
+      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 引用的公开提升凭据校验接口，随 D-6.1 裁定处置",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/resource/src/path.ts",
+    name: "normalizeWorkspaceRelativePath",
+    reason:
+      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 内部辅助函数调用的公开工作区相对路径规范化函数，随 D-6.1 裁定处置",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-run-worker-state.ts",
+    name: "PgRunExecutionSetup",
+    reason:
+      "测试接缝：postgres-core 与 postgres-run-worker 集成测试夹具据此写入 run claim 所需的不可变初始输入；生产由 API 与调度路径直接落库",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/pg-run-worker-state.ts",
+    name: "InitializeRunExecutionInput",
+    reason: "测试接缝：PgRunExecutionSetup.initialize 的参数类型，随集成测试夹具保留",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/persistence/src/role-bootstrap.ts",
+    name: "bootstrapRuntimeAccess",
+    reason:
+      "测试接缝：多组 PostgreSQL 集成测试直接调用此独立事务包装执行角色权限 bootstrap；生产迁移在已有事务内调用 bootstrapRuntimeAccessOnClient",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/pi-adapter/src/pi-session.ts",
+    name: "bindTestingPiModelContextCapability",
+    reason:
+      "测试接缝：pi-session 与 rollout-recovery 单测据此注入自定义 tokenizer 构造极端预算；源码声明 @internal，未从包入口导出",
+  }),
 ]);
 
 /**
@@ -172,11 +220,11 @@ const unusedExportAllowlist = Object.freeze([
  * - 引用：必须是真正导入该定义的文件（相对路径、包入口或 barrel 的 `export *` 转出后解析回定义模块），且导入绑定在该文件中被使用。
  *   同名标识符出现在其他模块中不算引用；`export … from` 与未使用的导入也不算。
  * - 顶层语句归属：每个标识符使用归属于包含它的顶层声明；非声明语句（如 `export default 表达式`）归属于模块根。
- * - 生产根：非测试文件的模块根与非导出的顶层声明。定义是否“被使用”以是否可由生产根经引用图到达为准。
+ * - 生产根：非测试文件的模块根（顶层非声明语句）。非导出顶层声明不自动作根，仅当被模块根或可达导出沿引用图触达时才活跃，防止死导出类的私有辅助函数反向保活公开导出。
  * - 命名空间导入按成员计引用；`import("…").Name` 类型只计具名导出；动态 `import()` 与整体持有命名空间的生产文件视为使用全部导出（保守）。
- * - 规则一：没有任何引用的定义失败（所有生产包）。
- * - 规则二：领域与协议包的定义，以及全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）导出链解析到的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
- *   包内未经公开入口暴露的内部导出只适用规则一。
+ * - 规则一：没有任何引用的定义失败（所有生产包与应用）。
+ * - 规则二：全部 `runtime-ts/packages/` 内的定义，以及全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）导出链解析到的定义，若不可由生产根到达，且引用全部来自测试文件（`tests/`、`*.test.*`、`testing/`、冒烟文件）或不可达代码，则失败。
+ *   仅经 `/testing` 或 `/smoke-env` 子入口导出的定义，以及应用内未经公开入口暴露的内部导出，只适用规则一。
  * - 声明文件（`.d.*`）不参与扫描，它们镜像实现文件的导出，不能作为使用来源。
  */
 
@@ -464,11 +512,11 @@ function analyzeModule(file) {
  * 纯函数：给定文件源码与定义范围，返回违反导出门禁的问题描述（已排序）。
  *
  * 模型：为每个文件的顶层声明与模块顶层语句建立引用图（边 = 使用者 → 被使用的定义，跨文件经导入解析）。
- * 生产根 = 非测试文件的顶层语句与非导出声明（保守：私有辅助函数视为存活）。
+ * 生产根 = 非测试文件的顶层非声明语句（模块根）。非导出顶层声明不自动作根，只在被活跃根或可达导出沿引用图触达时才活跃。
  * 定义不可达于生产根时才判违规：
  * - 无任何引用：规则一；
- * - 引用全部来自测试文件：领域、协议包内，以及全部 `@hoox/*` 公开入口（排除 `/testing`、`/smoke-env`）导出链解析到的定义为规则二；其他内部导出不判；
- * - 有生产引用但它们自身不可达（死代码引用死代码）：规则一。
+ * - 引用全部来自测试文件：全部 `runtime-ts/packages/` 内定义以及全部 `@hoox/*` 公开入口（排除仅经 `/testing`、`/smoke-env` 导出的定义）为规则二；其他应用内部导出不判；
+ * - 有生产引用但它们自身不可达（死代码引用死代码）：规则二。
  *
  * @param {readonly { path: string; source: string; definitions: boolean }[]} files
  * @param {readonly { path: string; name: string; reason: string }[]} allowlist
@@ -616,13 +664,12 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
     }
   }
 
+  // 非导出顶层声明不自动作根；只有非测试文件的模块顶层可执行语句（*）作根，
+  // 私有辅助声明须被活跃根或可达导出沿引用图触达才算活跃，避免死导出类的私有辅助反向保活公开导出。
   const roots = new Set();
   for (const info of modules.values()) {
     if (isTestSource(info.path)) continue;
     roots.add(nodeKey(info.path, ANONYMOUS_OWNER));
-    const exportedLocals = new Set([...info.definitions.values()].map((entry) => entry.localName));
-    for (const name of info.declared)
-      if (!exportedLocals.has(name)) roots.add(nodeKey(info.path, name));
   }
   const live = new Set(roots);
   const queue = [...roots];
@@ -635,17 +682,19 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
     }
   }
 
-  // 公开入口导出的源定义集合（规则二适用范围，见 testOnlyPublicEntrypointPrefix）。
+  // 公开入口与排除子入口（/testing、/smoke-env）导出的源定义集合（规则二适用范围）。
   const publicOrigins = new Set();
+  const excludedPublicOrigins = new Set();
   for (const [specifier, entry] of packageEntries) {
-    const isPublic =
-      specifier.startsWith(testOnlyPublicEntrypointPrefix) &&
-      !testOnlyPublicEntrypointExcludedSuffixes.some((suffix) => specifier.endsWith(suffix));
-    if (!isPublic || !modules.has(entry)) continue;
+    if (!specifier.startsWith(testOnlyPublicEntrypointPrefix) || !modules.has(entry)) continue;
+    const isExcluded = testOnlyPublicEntrypointExcludedSuffixes.some((suffix) =>
+      specifier.endsWith(suffix),
+    );
+    const targetSet = isExcluded ? excludedPublicOrigins : publicOrigins;
     for (const name of exportNamesOf(entry)) {
       const origin = resolveExport(entry, name);
       if (origin !== null && origin.namespaceOf === undefined)
-        publicOrigins.add(nodeKey(origin.file, origin.localName));
+        targetSet.add(nodeKey(origin.file, origin.localName));
     }
   }
 
@@ -655,7 +704,8 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
     const inTestOnlyPackage = testOnlyRuleRoots.some((root) => info.path.startsWith(root));
     for (const [exportName, definition] of info.definitions) {
       const node = nodeKey(info.path, definition.localName);
-      const testOnlyScope = inTestOnlyPackage || publicOrigins.has(node);
+      const testOnlyScope =
+        publicOrigins.has(node) || (inTestOnlyPackage && !excludedPublicOrigins.has(node));
       const referrerFiles = [...new Set([...(reverse.get(node) ?? [])].map(fileOf))].sort();
       const key = `${info.path}\0${exportName}`;
       const location = `${info.path}:${definition.line} 导出 ${exportName}`;
@@ -667,7 +717,7 @@ export function findUnusedExports(files, allowlist = unusedExportAllowlist, opti
         });
         continue;
       }
-      // 其他包只要求存在引用；领域与协议包额外要求引用可由生产根到达，防止死代码链保活导出。
+      // 应用内部未暴露导出只要求存在引用；共享包与公开入口导出额外要求引用可由生产根到达，防止死代码链保活导出。
       if (!testOnlyScope || live.has(node)) continue;
       if (referrerFiles.every((file) => isTestSource(file))) {
         flagged.set(key, {

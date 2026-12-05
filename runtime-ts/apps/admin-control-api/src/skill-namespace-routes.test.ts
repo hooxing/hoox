@@ -71,4 +71,90 @@ describe("Skill 命名空间管理路由", () => {
     expect(denied.json().error.message).toBe("请求的资源不存在");
     await app.close();
   });
+
+  it("依赖不可用返回可重试的 503，且不暴露底层错误文本", async () => {
+    const { app, publications } = fixture();
+    publications.listNamespaces.mockRejectedValueOnce(
+      new SkillServiceError("DEPENDENCY_UNAVAILABLE", "postgres://user:secret@db/hoox"),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid" },
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.json().error).toEqual({
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "依赖服务暂时不可用",
+      retryable: true,
+    });
+    expect(response.body).not.toContain("secret");
+    await app.close();
+  });
+
+  it("业务上限视为客户端请求错误，返回 400 而不是 500", async () => {
+    const { app, publications } = fixture();
+    publications.createNamespace.mockRejectedValueOnce(
+      new SkillServiceError("LIMIT_EXCEEDED", "已达到 Skill 安装上限"),
+    );
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid" },
+      payload: { namespace: "team-tools" },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe("INVALID_REQUEST");
+    await app.close();
+  });
+
+  it("非法 JSON、字段校验失败与超大正文返回 400，而不是 500", async () => {
+    const { app, publications } = fixture();
+    const malformed = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid", "content-type": "application/json" },
+      payload: "{not-json",
+    });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json().error.code).toBe("INVALID_REQUEST");
+
+    const invalidField = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid" },
+      payload: { namespace: "" },
+    });
+    expect(invalidField.statusCode).toBe(400);
+    expect(invalidField.json().error.code).toBe("INVALID_REQUEST");
+
+    const oversized = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid", "content-type": "application/json" },
+      payload: JSON.stringify({ namespace: "x".repeat(2 * 1024 * 1024) }),
+    });
+    expect(oversized.statusCode).toBe(400);
+    expect(oversized.json().error.code).toBe("INVALID_REQUEST");
+    expect(publications.createNamespace).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("未知内部错误仍返回不可重试的 500 且不泄露原始消息", async () => {
+    const { app, publications } = fixture();
+    publications.listNamespaces.mockRejectedValueOnce(new Error("secret-canary internal detail"));
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid" },
+    });
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error).toEqual({
+      code: "INTERNAL",
+      message: expect.any(String),
+      retryable: false,
+    });
+    expect(response.body).not.toContain("secret-canary");
+    await app.close();
+  });
 });

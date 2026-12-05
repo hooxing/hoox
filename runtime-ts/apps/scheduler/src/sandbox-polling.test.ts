@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SandboxCleanupConsumer, SandboxCleanupPollingLoop } from "./sandbox-cleanup-consumer.js";
 import {
   ThreadSandboxLifecycleConsumer,
@@ -42,13 +42,37 @@ afterEach(() => {
 });
 
 describe.each([
-  { name: "Cleanup", create: cleanupLoop, diagnostic: "cleanup 轮询间隔无效" },
+  {
+    name: "Cleanup",
+    create: cleanupLoop,
+    diagnostic: "cleanup 轮询间隔无效",
+    failure: "Sandbox cleanup 轮询失败",
+  },
   {
     name: "Thread Sandbox 生命周期",
     create: threadLifecycleLoop,
     diagnostic: "Thread Sandbox lifecycle 轮询间隔无效",
+    failure: "Thread Sandbox lifecycle 轮询失败",
   },
-])("$name 轮询契约", ({ create, diagnostic }) => {
+])("$name 轮询契约", ({ create, diagnostic, failure }) => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("消费失败只输出稳定轮询类别，不输出底层错误文本", async () => {
+    vi.useFakeTimers();
+    const { consumer, loop } = create(intervalMs);
+    vi.spyOn(consumer, "drainTenant").mockRejectedValueOnce(
+      new Error("postgres://user:db-secret-canary@host/db"),
+    );
+
+    loop.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("canary");
+    await loop.close();
+  });
+
   it("校验轮询间隔边界并保留各入口诊断", () => {
     for (const invalid of [49, 600_001, 50.5, Number.NaN]) {
       expect(() => create(invalid)).toThrow(new TypeError(diagnostic));

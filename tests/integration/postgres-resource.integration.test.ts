@@ -2,9 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resourceId, resourceVersionId, tenantId, userId } from "@hoox/domain";
 import {
   type AuthorizedAgentResourceContext,
-  createPromotionCapabilityRegistry,
   normalizeSearchQuery,
-  type PromoteResourceCapability,
+  type PromotionCapabilityVerifier,
   type TrustedResourceContext,
 } from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -104,7 +103,36 @@ let tenantA!: TenantFixture;
 let tenantB!: TenantFixture;
 let schemaCreated = false;
 let migratorCreated = false;
-const promotionCapabilities = createPromotionCapabilityRegistry();
+/** 生产已无签发 promote capability 的 Resource 服务；本夹具只为驱动 PgResourcePromotionRepository 的 verifier 门。 */
+interface PromoteResourceCapability {
+  readonly kind: "promote_resource_capability";
+}
+
+function createPromotionCapabilityFixture(): {
+  readonly issuer: {
+    issue(context: AuthorizedAgentResourceContext): PromoteResourceCapability;
+  };
+  readonly verifier: PromotionCapabilityVerifier;
+} {
+  const grants = new WeakMap<object, AuthorizedAgentResourceContext>();
+  return {
+    issuer: {
+      issue(context) {
+        const capability = Object.freeze({ kind: "promote_resource_capability" as const });
+        grants.set(capability, context);
+        return capability;
+      },
+    },
+    verifier: {
+      verify(capability) {
+        if (typeof capability !== "object" || capability === null) return undefined;
+        return grants.get(capability);
+      },
+    },
+  };
+}
+
+const promotionCapabilities = createPromotionCapabilityFixture();
 
 function authorizedContext(
   scope: TrustedResourceContext,

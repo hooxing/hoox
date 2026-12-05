@@ -1369,13 +1369,6 @@ export interface ClockPort {
   startHeartbeat(intervalMs: number, callback: () => Promise<void>): HeartbeatTask;
 }
 
-export interface ArtifactPublicationPort {
-  assertReadyForCompletion(input: {
-    readonly scope: ExecutionScope;
-    readonly workspaceRevisionId?: WorkspaceRevisionId;
-  }): Promise<void>;
-}
-
 /**
  * 进程内 64KiB 只是一道传输/内存安全上限，而非持久化大小的事实来源。
  * JSON.stringify 的紧凑表示不能复刻 PostgreSQL jsonb::text 的键排序和空白；小于本阈值

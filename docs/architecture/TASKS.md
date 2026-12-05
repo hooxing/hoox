@@ -14,7 +14,7 @@
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |
 | H2 · 完成（第二轮批次二） | 后台 `model-providers`、`memory-providers` 草稿 POST 无 UI 调用，却仍接受带凭据的请求体 | 保留旧接口／删除两条路由与两个客户端方法 → 删除两条 POST 路由与 admin-web 两个客户端方法（主人已批准，对外能力移除）；控制面服务与持久层草稿方法保留，供集成测试与既有内部调用 | 权限面与兼容性；S／中 |
 | H4 · 待开工（第二轮批次三） | 后台两服务对重复 Authorization、Idempotency-Key 的校验位置与结果不一致，幂等正则在 6 处重复 | 逐处对齐／抽到 `process-runtime` 单源化并补契约测试 → 待批次三确认 | 重复 Authorization 由接受变为拒绝，需变更说明；S–M／中 |
-| H5 · 待开工（第二轮批次四） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 待批次四确认，需黄金 prompt 测试 | 模型可见字节必须不变；M／中 |
+| H5 · 完成（第二轮批次四，收尾见[进展记录](PROGRESS.md)） | 附件事实段有两套解析器（资源恢复宽松、模型投影严格），marker 演进会分叉 | 合并为一套／保留两种策略的单源解析 → 保留 `strict`／`lenient` 两种策略的单源解析，Worker 探测经 `listItemsOnly` 选项接入 | 模型可见字节必须不变；M／中 |
 | E01 · 完成 | `WorkspaceMaterializer`、`WorkspacePublisher` 各维护 Session 读取分类、当前 manifest 限额、可信 Scope 比对；Worker `workspace-runtime` 实际调用两入口 | 保持分开／基类／包内共享 → 用既有 `application-support` 统一三项规则，不上提业务流程；删除两边私有副本 | 用例覆盖 known/unknown、非法 Session、范围和历史策略；高／低 |
 | E02 · 完成 | 依赖声明可形成未被具体禁边覆盖的环，影响 pnpm build/deploy 拓扑；`pnpm check` 与 CI 已调用 `deps:check` | 相信构建各自报错／引入依赖分析器／复用清单检查 → 最后一种，输出实际闭合路径；作用域限主 Workspace 运行依赖，测试边不按运行环处理 | 作用域和可选/对等字段须一致；高／低 |
 | E03 · 完成 | Worker、Scheduler 进程入口用同一份部署输入却各自选择 Provider；空部署支持（`b92c1be0`）曾在两处同步修改，给部署维护者增加双份变更与验证 | 仅建一致性检查仍保留双份实现；直接删除任一处会失去进程校验；生成 schema 范围过大 → 复用现有 `@hoox/sandbox` 包归并选择规则，凭据留在各进程。不做则未来同一配置可能被两进程不同解读 | 两个调用点加纯解析器和测试，无新依赖；风险是默认值、诊断或列表顺序漂移；中／低 |
@@ -35,7 +35,7 @@
 | E16 · 完成 | Persistence、Artifact 与 Worker 状态仓储重复读取 PG 错误码和格式化时间 | Worker 使用现有严格及转换型 SQLSTATE 帮助函数和 UTC 转换；差异化冲突、重试和错误分支不合并 | 已移除叠栈临时例外；保留失败语义 |
 | E17 · 完成（媒体类型保留差异） | Resource 三处 ID 校验相同，上传和外部结果的媒体类型规则分叉 | 合并 ID；先验证媒体类型长度与失败语义，对外行为不一致则保留 | 不改变已有上传和资源结果契约 |
 | E21 · 完成 | API、Worker、Scheduler 与 Admin Control API 声明同一组 S3 字段 | 共用字段由 `@hoox/process-runtime` 管理；进程保留专用字段和装配，契约扫描运行时源码 | 保持必填性、秘密标记、诊断及可选默认，详见下方五问 |
-| E22 · 完成 | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 只替换等价比较，保留 JWT 补零和本地口令的例外调用点 |
+| E22 · 完成 | API 游标、Identity、Persistence、Resource 和 Tool Router 重复实现等长字节比较 | 各自保留／复用 Identity 的 API Key 专用函数／复用已有共同依赖 → `@hoox/domain` 持有通用字节比较 | 只替换等价比较，保留 JWT 补零的例外调用点；本地口令比较于 H5 收尾批次改用共享函数 |
 | F01 · 完成（前端分片） | 管理端 `formatTimestamp` 与 `formatAgentTimestamp` 语义相同但各有一份实现 | 保留两份／统一到 `format-time.ts` → 统一，删除两份旧定义并迁移 7 个调用方；[PR #178](https://github.com/hooxing/hoox/pull/178) | 外观零变化，行为基线与防回归契约测试覆盖；低/低 |
 | F02 · 完成（前端分片） | 管理端 5 个文件各自抄写的 `AdminApiError` 判定与“操作未完成”文案 | 保留各页／统一到 `admin-error-message.ts` → 统一，`external-tool-forms` 保留 400 专用文案；[PR #178](https://github.com/hooxing/hoox/pull/178) | 用户文案不变；低/低 |
 | F03 · 待决定（前端分片） | 管理端日期格式化语义不一致：缺失值有的显示“尚无活动”，非法值有的显示“—”，有的原样返回 | 统一语义／保留各页 → 先决定统一语义；可见文字变化需设计确认 | 需设计稿；中/低 |
@@ -283,6 +283,8 @@
 
 结论：实施。旧标题只读不写，两种标题仍取最后一个段；严格投影的字节由 `file-reference-prompt.test.ts` 的黄金文本固定。Worker 探测的列表项解析是剩余的第三份行解析，若要收口需先决定其 fail-closed 语义是否可以由严格策略表达。
 
+收尾（2026-12-05）：该语义可由宽松策略的 `listItemsOnly` 选项表达（精确 `- ` 前缀、不去除首尾空白、坏行跳过），Worker 不再自行 `JSON.parse`。守卫扩展到 `.js`／`.mjs`／`.cjs` 与 `scripts/`，并禁止 `文件地址` 行解析的结构性写法在 protocol 之外出现。
+
 ### E09 价值审查
 
 1. 问题与受益者：生产协议消费者不需要评测夹具，根入口加载了与运行契约无关的测试数据。
@@ -389,7 +391,7 @@
 4. 更省的办法：只复用 API Key 专用函数无法覆盖 Resource 和 Tool Router，且会将新依赖方向引向 Identity；保留固定长度口令比较与 JWT 补零比较，不强行统一不同失败语义。
 5. 不做的后果：目前无已知行为差异，未来新副本可漏掉长度检查，Node 会在长度不匹配时抛错。
 
-结论：后台开发令牌保留 `Bearer ` 前缀、UTF-8 编码和拒绝顺序，仅把等长比较换为 `bytesEqualConstantTime`。真实装配测试锁定缺失、异长、等长不同内容及非 ASCII 输入；源码守卫只允许 JWT 补零与本地口令的既有原语调用点。
+结论：后台开发令牌保留 `Bearer ` 前缀、UTF-8 编码和拒绝顺序，仅把等长比较换为 `bytesEqualConstantTime`。真实装配测试锁定缺失、异长、等长不同内容及非 ASCII 输入；源码守卫只允许 JWT 补零的既有原语调用点；本地口令比较已在 H5 收尾批次迁入共享函数。
 
 ### D03 第 2 批：本地开发旧入口参数价值审查
 

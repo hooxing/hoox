@@ -1,5 +1,5 @@
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
-import { tenantId, userId } from "@hoox/domain";
+import { createHash, randomBytes, randomUUID, scrypt } from "node:crypto";
+import { bytesEqualConstantTime, tenantId, userId } from "@hoox/domain";
 import type { LocalAccountRepository } from "@hoox/persistence/thread";
 import type {
   AccountProfileDto,
@@ -200,7 +200,7 @@ export function createLocalAccountAuthService(input: {
       const account = await input.repository.findByNormalizedEmail(email);
       const actualHash = await derivePassword(request.password, account?.passwordSalt ?? dummySalt);
       const expectedHash = Buffer.from(account?.passwordHash ?? dummyHash);
-      if (account === undefined || !timingSafeEqual(actualHash, expectedHash)) {
+      if (account === undefined || !bytesEqualConstantTime(actualHash, expectedHash)) {
         throw new ApiFailure("unauthorized");
       }
       return issueSession(account);

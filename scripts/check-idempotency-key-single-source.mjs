@@ -1,6 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+// 幂等键格式的静态护栏（纯文本匹配）。局限：
+// - 只识别本文件 forbidden 常量对应的字面量写法（不在注释中重复该模式）；等价变体（字符类顺序或转义不同、
+//   `{7, 127}`、把数字或模式拆成常量与字符串拼接）不会被拦截。
+// - 不解析 AST，不理解导入关系；字面量位于白名单以外的任何路径都会失败。
+// - 不覆盖 SQL CHECK 与迁移文件（按仓库约束不可修改，属于例外）。
+// 真正防漂移依靠 protocol 的契约测试（Schema pattern 与执行常量相等，并比较样例结果）。
 const roots = ["runtime-ts", "scripts"];
 const forbidden =
   /\^\[A-Za-z0-9\]\[A-Za-z0-9\._:-\]\{7,127\}\$|\^\[A-Za-z0-9\]\[A-Za-z0-9._:-\]\{7,127\}\$/;

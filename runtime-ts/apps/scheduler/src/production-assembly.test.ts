@@ -28,7 +28,8 @@ vi.mock("@hoox/persistence/admin", () => ({
     }
   },
 }));
-vi.mock("@hoox/persistence/maintenance", () => ({
+vi.mock("@hoox/persistence/maintenance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@hoox/persistence/maintenance")>()),
   PgSandboxCleanupConsumerStore: class {},
 }));
 vi.mock("@hoox/persistence/postgres", () => ({
@@ -144,7 +145,7 @@ describe("生产 Scheduler 装配顺序", () => {
     expect(mocks.gatewayProbe).toHaveBeenCalledTimes(1);
     expect(mocks.retentionStarted).not.toHaveBeenCalled();
     expect(mocks.loopStarted).not.toHaveBeenCalled();
-    expect(mocks.pool.end).toHaveBeenCalledTimes(3);
+    expect(mocks.pool.end).toHaveBeenCalledTimes(4);
   });
 
   it("数据库角色探针失败时不构造远端 gateway，也不启动 cleanup loop", async () => {
@@ -168,9 +169,17 @@ describe("生产 Scheduler 装配顺序", () => {
         ssl: { rejectUnauthorized: true },
       }),
     );
+    expect(mocks.createPostgresPool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRuntimeRole: "runtime",
+        applicationName: "hoox-scheduler-blob-retention",
+        ssl: { rejectUnauthorized: true },
+        transactionDeadlineMs: 10_000,
+      }),
+    );
     expect(mocks.probePostgres).toHaveBeenCalledTimes(1);
     expect(mocks.gatewayConstructed).not.toHaveBeenCalled();
     expect(mocks.loopStarted).not.toHaveBeenCalled();
-    expect(mocks.pool.end).toHaveBeenCalledTimes(3);
+    expect(mocks.pool.end).toHaveBeenCalledTimes(4);
   });
 });

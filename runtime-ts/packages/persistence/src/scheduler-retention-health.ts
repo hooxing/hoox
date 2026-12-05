@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { digestCanonical } from "@hoox/domain";
 import { type Pool, withTransaction } from "./postgres.js";
 
 const HEARTBEAT_MAX_AGE_MS = 5 * 60_000;
@@ -15,17 +15,13 @@ export function schedulerRetentionStorageScope(
   prefix: string,
 ): string {
   const endpoint = new URL(storage.endpoint);
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        endpoint.origin,
-        endpoint.pathname.replace(/\/+$/u, ""),
-        storage.bucket,
-        storage.region,
-        prefix,
-      ]),
-    )
-    .digest("hex");
+  return digestCanonical([
+    endpoint.origin,
+    endpoint.pathname.replace(/\/+$/u, ""),
+    storage.bucket,
+    storage.region,
+    prefix,
+  ]);
 }
 
 export class PgSchedulerRetentionHealth {

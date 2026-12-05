@@ -12,7 +12,7 @@
 ## C7 P4：退役连续性 Schema（2026-12-05）
 
 - 追加 0079 删除无运行时消费者的租户连续性策略、legacy anchor 与 rollout profile 表；保留 backfill 明细作运维对账，并移除对 anchor 主表的外键。已执行的 0001 与此前迁移均未改动，回滚脚本明确不伪造空表恢复历史数据。
-- Runtime ACL bootstrap 不再检测、登记或授予被删除表权限；连续性指标表仍保留并继续按需授权。
+- 当前 Schema 的 Runtime ACL bootstrap 不再登记或授权被删除的表；0079 前的历史 Schema 仅在表实际存在时保留迁移期 ACL 收敛。连续性指标表仍保留并继续按需授权。
 - V2 队列、Context 与统一输入是唯一执行路径，不提供急停或降级开关。运维说明、配置参考与架构事实同步；Thread V2 退役环境键不会进入配置契约，残留键会导致启动失败。
 - 验证：迁移执行与旧表删除、回填明细保留、ACL bootstrap 和 checksum 兼容由 PostgreSQL CI 集成套件覆盖；本地没有专用 `DATABASE_URL`，未运行 PostgreSQL 集成用例。定向迁移单测 23 项与开发／生产环境契约测试 71 项通过；`pnpm build`、`pnpm typecheck:built`、`pnpm format:check`、`pnpm lint`（仅既有警告／提示）及 `git diff --check` 通过。
 

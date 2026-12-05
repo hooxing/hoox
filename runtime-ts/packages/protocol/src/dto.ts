@@ -1,52 +1,7 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { IdSchema, IsoTimestampSchema, RunStatusSchema, Sha256DigestSchema } from "./schemas.js";
+import { IdSchema, IsoTimestampSchema, RunStatusSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
-
-export const UserDtoSchema = Type.Object(
-  { id: IdSchema, createdAt: IsoTimestampSchema },
-  { ...strict, $id: "v1.UserDto" },
-);
-export type UserDto = Static<typeof UserDtoSchema>;
-
-export const TenantDtoSchema = Type.Union(
-  [
-    Type.Object(
-      {
-        id: IdSchema,
-        kind: Type.Literal("personal"),
-        ownerUserId: IdSchema,
-        createdAt: IsoTimestampSchema,
-      },
-      strict,
-    ),
-    Type.Object(
-      {
-        id: IdSchema,
-        kind: Type.Literal("team"),
-        displayName: Type.String({ minLength: 1, maxLength: 200 }),
-        createdByUserId: IdSchema,
-        createdAt: IsoTimestampSchema,
-      },
-      strict,
-    ),
-  ],
-  { $id: "v1.TenantDto" },
-);
-export type TenantDto = Static<typeof TenantDtoSchema>;
-
-export const MembershipDtoSchema = Type.Object(
-  {
-    id: IdSchema,
-    tenantId: IdSchema,
-    userId: IdSchema,
-    role: Type.Union([Type.Literal("owner"), Type.Literal("admin"), Type.Literal("member")]),
-    status: Type.Union([Type.Literal("active"), Type.Literal("revoked")]),
-    createdAt: IsoTimestampSchema,
-  },
-  { ...strict, $id: "v1.MembershipDto" },
-);
-export type MembershipDto = Static<typeof MembershipDtoSchema>;
 
 export const ThreadDtoSchema = Type.Object(
   {
@@ -80,41 +35,6 @@ export const RunDtoSchema = Type.Object(
   { ...strict, $id: "v1.RunDto" },
 );
 export type RunDto = Static<typeof RunDtoSchema>;
-
-export const WorkspaceRevisionDtoSchema = Type.Object(
-  {
-    id: IdSchema,
-    workspaceId: IdSchema,
-    tenantId: IdSchema,
-    threadId: IdSchema,
-    revisionNumber: Type.Integer({ minimum: 1 }),
-    parentRevisionId: Type.Optional(IdSchema),
-    createdByRunId: IdSchema,
-    leaseEpoch: Type.Integer({ minimum: 1 }),
-    objectKey: Type.String({ minLength: 1 }),
-    digest: Sha256DigestSchema,
-    createdAt: IsoTimestampSchema,
-  },
-  { ...strict, $id: "v1.WorkspaceRevisionDto" },
-);
-export type WorkspaceRevisionDto = Static<typeof WorkspaceRevisionDtoSchema>;
-
-export const ResourceVersionDtoSchema = Type.Object(
-  {
-    id: IdSchema,
-    resourceId: IdSchema,
-    tenantId: IdSchema,
-    versionNumber: Type.Integer({ minimum: 1 }),
-    parentVersionId: Type.Optional(IdSchema),
-    objectKey: Type.String({ minLength: 1 }),
-    digest: Sha256DigestSchema,
-    mediaType: Type.String({ minLength: 1 }),
-    sizeBytes: Type.Integer({ minimum: 0 }),
-    createdAt: IsoTimestampSchema,
-  },
-  { ...strict, $id: "v1.ResourceVersionDto" },
-);
-export type ResourceVersionDto = Static<typeof ResourceVersionDtoSchema>;
 
 export const ArtifactDtoSchema = Type.Object(
   {

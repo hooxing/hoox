@@ -1,5 +1,10 @@
+/**
+ * 等待恢复纯决策规则，只作为集成测试的期望值（oracle）。
+ * 生产恢复由 PostgreSQL 实现（packages/persistence 的 pg-waiting-recovery）完成；本文件不得被生产代码导入，
+ * 也不承担 PG CAS、intent 或副作用编排，它只固定同一输入应得出的唯一决定。
+ */
 import type { IsoTimestamp, WorkspaceRevisionId } from "@hoox/domain";
-import type { ExecutionScope } from "./ports.js";
+import type { ExecutionScope } from "../ports.js";
 
 /**
  * waiting 安全点的持久事实。它必须能够只从 PostgreSQL 与 Stable Blob 重建；
@@ -74,154 +79,6 @@ export type WaitingRecoveryDecision =
       readonly effect: "pause" | "connect" | "create" | "materialize";
       readonly requestAutomaticRetry: false;
     };
-
-export interface WaitingRecoveryClaim {
-  readonly checkpoint: WaitingRecoveryCheckpoint;
-  readonly claimToken: string;
-  readonly claimEpoch: number;
-  readonly databaseNow: IsoTimestamp;
-}
-
-/** PostgreSQL 实现必须用唯一键 + CAS 保证同一 checkpoint 只有一个恢复者。 */
-export interface WaitingRecoveryStorePort {
-  claim(input: {
-    readonly scope: ExecutionScope;
-    readonly checkpointId: string;
-    readonly attemptId: string;
-    readonly workerId: string;
-  }): Promise<
-    | { readonly outcome: "claimed"; readonly claim: WaitingRecoveryClaim }
-    | { readonly outcome: "busy" | "resolved" | "not_found" }
-  >;
-  resolve(input: {
-    readonly claim: WaitingRecoveryClaim;
-    readonly decision: WaitingRecoveryDecision;
-  }): Promise<"resolved" | "already_resolved" | "claim_lost">;
-  beginEffect(input: {
-    readonly claim: WaitingRecoveryClaim;
-    readonly decision: Extract<WaitingRecoveryDecision, { outcome: "resume" }>;
-    readonly effect: "connect" | "create" | "materialize";
-  }): Promise<
-    | {
-        readonly outcome: "authorized";
-        readonly intentId: string;
-      }
-    | { readonly outcome: "already_completed"; readonly proof: SandboxEffectProof }
-    | { readonly outcome: "claim_lost" | "already_started" }
-  >;
-}
-
-export interface WaitingRecoveryEffectPort {
-  /** unknown 只能在受控执行器已将 executing intent 持久收敛后返回。 */
-  execute(input: {
-    readonly intentId: string;
-    readonly claim: WaitingRecoveryClaim;
-    readonly effect: "connect" | "create" | "materialize";
-  }): Promise<
-    | { readonly outcome: "completed" }
-    | { readonly outcome: "unknown"; readonly effect: "connect" | "create" | "materialize" }
-    | { readonly outcome: "claim_lost" }
-  >;
-}
-
-export interface SandboxEffectProof {
-  readonly registryId: string;
-  readonly providerSandboxId: string;
-  readonly generation: number;
-}
-
-export type WaitingRecoveryCoordinatorResult =
-  | { readonly outcome: "busy" | "resolved" | "not_found" | "claim_lost" }
-  | { readonly outcome: "decided"; readonly decision: WaitingRecoveryDecision };
-
-/**
- * 窄编排只负责 PG 恢复权、intent 和确定事实落库。真正的 connect/create/materialize 只能在
- * intent 提交后执行；因此进程崩溃后不会依赖本地变量判断副作用是否发生。
- */
-export async function coordinateWaitingRecovery(input: {
-  readonly store: WaitingRecoveryStorePort;
-  readonly scope: ExecutionScope;
-  readonly checkpointId: string;
-  readonly attemptId: string;
-  readonly workerId: string;
-  readonly observation: WaitingRecoveryObservation;
-  readonly effects: WaitingRecoveryEffectPort;
-}): Promise<WaitingRecoveryCoordinatorResult> {
-  const claimed = await input.store.claim(input);
-  if (claimed.outcome !== "claimed") return { outcome: claimed.outcome };
-  if (
-    !sameScope(claimed.claim.checkpoint.scope, input.scope) ||
-    claimed.claim.checkpoint.attemptId !== input.attemptId ||
-    !Number.isSafeInteger(claimed.claim.checkpoint.attemptGeneration) ||
-    claimed.claim.checkpoint.attemptGeneration < 1
-  ) {
-    return { outcome: "claim_lost" };
-  }
-  const decision = decideWaitingRecovery(claimed.claim.checkpoint, {
-    ...input.observation,
-    now: claimed.claim.databaseNow,
-  });
-  if (decision.outcome === "workspace_head_unavailable") {
-    const resolved = await input.store.resolve({ claim: claimed.claim, decision });
-    return resolved === "resolved"
-      ? { outcome: "decided", decision }
-      : { outcome: resolved === "already_resolved" ? "resolved" : "claim_lost" };
-  }
-  if (decision.outcome === "resume") {
-    const effectPlan =
-      decision.sandbox.kind === "sandbox_reused"
-        ? decision.workspace === "replan"
-          ? (["connect", "materialize"] as const)
-          : (["connect"] as const)
-        : (["create", "materialize"] as const);
-    for (const effectKind of effectPlan) {
-      // 每一个副作用都必须先有独立 intent；create 成功不能授权未持久化的 materialize。
-      const started = await input.store.beginEffect({
-        claim: claimed.claim,
-        decision,
-        effect: effectKind,
-      });
-      if (started.outcome !== "authorized") {
-        if (started.outcome === "already_completed") continue;
-        return { outcome: started.outcome === "claim_lost" ? "claim_lost" : "busy" };
-      }
-      const effect = await input.effects.execute({
-        claim: claimed.claim,
-        intentId: started.intentId,
-        effect: effectKind,
-      });
-      if (effect.outcome === "unknown") {
-        return {
-          outcome: "decided",
-          decision: {
-            outcome: "external_effect_unknown",
-            effect: effect.effect,
-            requestAutomaticRetry: false,
-          },
-        };
-      }
-      if (effect.outcome === "claim_lost") return { outcome: "claim_lost" };
-    }
-  }
-  const resolved = await input.store.resolve({
-    claim: claimed.claim,
-    decision,
-  });
-  return resolved === "resolved"
-    ? { outcome: "decided", decision }
-    : { outcome: resolved === "already_resolved" ? "resolved" : "claim_lost" };
-}
-
-function sameScope(left: ExecutionScope, right: ExecutionScope): boolean {
-  return (
-    left.tenantId === right.tenantId &&
-    left.threadId === right.threadId &&
-    left.runId === right.runId &&
-    left.rootRunId === right.rootRunId &&
-    left.workspaceId === right.workspaceId &&
-    left.baseRevisionId === right.baseRevisionId
-  );
-}
 
 /**
  * 纯决策核心：不调用 CubeSandbox、不读取本机 Session 文件，也不隐式重试未知副作用。

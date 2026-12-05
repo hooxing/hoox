@@ -3,18 +3,13 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   ArtifactDtoSchema,
-  createNotFoundEnvelope,
+  createErrorEnvelope,
   ErrorEnvelopeSchema,
   IdSchema,
   IsoTimestampSchema,
-  MembershipDtoSchema,
   publicErrorCodes,
-  ResourceVersionDtoSchema,
   RunDtoSchema,
-  TenantDtoSchema,
   ThreadDtoSchema,
-  UserDtoSchema,
-  WorkspaceRevisionDtoSchema,
 } from "../../runtime-ts/packages/protocol/src/index.js";
 
 const timestamp = "2026-07-26T00:00:00.000Z";
@@ -74,7 +69,8 @@ describe("协议 Schema", () => {
 
   it("公开错误码稳定且越权与不存在共用安全信封", () => {
     expect(new Set(publicErrorCodes).size).toBe(publicErrorCodes.length);
-    const envelope = createNotFoundEnvelope("request_hidden");
+    // not_found 仍由生产路径经 createErrorEnvelope 产生；此处直接固定它的对外形状。
+    const envelope = createErrorEnvelope("request_hidden", { kind: "not_found" });
     expect(Value.Check(ErrorEnvelopeSchema, envelope)).toBe(true);
     expect(envelope.error).toEqual({
       code: "NOT_FOUND",
@@ -82,31 +78,10 @@ describe("协议 Schema", () => {
       retryable: false,
     });
     expect(JSON.stringify(envelope)).not.toContain("tenant");
-    expect(() => createNotFoundEnvelope("x")).toThrow("requestId 格式无效");
+    expect(() => createErrorEnvelope("x", { kind: "not_found" })).toThrow("requestId 格式无效");
   });
 
   const strictDtoCases = [
-    [UserDtoSchema, { id: "user_one", createdAt: timestamp }],
-    [
-      TenantDtoSchema,
-      {
-        id: "tenant_one",
-        kind: "personal",
-        ownerUserId: "user_one",
-        createdAt: timestamp,
-      },
-    ],
-    [
-      MembershipDtoSchema,
-      {
-        id: "membership_one",
-        tenantId: "tenant_one",
-        userId: "user_one",
-        role: "owner",
-        status: "active",
-        createdAt: timestamp,
-      },
-    ],
     [
       ThreadDtoSchema,
       {
@@ -128,35 +103,6 @@ describe("协议 Schema", () => {
         status: "running",
         createdAt: timestamp,
         updatedAt: timestamp,
-      },
-    ],
-    [
-      WorkspaceRevisionDtoSchema,
-      {
-        id: "workspace_revision_one",
-        workspaceId: "workspace_one",
-        tenantId: "tenant_one",
-        threadId: "thread_one",
-        revisionNumber: 1,
-        createdByRunId: "run_one",
-        leaseEpoch: 1,
-        objectKey: "workspace/one.tar",
-        digest: "a".repeat(64),
-        createdAt: timestamp,
-      },
-    ],
-    [
-      ResourceVersionDtoSchema,
-      {
-        id: "resource_version_one",
-        resourceId: "resource_one",
-        tenantId: "tenant_one",
-        versionNumber: 1,
-        objectKey: "resource/one",
-        digest: "a".repeat(64),
-        mediaType: "text/plain",
-        sizeBytes: 1,
-        createdAt: timestamp,
       },
     ],
     [

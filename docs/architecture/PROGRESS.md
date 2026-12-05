@@ -290,3 +290,10 @@
 - H3 新增 `scripts/validate-unused-exports.mjs`：扫描 `runtime-ts/packages` 与 `runtime-ts/apps` 的生产定义（`export` 的函数、类、常量、类型、接口、枚举），在仓内代码（含测试与脚本）中查找引用。重导出语句不算引用，声明文件不参与扫描，测试文件中的定义不作为检查对象。判定保守：同名标识符出现在其他文件即视为引用，因此只会漏报、不会误报。白名单当前为空，失效项同样失败。接入 `pnpm check`；CI 的 `check:clean-workspace` 已经调用 `pnpm check`，不需要另加步骤。
 - 验证：`corepack pnpm build`、`typecheck`、`biome format`/`lint`（仅既有警告）、`deps:check`、`unused-exports:check`、`api:openapi:check` 通过；`tests/unused-exports.test.ts`、`tests/workspace-dependencies.test.ts`、`tests/domain`、`tests/protocol` 通过。全量 `vitest run` 为 360 个文件、3959 个用例通过（3 跳过）。
 - 仍需决定或后续处理：`domain/README.md` 删除了“Sandbox 厂商实例 ID 首次绑定后不可替换”的领域声明，该规则的实际执行位置需在持久化层核对，之后再补回权威文档；H2、H4、H5 按任务池分批推进。
+
+## 第三轮扫描批次一：死协议契约、死恢复协调器与台账修正（2026-12-05）
+
+- 以 `origin/main@65df5d8a` 为基线，依据第三轮只读扫描报告的 S2、S6 与 P3 执行。删除 `dto.ts` 中的 `UserDtoSchema`、`TenantDtoSchema`、`MembershipDtoSchema`、`WorkspaceRevisionDtoSchema`、`ResourceVersionDtoSchema` 及对应类型，删除 `createNotFoundEnvelope`。`not_found` 失败类型仍由生产 `createErrorEnvelope` 发出，协议测试改为直接固定其对外形状，替代原先的包装函数断言。
+- 删除 agent-worker 的 `waiting-recovery.ts`，包括 `coordinateWaitingRecovery`、`WaitingRecoveryStorePort` 与只为二者存在的类型。`decideWaitingRecovery` 及其输入输出类型移至 `apps/agent-worker/src/testing/waiting-recovery-oracle.ts`，仅作集成测试的期望值；`index.ts` 不再 `export *` 该模块。生产恢复路径（`packages/persistence` 的 `pg-waiting-recovery` 与 `run-execution` 入口）不导入该模块，行为不变。
+- 报告把 `admin-control.ts` 的四个符号列为零引用，核对后保留：`RuntimeSettingsConfigurationDtoSchema` 是 `SaveRuntimeSettingsConfigurationRequestSchema`（admin-control-api 的保存路由）的组成部分；`RuntimeStatisticsDtoSchema` 是 `AdminControlOverviewDtoSchema`（概览路由）的组成部分；`PlatformUserSummaryDtoSchema` 与 `PlatformUserPageDtoSchema` 是平台用户路由成功信封的组成部分。这些是传递引用，删除定义会破坏生产 schema。
+- 台账：H5 标为完成（[PR #222](https://github.com/hooxing/hoox/pull/222)）；F03、F06、F09 按主人 2026-12-05 的决定标为不实施，F05 标为维持现状。D02 同日由主人决定先不拆持久化包与 Worker 进程，标为不实施；出现真实隔离或扩容需求时再重新评估。

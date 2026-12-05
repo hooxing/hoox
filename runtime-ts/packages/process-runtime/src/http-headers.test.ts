@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { headerValues } from "./http-headers.js";
+import {
+  authorizationHeader,
+  headerValues,
+  InvalidRequestHeaderError,
+  isValidIdempotencyKey,
+  requireIdempotencyKey,
+} from "./http-headers.js";
 
 it("按线上的顺序读取原始同名头，保留空值且不混入框架折叠值", () => {
   const request = {
@@ -21,12 +27,6 @@ it("没有原始头时才读取框架提供的数组、字符串和缺席值", (
   expect(headerValues(request, "x-missing")).toEqual([]);
 });
 
-import {
-  InvalidRequestHeaderError,
-  isValidIdempotencyKey,
-  requireIdempotencyKey,
-} from "./http-headers.js";
-
 it("幂等键仅接受单个符合既有长度与字符边界的值", () => {
   const valid = "Abcdefg8:._-";
   expect(isValidIdempotencyKey(valid)).toBe(true);
@@ -45,4 +45,17 @@ it("幂等键仅接受单个符合既有长度与字符边界的值", () => {
       InvalidRequestHeaderError,
     );
   }
+});
+
+it("authorizationHeader 仅接受至多一个不含逗号的原始值", () => {
+  const read = (rawHeaders: readonly string[], headers: Readonly<Record<string, unknown>> = {}) =>
+    authorizationHeader({ raw: { rawHeaders }, headers });
+  expect(read(["Authorization", "Bearer token"])).toBe("Bearer token");
+  expect(read(["aUtHoRiZaTiOn", "Bearer token"])).toBe("Bearer token");
+  expect(read([])).toBeUndefined();
+  expect(read(["Authorization", ""])).toBe("");
+  expect(() => read(["Authorization", "Bearer a", "authorization", "Bearer b"])).toThrow(
+    InvalidRequestHeaderError,
+  );
+  expect(() => read(["Authorization", "Bearer a,b"])).toThrow(InvalidRequestHeaderError);
 });

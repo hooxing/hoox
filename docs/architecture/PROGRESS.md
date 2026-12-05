@@ -1,8 +1,9 @@
 ## 后台请求头与幂等键收口（H4，2026-12-05）
 
-- `process-runtime` 是幂等键格式与必需校验的单一事实源，三个 API 均使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复值在后台 API 统一拒绝，返回 400；这是已接受的可见行为变化。
-- 所有重复正则副本已删除，静态门禁 `pnpm idempotency-key:check` 禁止在共享实现外重新声明幂等键格式。API 错误类型仍由各入口映射。
-- 回归契约覆盖三个 API 对重复 Authorization、重复／缺失／畸形 Idempotency-Key 的 `400 INVALID_REQUEST`，以及协议 Schema 与执行校验的逐字模式及合法／非法样例一致性。定向 API、Skill、Persistence、Resource、Protocol 与 process-runtime 单测通过；`format:check`、`lint`（仅既有提示）、`typecheck`、`deps:check`、`api:openapi:check` 通过。
+- `process-runtime` 是幂等键格式、必需校验及原始头读取的单一事实源，三个 API 使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复头与单值逗号头均拒绝为 400 `INVALID_REQUEST`。
+- 可见状态码变化（均为 Authorization 输入）：`apps/api` 受保护路由的重复头或单值逗号头由 401 改为 400；可选认证的登录、登出等路由此前继续走匿名／正常处理，现在遇此无效头统一返回 400（`INVALID_REQUEST`）。`admin-control-api` 的受保护路由由 401 改为 400；Skill Admin 逗号单值由 404 `not_found` 改为 400 `INVALID_REQUEST`，重复 Authorization 原已拒绝为 400。上述修改只收紧，不扩大授权或幂等接受范围。
+- OpenAPI 生成器直接引用执行正则；静态文本门禁扫描 `runtime-ts/` 与 `scripts/`，仅允许 process-runtime 执行正则及 protocol 对外 Schema 声明，迁移 SQL CHECK 正则因迁移不可变而保留。静态门禁只作文本护栏，Schema 与执行正则的逐字一致及共用合法／非法样例由契约测试验证。
+- 回归测试以真实 HTTP socket 发送两行原始 Authorization，并直接测试 `authorizationHeader`。另覆盖三个 API 的重复／缺失／畸形 Idempotency-Key，以及协议 Schema 与执行校验的一致性。PR #223 的完整门禁与 CI 结果见 PR；登录／登出等端点因无效 Authorization 返回 400 是显式兼容变化。
 
 # 架构治理验证记录
 

@@ -1,6 +1,7 @@
 import { userId, type UserId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import { SkillServiceError, type SkillPublicationService } from "@hoox/skill";
+import { authorizationHeader, InvalidRequestHeaderError } from "@hoox/process-runtime";
 import { createErrorEnvelope, ErrorEnvelopeSchema, IdSchema } from "@hoox/protocol";
 import { Type, type Static } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -190,7 +191,13 @@ export function registerSkillNamespaceRoutes(
 }
 
 async function actor(request: FastifyRequest, auth: AuthContextResolver): Promise<UserId> {
-  const authorization = request.headers.authorization;
+  let authorization: string | undefined;
+  try {
+    authorization = authorizationHeader(request);
+  } catch (error) {
+    if (error instanceof InvalidRequestHeaderError) throw new NamespaceRouteFailure(400);
+    throw error;
+  }
   if (typeof authorization !== "string") throw new NamespaceRouteFailure(401);
   const principal = await auth.resolve({ authorization, requestId: String(request.id) });
   if (principal === undefined) throw new NamespaceRouteFailure(401);

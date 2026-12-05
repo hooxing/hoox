@@ -9,10 +9,53 @@ import {
   type SkillPublicationStatus,
   type SkillPublicationSubmission,
 } from "@hoox/skill";
-import Fastify from "fastify";
+import { createConnection } from "node:net";
+import Fastify, { type FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import { registerSkillAdminApiRoutes } from "./app.js";
 
+async function sendRepeatedAuthorization(
+  app: FastifyInstance,
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: string,
+) {
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = new URL(address);
+  try {
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection(Number(port), "127.0.0.1");
+      let response = "";
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        const contentHeaders =
+          body === undefined
+            ? ""
+            : `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+        socket.write(
+          `${method} ${path} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Idempotency-Key: socket-contract-key-0001\r\n" +
+            contentHeaders +
+            "Connection: close\r\n\r\n" +
+            (body ?? ""),
+        );
+      });
+      socket.on("data", (chunk: string) => (response += chunk));
+      socket.on("end", () => resolve(response));
+      socket.on("error", reject);
+      socket.setTimeout(5000, () => socket.destroy(new Error("HTTP socket timeout")));
+    });
+    const [statusLine, ...rest] = rawResponse.split("\r\n");
+    const statusCode = Number(statusLine?.split(" ")[1] ?? 0);
+    const rawBody = rest.join("\r\n").split("\r\n\r\n").slice(1).join("\r\n\r\n");
+    return { statusCode, body: rawBody };
+  } finally {
+    await app.close();
+  }
+}
 const publisher = userId("user_publisher");
 const reviewer = userId("user_reviewer");
 const administrator = userId("user_administrator");
@@ -449,5 +492,19 @@ describe("Skill 管理 API", () => {
 
     await constrained.close();
     await app.close();
+  });
+});
+
+describe("请求头真实 HTTP 契约", () => {
+  it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
+    const { app } = fixture();
+    const response = await sendRepeatedAuthorization(
+      app,
+      "/v1/admin/skill-submissions",
+      "POST",
+      JSON.stringify(createPayload),
+    );
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
   });
 });

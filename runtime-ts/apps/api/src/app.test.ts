@@ -48,6 +48,7 @@ import {
   ResourceServiceError,
 } from "@hoox/resource";
 import { type SkillCenterPort, SkillCenterService, type SkillInstallation } from "@hoox/skill";
+import { createConnection } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ApiDependencies, createApiApp } from "./app.js";
@@ -524,6 +525,48 @@ function teamBundle(input: {
   };
 }
 
+async function sendRepeatedAuthorization(
+  app: FastifyInstance,
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: string,
+) {
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = new URL(address);
+  try {
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection(Number(port), "127.0.0.1");
+      let response = "";
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        const contentHeaders =
+          body === undefined
+            ? ""
+            : `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+        socket.write(
+          `${method} ${path} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Authorization: Bearer admin\r\n" +
+            "Idempotency-Key: socket-contract-key-0001\r\n" +
+            contentHeaders +
+            "Connection: close\r\n\r\n" +
+            (body ?? ""),
+        );
+      });
+      socket.on("data", (chunk: string) => (response += chunk));
+      socket.on("end", () => resolve(response));
+      socket.on("error", reject);
+      socket.setTimeout(5000, () => socket.destroy(new Error("HTTP socket timeout")));
+    });
+    const [statusLine, ...rest] = rawResponse.split("\r\n");
+    const statusCode = Number(statusLine?.split(" ")[1] ?? 0);
+    const rawBody = rest.join("\r\n").split("\r\n\r\n").slice(1).join("\r\n\r\n");
+    return { statusCode, body: rawBody };
+  } finally {
+    await app.close();
+  }
+}
 function fixture(
   options: {
     readonly enableCreate?: boolean;
@@ -5678,3 +5721,12 @@ function readWithin(
   });
   return Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
 }
+
+describe("请求头真实 HTTP 契约", () => {
+  it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
+    const { app } = fixture();
+    const response = await sendRepeatedAuthorization(app, "/v1/threads");
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");
+  });
+});

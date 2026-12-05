@@ -10823,7 +10823,7 @@ describe("PostgreSQL Run 压缩参数快照", () => {
 
 describe("PostgreSQL Runtime 模型与模式快照", () => {
   it("邮箱邀请证明不由旧 email_verified 回填，只能读取本人且换邮箱即失效", async () => {
-    const target = await createIsolatedMigrationTarget("team_mailbox");
+    const target = await createIsolatedMigrationTarget("team_mailbox", { throughVersion: 78 });
     const { schema } = target.context;
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
@@ -11713,7 +11713,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("团队策略在真实 PostgreSQL 上保留旧团队、隔离成员资料并串行争夺最后席位", async () => {
-    const target = await createIsolatedMigrationTarget("team_policy");
+    const target = await createIsolatedMigrationTarget("team_policy", { throughVersion: 78 });
     const schema = target.context.schema;
     const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
     const operatorUrl = new URL(target.connectionString);
@@ -12561,7 +12561,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
-    const target = await createIsolatedMigrationTarget("features");
+    const target = await createIsolatedMigrationTarget("features", { throughVersion: 78 });
     const targetSchema = target.context.schema;
     const url = new URL(target.connectionString);
     url.username = target.context.adminControlRole;
@@ -12741,7 +12741,9 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
   });
 
   it("功能策略升级保留品牌数据，独立公开视图不回显功能开关", async () => {
-    const target = await createIsolatedMigrationTarget("feature_legacy_branding");
+    const target = await createIsolatedMigrationTarget("feature_legacy_branding", {
+      throughVersion: 78,
+    });
     const appPool = createPostgresPool({
       connectionString: target.runtimeConnectionString,
       schema: target.context.schema,

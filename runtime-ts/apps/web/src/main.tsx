@@ -3,8 +3,8 @@ import {
   CalendarClock,
   Cloud,
   LoaderCircle,
-  Pencil,
   PanelLeftOpen,
+  Pencil,
   Puzzle,
   RotateCw,
   SlidersHorizontal,
@@ -22,33 +22,12 @@ import {
 import "./file-preview.css";
 import {
   appendFileReferences,
-  MAX_FILE_REFERENCES,
-  type FileSource,
-  type FileSelection,
   type FileReference,
+  type FileSelection,
+  type FileSource,
+  MAX_FILE_REFERENCES,
 } from "@hoox/protocol/file-references";
-import { FilePreviewPanel, type PreviewTarget } from "./file-preview-panel.js";
-import {
-  DraftFileReferences,
-  FilePreviewContext,
-  useFileReferenceDraft,
-} from "./file-reference-view.js";
-import {
-  ApiError,
-  type ArtifactPreview,
-  type HistoryFile,
-  type PendingTeamEmailInvitationDto,
-  type Run,
-  type RunStatus,
-  RuntimeApi,
-  type TeamCapabilities,
-  type TeamSummary,
-  type Thread,
-  type ThreadInputReceipt,
-  type AvailableAgent,
-  type UploadedResource,
-  type UserAppFeatures,
-} from "./api.js";
+import { BrandingFooter, BrandLogo, moduleVisible, useBranding } from "@hoox/ui-theme/branding";
 import {
   AccountAccess,
   AccountMenu,
@@ -58,23 +37,44 @@ import {
   persistAccountSession,
   readAccountSession,
 } from "./account-access.js";
+import {
+  ApiError,
+  type ArtifactPreview,
+  type AvailableAgent,
+  type HistoryFile,
+  type PendingTeamEmailInvitationDto,
+  type Run,
+  type RunStatus,
+  RuntimeApi,
+  type TeamCapabilities,
+  type TeamSummary,
+  type Thread,
+  type ThreadInputReceipt,
+  type UploadedResource,
+  type UserAppFeatures,
+} from "./api.js";
 import { type AutomationCenterApi, AutomationCenterDialog } from "./automation-center.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
-import { BrandLogo, BrandingFooter, moduleVisible, useBranding } from "@hoox/ui-theme/branding";
 import { type CloudDriveApi, CloudDriveDialog } from "./cloud-drive.js";
 import { clearAccountDrafts, useConversationDraft } from "./conversation-draft.js";
+import { FilePreviewPanel, type PreviewTarget } from "./file-preview-panel.js";
+import {
+  DraftFileReferences,
+  FilePreviewContext,
+  useFileReferenceDraft,
+} from "./file-reference-view.js";
 import { recoverLatestRunForNavigation, WorkspaceNavigation } from "./navigation.js";
-import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
-import { followRunOutput } from "./run-output.js";
-import { openResolvedUrl, PopupBlockedError } from "./popup.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
-import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
-import { initialWorkspaceState, workspaceReducer } from "./state.js";
+import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
+import { openResolvedUrl, PopupBlockedError } from "./popup.js";
+import { followRunOutput } from "./run-output.js";
 import {
   clearPendingInviteToken,
   consumeInviteTokenFromWindow,
   isTeamJoinRoute,
 } from "./site-route.js";
+import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
+import { initialWorkspaceState, workspaceReducer } from "./state.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
@@ -82,10 +82,16 @@ import {
   TeamSidebarSection,
   type TeamWorkspaceApi,
 } from "./team-workspace.js";
-import { DEFAULT_USER_APP_FEATURES } from "./user-app-client.js";
+import {
+  CONSERVATIVE_USER_APP_FEATURES,
+  DEFAULT_USER_APP_FEATURES,
+  initialUserAppFeatures,
+} from "./user-app-client.js";
 import "@hoox/ui-theme/theme.css";
 import "@hoox/chat-ui/styles.css";
 import "./styles.css";
+
+import { useActionDialog } from "./action-dialog.js";
 import {
   ConversationComposer,
   compactWorkspaceMedia,
@@ -101,8 +107,6 @@ import {
   ThreadNavigation,
   ThreadTranscript,
 } from "./workspace-view.js";
-
-import { useActionDialog } from "./action-dialog.js";
 
 const api = new RuntimeApi();
 const externalRunDiscoveryIntervalMs = 15_000;
@@ -453,15 +457,7 @@ function AuthenticatedWorkspace({
     readonly PendingTeamEmailInvitationDto[]
   >([]);
   const [userAppFeatures, setUserAppFeatures] = useState<UserAppFeatures>(() =>
-    apiClient.getPublicUserAppFeatures === undefined
-      ? DEFAULT_USER_APP_FEATURES
-      : {
-          teams: false,
-          personalization: true,
-          cloudDrive: true,
-          scheduledTasks: true,
-          skillCenter: true,
-        },
+    initialUserAppFeatures(apiClient.getPublicUserAppFeatures !== undefined),
   );
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
@@ -662,13 +658,7 @@ function AuthenticatedWorkspace({
         setUserAppFeatures(result.features);
       } else {
         // 契约约定：新路由 404 或不可用时绝不把 404 当作团队已启用。
-        setUserAppFeatures({
-          teams: false,
-          personalization: true,
-          cloudDrive: true,
-          scheduledTasks: true,
-          skillCenter: true,
-        });
+        setUserAppFeatures(CONSERVATIVE_USER_APP_FEATURES);
       }
     } catch {
       // 网络抖动时保留上次已确认的功能状态，不误删用户当前视图。

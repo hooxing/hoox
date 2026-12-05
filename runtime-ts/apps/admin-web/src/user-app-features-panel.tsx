@@ -16,8 +16,9 @@ import {
   isFeatureSettingsConflict,
   type SaveUserAppFeatureSettingsRequest,
   type TeamCreatorCandidateDto,
-  type UserAppFeatures,
+  USER_APP_FEATURE_LABELS,
   type UserAppFeatureSettingsDto,
+  type UserAppFeatures,
 } from "./user-app-api.js";
 
 const SECONDARY_FEATURES: readonly {
@@ -29,7 +30,7 @@ const SECONDARY_FEATURES: readonly {
 }[] = [
   {
     key: "personalization",
-    title: "个性化",
+    title: USER_APP_FEATURE_LABELS.personalization,
     icon: <ControlOutlined />,
     onDescription: "允许用户配置个人偏好（开启团队时可配置团队偏好），并在后续对话中自动生效。",
     offDescription:
@@ -37,7 +38,7 @@ const SECONDARY_FEATURES: readonly {
   },
   {
     key: "cloudDrive",
-    title: "云盘",
+    title: USER_APP_FEATURE_LABELS.cloudDrive,
     icon: <CloudOutlined />,
     onDescription: "允许用户在云盘中浏览、检索与导入跨对话的历史文件与交付物。",
     offDescription:
@@ -45,7 +46,7 @@ const SECONDARY_FEATURES: readonly {
   },
   {
     key: "scheduledTasks",
-    title: "定时任务",
+    title: USER_APP_FEATURE_LABELS.scheduledTasks,
     icon: <CalendarOutlined />,
     onDescription: "允许用户创建按计划自动执行的定时任务。",
     offDescription:
@@ -53,7 +54,7 @@ const SECONDARY_FEATURES: readonly {
   },
   {
     key: "skillCenter",
-    title: "技能中心",
+    title: USER_APP_FEATURE_LABELS.skillCenter,
     icon: <AppstoreOutlined />,
     onDescription: "允许用户在技能中心浏览、安装与管理技能。",
     offDescription:
@@ -302,7 +303,7 @@ export function UserAppFeaturesPanel({
               </span>
               <div className="user-app-feature-copy">
                 <div className="user-app-feature-title-row">
-                  <strong>团队</strong>
+                  <strong>{USER_APP_FEATURE_LABELS.teams}</strong>
                   <Tag color={features.teams ? "success" : "warning"}>
                     {features.teams ? "已开启" : "已关闭"}
                   </Tag>

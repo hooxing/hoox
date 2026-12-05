@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, type PersonalPersonalization } from "./api.js";
 
 export interface PersonalizationApi {
@@ -11,14 +11,19 @@ export interface PersonalizationApi {
   }): Promise<PersonalPersonalization>;
 }
 
-const MAX_CHARACTERS = 2_000;
-const MAX_BYTES = 8 * 1_024;
+export const PERSONALIZATION_MAX_CHARACTERS = 2_000;
+export const PERSONALIZATION_MAX_BYTES = 8 * 1_024;
 
 export function personalizationSize(content: string) {
   return Object.freeze({
     characters: Array.from(content).length,
     bytes: new TextEncoder().encode(content).byteLength,
   });
+}
+
+/** 字符数与 UTF-8 字节数任一超限即拒绝保存；个人与团队偏好共用同一上限。 */
+export function isPersonalizationTooLarge(size: ReturnType<typeof personalizationSize>): boolean {
+  return size.characters > PERSONALIZATION_MAX_CHARACTERS || size.bytes > PERSONALIZATION_MAX_BYTES;
 }
 
 export function PersonalizationDialog({
@@ -37,7 +42,7 @@ export function PersonalizationDialog({
   const [error, setError] = useState<string>();
   const dialogRef = useRef<HTMLElement>(null);
   const size = personalizationSize(content);
-  const tooLarge = size.characters > MAX_CHARACTERS || size.bytes > MAX_BYTES;
+  const tooLarge = isPersonalizationTooLarge(size);
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -152,8 +157,9 @@ export function PersonalizationDialog({
               />
             </label>
             <div className={`personalization-count ${tooLarge ? "invalid" : ""}`}>
-              {size.characters} / {MAX_CHARACTERS} 字符
-              {size.bytes > MAX_BYTES && `，UTF-8 内容超过 ${MAX_BYTES} 字节`}
+              {size.characters} / {PERSONALIZATION_MAX_CHARACTERS} 字符
+              {size.bytes > PERSONALIZATION_MAX_BYTES &&
+                `，UTF-8 内容超过 ${PERSONALIZATION_MAX_BYTES} 字节`}
             </div>
             {hasTeams && (
               <label className="personalization-team-toggle">

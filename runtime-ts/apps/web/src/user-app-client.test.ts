@@ -1,5 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { RuntimeApi } from "./api.js";
+import {
+  CONSERVATIVE_USER_APP_FEATURES,
+  DEFAULT_USER_APP_FEATURES,
+  initialUserAppFeatures,
+} from "./user-app-client.js";
 
 const agent = {
   id: "agent_legal",
@@ -64,5 +71,30 @@ describe("自带用户端公开配置", () => {
     await expect(api.getPublicUserAppFeatures()).resolves.toEqual({ status: "unavailable" });
     await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 502 });
     await expect(api.getPublicUserAppFeatures()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("功能开关未确认时团队默认关闭，其余开关保持开启", () => {
+    expect(CONSERVATIVE_USER_APP_FEATURES).toEqual({
+      teams: false,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: true,
+      skillCenter: true,
+    });
+    expect(Object.isFrozen(CONSERVATIVE_USER_APP_FEATURES)).toBe(true);
+  });
+
+  it("首次读取前：存在功能接口时团队关闭，无接口时沿用全开默认值", () => {
+    expect(initialUserAppFeatures(true)).toEqual(CONSERVATIVE_USER_APP_FEATURES);
+    expect(initialUserAppFeatures(true).teams).toBe(false);
+    expect(initialUserAppFeatures(false)).toEqual(DEFAULT_USER_APP_FEATURES);
+    expect(initialUserAppFeatures(false).teams).toBe(true);
+  });
+
+  it("工作台必须通过 initialUserAppFeatures 决定初始开关，防止直接写回全开默认值", () => {
+    const main = readFileSync(join(import.meta.dirname, "main.tsx"), "utf8");
+    expect(main).toMatch(
+      /initialUserAppFeatures\(apiClient\.getPublicUserAppFeatures !== undefined\)/u,
+    );
   });
 });

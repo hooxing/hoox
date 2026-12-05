@@ -19,6 +19,26 @@ export const DEFAULT_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
   skillCenter: true,
 });
 
+/**
+ * 功能开关尚未确认（首次读取前，或接口不存在、不可用）时的保守状态：团队默认关闭，
+ * 避免把缺失的响应当作团队已启用；其余开关与既有默认一致。
+ */
+export const CONSERVATIVE_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
+  teams: false,
+  personalization: true,
+  cloudDrive: true,
+  scheduledTasks: true,
+  skillCenter: true,
+});
+
+/**
+ * 功能开关在首次读取前的初始状态：存在功能接口时采用保守值（团队关闭），
+ * 无该接口的旧运行时沿用全开默认值。
+ */
+export function initialUserAppFeatures(hasFeaturesEndpoint: boolean): UserAppFeatures {
+  return hasFeaturesEndpoint ? CONSERVATIVE_USER_APP_FEATURES : DEFAULT_USER_APP_FEATURES;
+}
+
 export type PublicUserAppFeaturesResult =
   | {
       readonly status: "ready";

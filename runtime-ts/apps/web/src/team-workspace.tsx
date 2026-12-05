@@ -39,8 +39,21 @@ import {
   type TeamPersonalization,
   type TeamSummary,
 } from "./api.js";
-import { personalizationSize } from "./personalization.js";
+import {
+  isPersonalizationTooLarge,
+  PERSONALIZATION_MAX_CHARACTERS,
+  personalizationSize,
+} from "./personalization.js";
 import { buildTeamInviteShareUrl } from "./site-route.js";
+import {
+  formatTeamDate,
+  MemberAvatar,
+  memberDisplayName,
+  teamErrorMessage,
+  teamMonogram,
+  teamRoleBadgeClass,
+  teamRoleLabel,
+} from "./team-display.js";
 
 export interface TeamWorkspaceApi {
   listTeams(): Promise<readonly TeamSummary[]>;
@@ -84,11 +97,18 @@ export interface TeamWorkspaceApi {
   ignoreTeamEmailInvitation?(inviteId: string): Promise<void>;
 }
 
-const TEAM_ROLE_LABELS: Readonly<Record<TeamSummary["role"], string>> = Object.freeze({
-  owner: "负责人",
-  admin: "管理员",
-  member: "成员",
-});
+/** 生效中的邀请按类型拆分；面板与管理弹窗共用，避免两处状态判定分叉。 */
+export function activeInvitationsOf(invitations: readonly TeamInvitationDto[]) {
+  return {
+    links: invitations.filter(
+      (item): item is Extract<TeamInvitationDto, { kind: "link" }> =>
+        item.kind === "link" && item.status === "active",
+    ),
+    emails: invitations.filter(
+      (item): item is TeamEmailInvitationDto => item.kind === "email" && item.status === "active",
+    ),
+  };
+}
 
 const EMAIL_DELIVERY_LABELS: Readonly<Record<TeamEmailInvitationDto["deliveryStatus"], string>> =
   Object.freeze({
@@ -98,114 +118,6 @@ const EMAIL_DELIVERY_LABELS: Readonly<Record<TeamEmailInvitationDto["deliverySta
     failed: "发送失败",
     unknown: "投递状态待确认",
   });
-
-export function teamRoleLabel(role: TeamSummary["role"]): string {
-  return TEAM_ROLE_LABELS[role];
-}
-
-export function teamRoleBadgeClass(role: TeamSummary["role"]): string {
-  if (role === "owner") return "team-badge is-owner";
-  if (role === "admin") return "team-badge is-admin";
-  return "team-badge is-member";
-}
-
-export function teamMonogram(name: string): string {
-  const first = Array.from(name.trim())[0];
-  return first ? first.toLocaleUpperCase() : "团";
-}
-
-/** 成员展示名只使用姓名或邮箱前缀，绝不向用户回显内部 userId。 */
-export function memberDisplayName(member: Pick<TeamMember, "displayName" | "email">): string {
-  const name = member.displayName?.trim();
-  if (name) return name;
-  const email = member.email?.trim();
-  if (email) {
-    const local = email.split("@")[0]?.trim();
-    if (local) return local;
-    return email;
-  }
-  return "未命名成员";
-}
-
-function avatarToneIndex(seed: string): number {
-  let hash = 0;
-  for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) % 6;
-  return (Math.abs(hash) % 6) + 1;
-}
-
-function isSafeAvatarRef(avatarRef: string | null | undefined): avatarRef is string {
-  if (!avatarRef) return false;
-  const trimmed = avatarRef.trim();
-  return (
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("data:image/") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://")
-  );
-}
-
-export function MemberAvatar({
-  displayName,
-  avatarRef,
-  size = "md",
-}: {
-  readonly displayName: string;
-  readonly avatarRef?: string | null | undefined;
-  readonly size?: "sm" | "md" | "lg";
-}) {
-  const [failedAvatarRef, setFailedAvatarRef] = useState<string>();
-  const tone = avatarToneIndex(displayName);
-  const sizeClass = size === "md" ? "" : ` is-${size}`;
-  if (isSafeAvatarRef(avatarRef) && failedAvatarRef !== avatarRef) {
-    return (
-      <span className={`team-avatar is-tone-${tone}${sizeClass}`}>
-        <img src={avatarRef} alt={displayName} onError={() => setFailedAvatarRef(avatarRef)} />
-      </span>
-    );
-  }
-  return (
-    <span className={`team-avatar is-tone-${tone}${sizeClass}`} aria-hidden="true">
-      {teamMonogram(displayName)}
-    </span>
-  );
-}
-
-export function formatTeamDate(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleDateString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
-export function teamErrorMessage(reason: unknown, fallback: string): string {
-  if (!(reason instanceof ApiError)) return fallback;
-  switch (reason.code) {
-    case "FEATURE_DISABLED":
-      return "团队功能当前未开启，请联系管理员。";
-    case "TEAM_CREATION_FORBIDDEN":
-      return "当前仅指定用户可创建团队，你仍可通过邀请加入已有团队。";
-    case "TEAM_CREATION_LIMIT_REACHED":
-      return "已达到每人最多创建团队数量上限，可先解散不再使用的团队后再新建。";
-    case "TEAM_MEMBER_LIMIT_REACHED":
-      return "团队成员数量已达上限，暂时无法邀请或加入新成员。";
-    case "TEAM_LAST_OWNER":
-      return "你是当前唯一的负责人，请先指定其他负责人，或改为解散团队。";
-    case "TEAM_EMAIL_INVITES_UNAVAILABLE":
-      return "发信服务尚未配置或暂不可用，请改用邀请链接或联系管理员配置 SMTP。";
-    case "TEAM_INVITATION_EXPIRED":
-      return "该邀请已超过 7 天有效期，请重新发起邀请。";
-    case "TEAM_INVITATION_REVOKED":
-      return "该邀请已被撤销或作废。";
-    case "RATE_LIMITED":
-      return "操作过于频繁，请稍后再试。";
-    default:
-      // 未知或基础设施错误统一使用本地兜底文案，不透出服务端内部错误信息。
-      return fallback;
-  }
-}
 
 async function copyToClipboard(text: string): Promise<boolean> {
   if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
@@ -330,19 +242,8 @@ export function TeamInvitePanel({
     }
   }, [canInviteAdmin]);
 
-  const activeLinks = useMemo(
-    () =>
-      invitations.filter(
-        (item): item is Extract<TeamInvitationDto, { kind: "link" }> =>
-          item.kind === "link" && item.status === "active",
-      ),
-    [invitations],
-  );
-  const activeEmails = useMemo(
-    () =>
-      invitations.filter(
-        (item): item is TeamEmailInvitationDto => item.kind === "email" && item.status === "active",
-      ),
+  const { links: activeLinks, emails: activeEmails } = useMemo(
+    () => activeInvitationsOf(invitations),
     [invitations],
   );
 
@@ -1233,25 +1134,13 @@ export function TeamManagementDialog({
         ? `成员 ${members.length} / ${maxMembersPerTeam}（已满）`
         : `成员 ${members.length} / ${maxMembersPerTeam}`;
 
-  const activeLinks = useMemo(
-    () =>
-      invitations.filter(
-        (item): item is Extract<TeamInvitationDto, { kind: "link" }> =>
-          item.kind === "link" && item.status === "active",
-      ),
-    [invitations],
-  );
-  const activeEmails = useMemo(
-    () =>
-      invitations.filter(
-        (item): item is TeamEmailInvitationDto => item.kind === "email" && item.status === "active",
-      ),
+  const { links: activeLinks, emails: activeEmails } = useMemo(
+    () => activeInvitationsOf(invitations),
     [invitations],
   );
 
   const personalizationLimit = personalizationSize(personalizationContent);
-  const personalizationTooLarge =
-    personalizationLimit.characters > 2_000 || personalizationLimit.bytes > 8 * 1_024;
+  const personalizationTooLarge = isPersonalizationTooLarge(personalizationLimit);
   const personalizationUnchanged =
     personalization !== undefined && personalizationContent === personalization.content;
 
@@ -1714,7 +1603,7 @@ export function TeamManagementDialog({
                 />
                 <div className="team-preference-actions">
                   <small className={personalizationTooLarge ? "invalid" : undefined}>
-                    {personalizationLimit.characters} / 2000 字符
+                    {personalizationLimit.characters} / {PERSONALIZATION_MAX_CHARACTERS} 字符
                   </small>
                   {personalization?.canEdit ? (
                     <button

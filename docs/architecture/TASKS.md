@@ -38,7 +38,12 @@
 | F05 · 待评估（前端分片） | 安装与登录页 `admin-access.tsx` 的 `request` 与 API 类错误映射不同，文案面向首次登录 | 统一／保留 → 暂保留，待确认安装页文案是否允许统一 | 安全提示文案；低/低 |
 | F06 · 待主人确认（前端分片） | 后台 `formatBytes` 固定一位小数并显示 KiB／MiB；用户端 `formatArtifactSize` 显示 KB／MB，位数随大小变化 | 维持原样／统一可见契约 → 两者不等价；是否统一由设计确认，暂不建共享包 | 跨应用且改变文案，详见下方五问 |
 | F07 · 完成（扫描结论，前端分片） | 用户端 `formatDate` 与管理端时间格式语义不同（只显示月日、非法值抛错）；`accountErrorMessage` 只有用户端一处定义，无同语义副本；两应用 knip 扫描得 27 个未用函数／常量导出（4 个定义后无引用）、28 个未用类型导出、3 个未用依赖，另有 2 个 knip 误报文件 | 逐项核对后不合并，无价值明确项，本批不改代码 → 候选分别记入 F09–F12 | 低/低，详见下方五问 |
-| F08 · 等 #176 合并（前端分片） | 团队、邀请、功能开关相关前端文件 | 本轮不碰 → 等 #176 合并后重建基线 | 高/中 |
+| F08 · 完成（前端分片） | 团队、邀请、功能开关前端存在同语义重复：邀请失败码映射两处、团队邀请“生效中”筛选两处、个性化长度上限在团队页硬编码、功能开关失败关闭默认值三处、管理端五项开关名称两处、管理端 409 冲突判定两份；团队展示函数由账号菜单与邀请页依赖工作台组件模块 | 逐条核对真实调用方后，只做外观零变化的收口：新增 `team-display.tsx` 承载团队纯展示规则，`account-access`、邀请页改从它导入；抽取上述各处共享函数或常量，删除旧副本；死类型 `UserAppSettingsApiContract` 删除。未改 API 契约、认证与权限判定、可见文字及样式；候选登记为 F16–F20 | 行为基线与防回归契约测试已补；低/低，详见下方五问；[PR #220](https://github.com/hooxing/hoox/pull/220) |
+| F16 · 价值不明（需设计稿，前端分片） | `TeamInvitePanel`（自 L190 起，生效中链接列表自 L489、邮箱列表自 L580）与 `TeamManagementDialog`（自 L1011 起，对应行结构约 L1490–1560）各渲染一份近似的“生效中邀请链接／邮箱邀请”行结构 | 保留两份／抽取行组件 → 保留；抽取会改变 DOM 结构与按钮顺序，需设计稿或视觉回归确认 | 中/中 |
+| F17 · 价值不明（前端分片） | 剪贴板写入：用户端 `team-workspace.tsx` 的 `copyToClipboard` 返回布尔并驱动“已复制”，管理端 `user-app-settings.tsx` 与四个页面直接调用且静默失败，语义不同 | 保留各处／跨应用共享 → 保留；共享需要新的归属位置，本批不建包 | 低/低 |
+| F18 · 价值不明（前端分片） | Skill 版本短号规则在用户端 `skill-center.tsx` 的 `displaySkillVersion` 与管理端 `skill-version-format.ts` 的 `formatSkillVersionLabel` 中逐行相同，仅空值降级不同（前者无空值分支） | 保留两份／抽到共享位置 → 保留；`@hoox/protocol` 不承载展示规则，建包不在本批范围 | 低/低 |
+| F19 · 价值不明（前端分片） | 团队、邀请、功能开关相关导出中，`TeamInvitePanel`、`TeamInviteDialog`、`TeamSettingsTab`、`TeamCloudDriveSource`、`historyFileKey`、`HistoryFileListOptions`、`HistoryFileTask`、`SkillCenterDialogProps`、`AutomationCenterDialogProps`、`CustomOidcUpdateInput`、`DEFAULT_TEAM_POLICY`、`DEFAULT_ADMIN_USER_APP_FEATURES`、`USER_APP_FEATURE_CONFLICT_ERROR_CODE`、`SkillMetadataPrefill`、`SkillVersionLabelEntry`、`SkillSubmissionViewPageDto` 仅本文件或同模块内部使用；`CloudDrivePanel`、`CUSTOM_OIDC_CALLBACK_PATH`、`prefillFromSkillMarkdown`、`formatSkillVersionLabel` 仅测试引用 | 去掉导出／保留 → 保留，沿用 F10 判断：去 `export` 不影响运行或维护 | 低/低 |
+| F20 · 价值不明（前端分片） | 团队错误码字符串（`FEATURE_DISABLED`、`TEAM_MEMBER_LIMIT_REACHED` 等）分散在 `team-display.tsx`、`team-invite-page.tsx`、`main.tsx`、`team-workspace.tsx` 的 `ApiError.code` 比较中 | 集中常量／保留字面量 → 保留；只改可读性，无漂移证据 | 低/低 |
 | F09 · 待决定（需设计稿，前端分片） | 同一 `RunStatus` 的可见文字在两应用不一致：管理端 `runStatusLabels` 为「运行中／等待回答／成功／失败」，用户端 `statusLabel` 为「执行中／等待输入／已完成／执行失败」 | 统一文案／保留各端 → 保留，待设计确认 | 可见文字变化需产品确认；低/低 |
 | F10 · 完成（前端分片） | 管理端 `AgentPublishGateModal`（别名）、`formatBpsAsPercent`、`gateStateInfo` 与用户端 `canCreateThread` 在定义后无引用；其余约 23 个 knip 导出仍被本文件内部使用 | 删除或去掉导出／保留 → 删除 4 个死符号及其别名；23 个内部辅助保留原样（去导出无收益）；`AgentPublishModal` 本体仍被发布页引用，只删别名 | 外观与行为零变化，无测试或样式引用；低/低，详见下方五问 |
 | F11 · 价值不明（前端分片） | `apps/web/package.json` 直接声明 `remark-parse`、`unified`、`@types/mdast`，web 源码不引用（由 `chat-ui` 持有） | 删除声明并更新锁文件／保留 → 保留；不影响包体与运行，只减少声明 | 锁文件变动大于收益；低/低 |
@@ -384,3 +389,13 @@
 3. 代价：不再支持自动回滚到缺少统一后台或仍声明独立 `trajectory` 服务的历史 release。保留当前八服务同拓扑自动回滚、`--remove-orphans`、Nginx 内部路由隔离与旧 worker 排空、迁移状态保护（`HOOX_MIGRATIONS_APPLIED=0` 才允许回滚、`forward-repair-required` 阻断自动回滚并要求前向修复）、首次安装路径，以及 `/trajectory` 到 `/admin/runs` 的 308 重定向与 `trajectory` 保留桶名检查。
 4. 更省的办法：只改文档会继续维持多余的 `compose config --services` 支路和 `legacy-*` 夹具；保留廉价书签重定向避免删去后额外引入 404/隔离的 Nginx 部署集成维护成本。
 5. 不做的后果：回滚矩阵持续把当前不能生成的旧拓扑当作一等测试和分支维度。
+
+### F08 价值审查（团队、邀请与功能开关基线）
+
+1. 受益者与问题：维护团队页、邀请确认页与用户端功能开关的开发者。同一邀请失败码映射要在预览与接受两处改动；团队上限、生效中筛选和失败关闭默认值各有两份，改一处容易漏另一处；账号菜单与邀请页直接依赖 1800 行的工作台组件模块取三个展示函数。
+2. 依据：`git grep` 核实调用方。邀请失败码映射在 `team-invite-page.tsx` 的 `loadPreview` 与 `handleAccept` 各一条五分支链；个性化上限 2000 字符／8 KiB 在 `personalization.tsx` 与 `team-workspace.tsx` 各写一次；失败关闭的 `teams:false` 开关对象在 `main.tsx` 中出现两次；管理端五项开关名称在 `user-app-features-panel.tsx` 与 `user-app-settings.tsx` 中各写一次；`account-access.tsx` 与 `team-invite-page.tsx` 从 `team-workspace.tsx` 导入 `teamErrorMessage` 等函数。
+3. 代价与风险：改动集中在 14 个既有文件和 3 个新文件；主要风险是映射顺序、400 的分支归属及清理令牌时机。以既有测试加新增基线覆盖；不改 SQL、接口、认证或可见文字。
+4. 更省的办法：只补测试不改代码，留下两份映射；把映射提到共享包会扩大边界并改变 `@hoox/protocol` 的职责，不做。抽取为同文件函数和一份常量即可，展示函数移到同目录的纯模块而不建新目录。
+5. 不做的后果：功能与现状一致，但下一次修改邀请失败码或开关默认值时，预览与接受、主应用与降级路径仍可能分叉；账号菜单继续依赖工作台组件。
+
+结论：实施上述收口；F16–F20 只登记，不在本批改动。

@@ -36,6 +36,7 @@ import {
   publicUserAppUrl,
   readCustomOidcConfiguration,
   USER_APP_FALLBACK_AGENT_ID,
+  USER_APP_FEATURE_LABELS,
   type UserAppBoundAgentSummary,
   type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
@@ -520,11 +521,11 @@ export function UserAppSettingsPage({
     Number(effectiveFeatures.features.scheduledTasks) +
     Number(effectiveFeatures.features.skillCenter);
   const disabledFeatureNames = [
-    !effectiveFeatures.features.teams ? "团队" : null,
-    !effectiveFeatures.features.personalization ? "个性化" : null,
-    !effectiveFeatures.features.cloudDrive ? "云盘" : null,
-    !effectiveFeatures.features.scheduledTasks ? "定时任务" : null,
-    !effectiveFeatures.features.skillCenter ? "技能中心" : null,
+    !effectiveFeatures.features.teams ? USER_APP_FEATURE_LABELS.teams : null,
+    !effectiveFeatures.features.personalization ? USER_APP_FEATURE_LABELS.personalization : null,
+    !effectiveFeatures.features.cloudDrive ? USER_APP_FEATURE_LABELS.cloudDrive : null,
+    !effectiveFeatures.features.scheduledTasks ? USER_APP_FEATURE_LABELS.scheduledTasks : null,
+    !effectiveFeatures.features.skillCenter ? USER_APP_FEATURE_LABELS.skillCenter : null,
   ].filter((name): name is string => name !== null);
   const agentItems = agentsData?.items ?? [];
   const publishedAgents = useMemo(

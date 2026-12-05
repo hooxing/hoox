@@ -1,9 +1,3 @@
-import {
-  isPublicUserApp,
-  isRunEventPage,
-  isUserAppFeatures,
-  THREAD_RESOURCE_MISSING_HEADER,
-} from "@hoox/protocol";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -14,6 +8,12 @@ import type {
   TeamInvitationProof,
   TeamInviteRole,
   UserAppFeatures,
+} from "@hoox/protocol";
+import {
+  isPublicUserApp,
+  isRunEventPage,
+  isUserAppFeatures,
+  THREAD_RESOURCE_MISSING_HEADER,
 } from "@hoox/protocol";
 import { readServerEvents } from "./server-events.js";
 import {
@@ -384,6 +384,14 @@ function asArray(value: unknown): readonly unknown[] {
     return Array.isArray(items) ? items : [];
   }
   return [];
+}
+
+/** 团队邀请列表的游标分页参数；未传入的键不出现在查询串中。 */
+function pageQuerySuffix(options: { readonly cursor?: string; readonly limit?: number }): string {
+  const query = new URLSearchParams();
+  if (options.cursor !== undefined) query.set("cursor", options.cursor);
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  return query.size === 0 ? "" : `?${query.toString()}`;
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -785,12 +793,8 @@ export class RuntimeApi {
     teamId: string,
     options: { readonly cursor?: string; readonly limit?: number } = {},
   ): Promise<TeamInvitationPage> {
-    const query = new URLSearchParams();
-    if (options.cursor !== undefined) query.set("cursor", options.cursor);
-    if (options.limit !== undefined) query.set("limit", String(options.limit));
-    const suffix = query.size === 0 ? "" : `?${query.toString()}`;
     return this.request(
-      `/v1/teams/${encodeURIComponent(teamId)}/invitations${suffix}`,
+      `/v1/teams/${encodeURIComponent(teamId)}/invitations${pageQuerySuffix(options)}`,
       { cache: "no-store" },
       teamId,
     );
@@ -830,11 +834,11 @@ export class RuntimeApi {
   listPendingTeamInvitations(
     options: { readonly cursor?: string; readonly limit?: number } = {},
   ): Promise<PendingTeamInvitationPage> {
-    const query = new URLSearchParams();
-    if (options.cursor !== undefined) query.set("cursor", options.cursor);
-    if (options.limit !== undefined) query.set("limit", String(options.limit));
-    const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-    return this.request(`/v1/me/team-invitations${suffix}`, { cache: "no-store" }, null);
+    return this.request(
+      `/v1/me/team-invitations${pageQuerySuffix(options)}`,
+      { cache: "no-store" },
+      null,
+    );
   }
 
   previewTeamInvitation(proof: TeamInvitationProof): Promise<TeamInvitationPreviewDto> {

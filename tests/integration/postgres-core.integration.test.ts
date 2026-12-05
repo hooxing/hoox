@@ -995,6 +995,33 @@ async function asTenant<T>(
   return withTenantTransaction(pool, { tenantId: tenant, userId: user }, operation);
 }
 
+async function agentLifecycleFixture(suffix: string) {
+  const target = await createIsolatedMigrationTarget(suffix);
+  const { schema, adminControlRole } = target.context;
+  const controlUrl = new URL(target.connectionString);
+  controlUrl.username = adminControlRole;
+  const adminControlPool = createPostgresPool({ connectionString: controlUrl.toString(), schema });
+  const runtimePool = createPostgresPool({
+    connectionString: target.runtimeConnectionString,
+    schema,
+  });
+  onTestFinished(async () => {
+    await Promise.all([adminControlPool.end(), runtimePool.end()]);
+    await target.close();
+  });
+  const migrations = await migrateUp(target.pool, target.context);
+  const repositories = new PgCoreRepositories(runtimePool);
+  return {
+    migrationTarget: target,
+    migrations,
+    schema,
+    adminControlRole,
+    adminControlPool,
+    runtimePool,
+    repositories,
+  };
+}
+
 async function webhookIsolatedPools(target: IsolatedMigrationTarget) {
   const teamUrl = new URL(target.webhookDispatcherConnectionString);
   teamUrl.username = target.context.teamCoordinatorRole;
@@ -5682,8 +5709,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("已撤销 Agent 只能显式恢复，恢复与撤销共享版本栅栏", async () => {
-    const operator = await createFixture("agent_restore_operator");
-    const viewer = await createFixture("agent_restore_viewer");
+    const fixture = await agentLifecycleFixture("agent_restore");
+    const { schema, adminControlRole, adminControlPool, runtimePool, repositories } = fixture;
+    const operator = await createFixture("agent_restore_operator", repositories);
+    const viewer = await createFixture("agent_restore_viewer", repositories);
     await administrativePool.query(
       `INSERT INTO "${schema}".platform_control_operators(user_id,role,status)
        VALUES($1,'operator','active'),($2,'viewer','active')`,
@@ -5691,7 +5720,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const repository = new PgAgentDefinitionRepository(adminControlPool);
     const runtime = new PgAgentDefinitionRepository(runtimePool);
-    const seed = await readDefaultAgentRevision();
+    const seed = await runtime.readRevisionById(
+      operator.tenant.id,
+      "agent_default_revision_platform_memory",
+    );
     if (!seed) throw new Error("缺少默认 Agent Revision");
     const definitionId = "agent_explicit_restore";
     const historical = "agent_explicit_restore_v1";
@@ -5871,12 +5903,31 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         message: expect.stringContaining("撤销"),
       });
     }
+    const migration = fixture.migrations.find(({ name }) => name === "agent_definition_restore");
+    if (!migration) throw new Error("缺少 Agent 恢复审计迁移");
+    await expect(
+      migrateDown(fixture.migrationTarget.pool, {
+        ...fixture.migrationTarget.context,
+        targetVersion: migration.version - 1,
+        allowDestructive: true,
+        environment: "test",
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION", cause: { code: "23514" } });
   });
 
   it("AgentDefinition 发布、撤销与 Thread 绑定 ACL", async () => {
-    const manager = await createFixture("agent_manager");
-    const other = await createFixture("agent_other_tenant");
-    const viewer = await createFixture("agent_viewer");
+    const {
+      migrationTarget,
+      schema,
+      adminControlRole,
+      adminControlPool,
+      runtimePool,
+      repositories,
+    } = await agentLifecycleFixture("agent_lifecycle_acl");
+    const migratorPool = migrationTarget.pool;
+    const manager = await createFixture("agent_manager", repositories);
+    const other = await createFixture("agent_other_tenant", repositories);
+    const viewer = await createFixture("agent_viewer", repositories);
     await administrativePool.query(
       `INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at)
        VALUES($1,$2,$3,$3,'Agent 管理者','scrypt-v1',decode(repeat('00',16),'hex'),decode(repeat('00',32),'hex'),now(),now())`,

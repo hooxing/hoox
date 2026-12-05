@@ -1101,6 +1101,63 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it.each([75, 77])("从迁移 %i 升级时撤销退役 Thread 表的遗留授权", async (cutoff) => {
+    const target = await createIsolatedMigrationTarget("retired_thread_acl");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-acl-"));
+    const { context, pool } = target;
+    const retiredPrivileges = async () =>
+      (
+        await pool.query(
+          `SELECT
+             has_table_privilege($1, 'thread_context_legacy_backfill_items', 'SELECT') AS team_read,
+             has_table_privilege($1, 'thread_context_legacy_anchors', 'SELECT') AS public_read,
+             has_column_privilege($2, 'thread_context_legacy_anchors', 'anchor_id', 'SELECT') AS worker_read,
+             has_table_privilege($1, 'team_member_directory', 'SELECT') AS current_read`,
+          [context.teamCoordinatorRole, context.workerCoordinatorRole],
+        )
+      ).rows[0];
+    try {
+      for (const migration of (await loadMigrations()).filter((item) => item.version <= cutoff)) {
+        for (const direction of ["up", "down"] as const) {
+          const name = `${String(migration.version).padStart(4, "0")}_${migration.name}.${direction}.sql`;
+          await copyFile(join(sourceMigrationDirectory, name), join(previous, name));
+        }
+      }
+      await migrateUp(pool, { ...context, directory: previous });
+      await pool.query(`
+        GRANT SELECT ON thread_context_legacy_backfill_items TO "${context.teamCoordinatorRole}";
+      `);
+      expect(await retiredPrivileges()).toMatchObject({ team_read: true, public_read: false });
+      await pool.query(`
+        GRANT SELECT (anchor_id) ON thread_context_legacy_anchors TO "${context.workerCoordinatorRole}";
+      `);
+      if (cutoff === 77)
+        await pool.query("GRANT SELECT ON thread_context_legacy_anchors TO PUBLIC");
+      expect(await retiredPrivileges()).toEqual({
+        team_read: true,
+        public_read: cutoff === 77,
+        worker_read: true,
+        current_read: true,
+      });
+      const upgraded = await migrateUpWithReport(pool, context);
+      expect(upgraded.appliedCount).toBe(78 - cutoff);
+      expect(upgraded.records.at(-1)).toMatchObject({ version: 78 });
+      expect(await retiredPrivileges()).toEqual({
+        team_read: false,
+        public_read: false,
+        worker_read: false,
+        current_read: true,
+      });
+      await expect(migrateUpWithReport(pool, context)).resolves.toEqual({
+        records: upgraded.records,
+        appliedCount: 0,
+      });
+    } finally {
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
   it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
     const target = await createIsolatedMigrationTarget("creator_name_acl");
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));

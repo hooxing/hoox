@@ -206,6 +206,8 @@
             "并发迁移串行化且 D1 与 A1 均落入受限 Schema",
             "规范摘要升级保留 Agent、工具和历史正文，清除旧回执并撤销旧许可",
             "历史 anchor 授权在升级与 bootstrap 后均撤销，保留连续性表权限",
+            "从迁移 75 升级时撤销退役 Thread 表的遗留授权",
+            "从迁移 77 升级时撤销退役 Thread 表的遗留授权",
             "checksum 同时绑定 down SQL，并拒绝孤立和重复版本",
             "Runtime 角色不安全时在任何迁移 DDL 之前失败",
             "up/down 在 Runtime 有 Schema CREATE 或数据库 TEMP 时不产生任何 DDL",

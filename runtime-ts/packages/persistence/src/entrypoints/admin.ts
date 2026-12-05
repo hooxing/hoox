@@ -14,7 +14,6 @@ export * from "../pg-evaluation.js";
 export { EvaluationImportForbidden } from "../pg-evaluation-import.js";
 export * from "../pg-evaluation-driver.js";
 export * from "../pg-external-tool-admin.js";
-export * from "../pg-external-tools.js";
 export * from "../pg-identity-configuration.js";
 export * from "../pg-integration-admin.js";
 export * from "../pg-sandbox-configuration.js";

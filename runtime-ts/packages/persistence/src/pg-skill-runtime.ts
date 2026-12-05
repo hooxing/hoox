@@ -47,14 +47,6 @@ class AgentSkillSnapshotUnavailableError extends PersistenceError {
   }
 }
 
-export async function readRunSkillSnapshot(
-  client: PoolClient,
-  tenantId: string,
-  runId: string,
-): Promise<RunSkillSnapshot> {
-  return (await readRunSkillSnapshotForExecution(client, tenantId, runId)).skills;
-}
-
 export async function readRunSkillSnapshotForExecution(
   client: PoolClient,
   tenantId: string,

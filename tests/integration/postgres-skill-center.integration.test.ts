@@ -27,7 +27,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-skill-publication.js";
 import {
   createRunSkillSnapshot,
-  readRunSkillSnapshot,
+  readRunSkillSnapshotForExecution,
 } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import {
   createPostgresPool,
@@ -1127,7 +1127,9 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
       }),
     );
     const before = await withTenantTransaction(runtime, scopeB, (client) =>
-      readRunSkillSnapshot(client, scopeB.tenantId, candidateRunId),
+      readRunSkillSnapshotForExecution(client, scopeB.tenantId, candidateRunId).then(
+        (result) => result.skills,
+      ),
     );
     expect(before).toMatchObject({
       items: [{ invocationName: "shared-name", skillVersion: "1.0.0" }],
@@ -1145,7 +1147,9 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
       }),
     ).toMatchObject({ outcome: "updated" });
     const after = await withTenantTransaction(runtime, scopeB, (client) =>
-      readRunSkillSnapshot(client, scopeB.tenantId, candidateRunId),
+      readRunSkillSnapshotForExecution(client, scopeB.tenantId, candidateRunId).then(
+        (result) => result.skills,
+      ),
     );
     expect(after).toEqual(before);
   });
@@ -1175,7 +1179,9 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
     );
     expect(
       await withTenantTransaction(runtime, teamScope, (client) =>
-        readRunSkillSnapshot(client, teamScope.tenantId, candidateRunId),
+        readRunSkillSnapshotForExecution(client, teamScope.tenantId, candidateRunId).then(
+          (result) => result.skills,
+        ),
       ),
     ).toMatchObject({
       items: [

@@ -97,6 +97,22 @@ describe("生产源码零引用导出契约", () => {
     ]);
   });
 
+  it("白名单项指向已删除的定义时失败（防止白名单腐烂）", () => {
+    expect(
+      findIssues(
+        [
+          production(
+            "runtime-ts/packages/a/src/a.ts",
+            "export const other = 1;\nconsole.log(other);\n",
+          ),
+        ],
+        [{ path: "runtime-ts/packages/a/src/a.ts", name: "removed", reason: "已删除" }],
+      ),
+    ).toEqual([
+      "白名单项已失效：runtime-ts/packages/a/src/a.ts 的 removed 不再违反导出门禁，请移除该项",
+    ]);
+  });
+
   it("白名单项必须写明理由", () => {
     expect(
       findIssues(

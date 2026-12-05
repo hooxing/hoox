@@ -48,6 +48,18 @@ describe("服务进程统一启动编排", () => {
     expect(console.info).not.toHaveBeenCalled();
   });
 
+  it("未就绪但没有任何失败检查时不得报告已启动", async () => {
+    const close = vi.fn(async () => undefined);
+    await runServiceProcessMain({
+      label: "API 生产进程",
+      tolerableNotReadyChecks: ["sandbox"],
+      start: async () => running({ status: "not_ready", failedChecks: [] }, close),
+    });
+    expect(close).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(1);
+    expect(console.info).not.toHaveBeenCalled();
+  });
+
   it("只有容忍清单内的检查未就绪时保持运行并输出等待说明", async () => {
     const close = vi.fn(async () => undefined);
     await runServiceProcessMain({

@@ -66,3 +66,43 @@ describe.each([
     expect(console.error).toHaveBeenCalledExactlyOnceWith(`Scheduler ${label}进程启动失败`);
   });
 });
+
+describe.each([
+  ["development", "开发"],
+  ["production", "生产"],
+])("Scheduler %s 就绪编排", (runtimeEnvironment, label) => {
+  beforeEach(() => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+
+  async function runMain() {
+    selectEnvironment.mockReturnValue({ RUNTIME_ENV: runtimeEnvironment });
+    if (runtimeEnvironment === "development") await import("./development-main.js");
+    else await import("./production-main.js");
+  }
+
+  it("仅沙箱 Provider 未就绪时保持运行并输出等待说明", async () => {
+    const close = vi.fn(async () => undefined);
+    startProcess.mockResolvedValue({
+      readiness: async () => ({ status: "not_ready", failedChecks: ["sandbox-providers"] }),
+      close,
+    });
+    await runMain();
+    expect(close).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+    expect(console.info).toHaveBeenNthCalledWith(1, "Scheduler 等待沙箱配置；保存配置后自动就绪");
+    expect(console.info).toHaveBeenNthCalledWith(2, `Scheduler ${label}进程已启动`);
+  });
+
+  it("其他检查未就绪时关闭进程并以失败退出", async () => {
+    const close = vi.fn(async () => undefined);
+    startProcess.mockResolvedValue({
+      readiness: async () => ({ status: "not_ready", failedChecks: ["database"] }),
+      close,
+    });
+    await runMain();
+    expect(close).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(`Scheduler ${label}进程启动失败`);
+  });
+});

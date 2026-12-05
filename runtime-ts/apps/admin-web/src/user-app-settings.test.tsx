@@ -453,6 +453,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
       readAgentRevision: vi.fn(async () => legalRevision),
       createAgentDefinition: vi.fn(),
       saveAgentRevision: vi.fn(),
+      restoreAgentDefinition: vi.fn(),
       deactivateAgentDefinition: vi.fn(async () => {
         throw new AdminApiError(
           "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。",

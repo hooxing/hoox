@@ -1522,6 +1522,7 @@ function AgentDefinitionsRoute({
       ? rawTab
       : undefined;
   const initialRevisionId = searchParams.get("revisionId") ?? undefined;
+  const initialOpenRestore = searchParams.get("action") === "restore";
   const loadAgentMetrics =
     typeof controlApi.agentMetrics === "function"
       ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
@@ -1545,6 +1546,7 @@ function AgentDefinitionsRoute({
               id: definitionId ?? "",
               ...(initialTab ? { initialTab } : {}),
               ...(initialRevisionId ? { initialRevisionId } : {}),
+              ...(initialOpenRestore ? { initialOpenRestore: true } : {}),
             }
           : { kind }
       }
@@ -1556,9 +1558,17 @@ function AgentDefinitionsRoute({
       onOpenUserAppSettings={() => navigate("/user-app")}
       {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
-      onOpen={(id) =>
-        navigate(id === undefined ? `${base}/draft/new` : `${base}/${encodeURIComponent(id)}`)
-      }
+      onOpen={(id, options) => {
+        if (id === undefined) {
+          navigate(`${base}/draft/new`);
+          return;
+        }
+        const params = new URLSearchParams();
+        if (options?.tab) params.set("tab", options.tab);
+        if (options?.action) params.set("action", options.action);
+        const query = params.toString();
+        navigate(`${base}/${encodeURIComponent(id)}${query ? `?${query}` : ""}`);
+      }}
       onOpenPlayground={() => navigate("/playground")}
       onOpenSuite={(suiteId, options) => {
         const query = buildEvaluationContextQuery({

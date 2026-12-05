@@ -1,13 +1,9 @@
 // Resource 文件系统数据面与历史入口的 Sandbox 探测；失败只产出脱敏类别，不泄漏路径或输出。
+import { findLatestAttachmentFactSection } from "@hoox/resource";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { UserInputAttachmentReference } from "./ports.js";
 
 export const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
-
-export const ATTACHMENT_FACT_MARKERS = Object.freeze([
-  "\n\n# 用户在本轮提供的文件\n",
-  "\n\n# 用户在本轮上传的文件\n",
-]);
 
 export type ResourceFilesystemProbeResult =
   | { readonly outcome: "ready" }
@@ -19,13 +15,11 @@ export function directAttachmentProbePaths(
   attachments: readonly UserInputAttachmentReference[],
 ): readonly string[] {
   if (attachments.length === 0) return Object.freeze([]);
-  const markerIndex = Math.max(
-    ...ATTACHMENT_FACT_MARKERS.map((marker) => input.lastIndexOf(marker)),
-  );
+  const section = findLatestAttachmentFactSection(input);
   // 老 Run 只有附件 ID、没有 API 追加的结构化路径事实；兼容读取，但不能猜测文件名。
-  if (markerIndex < 0) return Object.freeze([]);
+  if (section === undefined) return Object.freeze([]);
   const candidates: string[] = [];
-  for (const line of input.slice(markerIndex).split("\n")) {
+  for (const line of input.slice(section.factsStart).split("\n")) {
     if (!line.startsWith("- ")) continue;
     try {
       const fact: unknown = JSON.parse(line.slice(2));

@@ -175,26 +175,27 @@ export class ResourceAttachmentResolver implements ResourceAttachmentResolverPor
 const attachmentFactMarker = "\n\n# 用户在本轮提供的文件\n";
 const legacyAttachmentFactMarker = "\n\n# 用户在本轮上传的文件\n";
 
-function latestAttachmentFactSection(
+/** 定位最新附件事实段，不校验段内路径、归属或版本。 */
+export function findLatestAttachmentFactSection(
   prompt: string,
-): Readonly<{ readonly index: number; readonly marker: string }> | undefined {
+): { readonly start: number; readonly factsStart: number } | undefined {
   const currentIndex = prompt.lastIndexOf(attachmentFactMarker);
   const legacyIndex = prompt.lastIndexOf(legacyAttachmentFactMarker);
   if (currentIndex < 0 && legacyIndex < 0) return undefined;
   return currentIndex >= legacyIndex
-    ? { index: currentIndex, marker: attachmentFactMarker }
-    : { index: legacyIndex, marker: legacyAttachmentFactMarker };
+    ? { start: currentIndex, factsStart: currentIndex + attachmentFactMarker.length }
+    : { start: legacyIndex, factsStart: legacyIndex + legacyAttachmentFactMarker.length };
 }
 
 /** 从 Runtime 追加的文件事实恢复不可变 Resource 引用；非法或重复行直接忽略。 */
 export function attachmentReferencesFromUserPrompt(
   prompt: string,
 ): readonly ResourceAttachmentReference[] {
-  const section = latestAttachmentFactSection(prompt);
+  const section = findLatestAttachmentFactSection(prompt);
   if (section === undefined) return Object.freeze([]);
   const references: ResourceAttachmentReference[] = [];
   const seen = new Set<string>();
-  for (const line of prompt.slice(section.index + section.marker.length).split(/\r?\n/u)) {
+  for (const line of prompt.slice(section.factsStart).split(/\r?\n/u)) {
     const encoded = line.replace(/^\s*-\s*/u, "").trim();
     if (encoded.length === 0) continue;
     let fact: unknown;
@@ -236,8 +237,8 @@ export function appendAttachmentsToLatestUserPrompt(
 
 /** API 对话投影隐藏 Runtime 追加的附件事实，模型侧持久历史仍保留完整最新 user turn。 */
 export function stripAttachmentsFromUserFacingPrompt(prompt: string): string {
-  const section = latestAttachmentFactSection(prompt);
-  return section === undefined ? prompt : prompt.slice(0, section.index);
+  const section = findLatestAttachmentFactSection(prompt);
+  return section === undefined ? prompt : prompt.slice(0, section.start);
 }
 
 export function resourceFilesystemPath(

@@ -27,6 +27,7 @@ import {
 } from "@hoox/protocol";
 import {
   DEFAULT_SKILL_PUBLICATION_COMPATIBILITY,
+  isSkillPortOutcomeUnknown,
   type SkillPublicationService,
   SkillServiceError,
 } from "@hoox/skill";
@@ -287,6 +288,7 @@ type FailureKind =
   | "conflict"
   | "unsupported_media_type"
   | "dependency_unavailable"
+  | "transaction_outcome_unknown"
   | "internal";
 
 class AdminApiFailure extends Error {
@@ -334,6 +336,7 @@ function failureResponse(request: FastifyRequest, failure: FailureKind) {
     conflict: 409,
     unsupported_media_type: 415,
     dependency_unavailable: 503,
+    transaction_outcome_unknown: 500,
     internal: 500,
   } as const;
   return {
@@ -350,6 +353,7 @@ async function sendFailure(
   let failure: FailureKind = "internal";
   if (error instanceof AdminApiFailure) failure = error.kind;
   else if (error instanceof SkillServiceError) failure = skillFailure(error);
+  else if (isSkillPortOutcomeUnknown(error)) failure = "transaction_outcome_unknown";
   else if (isFastifyBadRequest(error)) failure = "bad_request";
   else if (errorCode(error) === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
     failure = "unsupported_media_type";

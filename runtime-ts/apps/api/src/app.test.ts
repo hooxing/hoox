@@ -29,6 +29,7 @@ import { type BlobStore, BlobStoreError, sha256Hex } from "@hoox/persistence/blo
 import {
   type ArchiveThreadCommandPort,
   type CoreRepositories,
+  createApiPersistenceRuntime,
   PersistenceError,
   TransactionCommitUnknownError,
   withTenantTransaction,
@@ -2807,6 +2808,70 @@ describe("Fastify API 契约", () => {
       ],
       hasClientToolHistory: true,
     });
+  });
+
+  it.each([
+    { enabled: false, status: 403, code: "FEATURE_DISABLED" },
+    { enabled: true, status: 500, code: "TRANSACTION_OUTCOME_UNKNOWN" },
+  ])("Skill 安装从 PostgreSQL 仓储到 HTTP 边界保留 $code", async ({ enabled, status, code }) => {
+    const persistence = createApiPersistenceRuntime({
+      connectionString: "postgres://placeholder:placeholder@localhost/fixture",
+    });
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM user_app_skill_center_write_gate")) {
+        return { rows: [{ enabled }], rowCount: 1 };
+      }
+      if (sql.includes("FROM memberships")) return { rows: [{}], rowCount: 1 };
+      if (sql.includes("SELECT skill.id AS skill_id")) {
+        return { rows: [{ skill_id: "skill_review", skill_version: "1.2.3" }], rowCount: 1 };
+      }
+      if (sql.includes("FROM tenant_skill_installations installation")) {
+        return {
+          rows: [
+            {
+              canonical_key: "code-review",
+              display_name: "代码审阅",
+              publisher: "Cube",
+              description: "检查代码变更",
+              skill_version: "1.2.3",
+              invocation_name: "review",
+              status: "enabled",
+              version_token: "0",
+              installed_at: baseTime,
+              updated_at: baseTime,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql === "COMMIT") {
+        throw Object.assign(new Error("内部连接诊断"), { code: "ECONNRESET" });
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const connect = vi.spyOn(persistence.identityDatabase, "connect");
+    connect.mockResolvedValue({ query, release: vi.fn() } as never);
+    const { app } = fixture({ skillCenter: new SkillCenterService(persistence.skillCenter) });
+    openApps.push(app);
+    try {
+      const response = await app.inject({
+        method: "PUT",
+        url: "/v1/me/skills/code-review",
+        headers: { authorization: "Bearer token-a", "idempotency-key": "install-review-0001" },
+        payload: { version: "recommended", invocationName: "review" },
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json().error).toMatchObject({ code, retryable: false });
+      expect(response.body).not.toContain("内部连接诊断");
+      const statements = query.mock.calls.map(([sql]) => sql);
+      expect(
+        statements.filter((sql) => sql.startsWith("INSERT INTO tenant_skill_installations")),
+      ).toHaveLength(enabled ? 1 : 0);
+      expect(statements.filter((sql) => sql === "COMMIT")).toHaveLength(enabled ? 1 : 0);
+      expect(connect).toHaveBeenCalledOnce();
+    } finally {
+      await persistence.close();
+    }
   });
 
   it("技能中心按当前 Tenant 隔离安装，并以同一幂等键稳定回放", async () => {

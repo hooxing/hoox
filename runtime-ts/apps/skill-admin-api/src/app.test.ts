@@ -11,7 +11,7 @@ import {
 } from "@hoox/skill";
 import { createConnection } from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerSkillAdminApiRoutes } from "./app.js";
 
 async function sendRepeatedAuthorization(
@@ -447,6 +447,33 @@ describe("Skill 管理 API", () => {
     });
     expect(forbidden.statusCode).toBe(404);
     await app.close();
+  });
+
+  it("创建发布申请经领域服务保留提交结果未知，且不返回内部消息", async () => {
+    const { app, port } = fixture();
+    const create = vi.spyOn(port, "create").mockRejectedValueOnce(
+      Object.assign(new Error("内部持久化诊断"), {
+        name: "PersistenceError",
+        code: "OUTCOME_UNKNOWN",
+      }),
+    );
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/admin/skill-submissions",
+        headers: { authorization: "Bearer admin", "idempotency-key": "skill-admin-create-unknown" },
+        payload: createPayload,
+      });
+      expect(response.statusCode).toBe(500);
+      expect(response.json().error).toMatchObject({
+        code: "TRANSACTION_OUTCOME_UNKNOWN",
+        retryable: false,
+      });
+      expect(response.body).not.toContain("内部持久化诊断");
+      expect(create).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
   });
 
   it("拒绝重复幂等头和超限正文，且不返回内部错误", async () => {

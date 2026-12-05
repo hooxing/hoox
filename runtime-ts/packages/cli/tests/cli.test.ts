@@ -204,6 +204,39 @@ describe("hoox 命令行", () => {
     expect(context.output.join("")).not.toContain(token);
   });
 
+  it("push 遇到提交未知的 500 信封时不自动重试，也不输出服务端内部消息", async () => {
+    const context = fixture();
+    context.fetcher.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "TRANSACTION_OUTCOME_UNKNOWN", message: token, retryable: false } },
+        { status: 500 },
+      ),
+    );
+    expect(await context.run(["push", "agent.yaml", "--json"])).toBe(4);
+    expect(context.fetcher).toHaveBeenCalledOnce();
+    expect(context.result()).toMatchObject({
+      error: {
+        kind: "service",
+        code: "TRANSACTION_OUTCOME_UNKNOWN",
+        message: "写入结果未知，请先核对后台草稿，不要直接重复推送",
+      },
+    });
+    expect(context.output.join("")).not.toContain(token);
+  });
+
+  it("依赖不可用信封显式禁止重试时不按 503 重放", async () => {
+    const context = fixture();
+    context.fetcher.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "DEPENDENCY_UNAVAILABLE", retryable: false } },
+        { status: 503 },
+      ),
+    );
+    expect(await context.run(["push", "agent.yaml", "--json"])).toBe(4);
+    expect(context.fetcher).toHaveBeenCalledOnce();
+    expect(context.result()).toMatchObject({ error: { kind: "service", code: "HTTP_ERROR" } });
+  });
+
   it("push 追加传递 generation，不发布且解析单个 Revision 响应", async () => {
     const context = fixture();
     context.fetcher.mockResolvedValue(envelope(draft, 201));

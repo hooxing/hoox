@@ -28,7 +28,7 @@ import {
   UserAppFeatureSettingsError,
   UserAppSettingsError,
 } from "@hoox/persistence/admin";
-import { PersistenceError } from "@hoox/persistence/postgres";
+import { PersistenceError, TransactionCommitUnknownError } from "@hoox/persistence/postgres";
 import {
   beijingPinoTimestamp,
   createRequestHeaderGuards,
@@ -252,14 +252,6 @@ export function createAdminControlApiApp(
     tokenPrincipals.set(request, principal);
   });
   app.setErrorHandler(async (error, request, reply) => {
-    if (error instanceof ExternalToolAdminError && error.code === "PUBLISH_RESULT_UNKNOWN") {
-      const envelope = createErrorEnvelope(String(request.id), {
-        kind: "transaction_outcome_unknown",
-      });
-      request.log.warn({ failure: "internal", requestId: request.id }, "后台控制面请求失败");
-      await reply.status(500).send(envelope);
-      return;
-    }
     const failure = failureKind(error, request);
     request.log.warn({ failure, requestId: request.id }, "后台控制面请求失败");
     const response = failureResponse(
@@ -991,6 +983,7 @@ type FailureKind =
   | "conflict"
   | "agent_bound_to_user_app"
   | "dependency_unavailable"
+  | "transaction_outcome_unknown"
   | "internal";
 
 class AdminControlApiFailure extends Error {
@@ -1043,25 +1036,28 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
       case "PROBE_UNAVAILABLE":
         return "dependency_unavailable";
       case "PUBLISH_RESULT_UNKNOWN":
-        return "internal";
+        return "transaction_outcome_unknown";
       case "INVALID":
       case "PUBLISH_REJECTED":
         return "bad_request";
     }
   }
   if (error instanceof AgentDefinitionAccessError) return "unauthorized";
-  if (
-    error instanceof PersistenceError &&
-    (request.routeOptions.url === "/v1/admin/control/user-app" ||
+  if (error instanceof TransactionCommitUnknownError) return "transaction_outcome_unknown";
+  if (error instanceof PersistenceError) {
+    if (error.code === "OUTCOME_UNKNOWN") return "transaction_outcome_unknown";
+    if (error.code === "UNAVAILABLE") return "dependency_unavailable";
+    if (
+      request.routeOptions.url === "/v1/admin/control/user-app" ||
       request.routeOptions.url?.startsWith("/v1/admin/control/user-app/features") ||
       request.url.startsWith("/v1/admin/control/agent-definitions") ||
       request.routeOptions.url?.startsWith("/v1/admin/control/agent-metrics") ||
       request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX) ||
-      request.routeOptions.url?.startsWith("/v1/admin/control/integrations/"))
-  ) {
-    if (error.code === "CONFLICT") return "conflict";
-    if (error.code === "CONSTRAINT_VIOLATION") return "bad_request";
-    if (error.code === "UNAVAILABLE") return "dependency_unavailable";
+      request.routeOptions.url?.startsWith("/v1/admin/control/integrations/")
+    ) {
+      if (error.code === "CONFLICT") return "conflict";
+      if (error.code === "CONSTRAINT_VIOLATION") return "bad_request";
+    }
   }
   if (error instanceof RunExplorerError) {
     if (error.code === "NOT_AUTHORIZED") return "unauthorized";
@@ -1103,6 +1099,7 @@ function validationMessage(
   if (error instanceof UserAppSettingsError && error.kind === "invalid_agent")
     return "请选择已发布的 Agent";
   if (error instanceof AgentConfigurationError) return "Agent 配置文件校验失败";
+  if (kind === "transaction_outcome_unknown") return undefined;
   if (error instanceof ExternalToolAdminError) return error.message;
   if (kind !== "bad_request" || request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX))
     return undefined;
@@ -1125,12 +1122,10 @@ function failureResponse(requestId: string, kind: FailureKind, message?: string)
     conflict: 409,
     agent_bound_to_user_app: 409,
     dependency_unavailable: 503,
+    transaction_outcome_unknown: 500,
     internal: 500,
   }[kind];
-  const protocolKind = kind === "unsupported_media_type" ? kind : kind;
-  const envelope = createErrorEnvelope(requestId, {
-    kind: protocolKind === "internal" ? "internal" : protocolKind,
-  });
+  const envelope = createErrorEnvelope(requestId, { kind });
   return {
     status,
     body: message === undefined ? envelope : { ...envelope, error: { ...envelope.error, message } },

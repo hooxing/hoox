@@ -8,6 +8,7 @@ import type {
   TrustedSkillContext,
 } from "./contracts.js";
 import { SkillServiceError, skillInvariant } from "./errors.js";
+import { isSkillPortBoundaryError } from "./port-errors.js";
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
@@ -191,7 +192,7 @@ async function callPort<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof SkillServiceError) throw error;
+    if (isSkillPortBoundaryError(error)) throw error;
     throw new SkillServiceError("DEPENDENCY_UNAVAILABLE", "Skill Center 暂时不可用");
   }
 }

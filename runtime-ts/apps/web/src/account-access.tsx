@@ -17,7 +17,8 @@ import type { PendingTeamEmailInvitationDto, TeamCapabilities, TeamSummary } fro
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-display.js";
 
-const SESSION_STORAGE_KEY = "hoox.auth-session.v2";
+// 用户端工作台独占的会话键；后台使用独立键，两端互不读写。
+export const ACCOUNT_SESSION_STORAGE_KEY = "hoox.auth-session.v2";
 export type AccountProfile = {
   readonly id: string;
   readonly displayName: string;
@@ -135,7 +136,7 @@ function parseSession(value: string | null): AccountSession | undefined {
 
 export function readAccountSession(storage: Storage): AccountSession | undefined {
   try {
-    return parseSession(storage.getItem(SESSION_STORAGE_KEY));
+    return parseSession(storage.getItem(ACCOUNT_SESSION_STORAGE_KEY));
   } catch {
     return undefined;
   }
@@ -143,7 +144,7 @@ export function readAccountSession(storage: Storage): AccountSession | undefined
 
 export function persistAccountSession(storage: Storage, session: AccountSession): void {
   try {
-    storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    storage.setItem(ACCOUNT_SESSION_STORAGE_KEY, JSON.stringify(session));
   } catch {
     // 浏览器禁用持久化时仍允许当前页面保持登录状态。
   }
@@ -151,7 +152,7 @@ export function persistAccountSession(storage: Storage, session: AccountSession)
 
 export function clearAccountSession(storage: Storage): void {
   try {
-    storage.removeItem(SESSION_STORAGE_KEY);
+    storage.removeItem(ACCOUNT_SESSION_STORAGE_KEY);
   } catch {
     // 浏览器禁用持久化时由 React 当前页面状态完成退出。
   }

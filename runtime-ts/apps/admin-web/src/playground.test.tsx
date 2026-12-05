@@ -97,7 +97,7 @@ async function submit(page: HTMLElement) {
 
 beforeEach(() =>
   localStorage.setItem(
-    "hoox.auth-session.v2",
+    "hoox.admin-session.v1",
     JSON.stringify({ accessToken: token, expiresAt: "2099-01-01T00:00:00Z" }),
   ),
 );

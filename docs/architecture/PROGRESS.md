@@ -1,3 +1,10 @@
+## 登录会话拆分：后台独立会话键（F14，2026-12-05）
+
+- 后台改用 `hoox.admin-session.v1`，只读写自己的键，且只持久化 `accessToken` 与 `expiresAt`；用户端保持 `hoox.auth-session.v2` 与 `profile` 的完整载荷校验。删除为共享键保留的宽松解析与相关注释。
+- 破坏性变更，主人已确认：已登录的后台用户需重新登录一次，不迁移旧键；未改 API、令牌格式或服务端权限判定。
+- 契约测试 `tests/browser-session-isolation.test.tsx` 覆盖两端键名不同、一端登录或登出不影响另一端存储，以及后台不写用户端键。后台的 admin-access、evaluation-redesign、playground 与浏览器用例改为新键。
+- 未改动的读取方：`apps/trajectory-web` 的内嵌脚本仍读取用户端键 `hoox.auth-session.v2`，其运行方式见 [Demo 当前拓扑](../operations/demo-cd.md#当前拓扑)（Demo 不运行该服务）。
+
 ## 后台请求头与幂等键收口（H4，2026-12-05）
 
 - `process-runtime` 是幂等键格式、必需校验及原始头读取的单一事实源，三个 API 使用 `headerValues`；Skill service 层的二次校验保留。Authorization 重复头与单值逗号头均拒绝为 400 `INVALID_REQUEST`。
@@ -17,6 +24,17 @@
 - 幂等键静态门禁（PR #223 N2）：确认是纯文本匹配，`[\w.:-]`、`{7, 127}` 或拆分常量等等价写法仍会漏过。AST 改造需要识别跨文件常量拼接，成本高于收益，因此保留文本护栏，并在 `scripts/check-idempotency-key-single-source.mjs` 头部注释写明局限；防漂移依靠协议契约测试。
 - 未做：`arch-rescan-2` 低价值一节的其余条目（JSON Content-Type 守卫、`safeInteger` 等）保持原状；OpenAPI 生成器与 SQL CHECK 的幂等键例外不在本批。
 - 验证：`format:check`、`lint`（无错误，既有警告）、`typecheck`、`deps:check`、`unused-exports:check`、`idempotency-key:check`、`admin:pi-catalog:check` 通过；`test:built` 全量单测通过。`config:check` 在本机失败，原因是缺少 `docker` 命令；其中的环境变量示例契约校验通过。
+
+## 架构治理第三轮 批次一：删除已由持久层等价保护的领域授权规则（D07，2026-12-05）
+
+- 主人批准以数据库实现为唯一来源，但要求逐条核对等价保护。删除生产零引用且已核对等价的 5 个函数：`identity.ts` 的 `changeTeamMembershipRole`（DB 检查 Owner／Admin 权限、最后 Owner 降级与活动成员）；`agent-definition.ts` 的 `deactivateAgentDefinition`、`revokeAgentRevision`（DB 检查 generation、Revision 归属与状态、当前 Revision 撤销后 Definition 置为 revoked）；`api-key.ts` 的 `apiKeyIsActive`（SQL 中 `revoked_at IS NULL` 与 `expires_at > clock_timestamp()`）和 `apiKeyMetadata`（属性校验由 `apiKeyAttributes` 承担，创建路径已使用）。
+- 测试：删除仅覆盖上述函数的领域用例；属性校验改由 `apiKeyAttributes` 覆盖。集成测试 `postgres-core` 新增断言：已停用的 Agent Definition 再次停用返回 `CONSTRAINT_VIOLATION`。
+- 保留为缺口（未删除，待主人决定，见 TASKS D07）：
+  - 团队 Owner 撤销：领域禁止撤销 Owner，DB 只禁止撤销最后一名 Owner（`pg-team-collaboration.ts` 的 `removeMember`、`leave`）；非最后 Owner 可被移除，与领域规则不一致。`revokeMembership`、`revokeMembershipForTeamDissolution` 因此保留。
+  - 个人租户仅所有者加入：DB 未约束（代码路径保证）；集成身份只能是 Member 由迁移 0016 的 RLS 约束。`createMembership` 因此保留。
+  - 团队名称：领域按修剪后 UTF-16 长度限制 1–200，DB CHECK 按修剪后码点长度限制，仅补充星形字符的差异。`createTeamTenant` 因此保留。
+  - Agent 发布：DB 未拒绝已撤销 Definition 下的草稿发布，代码路径中也未见对非草稿 Revision 的拒绝；需集成测试复现后决定。`publishAgentRevision` 与 `createAgentRevision` 因此保留。
+  - 工作区租约与版本提交：`content.ts` 的 `acquireWorkspaceLease`、`renewWorkspaceLease`、`releaseWorkspaceLease`、`expireWorkspaceLease`、`prepareWorkspaceRevision` 的 DB 等价保护位于 `pg-run-worker-state.ts`（claim、续租、释放、恢复、revision 提交）与 `pg-core-repositories.ts`（`compareAndSetLease`、`commitRevision`，仅被集成测试使用）。`postgres-core` 以这些函数构造命令，删除需先为 WorkspaceRevision 提供 rehydrate 入口，单独处理。
 
 ## 架构治理第二轮 批次五：删除未接线的 Agent 领域状态规则（D06，2026-12-05）
 

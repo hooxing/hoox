@@ -215,16 +215,6 @@ export function revokeMembership(membership: Membership): Membership {
   return sealEntity("Membership", { ...membership, status: "revoked" as const });
 }
 
-export function changeTeamMembershipRole(
-  tenant: TeamTenant,
-  membership: Membership,
-  role: MembershipRole,
-): Membership {
-  assertSameTenant(tenant.id, membership.tenantId);
-  domainInvariant(membership.status === "active", "INVALID_STATE_TRANSITION", "成员资格已经失效");
-  return sealEntity("Membership", { ...membership, role });
-}
-
 /** 解散是唯一允许同时撤销 Owner 的路径；普通移除仍由 revokeMembership 拒绝。 */
 export function revokeMembershipForTeamDissolution(
   tenant: TeamTenant,

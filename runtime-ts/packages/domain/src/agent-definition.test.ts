@@ -3,9 +3,7 @@ import {
   createAgentDefinition,
   createAgentRevision,
   decodeStoredAgentRevisionContent,
-  deactivateAgentDefinition,
   publishAgentRevision,
-  revokeAgentRevision,
   validateAgentRevisionContent,
   validateAgentVersionNotes,
   type AgentRevisionContent,
@@ -160,7 +158,7 @@ describe("AgentDefinition 领域约束", () => {
       validateAgentRevisionContent({ ...content, operatorInstructions: "é".repeat(16385) }),
     ).toThrow("长度无效");
   });
-  it("执行发布、停用和撤销的 generation 与当前 Revision 转换", () => {
+  it("执行发布的 generation 与当前 Revision 转换，并拒绝过期 generation", () => {
     const now = "2026-11-19T00:00:00.000Z";
     const definition = createAgentDefinition({
       id: "agent_lifecycle",
@@ -186,22 +184,13 @@ describe("AgentDefinition 领域约束", () => {
       currentRevisionId: revision.id,
     });
     expect(published.revision.status).toBe("published");
-    const disabled = deactivateAgentDefinition({
-      definition: published.definition,
-      expectedGeneration: 1,
-      now,
-    });
-    expect(disabled).toMatchObject({ status: "disabled", generation: 2 });
-    const revoked = revokeAgentRevision({
-      definition: published.definition,
-      revision: published.revision,
-      expectedGeneration: 1,
-      now,
-    });
-    expect(revoked.definition).toMatchObject({ status: "revoked", generation: 2 });
-    expect(revoked.revision.status).toBe("revoked");
     expect(() =>
-      deactivateAgentDefinition({ definition: published.definition, expectedGeneration: 0, now }),
+      publishAgentRevision({
+        definition: published.definition,
+        revision,
+        expectedGeneration: 0,
+        now,
+      }),
     ).toThrow("generation 已变化");
   });
 });

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { EvaluationRedesignError } from "@hoox/admin-control";
 import { validateAgentRevisionContent } from "@hoox/domain";
 import {
   AgentDefinitionAccessError,
@@ -54,10 +55,12 @@ export function registerAgentDefinitionRoutes(
     requireJson: (request: FastifyRequest) => void;
     idempotencyKey: (request: FastifyRequest) => string;
     notFound: () => never;
+    forbidden: () => never;
     responseSchemas: (schema: object) => object;
   },
 ): void {
-  const { actor, success, requireJson, idempotencyKey, notFound, responseSchemas } = helpers;
+  const { actor, success, requireJson, idempotencyKey, notFound, forbidden, responseSchemas } =
+    helpers;
   const response = (schema: TSchema) => responseSchemas(successEnvelopeSchema(schema));
   const json = async (request: FastifyRequest) => requireJson(request);
   const command = async (request: FastifyRequest) => ({
@@ -328,16 +331,20 @@ export function registerAgentDefinitionRoutes(
       },
     },
     async (request, reply) => {
+      const context = await command(request);
       try {
         return success(
           request,
           await agents.restore({
-            ...(await command(request)),
+            ...context,
             ...request.params,
             ...request.body,
           }),
         );
       } catch (error) {
+        if (error instanceof AgentDefinitionAccessError) return forbidden();
+        if (error instanceof EvaluationRedesignError && error.code === "NOT_FOUND")
+          return notFound();
         if (!(error instanceof PersistenceError) || error.code !== "AGENT_NOT_REVOKED") throw error;
         return reply
           .code(409)

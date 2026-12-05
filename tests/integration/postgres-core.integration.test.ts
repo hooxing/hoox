@@ -5778,16 +5778,23 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       path: string,
       payload: object,
       key?: string,
-      authorization = "Bearer operator",
+      authorization: string | null = "Bearer operator",
     ) =>
       app.inject({
         method: "POST",
         url: `${base}${path}`,
         payload,
-        headers: { authorization, ...(key === undefined ? {} : { "idempotency-key": key }) },
+        headers: {
+          ...(authorization === null ? {} : { authorization }),
+          ...(key === undefined ? {} : { "idempotency-key": key }),
+        },
       });
-    const restore = (revisionId: string, expectedGeneration: number, key?: string, auth?: string) =>
-      write("/restore", { revisionId, expectedGeneration }, key, auth);
+    const restore = (
+      revisionId: string,
+      expectedGeneration: number,
+      key?: string,
+      auth?: string | null,
+    ) => write("/restore", { revisionId, expectedGeneration }, key, auth);
     const nonRevoked = await restore(savedDraft, 4, "restore-non-revoked");
     expect(nonRevoked.statusCode).toBe(409);
     expect(nonRevoked.json().error.code).toBe("AGENT_NOT_REVOKED");
@@ -5810,7 +5817,26 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
     expect(await current()).toBeUndefined();
     expect((await restore(savedDraft, 5)).statusCode).toBe(400);
-    expect((await restore(savedDraft, 5, "restore-viewer", "Bearer viewer")).statusCode).toBe(401);
+    const unauthenticated = await restore(savedDraft, 5, "restore-anonymous", null);
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(unauthenticated.json().error.code).toBe("UNAUTHORIZED");
+    const forbidden = await restore(savedDraft, 5, "restore-viewer", "Bearer viewer");
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().error.code).toBe("FORBIDDEN");
+    const missing = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/agent-definitions/agent_missing_restore/restore",
+      payload: { revisionId: savedDraft, expectedGeneration: 5 },
+      headers: { authorization: "Bearer operator", "idempotency-key": "restore-missing" },
+    });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe("NOT_FOUND");
+    const stale = await restore(savedDraft, 4, "restore-stale-generation");
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe("CONFLICT");
+    const foreign = await restore(seed.id, 5, "restore-foreign-revision");
+    expect(foreign.statusCode).toBe(400);
+    expect(foreign.json().error.code).toBe("INVALID_REQUEST");
     const revokedVersion = await restore(previousCurrent, 5, "restore-reject-revoked-version");
     expect(revokedVersion.statusCode).toBe(400);
     expect(revokedVersion.json().error.message).toContain("Revision 已撤销");

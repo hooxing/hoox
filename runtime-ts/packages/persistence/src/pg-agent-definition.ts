@@ -407,7 +407,7 @@ async function lockRevisionCommand(
   // 发布、恢复和撤销共用 Definition 行锁；锁内读取撤销事实，不能只看 Revision 状态列。
   const definition = await readDefinition(client, input.definitionId, true);
   await requireAgentManager(client, input.actorUserId);
-  if (!definition && action === "publish") throw new EvaluationRedesignError("NOT_FOUND");
+  if (!definition && action !== "revoke") throw new EvaluationRedesignError("NOT_FOUND");
   if (action === "publish" && definition?.status === "revoked")
     throw new PersistenceError("AGENT_REVOKED", "Agent 已撤销，请使用恢复操作");
   if (!definition || Number(definition.generation) !== input.expectedGeneration)

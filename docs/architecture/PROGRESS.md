@@ -7,6 +7,12 @@
 - 工作流与 PostgreSQL 版本门禁扩展：`scripts/validate-toolchain-versions.mjs` 扩展扫描 `.github/workflows/` 下全部 `.yml`/`.yaml` 文件、根与 `deploy/` 下全部 `docker-compose*.yml` 及 `scripts/` 脚本，校验：所有 `actions/setup-node` 步骤读取 `.node-version`、禁止硬编码 `node-version`、禁止 `pnpm/action-setup` 步骤硬编码 `version` 或声明不一致的 `pnpm@x.y.z`、所有 PostgreSQL 镜像声明必须固定精确小版本且全仓保持单一版本；允许不含 `setup-node` 的部署工作流（如 `cd-demo.yml`）通过，同时要求至少存在工作流、Compose 配置、`setup-node` 步骤与 PostgreSQL 镜像声明。
 - 测试与文档：`tests/toolchain-versions.test.ts` 新增非 `ci.yml` 工作流漂移、其他 Action 的 `version` 不误报、空工作流与缺 `setup-node` 失败，以及 PostgreSQL 镜像跨工作流／Compose／脚本漂移、浮动标签和缺失声明的失败用例；`tests/ci-workflow-contract.test.ts` 锁定 CI 复用 `pnpm check:clean-workspace`、不重复声明三项子命令及 `build` 先于 `check:integration-suites`；`tests/env-contract.test.ts` 新增本地跳过提示、CI 失败关闭与 Compose 展开失败用例。同步更新[命令参考](../reference/commands.md)、[Runtime 开发边界](../maintainers/runtime-development-boundaries.md)与[任务池](TASKS.md#第五轮批次四本地-pnpm-check-与-ci-门禁对齐工作流与-postgresql-版本统一r5-门禁对齐d-3)。
 - 验证：本地完成 `corepack pnpm check:clean-workspace` 无 `dist` 清理、全部静态与生成产物门禁、单次全工作区 `build` 与 `typecheck:built`、全量单元测试（低并发复跑通过超时用例）、`check:integration-suites`（15 套件 / 19 文件）、`config:check`（本机无 Docker 明确提示跳过，`CI=true` 时失败关闭）及 `config:check:production`；并入 D-3 后复核 `toolchain:check`、`format:check`、`lint`、`tests/toolchain-versions.test.ts`、`tests/ci-workflow-contract.test.ts`、`tests/env-contract.test.ts` 与 `tests/deployment/` 全部通过。CI 完整结果（含真实 PostgreSQL 17.12 集成、M4 黑盒、Docker Compose 展开与浏览器测试）见 PR。
+## 第五轮批次三及跟进：提交结果未知与权限消费重试边界（2026-12-05）
+
+- 复审确认 COMMIT 已发出但响应未知不能继承普通瞬态故障的自动重试语义。`TransactionCommitUnknownError` 经 `mapPersistenceError` 映射为 `OUTCOME_UNKNOWN`；API 返回 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`，提示先查询写入结果且不要自动重试。普通 `UNAVAILABLE` 仍按既有契约返回可重试 503。
+- 错误信封 Schema 与公开 OpenAPI 加入该错误码；公开 API 文档说明结果未知时客户端应先按业务幂等键查询，不得盲目重放。事务截止与 COMMIT 未知真实类型的映射、API 信封及 Worker 权限消费 SQLSTATE 重试分类均有测试覆盖。
+- 权限消费此前最多六次事务、每次客户端截止约 10 秒，最坏等待约 60 秒。权限消费控制外部副作用的准入，额外等待会延长 Worker 阻塞；将其收紧到最多两次事务（约 20 秒上限，不含调度误差），仍保留一次确认机会，同时避免六次串行截止放大。重试仍只对 `mapPersistenceError` 判定为 `UNAVAILABLE` 的故障开放，COMMIT 结果未知走专门读回流程。
+- 修正 `postgres.ts` 中提交结果未知语义注释的位置，使其紧邻 `TransactionCommitUnknownError`。
 
 ## 第五轮批次三：持久层超时与瞬态错误映射（2026-12-05）
 

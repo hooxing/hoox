@@ -5,6 +5,7 @@ export type PersistenceErrorCode =
   | "CONFLICT"
   | "CONSTRAINT_VIOLATION"
   | "MIGRATION_MISMATCH"
+  | "OUTCOME_UNKNOWN"
   | "UNAVAILABLE"
   | "UNEXPECTED";
 
@@ -25,6 +26,9 @@ export class PersistenceError extends Error {
  * 表达映射语义，上层仍只会看到脱敏后的 PersistenceError。
  */
 export abstract class PersistenceUnavailableCause extends Error {}
+
+/** 已发出写入提交，但无法判定事务是否生效；调用方不得自动重放。 */
+export abstract class PersistenceOutcomeUnknownCause extends Error {}
 
 interface PgLikeError {
   readonly code?: unknown;
@@ -98,6 +102,9 @@ const unavailableSystemCodes = new Set([
 /** 将驱动细节收敛为稳定错误码，避免把 SQL、连接串或约束名暴露到上层。 */
 export function mapPersistenceError(error: unknown, operation: string): PersistenceError {
   if (error instanceof PersistenceError) return error;
+  if (error instanceof PersistenceOutcomeUnknownCause) {
+    return new PersistenceError("OUTCOME_UNKNOWN", `${operation}结果未知，请勿自动重试`);
+  }
   if (error instanceof PersistenceUnavailableCause) {
     return withSqlState(new PersistenceError("UNAVAILABLE", `${operation}暂时不可用`), error);
   }

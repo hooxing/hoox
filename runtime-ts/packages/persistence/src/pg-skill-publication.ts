@@ -16,7 +16,7 @@ import type {
 } from "@hoox/skill";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
-import { TransactionCommitUnknownError, withTransaction } from "./postgres.js";
+import { withTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 import type {
   StableSkillPublicationObjectStore,
@@ -1362,9 +1362,5 @@ function databaseTimestamp(value: Date | string): ReturnType<typeof isoTimestamp
 }
 
 function mapPublicationError(error: unknown, operation: string): PersistenceError {
-  // COMMIT 可能已成功时只返回可重试的不可用；调用方必须以原幂等键重放，不能猜测失败。
-  if (error instanceof TransactionCommitUnknownError) {
-    return new PersistenceError("UNAVAILABLE", `${operation}结果未知，请使用相同幂等键重试`);
-  }
   return mapPersistenceError(error, operation);
 }

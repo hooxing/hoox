@@ -280,7 +280,7 @@ describe("PostgreSQL 管理 Skill 发布持久化", () => {
     expect(submissionIndex).toBeGreaterThan(roleIndex);
   });
 
-  it("COMMIT 响应未知时保守映射为 UNAVAILABLE，要求以同一幂等键重试", async () => {
+  it("COMMIT 响应未知时映射为不可自动重试的结果未知", async () => {
     const client = new ScriptedClient();
     client.failCommit = true;
     const repository = new PgSkillPublicationRepository(poolFor(client), unusedObjects);
@@ -292,7 +292,10 @@ describe("PostgreSQL 管理 Skill 发布持久化", () => {
         idempotencyKey: "publish-submit-0002",
         requestDigest: "b".repeat(64),
       }),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({
+      code: "OUTCOME_UNKNOWN",
+      message: "执行 Skill 发布submit命令结果未知，请勿自动重试",
+    });
     expect(client.releasedWith).toBeInstanceOf(Error);
   });
 

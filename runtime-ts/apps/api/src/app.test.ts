@@ -3447,6 +3447,27 @@ describe("Fastify API 契约", () => {
     expect(response.headers.location).toBeUndefined();
   });
 
+  it("提交结果未知返回不可自动重试的 500 明确错误", async () => {
+    const { app } = fixture({
+      enableModelWireTrace: true,
+      modelWireTraceListFailure: new PersistenceError("OUTCOME_UNKNOWN", "不得泄漏"),
+    });
+    openApps.push(app);
+    await createModelWireTraceRun(app);
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_1/runs/run_1/model-wire-traces",
+      headers: { authorization: "Bearer token-a" },
+    });
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error).toMatchObject({
+      code: "TRANSACTION_OUTCOME_UNKNOWN",
+      message: "写入结果未知，请先查询操作结果；不要自动重试。",
+      retryable: false,
+    });
+    expect(response.body).not.toContain("不得泄漏");
+  });
+
   it("诊断迁移缺失等只读依赖故障失败关闭为脱敏 503，不影响其他 API 契约", async () => {
     const { app } = fixture({
       enableModelWireTrace: true,

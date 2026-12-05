@@ -15,6 +15,7 @@ export const publicErrorCodes = [
   "INVALID_STATE",
   "RATE_LIMITED",
   "DEPENDENCY_UNAVAILABLE",
+  "TRANSACTION_OUTCOME_UNKNOWN",
   "FEATURE_DISABLED",
   "TEAM_CREATION_FORBIDDEN",
   "TEAM_CREATION_LIMIT_REACHED",
@@ -71,6 +72,7 @@ export type PublicFailure =
   | { readonly kind: "invalid_state" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "dependency_unavailable" }
+  | { readonly kind: "transaction_outcome_unknown" }
   | { readonly kind: "feature_disabled" }
   | { readonly kind: "team_creation_forbidden" }
   | { readonly kind: "team_creation_limit_reached" }
@@ -118,6 +120,11 @@ const fixedErrors: Readonly<Record<PublicFailure["kind"], ErrorEnvelope["error"]
     retryable: false,
   }),
   rate_limited: Object.freeze({ code: "RATE_LIMITED", message: "请求过于频繁", retryable: true }),
+  transaction_outcome_unknown: Object.freeze({
+    code: "TRANSACTION_OUTCOME_UNKNOWN",
+    message: "写入结果未知，请先查询操作结果；不要自动重试。",
+    retryable: false,
+  }),
   dependency_unavailable: Object.freeze({
     code: "DEPENDENCY_UNAVAILABLE",
     message: "依赖服务暂时不可用",

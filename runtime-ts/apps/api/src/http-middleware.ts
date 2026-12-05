@@ -58,6 +58,10 @@ export function registerHttpMiddleware(app: FastifyInstance): void {
       kind = error.kind;
     } else if (error instanceof PersistenceError) {
       kind = persistenceFailure(error);
+      if (error.code === "OUTCOME_UNKNOWN") {
+        kind = "internal";
+        envelope = createErrorEnvelope(requestId(request), { kind: "transaction_outcome_unknown" });
+      }
       if (error.code === "AGENT_REVISION_UNAVAILABLE") {
         envelope = createErrorEnvelope(requestId(request), { kind: "agent_revision_unavailable" });
       }
@@ -117,6 +121,8 @@ function persistenceFailure(error: PersistenceError): ApiFailureKind {
       return "conflict";
     case "UNAVAILABLE":
       return "dependency_unavailable";
+    case "OUTCOME_UNKNOWN":
+      return "internal";
     case "CONSTRAINT_VIOLATION":
     case "MIGRATION_MISMATCH":
     case "UNEXPECTED":

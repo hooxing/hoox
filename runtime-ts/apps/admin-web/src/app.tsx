@@ -23,7 +23,7 @@ import {
   TeamOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
-import type { SkillPublicationStatus } from "@hoox/protocol";
+import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
 import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
@@ -794,7 +794,7 @@ export function SkillConsole({
   const [error, setError] = useState<AdminApiError>();
   const [replacing, setReplacing] = useState<SkillSubmissionViewDto>();
   const [publicationAccess, setPublicationAccess] =
-    useState<Readonly<{ role: string; namespaces: readonly string[] }>>();
+    useState<Readonly<{ role: SkillPlatformRole; namespaces: readonly string[] }>>();
   const [managedNamespaces, setManagedNamespaces] = useState<readonly SkillNamespaceDto[]>([]);
   const [newNamespace, setNewNamespace] = useState("");
   const [publisherUserId, setPublisherUserId] = useState("");

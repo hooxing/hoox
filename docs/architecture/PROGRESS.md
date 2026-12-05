@@ -4,6 +4,15 @@
 - 复用 Scheduler 的目录与 Runtime 身份，迁移 `0081_scheduler_retention_directory` 只新增 Tenant ID 投影。两项任务无单独开关；Demo 的 Worker 启动依赖 Scheduler。生产启用顺序见[诊断配置](../reference/configuration.md#诊断)。
 - 两项保留任务已具备生产调用，移除零引用门禁中的四条候选白名单。真实 PostgreSQL＋MinIO 套件覆盖两 Scheduler 实例、退役键清扫与重跑幂等、到期记录和正文删除、未到期数据保留及目录角色隔离；生产 Worker 入口测试覆盖启用诊断后启动消费。
 
+## 第四轮批次一：可直接安全实施的四项（2026-12-05）
+
+- 以 `origin/main@bc160c83`（PR #237 合并后）为基线，依据第四轮扫描报告第二节 2.1(b)、2.2(e)、(f) 与第四节建议 1、3、4 执行。第四节建议 2（模型线路追踪闸门文档）由主人决定另行处理，本批不改文档。
+- 删除持久层旧外部工具注册表 `PgExternalToolRegistry`、`ExternalToolAdminProjection` 及其单元测试。原测试断言中，发布只写密文、单版本写入失败回滚、撤销追加事实并绑定管理身份、投影只读取 `credentialConfigured`，分别由 `tests/integration/postgres-external-tool-registry.ts` 与 `postgres-core` 的外部工具用例覆盖。撤销锁此前没有断言，新增 `pg-external-tool-admin.test.ts` 验证批次撤销在写入撤销事实前取得 `EXTERNAL_TOOL_REVOCATION_LOCK`。`postgres-core` 的外部工具夹具改为经 `insertExternalToolVersion` 写入版本，撤销经 `PgExternalToolAdminRepository.revokeBatch`，消费与撤销的阻塞用例因此走生产撤销路径。
+- 删除 `readRunSkillSnapshot`。报告称其“包括测试”零调用，实际两个集成测试文件使用它断言租户隔离；测试已改用 `readRunSkillSnapshotForExecution(...).skills`，断言不变。
+- 平台角色：持久层 `requireRole`、`resolveRole` 与 admin-web 的 `getPublicationAccess` 角色类型改用 `@hoox/protocol` 的 `SkillPlatformRole`。前端需要该类型，因此保留 `SkillPlatformRoleSchema`。`@hoox/skill` 的 `SkillPublicationRole` 仍是领域端口类型，未改动。
+- 门禁白名单移除 `ExternalToolAdminProjection`、`PgExternalToolRegistry`、`readRunSkillSnapshot`、`SkillPlatformRoleSchema` 与 `SkillPlatformRole` 五项。
+- 文档：`docs/architecture/adr/0004-external-tool-version-write.md` 删去对旧入口的现行描述。
+
 ## 登录会话拆分：后台独立会话键（F14，2026-12-05）
 
 - 后台改用 `hoox.admin-session.v1`，只读写自己的键，且只持久化 `accessToken` 与 `expiresAt`；用户端保持 `hoox.auth-session.v2` 与 `profile` 的完整载荷校验。删除为共享键保留的宽松解析与相关注释。

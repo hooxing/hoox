@@ -90,7 +90,7 @@ function apiFixture(
       status: "revoked" as const,
       versionToken: 8,
     })),
-    getPublicationAccess: vi.fn(async () => ({ role: "admin", namespaces: [] })),
+    getPublicationAccess: vi.fn(async () => ({ role: "admin" as const, namespaces: [] })),
     ...overrides,
   };
 }
@@ -196,7 +196,7 @@ describe("技能发布管理界面", () => {
     const container = mount(
       apiFixture(submission(), {
         getPublicationAccess: vi.fn(async () => ({
-          role: "publisher",
+          role: "publisher" as const,
           namespaces: ["team-tools"],
         })),
       }),
@@ -239,7 +239,7 @@ describe("技能发布管理界面", () => {
     const container = mount(
       apiFixture(submission(), {
         getPublicationAccess: vi.fn(async () => ({
-          role: "publisher",
+          role: "publisher" as const,
           namespaces: ["team-tools"],
         })),
       }),
@@ -258,7 +258,7 @@ describe("技能发布管理界面", () => {
     const container = mount(
       apiFixture(submission(), {
         getPublicationAccess: vi.fn(async () => ({
-          role: "publisher",
+          role: "publisher" as const,
           namespaces: ["team-tools"],
         })),
       }),
@@ -283,7 +283,10 @@ describe("技能发布管理界面", () => {
     const grantNamespace = vi.fn(async () => ({ granted: true }));
     const revokeNamespace = vi.fn(async () => ({ revoked: true }));
     const api = apiFixture(submission(), {
-      getPublicationAccess: vi.fn(async () => ({ role: "admin", namespaces: ["team-tools"] })),
+      getPublicationAccess: vi.fn(async () => ({
+        role: "admin" as const,
+        namespaces: ["team-tools"],
+      })),
       listNamespaces: vi.fn(async () => [
         {
           namespace: "team-tools",

@@ -4,6 +4,7 @@ import type {
   PublishSkillSubmissionRequest,
   ReviewSkillSubmissionRequest,
   RevokeSkillSubmissionRequest,
+  SkillPlatformRole,
   SkillSubmissionDto,
   SkillSubmissionFileRequest,
   SkillSubmissionPageDto,
@@ -188,7 +189,7 @@ export class SkillAdminApi {
   }
 
   getPublicationAccess(): Promise<{
-    readonly role: string;
+    readonly role: SkillPlatformRole;
     readonly namespaces: readonly string[];
   }> {
     return this.request("/v1/admin/control/skill-publication-access", {}, "");

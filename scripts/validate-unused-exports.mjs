@@ -95,38 +95,9 @@ export const unusedExportAllowlist = Object.freeze([
       "契约：评测用例文件 commit 请求头的完整形状（必须带幂等键）。生产 importCaseFile 在 onRequest 以 requireIdempotencyKey 守卫执行同一规则，本 Schema 由协议测试固定，仅测试引用",
   }),
   Object.freeze({
-    path: "runtime-ts/packages/protocol/src/skill-admin.ts",
-    name: "SkillPlatformRoleSchema",
-    reason:
-      "平台角色枚举（publisher/reviewer/admin）属于授权语义，需核对其是否应被权限判断使用；目前仅测试断言（需核对）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/protocol/src/skill-admin.ts",
-    name: "SkillPlatformRole",
-    reason: "平台角色类型，与 SkillPlatformRoleSchema 一并保留，需核对（需核对）",
-  }),
-  Object.freeze({
     path: "runtime-ts/packages/sdk/src/openapi.generated.ts",
     name: "ErrorEnvelope",
     reason: "公开 SDK 生成类型：sdk 入口以 `export type *` 对外转出该文件，供 SDK 使用方引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-external-tools.ts",
-    name: "ExternalToolAdminProjection",
-    reason:
-      "外部工具管理投影类型，凭据仅投影 configured 标记；被 PgExternalToolRegistry.getAdminProjection 使用，与下一项一并核对（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-external-tools.ts",
-    name: "PgExternalToolRegistry",
-    reason:
-      "外部工具版本发布、撤销与凭据加密写入的旧持久层实现，生产已由 PgExternalToolAdminRepository 替代；仅集成测试夹具与其单元测试使用。涉及凭据写入与撤销事实，删除需先核对等价保护与夹具迁移，权限相关（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-skill-runtime.ts",
-    name: "readRunSkillSnapshot",
-    reason:
-      "按租户读取 Run 的 Skill 精确快照，含跨租户隔离判定；生产无调用，仅 Skill 集成测试断言其隔离行为。权限相关，需核对生产是否存在等价读取路径后再决定（需核对，不删）",
   }),
   Object.freeze({
     path: "runtime-ts/packages/persistence/src/pg-evaluation-attachment-proxy.ts",

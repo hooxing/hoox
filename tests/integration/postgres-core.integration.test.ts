@@ -16,6 +16,7 @@ import {
   type Membership,
   membershipId,
   normalizeExternalToolSchema,
+  validateExternalToolVersion,
   prepareWorkspaceRevision,
   type Run,
   rehydrateThread,
@@ -59,7 +60,11 @@ import {
   evaluationRoleName,
   setLocalEvaluationRole,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
-import { ExternalToolCredentialCipher } from "../../runtime-ts/packages/persistence/src/external-tool-credential.js";
+import {
+  ExternalToolCredentialCipher,
+  ExternalToolDraftCredentialCipher,
+} from "../../runtime-ts/packages/persistence/src/external-tool-credential.js";
+import { insertExternalToolVersion } from "../../runtime-ts/packages/persistence/src/external-tool-version-write.js";
 import { ExternalToolCredentialDecryptor } from "../../runtime-ts/packages/persistence/src/external-tool-credential-reader.js";
 import {
   loadMigrations,
@@ -84,7 +89,7 @@ import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/sr
 import { PgEvaluationCommand } from "../../runtime-ts/packages/persistence/src/pg-evaluation-command.js";
 import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg-evaluation-driver.js";
 import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
-import { PgExternalToolRegistry } from "../../runtime-ts/packages/persistence/src/pg-external-tools.js";
+import { PgExternalToolAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-external-tool-admin.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
@@ -107,7 +112,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
-import { readRunSkillSnapshot } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
+import { readRunSkillSnapshotForExecution } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
@@ -571,9 +576,12 @@ async function createExternalToolFixture(suffix: string) {
     [manager.user.id],
   );
   const credentialKey = "b5-placeholder-credential-key".repeat(2);
-  const registry = new PgExternalToolRegistry(
+  const versionCipher = new ExternalToolCredentialCipher(credentialKey);
+  // 撤销走生产管理仓储的批次撤销（同一撤销锁与审计）；版本写入与生产共用 insertExternalToolVersion。
+  const adminTools = new PgExternalToolAdminRepository(
     adminControlPool,
-    new ExternalToolCredentialCipher(credentialKey),
+    versionCipher,
+    new ExternalToolDraftCredentialCipher(credentialKey),
   );
   const inputSchema = normalizeExternalToolSchema({
     type: "object",
@@ -593,25 +601,30 @@ async function createExternalToolFixture(suffix: string) {
   externalToolFixtureDraftIds.add(draftId);
   let sequence = 0;
   for (const toolVersionId of [versionId, outsideVersionId]) {
-    await registry.publish({
-      actorUserId: manager.user.id,
-      tool: {
-        toolVersionId,
-        source: "http",
-        endpoint: "https://tools.example.invalid/lookup",
-        modelToolName: toolName,
-        remoteToolName: null,
-        httpMethod: "POST",
-        description: "测试外部工具",
-        inputSchema: inputSchema.schema,
-        inputSchemaDigest: inputSchema.digest,
-        timeoutMs: 1000,
-        maxResponseBytes: 512,
-        sideEffect: "write",
-        idempotent: false,
-        credentialRef: "b5-placeholder-reference",
-      },
-      credential: "b5-placeholder-credential",
+    await withTransaction(adminControlPool, async (client) => {
+      await client.query("SELECT set_config('app.user_id',$1,true)", [manager.user.id]);
+      await insertExternalToolVersion(
+        client,
+        manager.user.id,
+        validateExternalToolVersion({
+          toolVersionId,
+          source: "http",
+          endpoint: "https://tools.example.invalid/lookup",
+          modelToolName: toolName,
+          remoteToolName: null,
+          httpMethod: "POST",
+          description: "测试外部工具",
+          inputSchema: inputSchema.schema,
+          inputSchemaDigest: inputSchema.digest,
+          timeoutMs: 1000,
+          maxResponseBytes: 512,
+          sideEffect: "write",
+          idempotent: false,
+          credentialRef: "b5-placeholder-reference",
+        }),
+        "b5-placeholder-credential",
+        versionCipher,
+      );
     });
     const batchId = `${toolVersionId}-batch`;
     await migratorPool.query(
@@ -742,7 +755,15 @@ async function createExternalToolFixture(suffix: string) {
     versionId,
     outsideVersionId,
     toolName,
-    registry,
+    revokeVersion: (reason: string) =>
+      adminTools
+        .revokeBatch({
+          actorUserId: manager.user.id,
+          batchId: `${versionId}-batch`,
+          idempotencyKey: `${versionId}-revoke`,
+          reason,
+        })
+        .then(() => undefined),
     worker,
     reader,
     fence: claimed.fence,
@@ -6559,7 +6580,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const readSkills = (id: string) =>
       withTenantTransaction(runtimePool, manager.scope, (client) =>
-        readRunSkillSnapshot(client, scope.tenantId, id),
+        readRunSkillSnapshotForExecution(client, scope.tenantId, id).then(
+          (result) => result.skills,
+        ),
       );
     const skills = await readSkills(scope.runId);
     expect(() => assertRunSkillSnapshot(skills)).not.toThrow();
@@ -8493,11 +8516,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   it("外部工具快照视图已撤销许可不可消费，读取错误保留明确撤销分类", async () => {
     const fixture = await createExternalToolFixture("revoked");
     const permit = await fixture.issue();
-    await fixture.registry.revoke({
-      actorUserId: fixture.manager.user.id,
-      toolVersionId: fixture.versionId,
-      reason: "测试撤销",
-    });
+    await fixture.revokeVersion("测试撤销");
     await expect(
       fixture.reader.read({ fence: fixture.fence, toolVersionIds: [fixture.versionId] }),
     ).rejects.toMatchObject({ code: "EXTERNAL_TOOL_REVOKED" });
@@ -8646,11 +8665,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           throw new Error(`消费未到达提交边界：${result.outcome}`);
         }),
       ]);
-      revocation = fixture.registry.revoke({
-        actorUserId: fixture.manager.user.id,
-        toolVersionId: fixture.versionId,
-        reason: "消费后撤销",
-      });
+      revocation = fixture.revokeVersion("消费后撤销");
       await waitForDatabaseBlocker(blockerPid);
       resume.resolve();
       await expect(consumption).resolves.toMatchObject({ outcome: "consumed" });

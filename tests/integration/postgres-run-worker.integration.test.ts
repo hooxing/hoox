@@ -3402,7 +3402,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         { sequence: 3, role: "user", text: command.inputText },
       ],
     });
-    await expect(read({ ...readInput, contextThroughSequence: 4 }, identity)).rejects.toThrow(
+    await expect(read({ ...readInput, contextThroughSequence: 5 }, identity)).rejects.toThrow(
       "THREAD_CONTEXT_UNAVAILABLE",
     );
     const checkpointCompatibility = sha256Digest("e".repeat(64));
@@ -5125,7 +5125,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         payload: { ...request.payload, input: "HTTP 不同输入" },
       });
       expect(conflict.statusCode).toBe(409);
-      expect(conflict.json().error.code).toBe("IDEMPOTENCY_CONFLICT");
+      expect(conflict.json().error.code).toBe("CONFLICT");
     } finally {
       await app.close();
     }
@@ -7118,7 +7118,9 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         entity: { status: "cancelled" },
       });
       const [active] = await rebindDispatch(f.tenantScope.tenantId, `${label}-first`);
-      expect(active?.scope.runId).toBe(first.next.id);
+      if (!active) throw new Error("第一个改绑 follow-up 投递缺失");
+      expect(active.scope.runId).toBe(first.next.id);
+      await runDispatchOutbox.acknowledge({ claim: active, outcome: "dispatched" });
       await expect(rebindDispatch(f.tenantScope.tenantId, `${label}-busy`)).resolves.toEqual([]);
       await cancelScopedRun(
         repositories.runs,

@@ -13,6 +13,14 @@ it("运行时等长字节比较集中在 Domain，其他直接比较必须有独
         `return left.byteLength === right.byteLength && timingSafeEqual(left, right);`,
       ],
     ],
+    // 对外 SDK 接收方验签：先判长度再比较，不依赖 Domain（SDK 不引入内部包）；长度不等直接返回 false。
+    [
+      "packages/sdk/src/verify.ts",
+      [
+        `import { createHash, createHmac, timingSafeEqual } from "node:crypto";`,
+        `return left.byteLength === right.byteLength && timingSafeEqual(left, right);`,
+      ],
+    ],
     // JWT 长度不同时仍以补零缓冲区执行等长比较。
     [
       "packages/identity/src/production-jwt-auth.ts",

@@ -65,6 +65,8 @@ function verify(rawBody: Buffer, eventId: string, timestamp: string, header: str
 | 正文 | `{"id":"evt_example","type":"run.succeeded","createdAt":"2026-01-01T00:00:00.000Z","data":{"runId":"run_example","status":"succeeded"}}` |
 | 签名 | `v1=bf1039d0e4342e38fd922a4d47d065da575799b5a320e474727743c6e1e6dff1` |
 
+`@hoox/sdk/verify` 导出的 `verifyWebhookSignature` 与上面的示例算法相同，接收端可直接使用，无需复制实现（说明见 [TypeScript SDK](sdk-typescript.md#接收方验签)）。
+
 ## 投递语义
 
 Outbox 在业务状态事务中写入，只保存事件快照，不保存目的地址或签名密钥。Scheduler 使用专属数据库角色领取并结算 Outbox；该角色只能读取订阅的投递列（地址、密钥密文和停用状态），不能查询 Run、Thread、Membership 或 Tenant 表。投递为至少一次：网络响应丢失或进程在远端接收后崩溃时，事件可能再次发送。接收端必须把事件 ID 的登记与业务副作用放在同一事务中实现去重。

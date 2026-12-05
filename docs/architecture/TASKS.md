@@ -10,7 +10,7 @@
 
 | ID／状态 | 问题及真实调用方 | 备选 → 选定及理由 | 风险／价值与成本 |
 | --- | --- | --- | --- |
-| R5-持久层瞬态错误 · 完成（批次三） | PostgreSQL 事务截止错误未被持久层统一识别为不可用；SQLSTATE 瞬态判定在 `pg-user-app` 与 Worker 重复，导致不同仓储对同一故障返回不同错误 | 继续局部特判／在 `mapPersistenceError` 单源映射并让 Worker 复用映射 → 后者；截止超时专用错误继承 `PersistenceUnavailableCause`，API 统一回可重试 503 | 旧 `UNEXPECTED` 修正为 `UNAVAILABLE`，调用方可开始重试；自动化覆盖 SQLSTATE、事务截止、API 信封与 retryable。详见[进展记录](PROGRESS.md#第五轮批次三持久层超时与瞬态错误映射2026-12-05) |
+| R5-持久层瞬态错误 · 完成（批次三及跟进） | PostgreSQL 瞬态错误需统一映射；提交结果未知不得误报可重试；权限消费重试可能放大等待 | 瞬态错误由 `mapPersistenceError` 单源映射；COMMIT 未知独立映射为 `OUTCOME_UNKNOWN`，读回为空仍保留未知语义；公开及管理 API 回 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`；权限消费最多两次 10 秒截止事务，含 SERIALIZABLE 冲突重试 | 瞬态故障维持 503 可重试，提交未知必须先查询结果、禁止自动重试；OpenAPI 与当前 API 说明同步。详见[进展记录](PROGRESS.md#第五轮批次三及跟进提交结果未知与权限消费重试边界2026-12-05) |
 | Agent 恢复 · 后端完成 | 管理者撤销当前 Revision 后，普通发布仍能意外使 Agent 上线；仅单测使用的领域状态机与真实发布规则不一致 | 禁止恢复／保留普通发布恢复／独立恢复 → 独立恢复，持久层统一状态转移和版本栅栏，删除无运行调用方的领域状态机 | 发布兼容边界收紧，追加迁移支持单独审计；后台界面独立交付。见[生命周期约束](agent-definition.md#发布与评测参考) |
 | H1 · 完成（第二轮批次一） | 扫描发现 Plan、Artifact、Sandbox 领域工厂与转换、协议 schema、protocol-mapper 导出无运行路径；文档把 Plan／Sandbox 规则描述为领域事实 | 只去导出／删除定义并同步文档 → 删除定义，去掉不再存在的导出、barrel 转发与文档描述；被测试引用的死代码连同对应测试一起删除 | 无运行路径，行为不变；低／中 |
 | H3 · 完成（第二轮批次一） | 零引用导出没有门禁，死代码会重新积累 | 引入 knip／自研窄检查 → 仓内自研 `validate-unused-exports.mjs`，接入 `pnpm check`（CI 经 `check:clean-workspace` 执行）；白名单为空，失效项失败 | 误报由白名单处理；低／中 |
@@ -94,6 +94,8 @@
 | D07 · 完成（第三轮批次一） | `domain` 中生产零引用的授权与 Agent 发布规则（团队角色变更、Agent 停用与撤销、API Key 有效性与元数据）与持久层 SQL 重复 | 删除领域版本，以持久层 SQL 为唯一来源 → 只删除已核对等价保护与集成测试的 5 个函数；Owner 撤销、租约与版本提交、Agent 发布、成员创建与团队命名等规则因等价不完整或夹具依赖暂留；成员创建与团队命名已由 D08 处理，其余缺口见[验证记录](PROGRESS.md) | 权限相关；S／低 |
 | D08 · 完成（第三轮批次二）；个人租户 DB 约束不实施 | D07 暂留的领域成员规则：`identity.ts` 的 `createMembership`、`createTeamTenant`、`revokeMembership`、`revokeMembershipForTeamDissolution` 生产零引用；团队名称规则由 API 层与 DB CHECK 执行，领域版本无覆盖测试 | 删除四个生产零引用的领域函数及只为其存在的测试，以持久层 SQL 为唯一来源；团队名称补 API 与 DB 边界测试；团队 Owner 可互相移除或降级、只保护最后一名 Owner，维持持久层现状；工作区租约与 revision 领域函数因 `postgres-core` 夹具依赖暂不动。个人租户成员 DB 约束不实施：目前没有可达的错误写入路径，数据库强制需改表结构（方案 C：冗余租户与用户类型列并用复合外键，涉及 7 处生产插入与测试夹具），代价高于收益；出现新的个人租户成员写入路径时再做方案 C，触发器与 RLS 方案的阻塞见[验证记录](PROGRESS.md) | 删除路径无生产调用方，行为不变；S／低 |
 | D09 · 完成（第四轮批次一，扫描报告 D-c） | `domain/src/content.ts` 的工作区写租约与版本提交函数（`acquire/renew/release/expireWorkspaceLease`、`prepareWorkspaceRevision`）与持久层 SQL 重复；生产零调用，但被测试替身与 `postgres-core` 夹具引用 | 删除领域版本，以持久层 SQL 为唯一来源 → 主人批准删除；替身与夹具改经 `rehydrateWorkspace`／新增的 `rehydrateWorkspaceRevision` 构造；补齐锁冲突、续期、释放、过期接管与版本提交前置条件的集成测试；白名单移除 5 项。恢复路径不直接核对租约到期记为低严重性、生产不可达的观察项（复审意见，不改代码；生产四元组由同一事务原子写入，若单表偏斜则恢复按复合栅栏整体回收，直接给 DELETE 加到期条件会留下孤儿租约）。验证记录见[PROGRESS](PROGRESS.md) | 授权相关；S－M／低（无生产行为变化） |
+| D-2 · 完成（第五轮，主人决定） | 外部工具“未知结果重试对账”（`validateExternalToolRetry`、`ExternalToolUnknownCallReader`、`ExternalToolReconciliationPort` 与 `reconciliation` 端口）及旧会话恢复包装（`recoverSafePiSession`、`compareRecordedContextBudget`）生产零接线，仅测试使用 | 正式接入生产／删除 → 删除，主人决定不做对账重试；生产结果未知处理仍为 `EXTERNAL_TOOL_RESULT_UNKNOWN` 并转入恢复 | 无生产行为变化；S／低 |
+| D-4 · 完成（第五轮，主人决定） | `verifyWebhookSignature` 与 `verifyHttpToolSignature` 是接收方验签，生产只有发送端，却留在服务端公开入口 | 留在服务端入口／迁入对外 SDK → 迁入 `@hoox/sdk/verify` 子路径（根入口面向浏览器，不引入 `node:crypto`）；发送端抽出 `signHttpToolRequest` 由传输层共用；契约测试用服务端签名函数签名后由 SDK 验证 | 对外 SDK 新增接收方验签；S–M／低 |
 
 ## 开工前价值审查
 

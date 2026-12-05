@@ -76,7 +76,7 @@ export class PgResourceUploadRepository implements ResourceUploadRepository {
       if (error instanceof TransactionCommitUnknownError) {
         const resolved = await this.resolveUnknown(input);
         if (resolved !== undefined) return resolved;
-        throw new PersistenceError("UNAVAILABLE", "上传 Resource 提交结果仍未知");
+        throw new PersistenceError("OUTCOME_UNKNOWN", "上传 Resource 提交结果未知，请勿自动重试");
       }
       throw mapPersistenceError(error, "提交上传 Resource");
     }

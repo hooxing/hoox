@@ -24,10 +24,8 @@ import {
   PgWebhookOutboxStore,
   PgWebhookRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
-import {
-  verifyWebhookSignature,
-  WebhookSecretCipher,
-} from "../../runtime-ts/packages/persistence/src/webhook-crypto.js";
+import { WebhookSecretCipher } from "../../runtime-ts/packages/persistence/src/webhook-crypto.js";
+import { verifyWebhookSignature } from "../../runtime-ts/packages/sdk/src/verify.js";
 
 it("Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完成签名投递", async () => {
   const bootstrap = process.env.DATABASE_BOOTSTRAP_URL;
@@ -232,13 +230,13 @@ it("Webhook 保留数据卷升级：旧 Tenant 经角色预置与迁移后可完
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const id = String(req.headers["x-hoox-event-id"]);
       const body = Buffer.concat(chunks);
-      const valid = verifyWebhookSignature(
+      const valid = verifyWebhookSignature({
         secret,
-        String(req.headers["x-hoox-timestamp"]),
-        id,
+        timestamp: String(req.headers["x-hoox-timestamp"]),
+        eventId: id,
         body,
-        String(req.headers["x-hoox-signature"]),
-      );
+        signature: String(req.headers["x-hoox-signature"]),
+      });
       if (valid) verified.push(JSON.parse(body.toString()).id);
       res.writeHead(valid ? 204 : 400).end();
     });

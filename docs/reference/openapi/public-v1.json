@@ -90,6 +90,10 @@
                     "type": "string"
                   },
                   {
+                    "const": "TRANSACTION_OUTCOME_UNKNOWN",
+                    "type": "string"
+                  },
+                  {
                     "const": "FEATURE_DISABLED",
                     "type": "string"
                   },

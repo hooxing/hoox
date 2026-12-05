@@ -15,15 +15,15 @@ import {
 import { FakeSandboxHandle } from "@hoox/sandbox/testing";
 import { describe, expect, it } from "vitest";
 import {
-  assessSafePiSessionContext,
   bindTestingPiModelContextCapability,
   bindTrustedPiModelContextCapability,
+  type CreateSafePiSessionOptions,
+  createSafePiSession,
 } from "./pi-session.js";
 import {
   projectLoadedRuntimeRecovery,
   RuntimeRecoveryError,
   type RuntimeRolloutLoadRecoveryResult,
-  recoverSafePiSession,
 } from "./rollout-recovery.js";
 
 const HASH_A = sha256Digest("a".repeat(64));
@@ -90,6 +90,19 @@ function loaded(
       skillManifestHash: HASH_A,
     },
     tail,
+  };
+}
+
+/** 与生产装配同一路径：PG 事实先经 projectLoadedRuntimeRecovery 投影，未配对工具在创建 Pi 前停止。 */
+async function sessionFromLoaded(
+  options: Omit<CreateSafePiSessionOptions, "rolloutProjection">,
+  recovered: Extract<RuntimeRolloutLoadRecoveryResult, { outcome: "loaded" }>,
+) {
+  const projected = projectLoadedRuntimeRecovery(recovered);
+  if (projected.outcome !== "ready") return projected;
+  return {
+    outcome: "session_created" as const,
+    controller: await createSafePiSession({ ...options, rolloutProjection: projected.projection }),
   };
 }
 
@@ -374,13 +387,7 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
         return fauxAssistantMessage("恢复完成");
       },
     ]);
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      loadRecovery: async (current) => ({
-        ...loaded(entryWithMock),
-        recordedCompatibility: current,
-      }),
-    });
+    const result = await sessionFromLoaded(harness.options, loaded(entryWithMock));
     expect(result.outcome).toBe("session_created");
     if (result.outcome !== "session_created") return;
     try {
@@ -393,84 +400,24 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
     }
   });
 
-  it("公开入口用实际 Session 身份调用 loadRecovery，原样返回 rebuild 且不创建 Session", async () => {
-    const harness = await sessionHarness();
-    let capturedModelId = "";
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      loadRecovery: async (current) => {
-        capturedModelId = current.modelId;
-        expect(Object.values(current).slice(1)).toEqual(
-          expect.arrayContaining([expect.stringMatching(/^[a-f0-9]{64}$/u)]),
-        );
-        return {
-          outcome: "compatibility_mismatch",
-          action: "rebuild_attempt",
-          mismatches: ["toolSchemaHash"],
-        };
-      },
-    });
-    expect(capturedModelId).toBe(harness.faux.getModel().id);
-    expect(result).toEqual({
-      outcome: "compatibility_mismatch",
-      action: "rebuild_attempt",
-      mismatches: ["toolSchemaHash"],
-    });
-  });
-
-  it("公开入口对未配对工具返回协调分支，且不会创建平台 Session", async () => {
-    const harness = await sessionHarness();
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      loadRecovery: async (current) => ({
-        ...loaded([entry(0, "tool_call", { toolName: "sandbox_read_file" }, "call-pending")]),
-        recordedCompatibility: current,
-      }),
-    });
-    expect(result).toMatchObject({
-      outcome: "requires_tool_reconciliation",
-      pendingToolCallId: "call-pending",
-    });
-  });
-
-  it("缩窗原因只从持久层 recorded budget 派生，不接受请求伪造 previous", async () => {
-    const harness = await sessionHarness();
-    const current = assessSafePiSessionContext(harness.options).policy;
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      loadRecovery: async () => ({
-        outcome: "compatibility_mismatch",
-        action: "rebuild_attempt",
-        mismatches: ["modelCompatibilityHash"],
-        recordedBudget: {
-          modelId: current.model.modelId,
-          compatibilityHash: current.model.compatibilityHash,
-          contextWindow: current.model.contextWindow + 1,
-          policyHash: current.policyHash,
-        },
-      }),
-    });
-    expect(result).toEqual({ outcome: "rebuild_required", reason: "context_window_shrunk" });
-  });
-
   it("恢复入口在创建 Pi 前返回结构化 context_too_large，不调用 compaction 或静默截断", async () => {
     const harness = await sessionHarness();
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      modelContext: bindTestingPiModelContextCapability(
-        harness.options.modelRuntime,
-        harness.options.model,
+    await expect(
+      sessionFromLoaded(
         {
-          identity: "测试可信超保守-tokenizer",
-          countTokens: (text) => (text.length === 0 ? 0 : harness.options.model.contextWindow),
+          ...harness.options,
+          modelContext: bindTestingPiModelContextCapability(
+            harness.options.modelRuntime,
+            harness.options.model,
+            {
+              identity: "测试可信超保守-tokenizer",
+              countTokens: (text) => (text.length === 0 ? 0 : harness.options.model.contextWindow),
+            },
+          ),
         },
+        loaded([entry(0, "user", { text: "不可丢失的历史事实" })]),
       ),
-      loadRecovery: async (current) => ({
-        ...loaded([entry(0, "user", { text: "不可丢失的历史事实" })]),
-        recordedCompatibility: current,
-      }),
-    });
-    expect(result).toMatchObject({
+    ).rejects.toMatchObject({
       outcome: "context_too_large",
       reason: "reserved_context_exceeds_window",
     });
@@ -489,14 +436,10 @@ describe("Runtime Rollout → Pi 恢复投影", () => {
         fatal: false,
       }),
     };
-    const result = await recoverSafePiSession({
-      ...harness.options,
-      deliverFileToolRouter,
-      loadRecovery: async (current) => ({
-        ...loaded([entry(0, "user", { text: "恢复前的问题" })]),
-        recordedCompatibility: current,
-      }),
-    });
+    const result = await sessionFromLoaded(
+      { ...harness.options, deliverFileToolRouter },
+      loaded([entry(0, "user", { text: "恢复前的问题" })]),
+    );
     expect(result.outcome).toBe("session_created");
     if (result.outcome !== "session_created") return;
     try {

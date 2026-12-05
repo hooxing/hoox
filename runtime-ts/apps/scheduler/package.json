@@ -21,6 +21,7 @@
     "smoke:cleanup:real": "node --env-file-if-exists=../../../.env --import tsx src/cleanup-real-smoke.ts"
   },
   "devDependencies": {
+    "@hoox/sdk": "workspace:*",
     "@types/pg": "8.20.0"
   }
 }

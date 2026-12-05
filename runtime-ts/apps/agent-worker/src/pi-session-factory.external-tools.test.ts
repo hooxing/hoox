@@ -18,7 +18,7 @@ import {
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
 import { normalizeExternalToolSchema, runId } from "@hoox/domain";
 import { ExternalToolSnapshotError } from "@hoox/run-contracts";
-import { deriveHttpToolSigningKey, verifyHttpToolSignature } from "@hoox/tool-router";
+import { deriveHttpToolSigningKey, signHttpToolRequest } from "@hoox/tool-router";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PiWorkerSessionFactory } from "./pi-session-factory.js";
 import type {
@@ -308,9 +308,20 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     expect(mcp.headers.authorization === `Bearer ${credential}`).toBe(true);
     expect(http.method).toBe("POST");
     expect(JSON.parse(http.body.toString())).toEqual(args);
-    expect(
-      verifyHttpToolSignature({ ...http, key: deriveHttpToolSigningKey(credential, "http-v1") }),
-    ).toBe(true);
+    // 线上签名必须与 tool-router 的发送端签名函数一致；接收方验签由 @hoox/sdk/verify 契约测试覆盖。
+    expect(http.headers["x-hoox-signature"]).toBe(
+      `v1=${signHttpToolRequest({
+        key: deriveHttpToolSigningKey(credential, "http-v1"),
+        timestamp: String(http.headers["x-hoox-timestamp"]),
+        method: http.method,
+        path: http.path,
+        body: http.body,
+        idempotencyKey: String(http.headers["x-hoox-idempotency-key"]),
+        identities: ["x-hoox-tenant", "x-hoox-end-user", "x-hoox-thread", "x-hoox-run"].map(
+          (name) => String(http.headers[name]),
+        ),
+      })}`,
+    );
     const key = hkdfSync("sha256", rootKey, "hoox-http-identity-v1", "tool-version:http-v1", 32);
     for (const [field, value] of Object.entries({
       tenant: scope.tenantId,

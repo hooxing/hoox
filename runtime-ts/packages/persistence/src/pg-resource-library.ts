@@ -474,7 +474,7 @@ export class PgResourcePromotionRepository implements ResourcePromotionCommitPor
         return replayCommitted(client, input, requestDigest, record);
       });
       if (resolved === undefined) {
-        throw new PersistenceError("UNAVAILABLE", "Resource 提交结果仍未知");
+        throw new PersistenceError("OUTCOME_UNKNOWN", "Resource 提交结果未知，请勿自动重试");
       }
       return resolved;
     } catch (error) {

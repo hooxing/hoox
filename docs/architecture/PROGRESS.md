@@ -15,6 +15,15 @@
 - 工作流与 PostgreSQL 版本门禁扩展：`scripts/validate-toolchain-versions.mjs` 扩展扫描 `.github/workflows/` 下全部 `.yml`/`.yaml` 文件、根与 `deploy/` 下全部 `docker-compose*.yml` 及 `scripts/` 脚本，校验：所有 `actions/setup-node` 步骤读取 `.node-version`、禁止硬编码 `node-version`、禁止 `pnpm/action-setup` 步骤硬编码 `version` 或声明不一致的 `pnpm@x.y.z`、所有 PostgreSQL 镜像声明必须固定精确小版本且全仓保持单一版本；允许不含 `setup-node` 的部署工作流（如 `cd-demo.yml`）通过，同时要求至少存在工作流、Compose 配置、`setup-node` 步骤与 PostgreSQL 镜像声明。
 - 测试与文档：`tests/toolchain-versions.test.ts` 新增非 `ci.yml` 工作流漂移、其他 Action 的 `version` 不误报、空工作流与缺 `setup-node` 失败，以及 PostgreSQL 镜像跨工作流／Compose／脚本漂移、浮动标签和缺失声明的失败用例；`tests/ci-workflow-contract.test.ts` 锁定 CI 复用 `pnpm check:clean-workspace`、不重复声明三项子命令及 `build` 先于 `check:integration-suites`；`tests/env-contract.test.ts` 新增本地跳过提示、CI 失败关闭与 Compose 展开失败用例。同步更新[命令参考](../reference/commands.md)、[Runtime 开发边界](../maintainers/runtime-development-boundaries.md)与[任务池](TASKS.md#第五轮批次四本地-pnpm-check-与-ci-门禁对齐工作流与-postgresql-版本统一r5-门禁对齐d-3)。
 - 验证：本地完成 `corepack pnpm check:clean-workspace` 无 `dist` 清理、全部静态与生成产物门禁、单次全工作区 `build` 与 `typecheck:built`、全量单元测试（低并发复跑通过超时用例）、`check:integration-suites`（15 套件 / 19 文件）、`config:check`（本机无 Docker 明确提示跳过，`CI=true` 时失败关闭）及 `config:check:production`；并入 D-3 后复核 `toolchain:check`、`format:check`、`lint`、`tests/toolchain-versions.test.ts`、`tests/ci-workflow-contract.test.ts`、`tests/env-contract.test.ts` 与 `tests/deployment/` 全部通过。CI 完整结果（含真实 PostgreSQL 17.12 集成、M4 黑盒、Docker Compose 展开与浏览器测试）见 PR。
+## 第五轮批次三及跟进：提交结果未知与权限消费重试边界（2026-12-05）
+
+- 复审确认 COMMIT 已发出但响应未知不能继承普通瞬态故障的自动重试语义。`TransactionCommitUnknownError` 经 `mapPersistenceError` 映射为 `OUTCOME_UNKNOWN`；API 返回 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`，提示先查询写入结果且不要自动重试。普通 `UNAVAILABLE` 仍按既有契约返回可重试 503。
+- 错误信封 Schema 与公开 OpenAPI 加入该错误码；公开 API 文档说明结果未知时客户端应先按业务幂等键查询，不得盲目重放。事务截止与 COMMIT 未知真实类型的映射、API 信封及 Worker 权限消费 SQLSTATE 重试分类均有测试覆盖。
+- 权限消费此前最多六次事务、每次客户端截止约 10 秒，最坏等待约 60 秒。权限消费控制外部副作用的准入，额外等待会延长 Worker 阻塞；将其收紧到最多两次事务（约 20 秒上限，不含调度误差），仍保留一次确认机会，同时避免六次串行截止放大。重试仍只对 `mapPersistenceError` 判定为 `UNAVAILABLE` 的故障开放，COMMIT 结果未知走专门读回流程。
+- 修正 `postgres.ts` 中提交结果未知语义注释的位置，使其紧邻 `TransactionCommitUnknownError`。
+
+- 后续复审修正：Resource 上传或提升在 COMMIT 未知且幂等读回为空时仍是 `OUTCOME_UNKNOWN`；读回为空无法证明初始事务已回滚。公开 API 中间件也直接识别原始 `TransactionCommitUnknownError`，管理端发布结果未知改为 HTTP 500、`TRANSACTION_OUTCOME_UNKNOWN`、`retryable: false`，不再提示自动重试。
+- 权限消费改为单层最多两次事务：正式非外部工具消费在 SERIALIZABLE 下自行处理一次明确回滚的序列化冲突/死锁重试，避免内部通用重试与外层确认次数相乘；补充上限配置测试、API 原始提交未知错误类型测试及 Resource 空读回测试。
 
 ## 第五轮批次三：持久层超时与瞬态错误映射（2026-12-05）
 
@@ -42,6 +51,16 @@
 - 评测重设计路由的错误处理补脱敏 warn 日志，只记录请求编号、状态码与稳定错误码。Scheduler Sandbox 轮询消费失败改为输出 `Sandbox cleanup 轮询失败` 等稳定类别，不再静默吞错。
 - 测试：`process-runtime` 新增 `service-main.test.ts`、`startup-diagnostics.test.ts`，`logging.test.ts` 随迁移保留；Admin Control API 新增 `main.test.ts`；`skill-namespace-routes.test.ts` 补 503、LIMIT_EXCEEDED、非法 JSON／字段／超大正文、未知内部错误用例；`sandbox-polling.test.ts` 补失败日志用例。
 - 未在本批处理：持久层超时与瞬态错误映射（报告 2.1 第 2、4 点）、外部工具重试对账（2.1 第 3 点）、`admin-control-api` 在 development 关闭 Fastify 日志（2.2 第 2 点，`production-assembly.ts`）、`pnpm check` 与 CI 门禁对齐（第四节第 5 项）、管理端 React Query 收口（第四节第 6 项）。
+## 架构治理第五轮：删除对账重试与旧恢复包装，迁移接收方验签（D-2／D-4，2026-12-05）
+
+- 依据第五轮扫描报告第五节 D-2、D-4，主人决定：不做对账重试，连同旧会话恢复包装一并删除；接收方验签辅助迁入对外 SDK。以 `origin/main@3d60e7a7`（PR #242 合并后）为基线。
+- 删除前 `git grep` 确认生产零接线：`validateExternalToolRetry`、`ExternalToolUnknownCallReader`、`ExternalToolReconciliationPort`、`reconciliation` 与 `isExplicitlyReconciledRetry` 在 `agent-worker` 装配中均未传入。`isExplicitlyReconciledRetry` 只能触发对账分支，与 `reconciliation` 一并删除，发包前只剩一次 `persistStarted`。结果未知的现行处理（`requireRecovery(EXTERNAL_TOOL_RESULT_UNKNOWN)`）不变。
+- 删除 `recoverSafePiSession`、`RecoverSafePiSessionResult`、`compareRecordedContextBudget`、`ContextBudgetCompatibilityDecision`，以及只服务于它们的 `RecordedContextBudgetIdentity` 与 `RuntimeRolloutLoadRecoveryResult.recordedBudget` 字段（生产无写入方）。生产继续经 `projectLoadedRuntimeRecovery` 投影、再由 `createSafePiSession` 创建 Session，与 `pg-observation-assembly` 同路径。原 Session 恢复测试改走同一路径，继续覆盖 Playground Mock 回执、PTC 安全选项与 allowlist、`context_too_large` 结构化错误；仅验证包装分支的用例删除。
+- 验签迁移：`@hoox/sdk/verify` 导出 `verifyWebhookSignature`（对象参数）与 `verifyHttpToolSignature`，比较为常数时间，输入不合法返回 `false`。不从根入口导出，原因是根入口面向浏览器，`node:crypto` 不能进入其中。服务端发送端保持 `signWebhook`，并把 HTTP 工具的内联签名抽成 `signHttpToolRequest`，由传输层共用。
+- 契约测试 `tests/sdk-signature-contract.test.ts`：用服务端真实签名函数签名，再由 SDK 验证；覆盖密钥错误、字段篡改、截断、大小写、重复头、缺失头、时间窗口边界、路径换行与随机正文。`http-transport` 测试改为断言线上签名等于共享签名函数的输出。
+- 白名单移除 `verifyWebhookSignature` 条目。`verifyHttpToolSignature` 原本不在白名单，SDK 中由契约测试引用。
+- 文档：[TypeScript SDK](../reference/sdk-typescript.md#接收方验签) 新增接收方验签说明，[Webhook 参考](../reference/webhooks.md#签名验证) 指向 SDK 辅助函数。
+- 复审修正（PR #251 复审报告 B1、N1、N2）：`verifyWebhookSignature` 与 `verifyHttpToolSignature` 对缺失（`undefined`）、空串、非字符串、数组头、错误类型的输入一律返回 `false`，不再抛出 `TypeError`；契约测试逐项固定。真实 TLS 传输的 HTTP 请求与 Webhook 派发的原始正文字节，分别由 http-transport 与 webhook-dispatcher 测试用 `@hoox/sdk/verify` 验签。`verify.ts` 的 `/// <reference types="node" />` 仅用于源码编译，发出的 `verify.d.ts` 不含 Node 类型引用，因此不需要为消费方声明 `@types/node`。
 
 ## 第五轮批次一：零引用门禁规则二扩至全部公开入口与无争议死项（2026-12-05）
 

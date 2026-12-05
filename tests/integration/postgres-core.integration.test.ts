@@ -4276,7 +4276,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
   it("带数据旧库升级在即时约束下保留 Agent 与 Thread，未修复 SQL 以 55006 失败", async () => {
-    const migrations = await loadMigrations();
+    const target = await createIsolatedMigrationTarget("populated_upgrade", {
+      throughVersion: 78,
+    });
+    const migrations = await loadMigrations(target.context);
     const snapshotMigration = migrations.find(
       (migration) => migration.name === "run_agent_snapshots",
     );
@@ -4286,7 +4289,6 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     const previousVersion = previousMigrations.at(-1)?.version;
     if (previousVersion === undefined) throw new Error("缺少旧库迁移基线");
-    const target = await createIsolatedMigrationTarget("populated_upgrade");
     const oldMigrations = await mkdtemp(join(tmpdir(), "hoox-populated-migrations-"));
     const seedPool = createPostgresPool({
       connectionString: bootstrapDatabaseUrl,

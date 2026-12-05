@@ -58,6 +58,7 @@
             "AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围",
             "后台 Agent 管理绑定用户端，用户端受理使用当前 Agent 且不影响 API Key",
             "后台 Agent 管理在发布时重新校验平台内置工具上限",
+            "已撤销 Agent 只能显式恢复，恢复与撤销共享版本栅栏",
             "AgentDefinition 发布、撤销与 Thread 绑定 ACL",
             "RunAgentSnapshot 固定创建时的 Revision，发布、停用与重启恢复不改写，撤销阻断安全点和许可",
             "Agent 自带 Skill 缺失、撤销或摘要不一致时拒绝创建 Run，不回退到 Tenant 版本",

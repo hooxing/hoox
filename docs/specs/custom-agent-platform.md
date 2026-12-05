@@ -77,10 +77,11 @@ AgentRevision 发布后不可原地修改。修改即创建新的草稿 Revision
 
 - **草稿**：只对 Agent 管理员可见，可以在 Playground 中运行，不能被工作台或公开 API 选择。
 - **已发布**：每个 AgentDefinition 最多一个当前已发布 Revision；新 Run 使用它。
-- **停用**：AgentDefinition 停用后不能创建新 Run；在途 Run 按快照继续完成。
-- **紧急撤销**：撤销某个 Revision 后，使用它的在途 Run 在下一个安全点失败关闭，不静默替换为其他 Revision。
+- **停用**：AgentDefinition 停用后不能创建新 Run；在途 Run 按快照继续完成。停用后可重新发布属于该 Agent 的未撤销版本。
+- **紧急撤销**：撤销某个 Revision 后，使用它的在途 Run 在下一个安全点失败关闭，不静默替换为其他 Revision。撤销当前 Revision 时 Definition 同时下线，普通发布不能使它上线。
+- **恢复**：管理者须独立确认恢复已撤销的 Definition，选择同一 Agent 的未撤销草稿或历史版本重新上线；不会解除任何 Revision 的撤销或恢复已停止的 Run。
 
-发布、停用和撤销使用与现有控制面相同的幂等键、`expectedGeneration` 和审计。用户端开启时，停用绑定 Agent 或撤销其当前版本前须改绑或关闭用户端。
+发布、停用、撤销和恢复使用与现有控制面相同的幂等键、`expectedGeneration` 和审计。用户端开启时，停用绑定 Agent 或撤销其当前版本前须改绑或关闭用户端。
 
 ### 4.4 所有权与使用权
 

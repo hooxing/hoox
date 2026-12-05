@@ -111,8 +111,8 @@ Agent 版本在受理 Run 时固定，见 [Agent 定义、版本与 Run 快照](
 
 后台「Agent → Agent 管理」维护平台所有的 `AgentDefinition`；个人和团队成员只有使用权。读写接口位于 `/v1/admin/control/agent-definitions`，使用控制面会话。`GET /v1/admin/control/agent-access` 只返回当前凭据可读取、可写入和可发布的能力，不返回 Agent 数据；服务端按有效控制面角色和访问令牌 scope 计算，并以 `private, no-store` 响应，客户端不能提交身份或权限参数。后台页面使用该轻量探针做周期、回焦和可见性复核；Agent 列表只在页面加载或权限变化后读取。`operator` 与 `admin` 可管理 Agent；`viewer` 只能读取已发布过的版本，包括停用或撤销后的历史，草稿 Definition、草稿 Revision 和正文对其不可见。服务端在数据库事务中确认有效角色；管理策略只绑定控制面数据库角色，Runtime 不因调用者也是平台管理员而获得草稿视野。菜单不参与授权。默认 Agent 同样可编辑，无删除接口，控制面连接也没有删除 Definition 的权限。
 
-- 保存编辑会追加一个草稿 Revision，不修改已有版本，也不切换当前发布版本。发布时显式选择草稿；版本差异由两个获授权的不可变 Revision 正文在浏览器比较，列表和历史不返回正文。Operator 指令使用 UTF-8 字节上限且不接受动态模板变量。显式内置工具名单在保存和发布时均受平台当前运行设置约束。
+- 保存编辑会追加一个草稿 Revision，不修改已有版本，也不切换当前发布版本。发布时显式选择未撤销的草稿或历史版本；版本差异由两个获授权的不可变 Revision 正文在浏览器比较，列表和历史不返回正文。Operator 指令使用 UTF-8 字节上限且不接受动态模板变量。显式内置工具名单在保存、发布和恢复时均受平台当前运行设置约束。
 - 长期记忆可跟随平台、启用或关闭；显式启用不绕过平台设置。初始种子 Revision 的历史布尔设置在后台读取时映射为当前显式开关，不改写原始正文与摘要。
-- 模型编辑器可选择跟随平台默认，或从已保存的 Provider 版本中固定一个已启用、绑定托管凭据且符合 Agent 引用约束的模型。保存与发布均按精确三元组校验；界面及管理接口不返回凭据。
-- 写操作使用 `Idempotency-Key` 请求头和 `expectedGeneration`。重复的同一命令返回原结果；相同键用于其他请求、或用过期的 generation 提交不同命令，会返回冲突。Definition 状态、审计与幂等结果同事务提交，失败不留下部分更新。
-- 停用阻止新 Run；撤销是不可恢复的独立事实。用户端开启时，停用绑定 Agent 或撤销其当前版本返回 `409 AGENT_BOUND_TO_USER_APP`，需先改绑或关闭用户端。撤销当前 Revision 时 Definition 也进入撤销状态，不自动回退到历史版本。页面要求确认并填写撤销原因；撤销与停用对 Run 的不同影响见 [Agent 生命周期](../specs/custom-agent-platform.md#43-生命周期)。
+- 模型编辑器可选择跟随平台默认，或从已保存的 Provider 版本中固定一个已启用、绑定托管凭据且符合 Agent 引用约束的模型。保存、发布和恢复均按精确三元组校验；界面及管理接口不返回凭据。
+- 写操作使用 `Idempotency-Key` 请求头和 `expectedGeneration`。重复的同一命令返回原结果；相同键用于其他请求、或用过期的 generation 提交不同命令，会返回冲突。普通发布对已撤销的 Definition 优先返回 `409 AGENT_REVOKED`。Definition 状态、审计与幂等结果同事务提交，失败不留下部分更新。
+- 停用阻止新 Run；Revision 撤销是不可逆的独立事实。用户端开启时，停用绑定 Agent 或撤销其当前版本返回 `409 AGENT_BOUND_TO_USER_APP`，需先改绑或关闭用户端。撤销当前 Revision 时 Definition 也进入撤销状态，不自动回退到历史版本。重新上线必须使用独立的[恢复端点](../reference/admin-evaluations.md#agent-发布)并选择另一未撤销版本。页面要求确认并填写撤销原因；撤销与停用对 Run 的不同影响见 [Agent 生命周期](../specs/custom-agent-platform.md#43-生命周期)。

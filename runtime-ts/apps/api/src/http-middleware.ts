@@ -110,6 +110,8 @@ const statusByFailure: Readonly<Record<ApiFailureKind, number>> = {
 
 function persistenceFailure(error: PersistenceError): ApiFailureKind {
   switch (error.code) {
+    case "AGENT_NOT_REVOKED":
+    case "AGENT_REVOKED":
     case "AGENT_REVISION_UNAVAILABLE":
     case "CONFLICT":
       return "conflict";

@@ -19,6 +19,7 @@ const v76 = m(76, "retire_thread_legacy_anchor_access");
 const v77 = m(77, "public_branding_without_feature_echo");
 const v78 = m(78, "retire_thread_legacy_anchor_role_grants");
 const v79 = m(79, "drop_thread_continuity_legacy_schema");
+const v80 = m(80, "agent_definition_restore");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -44,6 +45,12 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ],
     ["遗留表迁移应用时收敛 ACL", { migrations: [v78, v79], pending: [v79] }, "bootstrap"],
     ["删除遗留表后重复部署只校验 ACL", { migrations: [v78, v79], pending: [] }, "verify"],
+    ["恢复审计约束升级不触发全量 ACL 收敛", { migrations: [v79, v80], pending: [v80] }, "verify"],
+    [
+      "与 0079 一起升级仍需收敛 ACL",
+      { migrations: [v78, v79, v80], pending: [v79, v80] },
+      "bootstrap",
+    ],
     ["全新建库：43 与后续迁移同批", { migrations: all, pending: all }, "bootstrap"],
     [
       "待执行包含集合外的 43",

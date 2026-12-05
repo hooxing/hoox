@@ -1,4 +1,6 @@
 export type PersistenceErrorCode =
+  | "AGENT_NOT_REVOKED"
+  | "AGENT_REVOKED"
   | "AGENT_REVISION_UNAVAILABLE"
   | "CONFLICT"
   | "CONSTRAINT_VIOLATION"

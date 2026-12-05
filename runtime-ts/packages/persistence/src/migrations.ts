@@ -84,6 +84,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   // CREATE OR REPLACE VIEW 只改投影，保留视图所有者及 ACL。
   [77, "public_branding_without_feature_echo"],
   [78, "retire_thread_legacy_anchor_role_grants"],
+  [80, "agent_definition_restore"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

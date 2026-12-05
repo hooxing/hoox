@@ -33,6 +33,7 @@
 - 契约测试 `tests/sdk-signature-contract.test.ts`：用服务端真实签名函数签名，再由 SDK 验证；覆盖密钥错误、字段篡改、截断、大小写、重复头、缺失头、时间窗口边界、路径换行与随机正文。`http-transport` 测试改为断言线上签名等于共享签名函数的输出。
 - 白名单移除 `verifyWebhookSignature` 条目。`verifyHttpToolSignature` 原本不在白名单，SDK 中由契约测试引用。
 - 文档：[TypeScript SDK](../reference/sdk-typescript.md#接收方验签) 新增接收方验签说明，[Webhook 参考](../reference/webhooks.md#签名验证) 指向 SDK 辅助函数。
+- 复审修正（PR #251 复审报告 B1、N1、N2）：`verifyWebhookSignature` 与 `verifyHttpToolSignature` 对缺失（`undefined`）、空串、非字符串、数组头、错误类型的输入一律返回 `false`，不再抛出 `TypeError`；契约测试逐项固定。真实 TLS 传输的 HTTP 请求与 Webhook 派发的原始正文字节，分别由 http-transport 与 webhook-dispatcher 测试用 `@hoox/sdk/verify` 验签。`verify.ts` 的 `/// <reference types="node" />` 仅用于源码编译，发出的 `verify.d.ts` 不含 Node 类型引用，因此不需要为消费方声明 `@types/node`。
 
 ## 第五轮批次一：零引用门禁规则二扩至全部公开入口与无争议死项（2026-12-05）
 

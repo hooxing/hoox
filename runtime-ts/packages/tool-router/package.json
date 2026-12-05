@@ -14,6 +14,9 @@
     "@hoox/workspace": "workspace:*",
     "typebox": "1.1.38"
   },
+  "devDependencies": {
+    "@hoox/sdk": "workspace:*"
+  },
   "exports": {
     "./cli-files": {
       "types": "./src/cli-files.ts",

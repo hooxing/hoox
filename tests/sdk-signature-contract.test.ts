@@ -8,6 +8,7 @@ import {
 import {
   verifyHttpToolSignature,
   verifyWebhookSignature,
+  type WebhookSignatureInput,
 } from "../runtime-ts/packages/sdk/src/verify.js";
 
 /**
@@ -47,8 +48,20 @@ describe("Webhook：服务端 signWebhook 与 SDK verifyWebhookSignature", () =>
     ["缺少版本前缀", { signature: signature.slice(3) }],
     ["时间戳格式非法", { timestamp: "1795" }],
     ["事件 ID 含空白", { eventId: "evt contract" }],
+    // 不可信请求头缺失或畸形时必须安全返回 false，不得抛出未捕获异常。
+    ["签名头缺失（undefined）", { signature: undefined }],
+    ["签名头为空串", { signature: "" }],
+    ["签名头为非字符串", { signature: 42 }],
+    ["签名头为数组", { signature: [signature] }],
+    ["密钥缺失", { secret: undefined }],
+    ["事件 ID 缺失", { eventId: undefined }],
+    ["时间戳缺失", { timestamp: undefined }],
+    ["正文缺失", { body: undefined }],
+    ["正文为字符串而非字节", { body: "{}" }],
   ] as const)("%s 时拒绝", (_name, override) => {
-    expect(verifyWebhookSignature({ ...valid, ...override })).toBe(false);
+    expect(
+      verifyWebhookSignature({ ...valid, ...override } as unknown as WebhookSignatureInput),
+    ).toBe(false);
   });
 
   it("正文按原始字节计算，不接受重新序列化后的等价 JSON", () => {
@@ -117,8 +130,26 @@ describe("HTTP 外部工具：服务端 signHttpToolRequest 与 SDK verifyHttpTo
     ["同名身份头重复", { headers: { ...signedHeaders(), "X-Hoox-Run": identities[3] } }],
     ["身份头缺失", { headers: signedHeaders({ "x-hoox-thread": undefined }) }],
     ["同名签名头重复", { headers: { ...signedHeaders(), "X-Hoox-Signature": "v1=00" } }],
+    // 不可信请求头缺失或畸形时必须安全返回 false，不得抛出未捕获异常。
+    ["签名头缺失（undefined）", { headers: signedHeaders({ "x-hoox-signature": undefined }) }],
+    ["签名头为空串", { headers: signedHeaders({ "x-hoox-signature": "" }) }],
+    ["签名头为数组", { headers: signedHeaders({ "x-hoox-signature": [`v1=${"0".repeat(64)}`] }) }],
+    ["时间戳头缺失", { headers: signedHeaders({ "x-hoox-timestamp": undefined }) }],
+    ["幂等键头缺失", { headers: signedHeaders({ "x-hoox-idempotency-key": undefined }) }],
+    ["请求头对象缺失", { headers: undefined }],
+    ["请求头对象为 null", { headers: null }],
+    ["方法缺失", { method: undefined }],
+    ["方法为空串", { method: "" }],
+    ["路径缺失", { path: undefined }],
+    ["正文缺失", { body: undefined }],
+    ["密钥缺失", { key: undefined }],
+    ["密钥为空串", { key: "" }],
+    ["时间偏差为非有限数", { nowMs: Number.NaN }],
+    ["时间窗口为负数", { maxSkewMs: -1 }],
   ] as const)("%s 时拒绝", (_name, override) => {
-    expect(check(override)).toBe(false);
+    const malformed = override as unknown as Parameters<typeof check>[0];
+    expect(() => check(malformed)).not.toThrow();
+    expect(check(malformed)).toBe(false);
   });
 
   it("时间偏差以 ±5 分钟为界，超出即拒绝", () => {

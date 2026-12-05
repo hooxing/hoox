@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { verifyHttpToolSignature } from "@hoox/sdk/verify";
 import { normalizeExternalToolSchema } from "@hoox/domain";
 import { ExternalToolTransportError, type ExternalToolTransport } from "@hoox/run-contracts";
 import {
@@ -203,6 +204,16 @@ describe("HTTP Transport（真实 HTTPS）", () => {
         ),
       }),
     ).toBe(signature.slice(3));
+    // 真实 TLS 传输的原始请求行、头与正文字节，必须能被接收方 SDK 验签通过。
+    expect(
+      verifyHttpToolSignature({
+        key: deriveHttpToolSigningKey(credential, tool.toolVersionId),
+        method: "GET",
+        path: received.req.url ?? "",
+        body: received.body,
+        headers: received.req.headers,
+      }),
+    ).toBe(true);
     expect(result.authMaterial).toEqual([
       signature.slice(3),
       received.req.headers["x-hoox-timestamp"],

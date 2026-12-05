@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { verifyWebhookSignature } from "@hoox/sdk/verify";
 import {
   signWebhook,
   type ClaimedWebhookDelivery,
@@ -195,6 +196,16 @@ describe("Webhook 发送", () => {
         request?.body ?? Buffer.alloc(0),
       ),
     );
+    // 真实传输的原始正文字节必须能被接收方 SDK 验签通过。
+    expect(
+      verifyWebhookSignature({
+        secret,
+        timestamp: String(headers["x-hoox-timestamp"]),
+        eventId: String(headers["x-hoox-event-id"]),
+        body: request?.body ?? Buffer.alloc(0),
+        signature: String(headers["x-hoox-signature"]),
+      }),
+    ).toBe(true);
   });
 
   it("每次投递新建连接，不复用共享连接池", async () => {

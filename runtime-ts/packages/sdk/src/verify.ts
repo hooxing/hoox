@@ -48,6 +48,15 @@ export interface WebhookSignatureInput {
  * 并以事件 ID 做原子幂等去重。
  */
 export function verifyWebhookSignature(input: WebhookSignatureInput): boolean {
+  // 输入来自不可信请求头时，缺失（undefined）、非字符串或错误类型一律返回 false，不抛出。
+  if (
+    typeof input.secret !== "string" ||
+    typeof input.signature !== "string" ||
+    !(input.body instanceof Uint8Array) ||
+    typeof input.timestamp !== "string" ||
+    typeof input.eventId !== "string"
+  )
+    return false;
   if (!TIMESTAMP_MS.test(input.timestamp) || !EVENT_ID.test(input.eventId)) return false;
   const digest = sha256Hex(input.body);
   const mac = createHmac("sha256", input.secret)
@@ -82,6 +91,22 @@ export interface HttpToolSignatureInput {
  * 幂等键和全部身份头。返回 true 只表示请求可信；接收端仍须按幂等键原子去重。
  */
 export function verifyHttpToolSignature(input: HttpToolSignatureInput): boolean {
+  // 与 Webhook 相同：任何类型不符的输入都返回 false，不抛出。
+  if (
+    typeof input.headers !== "object" ||
+    input.headers === null ||
+    typeof input.method !== "string" ||
+    input.method === "" ||
+    typeof input.path !== "string" ||
+    !(input.body instanceof Uint8Array) ||
+    !(
+      (typeof input.key === "string" && input.key.length > 0) ||
+      (input.key instanceof Uint8Array && input.key.byteLength > 0)
+    ) ||
+    (input.nowMs !== undefined && !Number.isFinite(input.nowMs)) ||
+    (input.maxSkewMs !== undefined && (!Number.isFinite(input.maxSkewMs) || input.maxSkewMs < 0))
+  )
+    return false;
   const signature = singleHeader(input.headers, HTTP_SIGNATURE_HEADER);
   const timestamp = singleHeader(input.headers, HTTP_TIMESTAMP_HEADER);
   const idempotencyKey = singleHeader(input.headers, HTTP_IDEMPOTENCY_HEADER);

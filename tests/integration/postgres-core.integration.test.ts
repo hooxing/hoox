@@ -1123,9 +1123,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(upgraded.appliedCount).toBe(79 - cutoff);
       expect(upgraded.records.at(-1)).toMatchObject({ version: 79 });
       const result = await target.pool.query<{ count: string }>(
-        `SELECT count(*)::text AS count FROM unnest($1::text[]) WITH ORDINALITY AS tables(name, ordinal)
-          WHERE to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL
-          ORDER BY ordinal`,
+        `SELECT count(*)::text AS count FROM unnest($1::text[]) AS tables(name)
+          WHERE to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL`,
         [
           [
             "tenant_thread_continuity_policies",

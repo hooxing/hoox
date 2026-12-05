@@ -111,29 +111,6 @@ export const unusedExportAllowlist = Object.freeze([
     reason: "公开 SDK 生成类型：sdk 入口以 `export type *` 对外转出该文件，供 SDK 使用方引用",
   }),
   Object.freeze({
-    path: "runtime-ts/packages/persistence/src/blob-store.ts",
-    name: "StableBlobRetiredTombstoneScrubber",
-    reason:
-      "退役 Blob 墓碑 GC 清扫的端口类型，仅被 S3 实现与 createS3RetiredBlobTombstoneScrubber 引用；生产未接线。删除会使远端退役键无法清扫，需核对是否应接入维护任务（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/s3-blob-store.ts",
-    name: "createS3RetiredBlobTombstoneScrubber",
-    reason:
-      "退役 Blob 墓碑 GC 清扫的 S3 工厂，经 `@hoox/persistence/blob` 公开；生产未接线，仅集成测试使用。与 retired_blob_tombstones 的清扫语义绑定，删除会留下不可清理的远端副本（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
-    name: "PgModelWireTraceCleanupRepository",
-    reason:
-      "模型线路追踪到期清理的持久层实现，承载 TTL 与 staging 恢复语义；生产未接线，仅 Blob 生命周期集成测试使用。删除会使到期数据保留失控，需核对是否应接入维护任务（需核对，不删）",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-model-wire-trace.ts",
-    name: "PgModelWireTraceCleanupRepositoryOptions",
-    reason: "PgModelWireTraceCleanupRepository 的构造选项类型，与上一项一并保留（需核对）",
-  }),
-  Object.freeze({
     path: "runtime-ts/packages/persistence/src/pg-external-tools.ts",
     name: "ExternalToolAdminProjection",
     reason:

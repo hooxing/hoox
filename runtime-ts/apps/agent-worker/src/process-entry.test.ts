@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
+import * as blobPersistence from "@hoox/persistence/blob";
+import * as postgres from "@hoox/persistence/postgres";
+import {
+  PgWorkerDispatchWakeListener,
+  PgWorkerTenantAssignments,
+} from "@hoox/persistence/run-execution";
 import * as sandbox from "@hoox/sandbox";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as modelWireTrace from "./model-wire-trace.js";
 import {
   assembleModelWireTraceIfEnabled,
   createOpenAiCompatibleModel,
@@ -12,6 +19,7 @@ import {
   startWorkerLoopAfterDependencyProbes,
   startWorkerProcess,
 } from "./process-entry.js";
+import { AgentWorkerPollingLoop } from "./production-worker-runtime.js";
 import { resolveRuntimeModelProbeConfiguration } from "./runtime-configured-providers.js";
 
 function productionEnvironment(): Record<string, string> {
@@ -623,28 +631,37 @@ describe("Agent Worker 进程入口", () => {
     ).rejects.toThrow("PRODUCTION_ASSEMBLY_UNAVAILABLE:agent-worker");
   });
 
-  it("production 启用模型报文诊断时在 Pool、fetch 与 assembler 副作用前失败关闭", async () => {
-    const fetchSpy = vi.fn();
-    const assembleSpy = vi.fn(async () => ({
-      stopAccepting: async () => undefined,
-      resources: [],
-      readiness: [],
-    }));
-    vi.stubGlobal("fetch", fetchSpy);
-
-    await expect(
-      startWorkerProcess({
-        environment: {
-          ...productionEnvironment(),
-          MODEL_WIRE_TRACE_ENABLED: "true",
-        },
-        // 整个 assembler 都未进入，因而其内部 Pool 及所有远端依赖也不可能创建。
-        assembler: { assemble: assembleSpy },
-      }),
-    ).rejects.toThrow("MODEL_WIRE_TRACE_ENABLED 在 production 需要已部署保留清理消费者");
-
-    expect(assembleSpy).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
+  it("production 启用模型报文诊断后通过正式入口启动消费", async () => {
+    using pg = vi.spyOn(postgres, "probePostgres").mockResolvedValue(undefined);
+    using storage = vi.spyOn(blobPersistence, "probeS3BlobStore").mockResolvedValue(undefined);
+    using wake = vi.spyOn(PgWorkerTenantAssignments.prototype, "wake").mockResolvedValue(undefined);
+    using listen = vi
+      .spyOn(PgWorkerDispatchWakeListener.prototype, "start")
+      .mockImplementation(() => undefined);
+    using consume = vi
+      .spyOn(AgentWorkerPollingLoop.prototype, "start")
+      .mockImplementation(() => undefined);
+    using capture = vi
+      .spyOn(modelWireTrace, "installModelWireFetchInstrumentation")
+      .mockImplementation(() => undefined);
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    if (platform === undefined) throw new Error("无法设置生产启动测试平台");
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    let service: Awaited<ReturnType<typeof startWorkerProcess>> | undefined;
+    try {
+      service = await startWorkerProcess({
+        environment: { ...productionEnvironment(), MODEL_WIRE_TRACE_ENABLED: "true" },
+      });
+      expect(capture).toHaveBeenCalledOnce();
+      expect(pg).toHaveBeenCalledTimes(2);
+      expect(storage).toHaveBeenCalledOnce();
+      expect(wake).toHaveBeenCalledOnce();
+      expect(listen).toHaveBeenCalledOnce();
+      expect(consume).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      await service?.close();
+    }
   });
 
   it("development 严格解析并按开关原子装配模型报文诊断", () => {

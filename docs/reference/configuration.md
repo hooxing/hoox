@@ -44,12 +44,14 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 
 - 本地 MinIO 由 Compose 管理，默认宿主端口为 `19000`，控制台为 `19001`。
 - API、Worker、Scheduler 和 Admin Control 均须配置非空的 `S3_ENDPOINT`、`S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 与 `S3_FORCE_PATH_STYLE`（仅接受 `true` 或 `false`）。Scheduler 用于轨迹 Blob 恢复和保留期清理，Admin Control 用于读取；即使尚无轨迹或关闭模型原始报文诊断，这些字段仍是启动必填项。
-- 四个进程必须访问同一对象桶，但可使用按服务授权的独立凭据；这些 `S3_*` 凭据与 `SKILL_PUBLISHER_S3_*` 发布凭据必须分离。Admin Control 的轨迹读取只需 trace 对象读权限；Scheduler 还需恢复 pending Blob 的复制写入和删除权限，不能只授予只读或删除权限。Demo 当前仍复用 `infra.env` 初始化的运行时 S3 用户，尚未按轨迹前缀拆分策略。
+- 四个进程必须访问同一对象桶，但可使用按服务授权的独立凭据；这些 `S3_*` 凭据与 `SKILL_PUBLISHER_S3_*` 发布凭据必须分离。Admin Control 的轨迹读取只需 trace 对象读权限；Scheduler 还需恢复 pending Blob 的复制写入、清理 trace Blob 和精确删除退役物理键的权限，不能只授予只读或删除权限。Demo 当前仍复用 `infra.env` 初始化的运行时 S3 用户，尚未按轨迹前缀拆分策略。
 - 面向浏览器的 `S3_PUBLIC_ENDPOINT` 必须和 API/Web origin 隔离。
 - `S3_CONDITIONAL_WRITE` 为可选覆盖，仅接受 `if-none-match` 或 `oss-forbid-overwrite`；不配置时，各客户端按自身 `S3_ENDPOINT` 或 `SKILL_PUBLISHER_S3_ENDPOINT` 主机判断：`*.aliyuncs.com` 使用 OSS 禁止覆盖请求头，其他使用 `If-None-Match: *`。显式值同时作用于 Runtime Blob 与 Skill 发布存储；混合供应商部署通常应省略，反向代理隐藏 OSS 域名时才需显式选择。OSS 类型回退也适用于显式 `oss-forbid-overwrite` 模式，详见[对象存储兼容性验证](../operations/object-storage-conformance.md)。
 - 不要执行 `docker compose down -v`，除非明确要删除本地 MinIO 数据。
 
 完整逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
+
+Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Runtime 身份逐租户清扫退役 Blob 墓碑。进程启动时运行首轮，之后每分钟检查待清扫项，到期的墓碑只删除对应的退役物理键。墓碑永久保留；清扫成功后该键最早 24 小时后复查，失败则在领取租约到期后重试。无独立开关或间隔变量。
 
 ### Sandbox Provider
 
@@ -113,7 +115,8 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 
 - 模型报文诊断默认关闭，因为请求和轨迹可能包含用户内容；只新增保存原始请求正文，不保存原始响应正文，详见[诊断指南](../maintainers/diagnostics.md)。
 - 旧版本地报文/轨迹镜像只允许写入被 Git 忽略的本地路径；后台逻辑轨迹写入 S3/MinIO trace Blob。
-- `RUN_TRAJECTORY_RETENTION_DAYS` 限制后台逻辑轨迹的保留期；`MODEL_WIRE_TRACE_RETENTION_DAYS` 与 `MODEL_WIRE_TRACE_MAX_BYTES` 独立限制原始 request body 诊断。
+- `RUN_TRAJECTORY_RETENTION_DAYS` 限制后台逻辑轨迹的保留期；原始 request body 诊断使用 `MODEL_WIRE_TRACE_RETENTION_DAYS`（写入时固定 `expires_at`）和 `MODEL_WIRE_TRACE_MAX_BYTES`。Scheduler 启动时运行首轮到期清理，之后每分钟检查到期记录并重试待回收对象，即使诊断开关已关闭也继续清理。
+- 生产启用 `MODEL_WIRE_TRACE_ENABLED=true` 前，先执行数据库迁移，并确认使用同一数据库和对象存储的 Scheduler 已输出「Scheduler 已启用退役 Blob 墓碑清扫和模型原始请求到期清理」。必须保持 Scheduler 常驻；收到清理失败日志应排查 PostgreSQL 或对象存储，不能把 Worker 已启动视为清理就绪。
 
 ### 外部工具出站地址
 
@@ -142,7 +145,7 @@ production 示例是字段合集，不是共享 env 文件。部署平台应至�
 | 服务 | 必需类别 | 不应获得 |
 | --- | --- | --- |
 | API | PostgreSQL、Better Auth 根秘密、JWT 兼容身份、S3 下载签名、TLS/公开 origin | 模型密钥、Sandbox 执行密钥、MinIO root、迁移器凭据 |
-| Scheduler | PostgreSQL、平台共享加密根、轨迹恢复与清理所需的六项 `S3_*`；Sandbox 与标题模型可由后台接入 | Skill 发布凭据、主模型调用密钥、API JWT 私钥 |
+| Scheduler | PostgreSQL、平台共享加密根、Blob 恢复与清理所需的六项 `S3_*`；Sandbox 与标题模型可由后台接入 | Skill 发布凭据、主模型调用密钥、API JWT 私钥 |
 | Agent Worker | PostgreSQL、S3、平台加密根；可选 OTLP 请求头；Sandbox 与主模型可由后台接入 | API 身份签名私钥、Admin 管理凭据 |
 | Admin API | 独立管理身份、Admin Control PG、与 API 同值的 Better Auth 根秘密、Skill Publisher PG 与发布对象存储凭据、轨迹读取所需的六项 `S3_*` | Worker 执行密钥、普通 Runtime 的其他全量秘密 |
 

@@ -4107,6 +4107,14 @@ async function assertActiveRuntimeWhitelist(
       context.teamCoordinatorRole,
     ]);
   }
+  if (await tableExists(client, context.schema, "scheduler_retention_tenants")) {
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      "scheduler_retention_tenants",
+      context.trajectoryDirectoryRole === undefined ? [] : [context.trajectoryDirectoryRole],
+    );
+  }
   const externalSnapshotView = await hasRunExternalToolSnapshotView(client, context.schema);
   if (externalSnapshotView) {
     const privileges = await client.query<{ valid: boolean }>(
@@ -5303,7 +5311,12 @@ async function findStaleSchedulerRoles(
       ORDER BY 1`,
     [
       context.schema,
-      [...webhookTables, "run_trajectory_cleanup_tenants", "webhook_paused_team_tenants"],
+      [
+        ...webhookTables,
+        "run_trajectory_cleanup_tenants",
+        "scheduler_retention_tenants",
+        "webhook_paused_team_tenants",
+      ],
       [...databaseRoles(context)],
     ],
   );
@@ -5744,6 +5757,14 @@ export async function bootstrapRuntimeAccessOnClient(
         `GRANT UPDATE(claim_token, claim_generation, claimed_by, claim_lease_expires_at, retry_at, attempt_count, remote_call_started_at) ON TABLE ${schema}.cleanup_outbox TO ${role}`,
       );
     }
+  }
+  if (
+    context.trajectoryDirectoryRole !== undefined &&
+    (await tableExists(client, context.schema, "scheduler_retention_tenants"))
+  ) {
+    const directory = quoteIdentifier(context.trajectoryDirectoryRole);
+    await client.query(`GRANT USAGE ON SCHEMA ${schema} TO ${directory};
+      GRANT SELECT ON TABLE ${schema}.scheduler_retention_tenants TO ${directory}`);
   }
   if (await hasRunDispatchState(client, context.schema)) {
     await client.query(

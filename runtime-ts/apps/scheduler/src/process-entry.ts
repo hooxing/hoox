@@ -1,18 +1,21 @@
 import { tenantId } from "@hoox/domain";
 import {
   ModelProviderCredentialCipher,
-  PgSandboxConfigurationResolver,
   PgRuntimeControlConfigurationRepository,
+  PgSandboxConfigurationResolver,
 } from "@hoox/persistence/admin";
 import {
   createS3BlobStore,
-  parseS3ConditionalWrite,
-  type S3ConditionalWrite,
+  createS3RetiredBlobTombstoneScrubber,
   createS3StableBlobGarbageCollector,
+  DurableTraceBlobPersistenceAdapter,
   PgBlobLifecycleRepository,
+  parseS3ConditionalWrite,
   RUNTIME_BLOB_OBJECT_PREFIX,
+  type S3ConditionalWrite,
 } from "@hoox/persistence/blob";
 import {
+  listSchedulerRetentionTenants,
   PgSandboxCleanupConsumerStore,
   PgThreadSandboxLifecycleConsumerStore,
 } from "@hoox/persistence/maintenance";
@@ -22,11 +25,9 @@ import {
   probePostgres,
   WebhookSecretCipher,
 } from "@hoox/persistence/postgres";
-import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
-import { DurableTraceBlobPersistenceAdapter } from "@hoox/persistence/blob";
-import { WebhookDispatcher } from "./webhook-dispatcher.js";
-import { runRunTrajectoryRetentionPass } from "./run-trajectory-retention.js";
+import { PgModelWireTraceCleanupRepository } from "@hoox/persistence/run-execution";
 import { PgThreadContinuityMetrics, PgThreadTitleGenerationStore } from "@hoox/persistence/thread";
+import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
   assertProductionInheritedEnvironment,
   booleanEnvironmentField,
@@ -49,8 +50,8 @@ import {
 import {
   CubeSandboxGateway,
   E2BSandboxGateway,
-  type RuntimeSandboxGateway,
   parseSandboxProviderSelection,
+  type RuntimeSandboxGateway,
   resolveCubeProxyRouting,
   type SandboxProviderKey,
   SandboxProviderRegistry,
@@ -61,7 +62,9 @@ import {
   ThreadTitleGenerationConsumer,
   ThreadTitleGenerationPollingLoop,
 } from "@hoox/thread-title";
+import { BlobRetentionPollingLoop } from "./blob-retention.js";
 import { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
+import { runRunTrajectoryRetentionPass } from "./run-trajectory-retention.js";
 import {
   SandboxCleanupConsumer,
   SandboxCleanupPollingLoop,
@@ -72,6 +75,7 @@ import {
   ThreadSandboxLifecyclePollingLoop,
   ThreadSandboxLifecycleRouterResolver,
 } from "./thread-sandbox-lifecycle-consumer.js";
+import { WebhookDispatcher } from "./webhook-dispatcher.js";
 
 const schedulerEnvironmentSchema = Object.freeze({
   DATABASE_URL: urlEnvironmentField({
@@ -532,6 +536,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
     let trajectoryTimer: ReturnType<typeof setInterval> | undefined;
     let trajectoryCleanupInFlight: Promise<number> | undefined;
     let webhookDispatcher: WebhookDispatcher | undefined;
+    let blobRetentionLoop: BlobRetentionPollingLoop | undefined;
     try {
       await probePostgres(directoryPool, configuration.trajectoryDirectoryRole);
       const blobRepository = new PgBlobLifecycleRepository(pool, {
@@ -632,20 +637,6 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         configuration.threadSandbox.lifecycleTimeoutMs,
       );
       if (await managed.isConfigured()) await managed.probe();
-      void runTrajectoryCleanup().catch(() => console.error("运行轨迹保留清理协调失败"));
-      trajectoryTimer = setInterval(
-        () => {
-          void runTrajectoryCleanup().catch(() => console.error("运行轨迹保留清理协调失败"));
-        },
-        24 * 60 * 60 * 1000,
-      );
-      trajectoryTimer.unref?.();
-      if (webhookDispatcher !== undefined) {
-        // 定时补满空闲槽位；单次投递受绝对截止时间约束，慢接收端只占用自己的槽位。
-        webhookTimer = setInterval(() => {
-          void webhookDispatcher?.pump();
-        }, 500);
-      }
       const consumer = new SandboxCleanupConsumer(
         new PgSandboxCleanupConsumerStore(pool),
         new SandboxCleanupRouterResolver(
@@ -709,6 +700,31 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         configuration.cleanup.tenantId,
         configuration.titleGeneration?.pollIntervalMs ?? 1_000,
       );
+      const blobRetention = new BlobRetentionPollingLoop(
+        () => listSchedulerRetentionTenants(directoryPool),
+        createS3RetiredBlobTombstoneScrubber(s3Config, blobRepository),
+        new PgModelWireTraceCleanupRepository(pool, gc, {
+          inFlightRecovery: { commits: blobRepository, blobs },
+        }),
+        (task) => console.error(`Scheduler Blob 保留任务失败：${task}`),
+      );
+      blobRetentionLoop = blobRetention;
+      await blobRetention.start();
+      console.info("Scheduler 已启用退役 Blob 墓碑清扫和模型原始请求到期清理");
+      void runTrajectoryCleanup().catch(() => console.error("运行轨迹保留清理协调失败"));
+      trajectoryTimer = setInterval(
+        () => {
+          void runTrajectoryCleanup().catch(() => console.error("运行轨迹保留清理协调失败"));
+        },
+        24 * 60 * 60 * 1000,
+      );
+      trajectoryTimer.unref?.();
+      if (webhookDispatcher !== undefined) {
+        // 定时补满空闲槽位；单次投递受绝对截止时间约束，慢接收端只占用自己的槽位。
+        webhookTimer = setInterval(() => {
+          void webhookDispatcher?.pump();
+        }, 500);
+      }
       loop.start();
       titleGenerationLoop?.start();
       threadSandboxLoop.start();
@@ -716,8 +732,9 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         stopAccepting: async () => {
           if (webhookTimer !== undefined) clearInterval(webhookTimer);
           if (trajectoryTimer !== undefined) clearInterval(trajectoryTimer);
-          await webhookDispatcher?.close();
           await Promise.all([
+            webhookDispatcher?.close(),
+            blobRetention.close(),
             loop.close(),
             threadSandboxLoop.close(),
             titleGenerationLoop?.close(),
@@ -764,7 +781,11 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
     } catch (error) {
       if (webhookTimer !== undefined) clearInterval(webhookTimer);
       if (trajectoryTimer !== undefined) clearInterval(trajectoryTimer);
-      await webhookDispatcher?.close();
+      await Promise.all([
+        webhookDispatcher?.close(),
+        blobRetentionLoop?.close(),
+        trajectoryCleanupInFlight,
+      ]);
       await pool.end().catch(() => undefined);
       await directoryPool.end().catch(() => undefined);
       await webhookPool?.end().catch(() => undefined);

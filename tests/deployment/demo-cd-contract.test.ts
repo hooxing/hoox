@@ -182,6 +182,16 @@ describe("Demo 持续部署契约", () => {
     }
   });
 
+  it("开启模型诊断的 Demo Worker 随 Scheduler 启动", () => {
+    const worker = source("deploy/demo/docker-compose.yml")
+      .split("\n  worker:\n")[1]
+      ?.split("\nvolumes:\n")[0];
+    expect(worker).toContain('MODEL_WIRE_TRACE_ENABLED: "true"');
+    expect(worker).toMatch(
+      /depends_on:\n[\s\S]*?^ {6}scheduler:\n {8}condition: service_started$/m,
+    );
+  });
+
   it("数据库和对象存储只绑定回环，Demo 不再运行独立轨迹容器", () => {
     const compose = source("deploy/demo/docker-compose.yml");
     expect(compose).toContain('"127.0.0.1:15432:5432"');

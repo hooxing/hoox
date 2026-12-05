@@ -651,6 +651,21 @@ export class PgModelWireTraceCleanupRepository {
     private readonly options: PgModelWireTraceCleanupRepositoryOptions = {},
   ) {}
 
+  async hasExpired(tenantId: string, expiresBefore: Date): Promise<boolean> {
+    return withTenantTransaction(this.pool, { tenantId }, async (client) => {
+      const result = await client.query<{ present: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM model_wire_trace_records
+            WHERE tenant_id=$1 AND expires_at<=$2 AND expires_at<=clock_timestamp()
+              AND cleanup_command_id IS NULL
+              AND (processing_token IS NULL OR processing_lease_expires_at<=clock_timestamp())
+         ) AS present`,
+        [tenantId, expiresBefore],
+      );
+      return result.rows[0]?.present === true;
+    });
+  }
+
   async cleanupExpired(input: ModelWireTraceCleanupCommand): Promise<ModelWireTraceCleanupResult> {
     assertCleanupInput(input);
     const digest = cleanupDigest(input);

@@ -1,3 +1,9 @@
+## 第四轮：接入退役 Blob 与原始模型请求的保留任务（D-a／D-b，2026-12-05）
+
+- 主人确认接入两项 Scheduler 周期任务后允许生产开启原始请求诊断。墓碑永久保留，模型请求按写入时的到期时间回收，原始请求访问控制与采集范围不变。
+- 复用 Scheduler 的目录与 Runtime 身份，迁移 `0081_scheduler_retention_directory` 只新增 Tenant ID 投影。两项任务无单独开关；Demo 的 Worker 启动依赖 Scheduler。生产启用顺序见[诊断配置](../reference/configuration.md#诊断)。
+- 两项保留任务已具备生产调用，移除零引用门禁中的四条候选白名单。真实 PostgreSQL＋MinIO 套件覆盖两 Scheduler 实例、退役键清扫与重跑幂等、到期记录和正文删除、未到期数据保留及目录角色隔离；生产 Worker 入口测试覆盖启用诊断后启动消费。
+
 ## 登录会话拆分：后台独立会话键（F14，2026-12-05）
 
 - 后台改用 `hoox.admin-session.v1`，只读写自己的键，且只持久化 `accessToken` 与 `expiresAt`；用户端保持 `hoox.auth-session.v2` 与 `profile` 的完整载荷校验。删除为共享键保留的宽松解析与相关注释。

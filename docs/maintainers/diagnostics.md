@@ -1,6 +1,6 @@
 # 诊断指南
 
-本页面向维护者，描述 Development 的模型网络报文和内部轨迹查看，以及 Worker 的 OpenTelemetry 导出。诊断数据可能包含完整 Prompt、思考、工具参数、模型生成的 Tool Call 和模型可见回执，必须按敏感用户数据处理。
+本页面向维护者，描述模型网络请求诊断和 Development 的内部轨迹查看，以及 Worker 的 OpenTelemetry 导出。诊断数据可能包含完整 Prompt、思考、工具参数、模型生成的 Tool Call 和模型可见回执，必须按敏感用户数据处理。
 
 ## 模型网络报文诊断
 
@@ -21,6 +21,8 @@ MODEL_WIRE_TRACE_MAX_BYTES=1048576
 - Fetch 在返回响应前拒绝或中止时仍保存无正文的稳定失败类别，并向调用方原样抛回错误；响应开始后的断流由 Provider/轨迹事件报告，不再另存原始响应片段。
 - 采集关闭期间的旧 Run 无法事后重建精确请求；未保存的原始 response 也无法从轨迹事件还原为逐字节报文。
 - 采集端口不接收 HTTP headers，因此不会保存 Authorization、Cookie 或 Provider 密钥。
+
+生产可按需启用原始请求诊断，默认关闭。先按[配置参考](../reference/configuration.md#诊断)确认 Scheduler 的到期清理已启动，并在关闭采集后继续运行 Scheduler。清理按记录写入时固定的 `expires_at` 释放引用并回收无其他引用的正文 Blob；对象删除失败由后续轮询恢复。原始请求可能包含用户内容，启用诊断不会扩大维护者访问范围。
 
 ## 本地镜像目录
 
@@ -121,7 +123,7 @@ Attempt 下拉框支持切换单次 Attempt，默认组合各 Run 的最新 Atte
 - 通用 production 与 Demo 部署均不得嵌入或代理本地查看器；Demo 的旧路径仅用于跳转后台运行记录。
 - 禁止将 `model-wire-traces`、截图或正文粘贴到公开 Issue。
 - 删除诊断数据前确认相关故障证据已经完成受控留存。
-- 关闭 `MODEL_WIRE_TRACE_ENABLED` 只停止新增采集，不自动删除既有记录。
+- 关闭 `MODEL_WIRE_TRACE_ENABLED` 只停止新增采集，不立即删除既有记录；Scheduler 仍按各记录的到期时间清理。
 - production 在保留清理 consumer 完成部署前若开启该变量，Worker 应在触达外部依赖之前失败关闭。
 
 ## 导出到 OpenTelemetry

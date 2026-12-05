@@ -44,6 +44,7 @@ import {
   findOnlineRevision,
   useAgentRecentEvaluationBatches,
 } from "./agent-evaluations.js";
+import { AgentRestoreModal } from "./agent-restore-modal.js";
 import {
   type AgentDraftWorkspace,
   agentSessionKey,
@@ -152,6 +153,11 @@ type AgentOpenSuiteOptions = {
   readonly batchIds?: readonly string[];
 };
 
+type AgentOpenOptions = {
+  readonly tab?: AgentDetailTab | undefined;
+  readonly action?: "restore" | undefined;
+};
+
 type AgentDefinitionsPageProps = {
   readonly api: AgentDefinitionApiContract;
   readonly destination:
@@ -161,6 +167,7 @@ type AgentDefinitionsPageProps = {
         readonly id: string;
         readonly initialTab?: AgentDetailTab | undefined;
         readonly initialRevisionId?: string | undefined;
+        readonly initialOpenRestore?: boolean | undefined;
       };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -173,7 +180,7 @@ type AgentDefinitionsPageProps = {
     | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
     | undefined;
   readonly onOpenUserAppSettings?: (() => void) | undefined;
-  readonly onOpen: (id?: string) => void;
+  readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
@@ -453,6 +460,7 @@ function SessionAgentDefinitionsPage({
           id={destination.id}
           initialTab={destination.initialTab}
           initialRevisionId={destination.initialRevisionId}
+          initialOpenRestore={destination.initialOpenRestore}
           canManage={canManage}
           defaultHarnessPrompt={defaultHarnessPrompt}
           defaultModelSummary={defaultModelQuery.data}
@@ -653,6 +661,7 @@ function SessionAgentDefinitionsPage({
                     const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
                     const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
                     const isPublished = definition.status === "published";
+                    const isRevoked = definition.status === "revoked";
                     const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
                     const avatarText = Array.from(name)[0] ?? "A";
                     const versionLabel = revision
@@ -670,7 +679,10 @@ function SessionAgentDefinitionsPage({
                         })
                       : "尚无版本";
                     return (
-                      <tr key={definition.id}>
+                      <tr
+                        key={definition.id}
+                        className={isRevoked ? "agent-row-revoked" : undefined}
+                      >
                         <td>
                           <div className="agent-list-cell">
                             <div
@@ -732,6 +744,11 @@ function SessionAgentDefinitionsPage({
                                 可通过 API Key 调用
                               </span>
                             </div>
+                          ) : isRevoked ? (
+                            <div className="user-app-usage-cell">
+                              <span className="agent-muted-text">已撤销，不可调用</span>
+                              <span className="agent-muted-text agent-sub-meta">恢复后可绑定</span>
+                            </div>
                           ) : (
                             <span className="agent-muted-text">发布后可绑定</span>
                           )}
@@ -750,20 +767,28 @@ function SessionAgentDefinitionsPage({
                               <Button size="small" href="/app">
                                 打开用户端 <ExportOutlined />
                               </Button>
+                            ) : isPublished && !isBound && canManage && onUpdateUserApp ? (
+                              <Button
+                                size="small"
+                                disabled={writeLocked}
+                                onClick={() => {
+                                  setRebindError(undefined);
+                                  setRebindTargetId(definition.id);
+                                }}
+                              >
+                                设为用户端
+                              </Button>
                             ) : (
-                              isPublished &&
-                              !isBound &&
-                              canManage &&
-                              onUpdateUserApp && (
+                              isRevoked &&
+                              canManage && (
                                 <Button
                                   size="small"
                                   disabled={writeLocked}
-                                  onClick={() => {
-                                    setRebindError(undefined);
-                                    setRebindTargetId(definition.id);
-                                  }}
+                                  onClick={() =>
+                                    onOpen(definition.id, { tab: "versions", action: "restore" })
+                                  }
                                 >
-                                  设为用户端
+                                  恢复
                                 </Button>
                               )
                             )}
@@ -1204,6 +1229,7 @@ function AgentHistory({
   id,
   initialTab,
   initialRevisionId,
+  initialOpenRestore,
   canManage,
   defaultHarnessPrompt,
   defaultModelSummary,
@@ -1233,6 +1259,7 @@ function AgentHistory({
   readonly id: string;
   readonly initialTab?: AgentDetailTab | undefined;
   readonly initialRevisionId?: string | undefined;
+  readonly initialOpenRestore?: boolean | undefined;
   readonly canManage: boolean;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
@@ -1338,10 +1365,13 @@ function AgentHistory({
   const [pendingDiscardAction, setPendingDiscardAction] = useState<PendingDiscardAction>();
   const [revokeWork, setRevokeWork] = useState<RevokeWork>();
   const [deactivateOpen, setDeactivateOpen] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const autoOpenedRestoreRef = useRef(false);
   const [reason, setReason] = useState("");
   const [publishTarget, setPublishTarget] = useState<{ revisionId: string; generation: number }>();
   const [publishedSuccess, setPublishedSuccess] = useState<{
     readonly revision?: number | undefined;
+    readonly kind?: "published" | "restored" | undefined;
   }>();
   const [copiedWorkbenchLink, setCopiedWorkbenchLink] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -1363,6 +1393,25 @@ function AgentHistory({
     [canManage, rawItems],
   );
   const definition = history.data?.definition;
+  useEffect(() => {
+    if (
+      !initialOpenRestore ||
+      autoOpenedRestoreRef.current ||
+      !canManage ||
+      definition?.status !== "revoked"
+    ) {
+      return;
+    }
+    autoOpenedRestoreRef.current = true;
+    setRestoreOpen(true);
+  }, [canManage, definition?.status, initialOpenRestore]);
+
+  useEffect(() => {
+    if (restoreOpen && definition && definition.status !== "revoked") {
+      setRestoreOpen(false);
+    }
+  }, [definition, restoreOpen]);
+
   const currentSummary = findOnlineRevision(definition, items);
   const onlineRevisionId = currentSummary?.id;
   const currentPublishedRevision = currentSummary?.revision;
@@ -1626,6 +1675,7 @@ function AgentHistory({
     const state = client.getQueryState<NonNullable<typeof history.data>>(historyQueryKey);
     if (state?.status !== "success" || !state.data) return undefined;
     const { definition: liveDefinition, items: liveItems } = state.data;
+    if (liveDefinition.status === "revoked") return undefined;
     const revision = liveItems.find((item) => item.id === revisionId);
     const onlineId = findOnlineRevision(liveDefinition, liveItems)?.id;
     return canPublishAgentRevision(revision, onlineId) ? liveDefinition : undefined;
@@ -1733,7 +1783,18 @@ function AgentHistory({
   const historyReconnecting = history.isError;
 
   const displayedName = currentSummary?.displayName ?? items[0]?.displayName ?? id;
+  const isRevoked = definition.status === "revoked";
+  const revokedCurrentItem =
+    isRevoked && definition.currentRevisionId
+      ? items.find((item) => item.id === definition.currentRevisionId)
+      : undefined;
   const avatarText = Array.from(displayedName)[0] ?? "A";
+  const openRestoreModal = () => {
+    mutation.reset();
+    setPublishedSuccess(undefined);
+    setNotice(undefined);
+    setRestoreOpen(true);
+  };
   const busy = mutation.isPending;
   const nextRevisionNumber = (items[0]?.revision ?? 0) + 1;
   const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
@@ -1821,11 +1882,13 @@ function AgentHistory({
     {
       key: "versions",
       label: "版本与发布",
-      ...(latestDraft
+      ...(latestDraft && !isRevoked
         ? { pill: { text: `草稿 v${latestDraft.revision}`, tone: "warn" } }
         : currentPublishedRevision !== undefined
           ? { pill: { text: `第 ${currentPublishedRevision} 版线上` } }
-          : {}),
+          : items.length > 0
+            ? { pill: { text: String(items.length) } }
+            : {}),
     },
     ...(canManage
       ? [
@@ -1991,7 +2054,7 @@ function AgentHistory({
                   前往评测中心 ↗
                 </Button>
               )}
-              {definition.status !== "revoked" && !isEditing && (
+              {!isRevoked && !isEditing && (
                 <Button
                   disabled={writeLocked || !activeRevisionId}
                   onClick={() => {
@@ -2001,7 +2064,17 @@ function AgentHistory({
                   编辑为新草稿
                 </Button>
               )}
-              {latestDraft && !isEditing && (
+              {isRevoked && !isEditing && (
+                <Button
+                  type="primary"
+                  disabled={baselineLocked}
+                  title={baselineLockReason}
+                  onClick={openRestoreModal}
+                >
+                  恢复 Agent
+                </Button>
+              )}
+              {latestDraft && !isRevoked && !isEditing && (
                 <Button
                   type="primary"
                   disabled={baselineLocked}
@@ -2059,17 +2132,46 @@ function AgentHistory({
           }
         />
       )}
+      {isRevoked && (
+        <Alert
+          type="error"
+          showIcon
+          title="该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。"
+          description={`${revokedCurrentItem ? `第 ${revokedCurrentItem.revision} 版` : "原线上版本"}已永久撤销且不可解除。如需重新上线，请执行「恢复 Agent」并选择其他未撤销版本；恢复后该版本将立即上线。`}
+          action={
+            canManage && !isEditing ? (
+              <Button
+                size="small"
+                type="primary"
+                disabled={baselineLocked}
+                title={baselineLockReason}
+                onClick={openRestoreModal}
+              >
+                恢复 Agent
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {publishedSuccess && (
-        <section className="agent-publish-success-bar" role="status" aria-label="发布成功提示">
+        <section
+          className="agent-publish-success-bar"
+          role="status"
+          aria-label={publishedSuccess.kind === "restored" ? "恢复成功提示" : "发布成功提示"}
+        >
           <div className="agent-publish-success-copy">
             <strong>
-              {publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "版本"}已发布上线
+              {publishedSuccess.kind === "restored"
+                ? `Agent 已恢复上线，当前使用${publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "所选版本"}`
+                : `${publishedSuccess.revision ? `第 ${publishedSuccess.revision} 版` : "版本"}已发布上线`}
             </strong>
             <span>
-              {isLiveInUserApp
-                ? "本 Agent 正被自带用户端使用，/app 已自动切换为最新已发布版本，无需重新绑定。"
-                : "现在所有有效 API Key 均可调用本 Agent；如需直接提供自带网页给终端用户，可将其设为用户端 Agent。"}
-              {supersededDrafts.length > 0
+              {publishedSuccess.kind === "restored"
+                ? "现在所有有效 API Key 均可调用本 Agent；审计已记为「已恢复」。如需提供自带网页给终端用户，可将其设为用户端 Agent。"
+                : isLiveInUserApp
+                  ? "本 Agent 正被自带用户端使用，/app 已自动切换为最新已发布版本，无需重新绑定。"
+                  : "现在所有有效 API Key 均可调用本 Agent；如需直接提供自带网页给终端用户，可将其设为用户端 Agent。"}
+              {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0
                 ? `早期未发布的 ${supersededDrafts.length} 个草稿已自动收起并标为「已被取代」。`
                 : ""}
             </span>
@@ -2130,7 +2232,7 @@ function AgentHistory({
       {/* Tab 1: 概览 */}
       {activeTab === "overview" && (
         <div className="agent-tab-panel">
-          {latestDraft && (
+          {latestDraft && !isRevoked && (
             <section className="agent-draft-banner" aria-label="待发布草稿提示">
               <div className="agent-draft-banner-copy">
                 <div className="agent-draft-banner-title">
@@ -2435,6 +2537,8 @@ function AgentHistory({
                         <Tag color="warning">已绑定 · 已关闭</Tag>
                       ) : definition.status === "published" ? (
                         <Tag>未绑定</Tag>
+                      ) : isRevoked ? (
+                        <Tag color="error">已撤销 · 恢复后可绑定</Tag>
                       ) : (
                         <Tag>发布后可绑定</Tag>
                       )}
@@ -2518,6 +2622,11 @@ function AgentHistory({
                           )}
                         </Space>
                       </>
+                    ) : isRevoked ? (
+                      <p>
+                        该 Agent 已撤销，无法绑定用户端。请先执行「恢复
+                        Agent」重新上线后再前往用户端设置绑定。
+                      </p>
                     ) : (
                       <p>自带用户端只能绑定已发布的 Agent。请先完成配置并发布首个版本。</p>
                     )}
@@ -2526,8 +2635,20 @@ function AgentHistory({
                   <div className="user-app-delivery-row">
                     <div className="user-app-delivery-head">
                       <strong>公开 API（/v1/threads）</strong>
-                      <Tag color={definition.status === "published" ? "blue" : "default"}>
-                        {definition.status === "published" ? "全部 API Key 可调用" : "待发布"}
+                      <Tag
+                        color={
+                          definition.status === "published"
+                            ? "blue"
+                            : isRevoked
+                              ? "error"
+                              : "default"
+                        }
+                      >
+                        {definition.status === "published"
+                          ? "全部 API Key 可调用"
+                          : isRevoked
+                            ? "已撤销 · 不可调用"
+                            : "待发布"}
                       </Tag>
                     </div>
                     {definition.status === "published" ? (
@@ -2546,6 +2667,11 @@ function AgentHistory({
                           </Button>
                         </div>
                       </>
+                    ) : isRevoked ? (
+                      <p>
+                        该 Agent 已撤销，当前不接受新的 API 调用。执行「恢复
+                        Agent」上线后即可恢复调用。
+                      </p>
                     ) : (
                       <p>发布后即可被平台内所有有效 API Key 调用。</p>
                     )}
@@ -2707,10 +2833,13 @@ function AgentHistory({
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
                               isCurrent={item.id === onlineRevisionId}
+                              isRevokedCurrent={
+                                isRevoked && item.id === definition.currentRevisionId
+                              }
                               isSuperseded
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
-                              definitionRevoked={definition.status === "revoked"}
+                              definitionRevoked={isRevoked}
                               busy={busy}
                               editLocked={writeLocked}
                               baselineLocked={baselineLocked}
@@ -2771,9 +2900,12 @@ function AgentHistory({
                               item={item}
                               info={lookupRevisionLabel(revisionMap, id, item.id)}
                               isCurrent={item.id === onlineRevisionId}
+                              isRevokedCurrent={
+                                isRevoked && item.id === definition.currentRevisionId
+                              }
                               isSelected={activeRevisionId === item.id}
                               canManage={canManage}
-                              definitionRevoked={definition.status === "revoked"}
+                              definitionRevoked={isRevoked}
                               busy={busy}
                               editLocked={writeLocked}
                               baselineLocked={baselineLocked}
@@ -2807,9 +2939,10 @@ function AgentHistory({
                     item={item}
                     info={lookupRevisionLabel(revisionMap, id, item.id)}
                     isCurrent={item.id === onlineRevisionId}
+                    isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
                     isSelected={activeRevisionId === item.id}
                     canManage={canManage}
-                    definitionRevoked={definition.status === "revoked"}
+                    definitionRevoked={isRevoked}
                     busy={busy}
                     editLocked={writeLocked}
                     baselineLocked={baselineLocked}
@@ -2951,9 +3084,9 @@ function AgentHistory({
             definitionId={id}
             agentName={displayedName}
             currentRevisionId={onlineRevisionId}
-            latestDraft={latestDraft}
+            latestDraft={isRevoked ? undefined : latestDraft}
             revisions={items}
-            definitionRevoked={definition.status === "revoked"}
+            definitionRevoked={isRevoked}
             read={readEvaluation}
             write={(request) => access.write(permissionScope, "evaluation", request)}
             writeLocked={writeLocked}
@@ -3235,6 +3368,43 @@ function AgentHistory({
             setNotice(undefined);
             setPublishedSuccess({
               revision: publishedItem?.revision,
+              kind: "published",
+            });
+          }}
+        />
+      )}
+
+      {/* 已撤销 Agent 独立恢复确认弹窗 */}
+      {canManage && restoreOpen && isRevoked && (
+        <AgentRestoreModal
+          open
+          session={session}
+          definitionId={id}
+          agentName={displayedName}
+          currentRevisionId={definition.currentRevisionId}
+          expectedGeneration={definition.generation}
+          revisions={items}
+          writeLocked={baselineLocked}
+          writeLockReason={baselineLockReason}
+          canStartWrite={canStartBaselineWrite}
+          onRestore={(targetRevisionId, expectedGeneration) =>
+            writeBaseline(() =>
+              api.restoreAgentDefinition(id, {
+                revisionId: targetRevisionId,
+                expectedGeneration,
+              }),
+            )
+          }
+          onRefresh={() => history.refetch()}
+          onClose={() => setRestoreOpen(false)}
+          onRestored={(restoredRevision) => {
+            if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
+            setRestoreOpen(false);
+            setNotice(undefined);
+            setSelected(restoredRevision.id);
+            setPublishedSuccess({
+              revision: restoredRevision.revision,
+              kind: "restored",
             });
           }}
         />
@@ -3247,6 +3417,7 @@ function RevisionHistoryRow({
   item,
   info,
   isCurrent,
+  isRevokedCurrent = false,
   isSuperseded = false,
   isSelected,
   canManage,
@@ -3264,6 +3435,7 @@ function RevisionHistoryRow({
   readonly item: AdminAgentRevisionHistory["items"][number];
   readonly info: ReturnType<typeof lookupRevisionLabel>;
   readonly isCurrent: boolean;
+  readonly isRevokedCurrent?: boolean | undefined;
   readonly isSuperseded?: boolean | undefined;
   readonly isSelected: boolean;
   readonly canManage: boolean;
@@ -3286,6 +3458,7 @@ function RevisionHistoryRow({
         <RevisionLabel revisionId={item.id} info={info} fallbackStatus={item.status} />
         <Space size={4} wrap>
           {isSuperseded ? <Tag>已被取代</Tag> : <RevisionStatus status={item.status} />}
+          {isRevokedCurrent && <Tag>撤销前当前版本</Tag>}
           {isCurrent && <Tag color="success">当前线上</Tag>}
         </Space>
       </div>
@@ -3313,17 +3486,25 @@ function RevisionHistoryRow({
             编辑为新草稿
           </Button>
         )}
-        {canManage && canPublishAgentRevision(item, isCurrent ? item.id : undefined) && (
-          <Button
-            size="small"
-            type={item.status === "draft" && !isSuperseded ? "primary" : "default"}
-            disabled={busy || baselineLocked}
-            title={baselineLocked ? baselineLockReason : undefined}
-            onClick={onPublish}
-          >
-            发布此版本
-          </Button>
-        )}
+        {canManage &&
+          canPublishAgentRevision(item, isCurrent ? item.id : undefined) &&
+          (definitionRevoked ? (
+            <Tooltip title="Agent 已撤销，请使用「恢复 Agent」重新上线">
+              <Button size="small" disabled title="Agent 已撤销，请使用「恢复 Agent」重新上线">
+                发布此版本
+              </Button>
+            </Tooltip>
+          ) : (
+            <Button
+              size="small"
+              type={item.status === "draft" && !isSuperseded ? "primary" : "default"}
+              disabled={busy || baselineLocked}
+              title={baselineLocked ? baselineLockReason : undefined}
+              onClick={onPublish}
+            >
+              发布此版本
+            </Button>
+          ))}
         {canManage && item.status === "published" && (
           <Button
             size="small"

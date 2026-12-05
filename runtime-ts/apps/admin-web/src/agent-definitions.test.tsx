@@ -18,6 +18,7 @@ import {
 import { AgentDefinitionEditor } from "./agent-definition-editor.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import { DEFAULT_DIFF_VISIBLE_LINES, MAX_DIFF_EXPANDED_LINES } from "./agent-harness.js";
+import { formatRestoreError, selectDefaultRestoreRevision } from "./agent-restore-modal.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
@@ -122,6 +123,14 @@ function fixture(canManage: boolean) {
       revision: current,
     })),
     saveAgentRevision: vi.fn<AgentDefinitionApiContract["saveAgentRevision"]>(async () => current),
+    restoreAgentDefinition: vi.fn<AgentDefinitionApiContract["restoreAgentDefinition"]>(
+      async (_id, input) => ({
+        ...definition,
+        status: "published" as const,
+        currentRevisionId: input.revisionId,
+        generation: definition.generation + 1,
+      }),
+    ),
     deactivateAgentDefinition: vi.fn(async () => definition),
     revokeAgentRevision: vi.fn(async () => definition),
     exportAgentConfiguration: vi.fn<AgentDefinitionApiContract["exportAgentConfiguration"]>(
@@ -3461,61 +3470,52 @@ describe("后台 Agent 管理", () => {
     });
   });
 
-  it.each(["disabled", "revoked"] as const)(
-    "Agent %s 时可一次确认重新发布未撤销版本，不将保留指针标为线上",
-    async (status) => {
-      const api = fixture(true);
-      const evalApi = inlineEvaluationFixture();
-      const revoked = {
-        ...previous,
-        id: "revision_revoked",
-        revision: 3,
-        status: "revoked" as const,
-      };
-      const offline = {
-        ...definition,
-        status,
-        currentRevisionId: status === "disabled" ? current.id : revoked.id,
-      };
-      api.listAgentRevisions.mockResolvedValue({
-        definition: offline,
-        items: [summary(revoked), summary(current), summary(previous)],
-      });
-      const root = render(
-        <AgentDefinitionsPage
-          api={api}
-          evaluationRedesignApi={evalApi}
-          destination={{ kind: "detail", id: definition.id, initialTab: "versions" }}
-          onOpen={vi.fn()}
-          onBack={vi.fn()}
-        />,
+  it("Agent disabled 时可一次确认重新发布未撤销版本，不将保留指针标为线上", async () => {
+    const api = fixture(true);
+    const evalApi = inlineEvaluationFixture();
+    const revoked = {
+      ...previous,
+      id: "revision_revoked",
+      revision: 3,
+      status: "revoked" as const,
+    };
+    const offline = {
+      ...definition,
+      status: "disabled" as const,
+      currentRevisionId: current.id,
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition: offline,
+      items: [summary(revoked), summary(current), summary(previous)],
+    });
+    const root = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: definition.id, initialTab: "versions" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(root.textContent).not.toContain("当前线上");
+    const findRow = (revision: number) =>
+      [...root.querySelectorAll("li")].find((item) =>
+        item.textContent?.includes(`查看版本 ${revision}`),
       );
-      await settle();
-      expect(root.textContent).not.toContain("当前线上");
-      const findRow = (revision: number) =>
-        [...root.querySelectorAll("li")].find((item) =>
-          item.textContent?.includes(`查看版本 ${revision}`),
-        );
-      const eligible = findRow(status === "disabled" ? current.revision : previous.revision);
-      const ineligible = findRow(revoked.revision);
-      if (!eligible || !ineligible) throw new Error("未渲染版本历史");
-      expect(ineligible.textContent).not.toContain("发布此版本");
-      act(() => button(eligible, "发布此版本").click());
-      await settle();
-      expect(document.body.textContent).toContain(
-        `确认重新发布第 ${status === "disabled" ? current.revision : previous.revision} 版`,
-      );
-      act(() => button(document.body, "确认发布").click());
-      await settle();
-      expect(evalApi.publishRevision).toHaveBeenCalledExactlyOnceWith(
-        definition.id,
-        status === "disabled" ? current.id : previous.id,
-        {
-          expectedGeneration: definition.generation,
-        },
-      );
-    },
-  );
+    const eligible = findRow(current.revision);
+    const ineligible = findRow(revoked.revision);
+    if (!eligible || !ineligible) throw new Error("未渲染版本历史");
+    expect(ineligible.textContent).not.toContain("发布此版本");
+    act(() => button(eligible, "发布此版本").click());
+    await settle();
+    expect(document.body.textContent).toContain(`确认重新发布第 ${current.revision} 版`);
+    act(() => button(document.body, "确认发布").click());
+    await settle();
+    expect(evalApi.publishRevision).toHaveBeenCalledExactlyOnceWith(definition.id, current.id, {
+      expectedGeneration: definition.generation,
+    });
+  });
 
   it("Agent 详情页「评测」标签支持就地选评测集、预估、发起评测并从结果区直接发布草稿", async () => {
     const api = fixture(true);
@@ -3615,5 +3615,355 @@ describe("后台 Agent 管理", () => {
     expect(evalApi.publishRevision).toHaveBeenCalledWith(definition.id, draftRev.id, {
       expectedGeneration: definition.generation,
     });
+  });
+});
+
+describe("已撤销 Agent 的独立恢复", () => {
+  const revokedRev: AgentRevisionDto = {
+    ...current,
+    id: "revision_revoked_3",
+    revision: 3,
+    status: "revoked",
+    versionNotes: "接入自动退款工具（已紧急撤销）",
+  };
+  const draftRev: AgentRevisionDto = {
+    ...current,
+    id: "revision_draft_4",
+    revision: 4,
+    status: "draft",
+    versionNotes: "补充大额退款二次核验",
+  };
+  const revokedDef: AgentDefinitionDto = {
+    ...definition,
+    status: "revoked",
+    currentRevisionId: revokedRev.id,
+    generation: 5,
+  };
+
+  function revokedFixture(canManage: boolean) {
+    const api = fixture(canManage);
+    api.listAgentDefinitions.mockResolvedValue({
+      canManage,
+      defaultHarnessPrompt,
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [{ definition: revokedDef, revision: summary(revokedRev) }],
+    });
+    api.listAgentRevisions.mockResolvedValue({
+      definition: revokedDef,
+      items: [summary(draftRev), summary(revokedRev), summary(current), summary(previous)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, revisionId) => {
+      if (revisionId === draftRev.id) return draftRev;
+      if (revisionId === revokedRev.id) return revokedRev;
+      if (revisionId === current.id) return current;
+      return previous;
+    });
+    return api;
+  }
+
+  it("selectDefaultRestoreRevision 优先选中未撤销的当前版本，否则选中最近未撤销已发布版本并回退至草稿", () => {
+    // 常规场景：currentRevisionId（第 3 版）已撤销，即使存在更新的第 4 版草稿也默认选中最近的已发布第 2 版
+    expect(
+      selectDefaultRestoreRevision(revokedRev.id, [
+        summary(draftRev),
+        summary(revokedRev),
+        summary(current),
+        summary(previous),
+      ]),
+    ).toBe(current.id);
+
+    // 无未撤销已发布版本时，回退至版本号最高的未撤销草稿
+    expect(
+      selectDefaultRestoreRevision(revokedRev.id, [summary(draftRev), summary(revokedRev)]),
+    ).toBe(draftRev.id);
+
+    // 防御场景：若 currentRevisionId 本身未撤销，优先选中它
+    expect(
+      selectDefaultRestoreRevision(previous.id, [
+        summary(draftRev),
+        summary(current),
+        summary(previous),
+      ]),
+    ).toBe(previous.id);
+
+    // 全部已撤销时返回 undefined
+    expect(selectDefaultRestoreRevision(revokedRev.id, [summary(revokedRev)])).toBeUndefined();
+  });
+
+  it("formatRestoreError 按 409/400/403 与未知错误映射提示文案", () => {
+    expect(formatRestoreError(new AdminApiError("conflict", 409, false, "CONFLICT"))).toMatchObject(
+      {
+        title: "Agent 状态已变化，恢复未执行",
+        canRefresh: true,
+      },
+    );
+    expect(
+      formatRestoreError(
+        new AdminApiError("只有已撤销的 Agent 可以恢复", 409, false, "AGENT_NOT_REVOKED"),
+      ),
+    ).toMatchObject({
+      title: "该 Agent 当前不处于已撤销状态，无需恢复。",
+      canRefresh: true,
+    });
+    expect(
+      formatRestoreError(
+        new AdminApiError("所选版本引用的模型服务未启用", 400, false, "INVALID_REQUEST"),
+      ),
+    ).toMatchObject({
+      title: "无法恢复所选版本",
+      description: "所选版本引用的模型服务未启用",
+      canRefresh: false,
+    });
+    expect(
+      formatRestoreError(new AdminApiError("forbidden", 403, false, "FORBIDDEN")),
+    ).toMatchObject({
+      title: "当前账号无权恢复 Agent。",
+      canRefresh: false,
+    });
+    expect(formatRestoreError(new Error("网络断开"))).toMatchObject({
+      title: "恢复失败，请稍后重试。",
+      description: "网络断开",
+      canRefresh: false,
+    });
+  });
+
+  it("列表页展示已撤销态文案与「恢复」快捷入口，只读角色隐藏恢复按钮", async () => {
+    const onOpen = vi.fn();
+    const api = revokedFixture(true);
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "list" }}
+        onOpen={onOpen}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    expect(view.textContent).toContain("已撤销");
+    expect(view.textContent).toContain("已撤销，不可调用");
+    expect(view.textContent).toContain("恢复后可绑定");
+    act(() => button(view, "恢复").click());
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(revokedDef.id, {
+      tab: "versions",
+      action: "restore",
+    });
+
+    const viewerView = render(
+      <AgentDefinitionsPage
+        api={revokedFixture(false)}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "list" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    const restoreButtons = [...viewerView.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (el) => el.textContent?.replace(/\s+/gu, "") === "恢复",
+    );
+    expect(restoreButtons).toHaveLength(0);
+  });
+
+  it("已撤销详情页显示提示条与「恢复 Agent」主按钮，隐藏页头/概览发布入口并禁用版本历史普通发布按钮", async () => {
+    const api = revokedFixture(true);
+    const evalApi = inlineEvaluationFixture();
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalApi}
+        destination={{ kind: "detail", id: revokedDef.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    // 概览页：常驻已撤销提示条、恢复主按钮；隐藏待发布草稿横幅与页头普通发布按钮
+    expect(view.textContent).toContain(
+      "该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。",
+    );
+    expect(view.textContent).toContain("第 3 版已永久撤销且不可解除");
+    expect(view.textContent).not.toContain("待发布草稿");
+    expect(view.textContent).not.toContain("发布第 4 版");
+    expect(view.textContent).toContain("已撤销 · 恢复后可绑定");
+    expect(view.textContent).toContain("已撤销 · 不可调用");
+
+    // 评测页：不渲染跳过评测直接发布
+    clickTab(view, "评测");
+    await settle();
+    expect(view.textContent).not.toContain("跳过评测，直接发布");
+
+    // 版本与发布页：已撤销当前版本标「撤销前当前版本」且无发布按钮；其他未撤销版本的「发布此版本」禁用并带提示
+    clickTab(view, "版本与发布");
+    await settle();
+    const findRow = (revision: number) =>
+      [...view.querySelectorAll("li")].find((item) =>
+        item.textContent?.includes(`查看版本 ${revision}`),
+      );
+    const revokedRow = findRow(3);
+    const draftRow = findRow(4);
+    const publishedRow = findRow(2);
+    if (!revokedRow || !draftRow || !publishedRow) throw new Error("未渲染版本行");
+
+    expect(revokedRow.textContent).toContain("撤销前当前版本");
+    expect(revokedRow.textContent).not.toContain("发布此版本");
+
+    const draftPubBtn = button(draftRow, "发布此版本");
+    const pubRowBtn = button(publishedRow, "发布此版本");
+    expect(draftPubBtn.disabled).toBe(true);
+    expect(draftPubBtn.title).toContain("恢复 Agent");
+    expect(pubRowBtn.disabled).toBe(true);
+    expect(pubRowBtn.title).toContain("恢复 Agent");
+    expect(evalApi.publishRevision).not.toHaveBeenCalled();
+  });
+
+  it("支持打开恢复弹窗、默认选中最近未撤销已发布版本、禁用已撤销版本并完成恢复上线", async () => {
+    const api = revokedFixture(true);
+    let currentDef: AgentDefinitionDto = revokedDef;
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition: currentDef,
+      items: [summary(draftRev), summary(revokedRev), summary(current), summary(previous)],
+    }));
+    api.restoreAgentDefinition.mockImplementation(async (_id, input) => {
+      currentDef = {
+        ...revokedDef,
+        status: "published",
+        currentRevisionId: input.revisionId,
+        generation: revokedDef.generation + 1,
+      };
+      return {
+        ...currentDef,
+        status: "published",
+        currentRevisionId: input.revisionId,
+      };
+    });
+
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{
+          kind: "detail",
+          id: revokedDef.id,
+          initialTab: "versions",
+          initialOpenRestore: true,
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    // 自动拉起恢复确认弹窗
+    expect(document.body.textContent).toContain("确认恢复「新版助手」？");
+    expect(document.body.textContent).toContain("恢复后，所选版本将立即上线生效");
+    expect(document.body.textContent).toContain("已撤销 · 不可选");
+
+    const radios = [...document.body.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    const radioById = (id: string) => {
+      const found = radios.find((input) => input.value === id);
+      if (!found) throw new Error(`未找到单选框 ${id}`);
+      return found;
+    };
+    expect(radioById(current.id).checked).toBe(true);
+    expect(radioById(revokedRev.id).disabled).toBe(true);
+    expect(radioById(draftRev.id).disabled).toBe(false);
+
+    // 改选第 4 版草稿并提交恢复
+    act(() => radioById(draftRev.id).click());
+    await settle();
+    expect(document.body.textContent).toContain(
+      "确认后将把「第 4 版」设为当前线上版本并恢复 Agent 上线",
+    );
+
+    act(() => button(document.body, "确认恢复并上线").click());
+    await settle();
+
+    expect(api.restoreAgentDefinition).toHaveBeenCalledExactlyOnceWith(revokedDef.id, {
+      revisionId: draftRev.id,
+      expectedGeneration: revokedDef.generation,
+    });
+    expect(view.textContent).toContain("Agent 已恢复上线，当前使用第 4 版");
+    expect(view.textContent).not.toContain("该 Agent 已撤销，当前不接受新对话");
+  });
+
+  it("恢复弹窗正确展示 409 冲突刷新重试、400 校验错误以及全部版本已撤销的空态", async () => {
+    const api = revokedFixture(true);
+    let gen = 5;
+    api.listAgentRevisions.mockImplementation(async () => ({
+      definition: { ...revokedDef, generation: gen },
+      items: [summary(draftRev), summary(revokedRev), summary(current)],
+    }));
+    api.restoreAgentDefinition
+      .mockRejectedValueOnce(new AdminApiError("Agent generation 已变化", 409, false, "CONFLICT"))
+      .mockRejectedValueOnce(
+        new AdminApiError("所选版本引用的模型服务未启用", 400, false, "INVALID_REQUEST"),
+      );
+
+    render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: revokedDef.id, initialTab: "versions" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    act(() => button(document.body, "恢复 Agent").click());
+    await settle();
+
+    // 1. 409 冲突提示与「刷新版本」后带新 generation 重试
+    act(() => button(document.body, "确认恢复并上线").click());
+    await settle();
+    expect(document.body.textContent).toContain("Agent 状态已变化，恢复未执行");
+
+    gen = 6;
+    act(() => button(document.body, "刷新版本").click());
+    await settle();
+    expect(document.body.textContent).not.toContain("Agent 状态已变化，恢复未执行");
+
+    // 2. 400 引用校验失败透传后端消息
+    act(() => button(document.body, "确认恢复并上线").click());
+    await settle();
+    expect(api.restoreAgentDefinition).toHaveBeenLastCalledWith(revokedDef.id, {
+      revisionId: current.id,
+      expectedGeneration: 6,
+    });
+    expect(document.body.textContent).toContain("无法恢复所选版本");
+    expect(document.body.textContent).toContain("所选版本引用的模型服务未启用");
+
+    // 3. 全部版本已撤销的空态：禁用确认按钮
+    const emptyApi = revokedFixture(true);
+    emptyApi.listAgentRevisions.mockResolvedValue({
+      definition: revokedDef,
+      items: [summary(revokedRev)],
+    });
+    render(
+      <AgentDefinitionsPage
+        api={emptyApi}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{
+          kind: "detail",
+          id: revokedDef.id,
+          initialTab: "versions",
+          initialOpenRestore: true,
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(document.body.textContent).toContain("没有可恢复的未撤销版本");
+    const confirmButtons = [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (btn) => btn.textContent?.replace(/\s+/gu, "") === "确认恢复并上线",
+    );
+    expect(confirmButtons.at(-1)?.disabled).toBe(true);
   });
 });

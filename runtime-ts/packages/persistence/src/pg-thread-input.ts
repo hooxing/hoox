@@ -17,7 +17,6 @@ import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
 import { bindDirectAttachmentUploads, hasCurrentThreadInputFiles } from "./pg-thread-file-scope.js";
 import {
   activateNextThreadRun,
-  LegacyRunDrainRequiredError,
   lockOrCreateThreadExecutionHead,
   serializeThreadInputAttachments,
 } from "./pg-thread-run-queue.js";
@@ -256,18 +255,6 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
             if (supersededAbandoned)
               head = await lockOrCreateThreadExecutionHead(client, scope.tenantId, scope.threadId);
           }
-          const legacy = await client.query(
-            `SELECT 1 FROM runs run
-              WHERE run.tenant_id=$1 AND run.thread_id=$2
-                AND run.status IN ('queued','running','waiting')
-                AND NOT EXISTS (
-                  SELECT 1 FROM thread_follow_up_queue queue
-                   WHERE queue.tenant_id=run.tenant_id AND queue.thread_id=run.thread_id
-                     AND queue.run_id=run.id
-                ) LIMIT 1`,
-            [input.scope.tenantId, input.thread.id],
-          );
-          if (legacy.rowCount !== 0) throw new LegacyRunDrainRequiredError();
 
           const active =
             head.active_run_id === null
@@ -508,9 +495,6 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
       if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof SkillSnapshotUnavailableError) {
         return { outcome: "skill_not_available" };
-      }
-      if (error instanceof LegacyRunDrainRequiredError) {
-        return { outcome: "legacy_drain_required" };
       }
       if (error instanceof TransactionCommitUnknownError) {
         try {

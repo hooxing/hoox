@@ -183,7 +183,6 @@ describe("production 部署配置契约", () => {
     expect(expectedProductionEnvironmentKeys).not.toContain("DEV_AUTH_ENABLED");
     expect([...expectedProductionEnvironmentKeys, ...optionalProductionEnvironmentKeys]).toEqual(
       expect.arrayContaining([
-        "THREAD_SERIAL_QUEUE_V2_ENABLED",
         "THREAD_CONTEXT_V2_WRITE_ENABLED",
         "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
         "THREAD_CONTEXT_V2_READ_ENABLED",
@@ -232,8 +231,13 @@ describe("production 部署配置契约", () => {
     );
   });
 
+  it("生产样例不再登记串行队列开关", () => {
+    expect(
+      validateProductionEnvironmentExample(`${example}\nTHREAD_SERIAL_QUEUE_V2_ENABLED=true`),
+    ).toContain("未登记的生产环境变量：THREAD_SERIAL_QUEUE_V2_ENABLED");
+  });
+
   it.each([
-    "THREAD_SERIAL_QUEUE_V2_ENABLED",
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",

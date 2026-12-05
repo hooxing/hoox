@@ -14,7 +14,6 @@ function productionEnvironment(): Record<string, string> {
     DATABASE_TEAM_COORDINATOR_ROLE: "team_coordinator",
     THREAD_CURSOR_ACTIVE_KID: "current",
     THREAD_CURSOR_SIGNING_KEYS: "current:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
     API_JWT_ISSUER: "https://issuer.example.invalid/runtime",
     API_JWT_AUDIENCE: "hoox-api",
     API_JWT_SIGNING_KEYS: "current-key:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -98,9 +97,7 @@ describe("API 进程入口", () => {
   });
   it("Thread V2 串行队列、读取和统一输入接受缺省与显式 true", () => {
     const defaultEnvironment = developmentEnvironment();
-    delete defaultEnvironment.THREAD_SERIAL_QUEUE_V2_ENABLED;
     const enabledEnvironment = developmentEnvironment({
-      THREAD_SERIAL_QUEUE_V2_ENABLED: "true",
       THREAD_CONTEXT_V2_WRITE_ENABLED: "true",
       THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: "true",
       THREAD_CONTEXT_V2_READ_ENABLED: "true",
@@ -108,7 +105,6 @@ describe("API 进程入口", () => {
     });
     for (const env of [defaultEnvironment, enabledEnvironment]) {
       expect(parseApiProcessEnvironment(env)).toMatchObject({
-        serialQueueV2Enabled: true,
         threadContextV2ReadEnabled: true,
         threadInputRoutingV2Enabled: true,
       });
@@ -116,7 +112,6 @@ describe("API 进程入口", () => {
   });
 
   it.each([
-    "THREAD_SERIAL_QUEUE_V2_ENABLED",
     "THREAD_CONTEXT_V2_WRITE_ENABLED",
     "THREAD_CONTEXT_V2_SHADOW_READ_ENABLED",
     "THREAD_CONTEXT_V2_READ_ENABLED",

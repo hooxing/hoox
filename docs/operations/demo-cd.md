@@ -149,7 +149,7 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 1. 检出触发事件对应的实际提交，通过 GitHub API 核对 `main` 当前 SHA 和同提交最新 CI，再在 GitHub 托管 ARM64 Runner 上使用固定 commit 的 Action 构建镜像并推送 GHCR。构建后、配置 SSH 前再次核对；排队、重跑或构建期间已过期的发布会跳过后续远端操作，GitHub API 不可用或最新 CI 未通过时失败关闭。
 2. 上传 `deploy/demo` 中的 Compose、初始化、Nginx 和远程发布契约到新的 release 目录。
 3. 目标主机先核对 Webhook Dispatcher 等共享配置，用临时 Compose 配置拉取候选 digest，并在暂存副本上准备沙箱密钥。随后安装 root-only Admin Control Bearer Token 配置及候选 Nginx 站点；重载后经本机 HTTPS 验证 `/api/internal/` 已由 Nginx 拒绝，并在有限时间内等待重载前的 worker 退出。以上步骤都在候选接管前完成；入口验证失败或排空超时，不迁移数据库或停止旧应用。
-4. 门禁通过后备份旧库运行配置，原子启用候选 `compose.env` 并固化准备好的沙箱配置，开始候选接管。重建 PostgreSQL 和 MinIO，确认数据库经 TCP 就绪后幂等补齐受限角色，验证 Scheduler 数据库凭据并创建本地回退对象桶。即使使用外部 OSS，MinIO 初始化失败仍阻断发布，且不会改写 OSS 配置。停止旧 API、Admin Control、Scheduler 与 Worker，再执行只向前的数据库迁移，避免旧写入者跨越数据契约变更。按需恢复运行配置后，以现有管理员用户 ID 或安全占位值启动候选 API 和用户 Web。
+4. 门禁通过后备份旧库运行配置，原子启用候选 `compose.env` 并固化准备好的沙箱配置，开始候选接管。重建 PostgreSQL 和 MinIO，确认数据库经 TCP 就绪后幂等补齐受限角色，验证 Scheduler 数据库凭据并创建本地回退对象桶。即使使用外部 OSS，MinIO 初始化失败仍阻断发布，且不会改写 OSS 配置。停止旧 API、Admin Control、Scheduler 与 Worker，确认没有无队列行的非终态 Run，再执行只向前的数据库迁移，避免旧写入者跨越数据契约变更。按需恢复运行配置后，以现有管理员用户 ID 或安全占位值启动候选 API 和用户 Web。
 5. 在受限数据库连接中检查固定 Demo 账号是否已存在，仅在缺失时通过公开 HTTPS Better Auth 路径注册；已有账号继续使用原凭据。该账号是部署脚本托管的固定演示管理员，脚本将其邮箱状态幂等标记为已验证，再使用同一账号登录并交换 Hoox Session；普通用户仍必须通过 SMTP 验证码完成邮箱验证。账号查询结果无效、初始化失败或登录失败均终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器、保留新数据库且不自动回滚旧镜像，需前向修复），HTTP 失败只记录状态码，不输出响应正文。随后查询其用户与个人 Tenant，将用户幂等提升为有效平台控制管理员和 Skill 发布管理员，并仅在 `installation_state.administrator_user_id` 为空时将该 Demo 管理员补录为初始化管理员；该写入同时补齐初始化时间，不覆盖已有初始化管理员。该标记用于接入空间目录的默认个人空间识别。发布脚本只在 `0600` 临时 curl 配置中保存本次验收使用的 Hoox access token。
 6. 将实际管理员用户同时注入 API 与 Admin Control，将个人 Tenant 注入 Scheduler 与 Worker，并强制重建应用容器。API 以该用户 ID 作为 Demo 后台会话闸门；Worker 将完整逻辑轨迹写入共享对象存储，Scheduler 负责按保留期清理，不需要本地诊断轨迹卷。
 7. 检查应用服务持续运行，并确认 Worker 无重启且已完成依赖探测、启动消费循环；Worker 启动失败或超过两分钟仍未完成时终止发布（未应用新迁移时恢复上一应用版本，已应用新迁移或迁移状态不确定时停止候选应用容器且不自动回滚旧镜像，需前向修复），API readiness 成功不能替代 Worker 验收。随后检查用户端 readiness、后台 readiness、后台页面、无会话后台 API 的 `401`，以及带管理员 Hoox 会话的后台概览，再切换 `/opt/hoox-demo/current`，原子更新 `shared/accepted-release.env`，并清除待前向修复标记。只保留最近五个 release 目录；Worker 诊断卷不随 release 目录清理。
@@ -157,6 +157,14 @@ PostgreSQL 数据卷保留时，Docker 不会重新执行初始化脚本。发�
 发布工作流串行执行，不会为新提交取消正在迁移或恢复的发布。提交新鲜度以发布前最后一次 GitHub API 核验为准；核验后到发布完成期间仍可能出现新提交，新提交通过 CI 后再发布。首次引入门禁前的旧 SHA 不包含门禁脚本，重跑对应旧工作流可能直接失败，应等待当前 `main` CI 或从 `main` 手工重试。
 
 目标主机拉取镜像的凭据只保存于按 workflow run 和 attempt 隔离的 `0700` Docker 配置目录。登录前预置无秘密的 GHCR auth 条目，禁止自动使用宿主机凭据 helper；无论发布成功或失败，工作流都会尝试 logout 并删除该目录中的凭据，同时删除 Runner 上的 SSH 私钥。SSH 使用严格主机校验、连接超时与断连探测，HTTP 探针和账号初始化请求都有单次超时；无响应的外部服务不会无限占用发布步骤。
+
+## 存量 Demo 原地升级
+
+V2 串行队列接管前，必须取消没有队列行且仍处于 `queued`、`running` 或 `waiting` 的历史 Run。部署在停止旧业务写入者后、迁移前复核；发现剩余记录或无法完成核验时阻断发布，不自动取消、重建数据库或回滚迁移。
+
+1. 从候选版本取出 `deploy/demo/` 中的 `cancel-legacy-runs.sh`、`cancel-legacy-runs.mjs`、`legacy-run-inventory.sh` 和 `legacy-run-inventory.sql`，放在 Demo 主机的同一目录。脚本通过 `shared/accepted-release.env` 定位已验收 Compose，使用已运行版本的取消命令，不需要启动候选镜像。根目录不是 `/opt/hoox-demo` 时显式指定 `HOOX_DEMO_ROOT`。
+2. 运行 `bash cancel-legacy-runs.sh --check` 只读盘点。若数量非零，在维护窗口停用公开入口，以已验收的 Compose 停止 `api admin-control scheduler worker`，保留 PostgreSQL，不要同时触发 CD。运行 `bash cancel-legacy-runs.sh --execute`；脚本仅取消盘点命中的 Run，保留终态记录、队列事实、幂等记录和数据库卷。若租户没有活动成员、命令失败或复查仍非零，保持维护窗口，通过既有权限和取消流程处理，禁止直接改状态绕过取消。
+3. 复查为零后发布。删除原环境中的 `THREAD_SERIAL_QUEUE_V2_ENABLED`。若迁移前发布失败，按[失败恢复](#失败与回滚)处理；不要用环境变量恢复旧执行路径。
 
 ## 验证
 

@@ -77,7 +77,6 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
         expectedRuntimeRole: configuration.databaseTeamCoordinatorRole,
         applicationName: "hoox-api-team-coordinator-production",
       },
-      serialQueueV2Enabled: configuration.serialQueueV2Enabled,
       historyDirectoryTimeZone: configuration.historyDirectoryTimeZone,
       historyFilesystemEnabled: configuration.historyFilesystemEnabled,
       historyTitleGenerationEnabled: configuration.historyTitleGenerationEnabled,

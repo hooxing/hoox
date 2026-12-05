@@ -109,6 +109,19 @@ docker() {
     )
     return
   fi
+  if [[ "$*" == *'exec -T postgres sh -ec'*'include_actors='* ]]; then
+    local query
+    query="$(cat)"
+    [[ "$query" == *'REPEATABLE READ READ ONLY'*'thread_follow_up_queue'* ]] || return 59
+    printf 'legacy inventory\n' >>"$MOCK_LOG"
+    case "$MOCK_MODE" in
+      legacy-run-present) printf '3\n' ;;
+      legacy-inventory-error) return 1 ;;
+      legacy-inventory-invalid) printf 'unknown\n' ;;
+      *) printf '0\n' ;;
+    esac
+    return
+  fi
   if [[ "$*" == *'exec -T postgres pg_dump'* ]]; then
     if [[ "$MOCK_MODE" == config-export-dump-failure ]]; then
       return 23

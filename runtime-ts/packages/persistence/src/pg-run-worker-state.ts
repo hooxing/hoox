@@ -56,8 +56,8 @@ import {
   shouldIndexArtifactInHistory,
 } from "./pg-personal-history.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
-import { lockRunFeatureGate, runFeatureGateRejects } from "./pg-run-feature-policy.js";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
+import { lockRunFeatureGate, runFeatureGateRejects } from "./pg-run-feature-policy.js";
 import { readRunSkillSnapshotForExecution } from "./pg-skill-runtime.js";
 import { lockThreadExecutionHead, settleActiveThreadRun } from "./pg-thread-run-queue.js";
 import { readCloudDriveGate } from "./pg-user-app-features.js";
@@ -247,7 +247,6 @@ function durableFenceIdentityMatches(row: QueryResultRow, fence: ExecutionFence)
 
 function fenceMatches(row: QueryResultRow, fence: ExecutionFence): boolean {
   if (!durableFenceIdentityMatches(row, fence)) return false;
-  if (row.queue_state === null || row.queue_state === undefined) return true;
   return (
     row.queue_state === "active" &&
     row.head_active_run_id === fence.scope.runId &&
@@ -944,6 +943,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (["succeeded", "failed", "cancelled"].includes(row.run_status)) {
             return { outcome: "terminal" } as const;
           }
+          if (queueRow === undefined || threadHead === undefined) {
+            return { outcome: "busy" } as const;
+          }
           // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
           if (
             row.run_status === "queued" &&
@@ -999,18 +1001,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           }
           const attemptId = `attempt-${randomUUID()}`;
           const claimToken = `claim-${randomUUID()}`;
-          const claimEpoch =
-            queueRow === undefined
-              ? Number(
-                  (
-                    await client.query<{ next_epoch: string }>(
-                      `SELECT (COALESCE(max(claim_epoch),0)+1)::text AS next_epoch
-                         FROM run_claims WHERE tenant_id=$1 AND run_id=$2`,
-                      [input.scope.tenantId, input.scope.runId],
-                    )
-                  ).rows[0]?.next_epoch ?? "1",
-                )
-              : Number(threadHead?.writer_epoch ?? "0") + 1;
+          const claimEpoch = Number(threadHead.writer_epoch) + 1;
           if (!Number.isSafeInteger(claimEpoch) || claimEpoch < 1) {
             throw new TypeError("Thread writer epoch 无效");
           }
@@ -1127,42 +1118,40 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               expiresAt,
             ],
           );
-          if (queueRow !== undefined) {
-            const writer = await client.query(
-              `UPDATE thread_execution_heads
-                  SET writer_owner=$4,writer_token=$5,writer_epoch=$6,writer_expires_at=$7,
-                      version=version+1,updated_at=$8
-                WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
-                  AND writer_owner IS NULL AND writer_token IS NULL AND writer_expires_at IS NULL`,
-              [
-                input.scope.tenantId,
-                input.scope.threadId,
-                input.scope.runId,
-                workerId,
-                claimToken,
-                claimEpoch,
-                expiresAt,
-                databaseNow,
-              ],
-            );
-            const queueClaim = await client.query(
-              `UPDATE thread_follow_up_queue
-                  SET claim_owner=$4,claim_token=$5,claim_epoch=$6,claim_expires_at=$7
-                WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
-                  AND claim_owner IS NULL AND claim_token IS NULL AND claim_expires_at IS NULL`,
-              [
-                input.scope.tenantId,
-                input.scope.threadId,
-                input.scope.runId,
-                workerId,
-                claimToken,
-                claimEpoch,
-                expiresAt,
-              ],
-            );
-            if (writer.rowCount !== 1 || queueClaim.rowCount !== 1) {
-              throw new TypeError("Thread writer claim 冲突");
-            }
+          const writer = await client.query(
+            `UPDATE thread_execution_heads
+                SET writer_owner=$4,writer_token=$5,writer_epoch=$6,writer_expires_at=$7,
+                    version=version+1,updated_at=$8
+              WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
+                AND writer_owner IS NULL AND writer_token IS NULL AND writer_expires_at IS NULL`,
+            [
+              input.scope.tenantId,
+              input.scope.threadId,
+              input.scope.runId,
+              workerId,
+              claimToken,
+              claimEpoch,
+              expiresAt,
+              databaseNow,
+            ],
+          );
+          const queueClaim = await client.query(
+            `UPDATE thread_follow_up_queue
+                SET claim_owner=$4,claim_token=$5,claim_epoch=$6,claim_expires_at=$7
+              WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
+                AND claim_owner IS NULL AND claim_token IS NULL AND claim_expires_at IS NULL`,
+            [
+              input.scope.tenantId,
+              input.scope.threadId,
+              input.scope.runId,
+              workerId,
+              claimToken,
+              claimEpoch,
+              expiresAt,
+            ],
+          );
+          if (writer.rowCount !== 1 || queueClaim.rowCount !== 1) {
+            throw new TypeError("Thread writer claim 冲突");
           }
           const clientResume =
             row.run_status === "waiting" &&
@@ -1183,7 +1172,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                     [input.scope.tenantId, input.scope.threadId],
                   )
                 ).rows[0]?.cursor ?? contextThroughSequence;
-            if (queueRow === undefined) return { outcome: "recovery_required" } as const;
             const userText = String(row.answer_text ?? row.input_text);
             const startedBody = {
               attemptId,
@@ -1355,9 +1343,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (
             Date.parse(dbTimestamp(row.claim_expires_at)) <= Date.parse(databaseNow) ||
             Date.parse(dbTimestamp(row.lease_expires_at)) <= Date.parse(databaseNow) ||
-            (row.queue_state !== null &&
-              (Date.parse(dbTimestamp(row.head_writer_expires_at)) <= Date.parse(databaseNow) ||
-                Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= Date.parse(databaseNow))) ||
+            Date.parse(dbTimestamp(row.head_writer_expires_at)) <= Date.parse(databaseNow) ||
+            Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= Date.parse(databaseNow) ||
             row.claim_released_at !== null
           ) {
             return { outcome: "fence_lost" } as const;
@@ -1402,37 +1389,35 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               if (renewed.rowCount !== 1) return { outcome: "fence_lost" } as const;
             }
           }
-          if (row.queue_state !== null) {
-            const writer = await client.query(
-              `UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
-                 WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
-                   AND writer_token=$4 AND writer_epoch=$5`,
-              [
-                input.fence.scope.tenantId,
-                input.fence.scope.threadId,
-                input.fence.scope.runId,
-                input.fence.runClaim.token,
-                input.fence.runClaim.epoch,
-                expiresAt,
-                databaseNow,
-              ],
-            );
-            const queue = await client.query(
-              `UPDATE thread_follow_up_queue SET claim_expires_at=$6
-                 WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
-                   AND claim_token=$4 AND claim_epoch=$5`,
-              [
-                input.fence.scope.tenantId,
-                input.fence.scope.threadId,
-                input.fence.scope.runId,
-                input.fence.runClaim.token,
-                input.fence.runClaim.epoch,
-                expiresAt,
-              ],
-            );
-            if (writer.rowCount !== 1 || queue.rowCount !== 1) {
-              return { outcome: "fence_lost" } as const;
-            }
+          const writer = await client.query(
+            `UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
+               WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
+                 AND writer_token=$4 AND writer_epoch=$5`,
+            [
+              input.fence.scope.tenantId,
+              input.fence.scope.threadId,
+              input.fence.scope.runId,
+              input.fence.runClaim.token,
+              input.fence.runClaim.epoch,
+              expiresAt,
+              databaseNow,
+            ],
+          );
+          const queue = await client.query(
+            `UPDATE thread_follow_up_queue SET claim_expires_at=$6
+               WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
+                 AND claim_token=$4 AND claim_epoch=$5`,
+            [
+              input.fence.scope.tenantId,
+              input.fence.scope.threadId,
+              input.fence.scope.runId,
+              input.fence.runClaim.token,
+              input.fence.runClaim.epoch,
+              expiresAt,
+            ],
+          );
+          if (writer.rowCount !== 1 || queue.rowCount !== 1) {
+            return { outcome: "fence_lost" } as const;
           }
           await client.query(
             `UPDATE run_claims SET expires_at=$3, updated_at=$4
@@ -3351,9 +3336,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     const databaseNow = Date.parse(dbTimestamp(now.rows[0]?.database_now));
     return Date.parse(dbTimestamp(row.claim_expires_at)) <= databaseNow ||
       Date.parse(dbTimestamp(row.lease_expires_at)) <= databaseNow ||
-      (row.queue_state !== null &&
-        (Date.parse(dbTimestamp(row.head_writer_expires_at)) <= databaseNow ||
-          Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= databaseNow))
+      Date.parse(dbTimestamp(row.head_writer_expires_at)) <= databaseNow ||
+      Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= databaseNow
       ? "fence_lost"
       : "active";
   }

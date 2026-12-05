@@ -30,7 +30,6 @@ import { PgLocalAccountRepository } from "./pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "./pg-personalization-settings.js";
 import { PgPlaygroundRepository } from "./pg-playground.js";
 import { PgResourceFilesystemCatalog } from "./pg-resource-filesystem.js";
-import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import {
   PgResourceCatalog,
   PgResourcePromotionRepository,
@@ -41,6 +40,7 @@ import { PgRunDispatchCreation, PgRunDispatchOutbox } from "./pg-run-dispatch.js
 import { PgRunEventWakeListener } from "./pg-run-event-wake.js";
 import { PgRunFeedbackRepository } from "./pg-run-feedback.js";
 import { PgExecutionPersistence, PgRunExecutionSetup } from "./pg-run-worker-state.js";
+import { PgSandboxResourceVolumes } from "./pg-sandbox-resource-volumes.js";
 import { PgScheduledTaskRepository } from "./pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "./pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "./pg-skill-filesystem.js";
@@ -153,7 +153,6 @@ export interface ApiPersistenceRuntime {
 
 export function createApiPersistenceRuntime(
   options: PostgresPoolOptions & {
-    readonly serialQueueV2Enabled?: boolean;
     readonly blobLifecycle?: PgBlobLifecycleOptions;
     readonly historyDirectoryTimeZone?: string;
     readonly historyFilesystemEnabled?: boolean;
@@ -197,7 +196,6 @@ export function createApiPersistenceRuntime(
         }),
     threadForks: new PgThreadForkRepository(pool),
     runDispatchCreation: new PgRunDispatchCreation(pool, {
-      serialQueueV2Enabled: options.serialQueueV2Enabled ?? true,
       historyTitleGenerationEnabled: options.historyTitleGenerationEnabled ?? false,
     }),
     threadInputs: new PgThreadInputRouting(pool, {

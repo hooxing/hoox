@@ -1,3 +1,7 @@
+import {
+  type ProductionJwtVerificationKey,
+  parseProductionJwtSigningKeys,
+} from "@hoox/identity/auth";
 import { parseS3ConditionalWrite, type S3ConditionalWrite } from "@hoox/persistence/blob";
 import {
   assertProductionHasNoDevelopmentIdentity,
@@ -8,8 +12,10 @@ import {
   integerEnvironmentField,
   objectStorageEnvironmentFields,
   type ProcessSignalSource,
-  parseStrictEnvironment,
+  type ProductionApiTransport,
+  parseProductionApiTransport,
   parseProductionPostgresTransport,
+  parseStrictEnvironment,
   type RunningServiceProcess,
   type RuntimeEnvironment,
   readRequiredEnvironmentValue,
@@ -28,12 +34,7 @@ import {
   DEVELOPMENT_API_DEFAULT_PORT,
   normalizeDevelopmentLoopbackHost,
 } from "./development-boundary.js";
-import {
-  parseProductionJwtSigningKeys,
-  type ProductionJwtVerificationKey,
-} from "@hoox/identity/auth";
 import { startProductionApiProcess } from "./production-assembly.js";
-import { parseProductionApiTransport, type ProductionApiTransport } from "@hoox/process-runtime";
 
 const optionalEnvironments = [] as const;
 const developmentAndTestEnvironments = ["development", "test"] as const;
@@ -74,7 +75,6 @@ const apiEnvironmentSchema = Object.freeze({
   }),
   THREAD_CURSOR_ACTIVE_KID: stringEnvironmentField({ maxLength: 128 }),
   THREAD_CURSOR_SIGNING_KEYS: stringEnvironmentField({ secret: true, maxLength: 16_384 }),
-  THREAD_SERIAL_QUEUE_V2_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   THREAD_CONTEXT_V2_WRITE_ENABLED: booleanEnvironmentField({ requiredIn: optionalEnvironments }),
   THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: booleanEnvironmentField({
     requiredIn: optionalEnvironments,
@@ -184,7 +184,6 @@ export interface ApiProcessConfiguration {
     readonly trustedOrigins: readonly string[];
   }>;
   readonly cursorSigningKeys: string;
-  readonly serialQueueV2Enabled: boolean;
   readonly threadContextV2ReadEnabled: boolean;
   readonly threadInputRoutingV2Enabled: boolean;
   readonly developmentPrincipals?: readonly [ApiDevelopmentPrincipal, ApiDevelopmentPrincipal];
@@ -387,21 +386,17 @@ export function parseApiProcessEnvironment(
           objectStoragePublicEndpoint: objectStorage.publicEndpoint,
         })
       : undefined;
-  const serialQueueV2Enabled = parsed.values.THREAD_SERIAL_QUEUE_V2_ENABLED ?? true;
   const contextWriteEnabled = parsed.values.THREAD_CONTEXT_V2_WRITE_ENABLED ?? true;
   const contextShadowEnabled = parsed.values.THREAD_CONTEXT_V2_SHADOW_READ_ENABLED ?? true;
   const contextReadEnabled = parsed.values.THREAD_CONTEXT_V2_READ_ENABLED ?? true;
   const inputRoutingEnabled = parsed.values.THREAD_INPUT_ROUTING_V2_ENABLED ?? true;
-  if (contextWriteEnabled && !serialQueueV2Enabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_WRITE_ENABLED 依赖 Thread 串行队列");
-  }
   if (contextShadowEnabled && !contextWriteEnabled) {
     throw new TypeError("THREAD_CONTEXT_V2_SHADOW_READ_ENABLED 依赖 V2 write");
   }
   if (contextReadEnabled && !contextShadowEnabled) {
     throw new TypeError("THREAD_CONTEXT_V2_READ_ENABLED 依赖 shadow read");
   }
-  if (inputRoutingEnabled && (!serialQueueV2Enabled || !contextReadEnabled)) {
+  if (inputRoutingEnabled && !contextReadEnabled) {
     throw new TypeError("THREAD_INPUT_ROUTING_V2_ENABLED 依赖串行队列与 V2 Context read");
   }
   const historyFilesystemEnabled = parsed.values.HISTORY_FILESYSTEM_ENABLED ?? false;
@@ -462,7 +457,6 @@ export function parseApiProcessEnvironment(
     }),
     cursorActiveKeyId: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_ACTIVE_KID"),
     cursorSigningKeys: readRequiredEnvironmentValue(parsed, "THREAD_CURSOR_SIGNING_KEYS"),
-    serialQueueV2Enabled,
     threadContextV2ReadEnabled: contextReadEnabled,
     threadInputRoutingV2Enabled: inputRoutingEnabled,
     ...(developmentPrincipals === undefined ? {} : { developmentPrincipals }),

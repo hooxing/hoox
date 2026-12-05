@@ -2,9 +2,15 @@
 
 本页记录批次范围和验证；当前约束见[架构文档](README.md)，剩余任务见[任务池](TASKS.md)。
 
+## C7：P1 串行队列唯一化（2026-12-04）
+
+- `/runs`、统一输入与其他生产 Run 创建入口共享 V2 FIFO；Outbox 领取和 Worker 写入不再接受无队列 Run。新的队首初始投影字节不变；历史终态仍可读取和按原键重放。
+- Demo 原地升级的门禁和取消命令见[运维步骤](../operations/demo-cd.md#存量-demo-原地升级)。门禁在旧业务写入停止后复查；不清库、不补造队列行，不提供急停或降级开关。不改已执行的迁移，也未连接 Demo。
+- 移除串行队列环境键，保留尚待 P2／P3 移除的 Context 与统一输入配置。回归覆盖历史 Run 拒绝领取、取消、幂等重放、同租户两 Thread 公平性，以及部署门禁失败不启动迁移。
+
 ## C7：Thread V2 兼容基线与启动校验（2026-12-04）
 
-- API 和 Agent Worker 对五个 Thread V2 配置的显式 `false` 启动失败；省略或设为 `true` 均可。Persistence 的 API 装配缺省开启串行队列，显式编程选项与既有兼容路径保留。开发及生产环境样例校验与[运维手册](../operations/thread-continuity.md#启动配置与紧急回退)同步。
+- API 和 Agent Worker 对五个 Thread V2 配置的显式 `false` 启动失败；省略或设为 `true` 均可。Persistence 的 API 装配缺省开启串行队列，显式编程选项与既有兼容路径保留。开发及生产环境样例校验与[运维手册](../operations/thread-continuity.md#启动配置)同步。
 - 兼容基线覆盖旧 Run 排空异常和结果、Web 缺失路由回退与 `legacy-` 回执、Worker Context `unsupported` 回退；真实 PostgreSQL 使用夹具盘点无队列行的 `queued`／`running`／`waiting` Run，并排除终态和 V2 队列项。
 - 本地验证：`pnpm build`、`pnpm typecheck:built`、`pnpm format:check`、`pnpm lint`（仅既有诊断）、`git diff --check`；API／Worker／Web 与环境契约 221 个用例，独立临时 PostgreSQL 实例的 M4 套件 91 个用例；开发与生产环境样例校验、集成套件清单校验通过。
 - 未接触 Demo 或生产数据库，不改迁移、不删除开关或兼容路径。P1 等待 Demo 升级与急停方案确定，并在移除 Worker 兼容栅栏前核验历史 Run 排空。

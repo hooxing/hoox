@@ -78,7 +78,6 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           : { expectedRuntimeRole: configuration.databaseTeamCoordinatorRole }),
         applicationName: "hoox-api-team-coordinator-development",
       },
-      serialQueueV2Enabled: configuration.serialQueueV2Enabled,
       historyDirectoryTimeZone: configuration.historyDirectoryTimeZone,
       historyFilesystemEnabled: configuration.historyFilesystemEnabled,
       historyTitleGenerationEnabled: configuration.historyTitleGenerationEnabled,

@@ -278,7 +278,6 @@ const workerEnvironmentSchema = Object.freeze({
   AGENT_WORKER_DISPATCH_LEASE_MS: integerEnvironmentField({ minimum: 1_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_LEASE_MS: integerEnvironmentField({ minimum: 9_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_TIMEOUT_MS: integerEnvironmentField({ minimum: 1_000, maximum: 86_400_000 }),
-  THREAD_SERIAL_QUEUE_V2_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_CONTEXT_V2_WRITE_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_CONTEXT_V2_SHADOW_READ_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
   THREAD_CONTEXT_V2_READ_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
@@ -417,7 +416,6 @@ export interface WorkerProcessConfiguration {
     runTimeoutMs: number;
   }>;
   readonly threadContext: Readonly<{
-    serialQueueV2Enabled: boolean;
     writeEnabled: boolean;
     shadowReadEnabled: boolean;
     readEnabled: boolean;
@@ -580,7 +578,6 @@ export function parseWorkerProcessEnvironment(
   if (parsed.runtimeEnvironment === "production" && wireTraceEnabled) {
     throw new TypeError("MODEL_WIRE_TRACE_ENABLED 在 production 需要已部署保留清理消费者");
   }
-  const serialQueueV2Enabled = parsed.values.THREAD_SERIAL_QUEUE_V2_ENABLED ?? true;
   const contextWriteEnabled = parsed.values.THREAD_CONTEXT_V2_WRITE_ENABLED ?? true;
   const contextShadowReadEnabled = parsed.values.THREAD_CONTEXT_V2_SHADOW_READ_ENABLED ?? true;
   const contextReadEnabled = parsed.values.THREAD_CONTEXT_V2_READ_ENABLED ?? true;
@@ -603,25 +600,19 @@ export function parseWorkerProcessEnvironment(
   if (compactionPath !== "local" && compactionPath !== "remote") {
     throw new TypeError("THREAD_CONTEXT_COMPACTION_PATH 只能是 local 或 remote");
   }
-  if (contextWriteEnabled && !serialQueueV2Enabled) {
-    throw new TypeError("THREAD_CONTEXT_V2_WRITE_ENABLED 依赖 Thread 串行队列");
-  }
   if (contextShadowReadEnabled && !contextWriteEnabled) {
     throw new TypeError("THREAD_CONTEXT_V2_SHADOW_READ_ENABLED 依赖 V2 write");
   }
   if (contextReadEnabled && !contextShadowReadEnabled) {
     throw new TypeError("THREAD_CONTEXT_V2_READ_ENABLED 依赖 shadow read");
   }
-  if (inputRoutingEnabled && (!serialQueueV2Enabled || !contextReadEnabled)) {
+  if (inputRoutingEnabled && !contextReadEnabled) {
     throw new TypeError("THREAD_INPUT_ROUTING_V2_ENABLED 依赖串行队列与 V2 Context read");
   }
-  if (compactionEnabled && (!serialQueueV2Enabled || !contextWriteEnabled || !contextReadEnabled)) {
+  if (compactionEnabled && (!contextWriteEnabled || !contextReadEnabled)) {
     throw new TypeError("THREAD_CONTEXT_COMPACTION_ENABLED 依赖串行队列与 V2 Context write/read");
   }
-  if (
-    sandboxSessionReuseEnabled &&
-    (!serialQueueV2Enabled || !contextWriteEnabled || !contextReadEnabled)
-  ) {
+  if (sandboxSessionReuseEnabled && (!contextWriteEnabled || !contextReadEnabled)) {
     throw new TypeError(
       "THREAD_SANDBOX_SESSION_REUSE_ENABLED 依赖串行队列与 V2 Context write/read",
     );
@@ -754,7 +745,6 @@ export function parseWorkerProcessEnvironment(
       runTimeoutMs,
     }),
     threadContext: Object.freeze({
-      serialQueueV2Enabled,
       writeEnabled: contextWriteEnabled,
       shadowReadEnabled: contextShadowReadEnabled,
       readEnabled: contextReadEnabled,

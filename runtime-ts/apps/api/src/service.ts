@@ -4,8 +4,8 @@ import {
   createThread,
   createWorkspace,
   DEFAULT_AGENT_DEFINITION_ID,
-  digestCanonical,
   DomainError,
+  digestCanonical,
   rehydrateThread,
   resourceId,
   resourceVersionId,
@@ -475,7 +475,6 @@ export class ApiService {
         idempotency,
       });
       if (replay.outcome === "key_conflict") throw new ApiFailure("idempotency_conflict");
-      if (replay.outcome === "legacy_drain_required") throw new ApiFailure("invalid_state");
       if (replay.outcome === "not_authorized") throw new ApiFailure("not_found");
       if (replay.outcome === "created" || replay.outcome === "replayed") {
         return toRunDto(replay.entity);
@@ -496,7 +495,6 @@ export class ApiService {
         idempotency,
       });
       if (result.outcome === "key_conflict") throw new ApiFailure("idempotency_conflict");
-      if (result.outcome === "legacy_drain_required") throw new ApiFailure("invalid_state");
       if (result.outcome === "parent_inactive") throw new ApiFailure("invalid_state");
       if (result.outcome === "not_authorized") throw new ApiFailure("not_found");
       if (result.outcome === "skill_not_available") throw new ApiFailure("invalid_state");
@@ -646,7 +644,6 @@ export class ApiService {
         },
       });
       if (result.outcome === "key_conflict") throw new ApiFailure("idempotency_conflict");
-      if (result.outcome === "legacy_drain_required") throw new ApiFailure("invalid_state");
       if (result.outcome === "parent_inactive") throw new ApiFailure("invalid_state");
       if (result.outcome === "not_authorized") throw new ApiFailure("not_found");
       if (result.outcome === "skill_not_available") throw new ApiFailure("invalid_state");

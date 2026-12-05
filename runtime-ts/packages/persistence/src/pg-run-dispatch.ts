@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT } from "@hoox/admin-control";
 import type { Run } from "@hoox/domain";
-import { rolloutProjectionDigest } from "@hoox/run-contracts/mutation-protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { expireClientToolCalls } from "./pg-client-tool-calls.js";
@@ -12,8 +11,6 @@ import {
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
 import {
   enqueueThreadFollowUp,
-  LegacyRunDrainRequiredError,
-  legacyInitialProjection,
   lockThreadExecutionHead,
   reconcileScheduledThreadQueues,
 } from "./pg-thread-run-queue.js";
@@ -24,13 +21,12 @@ import {
 import { UserAppSettingsError } from "./pg-user-app.js";
 import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
-import { scheduleWorkerTenant, wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
+import { scheduleWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
 import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
 import { mapRun } from "./row-mappers.js";
 
 const maxInputBytes = 1_048_576;
-const legacyInitialProjectionDigest = rolloutProjectionDigest(legacyInitialProjection);
 const maxOutboxLeaseMilliseconds = 300_000;
 const maxOutboxRetryMilliseconds = 86_400_000;
 
@@ -56,25 +52,18 @@ function dispatcherIdentity(value: string): string {
 export interface PgRunDispatchCreationOptions {
   /** 故障测试可模拟 COMMIT 成功但客户端没有获得响应；实现会按幂等键读回。 */
   readonly afterCommit?: (operation: "create_run") => void | Promise<void>;
-  /** 默认关闭；关闭只影响新入口，Worker 仍会 drain 已经接受的 V2 queue item。 */
-  readonly serialQueueV2Enabled?: boolean;
   readonly historyTitleGenerationEnabled?: boolean;
 }
 
 /**
  * API 的唯一生产 CreateRun capability。V2 的固定锁序是 Membership→Thread→execution
  * head→Workspace；Run、receipt、queue、可选的队首激活与幂等记录在同一事务提交。
- * 开关关闭且 Thread 没有 V2 事实时保留既有“创建即绑定/dispatch”兼容路径。
  */
 export class PgRunDispatchCreation implements EnqueueOutboxPort {
   constructor(
     private readonly pool: Pool,
     private readonly options: PgRunDispatchCreationOptions = {},
-  ) {
-    if (options.historyTitleGenerationEnabled === true && options.serialQueueV2Enabled !== true) {
-      throw new TypeError("历史标题生成依赖 V2 串行队列 receipt");
-    }
-  }
+  ) {}
 
   async createQueuedRun(
     input: Parameters<EnqueueOutboxPort["createQueuedRun"]>[0],
@@ -111,15 +100,6 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
           [input.scope.tenantId, input.run.threadId],
         );
         if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;
-        if (this.options.serialQueueV2Enabled !== true) {
-          const v2Thread = await client.query(
-            `SELECT 1 FROM thread_follow_up_queue
-              WHERE tenant_id=$1 AND thread_id=$2 LIMIT 1`,
-            [input.scope.tenantId, input.run.threadId],
-          );
-          // 回退不能在已有 V2 顺序事实的 Thread 上重新打开并行旧入口。
-          if (v2Thread.rowCount !== 0) return { outcome: "legacy_drain_required" } as const;
-        }
 
         const run = await client.query<QueryResultRow>(
           `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
@@ -148,71 +128,26 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
             { acceptedRunId: input.run.id },
           );
         }
-        if (this.options.serialQueueV2Enabled === true) {
-          const receiptId = await enqueueThreadFollowUp(client, {
+        const receiptId = await enqueueThreadFollowUp(client, {
+          tenantId: input.scope.tenantId,
+          threadId: input.run.threadId,
+          runId: input.run.id,
+          clientRequestId: input.idempotency.key,
+          requestDigest: input.idempotency.requestHash,
+          inputText: input.inputText,
+          inputDigest: digest,
+        });
+        if (
+          await isThreadTitleGenerationEnabled(
+            client,
+            this.options.historyTitleGenerationEnabled ?? false,
+          )
+        ) {
+          await enqueueThreadTitleGeneration(client, {
             tenantId: input.scope.tenantId,
             threadId: input.run.threadId,
-            runId: input.run.id,
-            clientRequestId: input.idempotency.key,
-            requestDigest: input.idempotency.requestHash,
-            inputText: input.inputText,
-            inputDigest: digest,
+            receiptId,
           });
-          if (
-            await isThreadTitleGenerationEnabled(
-              client,
-              this.options.historyTitleGenerationEnabled ?? false,
-            )
-          ) {
-            await enqueueThreadTitleGeneration(client, {
-              tenantId: input.scope.tenantId,
-              threadId: input.run.threadId,
-              receiptId,
-            });
-          }
-        } else {
-          // 兼容路径仍在创建时绑定 base；V2 开启后只由激活事务执行下面两项写入。
-          const workspace = await client.query<{
-            readonly id: string;
-            readonly current_revision_id: string | null;
-          }>(
-            `SELECT id,current_revision_id FROM workspaces
-              WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE`,
-            [input.scope.tenantId, input.run.threadId],
-          );
-          const workspaceRow = workspace.rows[0];
-          if (workspaceRow === undefined) return { outcome: "parent_inactive" } as const;
-          await client.query(
-            `INSERT INTO run_execution_inputs(
-               tenant_id,run_id,thread_id,workspace_id,root_run_id,base_revision_id,
-               input_text,initial_projection,initial_projection_digest
-             ) VALUES ($1,$2,$3,$4,$2,$5,$6,$7::jsonb,$8)`,
-            [
-              input.scope.tenantId,
-              input.run.id,
-              input.run.threadId,
-              workspaceRow.id,
-              workspaceRow.current_revision_id,
-              input.inputText,
-              JSON.stringify(legacyInitialProjection),
-              legacyInitialProjectionDigest,
-            ],
-          );
-          await client.query(
-            `INSERT INTO run_dispatch_outbox(
-               tenant_id,outbox_id,run_id,thread_id,workspace_id,root_run_id,
-               input_digest,state
-             ) VALUES ($1,$2,$3,$4,$5,$3,$6,'ready')`,
-            [
-              input.scope.tenantId,
-              randomUUID(),
-              input.run.id,
-              input.run.threadId,
-              workspaceRow.id,
-              digest,
-            ],
-          );
-          await wakeWorkerTenant(client, input.scope.tenantId);
         }
         await client.query(
           `INSERT INTO api_idempotency_records(tenant_id,user_id,operation,idempotency_key,request_hash,run_id)
@@ -236,9 +171,6 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
       if (error instanceof UserAppFeatureDisabledError) throw error;
       if (error instanceof SkillSnapshotUnavailableError) {
         return { outcome: "skill_not_available" };
-      }
-      if (error instanceof LegacyRunDrainRequiredError) {
-        return { outcome: "legacy_drain_required" };
       }
       // 已离开事务后连接断开与测试注入的响应丢失都不能重写；只按原键读回。
       if (error instanceof TransactionCommitUnknownError || committed) {
@@ -276,9 +208,7 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
     input: Parameters<EnqueueOutboxPort["createQueuedRun"]>[0],
   ): Promise<void> {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-      this.options.serialQueueV2Enabled === true
-        ? `${input.scope.tenantId}\u001f${input.thread.id}\u001ffollow_up\u001f${input.idempotency.key}`
-        : `${input.scope.tenantId}\u001f${input.scope.userId}\u001frun.create\u001f${input.idempotency.key}`,
+      `${input.scope.tenantId}\u001f${input.thread.id}\u001ffollow_up\u001f${input.idempotency.key}`,
     ]);
   }
 
@@ -440,10 +370,10 @@ export class PgRunDispatchOutbox {
              ON snapshot.tenant_id=outbox.tenant_id AND snapshot.run_id=outbox.run_id
            LEFT JOIN active_user_counts active
              ON active.user_id=COALESCE(snapshot.user_id,thread.created_by_user_id)
-           LEFT JOIN thread_follow_up_queue queue
+           JOIN thread_follow_up_queue queue
              ON queue.tenant_id=outbox.tenant_id AND queue.thread_id=outbox.thread_id
             AND queue.run_id=outbox.run_id
-           LEFT JOIN thread_execution_heads head
+           JOIN thread_execution_heads head
              ON head.tenant_id=outbox.tenant_id AND head.thread_id=outbox.thread_id
           WHERE outbox.tenant_id=$1
             AND (tenant.kind <> 'team' OR feature.teams)
@@ -456,7 +386,7 @@ export class PgRunDispatchOutbox {
                WHERE call.tenant_id=outbox.tenant_id AND call.run_id=outbox.run_id AND call.outcome IS NULL
             )
             AND COALESCE(active.active_run_count,0)<$2
-            AND (queue.run_id IS NULL OR (queue.state='active' AND head.active_run_id=outbox.run_id))
+            AND queue.state='active' AND head.active_run_id=outbox.run_id
             AND NOT EXISTS (
               SELECT 1
                 FROM run_dispatch_outbox active_dispatch

@@ -1,5 +1,5 @@
-import { validateAgentRevisionContent } from "@hoox/domain";
 import { createHash } from "node:crypto";
+import { validateAgentRevisionContent } from "@hoox/domain";
 import {
   AgentDefinitionAccessError,
   type AgentDefinitionAdminRepositoryPort,
@@ -8,24 +8,29 @@ import {
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
+  AdminAgentDefinitionConflictSchema,
   AdminAgentDefinitionListSchema,
   type AdminAgentGeneration,
   AdminAgentGenerationSchema,
   AdminAgentRevisionHistorySchema,
   type AdminCreateAgentDefinition,
   AdminCreateAgentDefinitionSchema,
+  type AdminRestoreAgentDefinition,
+  AdminRestoreAgentDefinitionResponseSchema,
+  AdminRestoreAgentDefinitionSchema,
   type AdminRevokeAgentRevision,
   AdminRevokeAgentRevisionSchema,
   type AdminSaveAgentRevision,
   AdminSaveAgentRevisionSchema,
+  AgentConfigurationError,
+  AgentConfigurationImportRequestSchema,
   AgentDefinitionDtoSchema,
   AgentDefinitionResponseSchema,
   AgentRevisionDtoSchema,
-  AgentConfigurationError,
-  AgentConfigurationImportRequestSchema,
+  createAdminAgentDefinitionStateError,
+  IdSchema,
   parseAgentConfiguration,
   serializeAgentConfiguration,
-  IdSchema,
   successEnvelopeSchema,
 } from "@hoox/protocol";
 import { type TSchema, Type } from "@sinclair/typebox";
@@ -307,6 +312,37 @@ export function registerAgentDefinitionRoutes(
         ...request.body,
       });
       return reply.code(201).send(success(request, result));
+    },
+  );
+  app.post<{ Params: DefinitionPath; Body: AdminRestoreAgentDefinition }>(
+    `${base}/:definitionId/restore`,
+    {
+      preValidation: json,
+      schema: {
+        params: definitionPath,
+        body: AdminRestoreAgentDefinitionSchema,
+        response: {
+          ...response(AdminRestoreAgentDefinitionResponseSchema),
+          409: AdminAgentDefinitionConflictSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        return success(
+          request,
+          await agents.restore({
+            ...(await command(request)),
+            ...request.params,
+            ...request.body,
+          }),
+        );
+      } catch (error) {
+        if (!(error instanceof PersistenceError) || error.code !== "AGENT_NOT_REVOKED") throw error;
+        return reply
+          .code(409)
+          .send(createAdminAgentDefinitionStateError(String(request.id), error.code));
+      }
     },
   );
   app.post<{ Params: DefinitionPath; Body: AdminAgentGeneration }>(

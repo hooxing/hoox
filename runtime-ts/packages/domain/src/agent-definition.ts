@@ -1,10 +1,6 @@
-import { normalizeExternalToolSchema } from "./external-tool.js";
-import { sealEntity, type Entity } from "./entity.js";
 import { domainInvariant } from "./errors.js";
-import { isoTimestamp, sha256Digest, type Sha256Digest } from "./ids.js";
+import { normalizeExternalToolSchema } from "./external-tool.js";
 
-export type AgentDefinitionStatus = "draft" | "published" | "disabled" | "revoked";
-export type AgentRevisionStatus = "draft" | "published" | "revoked";
 /** Revision 内容保持 JSON 兼容；规范化边界负责拒绝凭据与请求级动态值。 */
 export interface AgentRevisionContent {
   readonly displayName: string;
@@ -47,28 +43,6 @@ export interface AgentRevisionContent {
     | { readonly mode: "platform_default" }
     | { readonly mode: "configured"; readonly longTermEnabled: boolean };
 }
-
-export interface AgentDefinitionData {
-  readonly id: string;
-  readonly status: AgentDefinitionStatus;
-  readonly generation: number;
-  readonly currentRevisionId?: string;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
-export type AgentDefinition = Entity<"AgentDefinition", AgentDefinitionData>;
-export interface AgentRevisionData {
-  readonly id: string;
-  readonly definitionId: string;
-  readonly revision: number;
-  readonly status: AgentRevisionStatus;
-  readonly content: AgentRevisionContent;
-  readonly versionNotes?: string;
-  readonly digest: Sha256Digest;
-  readonly createdAt: string;
-  readonly createdBy: string;
-}
-export type AgentRevision = Entity<"AgentRevision", AgentRevisionData>;
 
 const instructionDynamicValue = /\$\{[^}]+\}|\{\{[^}]+\}\}/u;
 const harnessStructuralMarker =
@@ -290,77 +264,10 @@ export function decodeStoredAgentRevisionContent(
   return validateAgentRevisionContent(content);
 }
 
-export function createAgentDefinition(input: AgentDefinitionData): AgentDefinition {
-  domainInvariant(
-    /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u.test(input.id),
-    "INVALID_ARGUMENT",
-    "AgentDefinition ID 格式无效",
-  );
-  isoTimestamp(input.createdAt);
-  isoTimestamp(input.updatedAt);
-  domainInvariant(
-    ["draft", "published", "disabled", "revoked"].includes(input.status),
-    "INVALID_ARGUMENT",
-    "AgentDefinition 状态无效",
-  );
-  domainInvariant(
-    Number.isSafeInteger(input.generation) && input.generation >= 0,
-    "INVALID_ARGUMENT",
-    "Agent generation 无效",
-  );
-  return sealEntity("AgentDefinition", { ...input });
-}
-export function createAgentRevision(
-  input: Omit<AgentRevisionData, "digest"> & { readonly digest: string },
-): AgentRevision {
-  validateAgentVersionNotes(input.versionNotes);
-  return sealEntity("AgentRevision", {
-    ...input,
-    content: validateAgentRevisionContent(input.content),
-    digest: sha256Digest(input.digest),
-  });
-}
-
 export function validateAgentVersionNotes(value: string | undefined): void {
   domainInvariant(
     value === undefined || (typeof value === "string" && Array.from(value).length <= 2000),
     "INVALID_ARGUMENT",
     "版本说明不得超过 2000 字符",
   );
-}
-
-export function publishAgentRevision(input: {
-  readonly definition: AgentDefinition;
-  readonly revision: AgentRevision;
-  readonly expectedGeneration: number;
-  readonly now: string;
-}): { readonly definition: AgentDefinition; readonly revision: AgentRevision } {
-  domainInvariant(
-    input.definition.generation === input.expectedGeneration,
-    "VERSION_CONFLICT",
-    "Agent generation 已变化",
-  );
-  domainInvariant(
-    input.revision.definitionId === input.definition.id && input.revision.status === "draft",
-    "INVALID_STATE_TRANSITION",
-    "只能发布所属 Agent 的草稿 Revision",
-  );
-  domainInvariant(
-    input.definition.status !== "revoked",
-    "INVALID_STATE_TRANSITION",
-    "已撤销 AgentDefinition 不能发布",
-  );
-  const definition = createAgentDefinition({
-    ...input.definition,
-    status: "published",
-    generation: input.definition.generation + 1,
-    currentRevisionId: input.revision.id,
-    updatedAt: input.now,
-  });
-  const revision = createAgentRevision({
-    ...input.revision,
-    status: "published",
-    digest: input.revision.digest,
-  });
-  return Object.freeze({ definition, revision });
 }

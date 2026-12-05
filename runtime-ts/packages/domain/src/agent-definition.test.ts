@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  createAgentDefinition,
-  createAgentRevision,
+  type AgentRevisionContent,
   decodeStoredAgentRevisionContent,
-  publishAgentRevision,
   validateAgentRevisionContent,
   validateAgentVersionNotes,
-  type AgentRevisionContent,
 } from "./agent-definition.js";
+
 const content: AgentRevisionContent = {
   displayName: "助手",
   description: "默认",
@@ -157,40 +155,5 @@ describe("AgentDefinition 领域约束", () => {
     expect(() =>
       validateAgentRevisionContent({ ...content, operatorInstructions: "é".repeat(16385) }),
     ).toThrow("长度无效");
-  });
-  it("执行发布的 generation 与当前 Revision 转换，并拒绝过期 generation", () => {
-    const now = "2026-11-19T00:00:00.000Z";
-    const definition = createAgentDefinition({
-      id: "agent_lifecycle",
-      status: "draft",
-      generation: 0,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const revision = createAgentRevision({
-      id: "agent_revision_lifecycle",
-      definitionId: definition.id,
-      revision: 1,
-      status: "draft",
-      content,
-      digest: "a".repeat(64),
-      createdAt: now,
-      createdBy: "user_manager",
-    });
-    const published = publishAgentRevision({ definition, revision, expectedGeneration: 0, now });
-    expect(published.definition).toMatchObject({
-      status: "published",
-      generation: 1,
-      currentRevisionId: revision.id,
-    });
-    expect(published.revision.status).toBe("published");
-    expect(() =>
-      publishAgentRevision({
-        definition: published.definition,
-        revision,
-        expectedGeneration: 0,
-        now,
-      }),
-    ).toThrow("generation 已变化");
   });
 });

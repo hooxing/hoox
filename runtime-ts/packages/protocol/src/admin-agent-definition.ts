@@ -7,6 +7,7 @@ import {
   AgentRevisionSectionSchema,
   AgentVersionNotesSchema,
 } from "./agent-definition.js";
+import { ErrorEnvelopeSchema } from "./envelopes.js";
 import { IdSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
@@ -35,6 +36,55 @@ export const AdminSaveAgentRevisionSchema = Type.Object(
 export type AdminSaveAgentRevision = Static<typeof AdminSaveAgentRevisionSchema>;
 export const AdminAgentGenerationSchema = Type.Object({ expectedGeneration }, strict);
 export type AdminAgentGeneration = Static<typeof AdminAgentGenerationSchema>;
+export const AdminRestoreAgentDefinitionSchema = Type.Object(
+  { revisionId: IdSchema, expectedGeneration },
+  strict,
+);
+export type AdminRestoreAgentDefinition = Static<typeof AdminRestoreAgentDefinitionSchema>;
+export const AdminRestoreAgentDefinitionResponseSchema = Type.Object(
+  {
+    ...AgentDefinitionDtoSchema.properties,
+    status: Type.Literal("published"),
+    currentRevisionId: IdSchema,
+  },
+  strict,
+);
+export type AdminRestoreAgentDefinitionResponse = Static<
+  typeof AdminRestoreAgentDefinitionResponseSchema
+>;
+const agentStateErrors = {
+  AGENT_REVOKED: "Agent 已撤销，请使用恢复操作",
+  AGENT_NOT_REVOKED: "只有已撤销的 Agent 可以恢复",
+} as const;
+const { error: baseError, ...baseEnvelope } = ErrorEnvelopeSchema.properties;
+export const AdminAgentDefinitionConflictSchema = Type.Union([
+  Type.Object(
+    {
+      ...baseEnvelope,
+      error: Type.Object(
+        {
+          ...baseError.properties,
+          code: Type.Union([Type.Literal("AGENT_REVOKED"), Type.Literal("AGENT_NOT_REVOKED")]),
+        },
+        strict,
+      ),
+    },
+    strict,
+  ),
+  Type.Object(ErrorEnvelopeSchema.properties, strict),
+]);
+
+export function createAdminAgentDefinitionStateError(
+  requestId: string,
+  code: keyof typeof agentStateErrors,
+) {
+  return {
+    version: "v1" as const,
+    requestId,
+    error: { code, message: agentStateErrors[code], retryable: false },
+  };
+}
+
 export const AdminRevokeAgentRevisionSchema = Type.Object(
   { expectedGeneration, reason: Type.String({ minLength: 1, maxLength: 500 }) },
   strict,

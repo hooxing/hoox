@@ -12,6 +12,8 @@ import {
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import {
+  AdminAgentDefinitionConflictSchema,
+  createAdminAgentDefinitionStateError,
   createSuccessEnvelope,
   type EvaluationRedesignErrorEnvelope,
   EvaluationRedesignErrorEnvelopeSchema,
@@ -126,6 +128,12 @@ export function registerEvaluationRedesignRoutes(
       (_request, body, done) => done(null, body),
     );
     scoped.setErrorHandler(async (error, request, reply) => {
+      if (error instanceof PersistenceError && error.code === "AGENT_REVOKED") {
+        await reply
+          .code(409)
+          .send(createAdminAgentDefinitionStateError(String(request.id), error.code));
+        return;
+      }
       const code = failureCode(error);
       if (!code) throw error;
       const [status, message] = failure[code];
@@ -188,6 +196,7 @@ export function registerEvaluationRedesignRoutes(
           ...(!uploadRepo && "body" in definition ? { body: definition.body } : {}),
           response: {
             ...(download ? {} : { [definition.status]: definition.response }),
+            ...(key === "publishRevision" ? { 409: AdminAgentDefinitionConflictSchema } : {}),
             "4xx": EvaluationRedesignErrorEnvelopeSchema,
             "5xx": EvaluationRedesignErrorEnvelopeSchema,
           },

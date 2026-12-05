@@ -14,6 +14,8 @@ import type {
   AdminAgentGeneration,
   AdminAgentRevisionHistory,
   AdminCreateAgentDefinition,
+  AdminRestoreAgentDefinition,
+  AdminRestoreAgentDefinitionResponse,
   AdminRevokeAgentRevision,
   AdminSaveAgentRevision,
   AgentDefinitionDto,
@@ -376,6 +378,16 @@ export class AdminControlApi {
 
   saveAgentRevision(id: string, input: AdminSaveAgentRevision): Promise<AgentRevisionDto> {
     return this.request(`${agentPath(id)}/revisions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  restoreAgentDefinition(
+    id: string,
+    input: AdminRestoreAgentDefinition,
+  ): Promise<AdminRestoreAgentDefinitionResponse> {
+    return this.request(`${agentPath(id)}/restore`, {
       method: "POST",
       body: JSON.stringify(input),
     });

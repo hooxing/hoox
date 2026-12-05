@@ -1086,8 +1086,9 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           thread_continuity_profiles TO "${target.context.runtimeRole}";
       `);
       const upgraded = await migrateUpWithReport(target.pool, target.context);
-      expect(upgraded.appliedCount).toBe(1);
-      expect(upgraded.records.at(-1)).toMatchObject({ version: 79 });
+      const applied = upgraded.records.filter((record) => record.version > cutoff);
+      expect(upgraded.appliedCount).toBe(migrations.filter((item) => item.version > cutoff).length);
+      expect(applied).toContainEqual(expect.objectContaining({ version: 79 }));
       const state = await target.pool.query<{ name: string; present: boolean }>(
         `SELECT name, to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL AS present
            FROM unnest($1::text[]) WITH ORDINALITY AS tables(name, ordinal)
@@ -1168,7 +1169,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       });
 
       const replayed = await migrateUp(target.pool, target.context);
-      expect(replayed.at(-1)?.version).toBe(79);
+      expect(replayed).toContainEqual(expect.objectContaining({ version: 79 }));
       const afterReplay = await target.pool.query(
         `SELECT to_regclass(format('%I.tenant_thread_continuity_policies', current_schema())) IS NULL AS policies_absent,
                 to_regclass(format('%I.thread_context_legacy_anchors', current_schema())) IS NULL AS anchors_absent,
@@ -1193,7 +1194,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const target = await createIsolatedMigrationTarget("retired_thread_continuity");
     const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-continuity-"));
     try {
-      for (const migration of (await loadMigrations()).filter((item) => item.version <= cutoff)) {
+      const migrations = await loadMigrations();
+      for (const migration of migrations.filter((item) => item.version <= cutoff)) {
         const prefix = String(migration.version).padStart(4, "0");
         for (const direction of ["up", "down"] as const) {
           await copyFile(
@@ -1204,8 +1206,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       }
       await migrateUp(target.pool, { ...target.context, directory: previous });
       const upgraded = await migrateUpWithReport(target.pool, target.context);
-      expect(upgraded.appliedCount).toBe(79 - cutoff);
-      expect(upgraded.records.at(-1)).toMatchObject({ version: 79 });
+      expect(upgraded.appliedCount).toBe(migrations.filter((item) => item.version > cutoff).length);
+      expect(upgraded.records).toContainEqual(expect.objectContaining({ version: 79 }));
       const result = await target.pool.query<{ count: string }>(
         `SELECT count(*)::text AS count FROM unnest($1::text[]) AS tables(name)
           WHERE to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL`,
@@ -5679,6 +5681,198 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("已撤销 Agent 只能显式恢复，恢复与撤销共享版本栅栏", async () => {
+    const operator = await createFixture("agent_restore_operator");
+    const viewer = await createFixture("agent_restore_viewer");
+    await administrativePool.query(
+      `INSERT INTO "${schema}".platform_control_operators(user_id,role,status)
+       VALUES($1,'operator','active'),($2,'viewer','active')`,
+      [operator.user.id, viewer.user.id],
+    );
+    const repository = new PgAgentDefinitionRepository(adminControlPool);
+    const runtime = new PgAgentDefinitionRepository(runtimePool);
+    const seed = await readDefaultAgentRevision();
+    if (!seed) throw new Error("缺少默认 Agent Revision");
+    const definitionId = "agent_explicit_restore";
+    const historical = "agent_explicit_restore_v1";
+    const previousCurrent = "agent_explicit_restore_v2";
+    const savedDraft = "agent_explicit_restore_v3";
+    const actor = { actorUserId: operator.user.id, definitionId };
+    const current = () => runtime.readCurrentPublished(operator.tenant.id, definitionId);
+    const command = (revisionId: string, expectedGeneration: number, idempotencyKey: string) => ({
+      ...actor,
+      revisionId,
+      expectedGeneration,
+      idempotencyKey,
+    });
+    await repository.createDraft({
+      ...command(historical, 0, "restore-create-agent"),
+      id: definitionId,
+      content: seed.content,
+    });
+    await repository.publish(command(historical, 0, "restore-publish-v1"));
+    await repository.createDraftRevision({
+      ...command(previousCurrent, 1, "restore-create-v2"),
+      content: seed.content,
+    });
+    await repository.publish(command(previousCurrent, 2, "restore-publish-v2"));
+    await repository.createDraftRevision({
+      ...command(savedDraft, 3, "restore-create-v3"),
+      content: seed.content,
+    });
+    const revoke = (revisionId: string, generation: number, key: string) =>
+      repository.revoke({ ...command(revisionId, generation, key), reason: "撤销测试" });
+    const { createAdminControlApiApp } = await import(
+      "../../runtime-ts/apps/admin-control-api/src/app.js"
+    );
+    const app = createAdminControlApiApp({
+      agents: repository,
+      auth: {
+        async resolve({ authorization }) {
+          if (authorization === "Bearer operator") return { userId: operator.user.id };
+          if (authorization === "Bearer viewer") return { userId: viewer.user.id };
+          return undefined;
+        },
+      },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+    onTestFinished(() => app.close());
+    const base = `/v1/admin/control/agent-definitions/${definitionId}`;
+    const write = (
+      path: string,
+      payload: object,
+      key?: string,
+      authorization = "Bearer operator",
+    ) =>
+      app.inject({
+        method: "POST",
+        url: `${base}${path}`,
+        payload,
+        headers: { authorization, ...(key === undefined ? {} : { "idempotency-key": key }) },
+      });
+    const restore = (revisionId: string, expectedGeneration: number, key?: string, auth?: string) =>
+      write("/restore", { revisionId, expectedGeneration }, key, auth);
+    const nonRevoked = await restore(savedDraft, 4, "restore-non-revoked");
+    expect(nonRevoked.statusCode).toBe(409);
+    expect(nonRevoked.json().error.code).toBe("AGENT_NOT_REVOKED");
+    await expect(revoke(previousCurrent, 4, "restore-revoke-v2")).resolves.toMatchObject({
+      status: "revoked",
+      generation: 5,
+    });
+    for (const revisionId of [savedDraft, historical]) {
+      const denied = await write(
+        `/revisions/${revisionId}/publish`,
+        { expectedGeneration: 5 },
+        `restore-deny-${revisionId}`,
+      );
+      expect(denied.statusCode).toBe(409);
+      expect(denied.json().error).toMatchObject({
+        code: "AGENT_REVOKED",
+        message: expect.stringContaining("恢复"),
+        retryable: false,
+      });
+    }
+    expect(await current()).toBeUndefined();
+    expect((await restore(savedDraft, 5)).statusCode).toBe(400);
+    expect((await restore(savedDraft, 5, "restore-viewer", "Bearer viewer")).statusCode).toBe(401);
+    const revokedVersion = await restore(previousCurrent, 5, "restore-reject-revoked-version");
+    expect(revokedVersion.statusCode).toBe(400);
+    expect(revokedVersion.json().error.message).toContain("Revision 已撤销");
+
+    const recovered = await restore(savedDraft, 5, "restore-draft-success");
+    expect(recovered.statusCode).toBe(200);
+    expect(recovered.json().data).toMatchObject({
+      id: definitionId,
+      status: "published",
+      currentRevisionId: savedDraft,
+      generation: 6,
+    });
+    expect((await restore(savedDraft, 5, "restore-draft-success")).json().data).toEqual(
+      recovered.json().data,
+    );
+    const wrongAction = await write(
+      `/revisions/${savedDraft}/publish`,
+      { expectedGeneration: 5 },
+      "restore-draft-success",
+    );
+    expect(wrongAction.statusCode).toBe(409);
+    expect(wrongAction.json().error.code).toBe("CONFLICT");
+    expect(await current()).toMatchObject({ id: savedDraft, status: "published" });
+    expect(
+      await repository.readAdminRevision(operator.user.id, definitionId, previousCurrent),
+    ).toMatchObject({ status: "revoked" });
+    await expect(
+      administrativePool.query(
+        `SELECT action,revision_id,generation::text,actor_user_id
+       FROM "${schema}".agent_definition_audits WHERE definition_id=$1 AND generation>=5 ORDER BY audit_id`,
+        [definitionId],
+      ),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          action: "revoked",
+          revision_id: previousCurrent,
+          generation: "5",
+          actor_user_id: operator.user.id,
+        },
+        {
+          action: "restored",
+          revision_id: savedDraft,
+          generation: "6",
+          actor_user_id: operator.user.id,
+        },
+      ],
+    });
+
+    await revoke(savedDraft, 6, "restore-revoke-v3");
+    const { competing } = await withTransaction(administrativePool, async (client) => {
+      await client.query(`SELECT 1 FROM "${schema}".agent_definitions WHERE id=$1 FOR UPDATE`, [
+        definitionId,
+      ]);
+      const competing = Promise.allSettled([
+        repository.restore(command(historical, 7, "restore-race")),
+        revoke(historical, 7, "revoke-race-against-restore"),
+      ]);
+      await expect
+        .poll(
+          async () =>
+            (
+              await administrativePool.query(
+                `SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'
+         AND query LIKE '%FROM agent_definitions WHERE id=$1 FOR UPDATE'`,
+                [adminControlRole],
+              )
+            ).rowCount,
+          { timeout: 3000 },
+        )
+        .toBe(2);
+      return { competing };
+    });
+    const [restoreRace, revokeRace] = await competing;
+    if (restoreRace.status === "fulfilled") {
+      expect(restoreRace.value).toMatchObject({ status: "published", generation: 8 });
+      expect(revokeRace).toMatchObject({ status: "rejected", reason: { code: "CONFLICT" } });
+      expect(await current()).toMatchObject({ id: historical });
+    } else {
+      expect(revokeRace).toMatchObject({
+        status: "fulfilled",
+        value: { status: "revoked", generation: 8 },
+      });
+      expect(restoreRace.reason).toMatchObject({ code: "CONFLICT" });
+      expect(await current()).toBeUndefined();
+      await expect(
+        repository.restore(command(historical, 8, "restore-race")),
+      ).rejects.toMatchObject({
+        code: "CONSTRAINT_VIOLATION",
+        message: expect.stringContaining("撤销"),
+      });
+    }
+  });
+
   it("AgentDefinition 发布、撤销与 Thread 绑定 ACL", async () => {
     const manager = await createFixture("agent_manager");
     const other = await createFixture("agent_other_tenant");
@@ -5947,7 +6141,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         idempotencyKey: "agent-publish-stale-1",
         expectedGeneration: 0,
       }),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).rejects.toMatchObject({ code: "AGENT_REVOKED" });
     const target = { actorUserId: manager.user.id, definitionId: published.id };
     const recover = {
       ...target,
@@ -5955,7 +6149,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expectedGeneration: 7,
       idempotencyKey: "agent-recover-v2",
     };
-    await expect(repository.publish(recover)).resolves.toMatchObject({
+    await expect(repository.restore(recover)).resolves.toMatchObject({
       status: "published",
       currentRevisionId: secondRevision.id,
       generation: 8,

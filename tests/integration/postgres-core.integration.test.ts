@@ -10288,6 +10288,34 @@ describe("PostgreSQL API Key 隔离与集成身份", () => {
     });
     expect(await repository.authenticateKey({ token, now: timestamp(14) })).toBeUndefined();
   });
+
+  it("团队名称数据库约束按去首尾空白后的 1 到 200 个字符执行", async () => {
+    const creatorId = userId("user_team_name_guard");
+    const accepted = tenantId("tenant_team_name_boundary");
+    const rejected = tenantId("tenant_team_name_overflow");
+    await withTenantTransaction(
+      runtimePool,
+      { tenantId: accepted, userId: creatorId },
+      async (client) => {
+        await client.query("INSERT INTO app_users(id, created_at) VALUES ($1, $2)", [
+          creatorId,
+          timestamp(0),
+        ]);
+        await client.query(
+          "INSERT INTO tenants(id,kind,display_name,created_by_user_id,created_at) VALUES ($1,'team',$2,$3,$4)",
+          [accepted, "团".repeat(200), creatorId, timestamp(0)],
+        );
+      },
+    );
+    await expect(
+      withTenantTransaction(runtimePool, { tenantId: rejected, userId: creatorId }, (client) =>
+        client.query(
+          "INSERT INTO tenants(id,kind,display_name,created_by_user_id,created_at) VALUES ($1,'team',$2,$3,$4)",
+          [rejected, "团".repeat(201), creatorId, timestamp(0)],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
 });
 
 describe("PostgreSQL Repository 与并发条件", () => {

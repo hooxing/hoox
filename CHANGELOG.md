@@ -2,11 +2,41 @@
 
 本文件记录面向使用者、集成者和维护者的重要变化。项目当前处于 `0.x` 阶段，尚未承诺稳定发布节奏；提交级历史请查看 Git。
 
-## 未发布
+## v0.1.2 - 2026-12-06
+
+### 新增
+
+- 用户端新增团队协作改版：团队收在底部用户栏，支持邀请链接（7 天有效、无需审批）和邮件邀请；后台可开关团队、限制每人团队数和每队人数，并设置谁能创建团队。
+- 用户端功能开关：个性化、云盘、定时任务、技能中心默认开启，开发者可在后台逐项关闭；云盘可找回对话中的文件。
+- 后台可恢复已撤销的 Agent（单独的“恢复”操作，普通发布不会让已撤销的 Agent 复活）。
+- 接收方验签辅助函数 `@hoox/sdk/verify`，用于校验 Webhook 和 HTTP 外部工具请求的签名。
 
 ### 变更
 
+- 后台与用户端浏览器登录会话拆分，互不影响。
+- 四个后端进程统一启动、就绪校验与日志脱敏流程。
+- 用户端不再显示 Agent 名称和描述，主界面不再显示团队邀请横幅和身份标签。
+- 本地开发、CI 与 Demo 统一使用 PostgreSQL 17.12；`pnpm check` 与 CI 门禁使用同一套检查（零引用导出、依赖、工具链版本、OpenAPI、配置、幂等键等）。
+- 架构治理：删除旧版交付物发布、旧版资源库与资源提升、Agent 发布门槛、旧草稿路由、外部工具对账重试等已无调用的实现，显著减少维护面。
 - 本地开发不再接受旧名称：用户 Web 代理只读取 `VITE_WEB_API_TARGET`（`WEB_API_TARGET` 失效）；CubeSandbox 真实冒烟只读取 `CUBESANDBOX_*`（`CUBE_API_URL`、`CUBE_TEMPLATE_ID`、`CUBE_PROXY_NODE_IP`、`CUBE_PROXY_PORT_HTTP`、`CUBE_PROXY_SCHEME`、`CUBE_API_KEY` 失效）；开发启动器移除 `--include-skill` 与 PowerShell `-IncludeSkill`，默认已启动统一 Admin API 和 Admin Web。
+
+### 修复
+
+- 事务提交结果未知时，API 返回明确的不可重试错误，SDK 与 CLI 遵守服务端的 `retryable: false`，避免重复写入。
+- 数据库语句或事务超时统一返回 503（可重试），后台所有路由一致，不再错报 500；关闭技能中心后相关接口返回 403。
+- 不支持的 Content-Type 返回 415，非法 Content-Length 返回 400。
+- 修复后台控制台在视图切换时数据不刷新、重复请求的问题。
+
+### 升级注意事项
+
+- 本版本新增多条数据库迁移（最新为 `0083`），其中包含删除已无读写的旧表（如 `artifact_deliverable_commands`、`workspace_artifact_publication_intents`、`resource_promotion_*`）及收回相应权限。升级前请备份数据库；不要修改已执行的迁移。
+- 不兼容变更：
+  - 已移除 Agent 发布门槛与相关评测路由、旧草稿路由，依赖它们的集成需要调整。
+  - 新增错误码 `TRANSACTION_OUTCOME_UNKNOWN`（不可重试）；客户端遇到它时应先查询结果，不要直接重放。
+  - 服务端标记为 `retryable: false` 的 500 内部错误，SDK 不再自动重试。
+  - 接收方验签函数已从服务端包移到 `@hoox/sdk/verify`。
+  - 本地开发环境变量旧名称已失效：用户 Web 代理只读取 `VITE_WEB_API_TARGET`；CubeSandbox 真实冒烟只读取 `CUBESANDBOX_*` 前缀变量；开发启动器移除 `--include-skill`（PowerShell `-IncludeSkill`）。
+- 数据库请升级到 PostgreSQL 17（推荐 17.12）。
 
 ## v0.1.1 - 2026-12-02
 

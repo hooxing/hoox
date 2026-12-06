@@ -104,14 +104,14 @@ const threadContinuityLegacyTables = new Set([
   "thread_continuity_profiles",
 ]);
 const threadContinuityMetricTables = new Set(["thread_continuity_metric_observations"]);
-const resourceLibraryTables = new Set([
-  "resources",
-  "resource_versions",
+const resourceLibraryTables = new Set(["resources", "resource_versions"]);
+// 0083 删除的孤表：当前 Schema 不存在时不登记也不授权；历史 Schema 仅在表实际存在时收敛迁移期 ACL（同 0079 做法）。
+const resourcePromotionTables = new Set([
   "resource_promotion_authorizations",
   "resource_promotion_idempotency",
 ]);
+const artifactDeliverableCommandTables = new Set(["artifact_deliverable_commands"]);
 const artifactDeliveryTables = new Set([
-  "artifact_deliverable_commands",
   "artifact_deliverable_declarations",
   "artifact_publications",
   "artifact_publication_settlements",
@@ -1164,8 +1164,28 @@ async function hasResourceLibraryState(client: PoolClient, schema: string): Prom
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.resources', $1::text)) IS NOT NULL
             AND to_regclass(format('%I.resource_versions', $1::text)) IS NOT NULL
-            AND to_regclass(format('%I.resource_promotion_authorizations', $1::text)) IS NOT NULL
+            AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function hasResourcePromotionState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.resource_promotion_authorizations', $1::text)) IS NOT NULL
             AND to_regclass(format('%I.resource_promotion_idempotency', $1::text)) IS NOT NULL
+            AS present`,
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function hasArtifactDeliverableCommandsState(
+  client: PoolClient,
+  schema: string,
+): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT to_regclass(format('%I.artifact_deliverable_commands', $1::text)) IS NOT NULL
             AS present`,
     [schema],
   );
@@ -1702,6 +1722,12 @@ export async function activeTablePolicy(
   if (!(await hasArtifactDeliveryState(client, schema))) {
     for (const table of artifactDeliveryTables) policy.delete(table);
   }
+  if (!(await hasResourcePromotionState(client, schema))) {
+    for (const table of resourcePromotionTables) policy.delete(table);
+  }
+  if (!(await hasArtifactDeliverableCommandsState(client, schema))) {
+    for (const table of artifactDeliverableCommandTables) policy.delete(table);
+  }
   if (!(await hasRuntimeRolloutState(client, schema))) {
     for (const table of runtimeRolloutTables) policy.delete(table);
   }
@@ -1909,6 +1935,8 @@ export async function activeColumnUpdatePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeColumnUpdatePolicy);
+  if (!(await hasResourcePromotionState(client, schema)))
+    policy.delete("resource_promotion_authorizations");
   if (await tableExists(client, schema, "user_app_scheduled_tasks_gate"))
     policy.set(
       "scheduled_task_occurrences",
@@ -2133,6 +2161,12 @@ export async function activeColumnUpdatePolicy(
   }
   if (!(await hasArtifactDeliveryState(client, schema))) {
     for (const table of artifactDeliveryTables) policy.delete(table);
+  }
+  if (!(await hasResourcePromotionState(client, schema))) {
+    for (const table of resourcePromotionTables) policy.delete(table);
+  }
+  if (!(await hasArtifactDeliverableCommandsState(client, schema))) {
+    for (const table of artifactDeliverableCommandTables) policy.delete(table);
   }
   if (!(await hasRuntimeRolloutState(client, schema))) {
     for (const table of runtimeRolloutTables) policy.delete(table);
@@ -6036,16 +6070,26 @@ export async function bootstrapRuntimeAccessOnClient(
     await client.query(
       `GRANT SELECT, INSERT ON TABLE
          ${schema}.resources,
-         ${schema}.resource_versions,
+         ${schema}.resource_versions
+       TO ${role}`,
+    );
+  }
+  if (await hasResourcePromotionState(client, context.schema)) {
+    await client.query(
+      `GRANT SELECT, INSERT ON TABLE
          ${schema}.resource_promotion_authorizations,
          ${schema}.resource_promotion_idempotency
        TO ${role}`,
     );
   }
+  if (await hasArtifactDeliverableCommandsState(client, context.schema)) {
+    await client.query(
+      `GRANT SELECT, INSERT ON TABLE ${schema}.artifact_deliverable_commands TO ${role}`,
+    );
+  }
   if (await hasArtifactDeliveryState(client, context.schema)) {
     await client.query(
       `GRANT SELECT, INSERT ON TABLE
-         ${schema}.artifact_deliverable_commands,
          ${schema}.artifact_deliverable_declarations,
          ${schema}.artifact_publications,
          ${schema}.artifact_publication_settlements,
@@ -6323,8 +6367,12 @@ export async function bootstrapRuntimeAccessOnClient(
   if (await hasResourceLibraryState(client, context.schema)) {
     await client.query(
       `GRANT UPDATE(visibility, latest_version_number, latest_version_id, updated_at)
-         ON TABLE ${schema}.resources TO ${role};
-       GRANT UPDATE(state, consumed_at)
+         ON TABLE ${schema}.resources TO ${role}`,
+    );
+  }
+  if (await hasResourcePromotionState(client, context.schema)) {
+    await client.query(
+      `GRANT UPDATE(state, consumed_at)
          ON TABLE ${schema}.resource_promotion_authorizations TO ${role}`,
     );
   }

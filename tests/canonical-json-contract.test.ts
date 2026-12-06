@@ -17,7 +17,6 @@ const orderedProjections = [
 const byteProtocols = [
   // 固定字段原像继续验证已提交的命令和 Skill 快照；对象的调用方不能控制字段顺序。
   "runtime-ts/packages/artifact/src/simple-delivery.ts:publish:commandDigest",
-  "runtime-ts/packages/persistence/src/pg-resource-library.ts:promotionRequestDigest",
   "runtime-ts/packages/skill/src/runtime.ts:digestRunSkillSnapshot",
   // 签名绑定线上载荷或 JWT 的传输字节，不是结构化内容指纹。
   "runtime-ts/apps/api/src/cursor.ts:encode:signature",

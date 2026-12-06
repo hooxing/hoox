@@ -1,3 +1,11 @@
+## 第六轮完成：集中架构治理结束（2026-12-05）
+
+- 第六轮依据 `arch-rescan-6.md` 的四个批次全部落地：批次一错误边界与重试语义；批次二 D-1 遗留空转路径与非公开入口死模块清理；批次三零引用导出门禁私有根修复与残余死依赖清理；批次四按主人决定处理 D-6.1、D-6.2、D-6.3 并收尾。
+- D-6.1（删除）：删除 `PgResourcePromotionRepository`、其 5 项公开导出及只测它的集成用例，保留 `PgResourceCatalog` 及其测试；门禁白名单对应条目移除，`persistence/README.md` 同步。删前 `git grep` 确认生产零引用。
+- D-6.2（追加迁移删表并收回权限）：新增迁移 `0083_drop_orphan_resource_and_delivery_tables` 删除 `artifact_deliverable_commands`、`workspace_artifact_publication_intents`、`resource_promotion_authorizations`、`resource_promotion_idempotency`。依赖核对：除授权表与幂等表之间的外键外，0001 基线与之后的迁移均无视图、函数、触发器或其他外键引用这四张表；`DROP` 不使用 `CASCADE`，未知依赖会使迁移失败回滚。已执行的迁移未改动；`role-bootstrap.ts` 对这四张表改为“表存在时才登记与授权”（同 0079 做法：当前 Schema 删除后不再授权，历史 Schema 在表存在时收敛迁移期 ACL），外部工具 ACL 的表键一致性测试因此保持不变。删表迁移应用时收敛 ACL，重复部署只校验（`aclConvergingMigrations`）。集成测试新增“删除孤立资源与交付表”与“回退重建空结构并可再次升级”两个用例，并登记到 `postgres-migration-integrity` 套件；`postgres-resource` 的资源种子改为直接写入 searchable Resource 的同形行，不再经过提升仓储。
+- D-6.3（维持现状并关闭）：`LIMIT_EXCEEDED` 409/400、正文过大 413/400、评测路由独立错误信封（历史 P2）三项由主人决定维持现状，已在 [任务池](TASKS.md) 记为“已关闭”，以后不再重提。
+- 结论：集中架构治理结束，不再开第七轮大规模扫描。后续架构约束由 `pnpm check` 常态化门禁维护（含 `unused-exports:check`、`deps:check`、`toolchain:check`、`idempotency-key:check`、`api:openapi:check`、`config:check`、`check:integration-suites`）；新问题按任务池的五问格式单条立项，不再以轮次集中扫描。
+
 ## 第六轮批次三：零引用导出门禁私有根修复与残余死依赖清理（2026-12-05）
 
 - 以 `origin/main@e89a3eab`（PR #250 合并后）为基线，依据第六轮收敛扫描报告第五节第 3 项执行。
@@ -6,7 +14,7 @@
   - 将规则二（只被测试或不可达生产代码引用即失败）从 `domain`/`protocol` 扩至全部 `runtime-ts/packages/` 非公开定义与全部 `@hoox/*` 公开入口，继续排除仅经 `/testing` 与 `/smoke-env` 子入口导出的定义，应用内未经公开入口暴露的导出维持规则一。
   - 删除脚本中已无调用方的 `pendingOwnerDecisionReason` 与 `pendingEntry` 辅助；同步更新[仓库地图](repository-map.md#依赖规则)中的门禁现状说明。
 - 门禁暴露项处置：
-  - 待主人决定（第六轮 D-6.1，暂入白名单 6 项）：`PgResourcePromotionRepository`、`ResourcePromotionCommitPort`、`ResourcePromotionCommitResult`（`packages/persistence/src/pg-resource-library.ts`）、`AuthorizedAgentResourceContext`、`PromotionCapabilityVerifier`（`packages/resource/src/contracts.ts`）、`normalizeWorkspaceRelativePath`（`packages/resource/src/path.ts`）。
+  - 第六轮批次四已按 D-6.1 删除下列条目（历史记录）：`PgResourcePromotionRepository`、`ResourcePromotionCommitPort`、`ResourcePromotionCommitResult`（`packages/persistence/src/pg-resource-library.ts`）、`AuthorizedAgentResourceContext`、`PromotionCapabilityVerifier`（`packages/resource/src/contracts.ts`）、`normalizeWorkspaceRelativePath`（`packages/resource/src/path.ts`）。
   - 包内明确测试接缝（写明理由入白名单 4 项）：`PgRunExecutionSetup` 与 `InitializeRunExecutionInput`（`packages/persistence/src/pg-run-worker-state.ts`）、`bootstrapRuntimeAccess`（`packages/persistence/src/role-bootstrap.ts`）、`bindTestingPiModelContextCapability`（`packages/pi-adapter/src/pi-session.ts`）。
   - 确定无争议的残余死封装（直接删除）：`runtime-ts/packages/sandbox/src/env-text.ts` 的 `normalizedOptionalText` 自第五轮 `e2bConfigFromEnv` 迁入 `smoke-env.ts` 后仅剩 `smoke-env.ts` 单一调用方（零生产路径），已内联为 `smoke-env.ts` 私有函数并删除 `env-text.ts`。
 - 反例与契约测试（`tests/unused-exports.test.ts`）：新增“死导出类的私有辅助函数不能保活公开导出（即使同文件另有活跃导出）”、“应用内死导出类的私有辅助函数也不能保活共享包的公开导出”与“未经公开入口的包内内部导出只被测试引用时失败”用例，同步既有断言以区分共享包规则二与应用内部规则一。
@@ -20,7 +28,7 @@
 - 删除 `CubeSandboxCleanupResolver` 与 `CubeThreadSandboxLifecycleResolver`。Cleanup 真实冒烟脚本改用 `SandboxCleanupRouterResolver`，装配方式为 `SandboxProviderRegistry`；线程 Sandbox 生命周期单测改用 `ThreadSandboxLifecycleRouterResolver`。
 - 删除 `pg-webhooks.ts` 的 `artifactWebhookPayload`，因其唯一生产调用方随 settle 删除；对应单测删除，集成测试的 Run 探查用例改为内联同形载荷，断言不变。同理删除仅被 settle 使用的 `workspace-artifact-media.ts` 及其单测。
 - 集成套件 `postgres-run-worker` 中“cleanup、Revision 终态与 Artifact 结算同事务”用例改为“cleanup 与 Revision 终态同事务，COMMIT 响应丢失后按幂等键重放”，删去 Artifact intent 相关夹具与断言；cleanup 与 Revision 终态的同事务和幂等断言保留。
-- 未动：`PgResourcePromotionRepository`（待主人决定）。
+- 未动：`PgResourcePromotionRepository`（待主人决定；第六轮批次四已按 D-6.1 删除）。
 - 待主人决定：`artifact.published` 公开事件在删除后不再有生产入队路径，见 [待主人确认](TASKS.md#待主人确认) 中 R6-待决。
 - 验证：见 PR 描述与 CI。
 

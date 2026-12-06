@@ -22,6 +22,7 @@ const v79 = m(79, "drop_thread_continuity_legacy_schema");
 const v80 = m(80, "agent_definition_restore");
 const v81 = m(81, "scheduler_retention_directory");
 const v82 = m(82, "scheduler_retention_heartbeats");
+const v83 = m(83, "drop_orphan_resource_and_delivery_tables");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -55,6 +56,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ],
     ["保留任务目录升级不重绑既有 ACL", { migrations: [v80, v81], pending: [v81] }, "verify"],
     ["保留任务心跳升级不重绑既有 ACL", { migrations: [v80, v81, v82], pending: [v82] }, "verify"],
+    ["删除孤表迁移应用时收敛 ACL", { migrations: [v82, v83], pending: [v83] }, "bootstrap"],
+    ["删除孤表后重复部署只校验 ACL", { migrations: [v82, v83], pending: [] }, "verify"],
     ["全新建库：43 与后续迁移同批", { migrations: all, pending: all }, "bootstrap"],
     [
       "待执行包含集合外的 43",

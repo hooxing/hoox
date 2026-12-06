@@ -1,14 +1,11 @@
 import type {
-  AgentThreadId,
   IsoTimestamp,
   Resource,
   ResourceId,
   ResourceOrigin,
   ResourceVersion,
   ResourceVersionId,
-  RunId,
   TenantId,
-  ThreadId,
   UserId,
 } from "@hoox/domain";
 
@@ -19,21 +16,6 @@ import type {
 export interface TrustedResourceContext {
   readonly tenantId: TenantId;
   readonly userId: UserId;
-}
-
-/** 只由已签发 promote capability 的 verifier 恢复，公开请求不能直接提交本结构。 */
-export interface AuthorizedAgentResourceContext extends TrustedResourceContext {
-  readonly actor: {
-    readonly kind: "agent";
-    readonly agentThreadId: AgentThreadId;
-    readonly threadId: ThreadId;
-    readonly runId: RunId;
-  };
-}
-
-/** JSON 序列化后会丢失 registry 身份；服务只把它作为 unknown 交给 verifier。 */
-export interface PromotionCapabilityVerifier {
-  verify(capability: unknown): AuthorizedAgentResourceContext | undefined;
 }
 
 export interface ResourceSearchPosition {

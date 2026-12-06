@@ -1314,6 +1314,107 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("追加迁移删除孤立资源与交付表，保留资源目录的授权", async () => {
+    const target = await createIsolatedMigrationTarget("orphan_resource_delivery_tables");
+    const previous = await mkdtemp(join(tmpdir(), "hoox-orphan-resource-delivery-"));
+    try {
+      const migrations = await loadMigrations();
+      const cutoff = 82;
+      for (const migration of migrations.filter((item) => item.version <= cutoff)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          await copyFile(
+            join(sourceMigrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
+            join(previous, `${prefix}_${migration.name}.${direction}.sql`),
+          );
+        }
+      }
+      await migrateUp(target.pool, { ...target.context, directory: previous });
+      const upgraded = await migrateUpWithReport(target.pool, target.context);
+      const applied = upgraded.records.filter((record) => record.version > cutoff);
+      expect(upgraded.appliedCount).toBe(migrations.filter((item) => item.version > cutoff).length);
+      expect(applied).toContainEqual(expect.objectContaining({ version: 83 }));
+      const state = await target.pool.query<{ name: string; present: boolean }>(
+        `SELECT name, to_regclass(format('%I.%I', current_schema(), name)) IS NOT NULL AS present
+           FROM unnest($1::text[]) WITH ORDINALITY AS tables(name, ordinal)
+          ORDER BY ordinal`,
+        [
+          [
+            "resource_promotion_authorizations",
+            "resource_promotion_idempotency",
+            "artifact_deliverable_commands",
+            "workspace_artifact_publication_intents",
+            "resources",
+            "resource_versions",
+          ],
+        ],
+      );
+      expect(state.rows).toEqual([
+        { name: "resource_promotion_authorizations", present: false },
+        { name: "resource_promotion_idempotency", present: false },
+        { name: "artifact_deliverable_commands", present: false },
+        { name: "workspace_artifact_publication_intents", present: false },
+        { name: "resources", present: true },
+        { name: "resource_versions", present: true },
+      ]);
+      const grants = await target.pool.query(
+        `SELECT has_table_privilege($1, 'resources', 'SELECT') AS resource_read,
+                has_table_privilege($1, 'resource_versions', 'INSERT') AS version_write`,
+        [target.context.runtimeRole],
+      );
+      expect(grants.rows[0]).toEqual({ resource_read: true, version_write: true });
+      await expect(migrateUpWithReport(target.pool, target.context)).resolves.toEqual({
+        records: upgraded.records,
+        appliedCount: 0,
+      });
+    } finally {
+      await target.close();
+      await rm(previous, { recursive: true, force: true });
+    }
+  });
+
+  it("孤表删除迁移回退重建空结构并可再次升级", async () => {
+    const target = await createIsolatedMigrationTarget("orphan_resource_delivery_replay");
+    try {
+      await migrateUp(target.pool, target.context);
+      const rolledBack = await migrateDown(target.pool, {
+        ...target.context,
+        targetVersion: 82,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(rolledBack.at(-1)?.version).toBe(82);
+      const restored = await target.pool.query(
+        `SELECT (SELECT count(*)::text FROM resource_promotion_authorizations) AS authorizations,
+                (SELECT count(*)::text FROM resource_promotion_idempotency) AS idempotency,
+                (SELECT count(*)::text FROM artifact_deliverable_commands) AS deliverables,
+                (SELECT count(*)::text FROM workspace_artifact_publication_intents) AS intents`,
+      );
+      expect(restored.rows[0]).toEqual({
+        authorizations: "0",
+        idempotency: "0",
+        deliverables: "0",
+        intents: "0",
+      });
+      const replayed = await migrateUp(target.pool, target.context);
+      expect(replayed).toContainEqual(expect.objectContaining({ version: 83 }));
+      const afterReplay = await target.pool.query(
+        `SELECT to_regclass(format('%I.resource_promotion_authorizations', current_schema())) IS NULL AS authorizations_absent,
+                to_regclass(format('%I.resource_promotion_idempotency', current_schema())) IS NULL AS idempotency_absent,
+                to_regclass(format('%I.artifact_deliverable_commands', current_schema())) IS NULL AS deliverables_absent,
+                to_regclass(format('%I.workspace_artifact_publication_intents', current_schema())) IS NULL AS intents_absent`,
+      );
+      expect(afterReplay.rows[0]).toEqual({
+        authorizations_absent: true,
+        idempotency_absent: true,
+        deliverables_absent: true,
+        intents_absent: true,
+      });
+    } finally {
+      await target.close();
+    }
+  });
+
   it.each([75, 77])("从迁移 %i 升级时删除退役连续性结构", async (cutoff) => {
     const target = await createIsolatedMigrationTarget("retired_thread_continuity");
     const previous = await mkdtemp(join(tmpdir(), "hoox-retired-thread-continuity-"));

@@ -154,42 +154,6 @@ const unusedExportAllowlist = Object.freeze([
       "测试期望值：沙箱工具名称清单，pi-session 与 tool-router 观测测试固定其取值；生产工具集由 createSandboxTools 直接构造",
   }),
   Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
-    name: "PgResourcePromotionRepository",
-    reason:
-      "待主人决定（第六轮 D-6.1）：D-1 同源遗留的显式资源提升仓储，生产零构造，仅集成测试使用；待主人裁定是否一并删除",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
-    name: "ResourcePromotionCommitPort",
-    reason:
-      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 实现的公开提升提交端口，随 D-6.1 裁定处置",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-resource-library.ts",
-    name: "ResourcePromotionCommitResult",
-    reason:
-      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 与 ResourcePromotionCommitPort 引用的公开提升结果类型，随 D-6.1 裁定处置",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/resource/src/contracts.ts",
-    name: "AuthorizedAgentResourceContext",
-    reason:
-      "待主人决定（第六轮 D-6.1）：仅由 PromotionCapabilityVerifier 与 PgResourcePromotionRepository 引用的公开资源授权上下文类型，随 D-6.1 裁定处置",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/resource/src/contracts.ts",
-    name: "PromotionCapabilityVerifier",
-    reason:
-      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 引用的公开提升凭据校验接口，随 D-6.1 裁定处置",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/resource/src/path.ts",
-    name: "normalizeWorkspaceRelativePath",
-    reason:
-      "待主人决定（第六轮 D-6.1）：仅由 PgResourcePromotionRepository 内部辅助函数调用的公开工作区相对路径规范化函数，随 D-6.1 裁定处置",
-  }),
-  Object.freeze({
     path: "runtime-ts/packages/persistence/src/pg-run-worker-state.ts",
     name: "PgRunExecutionSetup",
     reason:

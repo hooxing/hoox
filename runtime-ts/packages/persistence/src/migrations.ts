@@ -40,6 +40,13 @@ export interface MigrationDownOptions extends MigrationSourceOptions, MigrationS
   readonly runtimeRole: string;
 }
 
+// version -> name：删表迁移。应用时必须收敛 ACL（撤销或失效旧授权），仅在无待执行迁移的重复部署中
+// 走 verify-only（见 runtimeAccessPath）。
+const aclConvergingMigrations = new Map<number, string>([
+  [79, "drop_thread_continuity_legacy_schema"],
+  [83, "drop_orphan_resource_and_delivery_tables"],
+]);
+
 // version -> name：允许走 verify-only 路径的迁移（见 runtimeAccessPath）。
 // 依据：这些迁移的授权与 RLS 变更全部写在各自的 SQL 中，不依赖事后的全量 ACL 收敛：
 // 0044 为新增对象授权，并对既有表的策略与列授权做 REVOKE/GRANT 与 CREATE POLICY；0045、0046
@@ -105,13 +112,9 @@ export function runtimeAccessPath(input: {
 }): RuntimeAccessPath {
   const head = input.migrations.at(-1);
   if (input.customDirectory || head === undefined) return "bootstrap";
-  // 0079 撤销回填明细的旧 Runtime 授权，因此应用该迁移时必须收敛 ACL；
+  // 删表类迁移（0079 撤销回填明细的旧 Runtime 授权、0083 删除孤表）必须在应用时收敛 ACL；
   // 后续重复部署不再改变授权，只校验白名单，避免默默修复漂移。
-  if (
-    head.version === 79 &&
-    head.name === "drop_thread_continuity_legacy_schema" &&
-    input.pending.length === 0
-  )
+  if (input.pending.length === 0 && aclConvergingMigrations.get(head.version) === head.name)
     return "verify";
   if (verifyOnlyMigrations.get(head.version) !== head.name) return "bootstrap";
   return input.pending.every(

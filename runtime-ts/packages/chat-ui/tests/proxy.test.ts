@@ -12,6 +12,32 @@ describe("示例同源代理", () => {
     server = undefined;
   });
 
+  it("转发时保留上游 /api 前缀与查询参数", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (target) => {
+      expect(String(target)).toBe("https://hoox.example.invalid/api/v1/threads?limit=2");
+      return Response.json({ version: "v1", data: { items: [] } });
+    });
+    let proxy: ReturnType<typeof createHooxProxy>;
+    server = createServer((request, response) => void proxy(request, response));
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("代理测试服务器没有监听地址");
+    const appOrigin = `http://127.0.0.1:${address.port}`;
+    proxy = createHooxProxy({
+      apiOrigin: "https://hoox.example.invalid/api/",
+      apiKey: "server-only-key",
+      appOrigin,
+      sessionToken: "session-placeholder",
+      endUserId: "Customer:server-session",
+      fetcher,
+    });
+    const response = await fetch(`${appOrigin}/hoox/v1/threads?limit=2`, {
+      headers: { origin: appOrigin, cookie: "hoox_demo_session=session-placeholder" },
+    });
+    expect(response.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("示例环境变量契约与占位配置保持同步", async () => {
     const example = await readFile(
       fileURLToPath(new URL("../../../../examples/chat-embed/.env.example", import.meta.url)),

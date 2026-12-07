@@ -4,7 +4,7 @@
 
 ## 环境与凭据
 
-SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖，可用于 Node 20+ 与支持这些标准的现代浏览器。仓库构建使用根 `package.json` 固定的工具链。包的导出指向 `dist`，仓库内使用前运行 `corepack pnpm --filter @hoox/sdk build`。
+SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖，可用于 Node 20+ 与支持这些标准的现代浏览器。仓库构建使用根 `package.json` 固定的工具链。仓库内使用前运行 `corepack pnpm --filter @hoox/sdk build`。独立安装及完整文件示例见[接入教程](public-api-integration.md)。
 
 API Key 只能保存在业务后端。**不得把 API Key 放入浏览器代码、公开构建变量或前端存储。** 浏览器实例不传 `apiKey`，将 `baseUrl` 指向同源业务代理的绝对地址，例如 `https://app.example.invalid/hoox`。代理在服务端认证用户、决定 `Hoox-End-User`、注入 API Key、转发 SDK 追加的 `/v1/...` 路径，并保持 SSE 流式响应与 `Last-Event-ID`。不得把浏览器传来的身份声明直接当作授权事实。
 
@@ -37,6 +37,8 @@ const snapshot = await client.getRun(thread.id, run.id);
 ```
 
 方法返回成功信封中的 `data`。查询方法还包括 `listAgents()`、`listThreads({cursor, limit})`、`getThread(threadId)`、`listThreadRuns(threadId, {limit})` 和 `listRunEvents(threadId, runId, {after, limit})`；`cancelRun(threadId, runId)` 请求服务端取消。创建 Thread/Run 必须显式提供幂等键，同一业务重试应保留原键与请求正文。SDK 不自动重试普通 HTTP 请求；网络失败不代表服务端没有接受写入。
+
+`uploadResource({ name, mediaType, bytes }, { idempotencyKey })` 接受 Blob（包括浏览器 File）、ArrayBuffer 或 Uint8Array，发送原始字节并返回文件版本。用 `{resourceId, versionId}` 构成 `createRun` 的 `attachments`；有附件时 `input` 可为空。已受理附件可通过 `downloadThreadAttachment(threadId, resourceId, versionId)` 取短期下载 URL，无需查询云盘。API 授权、配额及云盘关闭语义见[公开 API v1](public-api.md#文件与-artifact)。
 
 Artifact 可通过 `listArtifacts(threadId, runId)` 查询；`previewArtifact(...)` 与 `downloadArtifact(...)` 返回公开 API 的交付数据（文本预览或短时效 URL）。需要读取原始内容时使用 `readArtifactContent(...)`，其返回 `Uint8Array`，不假设内容为 JSON。该方法按流累计并限制最多读取 24 MiB，超限会取消响应流并以 `RESPONSE_TOO_LARGE` 失败；超时或调用方 `signal` 也覆盖响应正文读取。所有方法接受可选 `RequestOptions`；失败沿用 `HooxError`，错误响应不回显 API Key 或终端用户 ID。
 
@@ -122,3 +124,19 @@ corepack pnpm --filter @hoox/sdk test
 ```
 
 SDK 单元测试包含以 OpenAPI 为输入的生成一致性检查。`tests/integration/sdk-public-api.integration.test.ts` 使用隔离 PostgreSQL Schema 和本地监听的真实 API，验证终端用户隔离、工具回传、断线游标；测试以受控持久事件代替真实模型执行。运行前按仓库集成测试要求准备数据库；连接本地 `agent_runtime_ci` 时必须持有 `/tmp/hoox-m4.lock`。
+
+## 发布 npm 包
+
+`@hoox/sdk` 独立使用 `runtime-ts/packages/sdk/package.json` 中的版本。更新版本、对应的 `CHANGELOG.md` 和公开协议生成物，并确保变更已合入 `main`。从仓库根执行 `corepack pnpm install --frozen-lockfile` 后，可在 `runtime-ts/packages/sdk` 执行 `npm pack`，在另一个目录安装 `.tgz` 试用。此操作不发布。
+
+### 首次设置
+
+1. 在 GitHub 创建 `npm-sdk` Environment，仅允许 `main` 部署，配置必须由主人确认的审批规则；禁止发布发起人自行审批。如果平台不能提供该门禁，先不要运行发布工作流。
+2. npm 端需有权在 `@hoox` scope 发布公开包的管理员账号，并启用 2FA。首次包名未注册时，在 `npm-sdk` Environment 设置短时效、仅允许目标 scope 暂存所需权限的 npm granular access token，命名为 `NPM_BOOTSTRAP_TOKEN`；不要启用绕过 2FA。首次暂存会在 npm 注册无实际 SDK 内容的 `0.0.0-stage` 占位版本。
+3. 包名注册后，在 npm 包的 Settings 配置 Trusted Publishing：组织填 `hooxing`，仓库填 `hoox`，Workflow 填 `publish-sdk.yml`，Environment 填 `npm-sdk`，仅允许 `npm stage publish`。删除 GitHub 的 `NPM_BOOTSTRAP_TOKEN` 并吊销该 token。后续使用 `id-token: write` 获取短时 OIDC 身份，不需要配置 `NPM_TOKEN` 或其他长期发布凭据。工作流用 GitHub 托管 runner 和公开仓库、公开包生成 provenance。
+
+### 发布一个版本
+
+在 **Actions → 发布 TypeScript SDK → Run workflow** 选择 `main`，输入 `package.json` 中的精确版本。仅在尚未注册包名时勾选 `first_release`。`pack` 任务测试并验证独立安装；检查 tarball、版本和运行提交，确认后才批准 `npm-sdk` 部署。
+
+工作流生成 provenance 并将同一个 tarball 暂存到公共 npm，不会发布该 SDK 版本。主人在 npm 的 Staged Packages 页面核对包、版本和构建提交，通过 2FA 确认发布。发布后检查 `npm view @hoox/sdk@<版本>` 和 npm 包页面上的构建来源。PR、合并、推送版本标签均不自动暂存或发布。

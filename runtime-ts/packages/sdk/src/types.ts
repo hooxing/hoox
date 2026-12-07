@@ -2,6 +2,11 @@ import type { Operations, RunDto, RunEventPageDto } from "./openapi.generated.js
 
 export type CreateThreadRequest = Operations["createThread"]["body"];
 export type CreateRunRequest = Operations["createRun"]["body"];
+export type UploadResourceRequest = {
+  name: string;
+  mediaType?: string;
+  bytes: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
+};
 export type SubmitToolResult = Operations["submitToolResult"]["body"];
 export type PutRunFeedbackRequest = Operations["putRunFeedback"]["body"];
 export type RequestOptions = {

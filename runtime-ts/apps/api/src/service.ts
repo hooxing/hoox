@@ -30,6 +30,7 @@ import {
 } from "@hoox/persistence/postgres";
 import type {
   AvailableAgentDto,
+  CreateRunRequest,
   CreateThreadInputRequest,
   RunDto,
   ThreadDto,
@@ -439,18 +440,17 @@ export class ApiService {
   async createRun(
     auth: AuthContext,
     rawThreadId: string,
-    inputText: string,
+    input: CreateRunRequest,
     idempotencyKey: string,
-    structuredSkillInvocation?: { readonly skill: string; readonly args?: string },
   ): Promise<RunDto> {
     try {
       const capability = this.dependencies.createCapability;
       if (capability === undefined) throw new ApiFailure("not_found");
       const userApp = await this.readUserApp(auth);
-      // JavaScript 字符串长度是 UTF-16 code unit，不能作为持久输入的配额依据。
+      const attachmentReferences = input.attachments ?? [];
       if (
-        inputText.trim().length === 0 ||
-        Buffer.byteLength(inputText, "utf8") > MAX_RUN_INPUT_UTF8_BYTES
+        (input.input.trim().length === 0 && attachmentReferences.length === 0) ||
+        Buffer.byteLength(input.input, "utf8") > MAX_RUN_INPUT_UTF8_BYTES
       ) {
         throw new ApiFailure("bad_request");
       }
@@ -459,12 +459,13 @@ export class ApiService {
         threadId(rawThreadId),
       );
       if (thread === undefined) throw new ApiFailure("not_found");
-      const skillInvocation = resolveSkillInvocation(inputText, structuredSkillInvocation);
+      const skillInvocation = resolveSkillInvocation(input.input, input.skillInvocation);
       const idempotency = {
         key: idempotencyKey,
         requestHash: commandHash("run.create", {
           threadId: thread.entity.id,
-          inputText,
+          inputText: input.input,
+          ...(attachmentReferences.length === 0 ? {} : { attachments: attachmentReferences }),
           skillInvocation: skillInvocation ?? null,
         }),
       } as const;
@@ -479,6 +480,11 @@ export class ApiService {
       if (replay.outcome === "created" || replay.outcome === "replayed") {
         return toRunDto(replay.entity);
       }
+      const attachments = await this.resolveInputAttachments(auth, attachmentReferences);
+      const inputText = appendAttachmentsToLatestUserPrompt(input.input, attachments);
+      if (Buffer.byteLength(inputText, "utf8") > MAX_RUN_INPUT_UTF8_BYTES) {
+        throw new ApiFailure("bad_request");
+      }
       const run = createRun({
         id: this.dependencies.ids.run(),
         thread: thread.entity,
@@ -491,6 +497,7 @@ export class ApiService {
         ...(auth.apiKey === undefined ? {} : { origin: "api" as const }),
         ...(userApp === undefined ? {} : { userApp: true as const }),
         inputText,
+        attachments,
         ...(skillInvocation === undefined ? {} : { skillInvocation }),
         idempotency,
       });
@@ -568,22 +575,10 @@ export class ApiService {
       if (input.input.trim().length === 0 && attachmentReferences.length === 0) {
         throw new ApiFailure("bad_request");
       }
-      if (attachmentReferences.length > 0 && this.dependencies.resourceAttachments === undefined) {
-        throw new ApiFailure("not_found");
-      }
-      const attachments =
-        attachmentReferences.length === 0
-          ? []
-          : await this.dependencies.resourceAttachments?.resolve({
-              context: auth.scope,
-              attachments: attachmentReferences.map((attachment) => ({
-                resourceId: resourceId(attachment.resourceId),
-                versionId: resourceVersionId(attachment.versionId),
-              })),
-            });
+      const attachments = await this.resolveInputAttachments(auth, attachmentReferences);
       for (const reference of fileReferences) {
         if (reference.snapshot !== undefined) {
-          const image = attachments?.find(
+          const image = attachments.find(
             (item) =>
               item.resourceId === reference.snapshot?.resourceId &&
               item.versionId === reference.snapshot.versionId,
@@ -594,7 +589,7 @@ export class ApiService {
       }
       const inputText = appendAttachmentsToLatestUserPrompt(
         appendFileReferences(input.input, fileReferences),
-        attachments ?? [],
+        attachments,
       );
       if (Buffer.byteLength(inputText, "utf8") > MAX_RUN_INPUT_UTF8_BYTES) {
         throw new ApiFailure("bad_request");
@@ -619,10 +614,7 @@ export class ApiService {
         fallbackRun,
         ...(userApp === undefined ? {} : { userApp: true as const }),
         inputText,
-        attachments: (attachments ?? []).map((attachment) => ({
-          resourceId: attachment.resourceId,
-          versionId: attachment.versionId,
-        })),
+        attachments,
         mode: skillInvocation === undefined ? input.mode : "follow_up",
         ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
         ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
@@ -658,6 +650,22 @@ export class ApiService {
     } catch (error) {
       return mapDomainFailure(error);
     }
+  }
+
+  private async resolveInputAttachments(
+    auth: AuthContext,
+    references: NonNullable<CreateRunRequest["attachments"]>,
+  ) {
+    if (references.length === 0) return [];
+    const resolver = this.dependencies.resourceAttachments;
+    if (resolver === undefined) throw new ApiFailure("not_found");
+    return resolver.resolve({
+      context: auth.scope,
+      attachments: references.map((reference) => ({
+        resourceId: resourceId(reference.resourceId),
+        versionId: resourceVersionId(reference.versionId),
+      })),
+    });
   }
 
   async getThreadInputReceipt(

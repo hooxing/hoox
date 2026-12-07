@@ -1,12 +1,13 @@
 {
   "name": "@hoox/sdk",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -25,6 +26,29 @@
     "typecheck:built": "tsc -p tsconfig.test.json",
     "test": "vitest run --root ../../.. runtime-ts/packages/sdk/tests",
     "types:generate": "node scripts/generate-types.mjs",
-    "types:check": "node scripts/generate-types.mjs --check"
+    "types:check": "node scripts/generate-types.mjs --check",
+    "prepack": "npm run build && node scripts/prepare-package.mjs"
+  },
+  "description": "Hoox Public API v1：TypeScript SDK，支持对话、文件、流式事件和客户端工具。",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hooxing/hoox.git",
+    "directory": "runtime-ts/packages/sdk"
+  },
+  "homepage": "https://github.com/hooxing/hoox/blob/main/docs/reference/sdk-typescript.md",
+  "bugs": {
+    "url": "https://github.com/hooxing/hoox/issues"
+  },
+  "keywords": [
+    "hoox",
+    "agent",
+    "sdk",
+    "typescript",
+    "sse"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

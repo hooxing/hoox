@@ -9,21 +9,31 @@ import {
   RunAgentUnavailableError,
 } from "./pg-run-agent-snapshot.js";
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
+import { bindDirectAttachmentUploads, hasCurrentThreadInputFiles } from "./pg-thread-file-scope.js";
 import {
   enqueueThreadFollowUp,
   lockThreadExecutionHead,
   reconcileScheduledThreadQueues,
+  serializeThreadInputAttachments,
 } from "./pg-thread-run-queue.js";
 import {
   enqueueThreadTitleGeneration,
   isThreadTitleGenerationEnabled,
 } from "./pg-thread-title-generation.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
-import { requireTeamTenantRuntime, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
+import {
+  readCloudDriveGate,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import { abandonSupersededUserAppRuns } from "./pg-user-app-run-handoff.js";
 import { scheduleWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import type { EnqueueOutboxPort, IdempotentRunEnqueueResult } from "./ports.js";
-import { TransactionCommitUnknownError, withTenantTransaction } from "./postgres.js";
+import {
+  TransactionCommitUnknownError,
+  withRetriedSerializableTenantTransaction,
+  withTenantTransaction,
+} from "./postgres.js";
 import { mapRun } from "./row-mappers.js";
 
 const maxInputBytes = 1_048_576;
@@ -76,10 +86,24 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
       return { outcome: "not_authorized" };
     }
     const digest = inputDigest(input.inputText);
+    const attachmentScope = input.attachments?.length
+      ? {
+          tenantId: input.scope.tenantId,
+          userId: input.scope.userId,
+          threadId: input.thread.id,
+          attachmentsJson: serializeThreadInputAttachments(input.attachments),
+        }
+      : undefined;
+    // 跨 Thread 争用同一直接上传时，失败方必须换快照重验首次归属。
+    const transact = attachmentScope
+      ? withRetriedSerializableTenantTransaction
+      : withTenantTransaction;
     let committed = false;
     try {
-      const result = await withTenantTransaction(this.pool, input.scope, async (client) => {
+      const result = await transact(this.pool, input.scope, async (client) => {
         await requireTeamTenantRuntime(client, input.scope.tenantId, false);
+        const cloudDriveEnabled =
+          attachmentScope !== undefined && (await readCloudDriveGate(client, true));
         const membership = await client.query<{ readonly status: string }>(
           `SELECT status FROM memberships
             WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`,
@@ -100,6 +124,13 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
           [input.scope.tenantId, input.run.threadId],
         );
         if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;
+        if (
+          attachmentScope !== undefined &&
+          !cloudDriveEnabled &&
+          !(await hasCurrentThreadInputFiles(client, attachmentScope))
+        ) {
+          throw new UserAppFeatureDisabledError("cloudDrive");
+        }
 
         const run = await client.query<QueryResultRow>(
           `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
@@ -136,7 +167,10 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
           requestDigest: input.idempotency.requestHash,
           inputText: input.inputText,
           inputDigest: digest,
+          ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
         });
+        if (attachmentScope !== undefined)
+          await bindDirectAttachmentUploads(client, attachmentScope);
         if (
           await isThreadTitleGenerationEnabled(
             client,

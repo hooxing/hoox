@@ -140,6 +140,10 @@ export const ResourceAttachmentReferenceSchema = Type.Object(
   { resourceId: IdSchema, versionId: IdSchema },
   strict,
 );
+const RunInputAttachmentsSchema = Type.Array(ResourceAttachmentReferenceSchema, {
+  maxItems: 20,
+  uniqueItems: true,
+});
 export const UploadedResourceDtoSchema = Type.Object(
   {
     resourceId: IdSchema,
@@ -167,7 +171,8 @@ export const SkillInvocationRequestSchema = Type.Object(
 export const CreateRunRequestSchema = Type.Object(
   {
     // maxLength 仅限制 JSON/校验器工作量；运行时会再按 UTF-8 字节数精确验证。
-    input: Type.String({ minLength: 1, maxLength: MAX_RUN_INPUT_UTF8_BYTES }),
+    input: Type.String({ maxLength: MAX_RUN_INPUT_UTF8_BYTES }),
+    attachments: Type.Optional(RunInputAttachmentsSchema),
     skillInvocation: Type.Optional(SkillInvocationRequestSchema),
   },
   strict,
@@ -180,9 +185,7 @@ export const CreateThreadInputRequestSchema = Type.Object(
     fileReferences: Type.Optional(
       Type.Array(FileReferenceSchema, { maxItems: MAX_FILE_REFERENCES }),
     ),
-    attachments: Type.Optional(
-      Type.Array(ResourceAttachmentReferenceSchema, { maxItems: 20, uniqueItems: true }),
-    ),
+    attachments: Type.Optional(RunInputAttachmentsSchema),
     mode: Type.Union([Type.Literal("auto"), Type.Literal("steer"), Type.Literal("follow_up")]),
     expectedRunId: Type.Optional(IdSchema),
     expectedTurnId: Type.Optional(

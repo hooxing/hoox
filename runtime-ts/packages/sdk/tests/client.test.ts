@@ -6,6 +6,46 @@ import { events, ok, retry, run, sseResponse } from "./fixtures.js";
 afterEach(() => vi.useRealTimers());
 
 describe("SDK HTTP", () => {
+  it("原样发送附件字节、编码文件名，并从 Thread 下载已入轮附件", async () => {
+    const bytes = new Uint8Array([0, 42, 255]);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(ok({ resourceId: "resource-1", versionId: "version-1" }))
+      .mockResolvedValueOnce(ok({ url: "https://objects.example.invalid/report" }));
+    const client = new HooxClient({
+      baseUrl: "https://hoox.example.invalid/api",
+      apiKey: "server-key",
+      endUser: "customer:1",
+      fetch: fetcher,
+    });
+    const file = { name: "周报.csv", mediaType: "text/csv", bytes };
+    await expect(client.uploadResource(file, { idempotencyKey: "" })).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(
+      client.uploadResource(file, { idempotencyKey: "upload-brief" }),
+    ).resolves.toMatchObject({
+      resourceId: "resource-1",
+      versionId: "version-1",
+    });
+    const [target, init] = fetcher.mock.calls[0] ?? [];
+    expect(String(target)).toBe("https://hoox.example.invalid/api/v1/resources/uploads");
+    expect(init).toMatchObject({ method: "POST", body: bytes, redirect: "error" });
+    expect(Object.fromEntries(new Headers(init?.headers))).toMatchObject({
+      authorization: "Bearer server-key",
+      "hoox-end-user": "customer:1",
+      "content-type": "application/octet-stream",
+      "x-file-name": "%E5%91%A8%E6%8A%A5.csv",
+      "x-file-media-type": "text/csv",
+      "idempotency-key": "upload-brief",
+    });
+    await client.downloadThreadAttachment("thread-1", "resource-1", "version-1");
+    expect(String(fetcher.mock.calls[1]?.[0])).toBe(
+      "https://hoox.example.invalid/api/v1/threads/thread-1/attachments/resource-1/versions/version-1/download",
+    );
+  });
+
   it("拒绝超过 Node 定时器上限的退避参数", () => {
     expect(
       retryPolicy({ initialDelayMs: 2_147_483_647, maxDelayMs: 2_147_483_647 }).initialDelayMs,

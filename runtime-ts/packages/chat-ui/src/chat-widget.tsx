@@ -29,6 +29,9 @@ export type ChatWidgetProps = {
 const copy = {
   "zh-CN": {
     send: "发送",
+    attach: "选择附件",
+    tooManyFiles: "每条消息最多发送 20 个附件。",
+    fileThread: "文件对话",
     placeholder: "输入消息…",
     working: "正在回复…",
     failed: "暂时无法完成请求，请重试。",
@@ -41,6 +44,9 @@ const copy = {
   },
   en: {
     send: "Send",
+    attach: "Choose attachments",
+    tooManyFiles: "You can send up to 20 attachments per message.",
+    fileThread: "File conversation",
     placeholder: "Type a message…",
     working: "Replying…",
     failed: "The request could not be completed. Please try again.",
@@ -81,6 +87,11 @@ export function ChatWidget({
     initialMessages.map((message) => ({ ...message, id: message.id ?? requestKey() })),
   );
   const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pendingKeys = useRef<{ thread: string; run: string; uploads: string[] } | undefined>(
+    undefined,
+  );
   const [busy, setBusy] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -128,7 +139,13 @@ export function ChatWidget({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = draft.trim();
-    if (!input || busy) return;
+    if ((!input && files.length === 0) || controller.current || files.length > 20) return;
+    pendingKeys.current ??= {
+      thread: requestKey(),
+      run: requestKey(),
+      uploads: files.map(requestKey),
+    };
+    const keys = pendingKeys.current;
     setBusy(true);
     setError(false);
     setCancelled(false);
@@ -136,12 +153,6 @@ export function ChatWidget({
     artifactRequest.current += 1;
     setPreview(undefined);
     setDownloadUrl(undefined);
-    setDraft("");
-    setMessages((current) => [
-      ...current,
-      { id: requestKey(), role: "user", content: input },
-      { id: requestKey(), role: "assistant", content: "" },
-    ]);
     const runController = new AbortController();
     controller.current = runController;
     try {
@@ -149,19 +160,39 @@ export function ChatWidget({
         threadId ??
         (
           await client.createThread(
-            { title: input.slice(0, 120), agentDefinitionId },
-            { idempotencyKey: requestKey(), signal: runController.signal },
+            { title: input.slice(0, 120) || labels.fileThread, agentDefinitionId },
+            { idempotencyKey: keys.thread, signal: runController.signal },
           )
         ).id;
       if (!threadId) setThreadId(activeThreadId);
+      const attachments = [];
+      for (const [index, file] of files.entries()) {
+        const idempotencyKey = keys.uploads[index];
+        if (idempotencyKey === undefined) throw new Error("附件缺少幂等键");
+        const { resourceId, versionId } = await client.uploadResource(
+          { name: file.name, mediaType: file.type, bytes: file },
+          { idempotencyKey, signal: runController.signal },
+        );
+        attachments.push({ resourceId, versionId });
+      }
       const run = await client.createRun(
         activeThreadId,
-        { input },
-        {
-          idempotencyKey: requestKey(),
-          signal: runController.signal,
-        },
+        { input, ...(attachments.length === 0 ? {} : { attachments }) },
+        { idempotencyKey: keys.run, signal: runController.signal },
       );
+      pendingKeys.current = undefined;
+      setDraft("");
+      setFiles([]);
+      if (fileInput.current) fileInput.current.value = "";
+      setMessages((current) => [
+        ...current,
+        {
+          id: requestKey(),
+          role: "user",
+          content: [input, ...files.map((file) => file.name)].filter(Boolean).join("\n"),
+        },
+        { id: requestKey(), role: "assistant", content: "" },
+      ]);
       for await (const event of clientTools.stream(client, activeThreadId, run.id, {
         signal: runController.signal,
         retry: { initialDelayMs: 100, maxDelayMs: 1_000, maxRetries: 8 },
@@ -191,10 +222,7 @@ export function ChatWidget({
         }
       }
     } catch {
-      if (!runController.signal.aborted) {
-        setDraft(input);
-        setError(true);
-      }
+      if (!runController.signal.aborted) setError(true);
     } finally {
       if (controller.current === runController) controller.current = undefined;
       setBusy(false);
@@ -326,14 +354,36 @@ export function ChatWidget({
       <form className="hoox-chat-composer" onSubmit={(event) => void submit(event)}>
         <textarea
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            pendingKeys.current = undefined;
+          }}
           placeholder={labels.placeholder}
           aria-label={labels.placeholder}
           disabled={busy}
         />
-        <button type="submit" disabled={busy || !draft.trim()}>
+        <input
+          type="file"
+          multiple
+          ref={fileInput}
+          aria-label={labels.attach}
+          disabled={busy}
+          onChange={(event) => {
+            setFiles(Array.from(event.currentTarget.files ?? []));
+            pendingKeys.current = undefined;
+          }}
+        />
+        <button
+          type="submit"
+          disabled={busy || files.length > 20 || (!draft.trim() && files.length === 0)}
+        >
           {labels.send}
         </button>
+        {files.length > 20 && (
+          <p className="hoox-chat-error" role="alert">
+            {labels.tooManyFiles}
+          </p>
+        )}
       </form>
     </section>
   );

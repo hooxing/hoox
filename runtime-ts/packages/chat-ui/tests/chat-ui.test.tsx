@@ -104,6 +104,65 @@ describe("chat-ui Markdown", () => {
   });
 });
 
+it("发送纯附件并在请求失败后重试相同的上传与 Run 幂等键", async () => {
+  const uploadResource = vi.fn<HooxClient["uploadResource"]>().mockResolvedValue({
+    resourceId: "resource_embed",
+    versionId: "version_embed",
+    name: "周报.txt",
+    path: "/resources/resource_embed/version_embed/周报.txt",
+    sizeBytes: 8,
+    mediaType: "text/plain",
+  });
+  const createRun = vi
+    .fn<HooxClient["createRun"]>()
+    .mockRejectedValueOnce(new Error("响应断开"))
+    .mockResolvedValueOnce({
+      id: "run_embed",
+      threadId: "thread_embed",
+      tenantId: "tenant_embed",
+      status: "queued",
+      createdAt: "",
+      updatedAt: "",
+    });
+  const client = {
+    uploadResource,
+    createRun,
+    async *streamRunEvents() {
+      yield runEvent("succeeded");
+    },
+    listArtifacts: async () => ({ items: [] }),
+  } as unknown as HooxClient;
+  const host = mount(
+    <ChatWidget client={client} agentDefinitionId="agent_demo" threadId="thread_embed" />,
+  );
+  const file = new File(["report"], "周报.txt", { type: "text/plain" });
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("缺少附件选择器");
+  Object.defineProperty(input, "files", { value: [file] });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await submitMessage(host, "");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await submitMessage(host, "");
+  expect(uploadResource).toHaveBeenCalledTimes(2);
+  expect(uploadResource.mock.calls[0]?.[0]).toEqual({
+    name: file.name,
+    bytes: file,
+    mediaType: file.type,
+  });
+  expect(uploadResource.mock.calls[0]?.[1].idempotencyKey).toBe(
+    uploadResource.mock.calls[1]?.[1].idempotencyKey,
+  );
+  expect(createRun.mock.calls[0]?.[2].idempotencyKey).toBe(
+    createRun.mock.calls[1]?.[2].idempotencyKey,
+  );
+  expect(createRun.mock.calls[1]?.[1]).toEqual({
+    input: "",
+    attachments: [{ resourceId: "resource_embed", versionId: "version_embed" }],
+  });
+  expect(host.querySelectorAll(".is-user")).toHaveLength(1);
+  expect(host.querySelector(".is-user")?.textContent).toContain(file.name);
+});
+
 describe("ChatWidget 客户端工具", () => {
   it("转发工具调用给宿主处理器并显示流式回复", async () => {
     const toolHandler = vi.fn(async () => "账户已确认");

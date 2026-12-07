@@ -5,12 +5,20 @@ import {
   createUser,
   isoTimestamp,
   membershipId,
+  resourceId,
+  resourceVersionId,
   runId,
   tenantId,
   threadId,
   userId,
   workspaceId,
 } from "@hoox/domain";
+import {
+  createResourceFilesystemCapabilityCodec,
+  ResourceAttachmentResolver,
+  ResourceUploadService,
+  type ResourceUploadBlobWriter,
+} from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RuntimeApi } from "../../runtime-ts/apps/web/src/api.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
@@ -30,6 +38,10 @@ import {
   PgCoreRepositories,
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
+import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
+import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
+import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
@@ -62,6 +74,72 @@ let schemaCreated = false;
 let app: ReturnType<typeof createApiApp> | undefined;
 let origin: string;
 let apiKey: string;
+let otherTenantKey: string;
+let filesystem: PgResourceFilesystemCatalog;
+const objectBodies = new Map<string, Uint8Array>();
+const deliveryUrl = "https://objects.example.invalid/test-delivery";
+const unusedBlobOperation = async () => {
+  throw new Error("未配置此对象存储操作");
+};
+const blobs: BlobStore = {
+  putStaging: unusedBlobOperation,
+  promote: unusedBlobOperation,
+  head: unusedBlobOperation,
+  async *read(scope, blob) {
+    yield await blobs.getBytes(scope, blob);
+  },
+  deleteStaging: unusedBlobOperation,
+  async getBytes(scope, blob) {
+    if (blob.kind !== "stable") throw new Error("测试对象尚未提交");
+    const bytes = objectBodies.get(`${scope.tenantId}/${blob.physicalObjectKey}`);
+    if (!bytes) throw new Error("测试对象不存在");
+    return bytes;
+  },
+  presignDownload: async () => deliveryUrl,
+};
+
+// 只替换对象存储写入与签名；资源版本提交、Run 受理、Thread 文件路径授权使用真实 PostgreSQL。
+const uploads: ResourceUploadBlobWriter = {
+  async persist({ tenantId, sha256, mediaType, body }) {
+    const id = randomUUID();
+    const incarnationId = randomUUID();
+    const physicalObjectKey = `sdk-integration/${id}`;
+    const object = {
+      tenantId,
+      purpose: "resource" as const,
+      sha256,
+      size: body.byteLength,
+      mediaType,
+      incarnationId,
+      physicalObjectKey,
+    };
+    await withTransaction(admin, async (client) => {
+      await client.query(
+        `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
+        VALUES($1,$2,'resource',$3,$4,'active',$5)`,
+        [tenantId, id, sha256, object.size, incarnationId],
+      );
+      await client.query(
+        `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
+        VALUES($1,$2,'resource',$3,$4,$5,$6,'active')`,
+        [tenantId, id, sha256, object.size, incarnationId, physicalObjectKey],
+      );
+      await client.query(
+        `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
+        VALUES($1,$2,'completed',1,'{}'::jsonb)`,
+        [tenantId, id],
+      );
+      await client.query(
+        `INSERT INTO blob_references(tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
+        staging_upload_id,lifecycle_id,incarnation_id,physical_object_key)
+        VALUES($1,$2,$2,'stable','resource',$3,$4,$5,$2,$2::text::uuid,$6,$7)`,
+        [tenantId, id, sha256, object.size, mediaType, incarnationId, physicalObjectKey],
+      );
+    });
+    objectBodies.set(`${tenantId}/${physicalObjectKey}`, body.slice());
+    return { referenceId: id, object };
+  },
+};
 
 beforeAll(async () => {
   const bootstrap = process.env.DATABASE_BOOTSTRAP_URL;
@@ -91,37 +169,42 @@ beforeAll(async () => {
   await withTransaction(admin, (client) => bootstrapEvaluationRole(client, roles.runtimeRole));
   await migrateUp(migrator, { ...roles, schema });
   const repositories = new PgCoreRepositories(runtime);
-  const now = isoTimestamp(new Date().toISOString());
-  const owner = createUser(userId(`sdk_owner_${suffix}`), now);
-  const personal = createPersonalTenant({
-    id: tenantId(`sdk_tenant_${suffix}`),
-    ownerMembershipId: membershipId(`sdk_member_${suffix}`),
-    owner,
-    createdAt: now,
-  });
-  await repositories.tenants.createPersonal({
-    user: owner,
-    tenant: personal.tenant,
-    membership: personal.ownerMembership,
-  });
-  const token = createApiKeyToken();
-  apiKey = token;
-  await new PgApiKeyRepository(admin).create({
-    scope: { tenantId: personal.tenant.id, userId: owner.id },
-    createdBy: owner.id,
-    keyHash: hashApiKey(token),
-    prefix: token.slice(0, 12),
-    name: "SDK 集成测试",
-    scopes: [
-      "threads:read",
-      "threads:create",
-      "runs:read",
-      "runs:create",
-      "tool-results:submit",
-      "end-users:represent",
-    ].map(apiKeyScope),
-    now,
-  });
+  async function createIntegrationKey(label: string) {
+    const now = isoTimestamp(new Date().toISOString());
+    const owner = createUser(userId(`sdk_owner_${suffix}_${label}`), now);
+    const personal = createPersonalTenant({
+      id: tenantId(`sdk_tenant_${suffix}_${label}`),
+      ownerMembershipId: membershipId(`sdk_member_${suffix}_${label}`),
+      owner,
+      createdAt: now,
+    });
+    await repositories.tenants.createPersonal({
+      user: owner,
+      tenant: personal.tenant,
+      membership: personal.ownerMembership,
+    });
+    const token = createApiKeyToken();
+    await new PgApiKeyRepository(admin).create({
+      scope: { tenantId: personal.tenant.id, userId: owner.id },
+      createdBy: owner.id,
+      keyHash: hashApiKey(token),
+      prefix: token.slice(0, 12),
+      name: "SDK 集成测试",
+      scopes: [
+        "threads:read",
+        "threads:create",
+        "runs:read",
+        "runs:create",
+        "tool-results:submit",
+        "end-users:represent",
+      ].map(apiKeyScope),
+      now,
+    });
+    return token;
+  }
+  apiKey = await createIntegrationKey("primary");
+  otherTenantKey = await createIntegrationKey("other");
+  filesystem = new PgResourceFilesystemCatalog(runtime);
   app = createApiApp(
     {
       auth: { resolve: async () => undefined },
@@ -132,6 +215,17 @@ beforeAll(async () => {
       apiKeys: new PgApiKeyRepository(runtime),
       clientToolResults: new PgClientToolResults(runtime),
       experience: new PgRunExperienceReadRepository(runtime),
+      blobs,
+      resourceUploads: new ResourceUploadService(uploads, new PgResourceUploadRepository(runtime), {
+        maxBytes: 16 * 1024 * 1024,
+        now: () => isoTimestamp(new Date().toISOString()),
+      }),
+      resourceAttachments: new ResourceAttachmentResolver(new PgResourceCatalog(runtime)),
+      resourceFilesystem: {
+        catalog: filesystem,
+        threadAttachments: filesystem,
+        capabilities: createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) }),
+      },
       createCapability: createApiCreateCapability({
         threadCreation: new PgThreadCreation(runtime),
         enqueueOutbox: new PgRunDispatchCreation(runtime),
@@ -373,4 +467,123 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
       });
     },
   );
+});
+
+it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭云盘后的 Thread 范围", async () => {
+  const client = new HooxClient({ baseUrl: origin, apiKey, endUser: "Files:A" });
+  const otherUser = new HooxClient({ baseUrl: origin, apiKey, endUser: "Files:B" });
+  const otherTenant = new HooxClient({
+    baseUrl: origin,
+    apiKey: otherTenantKey,
+    endUser: "Files:A",
+  });
+  const newThread = (sdk: HooxClient) =>
+    sdk.createThread({ title: "文件对话" }, { idempotencyKey: randomUUID() });
+  const thread = await newThread(client);
+  const bytes = new TextEncoder().encode("名称,销量\n合成数据,2\n");
+  await admin.query("UPDATE user_app_feature_settings SET cloud_drive=false");
+  try {
+    const {
+      resourceId: id,
+      versionId: version,
+      path,
+    } = await client.uploadResource(
+      { name: "销量.csv", mediaType: "text/csv", bytes },
+      { idempotencyKey: randomUUID() },
+    );
+    const attachment = { resourceId: id, versionId: version };
+    const payload = { input: "", attachments: [attachment] };
+    const request = { idempotencyKey: randomUUID() };
+    await expect(
+      client.createRun(thread.id, { input: "", attachments: [] }, request),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      client.createRun(thread.id, { ...payload, attachments: [attachment, attachment] }, request),
+    ).rejects.toMatchObject({ status: 400 });
+    for (const outsider of [otherUser, otherTenant]) {
+      const ownThread = await newThread(outsider);
+      await expect(outsider.createRun(ownThread.id, payload, request)).rejects.toMatchObject({
+        status: 404,
+        code: "NOT_FOUND",
+      });
+      await expect(outsider.downloadThreadAttachment(thread.id, id, version)).rejects.toMatchObject(
+        { status: 404 },
+      );
+    }
+    const competingThread = await newThread(client);
+    const run = await client.createRun(thread.id, payload, request);
+    await expect(client.createRun(thread.id, payload, request)).resolves.toEqual(run);
+    await expect(client.createRun(thread.id, { input: "分析销量" }, request)).rejects.toMatchObject(
+      { status: 409 },
+    );
+    await expect(
+      client.createRun(competingThread.id, payload, { idempotencyKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 403, code: "FEATURE_DISABLED" });
+    const {
+      rows: [receipt],
+    } = await admin.query(
+      "SELECT input_text,input_attachments FROM thread_input_receipts WHERE tenant_id=$1 AND queued_run_id=$2",
+      [thread.tenantId, run.id],
+    );
+    expect(receipt?.input_text).toContain(path);
+    expect(receipt?.input_attachments).toEqual({ [id]: { [version]: 0 } });
+    const file = await filesystem.resolveCurrentThreadFile({
+      tenantId: tenantId(thread.tenantId),
+      threadId: thread.id,
+      resourceId: resourceId(id),
+      versionId: resourceVersionId(version),
+    });
+    expect(file).toMatchObject({ ...attachment, path });
+    if (!file) throw new Error("Worker 无法解析当前 Thread 的附件");
+    await expect(
+      blobs.getBytes({ tenantId: thread.tenantId }, { ...file.object, kind: "stable" }),
+    ).resolves.toEqual(bytes);
+    await expect(client.downloadThreadAttachment(thread.id, id, version)).resolves.toMatchObject({
+      url: deliveryUrl,
+    });
+
+    // 用合成 Worker 终态与发布事实验证公开交付路由；不调用外部模型或沙箱供应商。
+    const { attempt } = await waitingRun(thread, run, 0);
+    const artifactId = `artifact_${randomUUID()}`;
+    const result = await client.uploadResource(
+      { name: "结果.txt", mediaType: "text/plain", bytes: new TextEncoder().encode("销量：2") },
+      { idempotencyKey: randomUUID() },
+    );
+    await admin.query(
+      "INSERT INTO artifact_deliverable_declarations(tenant_id,run_id,deliverable_key,name,requirement) VALUES($1,$2,'result',$3,'optional')",
+      [thread.tenantId, run.id, result.name],
+    );
+    await admin.query(
+      `INSERT INTO artifact_publications(tenant_id,id,thread_id,run_id,attempt_id,workspace_id,root_run_id,resource_id,resource_version_id,name,purpose,deliverable_key,blob_reference_id,blob_purpose,blob_lifecycle_id,blob_incarnation_id,physical_object_key,digest,media_type,size)
+      SELECT execution.tenant_id,$3,execution.thread_id,execution.run_id,$4,execution.workspace_id,execution.root_run_id,version.resource_id,version.id,$6,'deliverable','result',ref.reference_id,ref.purpose,ref.lifecycle_id,ref.incarnation_id,ref.physical_object_key,ref.sha256,ref.media_type,ref.size
+        FROM run_execution_inputs execution JOIN resource_versions version ON version.tenant_id=execution.tenant_id AND version.id=$5
+        JOIN blob_references ref ON ref.tenant_id=version.tenant_id AND ref.reference_id=version.blob_reference_id
+       WHERE execution.tenant_id=$1 AND execution.run_id=$2`,
+      [thread.tenantId, run.id, artifactId, attempt, result.versionId, result.name],
+    );
+    await expect(client.listArtifacts(thread.id, run.id)).resolves.toEqual({ items: [] });
+    await admin.query(
+      "INSERT INTO artifact_publication_settlements(tenant_id,artifact_id,target) VALUES($1,$2,'published')",
+      [thread.tenantId, artifactId],
+    );
+    await expect(client.listArtifacts(thread.id, run.id)).resolves.toMatchObject({
+      items: [{ id: artifactId, name: result.name }],
+    });
+    await expect(client.downloadArtifact(thread.id, run.id, artifactId)).resolves.toMatchObject({
+      url: deliveryUrl,
+    });
+    expect(
+      new TextDecoder().decode(await client.readArtifactContent(thread.id, run.id, artifactId)),
+    ).toBe("销量：2");
+    for (const outsider of [otherUser, otherTenant]) {
+      await expect(outsider.listArtifacts(thread.id, run.id)).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(outsider.downloadArtifact(thread.id, run.id, artifactId)).rejects.toMatchObject({
+        status: 404,
+      });
+    }
+  } finally {
+    await admin.query("UPDATE user_app_feature_settings SET cloud_drive=true");
+  }
 });

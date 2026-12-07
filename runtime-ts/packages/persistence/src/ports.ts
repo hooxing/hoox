@@ -243,6 +243,7 @@ export interface EnqueueOutboxPort {
     readonly thread: Thread;
     /** 已由 API 按 UTF-8 字节上限验证，持久层仍必须以数据库约束兜底。 */
     readonly inputText: string;
+    readonly attachments?: readonly ResourceAttachmentReference[];
     readonly skillInvocation?: ExplicitSkillInvocation;
     readonly idempotency: IdempotentCommand;
   }): Promise<IdempotentRunEnqueueResult<Run>>;

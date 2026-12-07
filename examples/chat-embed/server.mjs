@@ -18,6 +18,10 @@ export function createHooxProxy({
   const upstreamOrigin = new URL(apiOrigin);
   if (
     !/^https?:$/u.test(upstreamOrigin.protocol) ||
+    upstreamOrigin.username ||
+    upstreamOrigin.password ||
+    upstreamOrigin.search ||
+    upstreamOrigin.hash ||
     !apiKey ||
     !appOrigin ||
     !sessionToken ||
@@ -25,6 +29,7 @@ export function createHooxProxy({
   ) {
     throw new Error("缺少有效的代理配置");
   }
+  const upstreamPrefix = upstreamOrigin.pathname.replace(/\/+$/u, "");
   const sessionCookie = `hoox_demo_session=${encodeURIComponent(sessionToken)}`;
   const json = (response, status, message) => {
     response.writeHead(status, {
@@ -72,7 +77,11 @@ export function createHooxProxy({
         return json(response, 401, "请先建立示例会话");
       if (!["GET", "POST", "DELETE"].includes(request.method ?? ""))
         return json(response, 405, "方法不支持");
-      const target = new URL(request.url.slice("/hoox".length), upstreamOrigin);
+      const target = new URL(
+        `${upstreamOrigin.origin}${upstreamPrefix}${request.url.slice("/hoox".length)}`,
+      );
+      if (!target.pathname.startsWith(`${upstreamPrefix}/v1/`))
+        return json(response, 400, "请求路径无效");
       const headers = new Headers({
         accept: request.headers.accept ?? "application/json",
         authorization: `Bearer ${apiKey}`,

@@ -224,9 +224,8 @@ export function registerThreadAndRunRoutes(
           await service.createRun(
             auth,
             request.params.threadId,
-            request.body.input,
+            request.body,
             requireIdempotencyKey(request),
-            request.body.skillInvocation,
           ),
         );
       },

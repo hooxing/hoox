@@ -342,11 +342,24 @@ export class ThreadTitleGenerationConsumer {
   }
 
   async drainTenant(tenantId: string): Promise<number> {
-    if (this.stopping) return 0;
-    // 先解析配置再领取；未启用或暂时无法读取配置时，不消耗任务尝试次数。
+    const drain = await this.prepareDrain();
+    return drain === undefined ? 0 : drain(tenantId);
+  }
+
+  /** 每批领取前解析一次配置；未配置时跳过，读取失败时抛错，两者均不消耗尝试次数。 */
+  async prepareDrain(): Promise<((tenantId: string) => Promise<number>) | undefined> {
+    if (this.stopping) return undefined;
     const generator =
       this.resolveGenerator === undefined ? this.generator : await this.resolveGenerator();
-    if (generator === undefined || this.stopping) return 0;
+    if (generator === undefined || this.stopping) return undefined;
+    return (tenantId) => this.drainWithGenerator(tenantId, generator);
+  }
+
+  private async drainWithGenerator(
+    tenantId: string,
+    generator: ThreadTitleGenerator | null,
+  ): Promise<number> {
+    if (this.stopping) return 0;
     const claim = await this.store.claimNext({
       tenantId,
       workerId: this.workerId,

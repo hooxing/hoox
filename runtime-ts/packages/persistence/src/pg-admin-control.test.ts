@@ -1,11 +1,12 @@
 import { AdminControlService } from "@hoox/admin-control";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { ModelProviderCredentialCipher } from "./model-provider-credential.js";
 import {
   PgAdminControlRepository,
   PgRuntimeControlConfigurationRepository,
 } from "./pg-admin-control.js";
+import { createPostgresPool, TransactionDeadlineExceededError } from "./postgres.js";
 
 describe("PostgreSQL 后台控制面读取投影", () => {
   it("Worker 可直接读取当前已发布的运行并发设置", async () => {
@@ -146,7 +147,25 @@ describe("后台标题模型凭据解析", () => {
       },
     ],
   };
-  it("精确读取选定修订并复用其密钥，输出预算不超过模型上限", async () => {
+  function titleRepository(query: (sql: string) => Promise<{ rows: unknown[] }>) {
+    const statements = vi.fn(async (sql: string, _parameters?: readonly unknown[]) => {
+      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      return query(sql);
+    });
+    const pool = {
+      connect: async () => ({ query: statements, release: vi.fn() }),
+    } as unknown as Pool;
+    return {
+      repository: new PgRuntimeControlConfigurationRepository(
+        pool,
+        cipher,
+        "private-main-model-canary",
+      ),
+      statements,
+    };
+  }
+
+  it("在同一只读快照精确读取选定修订并复用其密钥，输出预算不超过模型上限", async () => {
     const query = vi.fn(async (sql: string) => ({
       rows: [
         {
@@ -156,11 +175,7 @@ describe("后台标题模型凭据解析", () => {
         },
       ],
     }));
-    const repository = new PgRuntimeControlConfigurationRepository(
-      { query } as unknown as Pool,
-      cipher,
-      "unit-main-model-key",
-    );
+    const { repository, statements } = titleRepository(query);
     const result = await repository.resolveTitleModelConfiguration();
     expect(result).toEqual({
       baseUrl: model.baseUrl,
@@ -168,9 +183,11 @@ describe("后台标题模型凭据解析", () => {
       modelId: "cheap",
       maximumOutputTokens: 64,
     });
-    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("revision=$2"), [
-      "title-provider",
-      7,
+    expect(statements.mock.calls).toEqual([
+      ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"],
+      [expect.stringContaining("active.object_kind='runtime_settings'")],
+      [expect.stringContaining("revision=$2"), ["title-provider", 7]],
+      ["COMMIT"],
     ]);
   });
   it.each([undefined, { enabled: false }])(
@@ -186,10 +203,7 @@ describe("后台标题模型凭据解析", () => {
           },
         ],
       }));
-      const repository = new PgRuntimeControlConfigurationRepository(
-        { query } as unknown as Pool,
-        cipher,
-      );
+      const { repository } = titleRepository(query);
       expect(await repository.resolveTitleModelConfiguration()).toBe(
         titleGeneration === undefined ? undefined : null,
       );
@@ -217,16 +231,59 @@ describe("后台标题模型凭据解析", () => {
                 ],
         };
       });
-      const repository = new PgRuntimeControlConfigurationRepository(
-        { query } as unknown as Pool,
-        cipher,
-        "private-main-model-canary",
-      );
+      const { repository } = titleRepository(query);
       await expect(repository.resolveTitleModelConfiguration()).rejects.toThrow();
       try {
         await repository.resolveTitleModelConfiguration();
       } catch (error) {
         expect(String(error)).not.toContain("private-");
+      }
+    },
+  );
+
+  it.each(["运行设置", "模型修订"])(
+    "%s 查询静默断流时应用连接池的事务截止时间",
+    async (stalledRead) => {
+      vi.useFakeTimers();
+      const pool = createPostgresPool({
+        connectionString: "postgresql://unit@localhost/unit",
+        transactionDeadlineMs: 100,
+      });
+      const release = vi.fn();
+      const destroy = vi.fn();
+      const stalled = Promise.withResolvers<{ rows: unknown[] }>();
+      const query = vi.fn(async (sql: string) => {
+        if (sql.startsWith("BEGIN")) return { rows: [] };
+        if (sql.includes("JOIN admin_control_config_revisions") && stalledRead === "模型修订")
+          return { rows: [{ configuration: { ...settings, titleGeneration: title } }] };
+        return stalled.promise;
+      });
+      const client = {
+        query,
+        release,
+        connection: { stream: { destroy } },
+      } as unknown as PoolClient;
+      vi.spyOn(pool, "connect").mockImplementation((async () => client) as Pool["connect"]);
+      try {
+        const repository = new PgRuntimeControlConfigurationRepository(pool, cipher);
+        const result = repository.resolveTitleModelConfiguration();
+        const rejected = expect(result).rejects.toMatchObject({ code: "UNAVAILABLE" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(query).toHaveBeenLastCalledWith(
+          ...(stalledRead === "运行设置"
+            ? [expect.stringContaining("active.object_kind='runtime_settings'")]
+            : [expect.stringContaining("revision=$2"), ["title-provider", 7]]),
+        );
+        await vi.advanceTimersByTimeAsync(100);
+        await rejected;
+        expect(release).toHaveBeenCalledExactlyOnceWith(
+          expect.any(TransactionDeadlineExceededError),
+        );
+        expect(destroy).toHaveBeenCalledOnce();
+        expect(query.mock.calls.map(([sql]) => sql)).not.toContain("COMMIT");
+      } finally {
+        vi.useRealTimers();
+        await pool.end();
       }
     },
   );

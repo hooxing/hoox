@@ -117,6 +117,7 @@ Playground 不对 Sandbox 禁网：`exec_command`、Skill 脚本等 Sandbox 命�
 - Worker 因持久化不可用或停机进入恢复时，在同一终止事务中把普通 Sandbox cleanup 推进为 `started/close` 并释放栅栏，供 Scheduler 领取。
 - Cleanup 的 `pending` 只表示已武装的业务事实。消费者在 Tenant RLS 作用域内领取；活动 Run claim、Workspace 租约与活动 Attempt 同时存在时绝不派发。远端调用前先写入调用开始时间，此后崩溃或响应不确定只能收敛为 `unknown`，不自动重复。
 - Scheduler 的 Cleanup、Thread Sandbox 生命周期和会话标题生成各有独立轮询实例。每轮用只读目录角色从 `scheduler_retention_tenants` 枚举 Tenant ID，按目录顺序逐租户用 Runtime RLS 最多领取一项；个人和团队租户共用同一规则。租户级错误不阻止本轮处理其他租户；目录读取失败留到下一轮重试。同一实例不重叠运行多轮，关停先停止新领取，再等在途操作完成持久化写回后关闭连接池。
+- 标题轮询每轮在领取前读取一次全局模型配置；读取失败跳过本轮、不消耗尝试次数。`teams` 关闭或团队已解散时不领取团队标题任务，沙箱清理与生命周期仍照常运行。
 - 首要业务失败码进入 Sandbox 清理后，清理 UNKNOWN/FAILED 只写入补偿事实，不覆盖首要失败码。
 - Worker OpenTelemetry 是失败隔离的旁路：不等待导出才推进事件、签发许可或提交 Run。队列满、超时及其他导出拒绝均可丢弃；不因遥测发送结果创建恢复记录或重放副作用。Worker 排空在途执行后才有界刷新。
 

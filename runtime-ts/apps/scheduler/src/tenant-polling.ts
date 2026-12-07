@@ -1,5 +1,8 @@
+type DrainTenant = (tenantId: string) => Promise<number>;
+
 interface TenantPollingConsumer {
-  drainTenant(tenantId: string): Promise<number>;
+  drainTenant: DrainTenant;
+  prepareDrain?(): Promise<DrainTenant | undefined>;
   close(): Promise<void>;
 }
 
@@ -41,11 +44,22 @@ export class TenantPollingLoop {
       console.error(`${this.failureLabel}读取租户目录失败`);
       return;
     }
+    if (this.stopping || tenants.length === 0) return;
+    let drain: DrainTenant | undefined;
+    try {
+      drain = this.consumer.prepareDrain
+        ? await this.consumer.prepareDrain()
+        : (tenantId) => this.consumer.drainTenant(tenantId);
+    } catch {
+      console.error(`${this.failureLabel}准备失败`);
+      return;
+    }
+    if (drain === undefined) return;
     // 每轮每租户最多领取一条；积压留到下一轮，不能抢占其他租户的机会。
     for (const tenantId of tenants) {
       if (this.stopping) return;
       try {
-        await this.consumer.drainTenant(tenantId);
+        await drain(tenantId);
       } catch {
         // 只输出稳定类别；底层异常可能携带数据库或 Provider 响应。
         console.error(`${this.failureLabel}失败`);

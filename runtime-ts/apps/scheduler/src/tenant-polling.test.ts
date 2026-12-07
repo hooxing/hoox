@@ -1,3 +1,4 @@
+import { type ThreadTitleGenerator, ThreadTitleGenerationConsumer } from "@hoox/thread-title";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TenantPollingLoop } from "./tenant-polling.js";
 
@@ -84,13 +85,14 @@ describe.each([
   it("目录失败后重试，每轮只领取一次并跳过失败租户，下一轮重新读取目录", async () => {
     vi.useFakeTimers();
     const { consumer, list, loop } = create(intervalMs, tenants);
-    list.mockRejectedValueOnce(new Error("目录不可用"));
+    list.mockRejectedValueOnce(new Error("目录不可用 directory-canary"));
     const drain = vi.spyOn(consumer, "drainTenant").mockResolvedValue(1);
     drain.mockRejectedValueOnce(new Error("首个租户暂时不可用"));
 
     loop.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(drain).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(`${label}读取租户目录失败`);
     await vi.advanceTimersByTimeAsync(intervalMs);
     expect(drain.mock.calls.flat()).toEqual(tenants);
     list.mockResolvedValueOnce([...tenants, "tenant-new"]);
@@ -126,4 +128,47 @@ describe.each([
     expect(vi.getTimerCount()).toBe(0);
     expect(drain).toHaveBeenCalledOnce();
   });
+});
+
+it("标题轮询每轮只解析一次全局配置；读取失败不领取，下一轮重新解析", async () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const store = { claimNext: vi.fn(async () => undefined), complete: vi.fn(), fail: vi.fn() };
+  const resolve = vi.fn<() => Promise<ThreadTitleGenerator | undefined>>(async () => undefined);
+  resolve.mockRejectedValueOnce(new Error("title-confidential-canary"));
+  resolve.mockResolvedValueOnce({ generate: vi.fn() });
+  const consumer = new ThreadTitleGenerationConsumer(
+    store,
+    undefined,
+    "titles",
+    60_000,
+    3,
+    5_000,
+    resolve,
+  );
+  const label = "Thread 标题生成轮询";
+  const loop = new TenantPollingLoop(
+    consumer,
+    async () => tenants,
+    intervalMs,
+    "标题轮询间隔无效",
+    label,
+  );
+
+  loop.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolve).toHaveBeenCalledOnce();
+  expect(store.claimNext).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledExactlyOnceWith(`${label}准备失败`);
+
+  await vi.advanceTimersByTimeAsync(intervalMs);
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(store.claimNext.mock.calls).toEqual(
+    tenants.map((id) => [{ tenantId: id, workerId: "titles", leaseMs: 60_000 }]),
+  );
+
+  await vi.advanceTimersByTimeAsync(intervalMs);
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(store.claimNext).toHaveBeenCalledTimes(tenants.length);
+  await loop.close();
 });

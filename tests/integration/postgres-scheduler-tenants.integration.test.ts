@@ -9,7 +9,10 @@ import {
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
-import { enqueueThreadTitleGeneration } from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
+import {
+  enqueueThreadTitleGeneration,
+  PgThreadTitleGenerationStore,
+} from "../../runtime-ts/packages/persistence/src/pg-thread-title-generation.js";
 import {
   createPostgresPool,
   type Pool,
@@ -133,7 +136,7 @@ async function readWork(pool: Pool, fixture: (typeof fixtures)[number]) {
   return withTenantTransaction(pool, { tenantId: fixture.id }, async (client) => {
     const result = await client.query(
       `SELECT cleanup.tenant_id, cleanup.state AS cleanup, registry.state AS registry, session.state AS session,
-              title.state AS title_job, thread.title_source, thread.title,
+              title.state AS title_job, title.attempt_count AS title_attempts, thread.title_source, thread.title,
               (SELECT state FROM sandbox_lifecycle_effects
                 WHERE tenant_id=cleanup.tenant_id AND effect_kind='pause') AS pause,
               (SELECT state FROM sandbox_lifecycle_effects
@@ -208,10 +211,11 @@ it("Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租�
     });
     created = true;
     await migrateUp(migrator, { ...roles, schema });
-    const [blocked, ...healthy] = await Promise.all(
+    const [blocked, personal, team] = await Promise.all(
       fixtures.map((fixture) => seed(admin, fixture)),
     );
-    if (blocked === undefined) throw new Error("缺少首个租户夹具");
+    if (blocked === undefined || personal === undefined || team === undefined)
+      throw new Error("缺少租户夹具");
     await expect(
       directory.query("SELECT tenant_id FROM scheduler_retention_tenants ORDER BY tenant_id"),
     ).resolves.toMatchObject({
@@ -226,6 +230,17 @@ it("Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租�
     await expect(runtime.query("SELECT * FROM cleanup_outbox")).resolves.toMatchObject({
       rows: [],
     });
+
+    const titles = new PgThreadTitleGenerationStore(runtime);
+    const teamTitleClaim = { tenantId: team.id, workerId: "title-guard-test", leaseMs: 60_000 };
+    await admin.query("UPDATE user_app_feature_settings SET teams=true");
+    await admin.query("UPDATE tenants SET team_dissolved_at=clock_timestamp() WHERE id=$1", [
+      team.id,
+    ]);
+    await expect(titles.claimNext(teamTitleClaim)).resolves.toBeUndefined();
+    await admin.query("UPDATE tenants SET team_dissolved_at=NULL WHERE id=$1", [team.id]);
+    await admin.query("UPDATE user_app_feature_settings SET teams=false");
+    await expect(titles.claimNext(teamTitleClaim)).resolves.toBeUndefined();
 
     // 用真实数据库事务错误阻断目录首个租户，不修改运行角色授权或其余租户的数据。
     await admin.query(`CREATE FUNCTION reject_scheduler_claim() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -275,19 +290,37 @@ it("Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租�
       pause: "succeeded",
       terminate: null,
       title_job: "succeeded",
+      title_attempts: 1,
       title_source: "model",
       title: generatedTitle,
     };
-    for (const fixture of healthy) {
-      await expect
-        .poll(() => readWork(runtime, fixture), { timeout: 6_000 })
-        .toEqual([{ tenant_id: fixture.id, ...completed }]);
+    await expect
+      .poll(() => readWork(runtime, personal), { timeout: 6_000 })
+      .toEqual([{ tenant_id: personal.id, ...completed }]);
+    await expect
+      .poll(() => readWork(runtime, team), { timeout: 6_000 })
+      .toEqual([
+        {
+          tenant_id: team.id,
+          ...completed,
+          title_job: "pending",
+          title_attempts: 0,
+          title_source: "deterministic",
+          title: "确定性标题",
+        },
+      ]);
+    for (const fixture of [personal, team]) {
       await expect(gateway.inspect(fixture.residue.id)).resolves.toBe("not_found");
       await expect(gateway.inspect(fixture.reusable.id)).resolves.toBe("paused");
     }
+    await admin.query("UPDATE user_app_feature_settings SET teams=true");
+    await expect
+      .poll(() => readWork(runtime, team), { timeout: 6_000 })
+      .toEqual([{ tenant_id: team.id, ...completed }]);
     expect(log).toHaveBeenCalledWith("Sandbox cleanup 轮询失败");
     expect(log).toHaveBeenCalledWith("Thread Sandbox lifecycle 轮询失败");
     expect(log).toHaveBeenCalledWith("Thread 标题生成轮询失败");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic claim failure");
     await expect(readWork(runtime, blocked)).resolves.toEqual([
       {
         tenant_id: blocked.id,
@@ -297,6 +330,7 @@ it("Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租�
         pause: "pending",
         terminate: null,
         title_job: "pending",
+        title_attempts: 0,
         title_source: "deterministic",
         title: "确定性标题",
       },
@@ -314,7 +348,7 @@ it("Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租�
     // 改写数据库时钟事实触发过期，不等待真实 retention 计时。
     await admin.query(`UPDATE thread_sandbox_sessions SET paused_at=clock_timestamp()-interval '2 hours',
       retention_expires_at=clock_timestamp()-interval '1 hour' WHERE state='paused'`);
-    for (const fixture of [blocked, ...healthy]) {
+    for (const fixture of [blocked, personal, team]) {
       await expect
         .poll(() => readWork(runtime, fixture), { timeout: 6_000 })
         .toEqual([

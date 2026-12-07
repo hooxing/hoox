@@ -4,7 +4,8 @@ import {
   type ExternalToolAdminRepositoryPort,
 } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
-import { describe, expect, it, vi } from "vitest";
+import type { FastifyInstance, InjectOptions } from "fastify";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
 
 const base = "/v1/admin/control/external-tools";
@@ -43,6 +44,16 @@ const batch = {
   revoked: false,
   tools: [],
 };
+let activeExternalToolRepository: ExternalToolAdminRepositoryPort | undefined;
+let sharedExternalToolApp: FastifyInstance | undefined;
+let lastHandlerTimeout = 0;
+
+afterAll(async () => {
+  await sharedExternalToolApp?.close();
+  sharedExternalToolApp = undefined;
+  activeExternalToolRepository = undefined;
+});
+
 function fixture() {
   const repository = {
     overview: vi.fn(async () => ({ drafts: [draft], batches: [] })),
@@ -73,42 +84,76 @@ function fixture() {
     idempotent: false,
     publishable: false as const,
   };
-  const service = new ExternalToolAdminService(
-    repository,
-    async () => [
-      {
-        accepted: true,
-        remoteToolName: "lookup",
-        modelToolName: "mcp__srv__lookup",
-        description: "",
-        inputSchema,
-        inputSchemaDigest: "b".repeat(64),
+  if (sharedExternalToolApp === undefined) {
+    const delegated = new Proxy({} as ExternalToolAdminRepositoryPort, {
+      get(_target, property) {
+        return (...args: unknown[]) => {
+          if (activeExternalToolRepository === undefined) {
+            throw new Error("共享外部工具测试实例在活跃 inject 之外访问了仓储");
+          }
+          const method = Reflect.get(
+            activeExternalToolRepository,
+            property,
+            activeExternalToolRepository,
+          );
+          if (typeof method !== "function") {
+            throw new TypeError(`共享外部工具仓储缺少方法：${String(property)}`);
+          }
+          return Reflect.apply(method, activeExternalToolRepository, args);
+        };
       },
-    ],
-    () => preview,
-  );
-  const app = createAdminControlApiApp({
-    externalTools: service,
-    auth: {
-      resolve: async ({ authorization }) =>
-        authorization === headers.authorization ? { userId: userId(actorUserId) } : undefined,
+    });
+    const service = new ExternalToolAdminService(
+      delegated,
+      async () => [
+        {
+          accepted: true,
+          remoteToolName: "lookup",
+          modelToolName: "mcp__srv__lookup",
+          description: "",
+          inputSchema,
+          inputSchemaDigest: "b".repeat(64),
+        },
+      ],
+      () => preview,
+    );
+    sharedExternalToolApp = createAdminControlApiApp({
+      externalTools: service,
+      auth: {
+        resolve: async ({ authorization }) =>
+          authorization === headers.authorization ? { userId: userId(actorUserId) } : undefined,
+      },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { probe: async () => {} },
+    });
+    sharedExternalToolApp.addHook("onResponse", async (request) => {
+      lastHandlerTimeout = request.routeOptions.handlerTimeout;
+    });
+  }
+  const instance = sharedExternalToolApp;
+  const app = {
+    async inject(options: InjectOptions | string) {
+      lastHandlerTimeout = 0;
+      activeExternalToolRepository = repository;
+      try {
+        return await instance.inject(options);
+      } finally {
+        activeExternalToolRepository = undefined;
+      }
     },
-    control: {} as AdminControlApiDependencies["control"],
-    identity: {} as AdminControlApiDependencies["identity"],
-    modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
-    skills: {} as AdminControlApiDependencies["skills"],
-    readiness: { probe: async () => {} },
-  });
-  return { app, repository, preview };
+    async close() {
+      if (activeExternalToolRepository === repository) activeExternalToolRepository = undefined;
+    },
+  };
+  return { app, repository, preview, lastHandlerTimeout: () => lastHandlerTimeout };
 }
 
 describe("统一后台外部工具 API", () => {
   it("页面的八个端点使用原有方法、路径与响应信封，凭据只写", async () => {
-    const { app, repository, preview } = fixture();
-    let actualTimeout = 0;
-    app.addHook("onResponse", async (request) => {
-      actualTimeout = request.routeOptions.handlerTimeout;
-    });
+    const { app, repository, preview, lastHandlerTimeout: readTimeout } = fixture();
     const path = `${base}/mcp-drafts/${draft.draftId}`;
     const gen = { expectedGeneration: 1 };
     try {
@@ -164,7 +209,7 @@ describe("统一后台外部工具 API", () => {
           headers,
           ...(payload === undefined ? {} : { payload }),
         });
-        expect(actualTimeout).toBe(
+        expect(readTimeout()).toBe(
           url.endsWith("/probe") || url.endsWith("/publish") ? 180_000 : 60_000,
         );
         expect(response.statusCode, `${method} ${url}`).toBe(status);

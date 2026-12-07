@@ -52,8 +52,8 @@ import {
   ResourceServiceError,
 } from "@hoox/resource";
 import { type SkillCenterPort, SkillCenterService, type SkillInstallation } from "@hoox/skill";
-import type { FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FastifyInstance, InjectOptions } from "fastify";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { type ApiDependencies, createApiApp } from "./app.js";
 import { createApiCreateCapability } from "./capabilities.js";
 import { createThreadCursorCodec } from "./cursor.js";
@@ -575,8 +575,219 @@ async function sendRepeatedAuthorization(
     await app.close();
   }
 }
+type SharedApiEntry = {
+  readonly dependencies: ApiDependencies;
+  readonly state: FakeApiState;
+};
+
+type ApiDependencySlot = {
+  current: SharedApiEntry | undefined;
+  inFlight: number;
+};
+
+const sharedApiApps = new Map<
+  string,
+  { readonly app: FastifyInstance; readonly slot: ApiDependencySlot }
+>();
+
+afterAll(async () => {
+  const entries = [...sharedApiApps.values()];
+  sharedApiApps.clear();
+  await Promise.all(entries.map((entry) => entry.app.close()));
+});
+
+function readApiSlot(slot: ApiDependencySlot): SharedApiEntry {
+  if (slot.current === undefined) {
+    throw new Error("共享 API 测试实例在活跃 inject 之外访问了依赖");
+  }
+  return slot.current;
+}
+
+function isDelegatableObject(value: unknown): value is object {
+  if (value === null || typeof value !== "object") return false;
+  if (
+    Array.isArray(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof URL ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Error
+  ) {
+    return false;
+  }
+  return typeof (value as { then?: unknown }).then !== "function";
+}
+
+function delegateApiObject<T extends object>(read: () => T): T {
+  const childCache = new Map<PropertyKey, unknown>();
+  const proxy: T = new Proxy({} as T, {
+    get(_target, property) {
+      const current = read();
+      const value = Reflect.get(current, property, current);
+      if (typeof value === "function") {
+        return (...args: unknown[]) => {
+          const latest = read();
+          const method = Reflect.get(latest, property, latest);
+          if (typeof method !== "function") {
+            throw new TypeError(`共享 API 测试依赖缺少方法：${String(property)}`);
+          }
+          return Reflect.apply(method, latest, args);
+        };
+      }
+      if (property !== "then" && isDelegatableObject(value)) {
+        let nested = childCache.get(property);
+        if (nested === undefined) {
+          nested = delegateApiObject(() => Reflect.get(read(), property) as object);
+          childCache.set(property, nested);
+        }
+        return nested;
+      }
+      return value;
+    },
+    has(_target, property) {
+      return Reflect.has(read(), property);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(read());
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(read(), property);
+      if (descriptor === undefined) return undefined;
+      return {
+        ...descriptor,
+        configurable: true,
+        value: Reflect.get(proxy, property),
+      };
+    },
+  });
+  return proxy;
+}
+
+function apiShapeKey(dependencies: ApiDependencies): string {
+  const entries = Object.entries(dependencies)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => {
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+        return `${key}=${JSON.stringify(value)}`;
+      }
+      if (key === "resourceFilesystem" && value !== null && typeof value === "object") {
+        const subKeys = Object.entries(value)
+          .filter(([, subValue]) => subValue !== undefined)
+          .map(([subKey]) => subKey)
+          .sort();
+        return `${key}:{${subKeys.join(",")}}`;
+      }
+      return key;
+    });
+  return entries.join("|");
+}
+
+function buildProxiedApiDependencies(
+  initial: ApiDependencies,
+  slot: ApiDependencySlot,
+): ApiDependencies {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(initial)) {
+    if (value === undefined) continue;
+    if (key === "createCapability") {
+      // createApiApp 校验品牌 WeakSet，因此用真实工厂包装动态委托的 state。
+      const delegatedState = delegateApiObject(() => readApiSlot(slot).state);
+      result[key] = createApiCreateCapability({
+        threadCreation: delegatedState,
+        enqueueOutbox: delegatedState,
+        threadInputs: delegatedState,
+      });
+    } else if (typeof value === "function") {
+      result[key] = (...args: unknown[]) => {
+        const current = Reflect.get(readApiSlot(slot).dependencies, key);
+        if (typeof current !== "function") {
+          throw new TypeError(`共享 API 测试依赖缺少函数：${key}`);
+        }
+        return Reflect.apply(current, undefined, args);
+      };
+    } else if (isDelegatableObject(value)) {
+      result[key] = delegateApiObject(
+        () => Reflect.get(readApiSlot(slot).dependencies, key) as object,
+      );
+    } else {
+      result[key] = value;
+    }
+  }
+  return result as unknown as ApiDependencies;
+}
+
+function acquireSharedApiApp(entry: SharedApiEntry): FastifyInstance {
+  // teamInvitations 路由内部持有按窗口限流的闭包状态，不进入共享池。
+  if (
+    entry.dependencies.teamInvitations !== undefined ||
+    entry.dependencies.teamEmailInvitations !== undefined
+  ) {
+    return createApiApp(entry.dependencies, { logger: false });
+  }
+  const key = apiShapeKey(entry.dependencies);
+  const ensure = () => {
+    let cached = sharedApiApps.get(key);
+    if (cached === undefined) {
+      const slot: ApiDependencySlot = { current: entry, inFlight: 0 };
+      try {
+        const app = createApiApp(buildProxiedApiDependencies(entry.dependencies, slot), {
+          logger: false,
+        });
+        cached = { app, slot };
+        sharedApiApps.set(key, cached);
+      } finally {
+        slot.current = undefined;
+      }
+    }
+    return cached;
+  };
+  return new Proxy({} as FastifyInstance, {
+    get(_target, property) {
+      if (property === "inject") {
+        return async (options: InjectOptions | string) => {
+          const { app, slot } = ensure();
+          if (slot.inFlight > 0 && slot.current !== entry) {
+            throw new Error(
+              "不能在共享 API 测试实例上并发注入两份不同 fixture，请传入 isolated: true",
+            );
+          }
+          slot.current = entry;
+          slot.inFlight += 1;
+          try {
+            return await app.inject(options);
+          } finally {
+            slot.inFlight -= 1;
+            if (slot.inFlight === 0) slot.current = undefined;
+          }
+        };
+      }
+      if (property === "close") {
+        return async () => {
+          const cached = sharedApiApps.get(key);
+          if (cached !== undefined && cached.slot.inFlight === 0 && cached.slot.current === entry) {
+            cached.slot.current = undefined;
+          }
+        };
+      }
+      if (property === "listen" || property === "addHook") {
+        return () => {
+          throw new Error(`共享 API 测试实例不支持 ${String(property)}，请传入 isolated: true`);
+        };
+      }
+      const { app } = ensure();
+      const value = Reflect.get(app, property, app);
+      return typeof value === "function" ? value.bind(app) : value;
+    },
+  });
+}
+
 function fixture(
   options: {
+    readonly isolated?: boolean;
     readonly enableCreate?: boolean;
     readonly enableExperience?: boolean;
     readonly includeArtifact?: boolean;
@@ -1081,7 +1292,10 @@ function fixture(
         }
       : {}),
   };
-  const app = createApiApp(dependencies, { logger: false });
+  const app =
+    options.isolated === true
+      ? createApiApp(dependencies, { logger: false })
+      : acquireSharedApiApp({ dependencies, state });
   return {
     app,
     state,
@@ -1530,6 +1744,7 @@ describe("API Key 路由授权", () => {
     const owner = personalBundle("owner_a");
     const mapEndUser = vi.fn();
     const { app } = fixture({
+      isolated: true,
       apiKeys: {
         authenticateKey: async () => ({
           userId: owner.user.id,
@@ -3803,7 +4018,7 @@ describe("Fastify API 契约", () => {
   });
 
   it("实时事件流补读后显式完成，并保留鉴权、游标和租户边界", async () => {
-    const { app } = fixture({ enableExperience: true });
+    const { app } = fixture({ isolated: true, enableExperience: true });
     openApps.push(app);
     const errors: Error[] = [];
     app.addHook("onError", async (_request, _reply, error) => {
@@ -5826,7 +6041,7 @@ function createSseFrameReader(body: ReadableStream<Uint8Array>) {
         append(chunk.value);
       }
     },
-    // 撤权后的预期结束：只接受干净的 EOF，或连接被服务端正常终止；其他读取错误直接失败。
+    // 撤权后的预期结束：只接受干净的 EOF，或连接被服务端断开；其他读取错误直接失败。
     async drainUntilEnd(timeoutMs = 3_000): Promise<string> {
       const deadline = Date.now() + timeoutMs;
       let text = pending;
@@ -5862,7 +6077,7 @@ function readWithin(
 
 describe("请求头真实路由契约", () => {
   it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
-    const { app } = fixture();
+    const { app } = fixture({ isolated: true });
     const response = await sendRepeatedAuthorization(app, "/v1/threads");
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");

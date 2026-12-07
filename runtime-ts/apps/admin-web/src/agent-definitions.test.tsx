@@ -1058,6 +1058,93 @@ describe("后台 Agent 管理", () => {
     expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ model: latest }), "");
   });
 
+  it("提供 pinnedModelCatalog 时按供应商分组展示容量、图片能力与单价且隐藏内部版本号", () => {
+    const deepseekFlash = {
+      mode: "pinned" as const,
+      providerKey: "deepseek",
+      providerRevision: 4,
+      modelId: "deepseek-v4-flash",
+    };
+    const deepseekPro = {
+      mode: "pinned" as const,
+      providerKey: "deepseek",
+      providerRevision: 4,
+      modelId: "deepseek-v4-pro",
+    };
+    const openrouterSonnet = {
+      mode: "pinned" as const,
+      providerKey: "openrouter",
+      providerRevision: 2,
+      modelId: "anthropic/claude-sonnet-4.6",
+    };
+    const container = render(
+      <AgentDefinitionEditor
+        mode="config"
+        initial={{
+          ...current.content,
+          model: { ...openrouterSonnet, providerRevision: 1 },
+        }}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        defaultModelSummary="DeepSeek / DeepSeek V4 Flash"
+        builtinToolLimit={[]}
+        pinnedModelOptions={[deepseekFlash, deepseekPro, openrouterSonnet]}
+        pinnedModelCatalog={[
+          {
+            providerKey: "deepseek",
+            providerDisplayName: "DeepSeek",
+            providerRevision: 4,
+            modelId: "deepseek-v4-flash",
+            modelName: "DeepSeek V4 Flash",
+            contextWindow: 1_000_000,
+            supportsImages: false,
+            inputPricePerMillion: 0.14,
+            currency: "USD",
+          },
+          {
+            providerKey: "deepseek",
+            providerDisplayName: "DeepSeek",
+            providerRevision: 4,
+            modelId: "deepseek-v4-pro",
+            modelName: "DeepSeek V4 Pro",
+            contextWindow: 1_000_000,
+            supportsImages: false,
+            inputPricePerMillion: 0.435,
+            currency: "USD",
+          },
+          {
+            providerKey: "openrouter",
+            providerDisplayName: "OpenRouter",
+            providerRevision: 2,
+            modelId: "anthropic/claude-sonnet-4.6",
+            modelName: "Claude Sonnet 4.6",
+            contextWindow: 1_000_000,
+            supportsImages: true,
+            inputPricePerMillion: 3,
+            currency: "USD",
+          },
+        ]}
+        saving={false}
+        onSave={vi.fn(async () => undefined)}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const modelSelect = field<HTMLSelectElement>(container, "使用模型");
+    const groups = Array.from(modelSelect.querySelectorAll("optgroup"), (group) => group.label);
+    expect(groups).toEqual(["DeepSeek", "OpenRouter"]);
+    const optionTexts = Array.from(modelSelect.options, (option) => option.text);
+    expect(optionTexts).toEqual([
+      "跟随平台默认（当前：DeepSeek / DeepSeek V4 Flash）",
+      "anthropic/claude-sonnet-4.6 · OpenRouter（当前沿用旧配置）",
+      "DeepSeek V4 Flash（1M · $0.14）",
+      "DeepSeek V4 Pro（1M · $0.435）",
+      "Claude Sonnet 4.6（1M · 图片 · $3）",
+    ]);
+    expect(optionTexts.some((text) => text.includes("版本"))).toBe(false);
+    expect(container.textContent).toContain("所有供应商已启用模型均可发布");
+    expect(container.textContent).toContain("OpenRouter 的密钥或模型参数刚刚更新");
+  });
+
   it("Skill 选择器搜索目录、默认最新版本并允许切换和移除", () => {
     const onChange = vi.fn();
     const container = render(

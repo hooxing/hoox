@@ -23,6 +23,11 @@ import {
 import { AgentSkillSelector } from "./agent-skill-selector.js";
 import type { SkillAdminApiContract } from "./api.js";
 import { type InlinePublishedSkill, InlineSkillUploadModal } from "./inline-skill-upload-modal.js";
+import {
+  formatPriceCompact,
+  formatTokenCompact,
+  type PinnedModelCatalogEntry,
+} from "./model-config-helpers.js";
 import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
 
 const lines = (text: string) =>
@@ -233,6 +238,7 @@ export function AgentDefinitionEditor({
   defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
+  pinnedModelCatalog,
   externalToolOptions = [],
   skillOptions = [],
   skillApi,
@@ -253,6 +259,7 @@ export function AgentDefinitionEditor({
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
+  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly externalToolOptions?: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions?: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -359,6 +366,54 @@ export function AgentDefinitionEditor({
     () => new Map(latestPinnedModelOptions.map((model) => [pinnedModelKey(model), model])),
     [latestPinnedModelOptions],
   );
+  const pinnedCatalogByKey = useMemo(() => {
+    const entries = pinnedModelCatalog ?? [];
+    return new Map(
+      entries.map((entry) => [
+        pinnedModelKey({
+          mode: "pinned",
+          providerKey: entry.providerKey,
+          providerRevision: entry.providerRevision,
+          modelId: entry.modelId,
+        }),
+        entry,
+      ]),
+    );
+  }, [pinnedModelCatalog]);
+  const groupedPinnedModels = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        readonly providerKey: string;
+        readonly label: string;
+        readonly items: {
+          readonly key: string;
+          readonly model: AgentPinnedModelReferenceDto;
+          readonly label: string;
+        }[];
+      }
+    >();
+    for (const [key, model] of pinnedModels) {
+      const meta = pinnedCatalogByKey.get(key);
+      const groupLabel = meta?.providerDisplayName ?? model.providerKey;
+      let group = groups.get(model.providerKey);
+      if (group === undefined) {
+        group = { providerKey: model.providerKey, label: groupLabel, items: [] };
+        groups.set(model.providerKey, group);
+      }
+      let optionLabel = `${model.modelId} · ${model.providerKey}`;
+      if (meta !== undefined) {
+        const metaParts = [formatTokenCompact(meta.contextWindow)];
+        if (meta.supportsImages) metaParts.push("图片");
+        if (meta.inputPricePerMillion !== undefined) {
+          metaParts.push(formatPriceCompact(meta.inputPricePerMillion, meta.currency ?? "USD"));
+        }
+        optionLabel = `${meta.modelName}（${metaParts.join(" · ")}）`;
+      }
+      group.items.push({ key, model, label: optionLabel });
+    }
+    return [...groups.values()];
+  }, [pinnedModels, pinnedCatalogByKey]);
   const currentPinnedModel = content.model.mode === "pinned" ? content.model : undefined;
   const selectedModelKey =
     currentPinnedModel !== undefined ? pinnedModelKey(currentPinnedModel) : "platform_default";
@@ -372,6 +427,11 @@ export function AgentDefinitionEditor({
         )
       : undefined;
   const outdatedPinnedModel = newerModelOption !== undefined ? currentPinnedModel : undefined;
+  const outdatedProviderName =
+    newerModelOption !== undefined
+      ? (pinnedCatalogByKey.get(pinnedModelKey(newerModelOption))?.providerDisplayName ??
+        newerModelOption.providerKey)
+      : undefined;
   const unavailableModel =
     currentPinnedModel !== undefined &&
     !pinnedModels.has(selectedModelKey) &&
@@ -394,13 +454,18 @@ export function AgentDefinitionEditor({
       )}
       {outdatedPinnedModel && (
         <option value={selectedModelKey}>
-          {outdatedPinnedModel.modelId} · {outdatedPinnedModel.providerKey}（当前沿用旧配置）
+          {outdatedPinnedModel.modelId} · {outdatedProviderName ?? outdatedPinnedModel.providerKey}
+          （当前沿用旧配置）
         </option>
       )}
-      {Array.from(pinnedModels, ([key, model]) => (
-        <option key={key} value={key}>
-          {model.modelId} · {model.providerKey}
-        </option>
+      {groupedPinnedModels.map((group) => (
+        <optgroup key={group.providerKey} label={group.label}>
+          {group.items.map((item) => (
+            <option key={item.key} value={item.key}>
+              {item.label}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </>
   );
@@ -1616,49 +1681,41 @@ export function AgentDefinitionEditor({
             </div>
           </Card>
 
-          <Card id="agent-sec-model" title="03 · 模型">
+          <Card
+            id="agent-sec-model"
+            title="03 · 模型"
+            extra={<span className="mc-tag mc-tag-brand">所有供应商已启用模型均可发布</span>}
+          >
             <div className="agent-fields">
-              <div className="agent-choice-grid">
-                <button
-                  type="button"
-                  disabled={readOnly}
-                  className={`agent-choice-card${content.model.mode === "platform_default" ? " is-selected" : ""}`}
-                  onClick={() => change("model", { mode: "platform_default" })}
-                >
-                  <strong>跟随平台默认</strong>
-                  <span>自动使用「模型服务」当前激活的默认模型。</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={readOnly}
-                  className={`agent-choice-card${content.model.mode === "pinned" ? " is-selected" : ""}`}
-                  onClick={() => {
-                    if (content.model.mode === "pinned") return;
-                    const first = latestPinnedModelOptions[0];
-                    if (first) change("model", first);
-                  }}
-                >
-                  <strong>固定模型</strong>
-                  <span>锁定所选供应商与模型；固定后不随平台默认切换。</span>
-                </button>
-              </div>
               <label className="agent-field">
-                <span>模型选择</span>
+                <span className="agent-field-header-row">
+                  <span>使用模型</span>
+                  <Typography.Text type="secondary">
+                    {content.model.mode === "pinned" ? "当前：指定模型" : "当前：跟随平台默认"}
+                  </Typography.Text>
+                </span>
                 <select
                   aria-label="模型"
                   value={selectedModelKey}
                   disabled={readOnly}
                   onChange={(event) => selectPinnedModel(event.target.value)}
                 >
-                  <option value="platform_default">跟随平台默认</option>
+                  <option value="platform_default">
+                    {defaultModelSummary
+                      ? `跟随平台默认（当前：${defaultModelSummary}）`
+                      : "跟随平台默认"}
+                  </option>
                   {renderPinnedModelOptions()}
                 </select>
+                <Typography.Text type="secondary">
+                  下拉框按供应商分组展示最新配置中的全部已启用模型；数据库内部仍记录不可变快照以保证历史运行可追溯。
+                </Typography.Text>
               </label>
               {outdatedPinnedModel && newerModelOption && (
                 <Alert
                   type="info"
                   showIcon
-                  title="该供应商已更新配置，当前仍沿用旧快照。"
+                  title={`提示：${outdatedProviderName ?? outdatedPinnedModel.providerKey} 的密钥或模型参数刚刚更新，当前 Agent 仍使用上一份快照。`}
                   action={
                     !readOnly && (
                       <Button size="small" onClick={() => change("model", newerModelOption)}>
@@ -2388,7 +2445,7 @@ export function AgentDefinitionEditor({
             <Alert
               type="info"
               showIcon
-              title="该供应商已更新配置，当前仍沿用旧快照。"
+              title={`提示：${outdatedProviderName ?? outdatedPinnedModel.providerKey} 的密钥或模型参数刚刚更新，当前 Agent 仍使用上一份快照。`}
               action={
                 !readOnly && (
                   <Button size="small" onClick={() => change("model", newerModelOption)}>

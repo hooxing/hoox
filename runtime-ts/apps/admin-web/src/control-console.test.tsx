@@ -152,11 +152,24 @@ function fixture(): AdminControlApiContract {
         },
       }),
     ),
+    discoverModelProviderModels: vi.fn(async () => ({
+      protocol: "openai-completions" as const,
+      items: [],
+    })),
     saveMemoryConfiguration: vi.fn(),
     saveRuntimeSettingsConfiguration: vi.fn(),
     createRuntimeSettingsDraft: vi.fn(),
-    probe: vi.fn(),
-    publish: vi.fn(),
+    probe: vi.fn(async (_kind, providerKey, revision) => ({
+      ...modelRevision(providerKey, "healthy"),
+      revision,
+      versionToken: 3,
+    })),
+    publish: vi.fn(async (_kind, providerKey, revision) => ({
+      ...modelRevision(providerKey, "healthy"),
+      revision,
+      status: "active" as const,
+      versionToken: 3,
+    })),
   };
 }
 
@@ -194,13 +207,21 @@ function modelRevision(
   };
 }
 
-function changeControl(control: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+function changeControl(
+  control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+): void {
   const prototype =
-    control instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
+    control instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : control instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(control, value);
   control.dispatchEvent(new Event("input", { bubbles: true }));
+  if (control instanceof HTMLSelectElement) {
+    control.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 }
 
 function requiredControl<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
@@ -1464,7 +1485,7 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
-  it("自定义供应商可填写完整模型信息并保存后立即使用", async () => {
+  it("自定义供应商可填写完整模型信息并保存后立即使用（留空容量默认 128K / 16K）", async () => {
     const api = fixture();
     const container = document.createElement("div");
     document.body.append(container);
@@ -1475,92 +1496,121 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
     act(() => addProvider.click());
-    const addCustomProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "自定义供应商",
+    const customTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (item) => item.textContent?.trim() === "自定义模型 API",
     );
-    if (addCustomProvider === undefined) throw new Error("自定义供应商按钮缺失");
-    act(() => addCustomProvider.click());
+    if (customTab === undefined) throw new Error("自定义模型 API 页签缺失");
+    act(() => customTab.click());
+
     const addModel = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "手动添加模型",
     );
-    if (addModel === undefined) throw new Error("添加模型按钮缺失");
+    if (addModel === undefined) throw new Error("手动添加模型按钮缺失");
+    act(() => addModel.click());
     act(() => addModel.click());
 
-    const rows = [...container.querySelectorAll<HTMLElement>(".model-editor-row")];
+    const rows = [...container.querySelectorAll<HTMLElement>(".mc-model-row")];
     expect(rows).toHaveLength(2);
-    const defaultChoices = rows.map((row) =>
-      row.querySelector<HTMLInputElement>('input[type="radio"]'),
-    );
-    expect(defaultChoices.map((choice) => choice?.checked)).toEqual([true, false]);
     act(() => {
-      const firstInputs = rows[0]?.querySelectorAll<HTMLInputElement>(
-        'input:not([type="radio"]):not([type="checkbox"])',
-      );
-      const secondInputs = rows[1]?.querySelectorAll<HTMLInputElement>(
-        'input:not([type="radio"]):not([type="checkbox"])',
-      );
-      if (firstInputs === undefined || secondInputs === undefined) throw new Error("模型字段缺失");
-      changeControl(requiredControl(firstInputs[0], "首个模型 ID"), "model-a");
-      changeControl(requiredControl(firstInputs[1], "首个模型名称"), "Model A");
-      changeControl(requiredControl(secondInputs[0], "第二个模型 ID"), "model-b");
-      changeControl(requiredControl(secondInputs[1], "第二个模型名称"), "Model B");
-      rows[1]?.querySelector<HTMLInputElement>('input[type="radio"]')?.click();
-
-      const form = container.querySelector<HTMLFormElement>(".control-form");
-      if (form === null) throw new Error("模型表单缺失");
       changeControl(
         requiredControl(
-          form.querySelector<HTMLInputElement>('input[name="displayName"]'),
+          rows[0]?.querySelector<HTMLInputElement>('[data-mc-field$=":id"]'),
+          "首个模型 ID",
+        ),
+        "model-a",
+      );
+      changeControl(
+        requiredControl(
+          rows[0]?.querySelector<HTMLInputElement>('[data-mc-field$=":name"]'),
+          "首个模型名称",
+        ),
+        "Model A",
+      );
+      changeControl(
+        requiredControl(
+          rows[1]?.querySelector<HTMLInputElement>('[data-mc-field$=":id"]'),
+          "第二个模型 ID",
+        ),
+        "model-b",
+      );
+      changeControl(
+        requiredControl(
+          rows[1]?.querySelector<HTMLInputElement>('[data-mc-field$=":name"]'),
+          "第二个模型名称",
+        ),
+        "Model B",
+      );
+      changeControl(
+        requiredControl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="displayName"]'),
           "显示名称",
         ),
         "主模型",
       );
       changeControl(
-        requiredControl(form.querySelector<HTMLInputElement>('input[name="baseUrl"]'), "Base URL"),
+        requiredControl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="baseUrl"]'),
+          "Base URL",
+        ),
         "https://model.example.com/v1",
       );
       changeControl(
-        requiredControl(form.querySelector<HTMLInputElement>('input[name="apiKey"]'), "API Key"),
+        requiredControl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="apiKey"]'),
+          "API Key",
+        ),
         "test-provider-key",
       );
     });
-    const saveAndUse = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "保存并使用",
-    );
-    if (saveAndUse === undefined) throw new Error("保存并使用按钮缺失");
-    expect(container.querySelectorAll('form button[type="submit"]')).toHaveLength(1);
-    await act(async () => saveAndUse.click());
+    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (save === null) throw new Error("保存按钮缺失");
+    expect(save.textContent?.trim()).toBe("保存");
+    await act(async () => save.click());
     await settle();
 
     const request = vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0];
     expect(request).toEqual(
       expect.objectContaining({
         providerKey: expect.stringMatching(/^custom-/u),
-        defaultModelId: "model-b",
+        protocol: "openai-completions",
+        defaultModelId: "model-a",
         models: [
-          expect.objectContaining({ id: "model-a", enabled: true }),
-          expect.objectContaining({ id: "model-b", enabled: true }),
+          expect.objectContaining({
+            id: "model-a",
+            enabled: true,
+            contextWindow: 128_000,
+            maxTokens: 16_000,
+          }),
+          expect.objectContaining({
+            id: "model-b",
+            enabled: true,
+            contextWindow: 128_000,
+            maxTokens: 16_000,
+          }),
         ],
       }),
     );
     expect(request).not.toHaveProperty("reason");
+    expect(request).not.toHaveProperty("activate");
     expect(request?.expectedGeneration).toBe(3);
     expect(api.saveModelConfiguration).toHaveBeenCalledOnce();
     expect(api.publish).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain("变更原因");
-    expect(container.textContent).not.toContain("探测连接");
 
     act(() => root.unmount());
     container.remove();
   });
 
-  it("编辑模型复用已有密钥并保留零值并发检查，冲突后不继续使用旧配置", async () => {
+  it("编辑模型复用已有密钥并保留零值并发检查，冲突后展示刷新提示且保留编辑态", async () => {
     const api = fixture();
-    const activeModel = { ...modelRevision("deepseek", "healthy"), status: "active" as const };
+    const activeModel = {
+      ...modelRevision("deepseek", "healthy"),
+      status: "active" as const,
+    };
     vi.mocked(api.overview).mockResolvedValue({ ...overview, generation: 0, activeModel });
     vi.mocked(api.listModelProviders).mockResolvedValue([activeModel]);
     vi.mocked(api.saveModelConfiguration).mockRejectedValue(
@@ -1573,10 +1623,24 @@ describe("统一平台管理导航", () => {
     await settle();
     act(() => navigationItem(container, "模型服务").click());
     await settle();
+
+    const editButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "编辑",
+    );
+    if (editButton === undefined) throw new Error("编辑按钮缺失");
+    act(() => editButton.click());
+    expect(container.textContent).toContain("已加密保存（••••••••）");
+
+    const advToggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+      item.textContent?.includes("高级设置"),
+    );
+    if (advToggle === undefined) throw new Error("高级设置按钮缺失");
+    act(() => advToggle.click());
+
     act(() =>
       changeControl(
         requiredControl(
-          container.querySelector<HTMLInputElement>('input[name="displayName"]'),
+          container.querySelector<HTMLInputElement>('[data-mc-field="displayName"]'),
           "显示名称",
         ),
         "修改后的供应商",
@@ -1593,17 +1657,17 @@ describe("统一平台管理导航", () => {
       displayName: "修改后的供应商",
       reuseCredentialFromRevision: 1,
     });
+    expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).not.toHaveProperty("activate");
     expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).not.toHaveProperty("apiKey");
     expect(api.publish).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "配置已被更新，请刷新后重试",
-    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("并发冲突");
+    expect(container.textContent).toContain("刷新此卡片");
     expect(container.querySelector('form button[type="submit"]')).not.toBeNull();
     act(() => root.unmount());
     container.remove();
   });
 
-  it("直接展示当前使用模型和新 Run 边界，不暴露内部版本", async () => {
+  it("直接展示平台默认模型和新任务边界，不暴露内部版本", async () => {
     const api = fixture();
     const activeModel = { ...modelRevision("deepseek", "healthy"), status: "active" as const };
     vi.mocked(api.overview).mockResolvedValue({ ...overview, activeModel });
@@ -1617,25 +1681,29 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
 
-    const effectiveState = container.querySelector<HTMLElement>(".model-effective-state.active");
-    if (effectiveState === null) throw new Error("当前模型生效状态缺失");
-    expect(effectiveState.textContent).toContain("当前使用");
-    expect(effectiveState.textContent).toContain("DeepSeek / model-a");
-    expect(effectiveState.textContent).toContain("新任务使用这份配置");
-    expect(effectiveState.textContent).toContain("已经开始的任务保持不变");
-    expect(effectiveState.textContent).not.toContain("Revision");
-    expect(effectiveState.textContent).not.toContain("Generation");
+    const defaultBar = container.querySelector<HTMLElement>(".mc-default-model-bar");
+    if (defaultBar === null) throw new Error("平台默认模型状态栏缺失");
+    expect(defaultBar.textContent).toContain("平台默认模型");
+    expect(defaultBar.textContent).toContain("即选即生效");
+    expect(defaultBar.textContent).toContain("DeepSeek / Model A");
+    expect(defaultBar.textContent).toContain("新任务生效");
+    expect(defaultBar.textContent).not.toContain("Revision");
+    expect(defaultBar.textContent).not.toContain("Generation");
+    expect(defaultBar.textContent).not.toContain("版本");
 
     act(() => root.unmount());
     container.remove();
   });
 
-  it("供应商列表可直接测试和切换且不要求填写原因", async () => {
+  it("供应商列表可直接测试和通过顶部选择器切换平台默认且不要求填写原因", async () => {
     const api = fixture();
-    vi.mocked(api.listModelProviders).mockResolvedValue([
-      modelRevision("deepseek", "failed"),
-      modelRevision("openrouter", "healthy"),
-    ]);
+    const deepseek = modelRevision("deepseek", "failed");
+    const openrouter = {
+      ...modelRevision("openrouter", "healthy"),
+      status: "active" as const,
+    };
+    vi.mocked(api.overview).mockResolvedValue({ ...overview, activeModel: openrouter });
+    vi.mocked(api.listModelProviders).mockResolvedValue([deepseek, openrouter]);
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -1645,33 +1713,32 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
 
-    expect(container.querySelectorAll(".provider-settings-list article")).toHaveLength(2);
-    expect(container.querySelector(".model-editor-pane")?.textContent).not.toContain("测试配置");
+    expect(container.querySelectorAll(".mc-provider-card")).toHaveLength(2);
     expect(container.textContent).toContain("DeepSeek");
     expect(container.textContent).toContain("OpenRouter");
-    expect(container.querySelector(".control-revision")).toBeNull();
+    expect(container.textContent).toContain("上次测试失败");
+    expect(container.textContent).toContain("测试通过");
     expect(container.textContent).not.toContain("版本记录");
-    expect(container.textContent).toContain("测试失败");
-    expect(container.textContent).toContain("测试成功");
-    expect(container.textContent).not.toContain("启用此配置");
     expect(container.textContent).not.toContain("变更原因");
 
-    const deepseekRow = container.querySelector<HTMLElement>(".provider-settings-list article");
-    if (deepseekRow === null) throw new Error("DeepSeek 供应商缺失");
-    const test = [...deepseekRow.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "测试已保存配置",
+    const retest = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "重新测试",
     );
-    const activate = [...deepseekRow.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "使用",
-    );
-    if (test === undefined || activate === undefined) throw new Error("供应商快捷操作缺失");
-    await act(async () => test.click());
-    await settle();
-    await act(async () => activate.click());
+    if (retest === undefined) throw new Error("重新测试按钮缺失");
+    await act(async () => retest.click());
     await settle();
     expect(api.probe).toHaveBeenCalledWith("model-providers", "deepseek", 1, {
       expectedVersionToken: 2,
     });
+
+    const selectEl = requiredControl(
+      container.querySelector<HTMLSelectElement>('select[aria-label="选择平台默认模型"]'),
+      "平台默认模型选择器",
+    );
+    await act(async () => {
+      changeControl(selectEl, JSON.stringify(["deepseek", "model-a"]));
+    });
+    await settle();
     expect(api.publish).toHaveBeenCalledWith("model-providers", "deepseek", 1, {
       expectedVersionToken: 2,
     });
@@ -1680,7 +1747,7 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
-  it("不回显历史疑似密钥且新供应商内部标识由系统生成", async () => {
+  it("不回显历史疑似密钥并隔离操作，自定义供应商由系统生成非敏感标识", async () => {
     const secretLikeIdentifier = `sk-${"a".repeat(32)}`;
     const api = fixture();
     vi.mocked(api.listModelProviders).mockResolvedValue([
@@ -1695,32 +1762,25 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
     expect(container.textContent).not.toContain(secretLikeIdentifier);
-    expect(container.textContent).toContain("疑似密钥（已隐藏）");
+    expect(container.textContent).toContain("疑似密钥");
     expect(container.textContent).toContain("已隔离");
 
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
     act(() => addProvider.click());
-    const addCustomProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "自定义供应商",
+    const customTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (item) => item.textContent?.trim() === "自定义模型 API",
     );
-    if (addCustomProvider === undefined) throw new Error("自定义供应商按钮缺失");
-    act(() => addCustomProvider.click());
-    const providerKey = requiredControl(
-      container.querySelector<HTMLInputElement>('input[name="providerKey"]'),
-      "Provider 内部标识",
-    );
-    expect(providerKey.type).toBe("hidden");
-    expect(providerKey.value).toMatch(/^custom-/u);
-    expect(providerKey.value).not.toBe(secretLikeIdentifier);
+    if (customTab === undefined) throw new Error("自定义模型 API 页签缺失");
+    act(() => customTab.click());
     expect(container.textContent).not.toContain("Provider 内部标识");
     act(() => root.unmount());
     container.remove();
   });
 
-  it("自定义供应商可编辑模型能力字段", async () => {
+  it("自定义供应商支持展开编辑模型能力字段并选择四种原生协议", async () => {
     const api = fixture();
     const container = document.createElement("div");
     document.body.append(container);
@@ -1731,36 +1791,45 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
     act(() => addProvider.click());
-    const addCustomProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "自定义供应商",
+    const customTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (item) => item.textContent?.trim() === "自定义模型 API",
     );
-    if (addCustomProvider === undefined) throw new Error("自定义供应商按钮缺失");
-    act(() => addCustomProvider.click());
+    if (customTab === undefined) throw new Error("自定义模型 API 页签缺失");
+    act(() => customTab.click());
 
-    expect(container.querySelector<HTMLInputElement>('input[name="providerKey"]')?.type).toBe(
-      "hidden",
+    expect(container.querySelector('[data-mc-field="displayName"]')).not.toBeNull();
+    expect(container.querySelector('[data-mc-field="baseUrl"]')).not.toBeNull();
+    expect(container.querySelector('[data-mc-field="apiKey"]')).not.toBeNull();
+    const protocolSelect = container.querySelector<HTMLSelectElement>("#add-custom-protocol");
+    expect(protocolSelect).not.toBeNull();
+    expect(protocolSelect?.value).toBe("openai-completions");
+    expect(Array.from(protocolSelect?.options ?? [], (option) => option.value)).toEqual([
+      "openai-completions",
+      "openai-responses",
+      "anthropic-messages",
+      "google-generative-ai",
+    ]);
+
+    const addModel = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "手动添加模型",
     );
-    expect(container.querySelector('input[name="displayName"]')).not.toBeNull();
-    expect(container.querySelector('input[name="baseUrl"]')).not.toBeNull();
-    expect(container.querySelector('input[name="apiKey"]')).not.toBeNull();
-    expect(container.querySelector(".model-editor-row")).not.toBeNull();
+    if (addModel === undefined) throw new Error("手动添加模型按钮缺失");
+    act(() => addModel.click());
+    expect(container.querySelector(".mc-model-row.is-expanded")).not.toBeNull();
     expect(container.textContent).toContain("上下文窗口");
     expect(container.textContent).toContain("最大输出 Token");
     expect(container.textContent).toContain("图片输入");
     expect(container.textContent).toContain("推理模型");
-    expect(container.querySelector<HTMLDetailsElement>(".model-advanced-settings")?.open).toBe(
-      false,
-    );
 
     act(() => root.unmount());
     container.remove();
   });
 
-  it("内置 Provider 自动载入目录、默认全部启用并展示与提交目录参考单价", async () => {
+  it("首次空态自动展开 DeepSeek 并带入目录能力与 USD 参考单价，支持 K/M 简写保存", async () => {
     const api = fixture();
     const piModels: readonly PiModelCatalogModelDto[] = [
       {
@@ -1797,8 +1866,7 @@ describe("统一平台管理导航", () => {
         },
       },
     ];
-    const lookupPromise = Promise.resolve(piModels);
-    vi.mocked(api.findPiModelCatalogModels).mockImplementationOnce(() => lookupPromise);
+    vi.mocked(api.findPiModelCatalogModels).mockResolvedValueOnce(piModels);
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -1807,70 +1875,58 @@ describe("统一平台管理导航", () => {
 
     act(() => navigationItem(container, "模型服务").click());
     await settle();
-    const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
-    );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
-    act(() => addProvider.click());
-    expect(container.textContent).toContain("从模型目录添加");
-    const deepseek = container.querySelector<HTMLButtonElement>(".provider-catalog-grid button");
-    if (deepseek === null) throw new Error("DeepSeek Provider 缺失");
-    await act(async () => {
-      deepseek.click();
-      await lookupPromise;
-      await Promise.resolve();
-    });
 
     expect(api.findPiModelCatalogModels).toHaveBeenCalledWith({
       providerId: "deepseek",
       limit: 100,
     });
-    const rows = [...container.querySelectorAll<HTMLElement>(".model-editor-row")];
+    expect(container.textContent).toContain("首次推荐");
+    const rows = [...container.querySelectorAll<HTMLElement>(".mc-model-row")];
     expect(rows).toHaveLength(2);
-    expect(container.textContent).toContain("DeepSeek Reasoner");
-    expect(container.textContent).toContain("默认全部启用");
-    expect(rows[0]?.textContent).toContain(
-      "输入 0.14 / 输出 0.28 / 缓存 0.0028 USD/百万（参考价）",
-    );
-    expect(rows[1]?.textContent).toContain("输入 0.435 / 输出 0.87 USD/百万（参考价）");
-    expect(container.querySelector<HTMLInputElement>('input[name="providerKey"]')?.type).toBe(
-      "hidden",
-    );
-    expect(container.textContent).not.toContain("Provider 内部标识");
+    // 默认折叠为单行摘要并显示参考单价
+    expect(container.querySelectorAll(".mc-model-row-body")).toHaveLength(0);
+    expect(rows[0]?.textContent).toContain("128K · $0.14");
+    expect(rows[1]?.textContent).toContain("128K · $0.435");
     expect(container.textContent).not.toContain("变更原因");
 
+    // 展开首行并用 256K 简写修改上下文窗口
+    const expandFirst = rows[0]?.querySelector<HTMLButtonElement>(".mc-model-row-trigger");
+    if (expandFirst === null || expandFirst === undefined) throw new Error("展开触发器缺失");
+    act(() => expandFirst.click());
     act(() => {
-      rows[1]?.querySelector<HTMLInputElement>('input[type="radio"]')?.click();
-      const firstContextWindow =
-        rows[0]?.querySelectorAll<HTMLInputElement>('input[type="number"]')[0];
-      changeControl(requiredControl(firstContextWindow, "上下文窗口"), "256000");
       changeControl(
         requiredControl(
-          container.querySelector<HTMLInputElement>('input[name="apiKey"]'),
+          rows[0]?.querySelector<HTMLInputElement>('[data-mc-field$=":contextWindow"]'),
+          "上下文窗口",
+        ),
+        "256K",
+      );
+      changeControl(
+        requiredControl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="apiKey"]'),
           "API Key",
         ),
         "test-deepseek-key",
       );
     });
-    const saveAndUse = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "保存并使用",
-    );
-    if (saveAndUse === undefined) throw new Error("保存并使用按钮缺失");
-    expect(container.querySelectorAll('form button[type="submit"]')).toHaveLength(1);
-    await act(async () => saveAndUse.click());
+    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (save === null) throw new Error("保存按钮缺失");
+    await act(async () => save.click());
     await settle();
 
     const request = vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0];
     expect(request).toEqual(
       expect.objectContaining({
         providerKey: "deepseek",
+        protocol: "openai-completions",
         apiKey: "test-deepseek-key",
-        defaultModelId: "deepseek-reasoner",
+        defaultModelId: "deepseek-chat",
         models: [
           expect.objectContaining({
             id: "deepseek-chat",
             enabled: true,
             contextWindow: 256_000,
+            maxTokens: 8_192,
             pricing: {
               currency: "USD",
               inputPerMillion: 0.14,
@@ -1891,6 +1947,7 @@ describe("统一平台管理导航", () => {
       }),
     );
     expect(request).not.toHaveProperty("reason");
+    expect(request).not.toHaveProperty("activate");
     expect(request?.expectedGeneration).toBe(3);
     expect(api.publish).not.toHaveBeenCalled();
 
@@ -1898,9 +1955,20 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
-  it("大目录默认折叠全部编辑卡片、可单行展开并保留单价与启用状态，且可手动停用非默认模型", async () => {
+  it("大目录支持按需搜索勾选弹窗、折叠模型行并可单独停用模型", async () => {
     const api = fixture();
+    const existing = { ...modelRevision("deepseek", "healthy"), status: "active" as const };
+    vi.mocked(api.overview).mockResolvedValue({ ...overview, activeModel: existing });
+    vi.mocked(api.listModelProviders).mockResolvedValue([existing]);
     vi.mocked(api.listPiModelCatalogProviders).mockResolvedValue([
+      {
+        providerId: "deepseek",
+        displayName: "DeepSeek",
+        protocol: "openai-completions",
+        protocols: ["openai-completions"],
+        baseUrl: "https://api.deepseek.com",
+        modelCount: 2,
+      },
       {
         providerId: "openrouter",
         displayName: "OpenRouter",
@@ -1924,8 +1992,7 @@ describe("统一平台管理导航", () => {
         ? { pricing: { currency: "USD", inputPerMillion: 1.5, outputPerMillion: 3 } }
         : {}),
     }));
-    const lookupPromise = Promise.resolve(bigCatalog);
-    vi.mocked(api.findPiModelCatalogModels).mockImplementationOnce(() => lookupPromise);
+    vi.mocked(api.findPiModelCatalogModels).mockResolvedValueOnce(bigCatalog);
 
     const container = document.createElement("div");
     document.body.append(container);
@@ -1936,55 +2003,59 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
     act(() => addProvider.click());
-    const openrouter = container.querySelector<HTMLButtonElement>(".provider-catalog-grid button");
-    if (openrouter === null) throw new Error("OpenRouter 按钮缺失");
-    await act(async () => {
-      openrouter.click();
-      await lookupPromise;
-      await Promise.resolve();
-    });
+    const openrouter = [...container.querySelectorAll<HTMLButtonElement>(".mc-catalog-item")].find(
+      (item) => item.textContent?.includes("OpenRouter"),
+    );
+    if (openrouter === undefined) throw new Error("OpenRouter 按钮缺失");
+    await act(async () => openrouter.click());
+    await settle();
 
-    const rows = [...container.querySelectorAll<HTMLElement>(".model-editor-row")];
+    // 大目录自动打开可搜索勾选弹窗
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("从 OpenRouter 目录勾选模型（共 276 个）");
+    const selectAll = [...(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (item) => item.textContent?.trim() === "全选当前",
+    );
+    if (selectAll === undefined) throw new Error("全选当前按钮缺失");
+    act(() => selectAll.click());
+    const apply = [...(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((item) =>
+      item.textContent?.includes("更新列表（25）"),
+    );
+    if (apply === undefined) throw new Error("更新列表按钮缺失");
+    act(() => apply.click());
+
+    const rows = [...container.querySelectorAll<HTMLElement>(".mc-model-row")];
     expect(rows).toHaveLength(25);
-    expect(container.querySelectorAll(".model-identity-fields")).toHaveLength(0);
-    expect(container.textContent).toContain("该目录共 276 个兼容模型，已载入前 25 个");
-    expect(rows[0]?.textContent).toContain("输入 1.5 / 输出 3 USD/百万（参考价）");
+    expect(container.querySelectorAll(".mc-model-row-body")).toHaveLength(0);
+    expect(rows[0]?.textContent).toContain("128K · $1.5");
 
-    // 单行展开只展开当前行。
-    const expandFirst = rows[0]?.querySelector<HTMLButtonElement>(
-      'button[aria-label="展开模型 1"]',
+    // 停用第 2 个模型；新增备用供应商保存后通过 publish 保持原平台默认不变
+    const secondSwitch = rows[1]?.querySelector<HTMLInputElement>(
+      'input[aria-label="启用模型 vendor/model-2"]',
     );
-    if (expandFirst === null || expandFirst === undefined) throw new Error("展开按钮缺失");
-    act(() => expandFirst.click());
-    expect(container.querySelectorAll(".model-identity-fields")).toHaveLength(1);
-
-    // 停用第 2 个非默认模型，其余保持启用。
-    const secondEnabled = rows[1]?.querySelector<HTMLInputElement>(
-      'input[aria-label="模型 2 启用"]',
-    );
-    if (secondEnabled === null || secondEnabled === undefined) throw new Error("启用开关缺失");
-    act(() => secondEnabled.click());
-
-    // 折叠状态下直接保存，仍完整提交所有模型。
+    if (secondSwitch === null || secondSwitch === undefined) throw new Error("启用开关缺失");
+    act(() => secondSwitch.click());
     act(() => {
       changeControl(
         requiredControl(
-          container.querySelector<HTMLInputElement>('input[name="apiKey"]'),
+          container.querySelector<HTMLInputElement>('[data-mc-field="apiKey"]'),
           "API Key",
         ),
         "test-openrouter-key",
       );
     });
-    const saveAndUse = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
-    if (saveAndUse === null) throw new Error("保存按钮缺失");
-    await act(async () => saveAndUse.click());
+    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (save === null) throw new Error("保存按钮缺失");
+    await act(async () => save.click());
     await settle();
 
     const request = vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0];
+    expect(request).not.toHaveProperty("activate");
+    expect(request?.protocol).toBe("openai-completions");
     expect(request?.models).toHaveLength(25);
     expect(request?.models[0]).toMatchObject({
       id: "vendor/model-1",
@@ -1993,6 +2064,9 @@ describe("统一平台管理导航", () => {
     });
     expect(request?.models[1]).toMatchObject({ id: "vendor/model-2", enabled: false });
     expect(request?.models[2]).toMatchObject({ id: "vendor/model-3", enabled: true });
+    expect(api.publish).toHaveBeenCalledWith("model-providers", "deepseek", 1, {
+      expectedVersionToken: 2,
+    });
 
     act(() => root.unmount());
     container.remove();
@@ -2000,15 +2074,22 @@ describe("统一平台管理导航", () => {
 
   it("测试连接失败时展示具体错误原因并刷新供应商列表", async () => {
     const api = fixture();
-    vi.mocked(api.listModelProviders).mockResolvedValue([modelRevision("deepseek", "untested")]);
-    vi.mocked(api.probe).mockRejectedValueOnce(
-      new AdminApiError(
+    let probed = false;
+    vi.mocked(api.listModelProviders).mockImplementation(async () => [
+      {
+        ...modelRevision("deepseek", probed ? "failed" : "untested"),
+        versionToken: probed ? 3 : 2,
+      },
+    ]);
+    vi.mocked(api.probe).mockImplementationOnce(async () => {
+      probed = true;
+      throw new AdminApiError(
         "模型连接测试失败：HTTP 401（API Key 无效或未授权）：Incorrect API key",
         503,
         true,
         "DEPENDENCY_UNAVAILABLE",
-      ),
-    );
+      );
+    });
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -2020,7 +2101,7 @@ describe("统一平台管理导航", () => {
     const beforeCalls = vi.mocked(api.listModelProviders).mock.calls.length;
     const beforeOverviewCalls = vi.mocked(api.overview).mock.calls.length;
     const testButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "测试已保存配置",
+      (item) => item.textContent?.trim() === "测试连接",
     );
     if (testButton === undefined) throw new Error("测试按钮缺失");
     await act(async () => testButton.click());
@@ -2053,25 +2134,25 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
     act(() => addProvider.click());
-    expect(container.textContent).toContain("1 个");
+    expect(container.querySelectorAll(".mc-catalog-item")).toHaveLength(1);
 
     await act(async () => {
       resolveInitialOverview?.(overview);
       await initialOverview;
     });
     await settle();
-    expect(container.textContent).toContain("1 个");
+    expect(container.querySelectorAll(".mc-catalog-item")).toHaveLength(1);
     expect(container.textContent).toContain("DeepSeek");
 
     act(() => root.unmount());
     container.remove();
   });
 
-  it("控制 API 暂不可用时仍可查看模型目录表单", async () => {
+  it("控制 API 暂不可用时仍可查看模型目录表单且禁止保存", async () => {
     const api: AdminControlApiContract = {
       ...fixture(),
       overview: vi.fn(async () => {
@@ -2090,27 +2171,25 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "模型服务").click());
     await settle();
 
-    const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "添加供应商",
-    );
-    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
-    act(() => addProvider.click());
-    expect(container.textContent).toContain("DeepSeek");
-    expect(container.textContent).toContain("32 个");
     expect(container.textContent).toContain("无法确认当前实际使用的模型");
     expect(container.textContent).toContain("暂时无法读取或保存模型配置");
-
-    const addCustomProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "自定义供应商",
+    const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "添加模型供应商",
     );
-    if (addCustomProvider === undefined) throw new Error("自定义供应商按钮缺失");
-    act(() => addCustomProvider.click());
+    if (addProvider === undefined) throw new Error("添加模型供应商按钮缺失");
+    act(() => addProvider.click());
+    expect(container.textContent).toContain("DeepSeek");
+    expect(container.querySelectorAll(".mc-catalog-item")).toHaveLength(32);
 
-    expect(container.querySelector(".model-catalog-editor")).not.toBeNull();
+    const customTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (item) => item.textContent?.trim() === "自定义模型 API",
+    );
+    if (customTab === undefined) throw new Error("自定义模型 API 页签缺失");
+    act(() => customTab.click());
+
     expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled).toBe(
       true,
     );
-    expect(container.textContent).toContain("操作未完成");
 
     act(() => root.unmount());
     container.remove();
@@ -2355,9 +2434,9 @@ describe("统一平台管理导航", () => {
 
     // 在模型服务执行测试连接：仅刷新 overview 与 model-providers 各一次，不二次拉取也不重拉模型目录。
     const probeButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent?.trim() === "测试已保存配置",
+      (item) => item.textContent?.trim() === "测试连接",
     );
-    if (probeButton === undefined) throw new Error("测试已保存配置按钮缺失");
+    if (probeButton === undefined) throw new Error("测试连接按钮缺失");
     await act(async () => probeButton.click());
     await settle();
 
@@ -2536,8 +2615,8 @@ describe("统一平台管理导航", () => {
       act(() => navigationItem(retryContainer, "模型服务").click());
       await settle();
       expect(vi.mocked(retryApi.overview)).toHaveBeenCalledTimes(failedOverviewCalls + 1);
-      expect(retryContainer.querySelector(".error-banner")).toBeNull();
-      expect(retryContainer.textContent).toContain("当前使用部署配置");
+      expect(retryContainer.querySelector(".mc-inline-alert")).toBeNull();
+      expect(retryContainer.textContent).toContain("新任务将暂用部署配置");
 
       act(() => retryRoot.unmount());
       retryContainer.remove();
@@ -2562,12 +2641,17 @@ describe("统一平台管理导航", () => {
 
     act(() => navigationItem(container, "模型服务").click());
     await settle();
+    const edit = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "编辑",
+    );
+    if (edit === undefined) throw new Error("编辑按钮缺失");
+    act(() => edit.click());
     const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
     if (save === null) throw new Error("模型保存按钮缺失");
     await act(async () => save.click());
     await settle();
-    expect(container.querySelector(".error-banner")?.textContent).toContain(
-      "配置已被更新，请刷新后重试",
+    expect(container.querySelector(".mc-inline-alert.is-warning")?.textContent).toContain(
+      "并发冲突",
     );
 
     act(() => navigationItem(container, "概览驾驶舱").click());
@@ -2580,10 +2664,10 @@ describe("统一平台管理导航", () => {
 
     act(() => navigationItem(container, "模型服务").click());
     await waitForAssertion(() =>
-      expect(container.querySelector('form button[type="submit"]')).not.toBeNull(),
+      expect(container.querySelector(".mc-default-model-bar")).not.toBeNull(),
     );
     await settle();
-    expect(container.querySelector(".error-banner")).toBeNull();
+    expect(container.querySelector(".mc-inline-alert")).toBeNull();
 
     act(() => root.unmount());
     container.remove();

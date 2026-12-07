@@ -1,4 +1,5 @@
 import { parseEnv } from "node:util";
+import { parseProductionPostgresTransport } from "../runtime-ts/packages/process-runtime/src/production-postgres-transport.ts";
 import {
   validateExternalToolsPrivateAddressesExample,
   validateOtelEnvironmentExample,
@@ -147,8 +148,7 @@ export const optionalProductionEnvironmentKeys = Object.freeze([
   "EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES",
 ]);
 
-const secretKeys = new Set([
-  "INSTALLATION_SETUP_TOKEN",
+const databaseUrlKeys = new Set([
   "DATABASE_URL",
   "DATABASE_WORKER_COORDINATOR_URL",
   "DATABASE_TRAJECTORY_DIRECTORY_URL",
@@ -156,6 +156,11 @@ const secretKeys = new Set([
   "WEBHOOK_DISPATCHER_DATABASE_URL",
   "SKILL_PUBLISHER_DATABASE_URL",
   "ADMIN_CONTROL_DATABASE_URL",
+]);
+
+const secretKeys = new Set([
+  ...databaseUrlKeys,
+  "INSTALLATION_SETUP_TOKEN",
   "THREAD_CURSOR_SIGNING_KEYS",
   "BETTER_AUTH_SECRET",
   "API_JWT_SIGNING_KEYS",
@@ -202,15 +207,7 @@ function parseLines(source) {
 }
 
 function obviousPlaceholder(key, value) {
-  if (
-    key === "DATABASE_URL" ||
-    key === "DATABASE_WORKER_COORDINATOR_URL" ||
-    key === "DATABASE_TRAJECTORY_DIRECTORY_URL" ||
-    key === "DATABASE_TEAM_COORDINATOR_URL" ||
-    key === "WEBHOOK_DISPATCHER_DATABASE_URL" ||
-    key === "SKILL_PUBLISHER_DATABASE_URL" ||
-    key === "ADMIN_CONTROL_DATABASE_URL"
-  ) {
+  if (databaseUrlKeys.has(key)) {
     try {
       return new URL(value).password.startsWith("replace-");
     } catch {
@@ -260,6 +257,15 @@ export function validateProductionEnvironmentExample(source) {
   issues.push(...validateOtelEnvironmentExample(values));
   issues.push(...validateS3EnvironmentExample(values));
   issues.push(...validateExternalToolsPrivateAddressesExample(values));
+  for (const key of databaseUrlKeys) {
+    const value = values.get(key);
+    if (value === undefined) continue;
+    try {
+      parseProductionPostgresTransport(value);
+    } catch {
+      issues.push(`生产样例数据库 URL 不符合 TLS 契约：${key}`);
+    }
+  }
   for (const key of secretKeys) {
     const value = values.get(key);
     if (

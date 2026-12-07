@@ -75,6 +75,8 @@ services:
     restart: "no"
     env_file:
       - ${HOOX_DEMO_ROOT:-/opt/hoox-demo}/shared/migration.env
+    environment:
+      RUNTIME_ENV: development
     command: ["node", "runtime-ts/packages/persistence/dist/cli.js", "up"]
     depends_on:
       postgres:

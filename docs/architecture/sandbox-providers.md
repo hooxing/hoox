@@ -57,7 +57,7 @@ Thread 的 AGS TTL 到期按销毁处理，不承诺自动暂停或自动恢复�
 ### 接入与验收
 
 1. 在腾讯云目标地域创建 API Key 和兼容 E2B 的沙箱工具，模板包含上述执行依赖。腾讯云模板名、启动命令、健康检查和执行用户须在目标环境验证。
-2. 执行 `pnpm db:setup` 应用 Provider 身份迁移；配置 `SANDBOX_ENABLED_PROVIDERS` 包含 `tencent-ags`，按需设置 `SANDBOX_DEFAULT_PROVIDER=tencent-ags`。Worker 与 Scheduler 同步部署，旧 Provider 保持启用直到其存量清理完成。
+2. 按目标环境执行[开发数据库迁移](../development.md#postgresql-bootstrap-与迁移)或[生产数据库迁移](../operations/production-readiness.md#评测角色升级)；配置 `SANDBOX_ENABLED_PROVIDERS` 包含 `tencent-ags`，按需设置 `SANDBOX_DEFAULT_PROVIDER=tencent-ags`。Worker 与 Scheduler 同步部署，旧 Provider 保持启用直到其存量清理完成。
 3. 在受控环境执行 `pnpm test:tencent-ags:real`，验证 create、command、files、inspect、pause、connect 和 kill，并检查恢复后文件仍可读取。
 4. 生产启用前验证：运行中 connect 是否延长实际 TTL；长任务跨 TTL；创建响应丢失后的 metadata 保存与过滤；暂停配额和恢复失败；附件、历史、技能快照及文档交付；Worker 重启与 Scheduler 回收。
 

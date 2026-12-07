@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import { quickstartProjectName } from "./quickstart-project.mjs";
 
 const REDACTION_MASK = "***";
@@ -451,9 +452,12 @@ async function main() {
     ]);
     // 一次性完成全工作区构建，后续角色预置、迁移与 dev:up --skip-build 直接复用本次产物，避免重复编译。
     await run("corepack", ["pnpm", "build"]);
-    await run(process.execPath, [
-      "runtime-ts/packages/persistence/dist/database-role-bootstrap-cli.js",
-    ]);
+    const databaseCommandOptions = { env: { ...process.env, ...parseEnv(output) } };
+    await run(
+      process.execPath,
+      ["runtime-ts/packages/persistence/dist/database-role-bootstrap-cli.js"],
+      databaseCommandOptions,
+    );
     await run("docker", [
       "compose",
       "--project-name",
@@ -473,7 +477,11 @@ async function main() {
       "--command",
       "CREATE SCHEMA agent_runtime AUTHORIZATION agent_runtime_migrator_local;",
     ]);
-    await run(process.execPath, ["runtime-ts/packages/persistence/dist/cli.js", "up"]);
+    await run(
+      process.execPath,
+      ["runtime-ts/packages/persistence/dist/cli.js", "up"],
+      databaseCommandOptions,
+    );
     console.log("启动 API、Web、后台、Worker 与 Scheduler。");
     await run("corepack", ["pnpm", "dev:up", "--skip-build", "--no-browser"], {
       env: { ...process.env, HOOX_QUICKSTART_DIAGNOSTICS: "true" },

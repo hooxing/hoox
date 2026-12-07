@@ -240,7 +240,7 @@ corepack pnpm security:audit:production
 4. 确认常驻服务角色都不是数据库、Schema、表、序列或 routine owner；Migrator 不是数据库 owner，且只拥有配置的业务 Schema；
 5. 分别写入本机忽略文件中的 `DATABASE_BOOTSTRAP_URL`、`MIGRATION_DATABASE_URL`、`DATABASE_URL`、`DATABASE_WORKER_COORDINATOR_URL`、`DATABASE_TEAM_COORDINATOR_URL`、`SKILL_PUBLISHER_DATABASE_URL`、`ADMIN_CONTROL_DATABASE_URL`、`WEBHOOK_DISPATCHER_DATABASE_URL`、`DATABASE_TRAJECTORY_DIRECTORY_URL`、各数据库角色名与 `DATABASE_SCHEMA`。Bootstrap/Migration URL 只用于本地权限集成测试或受控运维；Worker 常驻进程只接收 Runtime 与 Worker Coordinator 两个受限连接，API 只把 Team Coordinator 连接交给团队协作 Repository。
 
-开发数据库完成上述一次性边界后，`pnpm db:roles:bootstrap` 使用 `DATABASE_BOOTSTRAP_URL` 和各应用连接中的密码，创建当前数据库缺失的登录角色并授予目标数据库 `CONNECT`，同时补齐派生的评测角色与缺失成员关系，不新增环境变量。命令以数据库级 advisory transaction lock 串行化并验证 Database Admin 同时拥有当前数据库和角色管理能力；它不会修改已存在角色的密码、属性或 ownership，也不会覆盖已有成员关系的授权选项、创建或转移 Schema。已有角色跨库复用或评测角色安全边界不符时，整个补齐事务失败回滚。`pnpm db:setup` 串行执行角色补齐与向上迁移，供两台开发机拉取新增角色契约后各自在本机运行；production 禁止使用该本地补齐命令，Demo 发布预置通过既有运维步骤自动补齐评测角色。
+开发数据库完成上述一次性边界后，`pnpm db:roles:bootstrap` 使用 `DATABASE_BOOTSTRAP_URL` 和各应用连接中的密码，创建当前数据库缺失的登录角色并授予目标数据库 `CONNECT`，同时补齐派生的评测角色与缺失成员关系，不新增环境变量。命令以数据库级 advisory transaction lock 串行化并验证 Database Admin 同时拥有当前数据库和角色管理能力；它不会修改已存在角色的密码、属性或 ownership，也不会覆盖已有成员关系的授权选项、创建或转移 Schema。已有角色跨库复用或评测角色安全边界不符时，整个补齐事务失败回滚。`pnpm db:setup` 串行执行角色补齐与向上迁移，供两台开发机拉取新增角色契约后各自在本机运行；该本地补齐命令只接受显式注入的 `RUNTIME_ENV=development`，Demo 发布预置通过既有运维步骤自动补齐评测角色。
 
 评测角色创建要求受控 PostgreSQL 超级用户，避免 PostgreSQL 17 为仅持有 `CREATEROLE` 的创建者自动授予额外 ADMIN 成员关系；不得给 Runtime 或 Migrator 增加 `CREATEROLE`。生产升级使用独立的 `pnpm db:evaluation-role:bootstrap` 入口预置角色，不运行开发角色补齐命令，执行顺序与失败重试见[生产评测角色升级](../operations/production-readiness.md#评测角色升级)。
 

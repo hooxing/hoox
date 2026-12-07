@@ -54,9 +54,9 @@ describe("数据库角色 bootstrap 配置", () => {
     ).toThrow("ADMIN_CONTROL_DATABASE_URL 用户名必须与 DATABASE_ADMIN_CONTROL_ROLE 一致");
   });
 
-  it("production 环境禁止使用本地补齐命令", () => {
+  it.each(["production", "test", undefined])("RUNTIME_ENV=%s 时禁止本地补齐", (mode) => {
     expect(() =>
-      readDatabaseRoleBootstrapConfiguration({ ...baseEnvironment, RUNTIME_ENV: "production" }),
-    ).toThrow("生产环境禁止使用本地数据库角色 bootstrap 命令");
+      readDatabaseRoleBootstrapConfiguration({ ...baseEnvironment, RUNTIME_ENV: mode }),
+    ).toThrow("本地数据库角色 bootstrap 命令只允许 development 环境");
   });
 });

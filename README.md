@@ -101,7 +101,7 @@ flowchart LR
 
 - **端口冲突：** 启动器会报告冲突端口且不会杀进程。停止你确认属于自己的占用服务后重试；不要为了启动而关闭现有 PostgreSQL、MinIO 或 SeaweedFS。
 - **Docker 未就绪：** 启动 Docker Desktop/Engine，确认 `docker compose version` 可用后重试。
-- **迁移失败：** 查看终端错误，确认 `.env` 未被手工改坏；修正原因后可执行 `corepack pnpm db:migrate:up` 重试迁移；若角色 bootstrap 尚未完成，再执行 `corepack pnpm db:roles:bootstrap`。不要修改已执行迁移或手工改 checksum。
+- **迁移失败：** 查看终端错误并确认数据库配置，按[开发数据库步骤](docs/development.md#postgresql-bootstrap-与迁移)显式选择开发模式后重试。不要修改已执行迁移或手工改 checksum。
 - **模型无响应：** 检查后台 Provider 的 endpoint、模型 ID、Key 和网络连通性；Key 不应写入仓库或日志。
 - **Sandbox/文件失败：** 在后台 Sandbox 设置中核对 Provider 与凭据。无 Sandbox 时可进行普通文本对话，但不能完成沙箱文件生成与交付。
 - **如何安全清理：** 执行 `corepack pnpm quickstart:clean`。命令会列出本次所有权标记匹配的容器和卷，输入 `yes` 后才删除；同名 project 中没有本次标记的资源会保留。此操作会永久删除本次 PostgreSQL/MinIO 数据；需要保留数据时不要确认。最后可自行备份或删除本机 `.env`。

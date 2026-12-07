@@ -1,15 +1,19 @@
 import { Pool } from "pg";
+import {
+  loadDatabaseCliEnvironment,
+  resolveDatabaseCliTransport,
+} from "./database-cli-environment.js";
 import { PersistenceError } from "./errors.js";
 import { bootstrapEvaluationRole } from "./evaluation-role.js";
 
-const bootstrapUrl = process.env.DATABASE_BOOTSTRAP_URL;
-const runtimeRole = process.env.DATABASE_RUNTIME_ROLE;
-
 try {
+  const environment = await loadDatabaseCliEnvironment(process.env);
+  const bootstrapUrl = environment.DATABASE_BOOTSTRAP_URL;
+  const runtimeRole = environment.DATABASE_RUNTIME_ROLE;
   if (!bootstrapUrl) throw new TypeError("缺少 DATABASE_BOOTSTRAP_URL");
   if (!runtimeRole) throw new TypeError("缺少 DATABASE_RUNTIME_ROLE");
   const pool = new Pool({
-    connectionString: bootstrapUrl,
+    ...resolveDatabaseCliTransport(environment.RUNTIME_ENV, bootstrapUrl, "DATABASE_BOOTSTRAP_URL"),
     application_name: "hoox-evaluation-role-bootstrap",
     max: 1,
   });

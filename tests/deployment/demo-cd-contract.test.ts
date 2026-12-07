@@ -6,6 +6,12 @@ function source(path: string): string {
 }
 
 describe("Demo 持续部署契约", () => {
+  it("Demo 迁移入口显式选择开发模式以使用 Compose 内的 PostgreSQL", () => {
+    const compose = source("deploy/demo/docker-compose.yml");
+    const migrate = compose.match(/^  migrate:\n(?:^ {4}[^\n]*\n|^ {6}[^\n]*\n)*/mu)?.[0];
+    expect(migrate).toContain("RUNTIME_ENV: development");
+  });
+
   it("pipefail 下不把命令输出直接管道给 grep -q，避免 SIGPIPE 使判断随机失败", () => {
     const script = source("deploy/demo/remote-deploy.sh");
     expect(script).toContain("set -euo pipefail");

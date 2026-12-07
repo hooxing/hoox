@@ -216,7 +216,7 @@ async function createLegacyDatabase(options: {
 
   const runMigrateCli = () => {
     const result = spawnSync(process.execPath, [migrationCliScript, "up"], {
-      env: roleEnv(),
+      env: { ...roleEnv(), RUNTIME_ENV: "development" },
       encoding: "utf8",
     });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };

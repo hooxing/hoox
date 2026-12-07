@@ -1,6 +1,6 @@
 # 开发协作约束
 
-贡献流程、提交与验证要求见[贡献指南](CONTRIBUTING.md)，架构约束见[架构文档](docs/architecture/README.md)。
+贡献流程、提交与验证要求见[贡献指南](CONTRIBUTING.md)，架构约束见[架构概览](docs/architecture/overview.md)。
 
 ## 文档与注释
 

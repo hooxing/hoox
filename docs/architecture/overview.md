@@ -1,14 +1,14 @@
-# 架构总览
+# 架构概览
 
-Hoox 将 Agent 视为一个需要可靠调度、持久事实、受控外部能力和明确交付语义的系统。模型负责推理，Runtime 负责身份、顺序、状态、恢复、工具授权和数据边界。
+Hoox 将 Agent 视为需要可靠调度、持久事实、受控外部能力与明确交付语义的系统：模型负责推理，Runtime 负责身份、顺序、状态、恢复、工具授权与多租户隔离。
 
 ## 系统上下文
 
 ```mermaid
 flowchart TB
-    Client["Web / API Client"] --> API["Hoox API"]
-    API --> PG[("PostgreSQL")]
-    API --> Object[("S3-compatible Storage")]
+    Client["Web / 嵌入组件 / API Client"] --> API["Hoox API"]
+    API --> PG[("PostgreSQL 17")]
+    API --> Object[("S3 / MinIO / OSS")]
 
     Scheduler["Scheduler"] --> PG
     Scheduler --> SandboxControl["Sandbox Provider"]
@@ -25,7 +25,7 @@ flowchart TB
     Admin --> Object
 ```
 
-PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob；Sandbox Provider 提供隔离执行环境；模型 Provider 只负责模型请求。外部系统的成功响应不会自动成为业务事实，Runtime 必须通过事务、幂等键、租约和恢复协议收敛结果。
+PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob 与逻辑运行轨迹；Sandbox Provider（E2B、CubeSandbox、腾讯云 AGS）提供隔离执行环境；模型 Provider 仅处理 OpenAI 兼容推理请求。外部系统的成功响应不会自动成为业务事实，必须经事务、幂等键、租约与恢复协议收敛。
 
 ## 核心领域关系
 
@@ -37,35 +37,21 @@ flowchart LR
     Run --> Attempt["ExecutionAttempt"]
     Thread --> Workspace
     Workspace --> Revision["WorkspaceRevision"]
-    Thread --> SandboxSession["SandboxSession（持久化记录）"]
+    Thread --> SandboxSession["SandboxSession"]
     Resource --> ResourceVersion
-    Run --> Artifact["Artifact（artifact 包发布记录）"]
+    Run --> Artifact
     Artifact --> ResourceVersion
 ```
 
-`SandboxSession` 与 `Artifact` 的状态机不在 `@hoox/domain` 中：Sandbox 会话由持久化层维护，Artifact 发布由 `@hoox/artifact` 维护。
+- **Tenant 与 Membership**：隔离与授权边界。认证只证明 User 身份，Runtime 必须从 PostgreSQL Membership 重建 `TenantScope`；客户端声明不能替代成员关系，跨 Tenant 越权与不存在统一返回 `NOT_FOUND`。
+- **Thread、Run 与 ExecutionAttempt**：Thread 是连续对话与 Workspace 的所有权根；Run 表示一次用户意图（新建时固定 Agent 不可变 Revision 快照，后续发布不影响在途任务）；ExecutionAttempt 表示一次实际领取与执行。终态不可逆，修正通过新 Attempt、新版本或新 Artifact 表达。
+- **Workspace、Resource 与 Artifact**：Workspace 是 Thread 私有、以 Revision 推进的不可变工作目录；Resource 是可跨 Thread 发现与导入的不可变版本；Artifact 是 Agent 显式发布给用户的最终交付物，绑定已验证的资源与 Blob 身份（`SandboxSession` 状态由 `@hoox/persistence` 维护，`Artifact` 发布由 `@hoox/artifact` 维护）。
 
-### Tenant 与 Membership
-
-Tenant 是隔离边界。认证只证明 User 身份，Runtime 必须从 PostgreSQL Membership 重建 TenantScope；客户端声明不能替代成员关系。公开错误不会泄漏跨 Tenant 实体是否存在。
-
-### Thread 与 Run
-
-Thread 是连续对话和文件工作区的所有权根。Run 表示一次待执行意图，ExecutionAttempt 表示一次实际领取和执行。Thread 事实可以跨 Run 重建上下文，Run 的终态不能被静默恢复为运行中。
-
-### Workspace、Resource 与 Artifact
-
-- Workspace 是 Thread 私有工作区，以 Revision 保存不可变结果。
-- Resource 是可跨 Thread 发现和导入的不可变版本。
-- Artifact 是 Agent 主动发布给用户的最终交付物，只能绑定已经验证的资源和 Blob 身份。
-
-这种分离避免把沙箱临时文件、长期资源和用户交付物混为一谈。
-
-## 一次 Run 的主要链路
+## Run 执行与恢复
 
 ```mermaid
 sequenceDiagram
-    participant U as 用户
+    participant U as 用户 / 客户端
     participant A as API
     participant P as PostgreSQL
     participant W as Worker
@@ -73,95 +59,96 @@ sequenceDiagram
     participant T as Tool Router
     participant S as Sandbox / S3
 
-    U->>A: 创建输入或 Run
+    U->>A: 提交输入或创建 Run
     A->>P: 事务写入输入、Run 与 Dispatch Outbox
-    W->>P: 领取 Run、创建 Attempt 与租约
-    W->>P: 重建 Thread Context 和 Workspace 基线
-    W->>M: 发起模型流式请求
+    W->>P: 领取 Run、创建 Attempt 与双租约
+    W->>P: 重建 Thread Context 与 Workspace 基线
+    W->>M: 发起流式模型请求
     M-->>W: 文本或工具调用
     W->>T: 校验能力并路由工具
     T->>S: 执行受控外部操作
-    T-->>W: 返回规范化观察
-    W->>P: 持久化事件、投影与副作用事实
+    T-->>W: 返回规范化观察 / 受控回执
+    W->>P: SERIALIZABLE 事务持久化事件、Outbox 与副作用事实
     W->>P: 提交 Workspace / Artifact / Run 终态
-    A-->>U: 读取事件与交付物
+    A-->>U: 读取事件（分页 / SSE）与交付物
 ```
 
-## Run 调度并发边界
+- **租约与 fencing**：领取同时建立 ExecutionAttempt、Run 租约与 Workspace 租约（统一使用数据库时钟）；失去所有权的 Worker 不能继续提交，过期 Attempt 由恢复协调器收敛。
+- **显式幂等与未知结果**：相同 `Idempotency-Key` 仅接受相同请求摘要，不同载荷返回 `409 CONFLICT`。数据库或外部工具提交结果未知时，API 返回不可重试的 `TRANSACTION_OUTCOME_UNKNOWN`（`retryable: false`），调用方须先查询结果而非盲目重放；Session 重建时仅恢复受控工具回执，外部副作用按 `callId` 与一次性 permit 防止重复执行。
+- **Prompt 字节稳定**：相同能力配置下，system prompt、developer/harness prompt 与工具 Schema 必须字节稳定，不得注入用户、Thread、Run、附件等请求级动态数据；请求级事实放入最新 user turn 的结构化内容或可按需读取的持久资源。
 
-Agent Worker 使用有界并发而不是“单任务串行”或无限异步启动：
+## 调度并发与持久化边界
 
-- 同一 Thread 最多执行一个 Run，保护消息顺序、Thread Context 和 Workspace head；
-- 单 Worker 最大在途 Run 由已发布运行设置控制，默认 `20`；
-- 单用户在同一 Tenant 内最大在途 Run 由已发布运行设置控制，默认 `2`；
-- 不设置固定 Tenant 最大运行数，Tenant 实际并发由活跃用户槽位和 Worker 总槽共同决定；
-- 用户和 Thread 槽位由 PostgreSQL 在 Tenant RLS 短事务中统一占用，多 Worker 不依赖各自的内存计数；
-- 调低上限不会取消在途 Run，只会停止领取新 dispatch，直到活跃数自然回落。
+- **有界并发**：同一 Thread 最多执行 1 个 Run；单 Worker 默认最多 20 个在途 Run，单用户在同一 Tenant 内默认最多 2 个在途 Run（可在后台「运行设置」调整）；槽位在 PostgreSQL Tenant RLS 短事务中统一占用，不依赖进程内计数。
+- **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。启用维护的 Worker 单进程最多并行维护 4 个 Tenant，同 Tenant 不并发维护；短时调度锁不包住模型、Sandbox 或工具执行。
+- **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
+- **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
+- **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
 
-Tenant assignment 负责发现和公平选择。启用维护的 Worker 先领取并启动至多一个 Run，再把 assignment 的收敛交给有界后台维护；没有维护时仍在执行前释放 assignment。单 Worker 进程最多并行维护四个 Tenant，同 Tenant 在单进程内不并发维护。维护失败、Blob 部分收敛或满批，以及维护容量不足时保留 claimed 租约，依靠到期重领；停机先停止新生产者，再等待在途 Run、已启动维护和 settle。
+## 连续上下文与沙箱生命周期
 
-首个已领取 Run 和其他 Tenant 的发现不等待慢维护；同 Tenant 的后续领取仍可能等待维护结束或 assignment 租约到期。维护租约不以 Run 完成为释放条件，数据库中的短时调度锁也不包住模型、Sandbox 或工具执行。该取舍保留了已有恢复机会，尚未引入独立 Blob 定时唤醒机制，见[Run 执行与恢复](run-execution-and-recovery.md)。
+- **Thread 连续上下文**：同一 Thread 的多轮输入、持久事件与上下文压缩参数在首次运行快照中固定（默认软上限 80%、目标 55%，可在后台「运行设置」覆盖），恢复不改写原快照。
+- **沙箱按需准备与空闲策略**：纯文本或可直送视觉模型的图片请求不主动创建 Sandbox；存在未直送附件或首次调用沙箱工具时才执行 single-flight 准备。任务结束后按版本绑定策略执行 `pause`（暂停保留）或 `kill`（销毁）；重建沙箱时从已提交的 `WorkspaceRevision` 恢复工作区文件。
+
+## 工具调用模式与 Sandbox
+
+- **原生与 PTC 双模式**：后台或 Agent 配置可选 `native`（默认）或 `ptc`（实验性程序化工具编排）。`ptc` 仅向模型暴露 `run_code({ code })`，在每次独立的 QuickJS WASM 上下文中执行异步 JavaScript，通过 `tools[工具名](参数)` **串行**调用已启用工具，减少中间结果往返模型上下文；固定限额为 **30 秒、32 MiB guest heap、64 次工具调用、64 KiB 日志与返回值合计输出**，无宿主文件/网络/进程能力。
+- **外部工具**：远程 MCP（Streamable HTTP）可在后台注册、探测、发布与撤销，按固定版本接入 Session；HTTP 工具运行时支持 HKDF-SHA256 派生密钥的 HMAC-SHA256 签名，后台当前仅提供导入预览。凭据加密存储，不进入模型上下文。
+- **可插拔 Sandbox Provider**：`@hoox/sandbox` 统一适配 `e2b`、`cube`（CubeSandbox）与 `tencent-ags`（腾讯云 AGS），支持后台版本化配置、单供应商切换或按权重分配新实例。已有会话始终绑定创建时的供应商版本，不做跨供应商自动故障转移。
+- **ResourceFS 路径约定**：沙箱内统一保持 `/history`、`/thread-files` 与 `/resources` 路径（CubeSandbox 通过只读卷按需读取，E2B / 腾讯云 AGS 通过供应商文件 API 物化受控快照）。Sandbox 不持有数据库、对象存储、模型或宿主机通用凭据。
+
+## 协作与 Skill 边界
+
+- **个人与团队空间**：个人空间与团队空间相互隔离。对话可派生为团队任务分支（生成文本快照后各自推进，**不双向同步**），团队文件、记忆与 Skill 留在团队空间。支持邀请链接与邮件邀请，后台可开关团队及限制团队数/人数。
+- **多 Agent 协作**：子 Agent 拥有独立上下文、共享工作区并通过持久消息协作；子 Agent 工具集合为平台启用名单与委派名单的交集，不能通过委派扩大权限；父节点进入终态前须等待活跃后代显式结束。
+- **Skill Runtime**：Agent 可绑定精确 `skillId + version` 列表，并可选叠加 Tenant 已安装 Skill；支持命名空间授权的 Skill 发布审核。**Skill 仅提供工作方法与受控资源，不扩张工具白名单或运行权限。**
+- **独立评测集**：评测集与用例独立于 Agent 管理，运行批次时固定目标 Revision；支持规则断言、工具参数断言、真实对话导入（受保护不可变附件副本 + 审计）与评审模型打分。正文与评分标准仅对具备 `run_content.read` 的活跃管理员可见。
 
 ## 进程职责
 
-| 进程 | 职责 | 不应承担的职责 |
+| 进程 | 职责 | 禁止承担 |
 | --- | --- | --- |
-| API | 身份解析、协议校验、TenantScope、命令接收与读取投影 | 直接执行 Agent 或绕过事务写多步领域状态 |
-| Agent Worker | 领取 Run、驱动模型和工具、维护执行事实与完成语义 | 公开 HTTP 身份入口或无授权访问宿主机 |
-| Scheduler | 清理、恢复、定时任务和可重试后台协调 | 读取不需要的 S3/模型秘密或扫描未授权 Tenant |
-| Web | 用户交互和公开协议消费 | 依赖数据库、内部 Repository 或 development 秘密 |
-| Admin API | 模型、记忆、配置、统计及 Skill 发布管理；内部隔离两套数据库连接 | 复用普通 Runtime 权限或合并 Admin Control 与 Skill Publisher 数据库角色 |
-| Trajectory Viewer | 本地 development 读取内部诊断；Demo URL 重定向到后台运行记录 | 作为独立 Demo 服务或生产入口 |
+| `api` | 身份解析、协议校验、`TenantScope`、命令接收、读取投影与公开 API v1 | 直接执行 Agent 或绕过事务写多步领域状态 |
+| `agent-worker` | 领取 Run、驱动模型与工具、维护执行事实、收敛完成语义 | 公开 HTTP 身份入口或无授权访问宿主机 |
+| `scheduler` | Sandbox 清理与生命周期、轨迹/Blob 回收、Webhook Outbox 投递、定时任务、标题生成 | 读取主模型密钥、API JWT 私钥或扫描未授权 Tenant |
+| `web` | SSR 预渲染公开首页（`/`）与用户工作台 SPA（`/app`） | 依赖数据库、内部 Repository 或 development 秘密 |
+| `admin-control-api` | 统一后台 API（模型、记忆、沙箱、Agent、评测、品牌、统计及内嵌 Skill 路由） | 复用普通 Runtime 权限或合并 Admin Control 与 Skill Publisher 数据库角色 |
+| `admin-web` | 平台管理后台前端 | 与用户端共享浏览器会话键 |
+| `trajectory-web` | 仅本地 development 读取诊断轨迹镜像 | 作为 Demo 或生产服务暴露 |
 
-后台统计通过 Migrator 拥有的受限视图跨 Tenant 聚合。底表保留 FORCE RLS；专属读取策略只面向 Migrator，并要求有效平台操作者，用户目录另要求管理员。Admin Control 不增加业务底表读取权限，普通 Runtime 仍按 Tenant 隔离。策略在数据库角色引导时重绑定至当前 Migrator，具体取舍见 [后台控制面与运行配置](admin-control-plane.md)。
-
-## 分层与依赖方向
+## 仓库结构与依赖规则
 
 ```text
-apps
-  -> application/runtime orchestration
-    -> domain and contracts
-      -> pure types and invariants
-
-infrastructure adapters
-  -> declared ports and domain contracts
-
-vendor
-  -> only through reviewed adapters
+runtime-ts/
+  apps/              可部署进程与前端（api / agent-worker / scheduler / web / admin-control-api / admin-web / skill-admin-api 路由模块 / trajectory-web）
+  packages/          共享包（按领域、编排、文件沙箱、基础设施、管理与客户端分层）
+  managed-skills/    仓库自维护 Skill
+  vendor/            固定版本并保留 LICENSE / SOURCE.md 的第三方源码
+deploy/              Demo 单机部署模板、production.env.example 与 Sandbox 镜像
+examples/            示例 Agent YAML、Node SDK 示例与可嵌入聊天组件代理示例
+scripts/             开发启动、Quickstart、OpenAPI/目录生成与工程校验脚本
+tests/               跨包契约、集成与黑盒测试（清单见 tests/integration/suites.json）
 ```
 
-应用入口只负责装配。领域规则应位于边界清晰的共享包；宿主机命令和工作目录访问必须经过 Tool Router 与 Sandbox 边界。
+| 分层 | 主要共享包 |
+| --- | --- |
+| 领域与契约 | `domain`（实体与状态机）、`protocol`（HTTP DTO / Schema）、`protocol-mapper`（显式映射）、`run-contracts`（执行端口与契约） |
+| Runtime 编排 | `pi-adapter`（模型与工具循环 / PTC）、`prompt-builder`、`context-policy`、`tool-router`（唯一宿主/工具边界）、`automation`、`memory`、`thread-title`、`trajectory` |
+| 文件与沙箱 | `workspace`、`resource`、`artifact`、`sandbox`、`skill` |
+| 基础设施 | `persistence`（PostgreSQL / 迁移 / Outbox / S3 Blob）、`process-runtime`（配置解析 / TLS / 优雅停机）、`identity` |
+| 管理与客户端 | `admin-control`、`sdk`（`@hoox/sdk`）、`chat-ui`（`@hoox/chat-ui`）、`ui-theme`、`cli`（`@hoox/cli`） |
 
-## 可靠性原则
+### 强制依赖规则（由 `pnpm deps:check` 与 `pnpm unused-exports:check` 校验）
 
-- **持久事实优先**：进程内状态不是恢复依据。
-- **显式幂等**：相同幂等键只能接受相同请求摘要。
-- **租约与 fencing**：失去所有权的 Worker 不能继续提交。
-- **副作用可恢复**：远端响应未知时读取固定事实，不猜测成功或盲目重试。
-- **终态不可逆**：失败修正通过新版本、新 Attempt 或新 Artifact 表达。
-- **失败关闭**：缺少身份、配置、能力或完整绑定时不退回宽松默认值。
+- 应用只负责装配并依赖共享包；共享包不得依赖应用；应用间禁止互依（唯一例外：`admin-control-api` 装配 `skill-admin-api` 路由模块）。
+- 运行时依赖图必须无环；生产源码导入的所有包须显式声明在自身 `dependencies` 中，禁止越目录相对导入。
+- `domain` 与 `protocol` 解耦，转换统一经 `protocol-mapper`；`run-contracts` 不得依赖实现包（`pi-adapter`、`sandbox`、`persistence`、`tool-router`）。
+- **工具与宿主机唯一入口**：应用与共享包不得绕过 `tool-router` 执行宿主机命令或读写宿主机工作目录；非测试源码禁止直接导入 `child_process`（白名单见 `scripts/validate-workspace-dependencies.mjs`）。
+- 生产源码导出须有真实引用且可由生产根到达（白名单见 `scripts/validate-unused-exports.mjs`）。
 
-## 安全原则
+## 安全与可靠性原则
 
-- 生产服务按进程分片秘密和数据库角色。
-- PostgreSQL RLS 与应用授权同时生效，不能只依赖其中一层。
-- 对象预览限制主动内容，下载使用净化文件名和短期签名。
-- Sandbox 不持有宿主机或对象存储的通用凭据。
-- 诊断数据可能包含用户内容，默认关闭并受保留策略约束。
-- 配置错误、日志和测试失败不得输出秘密值。
-
-## 延伸阅读
-
-- [仓库导览](repository-map.md)
-- [Thread 连续上下文](thread-continuity.md)
-- [Agent 协作与 Todo](agent-collaboration.md)
-- [Sandbox Provider](sandbox-providers.md)
-- [Skill Runtime](skill-runtime.md)
-- [团队协作](team-collaboration.md)
-- [项目状态](../project-status.md)
-- [配置参考](../reference/configuration.md)
-- [开发 API 契约](../reference/development-api.md)
-- [生产就绪说明](../operations/production-readiness.md)
-- [Run 执行与恢复](run-execution-and-recovery.md)
-- [Agent 定义、版本与 Run 快照](agent-definition.md)：查找 Agent 对后续 Run 的生效规则，以及版本停用、撤销与恢复边界。
-- [持久化与数据库边界](persistence-and-database.md)
+- 生产配置按进程分片秘密与数据库角色，拒绝 development 变量、明文依赖端点、环境代理及危险 `NODE_*` 覆盖。
+- PostgreSQL RLS 与应用层授权双层生效；缺失身份、配置或绑定一律失败关闭。
+- 对象预览限制主动内容，下载使用净化文件名、短期签名与独立 `S3_PUBLIC_ENDPOINT` origin。
+- 日志、配置校验与测试失败信息严禁输出密钥、连接串或用户敏感正文；诊断报文默认关闭。

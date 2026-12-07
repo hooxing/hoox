@@ -100,7 +100,7 @@ const webhookOk = verifyWebhookSignature({ secret, timestamp, eventId, body, sig
 const toolOk = verifyHttpToolSignature({ key, method, path, body, headers });
 ```
 
-- `verifyWebhookSignature` 不检查时间戳窗口。接收端须自行限制时间戳新鲜度，并以 `X-Hoox-Event-Id` 做原子幂等去重；算法见 [Webhook 参考](../reference/webhooks.md#签名验证)。
+- `verifyWebhookSignature` 不检查时间戳窗口。接收端须自行限制时间戳新鲜度，并以 `X-Hoox-Event-Id` 做原子幂等去重；算法见 [Webhook 参考](webhooks.md#签名验证)。
 - `verifyHttpToolSignature` 默认允许 ±5 分钟偏差（`maxSkewMs` 可收紧，`nowMs` 便于测试）。签名覆盖时间戳、方法、路径与查询串、正文 SHA-256、`X-Hoox-Idempotency-Key` 与四个身份头；同名头重复出现按缺失处理。通过后仍须按幂等键原子去重。
 - `key` 是工具版本的验签密钥：以工具凭据为 IKM，经 HKDF-SHA256 派生 32 字节，salt 为 `hoox-http-signature:<toolVersionId>`，info 为 `hmac-sha256-v1`。该密钥只分发给接收端，不得与 Hoox 的身份根密钥混用。
 - 所有比较均为常数时间。输入格式不合法时返回 `false`，不抛出异常，可直接处理不可信请求头。

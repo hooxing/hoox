@@ -1,6 +1,6 @@
 # 平台品牌设置
 
-本文供部署方和前端/API 维护者查找白标配置的字段、接口与生效范围。权限、持久化和安全不变量见[后台控制面](../architecture/admin-control-plane.md#平台品牌)，部署操作见[部署指南](../operations/demo-cd.md#品牌定制)。品牌内容全部公开可读，不得填写密钥或内部资料。
+本文供部署方和前端/API 维护者查找白标配置的字段、接口与生效范围。系统隔离与部署说明见[架构概览](../architecture/overview.md)与[部署与生产就绪说明](../operations/production-readiness.md)。品牌内容全部公开可读，不得填写密钥或内部资料。
 
 ## 字段与默认值
 
@@ -16,7 +16,7 @@
 
 `logoDataUrl=null` 使用默认图标；定制产品名且没有自定义 Logo 时，工作台横版字标改为产品名纯文本，不继续展示 Hoox 字标。产品名和 Logo 均未配置时保留原有图片 DOM。页脚为空时不添加页脚 DOM。Logo 以普通图片展示，不使用 SVG 内联、`object`、`iframe` 或 HTML 注入。
 
-品牌设置独立保存的模块只有 `artifacts`，用于隐藏 Run 回复下方的集中交付面板，不改写已保存的回复或文件引用。团队、云盘、技能中心和定时任务由[用户端功能开关](../specs/user-app-team-api.md#关闭后的作用范围)控制。公开品牌不回显这些功能开关，后台品牌写入也不接受对应的旧值。
+品牌设置独立保存的模块只有 `artifacts`，用于隐藏 Run 回复下方的集中交付面板，不改写已保存的回复或文件引用。团队（`teams`）、个性化（`personalization`）、云盘（`cloudDrive`）、技能中心（`skillCenter`）和定时任务（`scheduledTasks`）五项默认开启，由后台「用户端功能开关」独立控制（管理接口 `GET/PUT /v1/admin/control/user-app/features`，公开投影 `GET /v1/public/user-app/features`）；关闭时同时隐藏入口并停用对应服务端能力，不删除既有数据。公开品牌不回显这些功能开关，后台品牌写入也不接受对应的旧值。
 
 旧部署升级时会把这四类已隐藏的模块转为关闭对应功能，并只移除这四项历史品牌记录；其他品牌设置不变。
 

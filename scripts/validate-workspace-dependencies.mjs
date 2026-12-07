@@ -16,7 +16,7 @@ const builtinSpecifiers = new Set(builtinModules);
 
 /**
  * 依赖方向规则。这里只列出已经确定的架构边界：违反任意一条都意味着契约层反向依赖实现、
- * 或共享代码借用应用入口。新增例外必须同步更新 docs/architecture/repository-map.md。
+ * 或共享代码借用应用入口。新增例外必须同步更新 docs/architecture/overview.md。
  */
 export const workspaceDependencyRules = Object.freeze({
   /** 应用之间默认禁止依赖；仅允许被统一进程装配的路由模块。 */

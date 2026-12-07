@@ -43,4 +43,4 @@
 
 应用入口只装配这些包。Domain 与 Protocol 有意解耦；宿主机命令和工作目录访问必须经过 Tool Router 与 Sandbox 边界。
 
-完整依赖和常见改动落点见 [`docs/architecture/repository-map.md`](../../docs/architecture/repository-map.md)。
+完整依赖和分层见[`docs/architecture/overview.md`](../../docs/architecture/overview.md#仓库结构与依赖规则)。

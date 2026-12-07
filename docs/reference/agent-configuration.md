@@ -30,7 +30,7 @@
 
 固定模型的 `pinned` 字段为 `providerKey`、正整数 `providerRevision` 和 `modelId`。`configured` 工具配置字段为 `builtinTools`（最多 64 个唯一名称）、`externalTools`（最多 64 个 `{kind, versionId}` 引用）、`clientTools`（最多 64 个名称、描述、JSON Schema 和可选等待时限）以及 `toolCallingMode`（`native` 或 `ptc`）。等待时限为 1000–86400000 毫秒。评测只供发布参考，不属于 AgentRevision 配置。
 
-自定义 Harness 须符合 [Prompt 正文约束](../architecture/prompt-and-model-io.md#信任分层)。离线校验检查 YAML 和协议形状；服务端另校验 UTF-8 字节上限及正文语义。导入旧 YAML 前须删除 `replyLanguage`；如需指定语言，在指令正文中描述。`GET /v1/admin/control/agent-definitions` 返回 `data.defaultHarnessPrompt`（不含外层标记）；恢复默认时省略 `harnessPrompt`，不传空字符串或 `null`。
+自定义 Harness 须保持字节稳定且不得注入请求级动态数据（见[架构概览](../architecture/overview.md#run-执行与恢复)）。离线校验检查 YAML 和协议形状；服务端另校验 UTF-8 字节上限及正文语义。导入旧 YAML 前须删除 `replyLanguage`；如需指定语言，在指令正文中描述。`GET /v1/admin/control/agent-definitions` 返回 `data.defaultHarnessPrompt`（不含外层标记）；恢复默认时省略 `harnessPrompt`，不传空字符串或 `null`。
 
 示例只使用公开引用和占位信息，不包含任何秘密：
 

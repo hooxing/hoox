@@ -46,12 +46,12 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 - API、Worker、Scheduler 和 Admin Control 均须配置非空的 `S3_ENDPOINT`、`S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` 与 `S3_FORCE_PATH_STYLE`（仅接受 `true` 或 `false`）。Scheduler 用于轨迹 Blob 恢复和保留期清理，Admin Control 用于读取；即使尚无轨迹或关闭模型原始报文诊断，这些字段仍是启动必填项。
 - 四个进程必须访问同一对象桶，但可使用按服务授权的独立凭据；这些 `S3_*` 凭据与 `SKILL_PUBLISHER_S3_*` 发布凭据必须分离。Admin Control 的轨迹读取只需 trace 对象读权限；Scheduler 还需恢复 pending Blob 的复制写入、清理 trace Blob 和精确删除退役物理键的权限，不能只授予只读或删除权限。Demo 当前仍复用 `infra.env` 初始化的运行时 S3 用户，尚未按轨迹前缀拆分策略。
 - 面向浏览器的 `S3_PUBLIC_ENDPOINT` 必须和 API/Web origin 隔离。
-- `S3_CONDITIONAL_WRITE` 为可选覆盖，仅接受 `if-none-match` 或 `oss-forbid-overwrite`；不配置时，各客户端按自身 `S3_ENDPOINT` 或 `SKILL_PUBLISHER_S3_ENDPOINT` 主机判断：`*.aliyuncs.com` 使用 OSS 禁止覆盖请求头，其他使用 `If-None-Match: *`。显式值同时作用于 Runtime Blob 与 Skill 发布存储；混合供应商部署通常应省略，反向代理隐藏 OSS 域名时才需显式选择。OSS 类型回退也适用于显式 `oss-forbid-overwrite` 模式，详见[对象存储兼容性验证](../operations/object-storage-conformance.md)。
+- `S3_CONDITIONAL_WRITE` 为可选覆盖，仅接受 `if-none-match` 或 `oss-forbid-overwrite`；不配置时，各客户端按自身 `S3_ENDPOINT` 或 `SKILL_PUBLISHER_S3_ENDPOINT` 主机判断：`*.aliyuncs.com` 使用 OSS 禁止覆盖请求头，其他使用 `If-None-Match: *`。显式值同时作用于 Runtime Blob 与 Skill 发布存储；混合供应商部署通常应省略，反向代理隐藏 OSS 域名时才需显式选择。OSS 类型回退也适用于显式 `oss-forbid-overwrite` 模式，兼容性验证见[部署与生产就绪说明](../operations/production-readiness.md#对象存储与真实对话附件导入前提)。
 - 不要执行 `docker compose down -v`，除非明确要删除本地 MinIO 数据。
 
 完整逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
-Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离和关停规则见[运行执行与恢复](../architecture/run-execution-and-recovery.md#取消与失败)。
+Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离与并发边界见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 
 Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Runtime 身份逐租户清扫退役 Blob 墓碑。进程启动时运行首轮，之后每分钟检查待清扫项，到期的墓碑只删除对应的退役物理键。墓碑永久保留；清扫成功后该键最早 24 小时后复查，失败则在领取租约到期后重试。无独立开关或间隔变量。
 
@@ -67,12 +67,12 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 - `MODEL_BASE_URL`、`MODEL_API_KEY` 和 `MODEL_ID` 定义没有 active 后台配置时的兼容回退模型，三项可全部留空或同时填写；填写部署模型时上下文、最大输出和图片能力仍必填。Worker 启动只依赖 PG、S3 与角色校验；模型或沙箱未配置、配置读取失败时不领取任务，对应 readiness 为未就绪，进程保持运行，配置可用后自动恢复。开发预检有模型时通过受限 `chat/completions` 验证，不依赖 `/models`。读取或解密已发布凭据失败时失败关闭，不使用旧部署凭据掩盖故障。
 - 日常 Provider 密钥在后台模型页面写入；“保存并使用”由服务端一次原子保存并启用，列表中的“使用”切换已保存供应商。已有托管模型快照继续固定旧 Run 的配置与密钥，新配置只影响之后首次建立模型配置快照的 Run。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 是 Admin API 与 Worker 共享的稳定加密根，production 至少 32 字节且不能用于调用模型。
-- 后台“运行设置”可选工具调用模式：`native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行、审计和限制见[工具调用模式](../architecture/tool-calling-modes.md)。
+- 后台“运行设置”可选工具调用模式：`native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行与限额见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
 - 后台工具选择使用 `enabledTools`：省略代表旧配置全启用，显式 `[]` 关闭全部业务工具；保存页面勾选会固定名单，新增工具需主动选择。工具选择与模式共享 Run 快照和保存审计，正常/PTC 及子 Agent 都遵守；不立即影响已有快照，不取消已创建的定时任务。保留 `exec_command` 时命令仍可读写文件，开关不能替代沙箱隔离。框架编排和展示机制不属于业务开关。
 - Context window、最大输出和图片能力是显式可信配置，不能只依赖模型名称猜测。
 - Thread 队列、Context 读写与统一输入路由均为唯一执行路径，不提供旧路径或急停降级环境变量。对应 `THREAD_*_V2_ENABLED` 键已从 development 与 production 配置契约删除；若运行环境残留这些键，API 与 Worker 启动失败，必须从部署配置中删除。Compaction、Sandbox 复用和 Subagent 功能可独立配置。
 - 新 Run 的压缩参数优先采用后台“运行设置”，未保存时使用 Worker 部署回退。部署字段分别为 `THREAD_CONTEXT_COMPACTION_SOFT_LIMIT_PERCENT`（默认 `80`）、`THREAD_CONTEXT_COMPACTION_TARGET_PERCENT`（默认 `55`）、`THREAD_CONTEXT_COMPACTION_RECENT_USER_TOKENS`（默认 `4096`）、`THREAD_CONTEXT_COMPACTION_MAX_OUTPUT_TOKENS`（省略时使用部署 `MODEL_MAX_OUTPUT_TOKENS`）、`THREAD_CONTEXT_COMPACTION_TIMEOUT_MS`（默认 `60000`）。这些高级回退字段无需预填，省略时使用解析默认值。后台 `compactionEnabled` 控制新 Run 的压缩，缺字段默认允许；部署 `THREAD_CONTEXT_COMPACTION_ENABLED=false` 仍会禁止此底层能力。
-- 压缩五项参数形成独立持久快照，执行输出预算按实际模型最大输出裁剪；恢复不改写原快照。部署回退输出预算在首次存储前也按当时模型上限裁剪。恢复和旧 Run 兼容边界见[Thread 连续上下文](../architecture/thread-continuity.md)。
+- 压缩五项参数形成独立持久快照，执行输出预算按实际模型最大输出裁剪；恢复不改写原快照。部署回退输出预算在首次存储前也按当时模型上限裁剪。恢复边界见[架构概览](../architecture/overview.md#连续上下文与沙箱生命周期)。
 - 首次运行快照固定是否使用托管模型与记忆，包括尚未配置的状态；后台新增配置不会改变已有空配置快照。部署回退模型的具体参数仍来自 `MODEL_*`，修改这些环境变量仍需重启，并应排空使用部署回退的在途 Run。升级前尚未建立快照的旧 Run 无法还原原部署状态。
 - 后台“运行设置”中的会话标题模型从已保存供应商选择，复用其密钥并固定供应商修订与模型 ID；主模型切换和后续供应商编辑不会自动更换标题模型。所选模型必须启用且支持至少 32 输出 token，实际标题预算取模型上限与 128 的较小值。标题调用只发送受限首条输入和附件元数据，不读取附件正文。
 - `titleGeneration` 缺省表示沿用可选 `HISTORY_TITLE_*` 部署回退；`{enabled:false}` 明确关闭，使用确定性标题；启用时保存 `providerKey`、`providerRevision`、`modelId`。无后台配置且无回退模型时消费者等待，读取失败不消耗尝试次数；显式关闭会收敛已有待处理标题。Worker 按动态租户 assignment 消费；Scheduler 通过目录逐租户消费，不依赖 Worker assignment。标题领取由数据库租约协调。
@@ -93,11 +93,11 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 | 变量 | 用途与回退 |
 | --- | --- |
-| `HOOX_BUILD_VERSION` | 不带 `v` 的版本号，如 `0.1.0`。未提供或无效时读取仓库根 `package.json` 的版本；仍不可用则显示 `dev`。 |
+| `HOOX_BUILD_VERSION` | 不带 `v` 的版本号，如 `0.1.2`。未提供或无效时读取仓库根 `package.json` 的版本；仍不可用则显示 `dev`。 |
 | `HOOX_BUILD_SHA` | 40 或 64 位十六进制完整 Git 提交 SHA。未提供或无效时尝试读取本地 Git 的 `HEAD`；无 Git 或读取失败时显示 `unknown`。 |
 | `HOOX_BUILD_TIME` | 带时区的 ISO 8601 时间戳，后台统一显示 UTC。未传入时记录构建或开发服务器启动的时间；显式传空或无效时显示「未知」。 |
 
-`HOOX_DEMO_RELEASE_ID` 是后台 API 的可选**部署期**值，不是前端构建变量。它最多 128 字符，以 ASCII 字母或数字开头，其余可含字母、数字、`.`、`_`、`-`。未提供或格式无效时不显示发布 ID。Demo 赋值与核对步骤见 [Demo 持续部署](../operations/demo-cd.md#验证)。
+`HOOX_DEMO_RELEASE_ID` 是后台 API 的可选**部署期**值，不是前端构建变量。它最多 128 字符，以 ASCII 字母或数字开头，其余可含字母、数字、`.`、`_`、`-`。未提供或格式无效时不显示发布 ID。
 
 - 首次访问同源 `/admin/` 创建管理员账号，成功后依次配置线上模型和沙箱服务；已有管理员（包括禁用）会关闭安装入口。账号、租户、会话、控制面和 Skill 管理权限在同一事务创建，竞争请求只允许一个成功。
 - `INSTALLATION_SETUP_TOKEN` 是可选部署秘密，至少 32 字节；生产或经代理、非直接回环的首次安装必须提供。开发无令牌只接受字面回环 Host/Origin、回环 socket 且无转发标记的请求。初始化后令牌不能再次提权。
@@ -108,14 +108,14 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - “身份与登录”配置保存后动态生效；页面不要求填写原因或理解版本，服务端仍执行并发检查并自动记录审计。Provider、SMTP 与短信秘密只返回已配置状态，不回显明文。
 - 模型 Provider 的 API Key 是写入型字段：首次配置必填，编辑时可保留旧密钥或替换。多个已保存供应商可分别使用或测试；“测试已保存配置”只验证已保存的默认模型，不测试未保存输入。模型能力高级设置保留显式覆盖，页面不展示内部版本或原因输入。
 - 每个模型可选填输入、输出、缓存读取单价（每百万 Token）与币种。单价范围为 `0..1000000`，最多 6 位小数；币种填写三位大写代码。留空不代表免费，涉及未配置单价的 Run 成本显示“未配置单价”。Run 首次生成时固定当时的单价，之后改价只影响后续 Run；历史成本不会重算，不同币种不合并换算。
-- 记忆页可独立配置 Mem0 API Key、开关、地址与超时，不要求先配置模型。密钥加密保存、不回显，留空保留现有密钥；保存后对尚未建立运行快照的新任务生效，无需重启。新部署的作用域秘密由平台稳定主密钥独立派生；已有 `MEM0_SCOPE_HMAC_KEY` 优先沿用，接管 API Key 后仍必须保留，以免改变已有记忆标识。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 同时保护模型和记忆密钥，必须稳定并备份。
-- 模型、记忆和运行设置的日常保存使用 `PUT /v1/admin/control/model-providers/current`、`PUT /v1/admin/control/memory-providers/current`、`PUT /v1/admin/control/runtime-settings/current`，均要求控制面 admin、幂等键和内部 `expectedGeneration`。冲突返回 409 并保留当前配置，页面保留输入等待显式刷新。旧模型/记忆草稿与发布接口仅供兼容；详细边界见[维护者开发边界](../maintainers/runtime-development-boundaries.md)。
+- 记忆页可独立配置 Mem0 API Key、开关、地址与超时（也可在 development `.env` 中通过 `MEM0_MEMORY_ENABLED`、`MEM0_API_BASE_URL`、`MEM0_API_KEY`、`MEM0_SCOPE_HMAC_KEY`、`MEM0_REQUEST_TIMEOUT_MS` 调试），不要求先配置模型。密钥加密保存、不回显，留空保留现有密钥；保存后对尚未建立运行快照的新任务生效，无需重启。新部署的作用域秘密由平台稳定主密钥独立派生；已有 `MEM0_SCOPE_HMAC_KEY`（至少 32 字节随机值，用于在数据离开 Runtime 前不可逆映射内部 ID）优先沿用，接管 API Key 后仍必须保留，以免改变已有记忆标识。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 同时保护模型和记忆密钥，必须稳定并备份。当前未提供面向用户的记忆查看/纠错/删除/导出接口，**仅允许合成或脱敏开发数据，production 固定拒绝启用**。
+- 模型、记忆和运行设置的日常保存使用 `PUT /v1/admin/control/model-providers/current`、`PUT /v1/admin/control/memory-providers/current`、`PUT /v1/admin/control/runtime-settings/current`，均要求控制面 admin、幂等键和内部 `expectedGeneration`。冲突返回 409 并保留当前配置，页面保留输入等待显式刷新。旧模型/记忆草稿与发布接口仅供兼容。
 - 进程内仍使用 Admin Control 与 Skill Publisher 两套数据库连接和角色，Skill Publisher 对象存储凭据不能复用普通 API/Worker 身份。
 - 开发发布 fixture 不等于生产 Skill 目录。
 
 ### 诊断
 
-- 模型报文诊断默认关闭，因为请求和轨迹可能包含用户内容；只新增保存原始请求正文，不保存原始响应正文，详见[诊断指南](../maintainers/diagnostics.md)。
+- 模型报文诊断默认关闭，因为请求和轨迹可能包含用户内容；只新增保存原始请求正文，不保存原始响应正文。
 - 旧版本地报文/轨迹镜像只允许写入被 Git 忽略的本地路径；后台逻辑轨迹写入 S3/MinIO trace Blob。
 - `RUN_TRAJECTORY_RETENTION_DAYS` 限制后台逻辑轨迹的保留期；原始 request body 诊断使用 `MODEL_WIRE_TRACE_RETENTION_DAYS`（写入时固定 `expires_at`）和 `MODEL_WIRE_TRACE_MAX_BYTES`。Scheduler 启动时运行首轮到期清理，之后每分钟检查到期记录并重试待回收对象，即使诊断开关已关闭也继续清理。
 - 生产默认关闭 `MODEL_WIRE_TRACE_ENABLED`。启用前先执行数据库迁移，并启动连接同一数据库 Schema 和对象存储（S3 Endpoint、Bucket、Region）的 Scheduler。退役墓碑清扫和原始请求到期清理分别在成功推进或确认无待处理项时，由目录角色更新同一存储范围的数据库心跳，每项任务每个 Scheduler 实例最多每分钟尝试写入一次。相关 S3 请求和数据库事务各有 10 秒截止时间。租户级失败记入带 Tenant ID 的日志并留待重试，不阻止其他租户的成功进度续约；心跳不证明每个租户的积压都已清完。
@@ -139,7 +139,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 | `OTEL_EXPORT_SAMPLE_RATE` | `1` | `0` 到 `1` 的小数。按 Attempt 对整条追踪采样；`0` 只发指标。指标不采样。 |
 | `OTEL_EXPORT_CONTENT_ENABLED` | `false` | 仅对采样到的 Span 生效。开启前按租户敏感数据要求确认后端访问控制和保留期。 |
 
-仅支持 OTLP/HTTP protobuf，不读取 SDK 的 `OTEL_EXPORTER_OTLP_*` 环境变量。后端需要不同的信号路由或凭据时，由部署方的 Collector 分流。信号内容和排障方法见[导出到 OpenTelemetry](../maintainers/diagnostics.md#导出到-opentelemetry)。
+仅支持 OTLP/HTTP protobuf，不读取 SDK 的 `OTEL_EXPORTER_OTLP_*` 环境变量。后端需要不同的信号路由或凭据时，由部署方的 Collector 分流。
 
 ## Production 秘密矩阵
 
@@ -182,7 +182,7 @@ corepack pnpm config:check:production
 
 后台“沙箱服务”支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、模板和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
 
-管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见 [Sandbox Provider](../architecture/sandbox-providers.md#后台配置与分配)。
+管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
 
 Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 
@@ -197,4 +197,4 @@ Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_C
 | `TENCENT_AGS_TEMPLATE_ID` | Worker | 启用 AGS 时必填，对应腾讯云沙箱工具名或受支持标识 |
 | `TENCENT_AGS_SESSION_TTL_SECONDS` | Worker | 1–86400，默认 3600；有效上限还受腾讯云账号与工具限制 |
 
-AGS 采用到期销毁与主动暂停策略；部署前须完成[Provider 验收](../architecture/sandbox-providers.md#接入与验收)。仅启用 AGS 时不会要求、装配或探测 Cube 网关。
+AGS 采用到期销毁与主动暂停策略；部署前须执行 `corepack pnpm test:tencent-ags:real` 并在目标环境完成真实任务验证。仅启用 AGS 时不会要求、装配或探测 Cube 网关。

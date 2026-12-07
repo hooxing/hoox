@@ -326,7 +326,7 @@ function ExecutionSection() {
           按模型能力和任务需要选择。
         </p>
         <RepositoryLink
-          path="/blob/main/docs/architecture/tool-calling-modes.md"
+          path="/blob/main/docs/architecture/overview.md#工具调用模式与-sandbox"
           className="landing-text-link"
         >
           阅读执行契约
@@ -477,7 +477,7 @@ function ContinuitySection() {
             </div>
           </div>
           <RepositoryLink
-            path="/blob/main/docs/architecture/thread-continuity.md"
+            path="/blob/main/docs/architecture/overview.md#连续上下文与沙箱生命周期"
             className="landing-text-link"
           >
             了解连续上下文
@@ -601,7 +601,7 @@ function TeamSection() {
           留在团队空间，记忆按空间隔离。
         </p>
         <RepositoryLink
-          path="/blob/main/docs/architecture/team-collaboration.md"
+          path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
           className="landing-text-link"
         >
           了解团队边界
@@ -687,7 +687,7 @@ function TeamSection() {
           <h3>多 Agent，各司其职。</h3>
           <p>独立上下文，共享工作区，通过持久消息协作。</p>
           <RepositoryLink
-            path="/blob/main/docs/architecture/agent-collaboration.md"
+            path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
             className="landing-text-link"
           >
             智能体协作
@@ -698,7 +698,7 @@ function TeamSection() {
           <h3>把工作方法变成 Skills。</h3>
           <p>按空间管理和复用。Skills 不扩张工具或权限。</p>
           <RepositoryLink
-            path="/blob/main/docs/architecture/skill-runtime.md"
+            path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
             className="landing-text-link"
           >
             技能运行机制
@@ -739,7 +739,7 @@ function IntegrationSection() {
           不需要改代码。
         </p>
         <RepositoryLink
-          path="/blob/main/docs/architecture/sandbox-providers.md"
+          path="/blob/main/docs/architecture/overview.md#工具调用模式与-sandbox"
           className="landing-text-link"
         >
           查看供应商能力

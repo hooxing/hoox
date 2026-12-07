@@ -44,6 +44,7 @@ import { AdminAccessTokensPage } from "./admin-access-tokens.js";
 import { ADMIN_OPERATION_FAILED_MESSAGE } from "./admin-error-message.js";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
+import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import {
   AdminApiError,
   type CreateSkillSubmissionInput,
@@ -1536,6 +1537,16 @@ function AgentDefinitionsRoute({
           return `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
         }
       : undefined;
+  const loadPinnedModelCatalog =
+    typeof controlApi.listModelProviders === "function"
+      ? async () => {
+          try {
+            return buildPinnedModelCatalog(await controlApi.listModelProviders());
+          } catch {
+            return [];
+          }
+        }
+      : undefined;
   return (
     <AgentDefinitionsPage
       api={api}
@@ -1553,6 +1564,7 @@ function AgentDefinitionsRoute({
       evaluationRedesignApi={evaluationRedesignApi}
       loadAgentMetrics={loadAgentMetrics}
       loadDefaultModelSummary={loadDefaultModelSummary}
+      loadPinnedModelCatalog={loadPinnedModelCatalog}
       userAppSettings={userAppSettings}
       onUpdateUserApp={onUpdateUserApp}
       onOpenUserAppSettings={() => navigate("/user-app")}

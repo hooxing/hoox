@@ -37,6 +37,7 @@ import {
 import { subscribeAdminSession } from "./admin-session.js";
 import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
 import { AgentDefinitionEditor, AgentWorkbenchPreview } from "./agent-definition-editor.js";
+import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
 import {
   AgentInlineEvaluationPanel,
   AgentPublishModal,
@@ -175,6 +176,7 @@ type AgentDefinitionsPageProps = {
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
   readonly loadDefaultModelSummary?: (() => Promise<string | undefined>) | undefined;
+  readonly loadPinnedModelCatalog?: (() => Promise<readonly PinnedModelCatalogEntry[]>) | undefined;
   readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onUpdateUserApp?:
     | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
@@ -212,6 +214,7 @@ function SessionAgentDefinitionsPage({
   skillApi,
   loadAgentMetrics,
   loadDefaultModelSummary,
+  loadPinnedModelCatalog,
   userAppSettings,
   onUpdateUserApp,
   onOpenUserAppSettings,
@@ -369,6 +372,18 @@ function SessionAgentDefinitionsPage({
     retry: false,
   });
 
+  const pinnedModelCatalogQuery = useQuery({
+    queryKey: agentSessionKey(session, "pinned-model-catalog"),
+    queryFn: () => loadPinnedModelCatalog?.() ?? Promise.resolve([]),
+    enabled:
+      !denied &&
+      typeof loadPinnedModelCatalog === "function" &&
+      (destination.kind === "create" || destination.kind === "detail"),
+    staleTime: 30_000,
+    gcTime: 0,
+    retry: false,
+  });
+
   if (denied) {
     return <Alert type="error" showIcon title="会话已失效或权限已变更，请重新登录后刷新。" />;
   }
@@ -414,6 +429,7 @@ function SessionAgentDefinitionsPage({
     externalToolOptions,
     skillOptions,
   } = query.data;
+  const pinnedModelCatalog = pinnedModelCatalogQuery.data;
 
   if (destination.kind === "create") {
     return canManage ? (
@@ -433,6 +449,7 @@ function SessionAgentDefinitionsPage({
           defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
+          pinnedModelCatalog={pinnedModelCatalog}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
           skillApi={skillApi}
@@ -466,6 +483,7 @@ function SessionAgentDefinitionsPage({
           defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
+          pinnedModelCatalog={pinnedModelCatalog}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
           skillApi={skillApi}
@@ -1051,6 +1069,7 @@ function CreateAgent({
   defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
+  pinnedModelCatalog,
   externalToolOptions,
   skillOptions,
   skillApi,
@@ -1068,6 +1087,7 @@ function CreateAgent({
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
+  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -1127,6 +1147,7 @@ function CreateAgent({
         defaultModelSummary={defaultModelSummary}
         builtinToolLimit={builtinToolLimit}
         pinnedModelOptions={pinnedModelOptions}
+        pinnedModelCatalog={pinnedModelCatalog}
         externalToolOptions={externalToolOptions}
         skillOptions={skillOptions}
         skillApi={skillApi}
@@ -1235,6 +1256,7 @@ function AgentHistory({
   defaultModelSummary,
   builtinToolLimit,
   pinnedModelOptions,
+  pinnedModelCatalog,
   externalToolOptions,
   skillOptions,
   skillApi,
@@ -1265,6 +1287,7 @@ function AgentHistory({
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
+  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -2722,8 +2745,10 @@ function AgentHistory({
               readOnly={!isEditing}
               initial={safeActiveData.content}
               defaultHarnessPrompt={defaultHarnessPrompt}
+              defaultModelSummary={defaultModelSummary}
               builtinToolLimit={builtinToolLimit}
               pinnedModelOptions={pinnedModelOptions}
+              pinnedModelCatalog={pinnedModelCatalog}
               externalToolOptions={externalToolOptions}
               skillOptions={skillOptions}
               nextRevisionNumber={nextRevisionNumber}
@@ -2758,8 +2783,10 @@ function AgentHistory({
               readOnly={!isEditing}
               initial={safeActiveData.content}
               defaultHarnessPrompt={defaultHarnessPrompt}
+              defaultModelSummary={defaultModelSummary}
               builtinToolLimit={builtinToolLimit}
               pinnedModelOptions={pinnedModelOptions}
+              pinnedModelCatalog={pinnedModelCatalog}
               externalToolOptions={externalToolOptions}
               skillOptions={skillOptions}
               skillApi={skillApi}

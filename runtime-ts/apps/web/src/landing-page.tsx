@@ -1,1094 +1,1337 @@
+import "@hoox/ui-theme/theme.css";
+import "./landing-page.css";
 import {
-  ArrowDown,
-  ArrowRight,
   ArrowUpRight,
   Box,
-  Brain,
   Check,
-  Code2,
-  Database,
-  FileCheck2,
-  Files,
-  GitBranch,
+  Copy,
   Github,
-  History,
+  Globe,
   Layers3,
-  LockKeyhole,
-  MessageSquare,
   Pause,
+  PencilLine,
   Play,
-  Power,
-  Puzzle,
-  Radio,
   RotateCcw,
-  ScanLine,
   ShieldCheck,
-  Sparkles,
-  Users,
-  Workflow,
+  Terminal,
+  X,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useState } from "react";
-import "@hoox/ui-theme/theme.css";
-import "./styles.css";
-import "./landing-page.css";
-import { HOOX_HORIZONTAL_PATH } from "./brand.js";
-import { BookCase } from "./landing-book-case.js";
-import { useLandingClock } from "./landing-motion.js";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { HOOX_LANDING_LOGO_PATH } from "./brand.js";
+import {
+  DELIVERY_SNIPPETS,
+  EMBED_REACT_CODE_EN,
+  EMBED_REACT_CODE_ZH,
+  EMBED_VANILLA_CODE,
+  LANDING_COPY,
+  SDK_NODE_CODE_EN,
+  SDK_NODE_CODE_ZH,
+} from "./landing-copy.js";
+import type { LandingLocale } from "./site-route.js";
 
-const repository = "https://github.com/hooxing/hoox";
-type SceneClock = ReturnType<typeof useLandingClock>;
+const REPOSITORY = "https://github.com/hooxing/hoox";
+const SANDBOX_PROVIDERS = ["CubeSandbox", "E2B", "腾讯云 AGS"] as const;
+const SANDBOX_PROVIDERS_EN = ["CubeSandbox", "E2B", "Tencent AGS"] as const;
 
-function RepositoryLink({
-  path = "",
-  children,
-  className,
-}: {
-  readonly path?: string;
-  readonly children: ReactNode;
-  readonly className?: string;
-}) {
-  return (
-    <a href={repository + path} className={className} target="_blank" rel="noopener noreferrer">
-      {children}
-      <ArrowUpRight size={16} aria-hidden="true" />
-    </a>
-  );
-}
-
-function SceneControls({ clock, name }: { readonly clock: SceneClock; readonly name: string }) {
-  if (!clock.canAnimate) return null;
-  return (
-    <div className="landing-scene-controls">
-      {!clock.finished && (
-        <button
-          type="button"
-          onClick={clock.togglePause}
-          aria-label={`${clock.paused ? "继续" : "暂停"}${name}动效`}
-        >
-          {clock.paused ? (
-            <Play size={14} aria-hidden="true" />
-          ) : (
-            <Pause size={14} aria-hidden="true" />
-          )}
-        </button>
-      )}
-      <button type="button" onClick={clock.replay} aria-label={`重播${name}演示`}>
-        <RotateCcw size={14} aria-hidden="true" />
-        <span>重播</span>
-      </button>
-    </div>
-  );
-}
-
-function SectionHeading({
-  index,
-  label,
-  title,
-  children,
-}: {
-  readonly index: string;
-  readonly label: string;
-  readonly title: ReactNode;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="landing-section-heading">
-      <div>
-        <p className="landing-eyebrow">
-          <span>{index}</span> / {label}
-        </p>
-        <h2>{title}</h2>
-      </div>
-      <div className="landing-heading-copy">{children}</div>
-    </div>
-  );
-}
-
-function RuntimeHero() {
-  const clock = useLandingClock(4_800);
-  const phase = Math.min(4, Math.floor(clock.elapsed / 960));
-  const statuses = [
-    "接收任务与资料",
-    "准备模型与上下文",
-    "调用沙箱与专业能力",
-    "整理任务成果",
-    "成果就绪，可以接着工作",
-  ];
-  return (
-    <section
-      className="landing-hero landing-wrap"
-      aria-labelledby="hero-title"
-      ref={clock.targetRef}
-      data-motion={clock.motionState}
-    >
-      <div className="landing-hero-copy">
-        <p className="landing-eyebrow">
-          <span className="landing-dot" /> 开源、可自托管的云端 Agent 平台
-        </p>
-        <h1 id="hero-title">
-          写好指令，接上工具，
-          <br />
-          <span className="landing-title-accent">就是你自己的 Agent。</span>
-        </h1>
-        <p className="landing-hero-lead">
-          Agent 在云端沙箱里读文件、跑代码，
-          <br />
-          把成果文件交付给你和你的团队。
-        </p>
-        <p className="landing-hero-description">
-          在后台配置 Agent、接入远程 MCP 工具。
-          <br className="landing-desktop-break" />
-          用工作台交付给团队，也可通过公开 API 接入你的产品。
-        </p>
-        <div className="landing-actions">
-          <a className="landing-button landing-button-primary" href="/app">
-            体验工作台 <ArrowUpRight size={18} aria-hidden="true" />
-          </a>
-          <RepositoryLink className="landing-button">
-            <Github size={18} aria-hidden="true" />
-            查看源码
-          </RepositoryLink>
-        </div>
-        <div className="landing-meta">
-          <span>Apache-2.0</span>
-          <span>TypeScript</span>
-          <span>自主部署</span>
-        </div>
-        <a href="#proof" className="landing-discover">
-          看一个真实任务 <ArrowDown size={14} aria-hidden="true" />
-        </a>
-      </div>
-      <div
-        className="landing-runtime-art"
-        onPointerMove={(event) => {
-          if (!clock.canAnimate || event.pointerType !== "mouse") return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          event.currentTarget.style.setProperty(
-            "--tilt-x",
-            `${(0.5 - (event.clientY - rect.top) / rect.height) * 6}deg`,
-          );
-          event.currentTarget.style.setProperty(
-            "--tilt-y",
-            `${((event.clientX - rect.left) / rect.width - 0.5) * 6}deg`,
-          );
-        }}
-        onPointerLeave={(event) => {
-          event.currentTarget.style.setProperty("--tilt-x", "0deg");
-          event.currentTarget.style.setProperty("--tilt-y", "0deg");
-        }}
-      >
-        <div className="landing-art-chrome">
-          <span>
-            <Radio size={12} aria-hidden="true" /> HOOX / 云端 AGENT
-          </span>
-          <span>机制演示</span>
-        </div>
-        <div key={clock.revision} className="landing-runtime-stage" data-phase={phase}>
-          <div className="landing-stage-grid" aria-hidden="true" />
-          <svg
-            className="landing-circuit"
-            viewBox="0 0 600 500"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <defs>
-              <filter id="landing-beam-glow">
-                <feGaussianBlur stdDeviation="3" />
-              </filter>
-            </defs>
-            {[
-              "M300 78 V172",
-              "M500 136 H420 Q400 136 400 156 V190 H360",
-              "M300 250 V290 H115 Q100 290 100 310 V342",
-              "M300 250 V342",
-              "M300 250 V290 H485 Q500 290 500 310 V342",
-              "M100 390 V414 H300 V438",
-              "M300 390 V438",
-              "M500 390 V414 H300 V438",
-            ].map((path, index) => (
-              <g key={path}>
-                <path className="landing-circuit-base" d={path} />
-                <path className={`landing-beam landing-beam-${index}`} d={path} pathLength="100" />
-                <path
-                  className={`landing-beam landing-beam-glow landing-beam-${index}`}
-                  d={path}
-                  pathLength="100"
-                  filter="url(#landing-beam-glow)"
-                />
-              </g>
-            ))}
-          </svg>
-          <div className="landing-hero-request">
-            <MessageSquare size={16} aria-hidden="true" />
-            <span>把资料整理成一份调研报告</span>
-            <span>↵</span>
-          </div>
-          <div className="landing-model-node">
-            <Sparkles size={14} aria-hidden="true" />
-            模型服务
-          </div>
-          <div className="landing-runtime-core">
-            <div className="landing-core-halo" aria-hidden="true" />
-            <div className="landing-core-chip">
-              <span className="landing-core-wordmark">
-                Hoox<span>CLOUD</span>
-              </span>
-              <span className="landing-core-caption">SANDBOX · SKILLS · FILES</span>
-              <div className="landing-core-pins" aria-hidden="true">
-                {"abcdefghijkl".split("").map((pin) => (
-                  <span key={pin} />
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="landing-hero-tools">
-            {[
-              { icon: Box, label: "Sandbox" },
-              { icon: Puzzle, label: "Skills" },
-              { icon: Brain, label: "Memory", optional: true },
-            ].map(({ icon: Icon, label, optional }) => (
-              <div key={label} className={phase >= 2 ? "is-ready" : ""}>
-                <Icon size={20} aria-hidden="true" />
-                <span>
-                  {label}
-                  {optional && <small>可选</small>}
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className={`landing-hero-delivery ${phase >= 4 ? "is-delivered" : ""}`}>
-            <FileCheck2 size={20} aria-hidden="true" />
-            <div>
-              <strong>调研报告.md</strong>
-              <span>文件交付 · 可继续完善</span>
-            </div>
-            <Check size={16} aria-hidden="true" />
-          </div>
-        </div>
-        <div className="landing-art-footer">
-          <span className="landing-art-status" role="status">
-            <span className="landing-dot" />
-            {statuses[phase]}
-          </span>
-          <SceneControls clock={clock} name="执行链路" />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function ExecutionSection() {
-  const [mode, setMode] = useState<"native" | "ptc">("ptc");
-  const clock = useLandingClock(4_000);
-  const step = Math.min(3, Math.floor(clock.elapsed / 1_000));
-  const ptc = mode === "ptc";
-  const lines = ptc
-    ? [
-        { id: "brief-call", text: "const brief = await tools.read({" },
-        { id: "brief-path", text: '  path: "brief.md"' },
-        { id: "brief-end", text: "});" },
-        { id: "data-call", text: "const data = await tools.read({" },
-        { id: "data-path", text: '  path: "data.csv"' },
-        { id: "data-end", text: "});" },
-        { id: "result", text: "return { brief, data };" },
-      ]
-    : [
-        { id: "brief-call", text: "模型请求  →  读取 brief.md" },
-        { id: "brief-result", text: "工具回执  ←  返回资料内容" },
-        { id: "brief-end", text: " " },
-        { id: "data-call", text: "模型请求  →  读取 data.csv" },
-        { id: "data-result", text: "工具回执  ←  返回数据内容" },
-        { id: "data-end", text: " " },
-        { id: "result", text: "模型继续  →  整理报告" },
-      ];
-  return (
-    <section
-      id="execution"
-      className="landing-section landing-wrap"
-      ref={clock.targetRef}
-      data-motion={clock.motionState}
-      aria-labelledby="execution-title"
-    >
-      <SectionHeading
-        index="02"
-        label="执行方式"
-        title={
-          <span id="execution-title">
-            同一个任务，
-            <br />
-            选择合适的执行方式。
-          </span>
-        }
-      >
-        <p>
-          原生工具调用与程序化编排。
-          <br />
-          按模型能力和任务需要选择。
-        </p>
-        <RepositoryLink
-          path="/blob/main/docs/architecture/overview.md#工具调用模式与-sandbox"
-          className="landing-text-link"
-        >
-          阅读执行契约
-        </RepositoryLink>
-      </SectionHeading>
-      <div className="landing-execution-panel">
-        <div className="landing-panel-bar">
-          <fieldset className="landing-mode-picker" aria-label="工具调用模式演示">
-            {(["native", "ptc"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={mode === value}
-                onClick={() => {
-                  setMode(value);
-                  clock.replay();
-                }}
-              >
-                {value === "ptc" ? (
-                  <>
-                    程序化编排 <span>PTC · 实验</span>
-                  </>
-                ) : (
-                  "原生工具调用"
-                )}
-              </button>
-            ))}
-          </fieldset>
-          <SceneControls clock={clock} name="工具编排" />
-        </div>
-        <div
-          key={`${mode}-${clock.revision}`}
-          className="landing-execution-body"
-          data-step={step}
-          data-mode={mode}
-        >
-          <div className="landing-code-panel">
-            <div className="landing-code-title">
-              <span>{ptc ? "program.js" : "tool turns"}</span>
-              <span>结构示意</span>
-            </div>
-            <pre>
-              <code>
-                {lines.map((line, index) => (
-                  <span
-                    key={`${mode}-${line.id}`}
-                    className={
-                      (step === 0 && index < 3) ||
-                      (step === 1 && index >= 3 && index < 6) ||
-                      (step >= 2 && index === 6)
-                        ? "is-active"
-                        : ""
-                    }
-                  >
-                    <small>{String(index + 1).padStart(2, "0")}</small>
-                    {line.text}
-                  </span>
-                ))}
-              </code>
-            </pre>
-            <div className="landing-code-result">
-              <Check size={14} aria-hidden="true" />
-              {step >= 3 ? "所需结果已返回，模型继续整理报告" : "工具在隔离沙箱中执行"}
-            </div>
-          </div>
-          <div className="landing-execution-visual">
-            <span className="landing-overline">
-              {ptc ? "PROGRAMMATIC TOOL CALLING" : "NATIVE TOOL CALLING"}
-            </span>
-            <h3>{ptc ? "连续工具操作，\n在程序内组织。" : "每一步，\n由模型直接决定。"}</h3>
-            <div className="landing-call-chain">
-              <div className={step >= 0 ? "is-active" : ""}>
-                <Sparkles size={18} aria-hidden="true" />
-                <span>模型规划</span>
-                <small>{ptc ? "生成编排程序" : "发出工具请求"}</small>
-              </div>
-              <div className="landing-call-connector" aria-hidden="true">
-                <span />
-              </div>
-              <div className={step >= 1 ? "is-active" : ""}>
-                <Code2 size={18} aria-hidden="true" />
-                <span>{ptc ? "读取资料 → 读取数据" : "工具回执 → 模型 → 下一工具"}</span>
-                <small>{ptc ? "程序内依次调用" : "逐步交互"}</small>
-              </div>
-              <div className="landing-call-connector" aria-hidden="true">
-                <span />
-              </div>
-              <div className={step >= 3 ? "is-active" : ""}>
-                <FileCheck2 size={18} aria-hidden="true" />
-                <span>模型整理报告</span>
-                <small>继续完成任务</small>
-              </div>
-            </div>
-            <p>
-              {ptc
-                ? "中间结果可在程序内处理，减少逐次返回模型的往返。当前内部工具串行执行，收益因模型与任务而异。"
-                : "模型读取工具回执，再决定下一步。需要检查中间内容或依赖工具返回图片推理时，使用原生模式。"}
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function ContinuitySection() {
-  const [policy, setPolicy] = useState<"pause" | "kill">("pause");
-  const clock = useLandingClock(4_800);
-  const step = Math.min(3, Math.floor(clock.elapsed / 1_200));
-  const steps = [
-    "执行任务",
-    "保存工作区",
-    policy === "pause" ? "暂停实例" : "销毁实例",
-    policy === "pause" ? "恢复执行" : "重建环境",
-  ];
-  return (
-    <div className="landing-continuity-band">
-      <section
-        id="continuity"
-        className="landing-section landing-wrap landing-split-section"
-        ref={clock.targetRef}
-        data-motion={clock.motionState}
-      >
-        <div className="landing-section-copy">
-          <p className="landing-eyebrow">03 / 连续工作</p>
-          <h2>
-            执行可以暂停，
-            <br />
-            工作有据可续。
-          </h2>
-          <p>
-            对话记忆与工作文件单独保存。
-            <br />
-            按任务需要选择实例复用或任务后销毁。
-          </p>
-          <div className="landing-feature-line">
-            <History size={20} aria-hidden="true" />
-            <div>
-              <strong>上下文留得住</strong>
-              <p>再次发消息时，Agent 记得之前聊过的内容。</p>
-            </div>
-          </div>
-          <div className="landing-feature-line">
-            <Files size={20} aria-hidden="true" />
-            <div>
-              <strong>工作区有版本</strong>
-              <p>沙箱重建后，已保存的文件仍在。</p>
-            </div>
-          </div>
-          <RepositoryLink
-            path="/blob/main/docs/architecture/overview.md#连续上下文与沙箱生命周期"
-            className="landing-text-link"
-          >
-            了解连续上下文
-          </RepositoryLink>
-        </div>
-        <div className="landing-lifecycle-panel">
-          <div className="landing-panel-bar">
-            <span className="landing-overline">SANDBOX LIFECYCLE</span>
-            <SceneControls clock={clock} name="沙箱生命周期" />
-          </div>
-          <fieldset className="landing-policy-picker" aria-label="沙箱空闲策略演示">
-            {(["pause", "kill"] as const).map((value) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={policy === value}
-                onClick={() => {
-                  setPolicy(value);
-                  clock.replay();
-                }}
-              >
-                {value === "pause" ? (
-                  <Pause size={14} aria-hidden="true" />
-                ) : (
-                  <Power size={14} aria-hidden="true" />
-                )}
-                {value === "pause" ? "暂停复用" : "任务后销毁"}
-              </button>
-            ))}
-          </fieldset>
-          <div
-            key={`${policy}-${clock.revision}`}
-            className="landing-sandbox-stage"
-            data-step={step}
-            data-policy={policy}
-          >
-            <div className="landing-sandbox-orbit landing-orbit-back" aria-hidden="true" />
-            <div className="landing-sandbox-orbit landing-orbit-front" aria-hidden="true" />
-            <div className="landing-sandbox-cube">
-              <div className="landing-cube-top" />
-              <div className="landing-cube-front">
-                <Box size={24} aria-hidden="true" />
-                <strong>{policy === "kill" && step === 3 ? "Sandbox B" : "Sandbox A"}</strong>
-                <span>
-                  {step === 2
-                    ? policy === "pause"
-                      ? "已暂停"
-                      : "已销毁"
-                    : step === 3
-                      ? policy === "pause"
-                        ? "已恢复"
-                        : "新实例"
-                      : "运行中"}
-                </span>
-              </div>
-              <div className="landing-cube-side" />
-            </div>
-            <div className="landing-sandbox-shards" aria-hidden="true">
-              {"abcdefgh".split("").map((shard, index) => (
-                <span key={shard} style={{ "--shard": index } as CSSProperties} />
-              ))}
-            </div>
-            <p className="landing-sandbox-state" role="status">
-              {step === 2
-                ? policy === "pause"
-                  ? "保存状态，等待后续输入"
-                  : "释放实例，保留已保存的工作"
-                : step === 3
-                  ? policy === "pause"
-                    ? "恢复实例，接着处理后续任务"
-                    : "新建实例，从已保存的文件接续"
-                  : "对话与文件逐步保存"}
-            </p>
-          </div>
-          <ol className="landing-lifecycle-steps">
-            {steps.map((label, index) => (
-              <li key={label} className={index <= step ? "is-active" : ""}>
-                <span>{index < step ? <Check size={12} aria-hidden="true" /> : index + 1}</span>
-                {label}
-              </li>
-            ))}
-          </ol>
-          <div className="landing-persistence-layer">
-            <Database size={18} aria-hidden="true" />
-            <div>
-              <strong>对话记忆 + 工作文件版本</strong>
-              <span>不随沙箱销毁而丢失</span>
-            </div>
-            <ShieldCheck size={18} aria-hidden="true" />
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function TeamSection() {
-  const clock = useLandingClock(4_000);
-  const step = Math.min(3, Math.floor(clock.elapsed / 1_000));
-  return (
-    <section
-      id="team"
-      className="landing-section landing-wrap"
-      ref={clock.targetRef}
-      data-motion={clock.motionState}
-    >
-      <SectionHeading
-        index="04"
-        label="团队工作台"
-        title={
-          <>
-            从一个人的探索，
-            <br />
-            到团队继续推进。
-          </>
-        }
-      >
-        <p>
-          对话生成团队分支，文件与 Skills
-          <br />
-          留在团队空间，记忆按空间隔离。
-        </p>
-        <RepositoryLink
-          path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
-          className="landing-text-link"
-        >
-          了解团队边界
-        </RepositoryLink>
-      </SectionHeading>
-      <div className="landing-team-panel">
-        <div className="landing-panel-bar">
-          <span className="landing-panel-label">
-            <GitBranch size={16} aria-hidden="true" /> 对话分支示意
-          </span>
-          <SceneControls clock={clock} name="团队分支" />
-        </div>
-        <div key={clock.revision} className="landing-team-stage" data-step={step}>
-          <article className="landing-thread-card">
-            <header>
-              <span className="landing-avatar">
-                <MessageSquare size={18} aria-hidden="true" />
-              </span>
-              <div>
-                <strong>个人空间</strong>
-                <p>供应商调研</p>
-              </div>
-              <LockKeyhole size={14} aria-label="个人空间" />
-            </header>
-            <div className="landing-chat-prompt">帮我整理供应商评估维度。</div>
-            <div className="landing-chat-answer">
-              <span>h</span>
-              <p>从接入成本、运行能力与部署约束三个维度展开。</p>
-            </div>
-            <footer>
-              <History size={14} aria-hidden="true" />
-              来源对话保留
-            </footer>
-          </article>
-          <div className="landing-branch-link" aria-hidden="true">
-            <span className="landing-branch-wire" />
-            <span className="landing-snapshot-packet">
-              <Files size={20} />
-            </span>
-            <ArrowRight size={20} />
-            <small>文本快照</small>
-          </div>
-          <article className="landing-thread-card landing-team-target">
-            <header>
-              <span className="landing-avatar landing-team-avatar">
-                <Users size={18} aria-hidden="true" />
-              </span>
-              <div>
-                <strong>工程团队</strong>
-                <p>供应商调研 · 分支</p>
-              </div>
-              <span className="landing-team-tag">独立推进</span>
-            </header>
-            <div className="landing-shared-snapshot">
-              <Check size={14} aria-hidden="true" />
-              已带入来源对话文本
-            </div>
-            <div className="landing-team-message">
-              <span className="landing-avatar">林</span>
-              <p>接着评估各方案的部署成本。</p>
-            </div>
-            <footer>
-              <GitBranch size={14} aria-hidden="true" />
-              独立上下文与工作区
-            </footer>
-          </article>
-        </div>
-        <div className="landing-team-foundation">
-          <span>
-            <Brain size={16} aria-hidden="true" />
-            团队记忆 · Mem0 可选接入
-          </span>
-          <span>
-            <Puzzle size={16} aria-hidden="true" />
-            团队文件与 Skills
-          </span>
-          <span>分支生成后各自推进，不双向同步</span>
-        </div>
-      </div>
-      <div className="landing-team-details">
-        <div>
-          <Layers3 size={20} aria-hidden="true" />
-          <h3>多 Agent，各司其职。</h3>
-          <p>独立上下文，共享工作区，通过持久消息协作。</p>
-          <RepositoryLink
-            path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
-            className="landing-text-link"
-          >
-            智能体协作
-          </RepositoryLink>
-        </div>
-        <div>
-          <Puzzle size={20} aria-hidden="true" />
-          <h3>把工作方法变成 Skills。</h3>
-          <p>按空间管理和复用。Skills 不扩张工具或权限。</p>
-          <RepositoryLink
-            path="/blob/main/docs/architecture/overview.md#协作与-skill-边界"
-            className="landing-text-link"
-          >
-            技能运行机制
-          </RepositoryLink>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-const sandboxProviders = ["CubeSandbox", "E2B", "腾讯云 AGS"] as const;
-function IntegrationSection() {
-  const [provider, setProvider] = useState<(typeof sandboxProviders)[number]>("CubeSandbox");
-  const clock = useLandingClock(2_400);
-  const providerIndex = sandboxProviders.indexOf(provider);
-  const route = `M0 100 H35 Q45 100 45 ${[35, 100, 165][providerIndex]} H100`;
-  return (
-    <section
-      id="providers"
-      className="landing-section landing-wrap landing-integrations"
-      ref={clock.targetRef}
-      data-motion={clock.motionState}
-    >
-      <SectionHeading
-        index="05"
-        label="服务接入"
-        title={
-          <>
-            模型与基础设施，
-            <br />
-            按你的需要接入。
-          </>
-        }
-      >
-        <p>
-          在后台配置你选择的模型与沙箱，
-          <br />
-          不需要改代码。
-        </p>
-        <RepositoryLink
-          path="/blob/main/docs/architecture/overview.md#工具调用模式与-sandbox"
-          className="landing-text-link"
-        >
-          查看供应商能力
-        </RepositoryLink>
-      </SectionHeading>
-      <div className="landing-integration-map">
-        <div className="landing-service-inputs">
-          <div>
-            <Sparkles size={20} aria-hidden="true" />
-            <div>
-              <strong>模型服务</strong>
-              <span>任意 OpenAI 兼容端点</span>
-            </div>
-          </div>
-          <div>
-            <Brain size={20} aria-hidden="true" />
-            <div>
-              <strong>长期记忆</strong>
-              <span>Mem0 · 可选</span>
-            </div>
-          </div>
-        </div>
-        <span className="landing-map-incoming" aria-hidden="true" />
-        <div className="landing-map-core">
-          <span>Hoox</span>
-          <small>统一调度与保存</small>
-        </div>
-        <svg
-          className="landing-provider-route"
-          viewBox="0 0 100 200"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path className="landing-route-base" d={route} />
-          <path
-            key={`${provider}-${clock.revision}`}
-            className="landing-route-packet"
-            d={route}
-            pathLength="100"
-          />
-        </svg>
-        <fieldset className="landing-provider-options" aria-label="沙箱供应商接入演示">
-          {sandboxProviders.map((item, index) => (
-            <button
-              type="button"
-              key={item}
-              aria-pressed={provider === item}
-              onClick={() => {
-                setProvider(item);
-                clock.replay();
-              }}
-            >
-              <span className="landing-provider-mark">
-                {index === 0 ? (
-                  <Box size={20} aria-hidden="true" />
-                ) : index === 1 ? (
-                  <Code2 size={20} aria-hidden="true" />
-                ) : (
-                  <Layers3 size={20} aria-hidden="true" />
-                )}
-              </span>
-              <span>{item}</span>
-              {provider === item && <Check size={16} aria-label="已选择" />}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      <div className="landing-integration-note">
-        <span role="status">接入示意：{provider}</span>
-        <p>新建的沙箱采用当前配置；已有沙箱继续使用原来的供应商，不会自动切换。</p>
-      </div>
-    </section>
-  );
-}
-
-const traceEvents = [
-  { title: "领取任务", detail: "任务排队后开始执行", icon: Workflow },
-  { title: "准备上下文", detail: "载入对话历史与资料", icon: History },
-  { title: "完成工具操作", detail: "每次工具调用都留下记录", icon: Code2 },
-  { title: "发布交付物", detail: "调研报告.md 已就绪", icon: FileCheck2 },
+const SWATCHES = [
+  { color: "#177654", fg: "#ffffff", light: true },
+  { color: "#1d4ed8", fg: "#ffffff", light: true },
+  { color: "#9a3412", fg: "#ffffff", light: true },
+  { color: "#e5b822", fg: "#181d1a", light: false },
 ] as const;
-function OperationsSection() {
-  const clock = useLandingClock(4_000);
-  const step = Math.min(3, Math.floor(clock.elapsed / 1_000));
-  return (
-    <section
-      id="architecture"
-      className="landing-operations"
-      ref={clock.targetRef}
-      data-motion={clock.motionState}
-    >
-      <div className="landing-wrap landing-section">
-        <SectionHeading
-          index="06"
-          label="部署与运维"
-          title={
-            <>
-              发生了什么，
-              <br />
-              沿着记录看清楚。
-            </>
-          }
-        >
-          <p>
-            查看任务进度、工具状态与交付结果。
-            <br />
-            模型配置和运行设置集中管理。
-          </p>
-          <RepositoryLink
-            path="/blob/main/docs/architecture/overview.md"
-            className="landing-text-link"
-          >
-            了解完整架构
-          </RepositoryLink>
-        </SectionHeading>
-        <div className="landing-console">
-          <div className="landing-console-bar">
-            <span>
-              <span className="landing-dot" /> HOOX / EXECUTION TRACE
-            </span>
-            <span>机制演示</span>
-            <SceneControls clock={clock} name="运行轨迹" />
-          </div>
-          <div className="landing-console-body">
-            <aside>
-              <span className="landing-overline">运行记录</span>
-              <strong>供应商调研报告</strong>
-              <span className="landing-console-task-status">
-                {clock.finished ? "交付完成" : "任务执行中"}
-              </span>
-              <hr />
-              <span>
-                <ScanLine size={16} aria-hidden="true" />
-                执行轨迹
-              </span>
-              <span>
-                <Sparkles size={16} aria-hidden="true" />
-                模型配置
-              </span>
-              <span>
-                <Workflow size={16} aria-hidden="true" />
-                运行设置
-              </span>
-              <span>
-                <ShieldCheck size={16} aria-hidden="true" />
-                执行调度
-              </span>
-            </aside>
-            <div key={clock.revision} className="landing-trace-list">
-              {traceEvents.map(({ title, detail, icon: Icon }, index) => (
-                <div
-                  key={title}
-                  className={`landing-trace-event ${index <= step ? "is-recorded" : ""} ${index === step && !clock.finished ? "is-current" : ""}`}
-                >
-                  <span className="landing-trace-index">0{index + 1}</span>
-                  <span className="landing-trace-dot" />
-                  <Icon size={20} aria-hidden="true" />
-                  <div>
-                    <strong>{title}</strong>
-                    <p>{detail}</p>
-                  </div>
-                  <Check size={16} className="landing-trace-check" aria-hidden="true" />
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="landing-console-footer">
-            <span role="status">
-              {clock.finished ? "执行完成，每一步都有记录" : "沿时间线查看执行过程"}
-            </span>
-            <span>示意内容，不读取用户任务</span>
-          </div>
-        </div>
-        <div className="landing-deployment-row">
-          <div>
-            <strong>在你的基础设施上运行。</strong>
-            <p>部署需要 PostgreSQL、S3 兼容存储、沙箱服务与模型服务。</p>
-          </div>
-          <RepositoryLink
-            path="/blob/main/docs/development.md"
-            className="landing-button landing-button-light"
-          >
-            阅读部署文档
-          </RepositoryLink>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-const capabilityItems = [
-  { label: "构建", description: "用 Playground 试跑草稿，再发布 Agent；每次运行固定版本。" },
-  { label: "工具", description: "在后台发布远程 MCP 工具；HTTP 工具在后台仅支持导入预览。" },
-  { label: "集成", description: "用 API Key 调用公开 API v1，配套 TypeScript SDK 和 Webhook。" },
-  { label: "运营", description: "按规则批量评测并对比版本，查看 Agent 指标、成本和用户反馈。" },
-  {
-    label: "配置",
-    description: "用 YAML 和 hoox 命令行管理 Agent 配置，定制工作台和后台的品牌外观。",
-  },
-] as const;
-
-function CapabilitiesSection() {
-  return (
-    <section id="roadmap" className="landing-section landing-wrap landing-roadmap">
-      <SectionHeading
-        index="07"
-        label="平台能力"
-        title={
-          <>
-            打造你自己的 Agent，
-            <br />
-            从试跑到交付。
-          </>
-        }
-      >
-        <p>在后台配置和验证 Agent，用工作台交付或接入你的产品。</p>
-        <RepositoryLink path="/blob/main/docs/reference/README.md" className="landing-text-link">
-          查看能力参考
-        </RepositoryLink>
-      </SectionHeading>
-      <ul className="landing-roadmap-list">
-        {capabilityItems.map(({ label, description }) => (
-          <li key={label}>
-            <span className="landing-roadmap-tag">{label}</span>
-            {description}
-          </li>
-        ))}
-      </ul>
-      <p className="landing-roadmap-note">
-        当前为 0.x 早期开发阶段：公共接口可能变化，Demo
-        不替代生产环境验收。沙箱的暂停与恢复取决于所选供应商的能力与保留策略。
-      </p>
-    </section>
-  );
-}
-
-function SectionLinks() {
-  return (
-    <>
-      <a href="#proof">真实任务</a>
-      <a href="#execution">执行方式</a>
-      <a href="#team">团队协作</a>
-      <a href="#architecture">部署</a>
-      <RepositoryLink>
-        <Github size={16} aria-hidden="true" />
-        GitHub
-      </RepositoryLink>
-    </>
-  );
-}
 
 export interface LandingLinks {
+  readonly locale?: LandingLocale | undefined;
   readonly privacyUrl?: string | undefined;
   readonly termsUrl?: string | undefined;
 }
 
-export function LandingPage({ privacyUrl, termsUrl }: LandingLinks = {}) {
+function RepoLink({
+  path = "",
+  className,
+  title,
+  children,
+}: {
+  readonly path?: string;
+  readonly className?: string;
+  readonly title?: string;
+  readonly children: ReactNode;
+}) {
   return (
-    <div className="landing-page">
-      <a href="#main-content" className="landing-skip">
-        跳转到主要内容
+    <a
+      href={`${REPOSITORY}${path}`}
+      className={className}
+      title={title}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {children}
+    </a>
+  );
+}
+
+function CopyCodeButton({
+  text,
+  label,
+  copiedLabel,
+  fallbackLabel,
+}: {
+  readonly text: string;
+  readonly label: string;
+  readonly copiedLabel: string;
+  readonly fallbackLabel: string;
+}) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    try {
+      await navigator.clipboard.writeText(text.trim());
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+    timerRef.current = window.setTimeout(() => setStatus("idle"), 1600);
+  };
+
+  return (
+    <button
+      type="button"
+      className={`lp-copy-btn${status === "copied" ? " is-copied" : ""}`}
+      onClick={() => void handleCopy()}
+    >
+      {status === "copied" ? (
+        <Check size={13} aria-hidden="true" />
+      ) : (
+        <Copy size={13} aria-hidden="true" />
+      )}
+      <span>{status === "copied" ? copiedLabel : status === "failed" ? fallbackLabel : label}</span>
+    </button>
+  );
+}
+
+export function LandingPage({ locale = "zh-CN", privacyUrl, termsUrl }: LandingLinks = {}) {
+  const copy = LANDING_COPY[locale];
+  const isEn = locale === "en";
+  const baseUrl = import.meta.env.BASE_URL;
+  const asset = (relativePath: string) => `${baseUrl}${relativePath.replace(/^\/+/u, "")}`;
+
+  // Hero 3-Tab 状态
+  const [heroTab, setHeroTab] = useState<"admin" | "embed" | "sdk">("admin");
+  const [embedMode, setEmbedMode] = useState<"react" | "vanilla">("react");
+
+  // 02 后台 4 步切换
+  const [platformStep, setPlatformStep] = useState<"config" | "tools" | "eval" | "userapp">(
+    "config",
+  );
+
+  // 03 白标主色与 5 项功能开关
+  const [swatchIndex, setSwatchIndex] = useState(0);
+  const [featureFlags, setFeatureFlags] = useState<readonly boolean[]>([
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
+  const [deliveryTab, setDeliveryTab] = useState<"api" | "webhook" | "cli">("api");
+
+  // 04 沙箱交付演示与静态预览弹窗
+  const [demoCaseId, setDemoCaseId] = useState<"vendor" | "book">("vendor");
+  const [demoStep, setDemoStep] = useState(4);
+  const [demoPlaying, setDemoPlaying] = useState(false);
+  const [previewKey, setPreviewKey] = useState<
+    "vendor-md" | "vendor-csv" | "book-html" | "book-md" | null
+  >(null);
+
+  // 05 执行模式、空闲策略、供应商切换
+  const [execMode, setExecMode] = useState<"native" | "ptc">("native");
+  const [idleMode, setIdleMode] = useState<"pause" | "kill">("pause");
+  const [providerIndex, setProviderIndex] = useState(0);
+
+  const demoSectionRef = useRef<HTMLElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDetailsElement | null>(null);
+
+  useEffect(() => {
+    if (!demoPlaying) return undefined;
+    const id = window.setInterval(() => {
+      setDemoStep((prev) => {
+        if (prev >= 4) {
+          setDemoPlaying(false);
+          return 4;
+        }
+        return prev + 1;
+      });
+    }, 1150);
+    return () => window.clearInterval(id);
+  }, [demoPlaying]);
+
+  useEffect(() => {
+    if (previewKey === null) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewKey(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewKey]);
+
+  const activePlatform =
+    copy.platform.steps.find((item) => item.key === platformStep) ?? copy.platform.steps[0];
+  const activeSwatch = SWATCHES[swatchIndex] ?? SWATCHES[0];
+  const activeCase = demoCaseId === "vendor" ? copy.demo.vendorCase : copy.demo.bookCase;
+  const activePreview = previewKey !== null ? copy.demo.previews[previewKey] : null;
+  const providerLabels = isEn ? SANDBOX_PROVIDERS_EN : SANDBOX_PROVIDERS;
+  const activeProvider = providerLabels[providerIndex] ?? providerLabels[0];
+
+  const embedCode =
+    embedMode === "react" ? (isEn ? EMBED_REACT_CODE_EN : EMBED_REACT_CODE_ZH) : EMBED_VANILLA_CODE;
+  const sdkCode = isEn ? SDK_NODE_CODE_EN : SDK_NODE_CODE_ZH;
+
+  const startDemoWalkthrough = () => {
+    demoSectionRef.current?.scrollIntoView({ behavior: "smooth" });
+    setDemoStep(0);
+    setDemoPlaying(true);
+  };
+
+  const closeMobileMenu = () => {
+    if (mobileMenuRef.current) mobileMenuRef.current.open = false;
+  };
+
+  const navItems = [
+    { href: "#why", label: copy.nav.why },
+    { href: "#platform", label: copy.nav.platform },
+    { href: "#delivery", label: copy.nav.delivery },
+    { href: "#demo-case", label: copy.nav.demo },
+    { href: "#architecture", label: copy.nav.architecture },
+    { href: "#quickstart", label: copy.nav.quickstart },
+  ] as const;
+
+  const pillarIcons = [PencilLine, Layers3, Box, ShieldCheck] as const;
+
+  return (
+    <div className="landing-page" id="top">
+      <a href="#main-content" className="lp-skip">
+        {copy.skipToMain}
       </a>
-      <header className="landing-nav landing-wrap">
-        <a href="/" aria-label="Hoox 首页">
-          <img src={HOOX_HORIZONTAL_PATH} alt="Hoox" width="136" height="42" />
-        </a>
-        <nav aria-label="首页导航">
-          <div className="landing-nav-sections">
-            <SectionLinks />
-          </div>
-          <details className="landing-nav-menu">
-            <summary>菜单</summary>
-            <div>
-              <SectionLinks />
-            </div>
-          </details>
-          <a href="/app" className="landing-nav-app">
-            打开工作台 <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
-        </nav>
-      </header>
-      <main id="main-content">
-        <RuntimeHero />
-        <div className="landing-principles landing-wrap">
-          <span>
-            <Workflow size={16} aria-hidden="true" />
-            云端沙箱执行
-          </span>
-          <span>
-            <History size={16} aria-hidden="true" />
-            成果文件交付
-          </span>
-          <span>
-            <ScanLine size={16} aria-hidden="true" />
-            Skill 可复用
-          </span>
-          <span>
-            <Users size={16} aria-hidden="true" />
-            团队可接续
-          </span>
-        </div>
-        <div id="proof" className="landing-section landing-wrap landing-proof">
-          <div className="landing-proof-heading">
-            <p className="landing-eyebrow">01 / 真实任务</p>
-            <p>一本电子书，如何变成可预览、可下载的思维导图。</p>
-          </div>
-          <BookCase />
-        </div>
-        <ExecutionSection />
-        <ContinuitySection />
-        <TeamSection />
-        <IntegrationSection />
-        <OperationsSection />
-        <CapabilitiesSection />
-        <section className="landing-open-source landing-wrap" aria-labelledby="opensource-title">
-          <p className="landing-eyebrow">OPEN SOURCE. YOUR CONTROL.</p>
-          <h2 id="opensource-title">下一步，把你的 Agent 跑起来。</h2>
-          <p>从源码了解 Hoox，按你的基础设施部署。</p>
-          <div className="landing-actions">
-            <a href="/app" className="landing-button landing-button-primary">
-              体验工作台 <ArrowUpRight size={18} aria-hidden="true" />
+
+      {/* ── Header ──────────────────────────────────────────── */}
+      <header className="lp-header">
+        <div className="lp-wrap lp-header-inner">
+          <div className="lp-brand-group">
+            <a href={isEn ? "/en/" : "/"} aria-label={copy.homeAria} className="lp-logo-link">
+              <img
+                src={HOOX_LANDING_LOGO_PATH}
+                alt="Hoox"
+                width="132"
+                height="56"
+                className="lp-logo-img"
+              />
             </a>
-            <RepositoryLink path="/blob/main/docs/development.md" className="landing-button">
-              阅读部署文档
-            </RepositoryLink>
+            <RepoLink
+              path="/blob/main/CHANGELOG.md"
+              className="lp-version-chip tnum"
+              title={copy.versionTitle}
+            >
+              v0.1.2
+            </RepoLink>
           </div>
-          <div className="landing-community-links">
-            <RepositoryLink path="/blob/main/CONTRIBUTING.md">参与贡献</RepositoryLink>
-            <RepositoryLink path="/issues">问题与建议</RepositoryLink>
-            <RepositoryLink path="/blob/main/SECURITY.md">安全反馈</RepositoryLink>
+
+          <nav className="lp-nav" aria-label={copy.mainNavAria}>
+            <div className="lp-nav-links">
+              {navItems.map((item) => (
+                <a key={item.href} href={item.href}>
+                  {item.label}
+                </a>
+              ))}
+            </div>
+
+            <div className="lp-header-actions">
+              <a
+                href={copy.langSwitchHref}
+                hrefLang={copy.langSwitchHrefLang}
+                aria-label={copy.langSwitchAria}
+                className="lp-lang-btn"
+              >
+                <Globe size={14} aria-hidden="true" />
+                <span>{copy.langSwitchLabel}</span>
+              </a>
+              <a href="/app" className="lp-nav-demo" title={copy.nav.liveDemoTitle}>
+                <span>{copy.nav.liveDemo}</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+              <RepoLink className="lp-nav-gh">
+                <Github size={15} aria-hidden="true" />
+                <span>{copy.nav.github}</span>
+              </RepoLink>
+              <details className="landing-nav-menu" ref={mobileMenuRef}>
+                <summary>{copy.mobileMenuLabel}</summary>
+                <div className="lp-mobile-sheet">
+                  {navItems.map((item) => (
+                    <a key={item.href} href={item.href} onClick={closeMobileMenu}>
+                      {item.label}
+                    </a>
+                  ))}
+                  <a
+                    href={copy.langSwitchHref}
+                    hrefLang={copy.langSwitchHrefLang}
+                    onClick={closeMobileMenu}
+                  >
+                    {copy.langSwitchAria}
+                  </a>
+                  <a href="/app" onClick={closeMobileMenu}>
+                    {copy.nav.liveDemo} ↗
+                  </a>
+                </div>
+              </details>
+            </div>
+          </nav>
+        </div>
+      </header>
+
+      <main id="main-content">
+        {/* ── Hero（第一屏）────────────────────────────────── */}
+        <section className="lp-hero-shell" aria-labelledby="hero-title">
+          <div className="lp-wrap lp-hero-grid">
+            <div className="lp-hero-copy">
+              <p className="lp-hero-pill">
+                <span className="lp-dot" aria-hidden="true" />
+                {copy.hero.eyebrow}
+              </p>
+              <h1 id="hero-title">
+                {copy.hero.titleLine1}
+                <br />
+                <span className="lp-hero-accent">{copy.hero.titleLine2}</span>
+              </h1>
+              <p className="lp-hero-lead">
+                {copy.hero.leadPrefix}
+                <strong>{copy.hero.leadAudience}</strong>
+                {copy.hero.leadMiddle}
+                <strong>{copy.hero.leadWhiteLabel}</strong>
+                {copy.hero.leadOr}
+                <strong>{copy.hero.leadApi}</strong>
+                {copy.hero.leadSuffix}
+              </p>
+              <div className="lp-hero-actions">
+                <a className="lp-btn lp-btn-primary" href="#quickstart">
+                  <Terminal size={16} aria-hidden="true" />
+                  <span>{copy.hero.ctaPrimary}</span>
+                </a>
+                <RepoLink className="lp-btn lp-btn-gh-hero">
+                  <Github size={16} aria-hidden="true" />
+                  <span>{copy.hero.ctaGithub}</span>
+                </RepoLink>
+                <button
+                  type="button"
+                  className="lp-btn lp-btn-ghost"
+                  onClick={startDemoWalkthrough}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>{copy.hero.ctaDemo}</span>
+                </button>
+              </div>
+              <p className="lp-demo-hint">
+                <span>{copy.hero.demoHintPrefix}</span>
+                <a href="/app">
+                  {copy.hero.demoHintLink}
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </a>
+              </p>
+              <div className="lp-hero-facts">
+                {copy.hero.facts.map((fact) => (
+                  <span key={fact}>{fact}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* 右侧 3-Tab：真实 v0.1.2 后台 WebP 截图 + 真实嵌入 / SDK 代码 */}
+            <div className="lp-stage">
+              <div className="lp-stage-bar">
+                <div className="lp-stage-tabs" role="tablist" aria-label={copy.hero.stageLabel}>
+                  {(["admin", "embed", "sdk"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      className="lp-stage-tab"
+                      aria-selected={heroTab === tab}
+                      onClick={() => setHeroTab(tab)}
+                    >
+                      {copy.hero.tabs[tab]}
+                    </button>
+                  ))}
+                </div>
+                <span className="lp-stage-path">{copy.hero.stagePaths[heroTab]}</span>
+              </div>
+
+              {heroTab === "admin" && (
+                <div className="lp-stage-panel" role="tabpanel">
+                  <figure className="lp-shot-figure">
+                    <img
+                      src={asset("/landing/admin-agent-detail.webp")}
+                      alt={copy.hero.adminScreenshotAlt}
+                      width="1200"
+                      height="764"
+                      fetchPriority="high"
+                      decoding="async"
+                      className="lp-shot-img"
+                    />
+                  </figure>
+                  <div className="lp-stage-footer">
+                    <span>
+                      <strong>{copy.hero.adminFooterLead}</strong>
+                      {copy.hero.adminFooterBody}
+                    </span>
+                    <span>{copy.hero.adminFooterBadge}</span>
+                  </div>
+                </div>
+              )}
+
+              {heroTab === "embed" && (
+                <div className="lp-stage-panel" role="tabpanel">
+                  <div className="lp-code-panel">
+                    <div className="lp-code-bar">
+                      <div className="lp-inline-switch">
+                        <button
+                          type="button"
+                          aria-pressed={embedMode === "react"}
+                          onClick={() => setEmbedMode("react")}
+                        >
+                          {copy.hero.embedReactTab}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={embedMode === "vanilla"}
+                          onClick={() => setEmbedMode("vanilla")}
+                        >
+                          {copy.hero.embedVanillaTab}
+                        </button>
+                      </div>
+                      <CopyCodeButton
+                        text={embedCode}
+                        label={copy.hero.copyLabel}
+                        copiedLabel={copy.hero.copiedLabel}
+                        fallbackLabel={copy.hero.copyFallbackLabel}
+                      />
+                    </div>
+                    <pre className="lp-code-pre">
+                      <code>{embedCode}</code>
+                    </pre>
+                    <div className="lp-code-foot">
+                      <span>{copy.hero.embedFootnoteLeft}</span>
+                      <span>{copy.hero.embedFootnoteRight}</span>
+                    </div>
+                  </div>
+                  <div className="lp-stage-footer">
+                    <code>{copy.hero.embedFooterSource}</code>
+                    <span>{copy.hero.embedFooterRight}</span>
+                  </div>
+                </div>
+              )}
+
+              {heroTab === "sdk" && (
+                <div className="lp-stage-panel" role="tabpanel">
+                  <div className="lp-code-panel">
+                    <div className="lp-code-bar">
+                      <span>{copy.hero.sdkHeader}</span>
+                      <CopyCodeButton
+                        text={sdkCode}
+                        label={copy.hero.copyLabel}
+                        copiedLabel={copy.hero.copiedLabel}
+                        fallbackLabel={copy.hero.copyFallbackLabel}
+                      />
+                    </div>
+                    <pre className="lp-code-pre">
+                      <code>{sdkCode}</code>
+                    </pre>
+                    <div className="lp-code-foot">
+                      <span>{copy.hero.sdkFootnoteLeft}</span>
+                      <span>{copy.hero.sdkFootnoteRight}</span>
+                    </div>
+                  </div>
+                  <div className="lp-stage-footer">
+                    <code>{copy.hero.sdkFooterSource}</code>
+                    <span>{copy.hero.sdkFooterRight}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="lp-pillar-strip">
+            <div className="lp-wrap lp-pillar-grid">
+              {copy.hero.pillars.map((pillar, index) => {
+                const Icon = pillarIcons[index] ?? Box;
+                return (
+                  <div key={pillar.title} className="lp-pillar-item">
+                    <span className="lp-pillar-icon" aria-hidden="true">
+                      <Icon size={16} />
+                    </span>
+                    <div>
+                      <strong>{pillar.title}</strong>
+                      <span>{pillar.desc}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* ── 01 / 为什么选 Hoox ────────────────────────────── */}
+        <section className="lp-section" id="why" aria-labelledby="why-title">
+          <div className="lp-wrap">
+            <div className="lp-section-head">
+              <div>
+                <p className="lp-eyebrow">{copy.why.eyebrow}</p>
+                <h2 id="why-title">
+                  {copy.why.titleLine1}
+                  <br />
+                  {copy.why.titleLine2}
+                </h2>
+              </div>
+              <div className="lp-section-note">
+                <p>{copy.why.note}</p>
+                <RepoLink path="/blob/main/LICENSE" className="lp-text-link">
+                  <span>{copy.why.linkLabel}</span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </RepoLink>
+              </div>
+            </div>
+
+            <div className="lp-why-grid">
+              {copy.why.items.map((item, idx) => (
+                <article key={item.title} className="lp-why-cell">
+                  <div className="lp-why-top">
+                    <span className="lp-why-num tnum">0{idx + 1}</span>
+                    <span className="lp-why-ref">{item.ref}</span>
+                  </div>
+                  <h3>{item.title}</h3>
+                  <p>{item.desc}</p>
+                </article>
+              ))}
+            </div>
+
+            <div className="lp-why-foot">
+              <span>
+                <strong>{copy.why.footnoteLead}</strong>
+                {copy.why.footnoteBody}
+              </span>
+              <RepoLink path="/blob/main/docs/project-status.md" className="lp-text-link">
+                <span>{copy.why.statusLink}</span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </RepoLink>
+            </div>
+          </div>
+        </section>
+
+        {/* ── 02 / 管理后台（真实 WebP 截图 4 步切换）────────── */}
+        <section
+          className="lp-section lp-section-compact"
+          id="platform"
+          aria-labelledby="platform-title"
+        >
+          <div className="lp-wrap">
+            <div className="lp-section-head">
+              <div>
+                <p className="lp-eyebrow">{copy.platform.eyebrow}</p>
+                <h2 id="platform-title">
+                  {copy.platform.titleLine1}
+                  <br />
+                  {copy.platform.titleLine2}
+                </h2>
+              </div>
+              <div className="lp-section-note">
+                <p>{copy.platform.note}</p>
+                <RepoLink path="/blob/main/docs/reference/README.md" className="lp-text-link">
+                  <span>{copy.platform.linkLabel}</span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </RepoLink>
+              </div>
+            </div>
+
+            <div className="lp-platform-split">
+              <div className="lp-step-list" role="tablist" aria-label={copy.platform.eyebrow}>
+                {copy.platform.steps.map((step, idx) => (
+                  <button
+                    key={step.key}
+                    type="button"
+                    role="tab"
+                    className="lp-step-btn"
+                    aria-selected={platformStep === step.key}
+                    onClick={() => setPlatformStep(step.key)}
+                  >
+                    <span className="lp-step-idx tnum">{idx + 1}</span>
+                    <div>
+                      <strong>{step.title}</strong>
+                      <p>{step.desc}</p>
+                      {step.note && <small>{step.note}</small>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="lp-platform-preview" role="tabpanel">
+                <div className="lp-preview-bar">
+                  <span>{activePlatform.route}</span>
+                  <span>{copy.platform.badgeRealShot}</span>
+                </div>
+                <div className="lp-preview-shot-wrap">
+                  <img
+                    src={asset(activePlatform.image)}
+                    alt={activePlatform.imageAlt}
+                    width="1160"
+                    height="738"
+                    loading="lazy"
+                    decoding="async"
+                    className="lp-preview-shot"
+                  />
+                </div>
+                <p className="lp-preview-caption">{activePlatform.caption}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── 03 / 两种交付方式 ──────────────────────────────── */}
+        <section
+          className="lp-section lp-band-sunken"
+          id="delivery"
+          aria-labelledby="delivery-title"
+        >
+          <div className="lp-wrap">
+            <div className="lp-section-head">
+              <div>
+                <p className="lp-eyebrow">{copy.delivery.eyebrow}</p>
+                <h2 id="delivery-title">
+                  {copy.delivery.titleLine1}
+                  <br />
+                  {copy.delivery.titleLine2}
+                </h2>
+              </div>
+              <div className="lp-section-note">
+                <p>{copy.delivery.note}</p>
+              </div>
+            </div>
+
+            <div className="lp-delivery-grid">
+              {/* 左卡：自带白标用户端 */}
+              <article className="lp-card lp-card-light">
+                <div>
+                  <span className="lp-tag">{copy.delivery.left.tag}</span>
+                  <h3>{copy.delivery.left.title}</h3>
+                  <p className="lp-card-lead">{copy.delivery.left.lead}</p>
+                </div>
+
+                <div className="lp-wl-box">
+                  <div className="lp-swatch-bar">
+                    <span>{copy.delivery.left.swatchLabel}</span>
+                    <div className="lp-swatches">
+                      {SWATCHES.map((sw, idx) => (
+                        <button
+                          key={sw.color}
+                          type="button"
+                          className="lp-swatch"
+                          style={{ background: sw.color }}
+                          aria-label={sw.color}
+                          aria-pressed={swatchIndex === idx}
+                          onClick={() => setSwatchIndex(idx)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="lp-wl-preview">
+                    <div className="lp-wl-brand">
+                      <span
+                        className="lp-wl-mark"
+                        style={{ background: activeSwatch.color, color: activeSwatch.fg }}
+                      >
+                        H
+                      </span>
+                      <div>
+                        <strong>{copy.delivery.left.productSample}</strong>
+                        <span>
+                          {activeSwatch.color} ·{" "}
+                          {activeSwatch.light
+                            ? copy.delivery.left.fgLightText
+                            : copy.delivery.left.fgDarkText}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className="lp-wl-cta"
+                      style={{ background: activeSwatch.color, color: activeSwatch.fg }}
+                    >
+                      {copy.delivery.left.ctaSample}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="lp-toggle-label">{copy.delivery.left.togglesLabel}</div>
+                    <div className="lp-toggle-row">
+                      {copy.delivery.left.toggles.map((label, idx) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className="lp-toggle-chip"
+                          aria-pressed={featureFlags[idx] ?? true}
+                          onClick={() =>
+                            setFeatureFlags((prev) =>
+                              prev.map((flag, i) => (i === idx ? !flag : flag)),
+                            )
+                          }
+                        >
+                          <span className="lp-toggle-dot" aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <ul className="lp-check-list">
+                  {copy.delivery.left.bullets.map((bullet) => (
+                    <li key={bullet.bold}>
+                      <Check size={16} aria-hidden="true" />
+                      <span>
+                        <strong>{bullet.bold}</strong>
+                        {bullet.text}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                <p className="lp-card-note">{copy.delivery.left.note}</p>
+              </article>
+
+              {/* 右卡：嵌入自有产品 */}
+              <article className="lp-card lp-card-night">
+                <div>
+                  <span className="lp-tag">{copy.delivery.right.tag}</span>
+                  <h3>{copy.delivery.right.title}</h3>
+                  <p className="lp-card-lead">{copy.delivery.right.lead}</p>
+                </div>
+
+                <div className="lp-night-snippet">
+                  <div className="lp-code-bar">
+                    <div className="lp-inline-switch">
+                      {(["api", "webhook", "cli"] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          type="button"
+                          aria-pressed={deliveryTab === tab}
+                          onClick={() => setDeliveryTab(tab)}
+                        >
+                          {copy.delivery.right.tabs[tab]}
+                        </button>
+                      ))}
+                    </div>
+                    <CopyCodeButton
+                      text={DELIVERY_SNIPPETS[deliveryTab]}
+                      label={copy.hero.copyLabel}
+                      copiedLabel={copy.hero.copiedLabel}
+                      fallbackLabel={copy.hero.copyFallbackLabel}
+                    />
+                  </div>
+                  <pre className="lp-code-pre lp-code-pre-compact">
+                    <code>{DELIVERY_SNIPPETS[deliveryTab]}</code>
+                  </pre>
+                </div>
+
+                <ul className="lp-check-list">
+                  {copy.delivery.right.bullets.map((bullet) => (
+                    <li key={bullet.bold}>
+                      <Check size={16} aria-hidden="true" />
+                      <span>
+                        <strong>{bullet.bold}</strong>
+                        {bullet.text}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                <p className="lp-card-note">{copy.delivery.right.note}</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* ── 04 / 60 秒沙箱交付演示 ────────────────────────── */}
+        <section
+          className="lp-section"
+          id="demo-case"
+          ref={demoSectionRef}
+          aria-labelledby="demo-title"
+        >
+          <div className="lp-wrap">
+            <div className="lp-section-head">
+              <div>
+                <p className="lp-eyebrow">{copy.demo.eyebrow}</p>
+                <h2 id="demo-title">
+                  {copy.demo.titleLine1}
+                  <br />
+                  {copy.demo.titleLine2}
+                </h2>
+              </div>
+              <div className="lp-section-note">
+                <p>{copy.demo.note}</p>
+              </div>
+            </div>
+
+            <div className="lp-demo-frame">
+              <div className="lp-demo-toolbar">
+                <fieldset className="lp-seg-picker" aria-label={copy.demo.caseSwitchAria}>
+                  <button
+                    type="button"
+                    aria-pressed={demoCaseId === "vendor"}
+                    onClick={() => {
+                      setDemoCaseId("vendor");
+                      setDemoStep(0);
+                      setDemoPlaying(true);
+                    }}
+                  >
+                    {copy.demo.vendorTab}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={demoCaseId === "book"}
+                    onClick={() => {
+                      setDemoCaseId("book");
+                      setDemoStep(0);
+                      setDemoPlaying(true);
+                    }}
+                  >
+                    {copy.demo.bookTab}
+                  </button>
+                </fieldset>
+                <div className="lp-demo-controls">
+                  <span className="lp-demo-status" role="status">
+                    {demoStep >= 4 ? copy.demo.statusDone : copy.demo.statusStep(demoStep)}
+                  </span>
+                  <button
+                    type="button"
+                    className="lp-ctrl-btn"
+                    onClick={() => {
+                      if (demoPlaying) {
+                        setDemoPlaying(false);
+                      } else {
+                        if (demoStep >= 4) setDemoStep(0);
+                        setDemoPlaying(true);
+                      }
+                    }}
+                  >
+                    {demoPlaying ? (
+                      <Pause size={13} aria-hidden="true" />
+                    ) : demoStep >= 4 ? (
+                      <RotateCcw size={13} aria-hidden="true" />
+                    ) : (
+                      <Play size={13} aria-hidden="true" />
+                    )}
+                    <span>
+                      {demoPlaying
+                        ? copy.demo.pauseLabel
+                        : demoStep >= 4
+                          ? copy.demo.replayLabel
+                          : copy.demo.continueLabel}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lp-demo-body">
+                <div className="lp-demo-chat">
+                  <div className="lp-chat-user">
+                    <div>{activeCase.prompt}</div>
+                    <div className="lp-chat-attach">{activeCase.attach}</div>
+                  </div>
+                  <div className="lp-timeline">
+                    {copy.demo.steps.map((step, idx) => (
+                      <button
+                        key={step.title}
+                        type="button"
+                        className={`lp-tl-step${idx < demoStep ? " is-done" : ""}${idx === demoStep ? " is-current" : ""}`}
+                        onClick={() => {
+                          setDemoPlaying(false);
+                          setDemoStep(idx);
+                        }}
+                      >
+                        <span className="lp-tl-dot tnum">{idx + 1}</span>
+                        <div>
+                          <strong>{step.title}</strong>
+                          <span>{step.desc}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lp-demo-artifacts">
+                  <div className="lp-artifacts-head">
+                    <strong>{copy.demo.artifactsHeading}</strong>
+                    <span className={`lp-mini-tag ${demoStep >= 4 ? "is-green" : "is-blue"}`}>
+                      {demoStep >= 4 ? "succeeded" : "running"}
+                    </span>
+                  </div>
+                  <p className="lp-artifacts-summary">{activeCase.summary}</p>
+                  <div className="lp-artifact-list">
+                    {activeCase.artifacts.map((art) => (
+                      <div key={art.key} className="lp-artifact-card">
+                        <div className="lp-artifact-meta">
+                          <strong>{art.name}</strong>
+                          <span>{art.sub}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="lp-artifact-btn"
+                          onClick={() => setPreviewKey(art.key)}
+                        >
+                          {copy.demo.previewButton}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="lp-artifacts-disclaimer">{copy.demo.disclaimer}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="lp-file-trio">
+              {copy.demo.trio.map((item) => (
+                <div key={item.code} className="lp-trio-card">
+                  <div className="lp-trio-head">
+                    <code>{item.code}</code>
+                    <span className="lp-trio-scope">{item.scope}</span>
+                  </div>
+                  <p>{item.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── 05 / 执行与可靠性架构 ──────────────────────────── */}
+        <section
+          className="lp-section lp-band-sunken"
+          id="architecture"
+          aria-labelledby="arch-title"
+        >
+          <div className="lp-wrap">
+            <div className="lp-section-head">
+              <div>
+                <p className="lp-eyebrow">{copy.architecture.eyebrow}</p>
+                <h2 id="arch-title">
+                  {copy.architecture.titleLine1}
+                  <br />
+                  {copy.architecture.titleLine2}
+                </h2>
+              </div>
+              <div className="lp-section-note">
+                <p>{copy.architecture.note}</p>
+                <RepoLink path="/blob/main/docs/architecture/overview.md" className="lp-text-link">
+                  <span>{copy.architecture.linkLabel}</span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </RepoLink>
+              </div>
+            </div>
+
+            <div className="lp-arch-stack">
+              <div className="lp-arch-panel">
+                <div className="lp-arch-head">
+                  <div>
+                    <h3>{copy.architecture.exec.title}</h3>
+                    <p>{copy.architecture.exec.subtitle}</p>
+                  </div>
+                  <fieldset
+                    className="lp-seg-picker"
+                    aria-label={copy.architecture.exec.pickerAria}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={execMode === "native"}
+                      onClick={() => setExecMode("native")}
+                    >
+                      {copy.architecture.exec.nativeTab}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={execMode === "ptc"}
+                      onClick={() => setExecMode("ptc")}
+                    >
+                      <span>{copy.architecture.exec.ptcTab}</span>
+                      <span className="lp-exp-badge">{copy.architecture.exec.ptcExpBadge}</span>
+                    </button>
+                  </fieldset>
+                </div>
+
+                <div className="lp-exec-grid" data-mode={execMode}>
+                  <pre className="lp-exec-code">
+                    <code>
+                      {execMode === "native"
+                        ? copy.architecture.exec.nativeCode
+                        : copy.architecture.exec.ptcCode}
+                    </code>
+                  </pre>
+                  <div className="lp-exec-info">
+                    <div>
+                      <strong>
+                        {execMode === "native"
+                          ? copy.architecture.exec.nativeTitle
+                          : copy.architecture.exec.ptcTitle}
+                      </strong>
+                      <p>
+                        {execMode === "native"
+                          ? copy.architecture.exec.nativeDesc
+                          : copy.architecture.exec.ptcDesc}
+                      </p>
+                    </div>
+                    <div className="lp-limit-pills tnum">
+                      {(execMode === "native"
+                        ? copy.architecture.exec.nativePills
+                        : copy.architecture.exec.ptcPills
+                      ).map((pill) => (
+                        <span key={pill} className="lp-limit-pill">
+                          {pill}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lp-arch-two">
+                <div className="lp-arch-panel">
+                  <div className="lp-arch-head lp-arch-head-tight">
+                    <div>
+                      <h3>{copy.architecture.lifecycle.title}</h3>
+                      <p>{copy.architecture.lifecycle.subtitle}</p>
+                    </div>
+                    <fieldset
+                      className="lp-seg-picker"
+                      aria-label={copy.architecture.lifecycle.pickerAria}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={idleMode === "pause"}
+                        onClick={() => setIdleMode("pause")}
+                      >
+                        {copy.architecture.lifecycle.pauseTab}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={idleMode === "kill"}
+                        onClick={() => setIdleMode("kill")}
+                      >
+                        {copy.architecture.lifecycle.killTab}
+                      </button>
+                    </fieldset>
+                  </div>
+
+                  <p className="lp-arch-body">
+                    <strong>
+                      {idleMode === "pause"
+                        ? copy.architecture.lifecycle.pauseLead
+                        : copy.architecture.lifecycle.killLead}
+                    </strong>
+                    {idleMode === "pause"
+                      ? copy.architecture.lifecycle.pauseDesc
+                      : copy.architecture.lifecycle.killDesc}
+                  </p>
+
+                  <div className="lp-state-track">
+                    <span className="lp-state-node">queued</span>
+                    <span className="lp-state-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <span className="lp-state-node">running</span>
+                    <span className="lp-state-arrow" aria-hidden="true">
+                      ↔
+                    </span>
+                    <span className="lp-state-node">waiting</span>
+                    <span className="lp-state-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <span className="lp-state-node is-ok">succeeded</span>
+                  </div>
+
+                  <ul className="lp-check-list lp-check-list-compact">
+                    <li>
+                      <Check size={15} aria-hidden="true" />
+                      <span>
+                        <strong>{copy.architecture.lifecycle.bullet1Bold}</strong>
+                        {copy.architecture.lifecycle.bullet1Text}
+                      </span>
+                    </li>
+                    <li>
+                      <Check size={15} aria-hidden="true" />
+                      <span>
+                        <strong>{copy.architecture.lifecycle.bullet2Bold}</strong>
+                        {copy.architecture.lifecycle.bullet2Text}
+                      </span>
+                    </li>
+                  </ul>
+                  <p className="lp-arch-subnote">{copy.architecture.lifecycle.skillNote}</p>
+                </div>
+
+                <div className="lp-arch-panel">
+                  <div className="lp-arch-head lp-arch-head-tight">
+                    <div>
+                      <h3>{copy.architecture.providers.title}</h3>
+                      <p>{copy.architecture.providers.subtitle}</p>
+                    </div>
+                  </div>
+
+                  <fieldset
+                    className="lp-seg-picker lp-prov-picker"
+                    aria-label={copy.architecture.providers.pickerAria}
+                  >
+                    {providerLabels.map((provider, idx) => (
+                      <button
+                        key={provider}
+                        type="button"
+                        aria-pressed={providerIndex === idx}
+                        onClick={() => setProviderIndex(idx)}
+                      >
+                        {provider}
+                      </button>
+                    ))}
+                  </fieldset>
+                  <p className="lp-arch-body" role="status">
+                    {copy.architecture.providers.routeNotePrefix}
+                    <strong>{activeProvider}</strong>
+                    {isEn ? ". " : "。"}
+                    {copy.architecture.providers.routeNoteSuffix}
+                  </p>
+
+                  <div className="lp-run-shot-wrap">
+                    <img
+                      src={asset("/landing/admin-run-detail.webp")}
+                      alt={copy.architecture.providers.runShotAlt}
+                      width="1160"
+                      height="738"
+                      loading="lazy"
+                      decoding="async"
+                      className="lp-run-shot"
+                    />
+                  </div>
+                  <p className="lp-arch-subnote">{copy.architecture.providers.footerNote}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── 06 / 10 分钟快速上手（5 步顺序：启动→配模型→建 Agent→发布→交付） */}
+        <section className="lp-section lp-band-night" id="quickstart" aria-labelledby="qs-title">
+          <div className="lp-wrap">
+            <div className="lp-qs-grid">
+              <div className="lp-qs-copy">
+                <p className="lp-eyebrow">
+                  <span className="lp-dot" aria-hidden="true" />
+                  {copy.quickstart.eyebrow}
+                </p>
+                <h2 id="qs-title">
+                  {copy.quickstart.titleLine1}
+                  <br />
+                  {copy.quickstart.titleLine2}
+                </h2>
+                <p>{copy.quickstart.lead}</p>
+
+                <div className="lp-qs-terminal">
+                  <div className="lp-code-bar">
+                    <span>{copy.quickstart.terminalHeader}</span>
+                    <CopyCodeButton
+                      text={copy.quickstart.terminalCode}
+                      label={copy.hero.copyLabel}
+                      copiedLabel={copy.hero.copiedLabel}
+                      fallbackLabel={copy.hero.copyFallbackLabel}
+                    />
+                  </div>
+                  <pre className="lp-qs-pre">
+                    <code>{copy.quickstart.terminalCode}</code>
+                  </pre>
+                </div>
+
+                <ul className="lp-prereq-list tnum">
+                  {copy.quickstart.prereqs.map((item) => (
+                    <li key={item.label}>
+                      <strong>{item.label}</strong>
+                      <span>{item.value}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="lp-qs-links">
+                  <RepoLink
+                    path={isEn ? "/blob/main/README.en.md#3-step-quick-start" : "#3-步快速启动"}
+                    className="lp-btn lp-btn-night"
+                  >
+                    <span>{copy.quickstart.ctaReadme}</span>
+                    <ArrowUpRight size={15} aria-hidden="true" />
+                  </RepoLink>
+                  <RepoLink
+                    path="/blob/main/docs/reference/public-api.md"
+                    className="lp-btn lp-btn-night-outline"
+                  >
+                    <span>{copy.quickstart.ctaApi}</span>
+                    <ArrowUpRight size={15} aria-hidden="true" />
+                  </RepoLink>
+                  <RepoLink
+                    path="/blob/main/docs/development.md"
+                    className="lp-btn lp-btn-night-outline"
+                  >
+                    <span>{copy.quickstart.ctaManual}</span>
+                    <ArrowUpRight size={15} aria-hidden="true" />
+                  </RepoLink>
+                </div>
+              </div>
+
+              <div className="lp-qs-steps-card">
+                <div className="lp-qs-steps-head">
+                  <strong>{copy.quickstart.stepsHeading}</strong>
+                  <span className="tnum">~5–10 min</span>
+                </div>
+                <ol className="lp-qs-steps-list">
+                  {copy.quickstart.steps.map((step) => (
+                    <li key={step.title}>
+                      <div className="lp-qs-step-top">
+                        <strong>{step.title}</strong>
+                        <span className="lp-qs-time tnum">{step.time}</span>
+                      </div>
+                      <p>{step.detail}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            <div className="lp-maturity-box" role="note">
+              <div>
+                <strong>{copy.quickstart.maturityLead}</strong>
+                {copy.quickstart.maturityBody}
+              </div>
+              <div className="lp-maturity-links">
+                <RepoLink path="/blob/main/docs/project-status.md">
+                  {copy.quickstart.statusLink} ↗
+                </RepoLink>
+                <RepoLink path="/blob/main/docs/operations/production-readiness.md">
+                  {copy.quickstart.readinessLink} ↗
+                </RepoLink>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── Closing CTA ──────────────────────────────────── */}
+        <section className="lp-closing" aria-labelledby="closing-title">
+          <div className="lp-wrap">
+            <p className="lp-eyebrow lp-eyebrow-center">{copy.closing.eyebrow}</p>
+            <h2 id="closing-title">{copy.closing.title}</h2>
+            <p>{copy.closing.subtitle}</p>
+            <div className="lp-closing-actions">
+              <RepoLink className="lp-btn lp-btn-primary">
+                <Github size={16} aria-hidden="true" />
+                <span>{copy.closing.ctaGithub}</span>
+              </RepoLink>
+              <a href="/app" className="lp-btn">
+                <span>{copy.closing.ctaDemo}</span>
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+            </div>
+            <div className="lp-community-row">
+              <RepoLink path="/blob/main/CONTRIBUTING.md">{copy.closing.contribute} ↗</RepoLink>
+              <RepoLink path="/issues">{copy.closing.issues} ↗</RepoLink>
+              <RepoLink path="/discussions">{copy.closing.discussions} ↗</RepoLink>
+              <RepoLink path="/blob/main/SECURITY.md">{copy.closing.security} ↗</RepoLink>
+            </div>
           </div>
         </section>
       </main>
-      <footer className="landing-footer landing-wrap">
-        <a href="/" aria-label="返回 Hoox 首页">
-          <img src={HOOX_HORIZONTAL_PATH} alt="Hoox" width="108" height="34" />
-        </a>
-        <span>开源、可自托管的云端 Agent 平台</span>
-        <nav aria-label="页脚导航">
-          <a href="/app">工作台</a>
-          <RepositoryLink path="/blob/main/docs/README.md">文档</RepositoryLink>
-          <RepositoryLink path="/blob/main/CHANGELOG.md">变更记录</RepositoryLink>
-          <RepositoryLink>GitHub</RepositoryLink>
-          <RepositoryLink path="/issues">Issue</RepositoryLink>
-          <RepositoryLink path="/blob/main/LICENSE">Apache-2.0</RepositoryLink>
-          {privacyUrl && <a href={privacyUrl}>隐私</a>}
-          {termsUrl && <a href={termsUrl}>条款</a>}
-        </nav>
+
+      {/* ── Footer ─────────────────────────────────────────── */}
+      <footer className="lp-footer">
+        <div className="lp-wrap lp-footer-inner">
+          <div className="lp-footer-brand">
+            <a href={isEn ? "/en/" : "/"} aria-label={copy.homeAria} className="lp-logo-link">
+              <img
+                src={HOOX_LANDING_LOGO_PATH}
+                alt="Hoox"
+                width="108"
+                height="46"
+                className="lp-logo-img lp-logo-img-sm"
+              />
+            </a>
+            <span>{copy.footer.tagline}</span>
+          </div>
+          <nav className="lp-footer-nav" aria-label={copy.footer.navAria}>
+            <a href={copy.langSwitchHref} hrefLang={copy.langSwitchHrefLang}>
+              {isEn ? "简体中文" : "English"}
+            </a>
+            <a href="/app">{copy.footer.demo}</a>
+            <RepoLink path="/blob/main/docs/README.md">{copy.footer.docs}</RepoLink>
+            <RepoLink path="/blob/main/docs/reference/public-api.md">{copy.footer.api}</RepoLink>
+            <RepoLink path="/blob/main/CHANGELOG.md">{copy.footer.changelog}</RepoLink>
+            <RepoLink>{copy.footer.github}</RepoLink>
+            <RepoLink path="/issues">{copy.footer.issues}</RepoLink>
+            <RepoLink path="/blob/main/LICENSE">{copy.footer.license}</RepoLink>
+            {privacyUrl && <a href={privacyUrl}>{copy.footer.privacy}</a>}
+            {termsUrl && <a href={termsUrl}>{copy.footer.terms}</a>}
+          </nav>
+        </div>
       </footer>
+
+      {/* ── Artifact 静态预览弹窗 ────────────────────────── */}
+      {activePreview !== null && (
+        <div
+          className="lp-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lp-modal-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPreviewKey(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setPreviewKey(null);
+          }}
+        >
+          <div className="lp-modal-dialog">
+            <div className="lp-modal-head">
+              <div>
+                <strong id="lp-modal-title">{activePreview.title}</strong>
+                <span className="lp-mini-tag is-neutral">{activePreview.mime}</span>
+              </div>
+              <button
+                type="button"
+                className="lp-ctrl-btn"
+                onClick={() => setPreviewKey(null)}
+                aria-label={copy.demo.modalClose}
+              >
+                <X size={14} aria-hidden="true" />
+                <span>{copy.demo.modalClose}</span>
+              </button>
+            </div>
+            <div className="lp-modal-body">
+              <h4>{activePreview.heading}</h4>
+              <pre>{activePreview.body}</pre>
+              {activePreview.footnote && <p>{activePreview.footnote}</p>}
+            </div>
+            <div className="lp-modal-foot">
+              <span>{copy.demo.modalFooter}</span>
+              <RepoLink
+                path="/blob/main/docs/reference/public-api.md#文件与-artifact"
+                className="lp-text-link"
+              >
+                <span>{copy.demo.modalDocLink}</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </RepoLink>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

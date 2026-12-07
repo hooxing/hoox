@@ -44,6 +44,16 @@ describe("Web 入口装配", () => {
     expect(hydrateRoot.mock.calls[0]?.[1].props.privacyUrl).toBe(
       "https://hoox.example.org/privacy",
     );
+    expect(hydrateRoot.mock.calls[0]?.[1].props.locale).toBe("zh-CN");
+    expect(render).not.toHaveBeenCalled();
+  });
+  it("英文首页 /en/ 使用英文 locale 进行水合", async () => {
+    window.history.replaceState(null, "", "/en/");
+    document.body.innerHTML = '<div id="root" data-prerendered></div>';
+    await import("./bootstrap.js");
+    expect(hydrateRoot).toHaveBeenCalledOnce();
+    expect(hydrateRoot.mock.calls[0]?.[1].type).toBe(LandingPage);
+    expect(hydrateRoot.mock.calls[0]?.[1].props.locale).toBe("en");
     expect(render).not.toHaveBeenCalled();
   });
   it.each(["/app", "/app/"])("%s 直接装配工作台", async (url) => {

@@ -34,9 +34,18 @@ export function serveWorkspaceShell(apiOrigin: string) {
           pathname === "/join" ||
           pathname === "/join/" ||
           pathname === "/workspace.html";
-        const isLanding = pathname === "/" || pathname === "/index.html";
+        const isLanding =
+          pathname === "/" ||
+          pathname === "/index.html" ||
+          pathname === "/en" ||
+          pathname === "/en/" ||
+          pathname === "/en/index.html";
         if ((isApp || isLanding) && (await userAppClosed(apiOrigin))) {
           response.writeHead(404, { "Cache-Control": "no-store" }).end();
+          return;
+        }
+        if (pathname === "/en") {
+          response.writeHead(308, { Location: `/en/${url.search}` }).end();
           return;
         }
         if (isApp || (isLanding && url.searchParams.has("error"))) {

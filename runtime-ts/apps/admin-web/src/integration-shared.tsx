@@ -1,7 +1,16 @@
+import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Select, Space, Typography } from "antd";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AdminApiError } from "./api.js";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
+
+function resolvePublicApiOrigin(): string {
+  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
+  if (origin && /^https?:\/\/[^/\s]+$/iu.test(origin)) {
+    return `${origin}/api`;
+  }
+  return "https://your-hoox.example/api";
+}
 
 export function IntegrationTenant({
   title,
@@ -16,6 +25,19 @@ export function IntegrationTenant({
   const [tenant, setTenant] = useState("");
   const [tenants, setTenants] = useState<Awaited<ReturnType<IntegrationApi["listTenants"]>>>([]);
   const [tenantError, setTenantError] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+  const apiOrigin = resolvePublicApiOrigin();
+  const exampleCurl = `curl -H 'Authorization: Bearer $HOOX_API_KEY' ${apiOrigin}/v1/agents`;
+  const copyExampleCurl = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(exampleCurl).catch(() => undefined);
+    }
+    setCopiedCurl(true);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedCurl(false), 2000);
+  };
   useEffect(() => {
     let active = true;
     void api
@@ -39,21 +61,30 @@ export function IntegrationTenant({
       <Typography.Title level={2}>{title}</Typography.Title>
       <Card title="选择接入空间">
         {title === "API Key" ? (
-          <Typography.Paragraph>
-            API Key 供部署方自己的后端或脚本调用 Hoox API。示例：
-            <code>
-              curl -H 'Authorization: Bearer $HOOX_API_KEY' https://your-hoox.example/v1/agents
-            </code>
-            。详见{" "}
-            <a
-              href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
-              target="_blank"
-              rel="noreferrer"
-            >
-              API 参考
-            </a>
-            。
-          </Typography.Paragraph>
+          <>
+            <Typography.Paragraph>
+              API Key 供部署方自己的后端或脚本调用 Hoox API。当前部署 API 根地址：
+              <code>{apiOrigin}</code>，详见{" "}
+              <a
+                href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                API 参考
+              </a>
+              。
+            </Typography.Paragraph>
+            <div className="integration-curl-box">
+              <code className="integration-curl-code">{exampleCurl}</code>
+              <Button
+                size="small"
+                icon={copiedCurl ? <CheckOutlined /> : <CopyOutlined />}
+                onClick={copyExampleCurl}
+              >
+                {copiedCurl ? "已复制" : "复制示例"}
+              </Button>
+            </div>
+          </>
         ) : (
           <Typography.Paragraph>
             Webhook 在 Run

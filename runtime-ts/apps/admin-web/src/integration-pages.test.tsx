@@ -274,4 +274,39 @@ describe("后台接入页面", () => {
     expect(root.textContent).not.toContain("must-not-display-secret");
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
+
+  it("API Key 页展示当前部署带 /api 前缀的示例 curl 与全部作用域中文说明", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith("/integrations/tenants")
+        ? ok({ items: tenantItems })
+        : ok({ items: [] }),
+    );
+    const root = render(<IntegrationApiKeysPage api={new IntegrationApi(fetcher)} />);
+    await settle();
+
+    const expectedOrigin = `${window.location.origin}/api`;
+    const expectedCurl = `curl -H 'Authorization: Bearer $HOOX_API_KEY' ${expectedOrigin}/v1/agents`;
+    expect(root.textContent).toContain(expectedCurl);
+    expect(root.textContent).not.toContain("your-hoox.example");
+
+    await click(root, "复制示例");
+    expect(writeText).toHaveBeenCalledWith(expectedCurl);
+    expect(root.textContent).toContain("已复制");
+
+    for (const explanation of [
+      "查看已发布 Agent 列表与对话（Thread）",
+      "创建新对话（Thread）",
+      "读取运行状态、流式事件与交付物（Artifact）",
+      "发起或取消运行（Run）、上传附件与提交反馈",
+      "允许通过 Hoox-End-User 代表终端用户调用",
+      "提交客户端工具调用结果（requires_action）",
+    ]) {
+      expect(root.textContent).toContain(explanation);
+    }
+  });
 });

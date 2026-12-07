@@ -245,6 +245,21 @@ function SessionAgentDefinitionsPage({
   const [rebindBusy, setRebindBusy] = useState(false);
   const [rebindError, setRebindError] = useState<string>();
   const [rebindNotice, setRebindNotice] = useState<string>();
+  const [copiedListAgentId, setCopiedListAgentId] = useState<string>();
+  const listCopyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(listCopyTimerRef.current), []);
+
+  const copyListAgentId = (agentId: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(agentId).catch(() => undefined);
+    }
+    setCopiedListAgentId(agentId);
+    window.clearTimeout(listCopyTimerRef.current);
+    listCopyTimerRef.current = window.setTimeout(() => {
+      setCopiedListAgentId((current) => (current === agentId ? undefined : current));
+    }, 2000);
+  };
 
   useLayoutEffect(() => {
     access.start();
@@ -649,9 +664,9 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table">
               <colgroup>
-                <col style={{ width: "26%" }} />
+                <col style={{ width: "28%" }} />
                 <col style={{ width: "9%" }} />
-                <col style={{ width: "20%" }} />
+                <col style={{ width: "18%" }} />
                 <col style={{ width: "17%" }} />
                 <col style={{ width: "13%" }} />
                 <col style={{ width: 210 }} />
@@ -729,6 +744,33 @@ function SessionAgentDefinitionsPage({
                                 {isBound && !effectiveUserApp.enabled && isPublished && (
                                   <Tag color="warning">已绑定·用户端关闭</Tag>
                                 )}
+                              </div>
+                              <div className="agent-list-id-row">
+                                <Tooltip
+                                  title={
+                                    copiedListAgentId === definition.id
+                                      ? "已复制 Agent ID"
+                                      : "点击复制 Agent ID"
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    className={`agent-id-copy-chip${copiedListAgentId === definition.id ? " is-copied" : ""}`}
+                                    aria-label={`复制 Agent ID ${definition.id}`}
+                                    onClick={() => copyListAgentId(definition.id)}
+                                  >
+                                    <code className="agent-id-copy-text">{definition.id}</code>
+                                    <span className="agent-id-copy-state" aria-hidden="true">
+                                      {copiedListAgentId === definition.id ? (
+                                        <>
+                                          <CheckOutlined /> 已复制
+                                        </>
+                                      ) : (
+                                        <CopyOutlined />
+                                      )}
+                                    </span>
+                                  </button>
+                                </Tooltip>
                               </div>
                               <div
                                 className="agent-list-note"

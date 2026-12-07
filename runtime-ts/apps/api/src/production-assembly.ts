@@ -25,6 +25,7 @@ import {
   type ServiceAssemblyFactory,
   startServiceProcess,
 } from "@hoox/process-runtime";
+import { MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol";
 import {
   createResourceFilesystemCapabilityCodec,
   HistoryFileLibraryService,
@@ -44,7 +45,6 @@ import { createTeamInvitationMail } from "./team-invitation-mail.js";
 const cursorTtlMilliseconds = 15 * 60_000;
 const cursorMaximumTtlMilliseconds = 60 * 60_000;
 // 生产 HTTP API 只交付已完整校验的小对象；该边界独立于开发 fixture，避免把 provider 流直接暴露给浏览器。
-const productionApiMaxBlobSizeBytes = 16 * 1_024 * 1_024;
 const productionApiMaxSkillBlobSizeBytes = 32 * 1_024 * 1_024;
 
 /**
@@ -104,7 +104,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           ? {}
           : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
         prefix: RUNTIME_BLOB_OBJECT_PREFIX,
-        maxBlobSizeBytes: productionApiMaxBlobSizeBytes,
+        maxBlobSizeBytes: MAX_RESOURCE_UPLOAD_BYTES,
       });
       const probes = Object.freeze({
         postgres: () => persistence.probe(),
@@ -131,7 +131,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       const blobWriter = new DurableResourceBlobWriter(
         persistence.blobLifecycle,
         blobs,
-        productionApiMaxBlobSizeBytes,
+        MAX_RESOURCE_UPLOAD_BYTES,
         blobGc,
         blobs,
       );
@@ -139,7 +139,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
       const resourceUploads = new ResourceUploadService(
         new DurableResourceUploadBlobAdapter(blobWriter),
         persistence.resourceUploads,
-        { maxBytes: productionApiMaxBlobSizeBytes, now: clock.now },
+        { maxBytes: MAX_RESOURCE_UPLOAD_BYTES, now: clock.now },
       );
       const attachmentStore = createS3EvaluationAttachmentObjectStore({
         endpoint: configuration.objectStorage.endpoint,
@@ -151,7 +151,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
         ...(configuration.objectStorage.conditionalWrite === undefined
           ? {}
           : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
-        maxBlobSizeBytes: productionApiMaxBlobSizeBytes,
+        maxBlobSizeBytes: MAX_RESOURCE_UPLOAD_BYTES,
       });
       evaluationAttachmentStore = attachmentStore;
       const protectedCopyReader = createS3EvaluationProtectedCopyReadStore({
@@ -164,7 +164,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
         ...(configuration.objectStorage.conditionalWrite === undefined
           ? {}
           : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
-        maxBlobSizeBytes: productionApiMaxBlobSizeBytes,
+        maxBlobSizeBytes: MAX_RESOURCE_UPLOAD_BYTES,
       });
       evaluationProtectedCopyReader = protectedCopyReader;
       const evaluationCommand = persistence.evaluationCommandWithAttachments(

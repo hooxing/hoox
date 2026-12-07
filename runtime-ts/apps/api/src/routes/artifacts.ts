@@ -86,7 +86,8 @@ export function registerArtifactRoutes(
         );
         if (
           found.artifact.sizeBytes > MAX_FILE_PREVIEW_BYTES ||
-          filePreviewKind(found.artifact.name, found.artifact.mediaType) === undefined
+          (!isUtf8TextPreview(found.artifact.name, found.artifact.mediaType) &&
+            filePreviewKind(found.artifact.name, found.artifact.mediaType) === undefined)
         )
           throw new ApiFailure("invalid_state");
         const bytes = await dependencies.blobs?.getBytes(
@@ -148,7 +149,8 @@ export function registerArtifactRoutes(
           if (artifact === undefined || artifact.outcome === "not_found")
             throw new ApiFailure("not_found");
           const textPreview =
-            disposition === "preview" && isTextPreviewMediaType(artifact.artifact.mediaType);
+            disposition === "preview" &&
+            isUtf8TextPreview(artifact.artifact.name, artifact.artifact.mediaType);
           if (
             disposition === "preview" &&
             !textPreview &&
@@ -268,6 +270,29 @@ function sameArtifactAuthorization(
   );
 }
 
-function isTextPreviewMediaType(value: string): boolean {
-  return /^text\/plain\s*;\s*charset\s*=\s*utf-8\s*$/iu.test(value);
+const textPreviewMediaTypes = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "text/tab-separated-values",
+  "application/json",
+]);
+
+function isUtf8TextPreview(name: string, mediaType: string): boolean {
+  const [rawType, ...parameters] = mediaType.split(";");
+  const type = rawType?.trim().toLowerCase() ?? "";
+  const charsets = parameters.filter(
+    (parameter) => parameter.split("=", 1)[0]?.trim().toLowerCase() === "charset",
+  );
+  if (
+    charsets.length > 1 ||
+    charsets.some((value) => !/^charset\s*=\s*(?:utf-8|"utf-8")$/iu.test(value.trim()))
+  ) {
+    return false;
+  }
+  // 只为历史通用二进制元数据回退到扩展名，不能覆盖明确的其他媒体类型。
+  return (
+    textPreviewMediaTypes.has(type) ||
+    (type === "application/octet-stream" && /\.(?:md|markdown|txt|log|csv|tsv|json)$/iu.test(name))
+  );
 }

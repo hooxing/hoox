@@ -1,14 +1,14 @@
-import { createSuccessEnvelope } from "@hoox/protocol";
 import { createRequestHeaderGuards } from "@hoox/process-runtime";
+import { createSuccessEnvelope } from "@hoox/protocol";
 import type { FastifyRequest } from "fastify";
 import { ApiFailure } from "./service.js";
 
 const requestHeaderGuards = createRequestHeaderGuards({
-  badRequest: () => {
-    throw new ApiFailure("bad_request");
+  badRequest: (headerName) => {
+    throw new ApiFailure("bad_request", `请提供有效且唯一的 ${headerName} 请求头`);
   },
   unsupportedMediaType: () => {
-    throw new ApiFailure("unsupported_media_type");
+    throw new ApiFailure("unsupported_media_type", "请使用 Content-Type: application/json");
   },
   strictJsonContentType: true,
 });

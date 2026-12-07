@@ -1,4 +1,5 @@
 import { createConnection } from "node:net";
+import { Readable } from "node:stream";
 import {
   archiveThread,
   createPersonalTenant,
@@ -31,8 +32,6 @@ import {
   type CoreRepositories,
   createApiPersistenceRuntime,
   PersistenceError,
-  TransactionCommitUnknownError,
-  withTenantTransaction,
   type RenamePersonalThreadCommandPort,
   type RunExperienceReadPort,
   type RunReadSnapshot,
@@ -41,11 +40,13 @@ import {
   type ThreadInputReceiptView,
   type ThreadInputRoutingPort,
   type ThreadListPage,
+  TransactionCommitUnknownError,
   UserAppFeatureDisabledError,
   type Versioned,
+  withTenantTransaction,
 } from "@hoox/persistence/postgres";
 import type { ModelWireTraceBody, ModelWireTraceReadPort } from "@hoox/persistence/thread";
-import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { DEFAULT_BRANDING, MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol";
 import {
   type HistoryFileLibraryFile,
   HistoryFileLibraryService,
@@ -793,6 +794,7 @@ function fixture(
     readonly includeArtifact?: boolean;
     readonly confirmationDrift?: ArtifactConfirmationDrift;
     readonly artifactMediaType?: string;
+    readonly artifactName?: string;
     readonly artifactSizeBytes?: number;
     readonly blobBytes?: Uint8Array;
     readonly blobFailure?: BlobStoreError;
@@ -851,6 +853,7 @@ function fixture(
   const presignInputs: unknown[] = [];
   const configuredArtifact = {
     ...experienceArtifact,
+    name: options.artifactName ?? experienceArtifact.name,
     sizeBytes: artifactSizeBytes,
     mediaType: options.artifactMediaType ?? experienceArtifact.mediaType,
     blob: {
@@ -1989,7 +1992,14 @@ describe("API Key 路由授权", () => {
         })
       ).statusCode,
     ).toBe(403);
-    expect((await request()).statusCode).toBe(403);
+    const forbidden = await request();
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().error).toEqual({
+      code: "FORBIDDEN",
+      message: "API Key 缺少作用域：tool-results:submit",
+      retryable: false,
+    });
+    expect(forbidden.body).not.toContain(token);
     expect(submit).not.toHaveBeenCalled();
     expect(mapEndUser).not.toHaveBeenCalled();
     scopes = ["tool-results:submit", "end-users:represent"];
@@ -2026,22 +2036,23 @@ describe("API Key 路由授权", () => {
     const { app, state } = fixture({ apiKeys });
     openApps.push(app);
     const headers = { authorization: `Bearer ${token}`, "hoox-end-user": "customer:42" };
-    expect((await app.inject({ method: "GET", url: "/v1/threads", headers })).statusCode).toBe(403);
+    const missingRepresentation = await app.inject({ method: "GET", url: "/v1/threads", headers });
+    expect(missingRepresentation.statusCode).toBe(403);
+    expect(missingRepresentation.json().error.message).toContain("end-users:represent");
     expect(mapEndUser).not.toHaveBeenCalled();
     scopes = ["end-users:represent"];
     expect((await app.inject({ method: "GET", url: "/v1/threads", headers })).statusCode).toBe(403);
     expect(mapEndUser).not.toHaveBeenCalled();
     scopes = ["threads:read", "threads:create", "runs:create", "end-users:represent"];
     for (const externalId of ["", "bad id", "bad,joined", "a".repeat(129)]) {
-      expect(
-        (
-          await app.inject({
-            method: "GET",
-            url: "/v1/threads",
-            headers: { ...headers, "hoox-end-user": externalId },
-          })
-        ).statusCode,
-      ).toBe(400);
+      const invalid = await app.inject({
+        method: "GET",
+        url: "/v1/threads",
+        headers: { ...headers, "hoox-end-user": externalId },
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json().error.message).toContain("Hoox-End-User");
+      expect(invalid.body).not.toContain(token);
     }
     expect(
       (
@@ -4675,34 +4686,63 @@ describe("Fastify API 契约", () => {
   );
 
   it.each([
-    ["text/plain; charset=utf-8", 200],
-    ["text/plain", 422],
-    ['text/plain; charset="us-ascii"', 422],
-    ["text/plain; charset=iso-8859-1", 422],
-    ["text/plain; charset=windows-1252", 422],
-    ["text/plain; charset=utf-7", 422],
-  ] as const)("纯文本预览只接受规范 UTF-8：%s", async (artifactMediaType, statusCode) => {
-    const { app } = fixture({ enableExperience: true, includeArtifact: true, artifactMediaType });
-    openApps.push(app);
-    await app.inject({
-      method: "POST",
-      url: "/v1/threads",
-      headers: { authorization: "Bearer token-a", "idempotency-key": "text-media-thread" },
-      payload: { title: "纯文本媒体类型" },
-    });
-    await app.inject({
-      method: "POST",
-      url: "/v1/threads/thread_1/runs",
-      headers: { authorization: "Bearer token-a", "idempotency-key": "text-media-run" },
-      payload: { input: "生成交付物" },
-    });
-    const response = await app.inject({
-      method: "GET",
-      url: "/v1/threads/thread_1/runs/run_1/artifacts/artifact_1/preview",
-      headers: { authorization: "Bearer token-a" },
-    });
-    expect(response.statusCode).toBe(statusCode);
-  });
+    ["无扩展名", "text/plain", 200],
+    ["无扩展名", 'text/markdown; charset="UTF-8"', 200],
+    ["无扩展名", "text/csv; charset=utf-8; header=present", 200],
+    ["无扩展名", "text/tab-separated-values", 200],
+    ["无扩展名", "application/json", 200],
+    ["无扩展名", "application/json; charset=utf-8", 200],
+    ["历史交付物.MD", "application/octet-stream", 200],
+    ["历史交付物.markdown", "application/octet-stream", 200],
+    ["其他文件.bin", "application/octet-stream", 422],
+    ["交付物.xlsx", "application/octet-stream", 422],
+    ["伪装成 Markdown.md", "text/html", 422],
+    ["交付物.md", 'text/plain; charset="us-ascii"', 422],
+    ["交付物.csv", "text/csv; charset=iso-8859-1", 422],
+    ["交付物.json", "application/json; charset=windows-1252", 422],
+    ["交付物.txt", "text/plain; charset=utf-8; charset=utf-7", 422],
+  ] as const)(
+    "文本交付物 %s (%s) 预览返回 %s",
+    async (artifactName, artifactMediaType, statusCode) => {
+      const payload = "城市,营收\n上海,42\n";
+      const blobBytes = new TextEncoder().encode(payload);
+      const { app, presignInputs } = fixture({
+        enableExperience: true,
+        includeArtifact: true,
+        artifactName,
+        artifactMediaType,
+        blobBytes,
+        artifactSizeBytes: blobBytes.byteLength,
+      });
+      openApps.push(app);
+      const auth = { authorization: "Bearer token-a" };
+      await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        headers: { ...auth, "idempotency-key": "text-media-thread" },
+        payload: { title: "文本媒体类型" },
+      });
+      await app.inject({
+        method: "POST",
+        url: "/v1/threads/thread_1/runs",
+        headers: { ...auth, "idempotency-key": "text-media-run" },
+        payload: { input: "生成交付物" },
+      });
+      const artifactUrl = "/v1/threads/thread_1/runs/run_1/artifacts/artifact_1";
+      const preview = await app.inject({ url: `${artifactUrl}/preview`, headers: auth });
+      expect(preview.statusCode).toBe(statusCode);
+      expect(presignInputs).toHaveLength(0);
+      if (statusCode === 200) {
+        expect(preview.json().data).toMatchObject({
+          text: payload,
+          artifact: { name: artifactName, mediaType: artifactMediaType },
+        });
+        const content = await app.inject({ url: `${artifactUrl}/content`, headers: auth });
+        expect(content.statusCode).toBe(200);
+        expect(content.body).toBe(payload);
+      }
+    },
+  );
 
   it("过大或非 UTF-8 的纯文本预览失败关闭", async () => {
     const tooLarge = fixture({
@@ -5206,6 +5246,91 @@ describe("Fastify API 契约", () => {
     );
   });
 
+  it("上传请求错误指出头名和正确的 Content-Type，不回显传入值", async () => {
+    const upload = vi.fn();
+    const { app } = fixture({ resourceUploads: { upload } });
+    openApps.push(app);
+    const headers = {
+      authorization: "Bearer token-a",
+      "content-type": "application/octet-stream",
+      "idempotency-key": "resource-upload-key-0001",
+    };
+    const cases: [Record<string, string>, number, string, string][] = [
+      [{}, 400, "INVALID_REQUEST", "X-File-Name"],
+      [{ "x-file-name": "%canary" }, 400, "INVALID_REQUEST", "X-File-Name"],
+      [{ "x-file-name": "%00canary" }, 400, "INVALID_REQUEST", "X-File-Name"],
+      [
+        { "x-file-name": "a.csv", "x-file-media-type": "canary" },
+        400,
+        "INVALID_REQUEST",
+        "X-File-Media-Type",
+      ],
+      [
+        { "x-file-name": "a.csv", "content-type": "text/csv" },
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "Content-Type: application/octet-stream",
+      ],
+    ];
+    for (const [extra, status, code, hint] of cases) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/resources/uploads",
+        headers: { ...headers, ...extra },
+        payload: Buffer.from("file"),
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json().error).toEqual({
+        code,
+        message: expect.stringContaining(hint),
+        retryable: false,
+      });
+      expect(response.body).not.toMatch(/token-a|canary/u);
+    }
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("不等待 Content-Length 已超限的上传正文，并限制未知长度的流", async () => {
+    const upload = vi.fn();
+    const { app } = fixture({ isolated: true, resourceUploads: { upload } });
+    openApps.push(app);
+    const { port } = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
+    const response = await new Promise<string>((resolve, reject) => {
+      const socket = createConnection(Number(port), "127.0.0.1");
+      let result = "";
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        socket.write(
+          "POST /v1/resources/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            `Content-Length: ${MAX_RESOURCE_UPLOAD_BYTES + 1}\r\n\r\n`,
+        );
+      });
+      socket.on("data", (chunk: string) => (result += chunk));
+      socket.on("end", () => resolve(result));
+      socket.on("error", reject);
+      socket.setTimeout(2_000, () => socket.destroy(new Error("未在正文发送前返回 HTTP 响应")));
+    });
+    expect(response).toMatch(/^HTTP\/1\.1 413 /u);
+    expect(response).toMatch(/connection: close/iu);
+    expect(response).toContain('"code":"PAYLOAD_TOO_LARGE"');
+    expect(response).toContain("16 MiB");
+
+    const oversized = await app.inject({
+      method: "POST",
+      url: "/v1/resources/uploads",
+      headers: { "content-type": "application/octet-stream", "transfer-encoding": "chunked" },
+      payload: Readable.from([Buffer.alloc(MAX_RESOURCE_UPLOAD_BYTES), Buffer.from([1])]),
+    });
+    expect(oversized.statusCode).toBe(413);
+    expect(oversized.json().error).toEqual({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "请求正文不能超过 16 MiB",
+      retryable: false,
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it("Run 只以 queued 原子入队，幂等重放不产生第二个 Run", async () => {
     const { app, state } = fixture();
     openApps.push(app);
@@ -5434,7 +5559,11 @@ describe("Fastify API 契约", () => {
       payload: { title: "x".repeat(500) },
     });
     expect(oversized.statusCode).toBe(413);
-    expect(oversized.json().error).toMatchObject({ code: "PAYLOAD_TOO_LARGE", retryable: false });
+    expect(oversized.json().error).toEqual({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "请求正文不能超过 128 字节",
+      retryable: false,
+    });
     expect(Object.keys(oversized.json())).toEqual(["version", "requestId", "error"]);
     const missingIdempotency = await app.inject({
       method: "POST",
@@ -5443,7 +5572,10 @@ describe("Fastify API 契约", () => {
       payload: { title: "缺少幂等键" },
     });
     expect(missingIdempotency.statusCode).toBe(400);
-    expect(missingIdempotency.json().error.code).toBe("INVALID_REQUEST");
+    expect(missingIdempotency.json().error).toMatchObject({
+      code: "INVALID_REQUEST",
+      message: expect.stringContaining("Idempotency-Key"),
+    });
     const sharedHeaderCases = [
       { authorization: "Bearer token-a", "idempotency-key": "bad" },
       {
@@ -5455,7 +5587,7 @@ describe("Fastify API 契约", () => {
         "idempotency-key": "thread-create-key-0001",
       },
     ];
-    for (const headers of sharedHeaderCases) {
+    for (const [index, headers] of sharedHeaderCases.entries()) {
       const rejected = await app.inject({
         method: "POST",
         url: "/v1/threads",
@@ -5463,7 +5595,10 @@ describe("Fastify API 契约", () => {
         payload: { title: "header contract" },
       });
       expect(rejected.statusCode).toBe(400);
-      expect(rejected.json().error.code).toBe("INVALID_REQUEST");
+      expect(rejected.json().error).toMatchObject({
+        code: "INVALID_REQUEST",
+        message: expect.stringContaining(index < 2 ? "Idempotency-Key" : "Authorization"),
+      });
     }
     const cursor = await app.inject({
       method: "GET",
@@ -5473,7 +5608,7 @@ describe("Fastify API 契约", () => {
     expect(cursor.statusCode).toBe(400);
     expect(cursor.json().error).toEqual({
       code: "INVALID_REQUEST",
-      message: "请求参数无效",
+      message: "cursor 查询参数无效",
       retryable: false,
     });
   });
@@ -5695,6 +5830,31 @@ describe("Fastify API 契约", () => {
     expect(state.threads.get(`${owner.tenant.id}:thread_1`)?.entity.status).toBe("active");
   });
 
+  it("公开 API 指出无效或缺失的字段，不回显客户端传入的数据", async () => {
+    const { app } = fixture();
+    openApps.push(app);
+    const headers = { authorization: "Bearer token-a", "idempotency-key": "field-error-key" };
+    for (const [url, payload, hint] of [
+      ["/v1/threads/thread_1/runs", {}, "input"],
+      [
+        "/v1/threads/thread_1/runs",
+        { input: "hello", attachments: [{}] },
+        "attachments.resourceId",
+      ],
+      ["/v1/threads", { title: { secret: "value-canary" } }, "title"],
+      ["/v1/threads", { title: "hello", "secret-key-canary": "value-canary" }, "不支持的字段"],
+    ] as const) {
+      const result = await app.inject({ method: "POST", url, headers, payload });
+      expect(result.statusCode).toBe(400);
+      expect(result.json().error).toMatchObject({
+        code: "INVALID_REQUEST",
+        retryable: false,
+        message: expect.stringContaining(hint),
+      });
+      expect(result.body).not.toMatch(/token-a|secret-key-canary|value-canary/u);
+    }
+  });
+
   it("畸形 JSON、错误媒体类型和原型污染键均返回固定错误信封", async () => {
     const { app } = fixture();
     openApps.push(app);
@@ -5728,7 +5888,7 @@ describe("Fastify API 契约", () => {
     expect(media.statusCode).toBe(415);
     expect(media.json().error).toEqual({
       code: "UNSUPPORTED_MEDIA_TYPE",
-      message: "不支持的媒体类型",
+      message: "请使用 Content-Type: application/json",
       retryable: false,
     });
   });

@@ -91,9 +91,16 @@ export type ApiFailureKind =
   | "internal";
 
 export class ApiFailure extends Error {
-  constructor(readonly kind: ApiFailureKind) {
+  constructor(
+    readonly kind: ApiFailureKind,
+    readonly publicMessage?: string,
+  ) {
     super(kind);
     this.name = "ApiFailure";
+  }
+
+  static missingScope(scope: ApiKeyScope): ApiFailure {
+    return new ApiFailure("forbidden", `API Key 缺少作用域：${scope}`);
   }
 }
 
@@ -195,15 +202,16 @@ export class ApiService {
     }
     if (principal === undefined) throw new ApiFailure("unauthorized");
     if (options.endUserId !== undefined) {
-      if (
-        apiKeyPrincipal === undefined ||
-        options.requiredScope === undefined ||
-        !apiKeyPrincipal.scopes.includes("end-users:represent")
-      ) {
+      if (apiKeyPrincipal === undefined || options.requiredScope === undefined) {
         throw new ApiFailure("forbidden");
       }
+      if (!apiKeyPrincipal.scopes.includes("end-users:represent")) {
+        throw ApiFailure.missingScope("end-users:represent");
+      }
     }
-    if (tenantSelector.kind === "invalid") throw new ApiFailure("bad_request");
+    if (tenantSelector.kind === "invalid") {
+      throw new ApiFailure("bad_request", "请提供唯一的 X-Tenant-Id 请求头");
+    }
     let selectedTenantId = principal.tenantId;
     if (tenantSelector.kind === "selected") {
       if (principal.apiKey !== undefined && principal.tenantId !== tenantSelector.value) {
@@ -212,10 +220,10 @@ export class ApiService {
       try {
         selectedTenantId = tenantId(tenantSelector.value);
       } catch {
-        throw new ApiFailure("bad_request");
+        throw new ApiFailure("bad_request", "X-Tenant-Id 请求头格式无效");
       }
     } else if (selectedTenantId === undefined) {
-      throw new ApiFailure("bad_request");
+      throw new ApiFailure("bad_request", "请提供 X-Tenant-Id 请求头");
     }
     // 凭据只证明 User 身份；X-Tenant-Id 是候选 scope，Repository 会用 Membership 与 RLS 复核。
     let scope = { tenantId: selectedTenantId, userId: principal.userId };
@@ -227,7 +235,7 @@ export class ApiService {
       options.requiredScope !== undefined &&
       !principal.apiKey.scopes.includes(options.requiredScope)
     ) {
-      throw new ApiFailure("forbidden");
+      throw ApiFailure.missingScope(options.requiredScope);
     }
     if (options.endUserId !== undefined && apiKeyPrincipal !== undefined) {
       const mapper = this.dependencies.apiKeys;
@@ -381,7 +389,9 @@ export class ApiService {
           ? undefined
           : this.dependencies.cursorCodec.decode(auth.scope, input.cursor);
     } catch (error) {
-      if (error instanceof InvalidThreadCursorError) throw new ApiFailure("bad_request");
+      if (error instanceof InvalidThreadCursorError) {
+        throw new ApiFailure("bad_request", "cursor 查询参数无效");
+      }
       throw error;
     }
     const page = await this.dependencies.repositories.threads.list(auth.scope, {
@@ -448,11 +458,11 @@ export class ApiService {
       if (capability === undefined) throw new ApiFailure("not_found");
       const userApp = await this.readUserApp(auth);
       const attachmentReferences = input.attachments ?? [];
-      if (
-        (input.input.trim().length === 0 && attachmentReferences.length === 0) ||
-        Buffer.byteLength(input.input, "utf8") > MAX_RUN_INPUT_UTF8_BYTES
-      ) {
-        throw new ApiFailure("bad_request");
+      if (input.input.trim().length === 0 && attachmentReferences.length === 0) {
+        throw new ApiFailure("bad_request", "input 为空时必须提供至少一个 attachments 条目");
+      }
+      if (Buffer.byteLength(input.input, "utf8") > MAX_RUN_INPUT_UTF8_BYTES) {
+        throw new ApiFailure("bad_request", "input 的 UTF-8 大小不能超过 1 MiB");
       }
       const thread = await this.dependencies.repositories.threads.get(
         auth.scope,
@@ -483,7 +493,7 @@ export class ApiService {
       const attachments = await this.resolveInputAttachments(auth, attachmentReferences);
       const inputText = appendAttachmentsToLatestUserPrompt(input.input, attachments);
       if (Buffer.byteLength(inputText, "utf8") > MAX_RUN_INPUT_UTF8_BYTES) {
-        throw new ApiFailure("bad_request");
+        throw new ApiFailure("bad_request", "input 与 attachments 合计不能超过 1 MiB");
       }
       const run = createRun({
         id: this.dependencies.ids.run(),
@@ -760,7 +770,9 @@ function resolveSkillInvocation(
       ...(structured === undefined ? {} : { structured }),
     });
   } catch (error) {
-    if (error instanceof SkillRuntimeError) throw new ApiFailure("bad_request");
+    if (error instanceof SkillRuntimeError) {
+      throw new ApiFailure("bad_request", "skillInvocation 或 input 中的技能调用格式无效");
+    }
     throw error;
   }
 }

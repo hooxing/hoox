@@ -1,25 +1,26 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "../runtime-ts/packages/process-runtime/src/http-headers.ts";
 import {
   ArtifactDeliverySuccessEnvelopeSchema,
   ArtifactListSuccessEnvelopeSchema,
   AvailableAgentListSuccessEnvelopeSchema,
   CreateRunRequestSchema,
   CreateThreadRequestSchema,
-  ErrorEnvelopeSchema,
   EndUserHeaderSchema,
-  RunEventPageSuccessEnvelopeSchema,
-  RunEventListQuerySchema,
-  RunEventStreamQuerySchema,
-  SubmitToolResultSchema,
-  ToolResultSuccessEnvelopeSchema,
-  RunPathSchema,
-  RunArtifactPathSchema,
+  ErrorEnvelopeSchema,
+  MAX_RESOURCE_UPLOAD_BYTES,
+  PutRunFeedbackRequestSchema,
   ResourceDownloadPathSchema,
   ResourceDownloadSuccessEnvelopeSchema,
-  RunSuccessEnvelopeSchema,
-  PutRunFeedbackRequestSchema,
+  RunArtifactPathSchema,
+  RunEventListQuerySchema,
+  RunEventPageSuccessEnvelopeSchema,
+  RunEventStreamQuerySchema,
   RunFeedbackSuccessEnvelopeSchema,
+  RunPathSchema,
+  RunSuccessEnvelopeSchema,
+  SubmitToolResultSchema,
   ThreadAttachmentPreviewPathSchema,
   ThreadListQuerySchema,
   ThreadPageSuccessEnvelopeSchema,
@@ -27,9 +28,9 @@ import {
   ThreadRunListQuerySchema,
   ThreadRunPageSuccessEnvelopeSchema,
   ThreadSuccessEnvelopeSchema,
+  ToolResultSuccessEnvelopeSchema,
   UploadedResourceSuccessEnvelopeSchema,
 } from "../runtime-ts/packages/protocol/src/index.ts";
-import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "../runtime-ts/packages/process-runtime/src/http-headers.ts";
 
 const target = new URL("../docs/reference/openapi/public-v1.json", import.meta.url);
 const json = (schema) => ({ "application/json": { schema: cleanSchema(schema) } });
@@ -162,6 +163,7 @@ const operations = [
     path: "/v1/resources/uploads",
     id: "uploadResource",
     summary: "上传文件",
+    description: `正文为原始文件字节，最大 ${MAX_RESOURCE_UPLOAD_BYTES / (1024 * 1024)} MiB。Content-Length 已超过上限时无需发送正文。`,
     scope: "runs:create",
     binaryBody: true,
     response: UploadedResourceSuccessEnvelopeSchema,
@@ -208,6 +210,8 @@ const operations = [
     path: "/v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/preview",
     id: "previewArtifact",
     summary: "预览 Artifact",
+    description:
+      "UTF-8 的 text/plain、text/markdown、text/csv、text/tab-separated-values 和 application/json（可带 charset=utf-8）在 1 MiB 内以 JSON 的 text 字段返回。历史 application/octet-stream 文本交付物也可按扩展名预览。图片和 PDF 仍返回限时 URL。",
     scope: "runs:read",
     params: RunArtifactPathSchema,
     response: ArtifactDeliverySuccessEnvelopeSchema,
@@ -271,6 +275,7 @@ function operation(item) {
       name: "Hoox-End-User",
       in: "header",
       required: item.endUserRequired === true,
+      description: "终端用户标识；提供时需要 end-users:represent 作用域。",
       schema: cleanSchema(EndUserHeaderSchema),
     },
     ...schemaParameters(item.params, "path"),
@@ -307,6 +312,7 @@ function operation(item) {
             name: "X-File-Name",
             in: "header",
             required: true,
+            description: "URL 编码的文件名。",
             schema: { type: "string", maxLength: 1024 },
           },
           {
@@ -327,9 +333,15 @@ function operation(item) {
           ? { "application/octet-stream": { schema: { type: "string", format: "binary" } } }
           : json(item.response),
     },
-    400: { description: "请求参数无效", content: json(ErrorEnvelopeSchema) },
+    400: {
+      description: "请求参数无效；message 指明缺失或无效的请求头或字段。",
+      content: json(ErrorEnvelopeSchema),
+    },
     401: { description: "认证失败", content: json(ErrorEnvelopeSchema) },
-    403: { description: "作用域不足", content: json(ErrorEnvelopeSchema) },
+    403: {
+      description: `凭据无权执行此操作；作用域不足时，message 指明缺少的 ${item.scope} 或 end-users:represent。`,
+      content: json(ErrorEnvelopeSchema),
+    },
     404: { description: "资源不存在或不可见", content: json(ErrorEnvelopeSchema) },
     500: {
       description:
@@ -340,9 +352,15 @@ function operation(item) {
     },
     503: { description: "依赖暂不可用", content: json(ErrorEnvelopeSchema) },
   };
-  if (item.id === "uploadResource") {
+  if (item.binaryBody || item.body !== undefined) {
     responses[413] = {
-      description: "请求正文超过 16 MiB 限制",
+      description: item.binaryBody
+        ? `请求正文超过 ${MAX_RESOURCE_UPLOAD_BYTES / (1024 * 1024)} MiB 限制。`
+        : "请求正文超过大小限制；message 指明上限。",
+      content: json(ErrorEnvelopeSchema),
+    };
+    responses[415] = {
+      description: `不支持的媒体类型；请使用 Content-Type: ${item.binaryBody ? "application/octet-stream" : "application/json"}。`,
       content: json(ErrorEnvelopeSchema),
     };
   }
@@ -351,13 +369,6 @@ function operation(item) {
       description: "幂等键冲突或资源状态冲突",
       content: json(ErrorEnvelopeSchema),
     };
-  }
-  if (
-    ["createThread", "createRun", "uploadResource", "submitToolResult", "putRunFeedback"].includes(
-      item.id,
-    )
-  ) {
-    responses[415] = { description: "不支持的媒体类型", content: json(ErrorEnvelopeSchema) };
   }
   if (
     [

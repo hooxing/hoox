@@ -1594,21 +1594,27 @@ export class PgRuntimeControlConfigurationRepository
     }
   }
 
+  private async readActiveRuntimeSettings(
+    queryable: Pick<PoolClient, "query">,
+  ): Promise<RuntimeSettingsConfiguration | undefined> {
+    const result = await queryable.query<{ readonly configuration: unknown }>(
+      `SELECT revision.configuration
+         FROM admin_control_active_configs active
+         JOIN admin_control_config_revisions revision
+           ON revision.object_kind=active.object_kind
+          AND revision.object_key=active.object_key
+          AND revision.revision=active.revision
+        WHERE active.object_kind='runtime_settings' AND active.object_key='global'`,
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? undefined
+      : (mapConfiguration("runtime_settings", row.configuration) as RuntimeSettingsConfiguration);
+  }
+
   async resolveActiveRuntimeSettings(): Promise<RuntimeSettingsConfiguration | undefined> {
     try {
-      const result = await this.pool.query<{ readonly configuration: unknown }>(
-        `SELECT revision.configuration
-           FROM admin_control_active_configs active
-           JOIN admin_control_config_revisions revision
-             ON revision.object_kind=active.object_kind
-            AND revision.object_key=active.object_key
-            AND revision.revision=active.revision
-          WHERE active.object_kind='runtime_settings' AND active.object_key='global'`,
-      );
-      const row = result.rows[0];
-      return row === undefined
-        ? undefined
-        : (mapConfiguration("runtime_settings", row.configuration) as RuntimeSettingsConfiguration);
+      return await this.readActiveRuntimeSettings(this.pool);
     } catch (error) {
       throw mapPersistenceError(error, "读取已发布运行设置");
     }
@@ -1626,31 +1632,38 @@ export class PgRuntimeControlConfigurationRepository
     | undefined
   > {
     try {
-      const settings = await this.resolveActiveRuntimeSettings();
-      const title = settings?.titleGeneration;
-      if (title === undefined) return undefined;
-      if (!title.enabled) return null;
-      const result = await this.pool.query<{ readonly configuration: unknown }>(
-        `SELECT configuration FROM admin_control_config_revisions
-        WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
-        [title.providerKey, title.providerRevision],
+      // 模型修订的 RLS 也依赖当前运行设置；两次读取必须共享快照。
+      return await withTransaction(
+        this.pool,
+        async (client) => {
+          const settings = await this.readActiveRuntimeSettings(client);
+          const title = settings?.titleGeneration;
+          if (title === undefined) return undefined;
+          if (!title.enabled) return null;
+          const result = await client.query<{ readonly configuration: unknown }>(
+            `SELECT configuration FROM admin_control_config_revisions
+            WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
+            [title.providerKey, title.providerRevision],
+          );
+          const row = result.rows[0];
+          if (!row) throw new Error("TITLE_MODEL_CONFIGURATION_UNAVAILABLE");
+          const resolved = resolveRuntimeModelConfiguration(
+            { model_key: title.providerKey, model_configuration: row.configuration },
+            this.credentialCipher,
+          );
+          const model = resolved.configuration.models.find(
+            (model) => model.id === title.modelId && model.enabled && model.maxTokens >= 32,
+          );
+          if (!model) throw new Error("TITLE_MODEL_CONFIGURATION_UNAVAILABLE");
+          return Object.freeze({
+            baseUrl: resolved.configuration.baseUrl,
+            apiKey: resolved.apiKey,
+            modelId: title.modelId,
+            maximumOutputTokens: Math.min(128, model.maxTokens),
+          });
+        },
+        { readOnly: true, isolationLevel: "REPEATABLE READ" },
       );
-      const row = result.rows[0];
-      if (!row) throw new Error("TITLE_MODEL_CONFIGURATION_UNAVAILABLE");
-      const resolved = resolveRuntimeModelConfiguration(
-        { model_key: title.providerKey, model_configuration: row.configuration },
-        this.credentialCipher,
-      );
-      const model = resolved.configuration.models.find(
-        (model) => model.id === title.modelId && model.enabled && model.maxTokens >= 32,
-      );
-      if (!model) throw new Error("TITLE_MODEL_CONFIGURATION_UNAVAILABLE");
-      return Object.freeze({
-        baseUrl: resolved.configuration.baseUrl,
-        apiKey: resolved.apiKey,
-        modelId: title.modelId,
-        maximumOutputTokens: Math.min(128, model.maxTokens),
-      });
     } catch (error) {
       throw mapPersistenceError(error, "读取标题模型配置");
     }

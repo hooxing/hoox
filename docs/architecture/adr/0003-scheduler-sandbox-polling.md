@@ -1,6 +1,6 @@
 # 0003：统一 Scheduler Sandbox 轮询生命周期
 
-状态：已采纳（2026-12-03）。当前约束见[取消与失败](../run-execution-and-recovery.md#取消与失败)。
+状态：已采纳（2026-12-03）。本记录保留当时的决策；当前租户范围和标题生成边界见[取消与失败](../run-execution-and-recovery.md#取消与失败)。
 
 ## 背景与决定
 

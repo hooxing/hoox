@@ -51,6 +51,8 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 
 完整逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
+Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离和关停规则见[运行执行与恢复](../architecture/run-execution-and-recovery.md#取消与失败)。
+
 Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Runtime 身份逐租户清扫退役 Blob 墓碑。进程启动时运行首轮，之后每分钟检查待清扫项，到期的墓碑只删除对应的退役物理键。墓碑永久保留；清扫成功后该键最早 24 小时后复查，失败则在领取租约到期后重试。无独立开关或间隔变量。
 
 ### Sandbox Provider
@@ -73,11 +75,11 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - 压缩五项参数形成独立持久快照，执行输出预算按实际模型最大输出裁剪；恢复不改写原快照。部署回退输出预算在首次存储前也按当时模型上限裁剪。恢复和旧 Run 兼容边界见[Thread 连续上下文](../architecture/thread-continuity.md)。
 - 首次运行快照固定是否使用托管模型与记忆，包括尚未配置的状态；后台新增配置不会改变已有空配置快照。部署回退模型的具体参数仍来自 `MODEL_*`，修改这些环境变量仍需重启，并应排空使用部署回退的在途 Run。升级前尚未建立快照的旧 Run 无法还原原部署状态。
 - 后台“运行设置”中的会话标题模型从已保存供应商选择，复用其密钥并固定供应商修订与模型 ID；主模型切换和后续供应商编辑不会自动更换标题模型。所选模型必须启用且支持至少 32 输出 token，实际标题预算取模型上限与 128 的较小值。标题调用只发送受限首条输入和附件元数据，不读取附件正文。
-- `titleGeneration` 缺省表示沿用可选 `HISTORY_TITLE_*` 部署回退；`{enabled:false}` 明确关闭，使用确定性标题；启用时保存 `providerKey`、`providerRevision`、`modelId`。无后台配置且无回退模型时消费者等待，读取失败不消耗尝试次数；显式关闭会收敛已有待处理标题。后台配置由 Worker 按动态租户 assignment 消费，Scheduler 保留原固定租户兼容消费。
+- `titleGeneration` 缺省表示沿用可选 `HISTORY_TITLE_*` 部署回退；`{enabled:false}` 明确关闭，使用确定性标题；启用时保存 `providerKey`、`providerRevision`、`modelId`。无后台配置且无回退模型时消费者等待，读取失败不消耗尝试次数；显式关闭会收敛已有待处理标题。Worker 按动态租户 assignment 消费；Scheduler 通过目录逐租户消费，不依赖 Worker assignment。标题领取由数据库租约协调。
 
 ### Scheduler 与 Worker
 
-- Scheduler 仍按明确 Tenant 分片；Agent Worker 通过动态 Tenant assignment 发现可执行 Run，并始终在具体 Tenant RLS 中读取业务事实。
+- Agent Worker 通过动态 Tenant assignment 发现可执行 Run，并始终在对应 Tenant 的 RLS 上下文中读取业务事实。
 - `AGENT_WORKER_MAX_CONCURRENT_RUNS` 控制单 Worker 在途 Run 上限，默认 `20`；`AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT` 控制同一 Tenant 内单用户上限，默认 `2`。两者范围均为 `1..100`，作为启动回退值；后台“运行设置”保存后在后续调度读取，无需重启。读取失败保留上次有效值，初始失败采用启动回退。
 - 单用户上限按 `(tenant_id,user_id)` 统计；同一 Thread 始终最多一个活跃 Run，不设置固定 Tenant 最大运行数。
 - 调低上限不会取消在途 Run；新 dispatch 会等到 Worker 与用户活跃数低于新值后再领取。

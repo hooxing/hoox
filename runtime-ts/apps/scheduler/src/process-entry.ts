@@ -1,4 +1,3 @@
-import { tenantId } from "@hoox/domain";
 import {
   ModelProviderCredentialCipher,
   PgRuntimeControlConfigurationRepository,
@@ -63,19 +62,17 @@ import {
 import {
   OpenAiCompatibleThreadTitleGenerator,
   ThreadTitleGenerationConsumer,
-  ThreadTitleGenerationPollingLoop,
 } from "@hoox/thread-title";
 import { BlobRetentionPollingLoop } from "./blob-retention.js";
 import { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
 import { runRunTrajectoryRetentionPass } from "./run-trajectory-retention.js";
 import {
   SandboxCleanupConsumer,
-  SandboxCleanupPollingLoop,
   SandboxCleanupRouterResolver,
 } from "./sandbox-cleanup-consumer.js";
+import { TenantPollingLoop } from "./tenant-polling.js";
 import {
   ThreadSandboxLifecycleConsumer,
-  ThreadSandboxLifecyclePollingLoop,
   ThreadSandboxLifecycleRouterResolver,
 } from "./thread-sandbox-lifecycle-consumer.js";
 import { WebhookDispatcher } from "./webhook-dispatcher.js";
@@ -133,7 +130,6 @@ const schedulerEnvironmentSchema = Object.freeze({
   CUBESANDBOX_PROXY_NODE_IP: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   CUBESANDBOX_PROXY_PORT: integerEnvironmentField({ minimum: 1, maximum: 65_535, requiredIn: [] }),
   CUBESANDBOX_PROXY_SCHEME: stringEnvironmentField({ maxLength: 5, requiredIn: [] }),
-  SCHEDULER_TENANT_ID: stringEnvironmentField({ maxLength: 200 }),
   SCHEDULER_WORKER_ID: stringEnvironmentField({ maxLength: 200 }),
   CLEANUP_POLL_INTERVAL_MS: integerEnvironmentField({ minimum: 50, maximum: 600_000 }),
   CLEANUP_LEASE_MS: integerEnvironmentField({ minimum: 210_000, maximum: 600_000 }),
@@ -232,7 +228,6 @@ export interface SchedulerProcessConfiguration {
     proxyScheme?: "http" | "https";
   }>;
   readonly cleanup: Readonly<{
-    tenantId: string;
     workerId: string;
     pollIntervalMs: number;
     leaseMs: number;
@@ -303,9 +298,6 @@ export function parseSchedulerProcessEnvironment(
       : parsed.runtimeEnvironment === "production"
         ? parseProductionPostgresTransport(webhookUrl)
         : undefined;
-  const configuredTenantId = readRequiredEnvironmentValue(parsed, "SCHEDULER_TENANT_ID");
-  // Scheduler 仅接受领域 Tenant ID；避免把任意数据库文本带入 RLS 上下文。
-  tenantId(configuredTenantId);
   const configuredWorkerId = readRequiredEnvironmentValue(parsed, "SCHEDULER_WORKER_ID");
   if (Buffer.byteLength(configuredWorkerId, "utf8") > 200) {
     throw new TypeError("SCHEDULER_WORKER_ID UTF-8 字节长度不能超过 200");
@@ -470,7 +462,6 @@ export function parseSchedulerProcessEnvironment(
       ...proxyRouting,
     }),
     cleanup: Object.freeze({
-      tenantId: configuredTenantId,
       workerId: configuredWorkerId,
       pollIntervalMs: readRequiredEnvironmentValue(parsed, "CLEANUP_POLL_INTERVAL_MS"),
       leaseMs: readRequiredEnvironmentValue(parsed, "CLEANUP_LEASE_MS"),
@@ -512,6 +503,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
       schema: configuration.databaseSchema,
       expectedRuntimeRole: configuration.databaseRuntimeRole,
       applicationName: "hoox-scheduler-cleanup",
+      transactionDeadlineMs: 30_000,
     });
     const blobRetentionPool = createPostgresPool({
       connectionString: configuration.databaseUrl,
@@ -661,12 +653,15 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         configuration.cleanup.workerId,
         configuration.cleanup.leaseMs,
       );
-      const loop = new SandboxCleanupPollingLoop(
+      const listTenants = () => listSchedulerRetentionTenants(directoryPool);
+      const cleanupLoop = new TenantPollingLoop(
         consumer,
-        configuration.cleanup.tenantId,
+        listTenants,
         configuration.cleanup.pollIntervalMs,
+        "cleanup 轮询间隔无效",
+        "Sandbox cleanup 轮询",
       );
-      const threadSandboxLoop = new ThreadSandboxLifecyclePollingLoop(
+      const threadSandboxLoop = new TenantPollingLoop(
         new ThreadSandboxLifecycleConsumer(
           new PgThreadSandboxLifecycleConsumerStore(
             pool,
@@ -682,8 +677,10 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
           configuration.cleanup.leaseMs,
           new PgThreadContinuityMetrics(pool),
         ),
-        configuration.cleanup.tenantId,
+        listTenants,
         configuration.cleanup.pollIntervalMs,
+        "Thread Sandbox lifecycle 轮询间隔无效",
+        "Thread Sandbox lifecycle 轮询",
       );
       const titleConfigurations =
         configuration.credentialEncryptionKey === undefined
@@ -696,7 +693,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         configuration.titleGeneration === undefined
           ? undefined
           : new OpenAiCompatibleThreadTitleGenerator(configuration.titleGeneration);
-      const titleGenerationLoop = new ThreadTitleGenerationPollingLoop(
+      const titleGenerationLoop = new TenantPollingLoop(
         new ThreadTitleGenerationConsumer(
           new PgThreadTitleGenerationStore(pool),
           deploymentTitleGenerator,
@@ -711,8 +708,10 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
             return new OpenAiCompatibleThreadTitleGenerator(model);
           },
         ),
-        configuration.cleanup.tenantId,
+        listTenants,
         configuration.titleGeneration?.pollIntervalMs ?? 1_000,
+        "标题轮询间隔无效",
+        "Thread 标题生成轮询",
       );
       const retentionS3Config = {
         ...s3Config,
@@ -726,7 +725,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         schedulerRetentionStorageScope(configuration.objectStorage, RUNTIME_BLOB_OBJECT_PREFIX),
       );
       const blobRetention = new BlobRetentionPollingLoop(
-        () => listSchedulerRetentionTenants(directoryPool),
+        listTenants,
         createS3RetiredBlobTombstoneScrubber(retentionS3Config, retentionBlobs),
         new PgModelWireTraceCleanupRepository(
           blobRetentionPool,
@@ -759,8 +758,8 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
           void webhookDispatcher?.pump();
         }, 500);
       }
-      loop.start();
-      titleGenerationLoop?.start();
+      cleanupLoop.start();
+      titleGenerationLoop.start();
       threadSandboxLoop.start();
       const assembly = Object.freeze({
         stopAccepting: async () => {
@@ -769,9 +768,9 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
           await Promise.all([
             webhookDispatcher?.close(),
             blobRetention.close(),
-            loop.close(),
+            cleanupLoop.close(),
             threadSandboxLoop.close(),
-            titleGenerationLoop?.close(),
+            titleGenerationLoop.close(),
             trajectoryCleanupInFlight,
           ]);
         },

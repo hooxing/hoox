@@ -6,7 +6,6 @@ import type {
 import type { PgThreadContinuityMetrics } from "@hoox/persistence/thread";
 import { type SandboxProviderRegistry, SandboxRuntimeError } from "@hoox/sandbox";
 import type { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
-import { SandboxPollingLoop } from "./sandbox-polling.js";
 
 export interface ThreadSandboxLifecycleStore {
   claimNext(input: {
@@ -143,17 +142,5 @@ export class ThreadSandboxLifecycleConsumer {
 
   async close(): Promise<void> {
     this.stopping = true;
-  }
-}
-
-export class ThreadSandboxLifecyclePollingLoop extends SandboxPollingLoop {
-  constructor(consumer: ThreadSandboxLifecycleConsumer, tenantId: string, intervalMs: number) {
-    super(
-      consumer,
-      tenantId,
-      intervalMs,
-      "Thread Sandbox lifecycle 轮询间隔无效",
-      "Thread Sandbox lifecycle 轮询",
-    );
   }
 }

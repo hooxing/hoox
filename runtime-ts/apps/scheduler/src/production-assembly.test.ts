@@ -82,7 +82,9 @@ vi.mock("@hoox/sandbox", async (importOriginal) => ({
 
 vi.mock("./sandbox-cleanup-consumer.js", () => ({
   SandboxCleanupConsumer: class {},
-  SandboxCleanupPollingLoop: class {
+}));
+vi.mock("./tenant-polling.js", () => ({
+  TenantPollingLoop: class {
     start() {
       mocks.loopStarted();
     }
@@ -114,7 +116,6 @@ function environment(): Record<string, string> {
     RUN_TRAJECTORY_RETENTION_DAYS: "30",
     CUBESANDBOX_API_URL: "https://cube-api.invalid",
     CUBESANDBOX_PROXY_SCHEME: "https",
-    SCHEDULER_TENANT_ID: "tenant-production-scheduler",
     SCHEDULER_WORKER_ID: "scheduler-production",
     CLEANUP_POLL_INTERVAL_MS: "1000",
     CLEANUP_LEASE_MS: "210000",

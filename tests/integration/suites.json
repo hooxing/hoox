@@ -188,6 +188,18 @@
       ]
     },
     {
+      "id": "postgres-scheduler-tenants",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-scheduler-tenants.integration.test.ts",
+          "tests": [
+            "Scheduler 在 RLS 内轮转两个个人租户和团队租户，隔离单租户故障并回收沙箱与生成标题"
+          ]
+        }
+      ]
+    },
+    {
       "id": "postgres-installation",
       "job": "postgres-integration",
       "files": [

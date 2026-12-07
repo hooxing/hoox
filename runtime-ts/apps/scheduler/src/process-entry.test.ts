@@ -29,7 +29,6 @@ function productionEnvironment(): Record<string, string> {
     DATABASE_WEBHOOK_DISPATCHER_ROLE: "webhook_dispatcher",
     CUBESANDBOX_API_URL: "https://cube-api.invalid",
     CUBESANDBOX_PROXY_SCHEME: "https",
-    SCHEDULER_TENANT_ID: "tenant-test",
     SCHEDULER_WORKER_ID: "scheduler-test",
     CLEANUP_POLL_INTERVAL_MS: "1000",
     CLEANUP_LEASE_MS: "210000",
@@ -53,7 +52,6 @@ function developmentEnvironment(): Record<string, string> {
     S3_SECRET_ACCESS_KEY: "test-secret-key",
     S3_FORCE_PATH_STYLE: "true",
     CUBESANDBOX_API_URL: "http://127.0.0.1:18080",
-    SCHEDULER_TENANT_ID: "tenant-a",
     SCHEDULER_WORKER_ID: "scheduler-development",
     CLEANUP_POLL_INTERVAL_MS: "1000",
     CLEANUP_LEASE_MS: "210000",
@@ -411,19 +409,13 @@ describe("Scheduler 进程入口", () => {
     });
   });
 
-  it("按 UTF-8 与领域 Tenant ID 在启动前拒绝永久配置错误", () => {
+  it("在启动前拒绝永久配置错误", () => {
     expect(() =>
       parseSchedulerProcessEnvironment({
         ...productionEnvironment(),
         SCHEDULER_WORKER_ID: "😀".repeat(51),
       }),
     ).toThrow("SCHEDULER_WORKER_ID UTF-8");
-    expect(() =>
-      parseSchedulerProcessEnvironment({
-        ...productionEnvironment(),
-        SCHEDULER_TENANT_ID: "bad tenant",
-      }),
-    ).toThrow("ID 格式无效");
     expect(() =>
       parseSchedulerProcessEnvironment({
         ...productionEnvironment(),

@@ -342,11 +342,24 @@ export class ThreadTitleGenerationConsumer {
   }
 
   async drainTenant(tenantId: string): Promise<number> {
-    if (this.stopping) return 0;
-    // 先解析配置再领取；未启用或暂时无法读取配置时，不消耗任务尝试次数。
+    const drain = await this.prepareDrain();
+    return drain === undefined ? 0 : drain(tenantId);
+  }
+
+  /** 每批领取前解析一次配置；未配置时跳过，读取失败时抛错，两者均不消耗尝试次数。 */
+  async prepareDrain(): Promise<((tenantId: string) => Promise<number>) | undefined> {
+    if (this.stopping) return undefined;
     const generator =
       this.resolveGenerator === undefined ? this.generator : await this.resolveGenerator();
-    if (generator === undefined || this.stopping) return 0;
+    if (generator === undefined || this.stopping) return undefined;
+    return (tenantId) => this.drainWithGenerator(tenantId, generator);
+  }
+
+  private async drainWithGenerator(
+    tenantId: string,
+    generator: ThreadTitleGenerator | null,
+  ): Promise<number> {
+    if (this.stopping) return 0;
     const claim = await this.store.claimNext({
       tenantId,
       workerId: this.workerId,
@@ -381,47 +394,5 @@ export class ThreadTitleGenerationConsumer {
 
   async close(): Promise<void> {
     this.stopping = true;
-  }
-}
-
-export class ThreadTitleGenerationPollingLoop {
-  private stopping = false;
-  private timer: NodeJS.Timeout | undefined;
-  private inFlight: Promise<void> | undefined;
-
-  constructor(
-    private readonly consumer: ThreadTitleGenerationConsumer,
-    private readonly tenantId: string,
-    private readonly intervalMs: number,
-  ) {
-    if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
-      throw new TypeError("标题轮询间隔无效");
-    }
-  }
-
-  start(): void {
-    if (this.stopping || this.timer !== undefined) return;
-    const tick = () => {
-      if (this.stopping || this.inFlight !== undefined) return;
-      this.inFlight = this.consumer
-        .drainTenant(this.tenantId)
-        .then(
-          () => undefined,
-          () => undefined,
-        )
-        .finally(() => {
-          this.inFlight = undefined;
-        });
-    };
-    tick();
-    this.timer = setInterval(tick, this.intervalMs);
-    this.timer.unref();
-  }
-
-  async close(): Promise<void> {
-    this.stopping = true;
-    if (this.timer !== undefined) clearInterval(this.timer);
-    await this.consumer.close();
-    await this.inFlight;
   }
 }

@@ -2,7 +2,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHooxProxy } from "../../../../examples/chat-embed/server.mjs";
+import { HooxClient, type HooxError } from "@hoox/sdk";
+import { createHooxProxy, parseListenTarget } from "../../../../examples/chat-embed/server.mjs";
 
 describe("示例同源代理", () => {
   let server: ReturnType<typeof createServer> | undefined;
@@ -57,12 +58,14 @@ describe("示例同源代理", () => {
         "APP_ORIGIN",
         "DEMO_END_USER_ID",
         "DEMO_SESSION_TOKEN",
+        "HOOX_AGENT_ID",
         "HOOX_API_KEY",
         "HOOX_API_ORIGIN",
       ].sort(),
     );
     expect(entries.HOOX_API_KEY).toMatch(/^REPLACE_WITH_/u);
     expect(entries.DEMO_SESSION_TOKEN).toMatch(/^REPLACE_WITH_/u);
+    expect(entries.HOOX_AGENT_ID).toContain("REPLACE_WITH_");
   });
 
   it("忽略浏览器凭据并由代理绑定终端用户", async () => {
@@ -125,7 +128,15 @@ describe("示例同源代理", () => {
       headers: { origin: appOrigin, cookie: "hoox_demo_session=%E0%A4%A" },
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "Cookie 格式无效" });
+    expect(await response.json()).toEqual({
+      version: "v1",
+      requestId: expect.stringMatching(/^proxy_/u),
+      error: {
+        code: "INVALID_REQUEST",
+        message: "Cookie 格式无效",
+        retryable: false,
+      },
+    });
   });
 
   it("捕获上游响应头后的流错误，不使代理服务器崩溃", async () => {
@@ -189,6 +200,87 @@ describe("示例同源代理", () => {
       headers: { origin: "https://attacker.invalid" },
     });
     expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      version: "v1",
+      requestId: expect.stringMatching(/^proxy_/u),
+      error: {
+        code: "FORBIDDEN",
+        message: "同源请求校验失败",
+        retryable: false,
+      },
+    });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("从 APP_ORIGIN 解析监听主机与端口", () => {
+    expect(parseListenTarget("http://127.0.0.1:4321")).toEqual({
+      host: "127.0.0.1",
+      port: 4321,
+      origin: "http://127.0.0.1:4321",
+    });
+    expect(parseListenTarget("https://embed.example.invalid/")).toEqual({
+      host: "embed.example.invalid",
+      port: 443,
+      origin: "https://embed.example.invalid",
+    });
+    expect(() => parseListenTarget("ftp://127.0.0.1:4173")).toThrow("APP_ORIGIN");
+  });
+
+  it("放行 PUT 请求转发并在未建立会话时返回 SDK 可解析的 v1 错误信封", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (target, init) => {
+      expect(String(target)).toBe(
+        "https://hoox.example.invalid/api/v1/threads/thread_1/runs/run_1/feedback",
+      );
+      expect(init?.method).toBe("PUT");
+      return Response.json({
+        version: "v1",
+        requestId: "req_1",
+        data: { rating: "up" },
+      });
+    });
+    let proxy: ReturnType<typeof createHooxProxy>;
+    server = createServer((request, response) => void proxy(request, response));
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("代理测试服务器没有监听地址");
+    const appOrigin = `http://127.0.0.1:${address.port}`;
+    proxy = createHooxProxy({
+      apiOrigin: "https://hoox.example.invalid/api",
+      apiKey: "server-only-key",
+      appOrigin,
+      sessionToken: "session-placeholder",
+      endUserId: "Customer:server-session",
+      fetcher,
+    });
+
+    // 未登录请求返回 v1 错误信封并能被 @hoox/sdk 提取 code/message/status
+    const sdkClient = new HooxClient({
+      baseUrl: `${appOrigin}/hoox`,
+      fetch: (input, init) =>
+        fetch(input, {
+          ...init,
+          headers: { ...Object.fromEntries(new Headers(init?.headers)), origin: appOrigin },
+        }),
+    });
+    await expect(sdkClient.listAgents()).rejects.toMatchObject({
+      name: "HooxError",
+      status: 401,
+      code: "UNAUTHORIZED",
+      message: "请先建立示例会话",
+      retryable: false,
+    } satisfies Partial<HooxError>);
+
+    // 携带有效会话 Cookie 的 PUT 请求被正常放行
+    const putResponse = await fetch(`${appOrigin}/hoox/v1/threads/thread_1/runs/run_1/feedback`, {
+      method: "PUT",
+      headers: {
+        origin: appOrigin,
+        cookie: "hoox_demo_session=session-placeholder",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ rating: "up" }),
+    });
+    expect(putResponse.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 });

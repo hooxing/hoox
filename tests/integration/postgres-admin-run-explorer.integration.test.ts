@@ -632,7 +632,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     const providerConfig = (inputPrice: number) => ({
       providerKey: "pinned_provider",
       displayName: "Pinned Provider",
-      protocol: "openai-completions",
+      protocol: "openai-compatible",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "pinned-model",

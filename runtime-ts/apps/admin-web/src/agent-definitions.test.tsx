@@ -4106,4 +4106,33 @@ describe("已撤销 Agent 的独立恢复", () => {
     );
     expect(confirmButtons.at(-1)?.disabled).toBe(true);
   });
+
+  it("Agent 列表页展示 Agent ID 并支持一键复制", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const api = fixture(true);
+    const root = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "list" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    const copyBtn = root.querySelector<HTMLButtonElement>(
+      `button[aria-label="复制 Agent ID ${definition.id}"]`,
+    );
+    if (!copyBtn) throw new Error("缺少 Agent 列表复制 ID 按钮");
+    expect(copyBtn.textContent).toContain(definition.id);
+
+    act(() => copyBtn.click());
+    expect(writeText).toHaveBeenCalledWith(definition.id);
+    expect(copyBtn.textContent).toContain("已复制");
+  });
 });

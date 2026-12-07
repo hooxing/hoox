@@ -7,6 +7,24 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HooxClient, HooxError } from "@hoox/sdk";
 
+function sanitizeFileName(name) {
+  const cleaned = name
+    .replace(/[\p{Cc}<>:"/\\|?*]+/gu, "_")
+    .replace(/^\.+|\.+$/gu, "_")
+    .trim();
+  const truncated = Array.from(cleaned).slice(0, 100).join("").trim();
+  return truncated && truncated !== "." && truncated !== ".." ? truncated : "artifact";
+}
+
+function redactErrorText(value) {
+  let result = value;
+  const apiKey = process.env.HOOX_API_KEY;
+  if (apiKey) result = result.split(apiKey).join("[REDACTED]");
+  result = result.replace(/hoox_sk_[^\s"']+/gu, "[REDACTED]");
+  result = result.replace(/https?:\/\/[^\s"'<>]+/gu, "[REDACTED_URL]");
+  return result;
+}
+
 async function main() {
   const apiKey = process.env.HOOX_API_KEY;
   if (!apiKey || apiKey.includes("REPLACE")) throw new Error("请安全注入 HOOX_API_KEY");
@@ -40,13 +58,31 @@ async function main() {
     },
     { idempotencyKey: randomUUID() },
   );
+  let assistantOutput = "";
+  let needsParagraphBreak = false;
   for await (const frame of client.streamRunEvents(thread.id, run.id, {
     signal: AbortSignal.timeout(600_000),
   })) {
     if (frame.event !== "run-events") continue;
     for (const item of frame.data.page.items) {
-      if (item.type === "message.delta" && typeof item.payload.delta === "string") {
+      if (
+        item.type === "message.delta" &&
+        typeof item.payload.delta === "string" &&
+        item.payload.delta.length > 0
+      ) {
+        if (needsParagraphBreak && assistantOutput.length > 0) {
+          if (!assistantOutput.endsWith("\n\n") && !item.payload.delta.startsWith("\n\n")) {
+            const separator =
+              assistantOutput.endsWith("\n") || item.payload.delta.startsWith("\n") ? "\n" : "\n\n";
+            process.stdout.write(separator);
+            assistantOutput += separator;
+          }
+          needsParagraphBreak = false;
+        }
         process.stdout.write(item.payload.delta);
+        assistantOutput += item.payload.delta;
+      } else if (item.type === "message.completed" && assistantOutput.length > 0) {
+        needsParagraphBreak = true;
       }
     }
   }
@@ -64,11 +100,9 @@ async function main() {
       redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });
-    if (!response.ok || !response.body) throw new Error("交付物下载失败");
-    const target = join(
-      dir,
-      `${index + 1}-${item.name.replace(/[^A-Za-z0-9._-]/gu, "_").slice(0, 100)}`,
-    );
+    if (!response.ok || !response.body)
+      throw new Error(`交付物下载失败（HTTP ${response.status}）`);
+    const target = join(dir, `${index + 1}-${sanitizeFileName(item.name)}`);
     await pipeline(Readable.fromWeb(response.body), createWriteStream(target, { flags: "wx" }));
     console.log(`已保存：${target}`);
   }
@@ -77,8 +111,18 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  if (error instanceof HooxError)
-    console.error({ code: error.code, status: error.status, requestId: error.requestId });
-  else console.error("示例未完成；请检查 API Key、Agent ID、文件及对象存储地址是否可用。");
+  if (error instanceof HooxError) {
+    console.error({
+      code: error.code,
+      status: error.status,
+      message: redactErrorText(error.message),
+      retryable: error.retryable,
+      requestId: error.requestId,
+    });
+  } else if (error instanceof Error && error.message.trim().length > 0) {
+    console.error(redactErrorText(error.message));
+  } else {
+    console.error("示例未完成；请检查 API Key、Agent ID、文件及对象存储地址是否可用。");
+  }
   process.exitCode = 1;
 }

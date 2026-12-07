@@ -5,21 +5,26 @@
 ## 1. 发布 Agent，创建服务端 Key
 
 1. 在已启动 API、Worker、Sandbox 和对象存储的 Hoox 部署上，打开管理后台。配置并保存可用模型，发布一个能在 Sandbox 读取文件、写文件并调用 `deliver_file` 的 Agent。此示例不需要客户端工具。记下 Agent ID（也可在后端调用 `GET /v1/agents` 查询）。
-2. 在后台「集成 API Key」为业务集成选择空间并创建 Key，授予 `threads:read`、`threads:create`、`runs:create`、`runs:read` 和 `end-users:represent`。保存创建响应中的明文 Key，只通过业务后端的密钥存储注入。API Key 按空间和动作授权，不能限制到一个 Agent；它可以调用本部署已发布的 Agent。
+2. 在后台「API Key」为业务集成选择空间并创建 Key，授予 `threads:read`、`threads:create`、`runs:create`、`runs:read` 和 `end-users:represent`。保存创建响应中的明文 Key，只通过业务后端的密钥存储注入。API Key 按空间和动作授权，不能限制到一个 Agent；它可以调用本部署已发布的 Agent。
 3. 在业务后端将当前登录用户映射为稳定、不含个人信息的 ID（例如 `customer:42`），在每次调用发出相同的 `Hoox-End-User`。Hoox 为同一 Key 所属空间下的每个业务 ID 分配独立个人空间。不要让前端传入要代表谁。不同业务集成若不应共享用户映射，请使用不同空间的 Key。
 
 ## 2. 在独立目录运行示例
 
-示例 [`examples/api-backend/main.mjs`](../../examples/api-backend/main.mjs) 只依赖 Node 20+ 与 `@hoox/sdk`。把该文件及 [`sales.csv`](../../examples/api-backend/sales.csv) 复制到同一个独立目录，然后安装 SDK：
+示例 [`examples/api-backend/main.mjs`](../../examples/api-backend/main.mjs) 只依赖 Node 20+ 与 `@hoox/sdk`。把该文件及 [`sales.csv`](../../examples/api-backend/sales.csv) 复制到同一个独立目录，然后安装 SDK。
+
+> **当前 `@hoox/sdk` 暂未发布至 npm，请先使用 `npm pack` 本地打包安装**：先在 Hoox 仓库执行 `corepack pnpm install --frozen-lockfile`，再到 `runtime-ts/packages/sdk` 执行 `npm pack`，最后在示例所在目录安装生成的 `.tgz`（不需要引用 Hoox 仓库内部模块）：
 
 ```sh
-# 公开发布后从 npm 安装：
-npm install @hoox/sdk@0.2.0
+# 1. 在 Hoox 仓库打包
+(cd runtime-ts/packages/sdk && npm pack)
+# 2. 在独立示例目录安装
+npm install /绝对路径/hoox-sdk-0.2.0.tgz
+
+# 公开发布至 npm 后可直接安装：
+# npm install @hoox/sdk@0.2.0
 ```
 
-未发布时，可在 Hoox 仓库用固定工具链执行 `corepack pnpm install --frozen-lockfile`，再到 `runtime-ts/packages/sdk` 执行 `npm pack`。在示例所在目录运行 `npm install /绝对路径/hoox-sdk-0.2.0.tgz`，不需要引用 Hoox 仓库内部模块。
-
-设置下列值，示例占位符必须由自己的安全配置替换。若反向代理将 Hoox 放在 `/api` 下，保留此前缀，不要加 `/v1`；直连开发 API 时使用 `http://127.0.0.1:3001`。
+设置下列值，示例占位符必须由自己的安全配置替换。`HOOX_API_ORIGIN` 须与当前部署一致（可直接在后台「API Key」页查看）：若反向代理将 Hoox 放在 `/api` 下，保留此前缀、不要加 `/v1`（例如在线 Demo 为 `https://hoox.aisay.cc/api`）；直连本地开发 API 时使用 `http://127.0.0.1:3001`。
 
 ```sh
 export HOOX_API_ORIGIN='https://hoox.example.invalid/api'

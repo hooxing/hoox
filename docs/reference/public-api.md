@@ -84,16 +84,19 @@ Run 在公开 API 入口创建时，来源由服务端持久化为 `api`；客�
 ```sh
 thread=$(curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
   -H "Authorization: Bearer $HOOX_API_KEY" \
+  -H 'Hoox-End-User: customer:42' \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: onboarding-thread-0001' \
   -d '{"title":"客户调研","agentDefinitionId":"agent_public_id"}')
 thread_id=$(printf '%s' "$thread" | jq -r '.data.id')
 
-curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs" \
+run=$(curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs" \
   -H "Authorization: Bearer $HOOX_API_KEY" \
+  -H 'Hoox-End-User: customer:42' \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: onboarding-run-000001' \
-  -d '{"input":"整理这份客户访谈的主要需求。"}'
+  -d '{"input":"整理这份客户访谈的主要需求。"}')
+run_id=$(printf '%s' "$run" | jq -r '.data.id')
 ```
 
 Thread 创建、Run 创建与文件上传使用同一个幂等键重试时，请保持有效载荷不变。相同键用于不同载荷返回 `409 CONFLICT`（`retryable: false`）；需要发起不同的操作时使用新键。
@@ -126,7 +129,7 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/resources/uploads" \
 
 一个 Run 最多引用 20 个不重复的版本；有附件时可把 `input` 设为 `""`。服务端按请求顺序保留引用，将文件名和可读路径加入本轮用户内容；附加文件事实后总输入仍受 1 MiB 上限约束。不存在、版本不匹配或对当前身份不可见的文件返回 `404 NOT_FOUND`。云盘关闭时，当前 Thread 已有的文件和由当前身份直接上传且尚未绑定 Thread 的文件仍可使用；从其他 Thread 引用文件返回 `403 FEATURE_DISABLED`。上传、建 Run、续连和下载使用同一个 `Hoox-End-User`。启用映射时，先前上传在其他用户个人空间中的版本不可引用。
 
-下载附件与 Artifact 时，Hoox 先按当前身份与有效空间授权，再返回短时效 URL 或受限内容，不应保存或记录签名 URL。签名 URL 直接请求对象存储，不携带 Hoox Key。Artifact 列表只包含已发布交付物，可用下载接口取得 URL；对于满足预览类型和大小限制的文件，也可通过 `/content` 读取字节。
+下载附件与 Artifact 时，Hoox 先按当前身份与有效空间授权，再返回短时效 URL 或受限内容，不应保存或记录签名 URL。签名 URL 直接请求对象存储，不携带 Hoox Key。Artifact 列表只包含已发布交付物，可用下载接口取得 URL；`/preview` 支持 UTF-8 文本（`text/plain`、`text/markdown`、`text/csv`、`application/json`，上限 1 MiB，返回 JSON `text` 字段）与内联媒体（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`application/pdf`，返回短时效 `url`）；`/content` 对支持预览的文件返回有界原始字节（上限 24 MiB）；不支持的类型或超限均返回 `422 INVALID_STATE`。
 
 ## SSE 事件续连
 
@@ -135,10 +138,35 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/resources/uploads" \
 断线重连时将最近处理完的批次 ID 放入 `Last-Event-ID`；也可用 `after` 与 `attemptId` 查询参数显式指定游标，两者同时提供时以请求头为准。Attempt 变化时服务端从新 Attempt 起点补读。流会在 Run 结束、等待外部动作或达到单次连接时限时发送不带 `id` 的 `end` 事件；`reason: renew` 表示客户端可带最后游标重新连接。
 
 ```sh
+# 首次订阅
 curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
   -H "Authorization: Bearer $HOOX_API_KEY" \
+  -H 'Hoox-End-User: customer:42'
+
+# 断线续连（将 Last-Event-ID 替换为上次已处理批次的 id）
+curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
+  -H "Authorization: Bearer $HOOX_API_KEY" \
+  -H 'Hoox-End-User: customer:42' \
   -H 'Last-Event-ID: attempt_example-12'
 ```
+
+## Run 事件类型参考
+
+分页事件（`/events`）与 SSE `run-events` 批次中的 `items[]` 统一返回 `{ eventId, sequence, type, kind, payload, occurredAt }`。**面向终端用户时只直接展示 `message.delta`；`thinking.delta` 应默认忽略或折叠展示，不得混入回复正文；多轮工具调用会在每段正文结束发出 `message.completed`，在下一段 `message.delta` 前插入段落分隔（如 `\n\n`）。**
+
+| `type` | `kind` | `payload` 核心字段 | 消费建议 |
+| --- | --- | --- | --- |
+| `message.delta` | `agent_event` | `delta`（UTF-8 增量文本） | 唯一直接拼装并展示给终端用户的回复正文 |
+| `message.completed` | `agent_event` | `stopReason`（`stop` / `length` / `toolUse`） | 标记当前回复段落结束；后续再收到 `message.delta` 时先分段 |
+| `thinking.started` / `thinking.delta` / `thinking.completed` | `agent_event` | `thinking.delta` 含 `delta` | 模型思维链；默认忽略或单独折叠，不拼入正文 |
+| `tool.started` / `tool.updated` / `tool.completed` | `agent_event` | `callId`、`name`；`started` 可含 `presentation`、`parentCallId`；`completed` 含 `isError`、可选 `failure`（`{ code, message }`） | 展示工具执行状态或进度 |
+| `requires_action` | `run_waiting` | `threadId`、`runId`、`callId`、`toolName`、`arguments`、`deadline`、`question`、`checkpointId` | 客户端工具调用指令；校验授权执行后回传 `/tool-results` |
+| `run_waiting` | `run_waiting` | `question`、`checkpointId` | 普通等待状态，**不是**客户端工具调用指令 |
+| `attempt_state_changed` | `attempt_state_changed` | `status`、`stage`、可选 `code` | 执行尝试状态变迁，用于状态同步与排障 |
+| `runtime.notice` | `agent_event` | `level`、`code`、`message`、`source` | 服务端生成的终态兜底提示（不伪装为模型回复） |
+| `error` | `agent_event` | `code`（`CONTEXT_TOO_LARGE` / `ABORTED` / `PROVIDER` / `PROTOCOL`）、`message`、可选 `action` | 脱敏后的模型或协议错误 |
+
+其余辅助生命周期事件（`agent.started`、`agent.settled`、`finalization.started`、`finalization.cancelled`、`final_answer.committed`、`todo.updated`、`queue.updated`、`compaction.forbidden`）及未来新增的未知 `type`，消费方均可按前向兼容原则安全忽略。
 
 ## 执行客户端工具并回传
 
@@ -146,7 +174,9 @@ curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
 
 ```sh
 curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/tool-results" \
-  -H "Authorization: Bearer $HOOX_API_KEY" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $HOOX_API_KEY" \
+  -H 'Hoox-End-User: customer:42' \
+  -H 'Content-Type: application/json' \
   -d '{"callId":"client_REPLACE_WITH_CALL_ID","outcome":"succeeded","result":"订单已确认"}'
 ```
 

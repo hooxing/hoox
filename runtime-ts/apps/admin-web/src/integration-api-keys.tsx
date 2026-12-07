@@ -4,13 +4,16 @@ import { useCallback, useId, useState } from "react";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
 import { IntegrationSecret, IntegrationTenant, useIntegrationItems } from "./integration-shared.js";
 
-const scopes: readonly CreateApiKeyRequest["scopes"][number][] = [
-  "threads:read",
-  "threads:create",
-  "end-users:represent",
-  "runs:read",
-  "runs:create",
-  "tool-results:submit",
+const scopeOptions: readonly {
+  readonly scope: CreateApiKeyRequest["scopes"][number];
+  readonly description: string;
+}[] = [
+  { scope: "threads:read", description: "查看已发布 Agent 列表与对话（Thread）" },
+  { scope: "threads:create", description: "创建新对话（Thread）" },
+  { scope: "runs:read", description: "读取运行状态、流式事件与交付物（Artifact）" },
+  { scope: "runs:create", description: "发起或取消运行（Run）、上传附件与提交反馈" },
+  { scope: "end-users:represent", description: "允许通过 Hoox-End-User 代表终端用户调用" },
+  { scope: "tool-results:submit", description: "提交客户端工具调用结果（requires_action）" },
 ];
 
 export function IntegrationApiKeysPage({
@@ -90,22 +93,34 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
           </div>
           <fieldset className="credential-scopes">
             <legend>作用域</legend>
-            <div className="credential-scope-options">
-              {scopes.map((scope) => (
-                <Checkbox
-                  key={scope}
-                  checked={selected.includes(scope)}
-                  onChange={(event) =>
-                    setSelected((current) =>
-                      event.target.checked
-                        ? [...current, scope]
-                        : current.filter((value) => value !== scope),
-                    )
-                  }
-                >
-                  {scope}
-                </Checkbox>
-              ))}
+            <div className="credential-scope-grid">
+              {scopeOptions.map(({ scope, description }) => {
+                const checked = selected.includes(scope);
+                const descriptionId = `${formId}-scope-${scope}`;
+                return (
+                  <div
+                    key={scope}
+                    className={`credential-scope-card${checked ? " is-selected" : ""}`}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      aria-describedby={descriptionId}
+                      onChange={(event) =>
+                        setSelected((current) =>
+                          event.target.checked
+                            ? [...current, scope]
+                            : current.filter((value) => value !== scope),
+                        )
+                      }
+                    >
+                      {scope}
+                    </Checkbox>
+                    <span id={descriptionId} className="credential-scope-desc">
+                      {description}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </fieldset>
           <Button

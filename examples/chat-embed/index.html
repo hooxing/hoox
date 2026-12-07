@@ -4,12 +4,121 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hoox 嵌入聊天示例</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--surface-page, #f9f8f6);
+        color: var(--text-primary, #19191a);
+        font-family: var(--font-ui, Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif);
+        font-size: var(--text-sm, 14px);
+        line-height: 1.6;
+      }
+      .demo-shell {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 24px 20px 32px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .demo-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 18px;
+        border: 1px solid var(--border-subtle, #e2e0dc);
+        border-radius: var(--radius-lg, 14px);
+        background: var(--surface-raised, #ffffff);
+      }
+      .demo-title {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .demo-title h1 {
+        margin: 0;
+        font-size: var(--text-lg, 18px);
+        font-weight: var(--weight-semibold, 600);
+        line-height: 1.3;
+      }
+      .demo-title p {
+        margin: 0;
+        color: var(--text-tertiary, #706c66);
+        font-size: var(--text-xs, 12px);
+      }
+      .demo-session-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .demo-session-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--surface-sunken, #f2efeb);
+        color: var(--text-secondary, #54514c);
+        font-size: var(--text-xs, 12px);
+      }
+      .demo-session-badge.is-ready {
+        background: var(--status-success-surface, #e8f5ee);
+        color: var(--status-success-text, #155c3c);
+      }
+      .demo-session-badge.is-error {
+        background: var(--status-error-surface, #fcebe9);
+        color: var(--status-error-text, #821d13);
+      }
+      .demo-login-btn {
+        border: 1px solid var(--border-default, #c8c4bc);
+        border-radius: var(--radius-sm, 6px);
+        padding: 6px 12px;
+        background: var(--surface-raised, #ffffff);
+        color: var(--text-primary, #19191a);
+        font: inherit;
+        font-size: var(--text-sm, 14px);
+        font-weight: var(--weight-semibold, 600);
+        cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+      .demo-login-btn:hover:not(:disabled) {
+        background: var(--surface-sunken, #f2efeb);
+        border-color: var(--border-strong, #95918a);
+      }
+      .demo-login-btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+      .demo-chat-frame {
+        border: 1px solid var(--border-subtle, #e2e0dc);
+        border-radius: var(--radius-lg, 14px);
+        background: var(--surface-raised, #ffffff);
+        padding: 16px;
+      }
+    </style>
   </head>
   <body>
-    <main>
-      <h1>Hoox 嵌入聊天</h1>
-      <button id="login" type="button">建立本地示例会话</button>
-      <div id="chat"></div>
+    <main class="demo-shell">
+      <header class="demo-header">
+        <div class="demo-title">
+          <h1>Hoox 嵌入聊天</h1>
+          <p>通过同源代理安全调用公开 API v1，不向浏览器暴露 API Key</p>
+        </div>
+        <div class="demo-session-bar">
+          <span id="session-status" class="demo-session-badge" role="status">未建立会话</span>
+          <button id="login" class="demo-login-btn" type="button">建立本地示例会话</button>
+        </div>
+      </header>
+      <section class="demo-chat-frame">
+        <div id="chat"></div>
+      </section>
     </main>
     <script type="module" src="/main.tsx"></script>
   </body>

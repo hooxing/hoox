@@ -4479,6 +4479,28 @@ td:first-child {
   width: min(100%, 36rem);
 }
 
+.integration-curl-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-page);
+}
+
+.integration-curl-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .credential-form-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -4498,7 +4520,7 @@ td:first-child {
 }
 
 .credential-scopes legend {
-  margin-bottom: var(--space-1);
+  margin-bottom: var(--space-2);
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
@@ -4508,6 +4530,49 @@ td:first-child {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-4);
+}
+
+.credential-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 10px;
+}
+
+.credential-scope-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease;
+}
+
+.credential-scope-card:hover {
+  border-color: var(--border-default);
+}
+
+.credential-scope-card.is-selected {
+  border-color: var(--admin-brand);
+  background: var(--admin-select-bg);
+}
+
+.credential-scope-card .ant-checkbox-wrapper {
+  width: 100%;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.credential-scope-desc {
+  padding-left: 24px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 
 .credential-submit {
@@ -6433,6 +6498,61 @@ thead .eval-matrix-sticky-col {
 
 .agent-name-link:hover {
   color: var(--brand-green);
+}
+
+.agent-list-id-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.agent-id-copy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-page);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.agent-id-copy-chip:hover {
+  border-color: var(--border-default);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+}
+
+.agent-id-copy-chip.is-copied {
+  border-color: var(--admin-brand);
+  background: var(--admin-select-bg);
+  color: var(--admin-select-text);
+}
+
+.agent-id-copy-text {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-id-copy-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
 }
 
 .agent-list-note {

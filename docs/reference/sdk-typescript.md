@@ -4,7 +4,7 @@
 
 ## 环境与凭据
 
-SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖，可用于 Node 20+ 与支持这些标准的现代浏览器。仓库构建使用根 `package.json` 固定的工具链。仓库内使用前运行 `corepack pnpm --filter @hoox/sdk build`。独立安装及完整文件示例见[接入教程](public-api-integration.md)。
+SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖，以纯 ESM（`"type": "module"`）发布，可用于 Node 20+ 与支持这些标准的现代浏览器；在 Node 20 项目中使用时请采用 `.mjs` 文件或在宿主 `package.json` 中设置 `"type": "module"`。仓库构建使用根 `package.json` 固定的工具链。仓库内使用前运行 `corepack pnpm --filter @hoox/sdk build`。独立安装及完整文件示例见[接入教程](public-api-integration.md)。
 
 API Key 只能保存在业务后端。**不得把 API Key 放入浏览器代码、公开构建变量或前端存储。** 浏览器实例不传 `apiKey`，将 `baseUrl` 指向同源业务代理的绝对地址，例如 `https://app.example.invalid/hoox`。代理在服务端认证用户、决定 `Hoox-End-User`、注入 API Key、转发 SDK 追加的 `/v1/...` 路径，并保持 SSE 流式响应与 `Last-Event-ID`。不得把浏览器传来的身份声明直接当作授权事实。
 

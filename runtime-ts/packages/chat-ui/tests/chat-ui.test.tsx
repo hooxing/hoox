@@ -2,9 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HooxClient, RunStreamEvent } from "@hoox/sdk";
+import { HooxError, type HooxClient, type RunStreamEvent } from "@hoox/sdk";
 import { AssistantMarkdown } from "../src/markdown-view.js";
 import { ChatWidget } from "../src/chat-widget.js";
+import { mount as mountWidget } from "../src/index.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -385,5 +386,308 @@ describe("ChatWidget 客户端工具", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(host.textContent).not.toContain("正在处理页面操作");
+  });
+});
+
+describe("ChatWidget 交付物、流式分段、附件与错误提示", () => {
+  it("仅对可预览类型展示预览按钮，点击下载直接触发下载", async () => {
+    const items = [
+      {
+        id: "art_csv",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "summary.csv",
+        mediaType: "text/csv; charset=utf-8",
+        sizeBytes: 120,
+        createdAt: "",
+      },
+      {
+        id: "art_md",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "周报.md",
+        mediaType: "application/octet-stream",
+        sizeBytes: 512,
+        createdAt: "",
+      },
+      {
+        id: "art_json",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "result.json",
+        mediaType: "application/json",
+        sizeBytes: 64,
+        createdAt: "",
+      },
+      {
+        id: "art_gbk",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "legacy.txt",
+        mediaType: "text/plain; charset=gbk",
+        sizeBytes: 64,
+        createdAt: "",
+      },
+      {
+        id: "art_zip",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "archive.zip",
+        mediaType: "application/zip",
+        sizeBytes: 1024,
+        createdAt: "",
+      },
+      {
+        id: "art_huge",
+        runId: "run_embed",
+        threadId: "thread_embed",
+        name: "huge.txt",
+        mediaType: "text/plain; charset=utf-8",
+        sizeBytes: 2 * 1024 * 1024,
+        createdAt: "",
+      },
+    ];
+    const client = {
+      createThread: vi.fn(async () => ({ id: "thread_embed" })),
+      createRun: vi.fn(async () => ({ id: "run_embed" })),
+      streamRunEvents: vi.fn(async function* () {
+        yield runEvent("succeeded");
+      }),
+      listArtifacts: vi.fn(async () => ({ items })),
+      downloadArtifact: vi.fn(async () => ({
+        artifact: items[0],
+        url: "https://storage.example.invalid/summary.csv?sig=placeholder",
+        expiresInSeconds: 300,
+        disposition: "download" as const,
+      })),
+    } as unknown as HooxClient;
+    const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
+    await submitMessage(host, "生成报告");
+
+    const rows = Array.from(host.querySelectorAll(".hoox-chat-artifacts li"));
+    expect(rows).toHaveLength(6);
+    const hasPreview = (index: number) =>
+      Array.from(rows[index]?.querySelectorAll("button") ?? []).some(
+        (btn) => btn.textContent === "预览",
+      );
+    expect(hasPreview(0)).toBe(true); // text/csv; charset=utf-8
+    expect(hasPreview(1)).toBe(true); // .md + application/octet-stream
+    expect(hasPreview(2)).toBe(true); // application/json
+    expect(hasPreview(3)).toBe(false); // non-UTF-8 charset=gbk
+    expect(hasPreview(4)).toBe(false); // application/zip
+    expect(hasPreview(5)).toBe(false); // > 1 MiB text
+
+    const clickedAnchors: { href: string; download: string }[] = [];
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clickedAnchors.push({ href: this.href, download: this.download });
+    });
+    try {
+      const downloadBtn = Array.from(rows[0]?.querySelectorAll("button") ?? []).find(
+        (btn) => btn.textContent === "下载",
+      );
+      if (!downloadBtn) throw new Error("缺少下载按钮");
+      await act(async () => {
+        downloadBtn.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(clickedAnchors).toEqual([
+        {
+          href: "https://storage.example.invalid/summary.csv?sig=placeholder",
+          download: "summary.csv",
+        },
+      ]);
+      expect(host.textContent).not.toContain("打开文件");
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("在 message.completed 处为多段 message.delta 增加段落分隔并忽略 thinking.delta", async () => {
+    const client = {
+      createThread: vi.fn(async () => ({ id: "thread_embed" })),
+      createRun: vi.fn(async () => ({ id: "run_embed" })),
+      streamRunEvents: vi.fn(async function* () {
+        yield {
+          event: "run-events",
+          id: "attempt-4",
+          data: {
+            run: {
+              id: "run_embed",
+              threadId: "thread_embed",
+              tenantId: "tenant_embed",
+              status: "succeeded",
+              createdAt: "",
+              updatedAt: "",
+            },
+            page: {
+              attemptId: "attempt",
+              items: [
+                {
+                  eventId: "attempt-0",
+                  sequence: 0,
+                  type: "thinking.delta",
+                  kind: "agent_event",
+                  payload: { type: "thinking.delta", delta: "internal reasoning" },
+                  occurredAt: "",
+                },
+                {
+                  eventId: "attempt-1",
+                  sequence: 1,
+                  type: "message.delta",
+                  kind: "agent_event",
+                  payload: { type: "message.delta", delta: "第一段说明。" },
+                  occurredAt: "",
+                },
+                {
+                  eventId: "attempt-2",
+                  sequence: 2,
+                  type: "message.completed",
+                  kind: "agent_event",
+                  payload: { type: "message.completed", stopReason: "toolUse" },
+                  occurredAt: "",
+                },
+                {
+                  eventId: "attempt-3",
+                  sequence: 3,
+                  type: "message.delta",
+                  kind: "agent_event",
+                  payload: { type: "message.delta", delta: "第二段结论。" },
+                  occurredAt: "",
+                },
+                {
+                  eventId: "attempt-4",
+                  sequence: 4,
+                  type: "message.completed",
+                  kind: "agent_event",
+                  payload: { type: "message.completed", stopReason: "stop" },
+                  occurredAt: "",
+                },
+              ],
+            },
+          },
+        } as RunStreamEvent;
+      }),
+      listArtifacts: vi.fn(async () => ({ items: [] })),
+    } as unknown as HooxClient;
+    const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
+    await submitMessage(host, "汇总数据");
+    const paragraphs = Array.from(host.querySelectorAll(".is-assistant p")).map(
+      (p) => p.textContent,
+    );
+    expect(paragraphs).toEqual(["第一段说明。", "第二段结论。"]);
+    expect(host.textContent).not.toContain("internal reasoning");
+  });
+
+  it("中文附件选择按钮展示待发送文件列表并支持移除", async () => {
+    const host = mount(
+      <ChatWidget client={{} as HooxClient} agentDefinitionId="agent_demo" locale="zh-CN" />,
+    );
+    const attachButton = host.querySelector<HTMLButtonElement>(".hoox-chat-attach-button");
+    expect(attachButton?.textContent).toContain("选择附件");
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("缺少附件选择器");
+    const fileA = new File(["hello"], "销量表.csv", { type: "text/csv" });
+    const fileB = new File(["world!"], "备注.txt", { type: "text/plain" });
+    Object.defineProperty(input, "files", { value: [fileA, fileB], configurable: true });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+
+    const chips = host.querySelectorAll(".hoox-chat-file-chip");
+    expect(chips).toHaveLength(2);
+    expect(host.textContent).toContain("销量表.csv");
+    expect(host.textContent).toContain("备注.txt");
+    expect(host.textContent).toContain("已选 2 个附件");
+
+    const removeBtn = host.querySelector<HTMLButtonElement>('[aria-label="移除附件 销量表.csv"]');
+    if (!removeBtn) throw new Error("缺少移除按钮");
+    await act(async () => removeBtn.click());
+    expect(host.querySelectorAll(".hoox-chat-file-chip")).toHaveLength(1);
+    expect(host.textContent).not.toContain("销量表.csv");
+    expect(host.textContent).toContain("备注.txt");
+  });
+
+  it("对 401/413/422/服务故障给出区分化提示文案，且建立会话后清掉旧报错", async () => {
+    const previewArtifact = vi
+      .fn<HooxClient["previewArtifact"]>()
+      .mockRejectedValueOnce(new HooxError("不可预览", "INVALID_STATE", 422));
+    const createThread = vi
+      .fn<HooxClient["createThread"]>()
+      .mockRejectedValueOnce(new HooxError("未认证", "UNAUTHORIZED", 401))
+      .mockRejectedValueOnce(new HooxError("过大", "PAYLOAD_TOO_LARGE", 413))
+      .mockRejectedValueOnce(new HooxError("上游异常", "DEPENDENCY_UNAVAILABLE", 502))
+      .mockResolvedValueOnce({
+        id: "thread_embed",
+        tenantId: "tenant_embed",
+        agentDefinitionId: "agent_demo",
+        title: "测试",
+        status: "active",
+        createdAt: "",
+        updatedAt: "",
+      });
+    const client = {
+      createThread,
+      createRun: vi.fn(async () => ({ id: "run_embed" })),
+      streamRunEvents: vi.fn(async function* () {
+        yield runEvent("succeeded");
+      }),
+      listArtifacts: vi.fn(async () => ({
+        items: [
+          {
+            id: "art_1",
+            runId: "run_embed",
+            threadId: "thread_embed",
+            name: "note.txt",
+            mediaType: "text/plain; charset=utf-8",
+            sizeBytes: 10,
+            createdAt: "",
+          },
+        ],
+      })),
+      previewArtifact,
+    } as unknown as HooxClient;
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    hosts.push(container);
+    let handle!: ReturnType<typeof mountWidget>;
+    act(() => {
+      handle = mountWidget(container, { client, agentDefinitionId: "agent_demo" });
+    });
+    try {
+      await submitMessage(container, "未登录发送");
+      const msg401 = container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(msg401).toContain("未认证");
+
+      // 成功建立会话后清掉旧报错
+      await act(async () => {
+        handle.clearError();
+      });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+
+      await submitMessage(container, "上传超大文件");
+      const msg413 = container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(msg413).toContain("16 MiB");
+
+      await submitMessage(container, "触发服务故障");
+      const msg502 = container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(msg502).toContain("服务暂时不可用");
+
+      await submitMessage(container, "正常完成");
+      const previewBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>(".hoox-chat-artifacts button"),
+      ).find((btn) => btn.textContent === "预览");
+      if (!previewBtn) throw new Error("缺少预览按钮");
+      await act(async () => {
+        previewBtn.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const msg422 = container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(msg422).toContain("暂不支持在线预览");
+
+      expect(new Set([msg401, msg413, msg502, msg422]).size).toBe(4);
+    } finally {
+      act(() => handle.unmount());
+    }
   });
 });

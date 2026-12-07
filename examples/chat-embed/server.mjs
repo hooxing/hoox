@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
@@ -6,6 +7,34 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
+
+function writeV1Error(response, status, code, message, retryable = false) {
+  const requestId = `proxy_${randomUUID()}`;
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-request-id": requestId,
+  });
+  response.end(
+    JSON.stringify({
+      version: "v1",
+      requestId,
+      error: { code, message, retryable },
+    }),
+  );
+}
+
+export function parseListenTarget(appOrigin) {
+  const url = new URL(appOrigin);
+  if (!/^https?:$/u.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("APP_ORIGIN 必须是有效的 HTTP(S) 源");
+  }
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("APP_ORIGIN 端口无效");
+  }
+  return { host: url.hostname, port, origin: url.origin };
+}
 
 export function createHooxProxy({
   apiOrigin,
@@ -16,6 +45,8 @@ export function createHooxProxy({
   fetcher = fetch,
 }) {
   const upstreamOrigin = new URL(apiOrigin);
+  const configuredListen = parseListenTarget(appOrigin);
+  const configuredOrigin = new URL(configuredListen.origin);
   if (
     !/^https?:$/u.test(upstreamOrigin.protocol) ||
     upstreamOrigin.username ||
@@ -31,24 +62,16 @@ export function createHooxProxy({
   }
   const upstreamPrefix = upstreamOrigin.pathname.replace(/\/+$/u, "");
   const sessionCookie = `hoox_demo_session=${encodeURIComponent(sessionToken)}`;
-  const json = (response, status, message) => {
-    response.writeHead(status, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    response.end(JSON.stringify({ error: message }));
-  };
   return async (request, response) => {
     try {
       const origin = request.headers.origin;
-      const configuredOrigin = new URL(appOrigin);
       const safeReadWithoutOrigin =
         request.method === "GET" &&
         origin === undefined &&
         request.headers["sec-fetch-site"] === "same-origin" &&
         request.headers.host === configuredOrigin.host;
-      if (origin !== appOrigin && !safeReadWithoutOrigin)
-        return json(response, 403, "同源请求校验失败");
+      if (origin !== configuredOrigin.origin && !safeReadWithoutOrigin)
+        return writeV1Error(response, 403, "FORBIDDEN", "同源请求校验失败");
       if (request.method === "POST" && request.url === "/demo-session") {
         response.writeHead(204, {
           "set-cookie": `${sessionCookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600`,
@@ -56,7 +79,8 @@ export function createHooxProxy({
         });
         return response.end();
       }
-      if (!request.url?.startsWith("/hoox/v1/")) return json(response, 404, "未找到");
+      if (!request.url?.startsWith("/hoox/v1/"))
+        return writeV1Error(response, 404, "NOT_FOUND", "未找到");
       let cookies;
       try {
         cookies = new Map(
@@ -71,17 +95,17 @@ export function createHooxProxy({
           }),
         );
       } catch {
-        return json(response, 400, "Cookie 格式无效");
+        return writeV1Error(response, 400, "INVALID_REQUEST", "Cookie 格式无效");
       }
       if (cookies.get("hoox_demo_session") !== sessionToken)
-        return json(response, 401, "请先建立示例会话");
-      if (!["GET", "POST", "DELETE"].includes(request.method ?? ""))
-        return json(response, 405, "方法不支持");
+        return writeV1Error(response, 401, "UNAUTHORIZED", "请先建立示例会话");
+      if (!["GET", "POST", "PUT", "DELETE"].includes(request.method ?? ""))
+        return writeV1Error(response, 405, "INVALID_REQUEST", "方法不支持");
       const target = new URL(
         `${upstreamOrigin.origin}${upstreamPrefix}${request.url.slice("/hoox".length)}`,
       );
       if (!target.pathname.startsWith(`${upstreamPrefix}/v1/`))
-        return json(response, 400, "请求路径无效");
+        return writeV1Error(response, 400, "INVALID_REQUEST", "请求路径无效");
       const headers = new Headers({
         accept: request.headers.accept ?? "application/json",
         authorization: `Bearer ${apiKey}`,
@@ -111,7 +135,7 @@ export function createHooxProxy({
           redirect: "manual",
         });
         if (upstream.status >= 300 && upstream.status < 400)
-          return json(response, 502, "上游重定向被拒绝");
+          return writeV1Error(response, 502, "DEPENDENCY_UNAVAILABLE", "上游重定向被拒绝", false);
         const forwarded = new Headers();
         for (const name of ["content-type", "cache-control", "retry-after", "x-request-id"]) {
           const value = upstream.headers.get(name);
@@ -128,11 +152,12 @@ export function createHooxProxy({
           }
         } else response.end();
       } catch {
-        if (!response.headersSent) json(response, 502, "上游暂时不可用");
+        if (!response.headersSent)
+          writeV1Error(response, 502, "DEPENDENCY_UNAVAILABLE", "上游暂时不可用", true);
         else response.destroy();
       }
     } catch {
-      if (!response.headersSent) json(response, 400, "请求格式无效");
+      if (!response.headersSent) writeV1Error(response, 400, "INVALID_REQUEST", "请求格式无效");
       else if (!response.destroyed) response.destroy();
     }
   };
@@ -150,10 +175,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     sessionToken: process.env.DEMO_SESSION_TOKEN,
     endUserId: process.env.DEMO_END_USER_ID ?? "Demo:local-user",
   };
+  const listenTarget = parseListenTarget(config.appOrigin);
+  const agentDefinitionId = process.env.HOOX_AGENT_ID?.trim() || "agent_REPLACE_WITH_PUBLISHED_ID";
   const proxy = createHooxProxy(config);
   const workspace = resolve(root, "../../runtime-ts");
   const vite = await createViteServer({
     root,
+    define: {
+      __HOOX_AGENT_ID__: JSON.stringify(agentDefinitionId),
+    },
     resolve: {
       alias: [
         {
@@ -174,20 +204,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       ],
       dedupe: ["react", "react-dom"],
     },
-    server: { middlewareMode: true, allowedHosts: ["127.0.0.1", "localhost"] },
+    server: {
+      middlewareMode: true,
+      allowedHosts: [...new Set(["127.0.0.1", "localhost", listenTarget.host])],
+    },
     appType: "spa",
   });
   const server = createServer((request, response) => {
     if (request.url?.startsWith("/hoox/") || request.url === "/demo-session") {
       void proxy(request, response).catch(() => {
         if (!response.headersSent) {
-          response.writeHead(500, { "content-type": "application/json; charset=utf-8" });
-          response.end('{"error":"代理请求失败"}');
+          writeV1Error(response, 500, "INTERNAL", "代理请求失败", true);
         } else if (!response.destroyed) response.destroy();
       });
     } else {
       void vite.middlewares(request, response, () => response.writeHead(404).end());
     }
   });
-  server.listen(4173, "127.0.0.1", () => console.log("Chat embed demo: http://127.0.0.1:4173"));
+  server.listen(listenTarget.port, listenTarget.host, () =>
+    console.log(`Chat embed demo: ${listenTarget.origin}`),
+  );
 }

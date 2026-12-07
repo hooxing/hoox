@@ -395,15 +395,15 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
 
   // 3. 模型服务（此前 users 操作标脏了 overview，进入时按需拉取一次）+ 测试连接操作刷新
   await openPlatformMenu(page, "模型服务");
-  await expect(page.locator(".model-effective-badge", { hasText: "当前使用" })).toBeVisible();
+  await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
   await expect(page.getByText("未测试")).toBeVisible();
   expect(counts.overview).toBe(2);
   expect(counts.modelProviders).toBe(1);
   expect(counts.catalogProviders).toBe(1);
   await saveScreenshot(page, info, "04-models.png");
 
-  await page.getByRole("button", { name: "测试已保存配置" }).click();
-  await expect(page.getByText("测试成功")).toBeVisible();
+  await page.getByRole("button", { name: "测试连接" }).click();
+  await expect(page.locator(".mc-probe-inline", { hasText: "测试通过" })).toBeVisible();
   expect(counts.overview).toBe(3);
   expect(counts.modelProviders).toBe(2);
   expect(counts.catalogProviders).toBe(1);
@@ -475,7 +475,7 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
     configuration: {
       providerKey: "deepseek",
       displayName: "DeepSeek",
-      protocol: "openai-completions" as const,
+      protocol: "openai-compatible" as const,
       baseUrl: "https://api.deepseek.com",
       credentialConfigured: true,
       defaultModelId: "deepseek-chat",
@@ -609,19 +609,20 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
 
   failOverview = false;
   await openPlatformMenu(page, "模型服务");
-  await expect(page.locator(".model-effective-badge", { hasText: "当前使用" })).toBeVisible();
-  await expect(page.locator(".error-banner")).toBeHidden();
+  await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
+  await expect(page.locator(".mc-inline-alert")).toBeHidden();
   expect(overviewCalls).toBe(2);
 
-  // 2. 模型保存触发 409 后切到概览再切回模型服务，旧错误横幅不重现
-  await page.getByRole("button", { name: "保存并使用" }).click();
-  await expect(page.locator(".error-banner")).toContainText("配置已被更新，请刷新后重试");
+  // 2. 模型保存触发 409 后切到概览再切回模型服务，旧并发冲突提示不重现
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.locator(".mc-inline-alert.is-warning")).toContainText("并发冲突");
 
   await openPlatformMenu(page, "概览驾驶舱");
   await expect(page.getByText("DeepSeek / deepseek-chat")).toBeVisible();
   await expect(page.locator(".error-banner")).toBeHidden();
 
   await openPlatformMenu(page, "模型服务");
-  await expect(page.locator(".model-effective-badge", { hasText: "当前使用" })).toBeVisible();
-  await expect(page.locator(".error-banner")).toBeHidden();
+  await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
+  await expect(page.locator(".mc-inline-alert")).toBeHidden();
 });

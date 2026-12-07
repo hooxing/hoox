@@ -1,0 +1,3761 @@
+import type {
+  AdminControlOverviewDto,
+  ModelProviderModelConfigurationDto,
+  ModelProviderProtocol,
+  ModelProviderRevisionDto,
+  PiModelCatalogModelDto,
+  PiModelCatalogProviderDto,
+  SaveModelProviderConfigurationRequest,
+} from "@hoox/protocol";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { adminErrorMessage } from "./admin-error-message.js";
+import { AdminApiError } from "./api.js";
+import type { AdminControlApiContract } from "./control-api.js";
+import {
+  buildCustomProviderKey,
+  CONTEXT_WINDOW_CHIPS,
+  DEFAULT_MANUAL_CONTEXT_WINDOW,
+  DEFAULT_MANUAL_MAX_TOKENS,
+  formatDiscoverEndpointLabel,
+  formatExactTokenHint,
+  formatPriceCompact,
+  formatTemplateBaseUrlHint,
+  formatTokenCompact,
+  formatTokenEditable,
+  hasTemplatePlaceholder,
+  hostnameOf,
+  isModelProviderProtocol,
+  isSecretLikeProviderKey,
+  LARGE_CATALOG_THRESHOLD,
+  latestModelRevisions,
+  MAX_PROVIDER_MODELS,
+  MAX_TOKENS_CHIPS,
+  MODEL_PROTOCOL_OPTIONS,
+  modelProtocolOption,
+  parseTokenShorthand,
+  pickInitialLargeCatalogIds,
+  providerAvatarClass,
+  providerMark,
+  resolveModelRowSummary,
+  resolveSavedDefaultModelId,
+  sortCatalogProviders,
+  stripDefaultModelPrefix,
+  validateApiKeyInput,
+  validateBaseUrlInput,
+  validatePriceInput,
+} from "./model-config-helpers.js";
+import { findLocalPiModelCatalogModels } from "./pi-model-catalog.js";
+
+type DraftScope = "edit" | "add-catalog" | "add-custom";
+
+interface EditableModelRow {
+  readonly uid: string;
+  readonly id: string;
+  readonly name: string;
+  readonly protocol: ModelProviderProtocol | undefined;
+  readonly enabled: boolean;
+  readonly reasoning: boolean;
+  readonly supportsImages: boolean;
+  readonly contextWindow: string;
+  readonly maxTokens: string;
+  readonly currency: string;
+  readonly inputPrice: string;
+  readonly outputPrice: string;
+  readonly cacheReadPrice: string;
+  readonly pricingFromCatalog: boolean;
+}
+
+interface CardBanner {
+  readonly kind: "warning" | "error";
+  readonly title: string;
+  readonly detail: string;
+  readonly showReload?: boolean;
+}
+
+interface DiscoverErrorState {
+  readonly title: string;
+  readonly detail: string;
+}
+
+interface ProviderDraft {
+  readonly isNew: boolean;
+  readonly providerKey: string;
+  readonly catalogId: string | undefined;
+  readonly protocol: ModelProviderProtocol;
+  readonly displayName: string;
+  readonly baseUrl: string;
+  readonly templateBaseUrlHint: string | undefined;
+  readonly templateBaseUrlPlaceholder: string | undefined;
+  readonly isCustom: boolean;
+  readonly credentialConfigured: boolean;
+  readonly sourceRevision: number | undefined;
+  readonly sourceDefaultModelId: string | undefined;
+  readonly expectedGeneration: number;
+  readonly replacingKey: boolean;
+  readonly apiKeyInput: string;
+  readonly showKey: boolean;
+  readonly modelsOpen: boolean;
+  readonly advancedOpen: boolean;
+  readonly expandedRows: Readonly<Record<string, boolean>>;
+  readonly pricingOpen: Readonly<Record<string, boolean>>;
+  readonly models: readonly EditableModelRow[];
+  readonly setAsDefault: boolean;
+  readonly discoverError: DiscoverErrorState | undefined;
+  readonly banner: CardBanner | undefined;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly focusedField: string | undefined;
+}
+
+interface PickerItem {
+  readonly id: string;
+  readonly name: string;
+  readonly protocol: ModelProviderProtocol | undefined;
+  readonly reasoning: boolean;
+  readonly supportsImages: boolean;
+  readonly contextWindow: number | undefined;
+  readonly maxTokens: number | undefined;
+  readonly pricing: PiModelCatalogModelDto["pricing"] | undefined;
+  readonly checked: boolean;
+}
+
+type ActiveModal =
+  | {
+      readonly kind: "discover";
+      readonly scope: DraftScope;
+      readonly baseUrl: string;
+      readonly protocol: ModelProviderProtocol;
+      readonly search: string;
+      readonly items: readonly PickerItem[];
+    }
+  | {
+      readonly kind: "catalog-pick";
+      readonly scope: DraftScope;
+      readonly providerId: string;
+      readonly displayName: string;
+      readonly totalCount: number;
+      readonly search: string;
+      readonly items: readonly PickerItem[];
+    };
+
+function nextUid(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID()}`;
+}
+
+function rowFromSavedModel(
+  model: ModelProviderModelConfigurationDto,
+  providerProtocol: ModelProviderProtocol,
+): EditableModelRow {
+  return {
+    uid: nextUid("saved"),
+    id: model.id,
+    name: model.name,
+    protocol:
+      model.protocol !== undefined && model.protocol !== providerProtocol
+        ? model.protocol
+        : undefined,
+    enabled: model.enabled,
+    reasoning: model.reasoning,
+    supportsImages: model.input.includes("image"),
+    contextWindow: formatTokenEditable(model.contextWindow),
+    maxTokens: formatTokenEditable(model.maxTokens),
+    currency: model.pricing?.currency ?? "USD",
+    inputPrice:
+      model.pricing?.inputPerMillion === undefined ? "" : String(model.pricing.inputPerMillion),
+    outputPrice:
+      model.pricing?.outputPerMillion === undefined ? "" : String(model.pricing.outputPerMillion),
+    cacheReadPrice:
+      model.pricing?.cacheReadPerMillion === undefined
+        ? ""
+        : String(model.pricing.cacheReadPerMillion),
+    pricingFromCatalog: false,
+  };
+}
+
+function rowFromCatalogModel(
+  model: PiModelCatalogModelDto,
+  providerProtocol: ModelProviderProtocol,
+): EditableModelRow {
+  return {
+    uid: nextUid("cat"),
+    id: model.id,
+    name: model.name,
+    protocol: model.api !== providerProtocol ? model.api : undefined,
+    enabled: true,
+    reasoning: model.reasoning,
+    supportsImages: model.input.includes("image"),
+    contextWindow: formatTokenEditable(model.contextWindow),
+    maxTokens: formatTokenEditable(model.maxTokens),
+    currency: model.pricing?.currency ?? "USD",
+    inputPrice:
+      model.pricing?.inputPerMillion === undefined ? "" : String(model.pricing.inputPerMillion),
+    outputPrice:
+      model.pricing?.outputPerMillion === undefined ? "" : String(model.pricing.outputPerMillion),
+    cacheReadPrice:
+      model.pricing?.cacheReadPerMillion === undefined
+        ? ""
+        : String(model.pricing.cacheReadPerMillion),
+    pricingFromCatalog: model.pricing !== undefined,
+  };
+}
+
+function blankManualModelRow(): EditableModelRow {
+  return {
+    uid: nextUid("manual"),
+    id: "",
+    name: "",
+    protocol: undefined,
+    enabled: true,
+    reasoning: false,
+    supportsImages: false,
+    contextWindow: "",
+    maxTokens: "",
+    currency: "USD",
+    inputPrice: "",
+    outputPrice: "",
+    cacheReadPrice: "",
+    pricingFromCatalog: false,
+  };
+}
+
+function createCatalogDraft(
+  provider: PiModelCatalogProviderDto,
+  models: readonly PiModelCatalogModelDto[],
+  expectedGeneration: number,
+  setAsDefault: boolean,
+): ProviderDraft {
+  const isTemplateUrl = hasTemplatePlaceholder(provider.baseUrl);
+  const templateExample = provider.baseUrl.replace(/\{([A-Z0-9_]+)\}/gu, "<$1>");
+  return {
+    isNew: true,
+    providerKey: provider.providerId,
+    catalogId: provider.providerId,
+    protocol: provider.protocol,
+    displayName: provider.displayName,
+    baseUrl: isTemplateUrl ? "" : provider.baseUrl,
+    templateBaseUrlHint: isTemplateUrl ? formatTemplateBaseUrlHint(provider.baseUrl) : undefined,
+    templateBaseUrlPlaceholder: isTemplateUrl ? templateExample : undefined,
+    isCustom: false,
+    credentialConfigured: false,
+    sourceRevision: undefined,
+    sourceDefaultModelId: undefined,
+    expectedGeneration,
+    replacingKey: true,
+    apiKeyInput: "",
+    showKey: false,
+    modelsOpen: true,
+    advancedOpen: isTemplateUrl,
+    expandedRows: {},
+    pricingOpen: {},
+    models: models
+      .slice(0, MAX_PROVIDER_MODELS)
+      .map((model) => rowFromCatalogModel(model, provider.protocol)),
+    setAsDefault,
+    discoverError: undefined,
+    banner: undefined,
+    errors: {},
+    focusedField: undefined,
+  };
+}
+
+function createBlankCustomDraft(expectedGeneration: number): ProviderDraft {
+  return {
+    isNew: true,
+    providerKey: "",
+    catalogId: undefined,
+    protocol: "openai-completions",
+    displayName: "",
+    baseUrl: "",
+    templateBaseUrlHint: undefined,
+    templateBaseUrlPlaceholder: undefined,
+    isCustom: true,
+    credentialConfigured: false,
+    sourceRevision: undefined,
+    sourceDefaultModelId: undefined,
+    expectedGeneration,
+    replacingKey: true,
+    apiKeyInput: "",
+    showKey: false,
+    modelsOpen: true,
+    advancedOpen: false,
+    expandedRows: {},
+    pricingOpen: {},
+    models: [],
+    setAsDefault: false,
+    discoverError: undefined,
+    banner: undefined,
+    errors: {},
+    focusedField: undefined,
+  };
+}
+
+function createSavedDraft(
+  revision: ModelProviderRevisionDto,
+  catalogProvider: PiModelCatalogProviderDto | undefined,
+  expectedGeneration: number,
+): ProviderDraft {
+  const config = revision.configuration;
+  const isCustom = catalogProvider === undefined;
+  const isTemplateUrl =
+    catalogProvider !== undefined && hasTemplatePlaceholder(catalogProvider.baseUrl);
+  return {
+    isNew: false,
+    providerKey: config.providerKey,
+    catalogId: catalogProvider?.providerId,
+    protocol: config.protocol,
+    displayName: config.displayName,
+    baseUrl: config.baseUrl,
+    templateBaseUrlHint:
+      isTemplateUrl && catalogProvider !== undefined
+        ? formatTemplateBaseUrlHint(catalogProvider.baseUrl)
+        : undefined,
+    templateBaseUrlPlaceholder:
+      isTemplateUrl && catalogProvider !== undefined
+        ? catalogProvider.baseUrl.replace(/\{([A-Z0-9_]+)\}/gu, "<$1>")
+        : undefined,
+    isCustom,
+    credentialConfigured: config.credentialConfigured,
+    sourceRevision: revision.revision,
+    sourceDefaultModelId: config.defaultModelId,
+    expectedGeneration,
+    replacingKey: !config.credentialConfigured,
+    apiKeyInput: "",
+    showKey: false,
+    modelsOpen: true,
+    advancedOpen: false,
+    expandedRows: {},
+    pricingOpen: {},
+    models: config.models.map((model) => rowFromSavedModel(model, config.protocol)),
+    setAsDefault: false,
+    discoverError: undefined,
+    banner: undefined,
+    errors: {},
+    focusedField: undefined,
+  };
+}
+
+function hasRowError(errors: Readonly<Record<string, string>>, uid: string): boolean {
+  const prefix = `model:${uid}:`;
+  return Object.keys(errors).some((key) => key.startsWith(prefix));
+}
+
+function hasModelSectionError(errors: Readonly<Record<string, string>>): boolean {
+  return Object.keys(errors).some((key) => key === "models" || key.startsWith("model:"));
+}
+
+function hasAdvancedError(draft: ProviderDraft): boolean {
+  if (draft.isCustom) return false;
+  return Boolean(draft.errors.displayName || draft.errors.baseUrl);
+}
+
+function validateProviderDraft(draft: ProviderDraft): {
+  readonly valid: boolean;
+  readonly nextDraft: ProviderDraft;
+} {
+  const errors: Record<string, string> = {};
+  const expandedRows: Record<string, boolean> = { ...draft.expandedRows };
+  const pricingOpen: Record<string, boolean> = { ...draft.pricingOpen };
+  let modelsOpen = draft.modelsOpen;
+  let advancedOpen = draft.advancedOpen;
+  let firstField: string | undefined;
+
+  const mark = (field: string, message: string) => {
+    if (errors[field] === undefined) errors[field] = message;
+    if (firstField === undefined) firstField = field;
+  };
+
+  if (draft.isCustom) {
+    if (draft.displayName.trim() === "") {
+      mark("displayName", "请填写显示名称（例如「公司中转站」）。");
+    } else if (Array.from(draft.displayName.trim()).length > 120) {
+      mark("displayName", "显示名称不能超过 120 个字符。");
+    }
+    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    if (!urlCheck.ok) mark("baseUrl", urlCheck.error);
+  }
+
+  const keyRequired = draft.isNew || !draft.credentialConfigured;
+  if (keyRequired || draft.replacingKey) {
+    const keyCheck = validateApiKeyInput(draft.apiKeyInput, keyRequired);
+    if (!keyCheck.ok) mark("apiKey", keyCheck.error);
+  }
+
+  if (draft.models.length === 0) {
+    modelsOpen = true;
+    mark(
+      "models",
+      draft.isCustom
+        ? "请至少添加 1 个模型，可点击右上角「获取可用模型」或下方「手动添加模型」。"
+        : "请至少添加 1 个模型。",
+    );
+  } else if (draft.models.length > MAX_PROVIDER_MODELS) {
+    modelsOpen = true;
+    mark("models", `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型，请精简后再保存。`);
+  } else {
+    const seenIds = new Set<string>();
+    let enabledCount = 0;
+    for (const model of draft.models) {
+      if (model.enabled) enabledCount += 1;
+      const trimmedId = model.id.trim();
+      if (trimmedId === "") {
+        mark(`model:${model.uid}:id`, "请填写模型 ID（例如 deepseek-v4-flash）。");
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      } else if (trimmedId.length > 255) {
+        mark(`model:${model.uid}:id`, "模型 ID 不能超过 255 个字符。");
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      } else if (seenIds.has(trimmedId)) {
+        mark(`model:${model.uid}:id`, `模型 ID「${trimmedId}」重复，请删除或修改。`);
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      } else {
+        seenIds.add(trimmedId);
+      }
+
+      if (model.name.trim().length > 120) {
+        mark(`model:${model.uid}:name`, "显示名称不能超过 120 个字符。");
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      }
+
+      const ctxCheck = parseTokenShorthand(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW);
+      if (!ctxCheck.ok) {
+        mark(`model:${model.uid}:contextWindow`, ctxCheck.error);
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      }
+      const maxCheck = parseTokenShorthand(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS);
+      if (!maxCheck.ok) {
+        mark(`model:${model.uid}:maxTokens`, maxCheck.error);
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      } else if (ctxCheck.ok && maxCheck.value > ctxCheck.value) {
+        mark(`model:${model.uid}:maxTokens`, "最大输出 Token 不能大于上下文窗口。");
+        expandedRows[model.uid] = true;
+        modelsOpen = true;
+      }
+
+      const hasAnyPrice = [model.inputPrice, model.outputPrice, model.cacheReadPrice].some(
+        (item) => item.trim() !== "",
+      );
+      if (hasAnyPrice) {
+        if (!/^[A-Z]{3}$/u.test(model.currency.trim().toUpperCase())) {
+          mark(`model:${model.uid}:currency`, "请填写 3 位大写币种代码（如 USD）。");
+          expandedRows[model.uid] = true;
+          pricingOpen[model.uid] = true;
+          modelsOpen = true;
+        }
+        const inputErr = validatePriceInput(model.inputPrice, "输入单价");
+        if (inputErr !== undefined) {
+          mark(`model:${model.uid}:inputPrice`, inputErr);
+          expandedRows[model.uid] = true;
+          pricingOpen[model.uid] = true;
+          modelsOpen = true;
+        }
+        const outputErr = validatePriceInput(model.outputPrice, "输出单价");
+        if (outputErr !== undefined) {
+          mark(`model:${model.uid}:outputPrice`, outputErr);
+          expandedRows[model.uid] = true;
+          pricingOpen[model.uid] = true;
+          modelsOpen = true;
+        }
+        const cacheErr = validatePriceInput(model.cacheReadPrice, "缓存读取单价");
+        if (cacheErr !== undefined) {
+          mark(`model:${model.uid}:cacheReadPrice`, cacheErr);
+          expandedRows[model.uid] = true;
+          pricingOpen[model.uid] = true;
+          modelsOpen = true;
+        }
+      }
+    }
+    if (enabledCount === 0) {
+      modelsOpen = true;
+      mark("models", "至少保留 1 个已启用模型，否则该供应商无法被选用。");
+    }
+  }
+
+  if (!draft.isCustom) {
+    if (draft.displayName.trim() === "") {
+      mark("displayName", "显示名称不能为空。");
+      advancedOpen = true;
+    } else if (Array.from(draft.displayName.trim()).length > 120) {
+      mark("displayName", "显示名称不能超过 120 个字符。");
+      advancedOpen = true;
+    }
+    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    if (!urlCheck.ok) {
+      mark("baseUrl", urlCheck.error);
+      advancedOpen = true;
+    }
+  }
+
+  return {
+    valid: firstField === undefined,
+    nextDraft: {
+      ...draft,
+      modelsOpen,
+      advancedOpen,
+      expandedRows,
+      pricingOpen,
+      errors,
+      focusedField: firstField,
+      banner: firstField === undefined ? undefined : draft.banner,
+    },
+  };
+}
+
+function buildModelsPayload(
+  rows: readonly EditableModelRow[],
+  providerProtocol: ModelProviderProtocol,
+): ModelProviderModelConfigurationDto[] {
+  return rows.map((row) => {
+    const ctx = parseTokenShorthand(row.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW);
+    const max = parseTokenShorthand(row.maxTokens, DEFAULT_MANUAL_MAX_TOKENS);
+    const trimmedId = row.id.trim();
+    const trimmedName = row.name.trim() || trimmedId;
+    const inputPrice = row.inputPrice.trim();
+    const outputPrice = row.outputPrice.trim();
+    const cacheReadPrice = row.cacheReadPrice.trim();
+    const hasPricing = inputPrice !== "" || outputPrice !== "" || cacheReadPrice !== "";
+    const modelProtocol =
+      row.protocol !== undefined && row.protocol !== providerProtocol ? row.protocol : undefined;
+    return {
+      id: trimmedId,
+      name: trimmedName,
+      ...(modelProtocol === undefined ? {} : { protocol: modelProtocol }),
+      enabled: row.enabled,
+      reasoning: row.reasoning,
+      input: row.supportsImages ? ["text", "image"] : ["text"],
+      contextWindow: ctx.ok ? ctx.value : DEFAULT_MANUAL_CONTEXT_WINDOW,
+      maxTokens: max.ok ? max.value : DEFAULT_MANUAL_MAX_TOKENS,
+      ...(hasPricing
+        ? {
+            pricing: {
+              currency: row.currency.trim().toUpperCase(),
+              ...(inputPrice === "" ? {} : { inputPerMillion: Number(inputPrice) }),
+              ...(outputPrice === "" ? {} : { outputPerMillion: Number(outputPrice) }),
+              ...(cacheReadPrice === "" ? {} : { cacheReadPerMillion: Number(cacheReadPrice) }),
+            },
+          }
+        : {}),
+    };
+  });
+}
+
+function formatDiscoverFailure(message: string): DiscoverErrorState {
+  const detail = stripDefaultModelPrefix(message, "获取模型列表失败") ?? message;
+  const httpMatch = /^(HTTP \d{3}[^：:]*)(?:[：:]\s*(.+))?$/u.exec(detail);
+  if (httpMatch?.[1] !== undefined) {
+    const extra = httpMatch[2]?.trim();
+    return {
+      title: `获取模型失败：${httpMatch[1]}`,
+      detail:
+        extra && extra.length > 0
+          ? `${extra}；你也可以先点击下方「手动添加模型」继续配置。`
+          : "请检查接口地址与 API Key 后重试；你也可以先点击下方「手动添加模型」继续配置。",
+    };
+  }
+  return {
+    title: `获取模型失败：${detail}`,
+    detail: "请检查接口地址、网络连通性或 API Key；你也可以先点击下方「手动添加模型」继续配置。",
+  };
+}
+
+function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDraft {
+  const message = adminErrorMessage(reason);
+  if (reason instanceof AdminApiError && reason.status === 409) {
+    if (message.includes("压缩最大输出")) {
+      return {
+        ...draft,
+        banner: {
+          kind: "error",
+          title: "无法保存：与上下文压缩上限冲突",
+          detail: message,
+        },
+      };
+    }
+    if (message.includes("复用")) {
+      return {
+        ...draft,
+        replacingKey: true,
+        errors: { ...draft.errors, apiKey: message },
+        focusedField: "apiKey",
+      };
+    }
+    return {
+      ...draft,
+      banner: {
+        kind: "warning",
+        title: "配置已被其他管理员改动（并发冲突）",
+        detail: draft.isNew
+          ? "打开此卡片期间，后台模型配置已被其他位置保存。请刷新后再重新保存。"
+          : `这张卡片打开期间，${draft.displayName.trim() || draft.providerKey} 的配置已被其他位置保存。为避免覆盖他人修改，请刷新后在最新值上编辑。`,
+        showReload: true,
+      },
+    };
+  }
+  if (reason instanceof AdminApiError && reason.status === 400) {
+    if (
+      message.includes("占位符") ||
+      message.includes("Provider 地址") ||
+      message.includes("接口地址")
+    ) {
+      return {
+        ...draft,
+        advancedOpen: draft.isCustom ? draft.advancedOpen : true,
+        errors: { ...draft.errors, baseUrl: message },
+        focusedField: "baseUrl",
+      };
+    }
+    if (message.includes("密钥") || message.includes("API Key")) {
+      return {
+        ...draft,
+        replacingKey: true,
+        errors: { ...draft.errors, apiKey: message },
+        focusedField: "apiKey",
+      };
+    }
+    if (message.includes("显示名称")) {
+      return {
+        ...draft,
+        advancedOpen: draft.isCustom ? draft.advancedOpen : true,
+        errors: { ...draft.errors, displayName: message },
+        focusedField: "displayName",
+      };
+    }
+  }
+  return {
+    ...draft,
+    banner: {
+      kind: "error",
+      title: "保存失败",
+      detail: message,
+    },
+  };
+}
+
+function RefreshIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <polyline points="21 3 21 9 15 9" />
+    </svg>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9.5" />
+      <line x1="12" y1="16" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12.01" y2="8" />
+    </svg>
+  );
+}
+
+function AlertCircleIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9.5" />
+      <line x1="12" y1="8" x2="12" y2="12.5" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M19 6l-1 14a1.5 1.5 0 0 1-1.5 1.4h-9A1.5 1.5 0 0 1 6 20L5 6" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function EyeOffIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.2 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94" />
+      <path d="M9.9 4.24A10.6 10.6 0 0 1 12 5c6.2 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.31" />
+      <path d="M14.12 14.12a3 3 0 0 1-4.24-4.24" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="11" cy="11" r="7.5" />
+      <line x1="20" y1="20" x2="16.4" y2="16.4" />
+    </svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
+
+function LoaderIcon() {
+  return (
+    <svg
+      className="mc-spinning"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-6.22-8.56" />
+    </svg>
+  );
+}
+
+function FieldError({
+  id,
+  message,
+}: {
+  readonly id?: string;
+  readonly message: string | undefined;
+}) {
+  if (message === undefined) return null;
+  return (
+    <p id={id} className="mc-field-error" role="alert">
+      <AlertCircleIcon />
+      <span>{message}</span>
+    </p>
+  );
+}
+
+export interface SaveModelProviderOptions {
+  readonly preserveActive?: ModelProviderRevisionDto;
+}
+
+export interface SaveModelProviderResult {
+  readonly revision: ModelProviderRevisionDto;
+  readonly restoreDefaultError?: string;
+}
+
+export interface ModelConfigWorkspaceProps {
+  readonly api: AdminControlApiContract;
+  readonly revisions: readonly ModelProviderRevisionDto[];
+  readonly revisionsLoaded: boolean;
+  readonly catalogProviders: readonly PiModelCatalogProviderDto[];
+  readonly overview?: AdminControlOverviewDto;
+  readonly controlUnavailable: boolean;
+  readonly queryError?: string;
+  readonly onDismissQueryError: () => void;
+  readonly onRefresh: () => Promise<{
+    readonly overview?: AdminControlOverviewDto;
+    readonly modelProviders?: readonly ModelProviderRevisionDto[];
+  }>;
+  readonly onSaveProvider: (
+    input: SaveModelProviderConfigurationRequest,
+    options?: SaveModelProviderOptions,
+  ) => Promise<SaveModelProviderResult | ModelProviderRevisionDto>;
+  readonly onProbeProvider: (
+    revision: ModelProviderRevisionDto,
+  ) => Promise<ModelProviderRevisionDto>;
+  readonly onActivateProvider: (
+    revision: ModelProviderRevisionDto,
+  ) => Promise<ModelProviderRevisionDto>;
+}
+
+export function ModelConfigWorkspace({
+  api,
+  revisions,
+  revisionsLoaded,
+  catalogProviders,
+  overview,
+  controlUnavailable,
+  queryError,
+  onDismissQueryError,
+  onRefresh,
+  onSaveProvider,
+  onProbeProvider,
+  onActivateProvider,
+}: ModelConfigWorkspaceProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const catalogCacheRef = useRef(new Map<string, readonly PiModelCatalogModelDto[]>());
+  const firstRunPopulatedForRef = useRef<string | undefined>(undefined);
+  const overviewGenerationRef = useRef(overview?.generation ?? 0);
+  overviewGenerationRef.current = overview?.generation ?? 0;
+  const toastTimerRef = useRef<number | undefined>(undefined);
+
+  const sortedCatalogProviders = useMemo(
+    () => sortCatalogProviders(catalogProviders),
+    [catalogProviders],
+  );
+  const catalogById = useMemo(
+    () => new Map(catalogProviders.map((provider) => [provider.providerId, provider])),
+    [catalogProviders],
+  );
+  const providers = useMemo(() => latestModelRevisions(revisions), [revisions]);
+  const existingProviderKeys = useMemo(
+    () => new Set(providers.map((item) => item.configuration.providerKey)),
+    [providers],
+  );
+
+  const [editingKey, setEditingKey] = useState<string>();
+  const [editDraft, setEditDraft] = useState<ProviderDraft>();
+  const [firstRunDraft, setFirstRunDraft] = useState<ProviderDraft>();
+  const [firstRunDismissed, setFirstRunDismissed] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addTab, setAddTab] = useState<"catalog" | "custom">("catalog");
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogDraft, setCatalogDraft] = useState<ProviderDraft>();
+  const [customDraft, setCustomDraft] = useState<ProviderDraft>(() =>
+    createBlankCustomDraft(overview?.generation ?? 0),
+  );
+  const [catalogModelsByProvider, setCatalogModelsByProvider] = useState<
+    Readonly<Record<string, readonly PiModelCatalogModelDto[]>>
+  >({});
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [savingScope, setSavingScope] = useState<DraftScope>();
+  const [switchingDefault, setSwitchingDefault] = useState(false);
+  const [testingKeys, setTestingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [localProbeSuccesses, setLocalProbeSuccesses] = useState<
+    Readonly<Record<string, { readonly revision: number; readonly detail: string }>>
+  >({});
+  const [localProbeFailures, setLocalProbeFailures] = useState<
+    Readonly<Record<string, { readonly revision: number; readonly detail: string }>>
+  >({});
+  const [topBanner, setTopBanner] = useState<{ readonly title: string; readonly detail: string }>();
+  const [modal, setModal] = useState<ActiveModal>();
+  const [pickerNotice, setPickerNotice] = useState<string>();
+  const [toast, setToast] = useState<string>();
+  const [pendingFocus, setPendingFocus] = useState<{
+    readonly scope: DraftScope;
+    readonly field: string;
+  }>();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const clearToast = useCallback(() => {
+    if (toastTimerRef.current !== undefined) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = undefined;
+    }
+    setToast(undefined);
+  }, []);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== undefined) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(undefined);
+    }, 3600);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== undefined) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (pendingFocus === undefined) return;
+    const root = stageRef.current;
+    if (root === null) return;
+    const elements = root.querySelectorAll<HTMLElement>("[data-mc-scope][data-mc-field]");
+    for (const element of elements) {
+      if (
+        element.dataset.mcScope === pendingFocus.scope &&
+        element.dataset.mcField === pendingFocus.field
+      ) {
+        if (typeof element.scrollIntoView === "function") {
+          element.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        element.focus({ preventScroll: true });
+        break;
+      }
+    }
+    setPendingFocus(undefined);
+  }, [pendingFocus]);
+
+  useEffect(() => {
+    if (modal === undefined) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setModal(undefined);
+        setPickerNotice(undefined);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [modal]);
+
+  const loadCatalogModels = useCallback(
+    async (providerId: string): Promise<readonly PiModelCatalogModelDto[]> => {
+      const cached = catalogCacheRef.current.get(providerId);
+      if (cached !== undefined) return cached;
+      // 后端目录查询接口 limit 上限为 100；超大目录（如 OpenRouter）命中上限时用同源本地目录补全以便完整检索。
+      const remoteItems = await api.findPiModelCatalogModels({ providerId, limit: 100 });
+      const expectedCount = catalogById.get(providerId)?.modelCount ?? 0;
+      let items = remoteItems;
+      if (remoteItems.length >= 100 && expectedCount > remoteItems.length) {
+        const localItems = findLocalPiModelCatalogModels({
+          providerId,
+          limit: Math.max(expectedCount, 1_000),
+        });
+        if (localItems.length > remoteItems.length) {
+          items = localItems;
+        }
+      }
+      catalogCacheRef.current.set(providerId, items);
+      setCatalogModelsByProvider((previous) => ({ ...previous, [providerId]: items }));
+      return items;
+    },
+    [api, catalogById],
+  );
+
+  // 首次空状态自动展开 DeepSeek（若目录不含 deepseek 则退回首个内置供应商）。
+  const defaultFirstRunProvider = useMemo(
+    () => catalogById.get("deepseek") ?? sortedCatalogProviders[0],
+    [catalogById, sortedCatalogProviders],
+  );
+
+  useEffect(() => {
+    if (!revisionsLoaded || controlUnavailable) return;
+    if (providers.length > 0) {
+      setFirstRunDraft(undefined);
+      setFirstRunDismissed(false);
+      firstRunPopulatedForRef.current = undefined;
+      return;
+    }
+    if (firstRunDismissed || adding || defaultFirstRunProvider === undefined) return;
+    const targetProvider = defaultFirstRunProvider;
+    const pickModels = (models: readonly PiModelCatalogModelDto[]) =>
+      (targetProvider.modelCount > LARGE_CATALOG_THRESHOLD
+        ? models.filter((item) =>
+            pickInitialLargeCatalogIds(targetProvider.providerId, models).has(item.id),
+          )
+        : models
+      ).slice(0, MAX_PROVIDER_MODELS);
+    const cached = catalogCacheRef.current.get(targetProvider.providerId);
+    const shouldSeedFromCache =
+      cached !== undefined && firstRunPopulatedForRef.current !== targetProvider.providerId;
+    if (shouldSeedFromCache) {
+      firstRunPopulatedForRef.current = targetProvider.providerId;
+    }
+    const cachedSelection = shouldSeedFromCache ? pickModels(cached) : undefined;
+    setFirstRunDraft((current) => {
+      if (current !== undefined && current.providerKey === targetProvider.providerId) {
+        if (cachedSelection !== undefined && current.models.length === 0) {
+          return {
+            ...current,
+            models: cachedSelection.map((model) =>
+              rowFromCatalogModel(model, targetProvider.protocol),
+            ),
+          };
+        }
+        return current;
+      }
+      return createCatalogDraft(
+        targetProvider,
+        cachedSelection ?? [],
+        overviewGenerationRef.current,
+        true,
+      );
+    });
+    if (cached !== undefined) {
+      setCatalogBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setCatalogBusy(true);
+    void loadCatalogModels(targetProvider.providerId)
+      .then((models) => {
+        if (cancelled) return;
+        if (firstRunPopulatedForRef.current === targetProvider.providerId) return;
+        firstRunPopulatedForRef.current = targetProvider.providerId;
+        const selected = pickModels(models).map((model) =>
+          rowFromCatalogModel(model, targetProvider.protocol),
+        );
+        setFirstRunDraft((current) => {
+          if (current === undefined || current.providerKey !== targetProvider.providerId) {
+            return current;
+          }
+          if (current.models.length > 0) return current;
+          return { ...current, models: selected };
+        });
+      })
+      .catch(() => {
+        // 目录拉取失败时保留首次卡片，允许管理员手动添加模型。
+      })
+      .finally(() => {
+        if (!cancelled) setCatalogBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    revisionsLoaded,
+    controlUnavailable,
+    providers.length,
+    firstRunDismissed,
+    adding,
+    defaultFirstRunProvider,
+    loadCatalogModels,
+  ]);
+
+  // 同步尚未填写内容的新建草稿 expectedGeneration（避免在首次加载 overview 完成前拿到 0）。
+  useEffect(() => {
+    if (overview === undefined) return;
+    const generation = overview.generation;
+    setFirstRunDraft((current) => {
+      if (current === undefined || current.apiKeyInput !== "" || current.banner !== undefined) {
+        return current;
+      }
+      return current.expectedGeneration === generation
+        ? current
+        : { ...current, expectedGeneration: generation };
+    });
+    setCustomDraft((current) => {
+      if (
+        current.displayName !== "" ||
+        current.baseUrl !== "" ||
+        current.apiKeyInput !== "" ||
+        current.models.length > 0 ||
+        current.banner !== undefined
+      ) {
+        return current;
+      }
+      return current.expectedGeneration === generation
+        ? current
+        : { ...current, expectedGeneration: generation };
+    });
+  }, [overview]);
+
+  const isEmpty = revisionsLoaded && providers.length === 0;
+  const activeModel = overview?.activeModel;
+
+  const enabledGroups = useMemo(
+    () =>
+      providers
+        .filter((revision) => !isSecretLikeProviderKey(revision.configuration.providerKey))
+        .map((revision) => ({
+          revision,
+          models: revision.configuration.models.filter((model) => model.enabled),
+        }))
+        .filter((group) => group.models.length > 0),
+    [providers],
+  );
+  const totalEnabledModels = useMemo(
+    () => enabledGroups.reduce((sum, group) => sum + group.models.length, 0),
+    [enabledGroups],
+  );
+
+  const activeDefaultOptionValue =
+    activeModel === undefined
+      ? ""
+      : JSON.stringify([
+          activeModel.configuration.providerKey,
+          activeModel.configuration.defaultModelId,
+        ]);
+  const activeDefaultStillInLatest =
+    activeModel === undefined
+      ? false
+      : enabledGroups.some(
+          (group) =>
+            group.revision.configuration.providerKey === activeModel.configuration.providerKey &&
+            group.models.some((model) => model.id === activeModel.configuration.defaultModelId),
+        );
+
+  const updateDraftByScope = useCallback(
+    (scope: DraftScope, updater: (current: ProviderDraft) => ProviderDraft) => {
+      if (scope === "edit") {
+        if (isEmpty && firstRunDraft !== undefined && editingKey === undefined) {
+          setFirstRunDraft((current) => (current === undefined ? current : updater(current)));
+        } else {
+          setEditDraft((current) => (current === undefined ? current : updater(current)));
+        }
+        return;
+      }
+      if (scope === "add-catalog") {
+        setCatalogDraft((current) => (current === undefined ? current : updater(current)));
+        return;
+      }
+      setCustomDraft((current) => updater(current));
+    },
+    [isEmpty, firstRunDraft, editingKey],
+  );
+
+  const getDraftByScope = useCallback(
+    (scope: DraftScope): ProviderDraft | undefined => {
+      if (scope === "edit") {
+        return isEmpty && editingKey === undefined ? firstRunDraft : editDraft;
+      }
+      if (scope === "add-catalog") return catalogDraft;
+      return customDraft;
+    },
+    [isEmpty, editingKey, firstRunDraft, editDraft, catalogDraft, customDraft],
+  );
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setTopBanner(undefined);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleReloadCard = async (scope: DraftScope) => {
+    setRefreshing(true);
+    try {
+      const refreshed = await onRefresh();
+      const refreshedList = refreshed.modelProviders ?? revisions;
+      const nextGeneration = refreshed.overview?.generation ?? overview?.generation ?? 0;
+      if (scope === "edit" && editingKey !== undefined) {
+        const latest = latestModelRevisions(refreshedList).find(
+          (item) => item.configuration.providerKey === editingKey,
+        );
+        if (latest !== undefined) {
+          setEditDraft(
+            createSavedDraft(
+              latest,
+              catalogById.get(latest.configuration.providerKey),
+              nextGeneration,
+            ),
+          );
+          showToast(`已加载 ${latest.configuration.displayName} 的最新配置`);
+        } else {
+          setEditingKey(undefined);
+          setEditDraft(undefined);
+          showToast("该供应商已被其他管理员删除");
+        }
+      } else {
+        updateDraftByScope(scope, (current) => ({
+          ...current,
+          expectedGeneration: nextGeneration,
+          banner: undefined,
+        }));
+        showToast("已刷新最新状态，请确认后重新保存");
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleOpenEdit = (revision: ModelProviderRevisionDto) => {
+    if (isSecretLikeProviderKey(revision.configuration.providerKey)) return;
+    clearToast();
+    setAdding(false);
+    setTopBanner(undefined);
+    const providerKey = revision.configuration.providerKey;
+    const cat = catalogById.get(providerKey);
+    setEditingKey(providerKey);
+    setEditDraft(createSavedDraft(revision, cat, overview?.generation ?? 0));
+    if (cat !== undefined && cat.modelCount <= LARGE_CATALOG_THRESHOLD) {
+      void loadCatalogModels(cat.providerId).catch(() => undefined);
+    }
+  };
+
+  const handleStartAdd = () => {
+    clearToast();
+    setEditingKey(undefined);
+    setEditDraft(undefined);
+    setFirstRunDismissed(true);
+    setAdding(true);
+    setCustomDraft((current) => ({
+      ...current,
+      expectedGeneration: overview?.generation ?? current.expectedGeneration,
+    }));
+  };
+
+  const handleCancelAdd = () => {
+    setAdding(false);
+    if (providers.length === 0) {
+      setFirstRunDismissed(false);
+    }
+  };
+
+  const handlePickCatalogProvider = async (provider: PiModelCatalogProviderDto) => {
+    setCatalogBusy(true);
+    const generation = overview?.generation ?? 0;
+    const isLarge = provider.modelCount > LARGE_CATALOG_THRESHOLD;
+    try {
+      const models = await loadCatalogModels(provider.providerId);
+      if (isLarge) {
+        const initialIds = pickInitialLargeCatalogIds(provider.providerId, models);
+        const picked = models.filter((item) => initialIds.has(item.id));
+        setCatalogDraft(createCatalogDraft(provider, picked, generation, providers.length === 0));
+        setPickerNotice(undefined);
+        setModal({
+          kind: "catalog-pick",
+          scope: "add-catalog",
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          totalCount: Math.max(provider.modelCount, models.length),
+          search: "",
+          items: models.map((item) => ({
+            id: item.id,
+            name: item.name,
+            protocol: item.api !== provider.protocol ? item.api : undefined,
+            reasoning: item.reasoning,
+            supportsImages: item.input.includes("image"),
+            contextWindow: item.contextWindow,
+            maxTokens: item.maxTokens,
+            pricing: item.pricing,
+            checked: initialIds.has(item.id),
+          })),
+        });
+      } else {
+        setCatalogDraft(createCatalogDraft(provider, models, generation, providers.length === 0));
+      }
+    } catch {
+      setCatalogDraft(createCatalogDraft(provider, [], generation, providers.length === 0));
+      showToast("暂时无法读取内置模型目录，可手动添加模型");
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
+  const handleOpenCatalogPicker = async (scope: DraftScope) => {
+    const draft = getDraftByScope(scope);
+    if (draft?.catalogId === undefined) return;
+    const provider = catalogById.get(draft.catalogId);
+    if (provider === undefined) return;
+    setCatalogBusy(true);
+    try {
+      const models = await loadCatalogModels(provider.providerId);
+      const existingIds = new Set(draft.models.map((row) => row.id.trim()));
+      setPickerNotice(undefined);
+      setModal({
+        kind: "catalog-pick",
+        scope,
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        totalCount: Math.max(provider.modelCount, models.length),
+        search: "",
+        items: models.map((item) => ({
+          id: item.id,
+          name: item.name,
+          protocol: item.api !== draft.protocol ? item.api : undefined,
+          reasoning: item.reasoning,
+          supportsImages: item.input.includes("image"),
+          contextWindow: item.contextWindow,
+          maxTokens: item.maxTokens,
+          pricing: item.pricing,
+          checked: existingIds.has(item.id),
+        })),
+      });
+    } catch {
+      showToast("暂时无法读取内置模型目录，请稍后重试");
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
+  const handleDiscoverModels = async (scope: DraftScope) => {
+    const draft = getDraftByScope(scope);
+    if (draft === undefined) return;
+    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    if (!urlCheck.ok) {
+      updateDraftByScope(scope, (current) => ({
+        ...current,
+        errors: { ...current.errors, baseUrl: urlCheck.error },
+        focusedField: "baseUrl",
+      }));
+      setPendingFocus({ scope, field: "baseUrl" });
+      return;
+    }
+    const trimmedKey = draft.apiKeyInput.trim();
+    const canReuseCredential =
+      !draft.isNew &&
+      draft.credentialConfigured &&
+      draft.sourceRevision !== undefined &&
+      draft.providerKey !== "";
+    if (trimmedKey === "" && !canReuseCredential) {
+      updateDraftByScope(scope, (current) => ({
+        ...current,
+        replacingKey: true,
+        errors: { ...current.errors, apiKey: "请先填写 API Key 再获取可用模型。" },
+        focusedField: "apiKey",
+      }));
+      setPendingFocus({ scope, field: "apiKey" });
+      return;
+    }
+    if (trimmedKey !== "") {
+      const keyCheck = validateApiKeyInput(trimmedKey, false);
+      if (!keyCheck.ok) {
+        updateDraftByScope(scope, (current) => ({
+          ...current,
+          errors: { ...current.errors, apiKey: keyCheck.error },
+          focusedField: "apiKey",
+        }));
+        setPendingFocus({ scope, field: "apiKey" });
+        return;
+      }
+    }
+    if (api.discoverModelProviderModels === undefined) {
+      updateDraftByScope(scope, (current) => ({
+        ...current,
+        discoverError: {
+          title: "当前服务未启用模型列表探测",
+          detail: "请点击下方「手动添加模型」继续配置。",
+        },
+      }));
+      return;
+    }
+    setDiscoverBusy(true);
+    updateDraftByScope(scope, (current) => ({ ...current, discoverError: undefined }));
+    try {
+      const result = await api.discoverModelProviderModels({
+        ...(draft.providerKey !== "" ? { providerKey: draft.providerKey } : {}),
+        protocol: draft.protocol,
+        baseUrl: urlCheck.value,
+        ...(trimmedKey !== ""
+          ? { apiKey: trimmedKey }
+          : {
+              providerKey: draft.providerKey,
+              reuseCredentialFromRevision: draft.sourceRevision as number,
+            }),
+      });
+      if (result.items.length === 0) {
+        updateDraftByScope(scope, (current) => ({
+          ...current,
+          discoverError: {
+            title: "获取模型失败：接口返回 0 个模型",
+            detail:
+              "目标服务返回了空的模型列表；请检查接口权限，或点击下方「手动添加模型」继续配置。",
+          },
+        }));
+        return;
+      }
+      const existingIds = new Set(draft.models.map((row) => row.id.trim()).filter(Boolean));
+      const precheckAll = existingIds.size === 0 && result.items.length <= 5;
+      setPickerNotice(undefined);
+      setModal({
+        kind: "discover",
+        scope,
+        baseUrl: urlCheck.value.replace(/\/+$/u, ""),
+        protocol: result.protocol,
+        search: "",
+        items: result.items.map((item) => ({
+          id: item.id,
+          name: item.name || item.id,
+          protocol:
+            item.protocol !== undefined && item.protocol !== result.protocol
+              ? item.protocol
+              : undefined,
+          reasoning: item.reasoning ?? false,
+          supportsImages: item.input?.includes("image") ?? false,
+          contextWindow: item.contextWindow,
+          maxTokens: item.maxTokens,
+          pricing: item.pricing,
+          checked: precheckAll || existingIds.has(item.id),
+        })),
+      });
+    } catch (reason) {
+      clearToast();
+      updateDraftByScope(scope, (current) => ({
+        ...current,
+        discoverError: formatDiscoverFailure(adminErrorMessage(reason)),
+      }));
+    } finally {
+      setDiscoverBusy(false);
+    }
+  };
+
+  const handleApplyPicker = () => {
+    if (modal === undefined) return;
+    const draft = getDraftByScope(modal.scope);
+    if (draft === undefined) {
+      setModal(undefined);
+      return;
+    }
+    const picked = modal.items.filter((item) => item.checked);
+    if (picked.length === 0) return;
+
+    const existingById = new Map(draft.models.map((row) => [row.id.trim(), row]));
+    const modalIds = new Set(modal.items.map((item) => item.id));
+    const manualExtras = draft.models.filter(
+      (row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()),
+    );
+    const availableSlots = Math.max(0, MAX_PROVIDER_MODELS - manualExtras.length);
+    if (picked.length > availableSlots) {
+      setPickerNotice(
+        `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型（当前保留 ${manualExtras.length} 个手工模型，最多再勾选 ${availableSlots} 个）。`,
+      );
+      return;
+    }
+
+    const nextPickedRows: EditableModelRow[] = picked.map((item) => {
+      const existing = existingById.get(item.id);
+      if (existing !== undefined) return existing;
+      return {
+        uid: nextUid("pick"),
+        id: item.id,
+        name: item.name,
+        protocol:
+          item.protocol !== undefined && item.protocol !== draft.protocol
+            ? item.protocol
+            : undefined,
+        enabled: true,
+        reasoning: item.reasoning,
+        supportsImages: item.supportsImages,
+        contextWindow:
+          item.contextWindow === undefined ? "" : formatTokenEditable(item.contextWindow),
+        maxTokens: item.maxTokens === undefined ? "" : formatTokenEditable(item.maxTokens),
+        currency: item.pricing?.currency ?? "USD",
+        inputPrice:
+          item.pricing?.inputPerMillion === undefined ? "" : String(item.pricing.inputPerMillion),
+        outputPrice:
+          item.pricing?.outputPerMillion === undefined ? "" : String(item.pricing.outputPerMillion),
+        cacheReadPrice:
+          item.pricing?.cacheReadPerMillion === undefined
+            ? ""
+            : String(item.pricing.cacheReadPerMillion),
+        pricingFromCatalog: item.pricing !== undefined,
+      };
+    });
+
+    const combined = [...nextPickedRows, ...manualExtras];
+    updateDraftByScope(modal.scope, (current) => {
+      const nextErrors = { ...current.errors };
+      delete nextErrors.models;
+      return {
+        ...current,
+        models: combined,
+        modelsOpen: true,
+        errors: nextErrors,
+      };
+    });
+    setModal(undefined);
+    setPickerNotice(undefined);
+    showToast(`已更新草稿模型列表（共 ${combined.length} 个），点击「保存」后生效`);
+  };
+
+  const handleSaveDraft = async (scope: DraftScope, event?: FormEvent) => {
+    event?.preventDefault();
+    if (savingScope !== undefined || overview === undefined) return;
+    const draft = getDraftByScope(scope);
+    if (draft === undefined) return;
+    const { valid, nextDraft } = validateProviderDraft(draft);
+    updateDraftByScope(scope, () => nextDraft);
+    if (!valid) {
+      if (nextDraft.focusedField !== undefined) {
+        setPendingFocus({ scope, field: nextDraft.focusedField });
+      }
+      return;
+    }
+
+    const modelsPayload = buildModelsPayload(nextDraft.models, nextDraft.protocol);
+    const providerKey = nextDraft.isNew
+      ? nextDraft.providerKey || buildCustomProviderKey(nextDraft.displayName, existingProviderKeys)
+      : nextDraft.providerKey;
+    const isFirstProvider = providers.length === 0;
+    const isEditingActiveProvider =
+      !nextDraft.isNew && activeModel?.configuration.providerKey === providerKey;
+    const shouldActivate = nextDraft.isNew
+      ? isFirstProvider || activeModel === undefined || nextDraft.setAsDefault
+      : isEditingActiveProvider;
+    const preserveActive =
+      !shouldActivate &&
+      activeModel !== undefined &&
+      activeModel.configuration.providerKey !== providerKey
+        ? activeModel
+        : undefined;
+    const preferredDefaultId = isEditingActiveProvider
+      ? activeModel?.configuration.defaultModelId
+      : nextDraft.sourceDefaultModelId;
+    const defaultModelId = resolveSavedDefaultModelId(modelsPayload, preferredDefaultId);
+    const trimmedKey = nextDraft.apiKeyInput.trim();
+
+    const payload: SaveModelProviderConfigurationRequest = {
+      expectedGeneration: nextDraft.expectedGeneration,
+      providerKey,
+      displayName: nextDraft.displayName.trim(),
+      protocol: nextDraft.protocol,
+      baseUrl: nextDraft.baseUrl.trim(),
+      defaultModelId,
+      models: modelsPayload,
+      ...(trimmedKey !== ""
+        ? { apiKey: trimmedKey }
+        : nextDraft.sourceRevision !== undefined
+          ? { reuseCredentialFromRevision: nextDraft.sourceRevision }
+          : {}),
+    };
+
+    setSavingScope(scope);
+    setTopBanner(undefined);
+    try {
+      const saveResult = await onSaveProvider(
+        payload,
+        preserveActive === undefined ? undefined : { preserveActive },
+      );
+      const restoreDefaultError =
+        "restoreDefaultError" in saveResult ? saveResult.restoreDefaultError : undefined;
+      setLocalProbeFailures((previous) => {
+        if (previous[providerKey] === undefined) return previous;
+        const next = { ...previous };
+        delete next[providerKey];
+        return next;
+      });
+      setLocalProbeSuccesses((previous) => {
+        if (previous[providerKey] === undefined) return previous;
+        const next = { ...previous };
+        delete next[providerKey];
+        return next;
+      });
+      const firstEnabled = modelsPayload.find((item) => item.id === defaultModelId);
+      const savedName = nextDraft.displayName.trim();
+      if (scope === "edit") {
+        setFirstRunDraft(undefined);
+        setEditingKey(undefined);
+        setEditDraft(undefined);
+      } else if (scope === "add-catalog") {
+        setCatalogDraft(undefined);
+        setAdding(false);
+      } else {
+        setCustomDraft(createBlankCustomDraft((overview?.generation ?? 0) + 1));
+        setAdding(false);
+      }
+      if (restoreDefaultError !== undefined) {
+        setTopBanner({
+          title: `已保存 ${savedName}，但恢复原平台默认失败`,
+          detail: `${restoreDefaultError}。当前平台默认已切换为 ${savedName}，可在顶部重新选择。`,
+        });
+      } else if (nextDraft.isNew) {
+        showToast(
+          isFirstProvider || activeModel === undefined
+            ? `已保存 ${savedName} 并立即生效；平台默认模型已设为 ${firstEnabled?.name ?? defaultModelId}`
+            : nextDraft.setAsDefault
+              ? `已添加 ${savedName}，并将平台默认模型切换为 ${firstEnabled?.name ?? defaultModelId}`
+              : `已添加 ${savedName}（${modelsPayload.length} 个模型立即可选，当前平台默认不变）`,
+        );
+      } else {
+        showToast(`已保存 ${savedName}，变更将在下一次请求立即生效`);
+      }
+    } catch (reason) {
+      clearToast();
+      const updated = mapSaveErrorToDraft(nextDraft, reason);
+      updateDraftByScope(scope, () => updated);
+      if (updated.focusedField !== undefined) {
+        setPendingFocus({ scope, field: updated.focusedField });
+      }
+    } finally {
+      setSavingScope(undefined);
+    }
+  };
+
+  const handleTestProvider = async (revision: ModelProviderRevisionDto) => {
+    const providerKey = revision.configuration.providerKey;
+    if (testingKeys.has(providerKey)) return;
+    setTestingKeys((previous) => new Set([...previous, providerKey]));
+    const startedAt = performance.now();
+    try {
+      const updated = await onProbeProvider(revision);
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+      const detail = `测试通过（${elapsedMs} ms）`;
+      setLocalProbeFailures((previous) => {
+        if (previous[providerKey] === undefined) return previous;
+        const next = { ...previous };
+        delete next[providerKey];
+        return next;
+      });
+      setLocalProbeSuccesses((previous) => ({
+        ...previous,
+        [providerKey]: { revision: updated.revision, detail },
+      }));
+      if (editingKey === providerKey) {
+        setEditDraft((current) =>
+          current?.banner?.title === "连接测试失败" ? { ...current, banner: undefined } : current,
+        );
+      }
+      showToast(`${revision.configuration.displayName} ${detail}`);
+    } catch (reason) {
+      const message = adminErrorMessage(reason);
+      const concise = stripDefaultModelPrefix(message, "测试失败") ?? message;
+      setLocalProbeSuccesses((previous) => {
+        if (previous[providerKey] === undefined) return previous;
+        const next = { ...previous };
+        delete next[providerKey];
+        return next;
+      });
+      setLocalProbeFailures((previous) => ({
+        ...previous,
+        [providerKey]: {
+          revision: revision.revision,
+          detail: message,
+        },
+      }));
+      if (editingKey === providerKey) {
+        setEditDraft((current) =>
+          current === undefined
+            ? current
+            : {
+                ...current,
+                banner: {
+                  kind: "error",
+                  title: "连接测试失败",
+                  detail: concise,
+                },
+              },
+        );
+      }
+      showToast(`${revision.configuration.displayName} 测试失败：${concise}`);
+    } finally {
+      setTestingKeys((previous) => {
+        const next = new Set(previous);
+        next.delete(providerKey);
+        return next;
+      });
+    }
+  };
+
+  const handleSwitchPlatformDefault = async (rawValue: string) => {
+    if (rawValue === "" || overview === undefined || switchingDefault) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawValue);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed) || typeof parsed[0] !== "string" || typeof parsed[1] !== "string") {
+      return;
+    }
+    const [providerKey, modelId] = parsed;
+    if (
+      activeModel?.configuration.providerKey === providerKey &&
+      activeModel.configuration.defaultModelId === modelId
+    ) {
+      return;
+    }
+    const targetRevision = providers.find((item) => item.configuration.providerKey === providerKey);
+    if (targetRevision === undefined) return;
+    const targetModel = targetRevision.configuration.models.find(
+      (item) => item.id === modelId && item.enabled,
+    );
+    if (targetModel === undefined) return;
+
+    setSwitchingDefault(true);
+    setTopBanner(undefined);
+    try {
+      if (targetRevision.configuration.defaultModelId === modelId) {
+        await onActivateProvider(targetRevision);
+      } else {
+        const { credentialConfigured: _configured, ...restConfig } = targetRevision.configuration;
+        await onSaveProvider({
+          ...restConfig,
+          defaultModelId: modelId,
+          reuseCredentialFromRevision: targetRevision.revision,
+          expectedGeneration: overview.generation,
+        });
+      }
+      showToast(
+        `平台默认模型已切换为 ${targetRevision.configuration.displayName} / ${targetModel.name || targetModel.id}（新任务生效）`,
+      );
+    } catch (reason) {
+      const detail = adminErrorMessage(reason);
+      setTopBanner({
+        title: detail.includes("压缩最大输出")
+          ? "无法切换默认模型：与上下文压缩上限冲突"
+          : "无法切换默认模型",
+        detail,
+      });
+    } finally {
+      setSwitchingDefault(false);
+    }
+  };
+
+  const updateModelField = (
+    scope: DraftScope,
+    uid: string,
+    patch: Partial<EditableModelRow>,
+    clearErrorKeys?: readonly string[],
+  ) => {
+    updateDraftByScope(scope, (current) => {
+      const nextModels = current.models.map((row) =>
+        row.uid === uid ? { ...row, ...patch } : row,
+      );
+      if (clearErrorKeys === undefined || clearErrorKeys.length === 0) {
+        return { ...current, models: nextModels };
+      }
+      let mutableErrors: Record<string, string> | undefined;
+      for (const key of clearErrorKeys) {
+        if ((mutableErrors ?? current.errors)[key] !== undefined) {
+          mutableErrors ??= { ...current.errors };
+          delete mutableErrors[key];
+        }
+      }
+      return { ...current, models: nextModels, errors: mutableErrors ?? current.errors };
+    });
+  };
+
+  const renderModelRow = (
+    draft: ProviderDraft,
+    model: EditableModelRow,
+    index: number,
+    scope: DraftScope,
+  ) => {
+    const expanded = Boolean(draft.expandedRows[model.uid]);
+    const priceOpen = Boolean(draft.pricingOpen[model.uid]);
+    const rowErr = hasRowError(draft.errors, model.uid);
+    const idField = `model:${model.uid}:id`;
+    const nameField = `model:${model.uid}:name`;
+    const ctxField = `model:${model.uid}:contextWindow`;
+    const maxField = `model:${model.uid}:maxTokens`;
+    const curField = `model:${model.uid}:currency`;
+    const inputPriceField = `model:${model.uid}:inputPrice`;
+    const outputPriceField = `model:${model.uid}:outputPrice`;
+    const cachePriceField = `model:${model.uid}:cacheReadPrice`;
+    const idErr = draft.errors[idField];
+    const nameErr = draft.errors[nameField];
+    const ctxErr = draft.errors[ctxField];
+    const maxErr = draft.errors[maxField];
+    const pricingErr =
+      draft.errors[curField] ??
+      draft.errors[inputPriceField] ??
+      draft.errors[outputPriceField] ??
+      draft.errors[cachePriceField];
+    const onlyOne = draft.models.length <= 1;
+    const displayId = model.id.trim() || `新模型 ${index + 1}`;
+    const displayName =
+      model.name.trim() !== "" && model.name.trim() !== model.id.trim() ? model.name.trim() : "";
+    const summary = resolveModelRowSummary(model);
+    const showSwitch = !draft.isNew || draft.models.length > 1;
+    const catMeta = draft.catalogId === undefined ? undefined : catalogById.get(draft.catalogId);
+    const hasProtocolOverride = model.protocol !== undefined && model.protocol !== draft.protocol;
+    const showProtocolOverrideSelect =
+      draft.isCustom || (catMeta?.protocols.length ?? 0) > 1 || hasProtocolOverride;
+
+    const toggleExpanded = () => {
+      updateDraftByScope(scope, (current) => ({
+        ...current,
+        expandedRows: { ...current.expandedRows, [model.uid]: !expanded },
+      }));
+    };
+
+    return (
+      <div
+        key={model.uid}
+        className={`mc-model-row${expanded ? " is-expanded" : ""}${model.enabled ? "" : " is-disabled-model"}${rowErr ? " is-invalid" : ""}`}
+      >
+        <div className="mc-model-row-head">
+          <button
+            type="button"
+            className="mc-model-row-trigger"
+            aria-expanded={expanded}
+            onClick={toggleExpanded}
+          >
+            <span className="mc-model-row-id">{displayId}</span>
+            {displayName !== "" && <span className="mc-model-row-name">{displayName}</span>}
+            {hasProtocolOverride && model.protocol !== undefined && (
+              <span className="mc-tag mc-tag-muted mc-model-row-protocol">
+                {modelProtocolOption(model.protocol).shortLabel}
+              </span>
+            )}
+            {rowErr && <span className="mc-error-dot" title="该模型存在填写错误" />}
+          </button>
+          <div className="mc-model-row-right">
+            <span className={`mc-model-row-meta${summary.invalid ? " is-error-text" : ""}`}>
+              {summary.text}
+            </span>
+            {showSwitch && (
+              <label
+                className="mc-mini-switch"
+                title={model.enabled ? "已启用（点击停用）" : "已停用（点击启用）"}
+              >
+                <input
+                  type="checkbox"
+                  checked={model.enabled}
+                  aria-label={`启用模型 ${displayId}`}
+                  onChange={(event) =>
+                    updateModelField(scope, model.uid, { enabled: event.target.checked }, [
+                      "models",
+                    ])
+                  }
+                />
+                <span className="mc-mini-switch-track" />
+              </label>
+            )}
+            <button
+              type="button"
+              className="mc-row-icon-btn mc-row-chev"
+              aria-expanded={expanded}
+              aria-label={expanded ? `收起模型 ${displayId}` : `展开模型 ${displayId}`}
+              title={expanded ? "收起" : "展开编辑"}
+              onClick={toggleExpanded}
+            >
+              <ChevronRightIcon />
+            </button>
+            <button
+              type="button"
+              className="mc-row-icon-btn is-danger"
+              disabled={onlyOne}
+              aria-label={`删除模型 ${displayId}`}
+              title={onlyOne ? "至少保留 1 个模型" : "删除模型"}
+              onClick={() => {
+                if (onlyOne) return;
+                updateDraftByScope(scope, (current) => {
+                  const nextExpanded = { ...current.expandedRows };
+                  delete nextExpanded[model.uid];
+                  const nextPricing = { ...current.pricingOpen };
+                  delete nextPricing[model.uid];
+                  const nextErrors: Record<string, string> = {};
+                  for (const [key, value] of Object.entries(current.errors)) {
+                    if (!key.startsWith(`model:${model.uid}:`) && key !== "models") {
+                      nextErrors[key] = value;
+                    }
+                  }
+                  return {
+                    ...current,
+                    models: current.models.filter((item) => item.uid !== model.uid),
+                    expandedRows: nextExpanded,
+                    pricingOpen: nextPricing,
+                    errors: nextErrors,
+                  };
+                });
+              }}
+            >
+              <TrashIcon />
+            </button>
+          </div>
+        </div>
+
+        {expanded && (
+          <div className="mc-model-row-body">
+            <div className="mc-form-grid-2">
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-id`}>
+                  <span>
+                    模型 ID <span className="mc-req">*</span>
+                  </span>
+                </label>
+                <input
+                  id={`${scope}-${model.uid}-id`}
+                  className={`mc-input mc-input-sm mc-mono${idErr ? " is-invalid" : ""}${draft.focusedField === idField ? " is-focused-error" : ""}`}
+                  data-mc-scope={scope}
+                  data-mc-field={idField}
+                  maxLength={255}
+                  placeholder="例如 deepseek-v4-flash"
+                  aria-invalid={idErr !== undefined}
+                  aria-describedby={idErr ? `${scope}-${model.uid}-id-err` : undefined}
+                  value={model.id}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateModelField(
+                      scope,
+                      model.uid,
+                      { id: value },
+                      value.trim() !== "" ? [idField] : undefined,
+                    );
+                  }}
+                />
+                <FieldError id={`${scope}-${model.uid}-id-err`} message={idErr} />
+              </div>
+
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-name`}>
+                  <span>显示名称</span>
+                  <span className="mc-field-label-sub">可选</span>
+                </label>
+                <input
+                  id={`${scope}-${model.uid}-name`}
+                  className={`mc-input mc-input-sm${nameErr ? " is-invalid" : ""}`}
+                  data-mc-scope={scope}
+                  data-mc-field={nameField}
+                  maxLength={120}
+                  placeholder="留空则使用模型 ID"
+                  aria-invalid={nameErr !== undefined}
+                  value={model.name}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateModelField(
+                      scope,
+                      model.uid,
+                      { name: value },
+                      value.trim().length <= 120 ? [nameField] : undefined,
+                    );
+                  }}
+                />
+                <FieldError message={nameErr} />
+              </div>
+            </div>
+
+            <div className="mc-form-grid-2">
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-ctx`}>
+                  <span>上下文窗口</span>
+                  <span className="mc-field-label-sub">支持 K / M，可留空</span>
+                </label>
+                <input
+                  id={`${scope}-${model.uid}-ctx`}
+                  className={`mc-input mc-input-sm mc-mono mc-tnum${ctxErr ? " is-invalid" : ""}${draft.focusedField === ctxField ? " is-focused-error" : ""}`}
+                  data-mc-scope={scope}
+                  data-mc-field={ctxField}
+                  placeholder="留空默认 128K"
+                  aria-invalid={ctxErr !== undefined}
+                  aria-describedby={ctxErr ? `${scope}-${model.uid}-ctx-err` : undefined}
+                  value={model.contextWindow}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_CONTEXT_WINDOW);
+                    const maxParsed = parseTokenShorthand(
+                      model.maxTokens,
+                      DEFAULT_MANUAL_MAX_TOKENS,
+                    );
+                    const clear: string[] = [];
+                    if (parsed.ok) {
+                      clear.push(ctxField);
+                      if (maxParsed.ok && maxParsed.value <= parsed.value) clear.push(maxField);
+                    }
+                    updateModelField(scope, model.uid, { contextWindow: value }, clear);
+                  }}
+                  onBlur={() => {
+                    const trimmed = model.contextWindow.trim();
+                    if (trimmed === "") return;
+                    const parsed = parseTokenShorthand(trimmed);
+                    if (parsed.ok) {
+                      const normalized = formatTokenEditable(parsed.value);
+                      if (normalized !== model.contextWindow) {
+                        updateModelField(scope, model.uid, { contextWindow: normalized });
+                      }
+                    }
+                  }}
+                />
+                <div className="mc-chip-row">
+                  <span className="mc-chip-row-label">快捷</span>
+                  {CONTEXT_WINDOW_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      className={`mc-cap-chip${model.contextWindow.trim().toUpperCase() === chip ? " is-active" : ""}`}
+                      onClick={() =>
+                        updateModelField(scope, model.uid, { contextWindow: chip }, [
+                          ctxField,
+                          maxField,
+                        ])
+                      }
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+                {ctxErr ? (
+                  <FieldError id={`${scope}-${model.uid}-ctx-err`} message={ctxErr} />
+                ) : (
+                  <p className="mc-field-hint mc-tnum">
+                    {formatExactTokenHint(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW)}
+                  </p>
+                )}
+              </div>
+
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-max`}>
+                  <span>最大输出 Token</span>
+                  <span className="mc-field-label-sub">支持 K / M，可留空</span>
+                </label>
+                <input
+                  id={`${scope}-${model.uid}-max`}
+                  className={`mc-input mc-input-sm mc-mono mc-tnum${maxErr ? " is-invalid" : ""}${draft.focusedField === maxField ? " is-focused-error" : ""}`}
+                  data-mc-scope={scope}
+                  data-mc-field={maxField}
+                  placeholder="留空默认 16K"
+                  aria-invalid={maxErr !== undefined}
+                  aria-describedby={maxErr ? `${scope}-${model.uid}-max-err` : undefined}
+                  value={model.maxTokens}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_MAX_TOKENS);
+                    const ctxParsed = parseTokenShorthand(
+                      model.contextWindow,
+                      DEFAULT_MANUAL_CONTEXT_WINDOW,
+                    );
+                    updateModelField(
+                      scope,
+                      model.uid,
+                      { maxTokens: value },
+                      parsed.ok && (!ctxParsed.ok || parsed.value <= ctxParsed.value)
+                        ? [maxField]
+                        : undefined,
+                    );
+                  }}
+                  onBlur={() => {
+                    const trimmed = model.maxTokens.trim();
+                    if (trimmed === "") return;
+                    const parsed = parseTokenShorthand(trimmed);
+                    if (parsed.ok) {
+                      const normalized = formatTokenEditable(parsed.value);
+                      if (normalized !== model.maxTokens) {
+                        updateModelField(scope, model.uid, { maxTokens: normalized });
+                      }
+                    }
+                  }}
+                />
+                <div className="mc-chip-row">
+                  <span className="mc-chip-row-label">快捷</span>
+                  {MAX_TOKENS_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      className={`mc-cap-chip${model.maxTokens.trim().toUpperCase() === chip ? " is-active" : ""}`}
+                      onClick={() =>
+                        updateModelField(scope, model.uid, { maxTokens: chip }, [maxField])
+                      }
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+                {maxErr ? (
+                  <FieldError id={`${scope}-${model.uid}-max-err`} message={maxErr} />
+                ) : (
+                  <p className="mc-field-hint mc-tnum">
+                    {formatExactTokenHint(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS)}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {showProtocolOverrideSelect && (
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-protocol`}>
+                  <span>模型接口协议</span>
+                  <span className="mc-field-label-sub">可选覆盖</span>
+                </label>
+                <select
+                  id={`${scope}-${model.uid}-protocol`}
+                  className="mc-select mc-select-sm"
+                  value={hasProtocolOverride && model.protocol !== undefined ? model.protocol : ""}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    const nextProtocol =
+                      nextValue !== "" &&
+                      isModelProviderProtocol(nextValue) &&
+                      nextValue !== draft.protocol
+                        ? nextValue
+                        : undefined;
+                    updateModelField(scope, model.uid, { protocol: nextProtocol });
+                  }}
+                >
+                  <option value="">
+                    沿用供应商协议（{modelProtocolOption(draft.protocol).label}）
+                  </option>
+                  {MODEL_PROTOCOL_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}（{option.endpointHint}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="mc-caps-row">
+              <div className="mc-caps-checks">
+                <label className="mc-check-label is-locked" title="文本输入默认支持">
+                  <input type="checkbox" checked disabled readOnly />
+                  <span>文本输入</span>
+                </label>
+                <label className="mc-check-label">
+                  <input
+                    type="checkbox"
+                    checked={model.supportsImages}
+                    onChange={(event) =>
+                      updateModelField(scope, model.uid, { supportsImages: event.target.checked })
+                    }
+                  />
+                  <span>图片输入</span>
+                </label>
+                <label className="mc-check-label">
+                  <input
+                    type="checkbox"
+                    checked={model.reasoning}
+                    onChange={(event) =>
+                      updateModelField(scope, model.uid, { reasoning: event.target.checked })
+                    }
+                  />
+                  <span>推理模型</span>
+                </label>
+              </div>
+              <button
+                type="button"
+                className={`mc-section-toggle is-subtle${priceOpen ? " is-open" : ""}`}
+                aria-expanded={priceOpen}
+                onClick={() =>
+                  updateDraftByScope(scope, (current) => ({
+                    ...current,
+                    pricingOpen: { ...current.pricingOpen, [model.uid]: !priceOpen },
+                  }))
+                }
+              >
+                <span className="mc-chev">
+                  <ChevronRightIcon />
+                </span>
+                <span>单价设置{model.pricingFromCatalog ? "（目录参考价）" : "（可选）"}</span>
+                {pricingErr !== undefined && <span className="mc-error-dot" title="单价填写有误" />}
+              </button>
+            </div>
+
+            {priceOpen && (
+              <div className="mc-pricing-subpanel">
+                <div className="mc-pricing-hint">
+                  <span>用于运行记录与数据运营的费用估算（每百万 Token）。</span>
+                  {model.pricingFromCatalog && (
+                    <span className="mc-tag mc-tag-brand">目录参考价 · 可修改</span>
+                  )}
+                </div>
+                <div className="mc-form-grid-4">
+                  <div className="mc-field">
+                    <label
+                      className="mc-field-label is-subtle"
+                      htmlFor={`${scope}-${model.uid}-cur`}
+                    >
+                      币种
+                    </label>
+                    <input
+                      id={`${scope}-${model.uid}-cur`}
+                      className={`mc-input mc-input-sm mc-mono${draft.errors[curField] ? " is-invalid" : ""}`}
+                      data-mc-scope={scope}
+                      data-mc-field={curField}
+                      maxLength={3}
+                      value={model.currency}
+                      onChange={(event) => {
+                        const value = event.target.value.toUpperCase();
+                        updateModelField(
+                          scope,
+                          model.uid,
+                          { currency: value, pricingFromCatalog: false },
+                          /^[A-Z]{3}$/u.test(value.trim()) ? [curField] : undefined,
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="mc-field">
+                    <label
+                      className="mc-field-label is-subtle"
+                      htmlFor={`${scope}-${model.uid}-in`}
+                    >
+                      输入单价
+                    </label>
+                    <input
+                      id={`${scope}-${model.uid}-in`}
+                      className={`mc-input mc-input-sm mc-mono mc-tnum${draft.errors[inputPriceField] ? " is-invalid" : ""}`}
+                      data-mc-scope={scope}
+                      data-mc-field={inputPriceField}
+                      inputMode="decimal"
+                      placeholder="—"
+                      value={model.inputPrice}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        updateModelField(
+                          scope,
+                          model.uid,
+                          { inputPrice: value, pricingFromCatalog: false },
+                          validatePriceInput(value, "输入单价") === undefined
+                            ? [inputPriceField]
+                            : undefined,
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="mc-field">
+                    <label
+                      className="mc-field-label is-subtle"
+                      htmlFor={`${scope}-${model.uid}-out`}
+                    >
+                      输出单价
+                    </label>
+                    <input
+                      id={`${scope}-${model.uid}-out`}
+                      className={`mc-input mc-input-sm mc-mono mc-tnum${draft.errors[outputPriceField] ? " is-invalid" : ""}`}
+                      data-mc-scope={scope}
+                      data-mc-field={outputPriceField}
+                      inputMode="decimal"
+                      placeholder="—"
+                      value={model.outputPrice}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        updateModelField(
+                          scope,
+                          model.uid,
+                          { outputPrice: value, pricingFromCatalog: false },
+                          validatePriceInput(value, "输出单价") === undefined
+                            ? [outputPriceField]
+                            : undefined,
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="mc-field">
+                    <label
+                      className="mc-field-label is-subtle"
+                      htmlFor={`${scope}-${model.uid}-cache`}
+                    >
+                      缓存读取
+                    </label>
+                    <input
+                      id={`${scope}-${model.uid}-cache`}
+                      className={`mc-input mc-input-sm mc-mono mc-tnum${draft.errors[cachePriceField] ? " is-invalid" : ""}`}
+                      data-mc-scope={scope}
+                      data-mc-field={cachePriceField}
+                      inputMode="decimal"
+                      placeholder="—"
+                      value={model.cacheReadPrice}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        updateModelField(
+                          scope,
+                          model.uid,
+                          { cacheReadPrice: value, pricingFromCatalog: false },
+                          validatePriceInput(value, "缓存读取单价") === undefined
+                            ? [cachePriceField]
+                            : undefined,
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+                <FieldError message={pricingErr} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderApiKeyField = (draft: ProviderDraft, scope: DraftScope) => {
+    const err = draft.errors.apiKey;
+    const keyRequired = draft.isNew || !draft.credentialConfigured;
+    if (!draft.isNew && draft.credentialConfigured && !draft.replacingKey) {
+      return (
+        <div className="mc-field">
+          <div className="mc-field-label">
+            <span>API Key</span>
+            <span className="mc-field-label-sub">已加密保存，不回显明文</span>
+          </div>
+          <div className="mc-secret-masked-row">
+            <span className="mc-secret-masked-value">
+              <LockIcon />
+              <span>已加密保存（••••••••）</span>
+            </span>
+            <button
+              type="button"
+              className="mc-btn mc-btn-xs mc-btn-ghost"
+              onClick={() => {
+                updateDraftByScope(scope, (current) => ({
+                  ...current,
+                  replacingKey: true,
+                  apiKeyInput: "",
+                }));
+                setPendingFocus({ scope, field: "apiKey" });
+              }}
+            >
+              更换
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mc-field">
+        <label className="mc-field-label" htmlFor={`${scope}-apiKey`}>
+          <span>API Key {keyRequired && <span className="mc-req">*</span>}</span>
+          {!draft.isNew && draft.credentialConfigured && (
+            <button
+              type="button"
+              className="mc-text-link-btn"
+              onClick={() =>
+                updateDraftByScope(scope, (current) => {
+                  const nextErrors = { ...current.errors };
+                  delete nextErrors.apiKey;
+                  return {
+                    ...current,
+                    replacingKey: false,
+                    apiKeyInput: "",
+                    errors: nextErrors,
+                  };
+                })
+              }
+            >
+              保留原密钥
+            </button>
+          )}
+        </label>
+        <div className="mc-secret-input-wrap">
+          <input
+            id={`${scope}-apiKey`}
+            type={draft.showKey ? "text" : "password"}
+            autoComplete="new-password"
+            spellCheck={false}
+            maxLength={8192}
+            className={`mc-input${err ? " is-invalid" : ""}${draft.focusedField === "apiKey" ? " is-focused-error" : ""}`}
+            data-mc-scope={scope}
+            data-mc-field="apiKey"
+            aria-invalid={err !== undefined}
+            aria-describedby={err ? `${scope}-apiKey-err` : undefined}
+            placeholder={
+              keyRequired
+                ? "粘贴此供应商的 API Key（自动去除首尾空白）"
+                : "输入新 API Key 以替换，留空则继续使用原密钥"
+            }
+            value={draft.apiKeyInput}
+            onChange={(event) => {
+              const value = event.target.value;
+              updateDraftByScope(scope, (current) => {
+                if (
+                  current.errors.apiKey !== undefined &&
+                  validateApiKeyInput(value, keyRequired).ok
+                ) {
+                  const nextErrors: Record<string, string> = { ...current.errors };
+                  delete nextErrors.apiKey;
+                  return { ...current, apiKeyInput: value, errors: nextErrors };
+                }
+                return { ...current, apiKeyInput: value };
+              });
+            }}
+            onBlur={() => {
+              const trimmed = draft.apiKeyInput.trim();
+              if (trimmed !== draft.apiKeyInput) {
+                updateDraftByScope(scope, (current) => ({ ...current, apiKeyInput: trimmed }));
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="mc-secret-eye-btn"
+            aria-label={draft.showKey ? "隐藏 API Key" : "显示 API Key"}
+            title={draft.showKey ? "隐藏" : "显示"}
+            onClick={() =>
+              updateDraftByScope(scope, (current) => ({ ...current, showKey: !current.showKey }))
+            }
+          >
+            {draft.showKey ? <EyeOffIcon /> : <EyeIcon />}
+          </button>
+        </div>
+        {err ? (
+          <FieldError id={`${scope}-apiKey-err`} message={err} />
+        ) : (
+          <p className="mc-field-hint">密钥经服务端加密存入数据库，保存后不回显明文。</p>
+        )}
+      </div>
+    );
+  };
+
+  const renderEditorForm = (
+    draft: ProviderDraft,
+    scope: DraftScope,
+    options: {
+      readonly showHeader?: boolean;
+      readonly firstRun?: boolean;
+      readonly backToCatalog?: boolean;
+      readonly savedRevision?: ModelProviderRevisionDto;
+    } = {},
+  ) => {
+    const catMeta = draft.catalogId === undefined ? undefined : catalogById.get(draft.catalogId);
+    const isLargeCatalog = (catMeta?.modelCount ?? 0) > LARGE_CATALOG_THRESHOLD;
+    const loadedCatModels =
+      draft.catalogId === undefined ? undefined : catalogModelsByProvider[draft.catalogId];
+    const currentModelIds = new Set(draft.models.map((item) => item.id.trim()));
+    const hasUnaddedCatalogModels =
+      catMeta !== undefined &&
+      (isLargeCatalog ||
+        (loadedCatModels === undefined
+          ? draft.models.length < catMeta.modelCount
+          : loadedCatModels.some((item) => !currentModelIds.has(item.id))));
+
+    const modelErr = hasModelSectionError(draft.errors);
+    const advErr = hasAdvancedError(draft);
+    const enabledCount = draft.models.filter((item) => item.enabled).length;
+    const hasPricingFromCatalog = draft.models.some((item) => item.pricingFromCatalog);
+    const firstEnabledModel = draft.models.find((item) => item.enabled);
+    const firstEnabledLabel =
+      firstEnabledModel?.name.trim() || firstEnabledModel?.id.trim() || "首个启用模型";
+    const isEditingActiveProvider =
+      !draft.isNew && activeModel?.configuration.providerKey === draft.providerKey;
+    const isSaving = savingScope === scope;
+    const isTesting = !draft.isNew && testingKeys.has(draft.providerKey);
+
+    const modelMetaText =
+      draft.models.length === 0
+        ? catalogBusy && !draft.isCustom
+          ? "正在读取目录…"
+          : "尚未添加"
+        : draft.isNew && hasPricingFromCatalog
+          ? `${draft.models.length} 个，保存后全部可用 · 已带入目录能力与 USD 参考价`
+          : enabledCount === draft.models.length
+            ? `${draft.models.length} 个已启用`
+            : `${enabledCount} / ${draft.models.length} 个已启用`;
+
+    const advPreview =
+      draft.baseUrl.trim() !== ""
+        ? `显示名称、接口地址 ${draft.baseUrl.trim()}`
+        : "显示名称、接口地址（待填写）";
+
+    return (
+      <form noValidate onSubmit={(event) => void handleSaveDraft(scope, event)}>
+        <div className="mc-editor-body">
+          {options.showHeader !== false && (
+            <div className="mc-editor-head">
+              <div className="mc-editor-head-left">
+                <span
+                  className={`mc-provider-avatar ${providerAvatarClass(draft.providerKey, draft.isCustom)}`}
+                >
+                  {providerMark(draft.displayName, draft.isCustom ? "自" : "P")}
+                </span>
+                <h2>
+                  <span>{draft.displayName.trim() || "自定义接口"}</span>
+                  {draft.providerKey !== "" && (
+                    <span className="mc-provider-key-label">{draft.providerKey}</span>
+                  )}
+                </h2>
+                {options.firstRun && <span className="mc-tag mc-tag-brand">首次推荐</span>}
+                {draft.isCustom && <span className="mc-tag mc-tag-muted">自定义</span>}
+              </div>
+              {options.backToCatalog ? (
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-xs mc-btn-ghost"
+                  onClick={() => setCatalogDraft(undefined)}
+                >
+                  重选供应商
+                </button>
+              ) : !options.firstRun ? (
+                <button
+                  type="button"
+                  className="mc-icon-btn"
+                  aria-label="收起卡片"
+                  title="收起"
+                  onClick={() => {
+                    setEditingKey(undefined);
+                    setEditDraft(undefined);
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              ) : null}
+            </div>
+          )}
+
+          {draft.banner !== undefined && (
+            <div
+              className={`mc-inline-alert ${draft.banner.kind === "warning" ? "is-warning" : "is-error"}`}
+              role="alert"
+            >
+              <div className="mc-inline-alert-lead">
+                <AlertCircleIcon />
+                <div>
+                  <strong>{draft.banner.title}</strong>
+                  <p>{draft.banner.detail}</p>
+                </div>
+              </div>
+              {draft.banner.showReload ? (
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-xs"
+                  disabled={refreshing}
+                  onClick={() => void handleReloadCard(scope)}
+                >
+                  {refreshing ? "刷新中…" : "刷新此卡片"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-xs"
+                  onClick={() =>
+                    updateDraftByScope(scope, (current) => ({ ...current, banner: undefined }))
+                  }
+                >
+                  关闭
+                </button>
+              )}
+            </div>
+          )}
+
+          {draft.isCustom && (
+            <>
+              <div className="mc-form-grid-2">
+                <div className="mc-field">
+                  <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
+                    <span>
+                      显示名称 <span className="mc-req">*</span>
+                    </span>
+                  </label>
+                  <input
+                    id={`${scope}-displayName`}
+                    className={`mc-input${draft.errors.displayName ? " is-invalid" : ""}${draft.focusedField === "displayName" ? " is-focused-error" : ""}`}
+                    data-mc-scope={scope}
+                    data-mc-field="displayName"
+                    maxLength={120}
+                    placeholder="例如 公司中转站"
+                    aria-invalid={draft.errors.displayName !== undefined}
+                    value={draft.displayName}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      updateDraftByScope(scope, (current) => {
+                        if (current.errors.displayName !== undefined && value.trim() !== "") {
+                          const nextErrors: Record<string, string> = { ...current.errors };
+                          delete nextErrors.displayName;
+                          return { ...current, displayName: value, errors: nextErrors };
+                        }
+                        return { ...current, displayName: value };
+                      });
+                    }}
+                  />
+                  <FieldError message={draft.errors.displayName} />
+                </div>
+
+                <div className="mc-field">
+                  <label className="mc-field-label" htmlFor={`${scope}-protocol`}>
+                    <span>接口协议</span>
+                    <span className="mc-field-label-sub">原生多协议</span>
+                  </label>
+                  <select
+                    id={`${scope}-protocol`}
+                    className="mc-select"
+                    value={draft.protocol}
+                    onChange={(event) => {
+                      const rawProtocol = event.target.value;
+                      if (!isModelProviderProtocol(rawProtocol)) return;
+                      updateDraftByScope(scope, (current) => ({
+                        ...current,
+                        protocol: rawProtocol,
+                        models: current.models.map((row) =>
+                          row.protocol === rawProtocol ? { ...row, protocol: undefined } : row,
+                        ),
+                      }));
+                    }}
+                  >
+                    {MODEL_PROTOCOL_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}（{option.endpointHint}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="mc-field">
+                <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
+                  <span>
+                    接口地址（Base URL） <span className="mc-req">*</span>
+                  </span>
+                </label>
+                <input
+                  id={`${scope}-baseUrl`}
+                  type="url"
+                  className={`mc-input mc-mono${draft.errors.baseUrl ? " is-invalid" : ""}${draft.focusedField === "baseUrl" ? " is-focused-error" : ""}`}
+                  data-mc-scope={scope}
+                  data-mc-field="baseUrl"
+                  maxLength={2048}
+                  placeholder={modelProtocolOption(draft.protocol).baseUrlPlaceholder}
+                  aria-invalid={draft.errors.baseUrl !== undefined}
+                  value={draft.baseUrl}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateDraftByScope(scope, (current) => {
+                      if (current.errors.baseUrl !== undefined && validateBaseUrlInput(value).ok) {
+                        const nextErrors: Record<string, string> = { ...current.errors };
+                        delete nextErrors.baseUrl;
+                        return { ...current, baseUrl: value, errors: nextErrors };
+                      }
+                      return { ...current, baseUrl: value };
+                    });
+                  }}
+                />
+                {draft.errors.baseUrl ? (
+                  <FieldError message={draft.errors.baseUrl} />
+                ) : (
+                  <p className="mc-field-hint">{modelProtocolOption(draft.protocol).baseUrlHint}</p>
+                )}
+              </div>
+            </>
+          )}
+
+          {renderApiKeyField(draft, scope)}
+
+          <hr className="mc-card-divider" />
+
+          <div className="mc-section-block">
+            <div className="mc-section-bar">
+              <button
+                type="button"
+                className={`mc-section-toggle${draft.modelsOpen ? " is-open" : ""}`}
+                aria-expanded={draft.modelsOpen}
+                onClick={() =>
+                  updateDraftByScope(scope, (current) => ({
+                    ...current,
+                    modelsOpen: !current.modelsOpen,
+                  }))
+                }
+              >
+                <span className="mc-chev">
+                  <ChevronRightIcon />
+                </span>
+                <span>模型</span>
+                <span className="mc-section-toggle-meta">{modelMetaText}</span>
+                {modelErr && <span className="mc-error-dot" title="模型区存在填写错误" />}
+              </button>
+              <div className="mc-section-actions">
+                {draft.isCustom ? (
+                  <button
+                    type="button"
+                    className="mc-btn mc-btn-sm"
+                    disabled={discoverBusy || isSaving}
+                    onClick={() => void handleDiscoverModels(scope)}
+                  >
+                    {discoverBusy ? <LoaderIcon /> : <DownloadIcon />}
+                    <span>{discoverBusy ? "正在获取…" : "获取可用模型"}</span>
+                  </button>
+                ) : hasUnaddedCatalogModels ? (
+                  <button
+                    type="button"
+                    className="mc-btn mc-btn-sm"
+                    disabled={catalogBusy || isSaving}
+                    onClick={() => void handleOpenCatalogPicker(scope)}
+                  >
+                    {catalogBusy ? <LoaderIcon /> : <SearchIcon />}
+                    <span>
+                      {isLargeCatalog ? `从目录勾选（${catMeta.modelCount}）` : "从目录补充"}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {draft.discoverError !== undefined && (
+              <div className="mc-inline-alert is-error" role="alert">
+                <div className="mc-inline-alert-lead">
+                  <AlertCircleIcon />
+                  <div>
+                    <strong>{draft.discoverError.title}</strong>
+                    <p>{draft.discoverError.detail}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-xs"
+                  onClick={() =>
+                    updateDraftByScope(scope, (current) => ({
+                      ...current,
+                      discoverError: undefined,
+                    }))
+                  }
+                >
+                  关闭
+                </button>
+              </div>
+            )}
+
+            {draft.modelsOpen && (
+              <>
+                {draft.models.length === 0 ? (
+                  <div
+                    className={`mc-models-empty-box${draft.errors.models ? " is-invalid" : ""}`}
+                    role={draft.errors.models ? "alert" : undefined}
+                  >
+                    {draft.errors.models ??
+                      (draft.isCustom
+                        ? "暂无模型。可点右上角「获取可用模型」自动拉取勾选，或点下方「手动添加模型」。"
+                        : catalogBusy
+                          ? "正在读取内置模型目录…"
+                          : "暂无模型，可点击下方「添加模型」手动填写。")}
+                  </div>
+                ) : (
+                  <>
+                    <div className="mc-model-rows">
+                      {draft.models.map((model, index) =>
+                        renderModelRow(draft, model, index, scope),
+                      )}
+                    </div>
+                    <FieldError message={draft.errors.models} />
+                  </>
+                )}
+                <div className="mc-add-row-toolbar">
+                  <button
+                    type="button"
+                    className="mc-btn mc-btn-sm"
+                    disabled={draft.models.length >= MAX_PROVIDER_MODELS || isSaving}
+                    onClick={() => {
+                      const row = blankManualModelRow();
+                      updateDraftByScope(scope, (current) => {
+                        const nextErrors = { ...current.errors };
+                        delete nextErrors.models;
+                        return {
+                          ...current,
+                          models: [...current.models, row],
+                          modelsOpen: true,
+                          expandedRows: { ...current.expandedRows, [row.uid]: true },
+                          errors: nextErrors,
+                        };
+                      });
+                      setPendingFocus({ scope, field: `model:${row.uid}:id` });
+                    }}
+                  >
+                    <PlusIcon />
+                    <span>{draft.isCustom ? "手动添加模型" : "添加模型"}</span>
+                  </button>
+                  {draft.isCustom && (
+                    <span className="mc-field-hint">
+                      手工添加时上下文与最大输出可留空，保存时默认使用 128K / 16K。
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {!draft.isCustom && (
+            <>
+              <hr className="mc-card-divider" />
+              <div className="mc-section-block">
+                <div className="mc-section-bar">
+                  <button
+                    type="button"
+                    className={`mc-section-toggle${draft.advancedOpen ? " is-open" : ""}`}
+                    aria-expanded={draft.advancedOpen}
+                    onClick={() =>
+                      updateDraftByScope(scope, (current) => ({
+                        ...current,
+                        advancedOpen: !current.advancedOpen,
+                      }))
+                    }
+                  >
+                    <span className="mc-chev">
+                      <ChevronRightIcon />
+                    </span>
+                    <span>高级设置</span>
+                    {!draft.advancedOpen && (
+                      <span className="mc-section-toggle-meta">{advPreview}</span>
+                    )}
+                    {advErr && <span className="mc-error-dot" title="高级设置存在填写错误" />}
+                  </button>
+                </div>
+
+                {draft.advancedOpen && (
+                  <div className={`mc-advanced-panel${advErr ? " has-error" : ""}`}>
+                    <div className="mc-form-grid-2">
+                      <div className="mc-field">
+                        <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
+                          <span>
+                            显示名称 <span className="mc-req">*</span>
+                          </span>
+                        </label>
+                        <input
+                          id={`${scope}-displayName`}
+                          className={`mc-input mc-input-sm${draft.errors.displayName ? " is-invalid" : ""}${draft.focusedField === "displayName" ? " is-focused-error" : ""}`}
+                          data-mc-scope={scope}
+                          data-mc-field="displayName"
+                          maxLength={120}
+                          aria-invalid={draft.errors.displayName !== undefined}
+                          value={draft.displayName}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            updateDraftByScope(scope, (current) => {
+                              if (current.errors.displayName !== undefined && value.trim() !== "") {
+                                const nextErrors: Record<string, string> = { ...current.errors };
+                                delete nextErrors.displayName;
+                                return { ...current, displayName: value, errors: nextErrors };
+                              }
+                              return { ...current, displayName: value };
+                            });
+                          }}
+                        />
+                        <FieldError message={draft.errors.displayName} />
+                      </div>
+                      <div className="mc-field">
+                        <label className="mc-field-label" htmlFor={`${scope}-providerKey`}>
+                          <span>供应商标识</span>
+                          <span className="mc-field-label-sub">只读</span>
+                        </label>
+                        <input
+                          id={`${scope}-providerKey`}
+                          className="mc-input mc-input-sm mc-mono"
+                          readOnly
+                          value={draft.providerKey}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mc-field">
+                      <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
+                        <span>
+                          接口地址（Base URL） <span className="mc-req">*</span>
+                        </span>
+                      </label>
+                      <input
+                        id={`${scope}-baseUrl`}
+                        type="url"
+                        className={`mc-input mc-input-sm mc-mono${draft.errors.baseUrl ? " is-invalid" : ""}${draft.focusedField === "baseUrl" ? " is-focused-error" : ""}`}
+                        data-mc-scope={scope}
+                        data-mc-field="baseUrl"
+                        maxLength={2048}
+                        placeholder={
+                          draft.templateBaseUrlPlaceholder ?? "https://api.example.com/v1"
+                        }
+                        aria-invalid={draft.errors.baseUrl !== undefined}
+                        value={draft.baseUrl}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          updateDraftByScope(scope, (current) => {
+                            if (
+                              current.errors.baseUrl !== undefined &&
+                              validateBaseUrlInput(value).ok
+                            ) {
+                              const nextErrors: Record<string, string> = { ...current.errors };
+                              delete nextErrors.baseUrl;
+                              return { ...current, baseUrl: value, errors: nextErrors };
+                            }
+                            return { ...current, baseUrl: value };
+                          });
+                        }}
+                      />
+                      {draft.errors.baseUrl ? (
+                        <FieldError message={draft.errors.baseUrl} />
+                      ) : (
+                        <p className="mc-field-hint">
+                          {draft.templateBaseUrlHint ??
+                            "默认使用官方地址；如需走企业代理可在此覆写。"}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mc-field">
+                      <div className="mc-field-label">
+                        <span>接口协议</span>
+                        <span className="mc-field-label-sub">
+                          {(catMeta?.protocols.length ?? 0) > 1
+                            ? "混合协议目录 · 模型行可单独覆盖"
+                            : "由目录自动带出"}
+                        </span>
+                      </div>
+                      <div className="mc-protocol-pill">
+                        <span>{modelProtocolOption(draft.protocol).label}</span>
+                        <span className="mc-mono">
+                          {modelProtocolOption(draft.protocol).endpointHint}
+                        </span>
+                      </div>
+                      {catMeta !== undefined && catMeta.protocols.length > 1 && (
+                        <p className="mc-field-hint">
+                          目录包含协议：
+                          {catMeta.protocols
+                            .map((protocol) => modelProtocolOption(protocol).label)
+                            .join("、")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="mc-editor-foot">
+          <div className="mc-editor-foot-left">
+            {!draft.isNew ? (
+              <span>
+                {isEditingActiveProvider
+                  ? "保存即生效，将同步更新当前平台默认"
+                  : "保存即生效，不影响当前平台默认"}
+              </span>
+            ) : options.firstRun || providers.length === 0 ? (
+              <span>保存后立即生效，并自动将 {firstEnabledLabel} 设为平台默认。</span>
+            ) : (
+              <label className="mc-check-label is-compact">
+                <input
+                  type="checkbox"
+                  checked={draft.setAsDefault}
+                  onChange={(event) =>
+                    updateDraftByScope(scope, (current) => ({
+                      ...current,
+                      setAsDefault: event.target.checked,
+                    }))
+                  }
+                />
+                <span>保存后将首个启用模型设为平台默认</span>
+              </label>
+            )}
+          </div>
+          <div className="mc-editor-foot-right">
+            {!draft.isNew && options.savedRevision !== undefined && (
+              <button
+                type="button"
+                className="mc-btn mc-btn-sm"
+                disabled={isTesting || isSaving}
+                onClick={() => {
+                  if (options.savedRevision !== undefined) {
+                    void handleTestProvider(options.savedRevision);
+                  }
+                }}
+              >
+                {isTesting && <LoaderIcon />}
+                <span>{isTesting ? "测试中…" : "测试连接"}</span>
+              </button>
+            )}
+            {!options.firstRun && (
+              <button
+                type="button"
+                className="mc-btn mc-btn-sm"
+                disabled={isSaving}
+                onClick={() => {
+                  if (scope === "edit") {
+                    setEditingKey(undefined);
+                    setEditDraft(undefined);
+                  } else {
+                    handleCancelAdd();
+                  }
+                }}
+              >
+                取消
+              </button>
+            )}
+            <button
+              type="submit"
+              className="mc-btn mc-btn-sm mc-btn-primary"
+              disabled={
+                isSaving || overview === undefined || (catalogBusy && draft.models.length === 0)
+              }
+            >
+              {isSaving ? "正在保存…" : "保存"}
+            </button>
+          </div>
+        </div>
+      </form>
+    );
+  };
+
+  const renderCollapsedProvider = (revision: ModelProviderRevisionDto) => {
+    const config = revision.configuration;
+    const providerKey = config.providerKey;
+    const sensitive = isSecretLikeProviderKey(providerKey);
+    const isCustom = !catalogById.has(providerKey);
+    const isDefaultProvider = activeModel?.configuration.providerKey === providerKey;
+    const enabledCount = config.models.filter((item) => item.enabled).length;
+    const isTesting = testingKeys.has(providerKey);
+    const localSuccess = localProbeSuccesses[providerKey];
+    const hasFreshLocalSuccess =
+      localSuccess !== undefined &&
+      localSuccess.revision === revision.revision &&
+      revision.probeStatus !== "failed";
+    const localFailure = localProbeFailures[providerKey];
+    const hasFreshLocalFailure =
+      localFailure !== undefined &&
+      localFailure.revision === revision.revision &&
+      revision.probeStatus !== "healthy";
+    const effectiveProbeStatus = hasFreshLocalFailure
+      ? "failed"
+      : hasFreshLocalSuccess
+        ? "healthy"
+        : revision.probeStatus;
+    const failedDetail = hasFreshLocalFailure
+      ? stripDefaultModelPrefix(localFailure.detail, "测试失败")
+      : undefined;
+    const isFailed = !isTesting && effectiveProbeStatus === "failed";
+
+    const probeNode = isTesting ? (
+      <span className="mc-probe-inline is-testing">
+        <LoaderIcon />
+        <span>正在测试连接…</span>
+      </span>
+    ) : effectiveProbeStatus === "healthy" ? (
+      <span className="mc-probe-inline is-healthy mc-tnum">
+        <CheckIcon />
+        <span>{hasFreshLocalSuccess ? localSuccess.detail : "测试通过"}</span>
+      </span>
+    ) : effectiveProbeStatus === "failed" ? (
+      <span className="mc-probe-inline is-failed" role="alert">
+        <AlertCircleIcon />
+        <span>{failedDetail ? `测试失败 · ${failedDetail}` : "上次测试失败"}</span>
+      </span>
+    ) : (
+      <span className="mc-probe-inline is-untested">未测试</span>
+    );
+
+    const modelCountLabel =
+      enabledCount === config.models.length
+        ? `${enabledCount} 个模型`
+        : `${enabledCount}/${config.models.length} 个已启用`;
+
+    return (
+      <article
+        key={providerKey}
+        className={`mc-provider-card is-collapsed${isFailed ? " has-card-error" : ""}`}
+      >
+        <div className="mc-provider-summary">
+          <button
+            type="button"
+            className={`mc-provider-summary-main${sensitive ? " is-disabled" : ""}`}
+            disabled={sensitive}
+            aria-label={`编辑 ${config.displayName}`}
+            onClick={() => handleOpenEdit(revision)}
+          >
+            <span className={`mc-provider-avatar ${providerAvatarClass(providerKey, isCustom)}`}>
+              {providerMark(config.displayName, isCustom ? "自" : "P")}
+            </span>
+            <span className="mc-provider-identity">
+              <span className="mc-provider-title-row">
+                <strong>{config.displayName}</strong>
+                {isCustom && <span className="mc-tag mc-tag-muted">自定义</span>}
+                {isDefaultProvider && <span className="mc-tag mc-tag-brand">含平台默认</span>}
+                {sensitive && <span className="mc-tag mc-tag-warning">疑似密钥 · 已隔离</span>}
+              </span>
+              <span className="mc-provider-subline">
+                <span className="mc-mono">{hostnameOf(config.baseUrl)}</span>
+                <span className="mc-sep">·</span>
+                <span className="mc-tnum mc-key-summary">
+                  <span
+                    className={`mc-status-dot${isFailed ? " is-error" : config.credentialConfigured ? "" : " is-muted"}`}
+                  />
+                  {config.credentialConfigured ? "已配置 Key" : "未配置 Key"} · {modelCountLabel}
+                </span>
+                {!isFailed && (
+                  <>
+                    <span className="mc-sep">·</span>
+                    {probeNode}
+                  </>
+                )}
+              </span>
+              {isFailed && <span className="mc-provider-probe-row">{probeNode}</span>}
+            </span>
+          </button>
+          <div className="mc-provider-summary-actions">
+            <button
+              type="button"
+              className="mc-btn mc-btn-sm mc-btn-ghost"
+              disabled={isTesting || sensitive}
+              onClick={() => void handleTestProvider(revision)}
+            >
+              {isTesting ? "测试中…" : isFailed ? "重新测试" : "测试连接"}
+            </button>
+            <button
+              type="button"
+              className="mc-btn mc-btn-sm"
+              disabled={sensitive}
+              onClick={() => handleOpenEdit(revision)}
+            >
+              编辑
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const filteredCatalogProviders = useMemo(() => {
+    const query = catalogSearch.trim().toLocaleLowerCase("en-US");
+    if (query === "") return sortedCatalogProviders;
+    return sortedCatalogProviders.filter(
+      (provider) =>
+        provider.displayName.toLocaleLowerCase("en-US").includes(query) ||
+        provider.providerId.toLocaleLowerCase("en-US").includes(query),
+    );
+  }, [catalogSearch, sortedCatalogProviders]);
+
+  const renderAddCard = () => (
+    <article
+      className={`mc-provider-card is-expanded${
+        (addTab === "catalog" && catalogDraft && Object.keys(catalogDraft.errors).length > 0) ||
+        (addTab === "custom" && Object.keys(customDraft.errors).length > 0)
+          ? " has-card-error"
+          : ""
+      }`}
+    >
+      <div
+        className={`mc-editor-body${addTab === "catalog" && catalogDraft === undefined ? "" : " is-tab-header-only"}`}
+      >
+        <div className="mc-editor-head">
+          <div className="mc-segmented" role="tablist" aria-label="添加方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addTab === "catalog"}
+              className={`mc-segmented-btn${addTab === "catalog" ? " is-active" : ""}`}
+              disabled={discoverBusy || savingScope !== undefined}
+              onClick={() => setAddTab("catalog")}
+            >
+              内置供应商目录
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addTab === "custom"}
+              className={`mc-segmented-btn${addTab === "custom" ? " is-active" : ""}`}
+              disabled={discoverBusy || savingScope !== undefined}
+              onClick={() => setAddTab("custom")}
+            >
+              自定义模型 API
+            </button>
+          </div>
+          <button
+            type="button"
+            className="mc-icon-btn"
+            aria-label="关闭添加卡片"
+            title="取消"
+            onClick={handleCancelAdd}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+        <p className="mc-field-hint mc-tab-desc">
+          {addTab === "catalog"
+            ? "直接继承内置目录的接口协议、地址、上下文容量与 USD 参考单价；切换页签会保留已填草稿。"
+            : "连接中转站、公司网关或自建接口（支持 OpenAI、Anthropic、Gemini 原生协议）；切换页签会保留已填草稿。"}
+        </p>
+
+        {addTab === "catalog" && catalogDraft === undefined && (
+          <>
+            <div className="mc-search-input-wrap">
+              <SearchIcon />
+              <input
+                type="search"
+                className="mc-input mc-input-sm"
+                aria-label="搜索内置供应商"
+                placeholder={`搜索 ${sortedCatalogProviders.length} 个内置供应商（如 DeepSeek、OpenAI、Anthropic、Google、OpenRouter…）`}
+                value={catalogSearch}
+                onChange={(event) => setCatalogSearch(event.target.value)}
+              />
+            </div>
+            <div className="mc-catalog-grid">
+              {filteredCatalogProviders.length === 0 ? (
+                <div className="mc-models-empty-box mc-grid-full">
+                  没有匹配的内置供应商，可切换到「自定义模型 API」接入。
+                </div>
+              ) : (
+                filteredCatalogProviders.map((provider) => {
+                  const alreadyAdded = existingProviderKeys.has(provider.providerId);
+                  const needsUrl = hasTemplatePlaceholder(provider.baseUrl);
+                  const isLarge = provider.modelCount > LARGE_CATALOG_THRESHOLD;
+                  const isMixedProtocol = provider.protocols.length > 1;
+                  return (
+                    <button
+                      key={provider.providerId}
+                      type="button"
+                      className="mc-catalog-item"
+                      disabled={alreadyAdded || catalogBusy}
+                      onClick={() => void handlePickCatalogProvider(provider)}
+                    >
+                      <span
+                        className={`mc-catalog-item-mark ${providerAvatarClass(provider.providerId, false)}`}
+                      >
+                        {providerMark(provider.displayName)}
+                      </span>
+                      <span className="mc-catalog-item-copy">
+                        <strong>{provider.displayName}</strong>
+                        <small className="mc-tnum">
+                          {provider.modelCount} 个模型
+                          {needsUrl ? " · 需填地址" : ""}
+                          {isMixedProtocol ? " · 混合协议" : ""}
+                          {isLarge ? " · 按需勾选" : ""}
+                        </small>
+                      </span>
+                      {alreadyAdded && <span className="mc-tag mc-tag-muted">已添加</span>}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {addTab === "catalog" &&
+        catalogDraft !== undefined &&
+        renderEditorForm(catalogDraft, "add-catalog", {
+          showHeader: true,
+          backToCatalog: true,
+        })}
+      {addTab === "custom" &&
+        renderEditorForm(customDraft, "add-custom", {
+          showHeader: false,
+        })}
+    </article>
+  );
+
+  const renderModal = () => {
+    if (modal === undefined) return null;
+
+    const query = modal.search.trim().toLocaleLowerCase("en-US");
+    const visibleItems = modal.items.filter(
+      (item) =>
+        query === "" ||
+        item.id.toLocaleLowerCase("en-US").includes(query) ||
+        item.name.toLocaleLowerCase("en-US").includes(query),
+    );
+    const checkedCount = modal.items.filter((item) => item.checked).length;
+    const isDiscover = modal.kind === "discover";
+
+    return (
+      <div
+        className="mc-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mc-modal-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            setModal(undefined);
+            setPickerNotice(undefined);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setModal(undefined);
+            setPickerNotice(undefined);
+          }
+        }}
+      >
+        <div className="mc-modal-panel">
+          <div className="mc-modal-head">
+            <div>
+              <h3 id="mc-modal-title">
+                {isDiscover
+                  ? `选择可用模型（接口返回 ${modal.items.length} 个）`
+                  : `从 ${modal.displayName} 目录勾选模型（共 ${modal.totalCount} 个）`}
+              </h3>
+              <p className="mc-modal-subtitle">
+                {isDiscover
+                  ? `${formatDiscoverEndpointLabel(modal.baseUrl, modal.protocol)} · 仅更新草稿，点「保存」后生效`
+                  : "按需勾选要启用的模型，避免一次展开上百条表单"}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mc-icon-btn"
+              aria-label="关闭"
+              onClick={() => {
+                setModal(undefined);
+                setPickerNotice(undefined);
+              }}
+            >
+              <CloseIcon />
+            </button>
+          </div>
+          <div className="mc-modal-body">
+            <div className="mc-search-input-wrap">
+              <SearchIcon />
+              <input
+                type="search"
+                className="mc-input mc-input-sm"
+                aria-label="搜索模型 ID 或名称"
+                placeholder="搜索模型 ID 或名称…"
+                value={modal.search}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setModal((current) =>
+                    current === undefined ? current : { ...current, search: value },
+                  );
+                }}
+              />
+            </div>
+            <div className="mc-picker-toolbar">
+              <div className="mc-picker-toolbar-actions">
+                <button
+                  type="button"
+                  className="mc-text-link-btn"
+                  onClick={() => {
+                    const draft = getDraftByScope(modal.scope);
+                    const modalIds = new Set(modal.items.map((item) => item.id));
+                    const manualCount =
+                      draft?.models.filter(
+                        (row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()),
+                      ).length ?? 0;
+                    const maxSelectable = Math.max(0, MAX_PROVIDER_MODELS - manualCount);
+                    const visibleIds = new Set(visibleItems.map((item) => item.id));
+                    let selected = modal.items.filter((item) => item.checked).length;
+                    let truncated = false;
+                    const nextItems = modal.items.map((item) => {
+                      if (!visibleIds.has(item.id) || item.checked) return item;
+                      if (selected < maxSelectable) {
+                        selected += 1;
+                        return { ...item, checked: true };
+                      }
+                      truncated = true;
+                      return item;
+                    });
+                    setModal((current) =>
+                      current === undefined ? current : { ...current, items: nextItems },
+                    );
+                    setPickerNotice(
+                      truncated
+                        ? `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型，已按上限勾选前 ${maxSelectable} 个。`
+                        : undefined,
+                    );
+                  }}
+                >
+                  全选当前
+                </button>
+                <button
+                  type="button"
+                  className="mc-text-link-btn"
+                  onClick={() => {
+                    const visibleIds = new Set(visibleItems.map((item) => item.id));
+                    setModal((current) =>
+                      current === undefined
+                        ? current
+                        : {
+                            ...current,
+                            items: current.items.map((item) =>
+                              visibleIds.has(item.id) ? { ...item, checked: false } : item,
+                            ),
+                          },
+                    );
+                    setPickerNotice(undefined);
+                  }}
+                >
+                  取消全选
+                </button>
+              </div>
+              <span className="mc-tnum">
+                已选 <strong>{checkedCount}</strong> 个（当前展示 {visibleItems.length} 项）
+              </span>
+            </div>
+            {pickerNotice !== undefined && (
+              <p className="mc-field-hint is-warning" role="status">
+                {pickerNotice}
+              </p>
+            )}
+            <div className="mc-picker-list">
+              {visibleItems.length === 0 ? (
+                <div className="mc-picker-empty">没有匹配的模型</div>
+              ) : (
+                visibleItems.map((item) => {
+                  const capacityLabel =
+                    item.contextWindow !== undefined && item.maxTokens !== undefined
+                      ? `${formatTokenCompact(item.contextWindow)} / ${formatTokenCompact(item.maxTokens)}`
+                      : item.contextWindow !== undefined
+                        ? `${formatTokenCompact(item.contextWindow)} / 默认 16K`
+                        : item.maxTokens !== undefined
+                          ? `默认 128K / ${formatTokenCompact(item.maxTokens)}`
+                          : "未返回 · 默认 128K / 16K";
+                  const priceLabel =
+                    item.pricing?.inputPerMillion !== undefined
+                      ? `${formatPriceCompact(item.pricing.inputPerMillion, item.pricing.currency)} / M`
+                      : undefined;
+                  return (
+                    <label
+                      key={item.id}
+                      className={`mc-picker-row${item.checked ? " is-checked" : ""}`}
+                    >
+                      <span className="mc-picker-row-left">
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setModal((current) =>
+                              current === undefined
+                                ? current
+                                : {
+                                    ...current,
+                                    items: current.items.map((candidate) =>
+                                      candidate.id === item.id
+                                        ? { ...candidate, checked }
+                                        : candidate,
+                                    ),
+                                  },
+                            );
+                            setPickerNotice(undefined);
+                          }}
+                        />
+                        <span className="mc-picker-row-copy">
+                          <code>{item.id}</code>
+                          {item.name !== "" && item.name !== item.id && <small>{item.name}</small>}
+                          {item.protocol !== undefined && (
+                            <span className="mc-tag mc-tag-muted mc-picker-row-protocol">
+                              {modelProtocolOption(item.protocol).shortLabel}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="mc-picker-row-meta">
+                        <div>{capacityLabel}</div>
+                        {priceLabel !== undefined && (
+                          <div className="mc-picker-row-price">{priceLabel}</div>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+          <div className="mc-modal-foot">
+            <span className="mc-field-hint">
+              {isDiscover
+                ? "未返回容量的模型保存时自动套用 128K / 16K，也可展开微调。"
+                : "已自动带入内置目录能力与 USD 参考单价。"}
+            </span>
+            <div className="mc-modal-foot-actions">
+              <button
+                type="button"
+                className="mc-btn mc-btn-sm"
+                onClick={() => {
+                  setModal(undefined);
+                  setPickerNotice(undefined);
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="mc-btn mc-btn-sm mc-btn-primary"
+                disabled={checkedCount === 0}
+                onClick={handleApplyPicker}
+              >
+                {isDiscover ? `加入列表（${checkedCount}）` : `更新列表（${checkedCount}）`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="models-stage" ref={stageRef}>
+      <header className="mc-page-head">
+        <div>
+          <h1>模型服务</h1>
+          <p>
+            {isEmpty
+              ? "填入供应商的 API Key 并保存即可生效，新任务将立即使用所选模型。"
+              : "填入供应商的 API Key 并保存即可生效；所有已配供应商的启用模型均可被选用。"}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="mc-btn mc-btn-sm"
+          disabled={refreshing}
+          onClick={() => void handleRefresh()}
+        >
+          {refreshing ? <LoaderIcon /> : <RefreshIcon />}
+          <span>刷新</span>
+        </button>
+      </header>
+
+      {controlUnavailable ? (
+        <section className="mc-inline-alert is-warning" role="alert" aria-label="当前模型生效状态">
+          <div className="mc-inline-alert-lead">
+            <AlertCircleIcon />
+            <div>
+              <strong>无法确认当前实际使用的模型</strong>
+              <p>
+                控制服务不可用，暂时无法读取或保存模型配置。请检查部署网络与后台控制服务后重试。
+              </p>
+            </div>
+          </div>
+          <button type="button" className="mc-btn mc-btn-xs" onClick={() => void handleRefresh()}>
+            重试
+          </button>
+        </section>
+      ) : !revisionsLoaded ? (
+        <section className="mc-default-model-bar is-empty" aria-label="当前模型生效状态">
+          <LoaderIcon />
+          <span>正在读取当前模型配置…</span>
+        </section>
+      ) : providers.length === 0 ? (
+        <section className="mc-default-model-bar is-empty" aria-label="当前模型生效状态">
+          <InfoIcon />
+          <span>
+            当前尚未配置模型供应商。如部署环境已设 <code>MODEL_*</code>{" "}
+            环境变量，新任务将暂用部署配置。
+          </span>
+        </section>
+      ) : (
+        <section className="mc-default-model-bar" aria-label="平台默认模型">
+          <div className="mc-default-model-meta">
+            <strong>
+              <span>平台默认模型</span>
+              <span className="mc-tag mc-tag-success">即选即生效</span>
+            </strong>
+            <small className="mc-tnum">
+              新任务生效，进行中任务保持原模型 · 共 {providers.length} 个供应商、
+              {totalEnabledModels} 个启用模型
+            </small>
+          </div>
+          <div className="mc-default-model-control">
+            <select
+              className="mc-select"
+              aria-label="选择平台默认模型"
+              disabled={switchingDefault || overview === undefined || enabledGroups.length === 0}
+              value={activeDefaultOptionValue}
+              onChange={(event) => void handleSwitchPlatformDefault(event.target.value)}
+            >
+              {activeModel === undefined && (
+                <option value="">
+                  {enabledGroups.length === 0
+                    ? "请至少启用 1 个模型"
+                    : "选择平台默认模型（当前暂用部署配置）"}
+                </option>
+              )}
+              {activeModel !== undefined && !activeDefaultStillInLatest && (
+                <option value={activeDefaultOptionValue}>
+                  {activeModel.configuration.displayName} /{" "}
+                  {activeModel.configuration.defaultModelId}（当前默认）
+                </option>
+              )}
+              {enabledGroups.map((group) => (
+                <optgroup
+                  key={group.revision.configuration.providerKey}
+                  label={group.revision.configuration.displayName}
+                >
+                  {group.models.map((model) => {
+                    const optionValue = JSON.stringify([
+                      group.revision.configuration.providerKey,
+                      model.id,
+                    ]);
+                    return (
+                      <option key={optionValue} value={optionValue}>
+                        {group.revision.configuration.displayName} / {model.name || model.id}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+        </section>
+      )}
+
+      {queryError !== undefined && !controlUnavailable && (
+        <div className="mc-inline-alert is-error" role="alert">
+          <div className="mc-inline-alert-lead">
+            <AlertCircleIcon />
+            <div>
+              <strong>读取配置失败</strong>
+              <p>{queryError}</p>
+            </div>
+          </div>
+          <button type="button" className="mc-btn mc-btn-xs" onClick={onDismissQueryError}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {topBanner !== undefined && (
+        <div className="mc-inline-alert is-error" role="alert">
+          <div className="mc-inline-alert-lead">
+            <AlertCircleIcon />
+            <div>
+              <strong>{topBanner.title}</strong>
+              <p>{topBanner.detail}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mc-btn mc-btn-xs"
+            onClick={() => setTopBanner(undefined)}
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
+      <div className="mc-provider-stack">
+        {isEmpty && !firstRunDismissed && !adding && firstRunDraft !== undefined ? (
+          <article
+            className={`mc-provider-card is-expanded${Object.keys(firstRunDraft.errors).length > 0 ? " has-card-error" : ""}`}
+          >
+            {renderEditorForm(firstRunDraft, "edit", { firstRun: true })}
+          </article>
+        ) : (
+          providers.map((revision) => {
+            if (editingKey === revision.configuration.providerKey && editDraft !== undefined) {
+              return (
+                <article
+                  key={revision.configuration.providerKey}
+                  className={`mc-provider-card is-expanded${Object.keys(editDraft.errors).length > 0 ? " has-card-error" : ""}`}
+                >
+                  {renderEditorForm(editDraft, "edit", { savedRevision: revision })}
+                </article>
+              );
+            }
+            return renderCollapsedProvider(revision);
+          })
+        )}
+
+        {adding && renderAddCard()}
+      </div>
+
+      {!adding && (
+        <button type="button" className="mc-add-provider-btn" onClick={handleStartAdd}>
+          <PlusIcon />
+          <span>添加模型供应商</span>
+        </button>
+      )}
+
+      {renderModal()}
+
+      {toast !== undefined && (
+        <div className="mc-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -969,7 +969,7 @@ describe("后台 Agent 管理", () => {
     );
   });
 
-  it("保存所选已配置模型的完整固定引用，并可改回平台默认", async () => {
+  it("模型下拉仅列各供应商最新配置且隐藏内部版本号，并可保存固定引用或改回平台默认", async () => {
     const onSave = vi.fn(async () => undefined);
     const pinned = {
       mode: "pinned",
@@ -977,20 +977,29 @@ describe("后台 Agent 管理", () => {
       providerRevision: 2,
       modelId: "model-a",
     } as const;
+    const secondary = {
+      mode: "pinned",
+      providerKey: "backup",
+      providerRevision: 1,
+      modelId: "model-b",
+    } as const;
     const container = render(
       <AgentDefinitionEditor
         initial={current.content}
         defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={[]}
-        pinnedModelOptions={[{ ...pinned, providerRevision: 1 }, pinned]}
+        pinnedModelOptions={[{ ...pinned, providerRevision: 1 }, pinned, secondary]}
         saving={false}
         onSave={onSave}
         onCancel={vi.fn()}
       />,
     );
     const model = field<HTMLSelectElement>(container, "模型");
-    const choice = Array.from(model.options).find((option) => option.text.includes("版本 2"));
-    if (!choice) throw new Error("未找到固定模型版本");
+    const optionTexts = Array.from(model.options, (option) => option.text);
+    expect(optionTexts).toEqual(["跟随平台默认", "model-a · main", "model-b · backup"]);
+    expect(optionTexts.some((text) => text.includes("版本"))).toBe(false);
+    const choice = Array.from(model.options).find((option) => option.text === "model-a · main");
+    if (!choice) throw new Error("未找到固定模型选项");
     select(model, choice.value);
     select(field<HTMLSelectElement>(container, "长期记忆"), "disabled");
     act(() => button(container, "保存新草稿").click());
@@ -1009,6 +1018,44 @@ describe("后台 Agent 管理", () => {
       expect.objectContaining({ model: { mode: "platform_default" } }),
       "",
     );
+  });
+
+  it("已有 Agent 绑定旧供应商快照时不误报不可用，可保持旧快照或一键更新到最新", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const older = {
+      mode: "pinned",
+      providerKey: "main",
+      providerRevision: 1,
+      modelId: "model-a",
+    } as const;
+    const latest = { ...older, providerRevision: 2 } as const;
+    const container = render(
+      <AgentDefinitionEditor
+        initial={{ ...current.content, model: older }}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        builtinToolLimit={[]}
+        pinnedModelOptions={[latest]}
+        saving={false}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+    const model = field<HTMLSelectElement>(container, "模型");
+    expect(Array.from(model.options, (option) => option.text)).toEqual([
+      "跟随平台默认",
+      "model-a · main（当前沿用旧配置）",
+      "model-a · main",
+    ]);
+    expect(container.textContent).not.toContain("当前固定模型已不可用");
+    expect(container.textContent).not.toContain("版本 1");
+    act(() => button(container, "保存新草稿").click());
+    await settle();
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ model: older }), "");
+
+    act(() => button(container, "更新到最新").click());
+    act(() => button(container, "保存新草稿").click());
+    await settle();
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ model: latest }), "");
   });
 
   it("Skill 选择器搜索目录、默认最新版本并允许切换和移除", () => {

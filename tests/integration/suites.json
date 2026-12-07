@@ -52,7 +52,7 @@
             "历史默认 Agent Revision 校验原始摘要后忽略回复语言",
             "默认 Agent Revision 的工具配置跟随平台运行设置",
             "RunAgentSnapshot 只读解析精确的固定模型，不采用 active、默认条目或部署凭据",
-            "AgentDefinition 发布引用未激活的模型 Provider 版本时拒绝、保存草稿仍允许；并发激活须等待发布判定后再生效",
+            "AgentDefinition 发布可引用任意已保存且启用的模型 Provider，pinnedModelOptions 仅返回各供应商最新修订",
             "后台 Agent 管理拒绝草稿越权并验证停用和撤销",
             "AgentDefinition 用户端与品牌公开视图只允许 Runtime 读取，重复部署拒绝授权漂移",
             "AgentDefinition 用户端迁移移除旧范围限制，回退只恢复升级前的范围",

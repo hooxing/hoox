@@ -2,13 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AdminControlRepository,
   AdminControlService,
-  type AdminControlServiceError,
+  AdminControlServiceError,
   type ModelProviderConfiguration,
   normalizeMemoryProviderConfiguration,
   normalizeModelProviderConfiguration,
   normalizeRuntimeSettingsConfiguration,
   normalizeStoredMemoryProviderConfiguration,
   normalizeStoredModelProviderConfiguration,
+  ProviderProbeError,
+  redactProbeMessage,
 } from "./index.js";
 
 function modelConfiguration(
@@ -410,9 +412,119 @@ describe("后台控制面领域规则", () => {
         },
       ),
     ).rejects.toEqual(
-      expect.objectContaining<Partial<AdminControlServiceError>>({ code: "CONFLICT" }),
+      expect.objectContaining<Partial<AdminControlServiceError>>({
+        code: "CONFLICT",
+        detail: "压缩最大输出 Token（2048）超过当前默认模型「model-a」的最大输出上限（1024）",
+      }),
     );
     expect(published).toBe(false);
+  });
+
+  it("Provider 探针失败时透传脱敏后的真实原因并记录审计，不泄露密钥或未分类异常", async () => {
+    const rawSecret = "sk-live-secret-9876543210";
+    const recordedReasons: string[] = [];
+    const baseRevision = {
+      revision: 1,
+      versionToken: 1,
+      status: "draft" as const,
+      probeStatus: "untested" as const,
+      createdBy: "admin",
+      createdAt: "2026-08-19T00:00:00.000Z",
+      updatedAt: "2026-08-19T00:01:00.000Z",
+      configuration: modelConfiguration(),
+    };
+    const makeService = (probeModel: () => Promise<void>) =>
+      new AdminControlService(
+        {
+          resolveRole: async () => "operator",
+          resolveModelCredential: async () => rawSecret,
+          listModelProviders: async () => [],
+          listMemoryProviders: async () => [],
+          listRuntimeSettings: async () => [],
+          getActiveRuntimeSettings: async () => undefined,
+          generation: async () => 0,
+          createModelDraft: async () => ({ outcome: "not_found" }),
+          createMemoryDraft: async () => ({ outcome: "not_found" }),
+          saveRuntimeSettingsConfiguration: async () => ({ outcome: "not_found" }),
+          createRuntimeSettingsDraft: async () => ({ outcome: "not_found" }),
+          saveModelConfiguration: async () => ({ outcome: "not_found" }),
+          saveMemoryConfiguration: async () => ({ outcome: "not_found" }),
+          recordProbe: async (input) => {
+            recordedReasons.push(input.reason);
+            return {
+              outcome: "applied",
+              value: { ...baseRevision, versionToken: 2, probeStatus: input.status },
+            };
+          },
+          publish: async () => ({ outcome: "not_found" }),
+          listAudits: async () => [],
+          listUsers: async () => ({ items: [], total: 0 }),
+          updateUserStatus: async () => ({ outcome: "not_found" }),
+        },
+        { read: async () => Promise.reject(new Error("unused")) },
+        { probeModel, probeMemory: async () => undefined },
+        [],
+      );
+
+    let typedFailure: unknown;
+    try {
+      await makeService(async () => {
+        throw new ProviderProbeError(
+          `模型连接测试失败：HTTP 401（API Key 无效或未授权）：Invalid key ${rawSecret}`,
+        );
+      }).probe(
+        { actorUserId: "admin", idempotencyKey: "probe-typed", requestDigest: "c".repeat(64) },
+        { kind: "model_provider", revision: baseRevision, expectedVersionToken: 1 },
+      );
+    } catch (reason) {
+      typedFailure = reason;
+    }
+
+    expect(typedFailure).toBeInstanceOf(AdminControlServiceError);
+    if (!(typedFailure instanceof AdminControlServiceError)) throw new Error("预期抛出探针错误");
+    expect(typedFailure.code).toBe("PROBE_FAILED");
+    expect(typedFailure.detail).toContain("HTTP 401");
+    expect(typedFailure.detail).not.toContain(rawSecret);
+    expect(recordedReasons[0]).toContain("HTTP 401");
+    expect(recordedReasons[0]).not.toContain(rawSecret);
+
+    let rawFailure: unknown;
+    try {
+      await makeService(async () => {
+        throw new Error("internal database stack secret");
+      }).probe(
+        { actorUserId: "admin", idempotencyKey: "probe-raw", requestDigest: "d".repeat(64) },
+        { kind: "model_provider", revision: baseRevision, expectedVersionToken: 1 },
+      );
+    } catch (reason) {
+      rawFailure = reason;
+    }
+
+    expect(rawFailure).toBeInstanceOf(AdminControlServiceError);
+    if (!(rawFailure instanceof AdminControlServiceError)) throw new Error("预期抛出探针错误");
+    expect(rawFailure.code).toBe("PROBE_FAILED");
+    expect(rawFailure.detail).toBeUndefined();
+    expect(recordedReasons[1]).toBe("模型文本请求测试失败");
+  });
+
+  it("redactProbeMessage 脱敏明文、编码、反转密钥与令牌片段并截断超长文本", () => {
+    const secret = "MySecret+Key/2026";
+    const encoded = Buffer.from(secret, "utf8").toString("base64");
+    const reversed = Array.from(secret).reverse().join("");
+    const message = redactProbeMessage(
+      `bad\n${secret} ${encoded} ${reversed} ${encodeURIComponent(secret)} Bearer tok123 sk-proj-ab****yz https://user:pass@host/v1`,
+      secret,
+      200,
+    );
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(encoded);
+    expect(message).not.toContain(reversed);
+    expect(message).not.toContain(encodeURIComponent(secret));
+    expect(message).not.toContain("tok123");
+    expect(message).not.toContain("sk-proj-ab");
+    expect(message).not.toContain("user:pass");
+    expect(message).not.toContain("\n");
+    expect(Array.from(redactProbeMessage("a".repeat(300), undefined, 40))).toHaveLength(40);
   });
 
   it("Provider 探针幂等重放以首次持久化结果为准", async () => {

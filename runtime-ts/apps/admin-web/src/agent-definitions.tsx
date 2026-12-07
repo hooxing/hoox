@@ -1188,7 +1188,7 @@ function summarizeModel(model: AgentRevisionContentDto["model"]): {
   }
   return {
     primary: model.modelId,
-    secondary: `固定 · ${model.providerKey} · 版本 ${model.providerRevision}`,
+    secondary: `固定 · ${model.providerKey}`,
   };
 }
 

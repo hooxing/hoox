@@ -5000,7 +5000,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
-  it("AgentDefinition 发布引用未激活的模型 Provider 版本时拒绝、保存草稿仍允许；并发激活须等待发布判定后再生效", async () => {
+  it("AgentDefinition 发布可引用任意已保存且启用的模型 Provider，pinnedModelOptions 仅返回各供应商最新修订", async () => {
     const manager = await createFixture("pinned_publish_guard");
     await migratorPool.query(
       "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active')",
@@ -5010,11 +5010,41 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const defaults = await readDefaultAgentRevision();
     if (!defaults) throw new Error("默认 Agent Revision 不可见");
     const agents = new PgAgentDefinitionRepository(adminControlPool);
-    // 草稿 Provider 版本从未激活。
+    // 先保存供应商 A（rev 1），再更新供应商 A（rev 2），随后把全局 active 切到供应商 B。
     const draftProvider = await service.createModelDraft(
       context(manager.user.id, "pinned-guard-draft-provider"),
       { ...configurations, apiKey: "placeholder-guard-draft-key" },
     );
+    const latestProviderA = await service.saveModelConfiguration(
+      context(manager.user.id, "pinned-guard-active-provider"),
+      {
+        ...configurations,
+        displayName: "供应商 A 最新配置",
+        expectedGeneration: await config.generation(manager.user.id),
+        apiKey: "placeholder-guard-active-key",
+      },
+    );
+    const secondProviderKey = `${providerKey}_second`;
+    await service.saveModelConfiguration(context(manager.user.id, "pinned-guard-second-provider"), {
+      ...configurations,
+      providerKey: secondProviderKey,
+      displayName: "供应商 B",
+      expectedGeneration: await config.generation(manager.user.id),
+      apiKey: "placeholder-guard-second-key",
+    });
+    // pinnedModelOptions 仅列出各供应商的最新 revision，不再暴露历史 revision。
+    const listed = await agents.listDefinitions(manager.user.id);
+    const providerAOptions = listed.pinnedModelOptions.filter(
+      (item) => item.providerKey === providerKey,
+    );
+    expect(providerAOptions.length).toBeGreaterThan(0);
+    expect(
+      providerAOptions.every((item) => item.providerRevision === latestProviderA.revision),
+    ).toBe(true);
+    expect(providerAOptions.some((item) => item.providerRevision === draftProvider.revision)).toBe(
+      false,
+    );
+    // 即使全局 active 已切换到供应商 B，Agent 仍可绑定供应商 A（含未激活的历史已保存修订）并发布。
     const draftReference = {
       mode: "pinned",
       providerKey,
@@ -5029,29 +5059,19 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       idempotencyKey: "pinned-guard-draft-agent",
       content: { ...defaults.content, model: draftReference },
     });
-    expect(draftAgent.revision.id).toBe("agent_pinned_guard_draft_revision");
-    await expect(
-      agents.publish({
-        actorUserId: manager.user.id,
-        definitionId: draftAgent.definition.id,
-        revisionId: draftAgent.revision.id,
-        expectedGeneration: 0,
-        idempotencyKey: "pinned-guard-draft-publish",
-      }),
-    ).rejects.toThrow("未激活");
-    // 已激活的固定版本 P：发布前由另一事务把 active 切换到草稿版本，发布必须等待该事务提交并按最新 active 判定。
-    const pinned = await service.saveModelConfiguration(
-      context(manager.user.id, "pinned-guard-active-provider"),
-      {
-        ...configurations,
-        expectedGeneration: await config.generation(manager.user.id),
-        apiKey: "placeholder-guard-active-key",
-      },
-    );
+    const publishedDraft = await agents.publish({
+      actorUserId: manager.user.id,
+      definitionId: draftAgent.definition.id,
+      revisionId: draftAgent.revision.id,
+      expectedGeneration: 0,
+      idempotencyKey: "pinned-guard-draft-publish",
+    });
+    expect(publishedDraft.status).toBe("published");
+
     const pinnedReference = {
       mode: "pinned",
       providerKey,
-      providerRevision: pinned.revision,
+      providerRevision: latestProviderA.revision,
       modelId: "model-selected",
     } as const;
     const pinnedAgent = await agents.createDraft({
@@ -5062,43 +5082,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       idempotencyKey: "pinned-guard-active-agent",
       content: { ...defaults.content, model: pinnedReference },
     });
-    const holder = await migratorPool.connect();
-    try {
-      await holder.query("BEGIN");
-      // 模拟并发激活：在未提交事务中把 active 行切换到草稿版本。
-      await holder.query(
-        "UPDATE admin_control_active_configs SET object_key=$1,revision=$2 WHERE object_kind='model_provider'",
-        [providerKey, draftProvider.revision],
-      );
-      let settled = false;
-      const publishing = agents
-        .publish({
-          actorUserId: manager.user.id,
-          definitionId: pinnedAgent.definition.id,
-          revisionId: pinnedAgent.revision.id,
-          expectedGeneration: 0,
-          idempotencyKey: "pinned-guard-active-publish",
-        })
-        .finally(() => {
-          settled = true;
-        });
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(settled).toBe(false);
-      await holder.query("COMMIT");
-      await expect(publishing).rejects.toThrow("未激活");
-    } finally {
-      holder.release();
-    }
-    // 提交后 active 已指向草稿版本，固定的激活版本不再 active，因此再次发布仍被拒绝。
-    await expect(
-      agents.publish({
-        actorUserId: manager.user.id,
-        definitionId: pinnedAgent.definition.id,
-        revisionId: pinnedAgent.revision.id,
-        expectedGeneration: 0,
-        idempotencyKey: "pinned-guard-retry-publish",
-      }),
-    ).rejects.toThrow("未激活");
+    const publishedPinned = await agents.publish({
+      actorUserId: manager.user.id,
+      definitionId: pinnedAgent.definition.id,
+      revisionId: pinnedAgent.revision.id,
+      expectedGeneration: 0,
+      idempotencyKey: "pinned-guard-active-publish",
+    });
+    expect(publishedPinned.status).toBe("published");
   });
 
   it("后台 Agent 管理拒绝草稿越权并验证停用和撤销", async () => {

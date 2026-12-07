@@ -25,6 +25,16 @@ export const ProviderProbeStatusSchema = Type.Union([
   Type.Literal("failed"),
 ]);
 
+const ModelPricingDtoSchema = Type.Object(
+  {
+    currency: Type.String({ pattern: "^[A-Z]{3}$" }),
+    inputPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
+    outputPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
+    cacheReadPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
+  },
+  strict,
+);
+
 export const ModelProviderModelConfigurationDtoSchema = Type.Object(
   {
     id: Type.String({ minLength: 1, maxLength: 255 }),
@@ -38,17 +48,7 @@ export const ModelProviderModelConfigurationDtoSchema = Type.Object(
     }),
     contextWindow: Type.Integer({ minimum: 1, maximum: 10_000_000 }),
     maxTokens: Type.Integer({ minimum: 1, maximum: 10_000_000 }),
-    pricing: Type.Optional(
-      Type.Object(
-        {
-          currency: Type.String({ pattern: "^[A-Z]{3}$" }),
-          inputPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
-          outputPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
-          cacheReadPerMillion: Type.Optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
-        },
-        strict,
-      ),
-    ),
+    pricing: Type.Optional(ModelPricingDtoSchema),
   },
   strict,
 );
@@ -155,6 +155,7 @@ export const PiModelCatalogModelDtoSchema = Type.Object(
     }),
     contextWindow: Type.Integer({ minimum: 1, maximum: 10_000_000 }),
     maxTokens: Type.Integer({ minimum: 1, maximum: 10_000_000 }),
+    pricing: Type.Optional(ModelPricingDtoSchema),
   },
   strict,
 );

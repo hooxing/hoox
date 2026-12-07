@@ -1,5 +1,5 @@
 import { createConnection } from "node:net";
-import { BrandingError } from "@hoox/admin-control";
+import { AdminControlServiceError, BrandingError } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
@@ -1628,6 +1628,112 @@ describe("后台控制 API", () => {
         revision: modelRevision,
         expectedVersionToken: 1,
       }),
+    );
+    await app.close();
+  });
+
+  it("探测失败、压缩输出超限冲突与运行设置校验失败透传具体原因", async () => {
+    const { app, control } = fixture();
+    control.probe.mockRejectedValueOnce(
+      new AdminControlServiceError(
+        "PROBE_FAILED",
+        "模型连接测试失败：HTTP 401（API Key 无效或未授权）：Incorrect API key provided",
+      ),
+    );
+    const probeFailed = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/model-providers/main/revisions/1/probe",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "control-probe-fail-0001",
+      },
+      payload: { expectedVersionToken: 1 },
+    });
+    expect(probeFailed.statusCode).toBe(503);
+    expect(probeFailed.json().error).toMatchObject({
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "模型连接测试失败：HTTP 401（API Key 无效或未授权）：Incorrect API key provided",
+    });
+
+    control.saveRuntimeSettingsConfiguration.mockRejectedValueOnce(
+      new AdminControlServiceError(
+        "CONFLICT",
+        "压缩最大输出 Token（8192）超过当前默认模型「model-a」的最大输出上限（4096）",
+      ),
+    );
+    const conflict = await app.inject({
+      method: "PUT",
+      url: "/v1/admin/control/runtime-settings/current",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "runtime-settings-conflict-0001",
+      },
+      payload: {
+        workerMaxConcurrentRuns: 20,
+        userMaxConcurrentRunsPerTenant: 2,
+        compactionSoftLimitPercent: 80,
+        compactionTargetPercent: 55,
+        compactionRecentUserTokens: 4096,
+        compactionMaxOutputTokens: 8192,
+        compactionTimeoutMs: 60000,
+        expectedGeneration: 1,
+      },
+    });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json().error).toMatchObject({
+      code: "CONFLICT",
+      message: "压缩最大输出 Token（8192）超过当前默认模型「model-a」的最大输出上限（4096）",
+    });
+
+    const schemaOverflow = await app.inject({
+      method: "PUT",
+      url: "/v1/admin/control/runtime-settings/current",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "runtime-settings-overflow-0001",
+      },
+      payload: {
+        workerMaxConcurrentRuns: 20,
+        userMaxConcurrentRunsPerTenant: 2,
+        compactionSoftLimitPercent: 80,
+        compactionTargetPercent: 55,
+        compactionRecentUserTokens: 4096,
+        compactionMaxOutputTokens: 2_000_000,
+        compactionTimeoutMs: 60000,
+        expectedGeneration: 1,
+      },
+    });
+    expect(schemaOverflow.statusCode).toBe(400);
+    expect(schemaOverflow.json().error.message).toBe("压缩最大输出 Token不能超过 1000000");
+
+    control.saveRuntimeSettingsConfiguration.mockRejectedValueOnce(
+      new TypeError("压缩目标必须低于软上限（目标 80%，软上限 80%）"),
+    );
+    const domainInvalid = await app.inject({
+      method: "PUT",
+      url: "/v1/admin/control/runtime-settings/current",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "runtime-settings-invalid-0001",
+      },
+      payload: {
+        workerMaxConcurrentRuns: 20,
+        userMaxConcurrentRunsPerTenant: 2,
+        compactionSoftLimitPercent: 80,
+        compactionTargetPercent: 80,
+        compactionRecentUserTokens: 4096,
+        compactionMaxOutputTokens: 4096,
+        compactionTimeoutMs: 60000,
+        expectedGeneration: 1,
+      },
+    });
+    expect(domainInvalid.statusCode).toBe(400);
+    expect(domainInvalid.json().error.message).toBe(
+      "压缩目标必须低于软上限（目标 80%，软上限 80%）",
     );
     await app.close();
   });

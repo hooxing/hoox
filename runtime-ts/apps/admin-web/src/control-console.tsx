@@ -239,12 +239,37 @@ interface EditableModelRow {
   readonly inputPrice: string;
   readonly outputPrice: string;
   readonly cacheReadPrice: string;
+  readonly pricingFromCatalog: boolean;
+}
+
+const LARGE_MODEL_LIST_THRESHOLD = 10;
+
+function formatModelPricingSummary(model: EditableModelRow): string | undefined {
+  const parts: string[] = [];
+  const input = model.inputPrice.trim();
+  const output = model.outputPrice.trim();
+  const cacheRead = model.cacheReadPrice.trim();
+  if (input !== "") parts.push(`输入 ${input}`);
+  if (output !== "") parts.push(`输出 ${output}`);
+  if (cacheRead !== "") parts.push(`缓存 ${cacheRead}`);
+  if (parts.length === 0) return undefined;
+  const currency = model.currency.trim().toUpperCase() || "USD";
+  return `${parts.join(" / ")} ${currency}/百万`;
+}
+
+function defaultExpandedModelIds(models: readonly EditableModelRow[]): ReadonlySet<string> {
+  if (models.length > LARGE_MODEL_LIST_THRESHOLD) {
+    return new Set(models.filter((model) => model.id.trim() === "").map((model) => model.clientId));
+  }
+  return new Set(models.map((model) => model.clientId));
 }
 
 function newModelRow(
   seed?: ModelProviderModelConfigurationDto | PiModelCatalogModelDto,
   enabled = true,
 ): EditableModelRow {
+  const pricing = seed !== undefined && "pricing" in seed ? seed.pricing : undefined;
+  const pricingFromCatalog = pricing !== undefined && seed !== undefined && !("enabled" in seed);
   return {
     clientId: crypto.randomUUID(),
     id: seed?.id ?? "",
@@ -254,15 +279,11 @@ function newModelRow(
     supportsImages: seed?.input.includes("image") ?? false,
     contextWindow: String(seed?.contextWindow ?? 128_000),
     maxTokens: String(seed?.maxTokens ?? 8_192),
-    currency: seed !== undefined && "pricing" in seed ? (seed.pricing?.currency ?? "USD") : "USD",
-    inputPrice:
-      seed !== undefined && "pricing" in seed ? String(seed.pricing?.inputPerMillion ?? "") : "",
-    outputPrice:
-      seed !== undefined && "pricing" in seed ? String(seed.pricing?.outputPerMillion ?? "") : "",
-    cacheReadPrice:
-      seed !== undefined && "pricing" in seed
-        ? String(seed.pricing?.cacheReadPerMillion ?? "")
-        : "",
+    currency: pricing?.currency ?? "USD",
+    inputPrice: String(pricing?.inputPerMillion ?? ""),
+    outputPrice: String(pricing?.outputPerMillion ?? ""),
+    cacheReadPrice: String(pricing?.cacheReadPerMillion ?? ""),
+    pricingFromCatalog,
   };
 }
 
@@ -303,10 +324,27 @@ function ModelDraftForm({
       models.find((model) => model.id === initialConfiguration?.defaultModelId)?.clientId ??
       models[0]?.clientId ??
       "";
-    return { models, defaultClientId };
+    return { models, defaultClientId, expandedIds: defaultExpandedModelIds(models) };
   });
+  const expandedModelIds = catalog.expandedIds;
+  const setExpandedModelIds = (
+    updater: ReadonlySet<string> | ((current: ReadonlySet<string>) => ReadonlySet<string>),
+  ) => {
+    setCatalog((current) => ({
+      ...current,
+      expandedIds: typeof updater === "function" ? updater(current.expandedIds) : updater,
+    }));
+  };
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [catalogMessage, setCatalogMessage] = useState<string>();
+  const toggleModelExpanded = (clientId: string) => {
+    setExpandedModelIds((current) => {
+      const next = new Set(current);
+      if (next.has(clientId)) next.delete(clientId);
+      else next.add(clientId);
+      return next;
+    });
+  };
   const updateModel = (clientId: string, patch: Partial<EditableModelRow>) => {
     setCatalog((current) => ({
       ...current,
@@ -317,23 +355,39 @@ function ModelDraftForm({
   };
   const removeModel = (clientId: string) => {
     setCatalog((current) => {
-      const models = current.models.filter((model) => model.clientId !== clientId);
+      const remaining = current.models.filter((model) => model.clientId !== clientId);
       const defaultClientId =
         current.defaultClientId === clientId
-          ? (models[0]?.clientId ?? "")
+          ? (remaining.find((model) => model.enabled)?.clientId ?? remaining[0]?.clientId ?? "")
           : current.defaultClientId;
-      return { models, defaultClientId };
+      const models = remaining.map((model) =>
+        model.clientId === defaultClientId && !model.enabled ? { ...model, enabled: true } : model,
+      );
+      const expandedIds = new Set(current.expandedIds);
+      expandedIds.delete(clientId);
+      return { models, defaultClientId, expandedIds };
     });
   };
-  const replaceWithPiModels = useCallback((models: readonly PiModelCatalogModelDto[]) => {
-    if (models.length === 0) {
-      setCatalogMessage("Pi 目录中没有当前运行时可用的模型，可继续手工添加。");
-      return;
-    }
-    const rows = models.map((model) => newModelRow(model, true));
-    setCatalog({ models: rows, defaultClientId: rows[0]?.clientId ?? "" });
-    setCatalogMessage(undefined);
-  }, []);
+  const replaceWithPiModels = useCallback(
+    (models: readonly PiModelCatalogModelDto[], totalCatalogCount?: number) => {
+      if (models.length === 0) {
+        setCatalogMessage("Pi 目录中没有当前运行时可用的模型，可继续手工添加。");
+        return;
+      }
+      const rows = models.map((model) => newModelRow(model, true));
+      setCatalog({
+        models: rows,
+        defaultClientId: rows[0]?.clientId ?? "",
+        expandedIds: defaultExpandedModelIds(rows),
+      });
+      setCatalogMessage(
+        totalCatalogCount !== undefined && totalCatalogCount > models.length
+          ? `该目录共 ${totalCatalogCount} 个兼容模型，已载入前 ${models.length} 个（单个供应商最多保存 100 个，默认折叠编辑卡片）。`
+          : undefined,
+      );
+    },
+    [],
+  );
   const mergePiModels = useCallback((models: readonly PiModelCatalogModelDto[]) => {
     if (models.length === 0) {
       setCatalogMessage("Pi 目录中没有可添加的模型，可继续手工添加。");
@@ -341,15 +395,24 @@ function ModelDraftForm({
     }
     setCatalog((current) => {
       const existing = new Set(current.models.map((model) => model.id));
+      const capacity = Math.max(0, 100 - current.models.length);
       const additions = models
         .filter((model) => !existing.has(model.id))
-        .map((model) => newModelRow(model, false));
+        .slice(0, capacity)
+        .map((model) => newModelRow(model, true));
+      if (additions.length === 0) return current;
+      const nextModels = [...current.models, ...additions];
+      const expandedIds =
+        nextModels.length <= LARGE_MODEL_LIST_THRESHOLD
+          ? new Set([...current.expandedIds, ...additions.map((row) => row.clientId)])
+          : current.expandedIds;
       return {
-        models: [...current.models, ...additions],
+        models: nextModels,
         defaultClientId: current.defaultClientId || additions[0]?.clientId || "",
+        expandedIds,
       };
     });
-    setCatalogMessage("已补充 Pi 目录中尚未保存的模型；现有字段保持不变。");
+    setCatalogMessage("已补充 Pi 目录中尚未保存的模型（默认启用）；现有字段保持不变。");
   }, []);
   const loadProviderModels = useCallback(async () => {
     if (catalogProvider === undefined) return;
@@ -358,6 +421,7 @@ function ModelDraftForm({
     try {
       replaceWithPiModels(
         await api.findPiModelCatalogModels({ providerId: catalogProvider.providerId, limit: 100 }),
+        catalogProvider.modelCount,
       );
     } catch {
       setCatalogMessage("暂时无法读取 Pi 模型目录，可继续手工配置。");
@@ -375,6 +439,7 @@ function ModelDraftForm({
     setCatalog((current) => ({
       models: [...current.models, row],
       defaultClientId: current.defaultClientId || row.clientId,
+      expandedIds: new Set([...current.expandedIds, row.clientId]),
     }));
   };
   const addPiModels = async () => {
@@ -391,15 +456,46 @@ function ModelDraftForm({
       setCatalogBusy(false);
     }
   };
+  const enabledCount = catalog.models.filter(
+    (model) => model.clientId === catalog.defaultClientId || model.enabled,
+  ).length;
+  const isLargeCatalog = catalog.models.length > LARGE_MODEL_LIST_THRESHOLD;
+  const allExpanded =
+    catalog.models.length > 0 &&
+    catalog.models.every((model) => expandedModelIds.has(model.clientId));
   return (
     <form
       className="control-form model-provider-editor"
       onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        const invalidCollapsedIds = catalog.models
+          .filter((model) => {
+            if (expandedModelIds.has(model.clientId)) return false;
+            const contextWindow = Number(model.contextWindow);
+            const maxTokens = Number(model.maxTokens);
+            return (
+              model.id.trim() === "" ||
+              !Number.isSafeInteger(contextWindow) ||
+              contextWindow < 1 ||
+              contextWindow > 10_000_000 ||
+              !Number.isSafeInteger(maxTokens) ||
+              maxTokens < 1 ||
+              maxTokens > 10_000_000 ||
+              maxTokens > contextWindow
+            );
+          })
+          .map((model) => model.clientId);
+        if (invalidCollapsedIds.length > 0) {
+          setExpandedModelIds((current) => {
+            const next = new Set(current);
+            for (const id of invalidCollapsedIds) next.add(id);
+            return next;
+          });
+        }
         const models = catalog.models.map<ModelProviderModelConfigurationDto>((model) => ({
           id: model.id.trim(),
           name: model.name.trim() || model.id.trim(),
-          enabled: model.clientId === catalog.defaultClientId,
+          enabled: model.clientId === catalog.defaultClientId || model.enabled,
           reasoning: model.reasoning,
           input: model.supportsImages ? ["text", "image"] : ["text"],
           contextWindow: Number(model.contextWindow),
@@ -506,9 +602,28 @@ function ModelDraftForm({
         <div className="model-catalog-toolbar">
           <span>
             <strong>模型能力</strong>
-            <small>选择要使用的模型；能力参数可在高级设置中调整。</small>
+            <small>
+              共 {catalog.models.length} 个模型（已启用 {enabledCount} 个）；默认全部启用，供 Agent
+              与标题模型选用。
+              {isLargeCatalog ? "大目录默认折叠编辑卡片。" : "能力参数与单价可在高级设置中调整。"}
+            </small>
           </span>
           <span className="provider-settings-actions">
+            {isLargeCatalog && (
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() =>
+                  setExpandedModelIds(
+                    allExpanded
+                      ? new Set()
+                      : new Set(catalog.models.map((model) => model.clientId)),
+                  )
+                }
+              >
+                {allExpanded ? "收起全部" : "展开全部"}
+              </button>
+            )}
             <button
               type="button"
               className="quiet-button"
@@ -530,162 +645,241 @@ function ModelDraftForm({
           </span>
         </div>
         {catalogMessage !== undefined && <div className="catalog-message">{catalogMessage}</div>}
-        {catalog.models.map((model, index) => (
-          <article className="model-editor-row" key={model.clientId}>
-            <div className="model-editor-heading">
-              <span className="model-row-identity">
-                <strong>{model.name.trim() || model.id.trim() || `模型 ${index + 1}`}</strong>
-                <code>{model.id.trim() || "尚未填写模型 ID"}</code>
-              </span>
-              <label className="default-model-choice">
-                <input
-                  type="radio"
-                  name="defaultModel"
-                  aria-label={`模型 ${index + 1} 设为默认`}
-                  checked={catalog.defaultClientId === model.clientId}
-                  onChange={() =>
-                    setCatalog((current) => ({ ...current, defaultClientId: model.clientId }))
-                  }
-                />
-                默认模型
-              </label>
-              <button
-                type="button"
-                className="text-button danger"
-                disabled={catalog.models.length === 1 || catalog.defaultClientId === model.clientId}
-                onClick={() => removeModel(model.clientId)}
-              >
-                删除
-              </button>
-            </div>
-            <div className="model-identity-fields">
-              <label>
-                模型 ID
-                <input
-                  required
-                  maxLength={255}
-                  aria-label={`模型 ${index + 1} ID`}
-                  placeholder="例如 deepseek-chat"
-                  value={model.id}
-                  onChange={(event) => updateModel(model.clientId, { id: event.target.value })}
-                />
-              </label>
-              <label>
-                显示名称
-                <input
-                  maxLength={120}
-                  aria-label={`模型 ${index + 1} 名称`}
-                  placeholder="不填则使用模型 ID"
-                  value={model.name}
-                  onChange={(event) => updateModel(model.clientId, { name: event.target.value })}
-                />
-              </label>
-            </div>
-            <details className="model-advanced-settings">
-              <summary>高级能力设置</summary>
-              <div className="model-advanced-fields">
-                <label>
-                  上下文窗口
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={10_000_000}
-                    value={model.contextWindow}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { contextWindow: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  最大输出 Token
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={10_000_000}
-                    value={model.maxTokens}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { maxTokens: event.target.value })
-                    }
-                  />
-                </label>
-                <label className="checkbox compact">
+        {catalog.models.map((model, index) => {
+          const isDefault = catalog.defaultClientId === model.clientId;
+          const isEnabled = isDefault || model.enabled;
+          const isExpanded = expandedModelIds.has(model.clientId);
+          const pricingSummary = formatModelPricingSummary(model);
+          return (
+            <article
+              className={`model-editor-row${isEnabled ? "" : " disabled"}${isExpanded ? "" : " collapsed"}`}
+              key={model.clientId}
+            >
+              <div className="model-editor-heading">
+                <span className="model-row-identity">
+                  <strong>{model.name.trim() || model.id.trim() || `模型 ${index + 1}`}</strong>
+                  <code>{model.id.trim() || "尚未填写模型 ID"}</code>
+                </span>
+                {pricingSummary !== undefined && (
+                  <span className="model-row-capabilities">
+                    <small
+                      title={
+                        model.pricingFromCatalog
+                          ? "来自 Pi 模型目录参考价，可展开修改"
+                          : "每百万 Token 单价"
+                      }
+                    >
+                      {pricingSummary}
+                      {model.pricingFromCatalog ? "（参考价）" : ""}
+                    </small>
+                  </span>
+                )}
+                <label className="model-enabled-choice">
                   <input
                     type="checkbox"
-                    checked={model.supportsImages}
+                    aria-label={`模型 ${index + 1} 启用`}
+                    checked={isEnabled}
+                    disabled={isDefault}
                     onChange={(event) =>
-                      updateModel(model.clientId, { supportsImages: event.target.checked })
+                      updateModel(model.clientId, { enabled: event.target.checked })
                     }
                   />
-                  图片输入
+                  启用
                 </label>
-                <label className="checkbox compact">
+                <label className="default-model-choice">
                   <input
-                    type="checkbox"
-                    checked={model.reasoning}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { reasoning: event.target.checked })
+                    type="radio"
+                    name="defaultModel"
+                    aria-label={`模型 ${index + 1} 设为默认`}
+                    checked={isDefault}
+                    onChange={() =>
+                      setCatalog((current) => ({
+                        ...current,
+                        defaultClientId: model.clientId,
+                        models: current.models.map((item) =>
+                          item.clientId === model.clientId ? { ...item, enabled: true } : item,
+                        ),
+                      }))
                     }
                   />
-                  推理模型
+                  默认模型
                 </label>
-                <label>
-                  计价币种
-                  <input
-                    required={[model.inputPrice, model.outputPrice, model.cacheReadPrice].some(
-                      (price) => price !== "",
-                    )}
-                    maxLength={3}
-                    value={model.currency}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { currency: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  输入单价 / 百万 Token
-                  <input
-                    type="number"
-                    min={0}
-                    max={1_000_000}
-                    step="any"
-                    value={model.inputPrice}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { inputPrice: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  输出单价 / 百万 Token
-                  <input
-                    type="number"
-                    min={0}
-                    max={1_000_000}
-                    step="any"
-                    value={model.outputPrice}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { outputPrice: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  缓存读取单价 / 百万 Token
-                  <input
-                    type="number"
-                    min={0}
-                    max={1_000_000}
-                    step="any"
-                    value={model.cacheReadPrice}
-                    onChange={(event) =>
-                      updateModel(model.clientId, { cacheReadPrice: event.target.value })
-                    }
-                  />
-                </label>
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-expanded={isExpanded}
+                  aria-label={`${isExpanded ? "收起" : "展开"}模型 ${index + 1}`}
+                  onClick={() => toggleModelExpanded(model.clientId)}
+                >
+                  {isExpanded ? "收起" : "展开"}
+                </button>
+                <button
+                  type="button"
+                  className="text-button danger"
+                  disabled={catalog.models.length === 1 || isDefault}
+                  onClick={() => removeModel(model.clientId)}
+                >
+                  删除
+                </button>
               </div>
-            </details>
-          </article>
-        ))}
+              {isExpanded && (
+                <>
+                  <div className="model-identity-fields">
+                    <label>
+                      模型 ID
+                      <input
+                        required
+                        maxLength={255}
+                        aria-label={`模型 ${index + 1} ID`}
+                        placeholder="例如 deepseek-chat"
+                        value={model.id}
+                        onChange={(event) =>
+                          updateModel(model.clientId, { id: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      显示名称
+                      <input
+                        maxLength={120}
+                        aria-label={`模型 ${index + 1} 名称`}
+                        placeholder="不填则使用模型 ID"
+                        value={model.name}
+                        onChange={(event) =>
+                          updateModel(model.clientId, { name: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <details className="model-advanced-settings">
+                    <summary>
+                      高级能力设置{pricingSummary === undefined ? "" : ` · ${pricingSummary}`}
+                    </summary>
+                    <div className="model-advanced-fields">
+                      <label>
+                        上下文窗口
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          max={10_000_000}
+                          value={model.contextWindow}
+                          onChange={(event) =>
+                            updateModel(model.clientId, { contextWindow: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        最大输出 Token
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          max={10_000_000}
+                          value={model.maxTokens}
+                          onChange={(event) =>
+                            updateModel(model.clientId, { maxTokens: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="checkbox compact">
+                        <input
+                          type="checkbox"
+                          checked={model.supportsImages}
+                          onChange={(event) =>
+                            updateModel(model.clientId, { supportsImages: event.target.checked })
+                          }
+                        />
+                        图片输入
+                      </label>
+                      <label className="checkbox compact">
+                        <input
+                          type="checkbox"
+                          checked={model.reasoning}
+                          onChange={(event) =>
+                            updateModel(model.clientId, { reasoning: event.target.checked })
+                          }
+                        />
+                        推理模型
+                      </label>
+                      <label>
+                        计价币种
+                        <input
+                          required={[
+                            model.inputPrice,
+                            model.outputPrice,
+                            model.cacheReadPrice,
+                          ].some((price) => price !== "")}
+                          maxLength={3}
+                          value={model.currency}
+                          onChange={(event) =>
+                            updateModel(model.clientId, {
+                              currency: event.target.value,
+                              pricingFromCatalog: false,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        输入单价 / 百万 Token
+                        <input
+                          type="number"
+                          min={0}
+                          max={1_000_000}
+                          step="any"
+                          value={model.inputPrice}
+                          onChange={(event) =>
+                            updateModel(model.clientId, {
+                              inputPrice: event.target.value,
+                              pricingFromCatalog: false,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        输出单价 / 百万 Token
+                        <input
+                          type="number"
+                          min={0}
+                          max={1_000_000}
+                          step="any"
+                          value={model.outputPrice}
+                          onChange={(event) =>
+                            updateModel(model.clientId, {
+                              outputPrice: event.target.value,
+                              pricingFromCatalog: false,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        缓存读取单价 / 百万 Token
+                        <input
+                          type="number"
+                          min={0}
+                          max={1_000_000}
+                          step="any"
+                          value={model.cacheReadPrice}
+                          onChange={(event) =>
+                            updateModel(model.clientId, {
+                              cacheReadPrice: event.target.value,
+                              pricingFromCatalog: false,
+                            })
+                          }
+                        />
+                      </label>
+                      {model.pricingFromCatalog && (
+                        <small className="model-pricing-hint">
+                          已预填目录 USD 参考单价，可按实际账单修改。
+                        </small>
+                      )}
+                    </div>
+                  </details>
+                </>
+              )}
+            </article>
+          );
+        })}
       </fieldset>
       <div className="model-editor-footer wide">
         <span className="provider-settings-actions">
@@ -1566,6 +1760,7 @@ function AdminControlConsoleView({
   const performOperation = async (
     work: () => Promise<unknown>,
     invalidateQueryKeys: readonly (readonly unknown[])[],
+    invalidateOnErrorQueryKeys: readonly (readonly unknown[])[] = [],
   ): Promise<boolean> => {
     setBusy(true);
     try {
@@ -1580,6 +1775,11 @@ function AdminControlConsoleView({
     } catch (reason) {
       // 失败时保留输入与原并发检查值；用户显式刷新后才能基于新配置继续编辑。
       setOperationError(adminErrorMessage(reason));
+      if (invalidateOnErrorQueryKeys.length > 0) {
+        await Promise.all(
+          invalidateOnErrorQueryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        );
+      }
       return false;
     } finally {
       setBusy(false);
@@ -1791,6 +1991,12 @@ function AdminControlConsoleView({
                     revision.revision,
                     { expectedVersionToken: revision.versionToken },
                   ),
+                [
+                  controlQueryKeys.overview,
+                  controlQueryKeys.modelProviders,
+                  controlQueryKeys.audits(),
+                ],
+                // 探测失败也会在服务端写入 failed 状态并递增 versionToken，刷新列表与概览以免后续重试冲突。
                 [
                   controlQueryKeys.overview,
                   controlQueryKeys.modelProviders,

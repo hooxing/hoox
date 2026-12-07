@@ -7,8 +7,39 @@ const targetUrl = new URL(
   import.meta.url,
 );
 
+function normalizeCatalogPrice(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    return undefined;
+  }
+  return Number(value.toFixed(6));
+}
+
+/** 仅导出包含至少一项正值的 USD 参考单价，跳过全 0 占位与负值哨兵（如 openrouter/auto）。 */
+function catalogPricing(cost) {
+  if (cost === undefined || cost === null) return undefined;
+  const inputPerMillion = normalizeCatalogPrice(cost.input);
+  const outputPerMillion = normalizeCatalogPrice(cost.output);
+  const cacheReadPerMillion = normalizeCatalogPrice(cost.cacheRead);
+  if (
+    (inputPerMillion === undefined || inputPerMillion === 0) &&
+    (outputPerMillion === undefined || outputPerMillion === 0) &&
+    (cacheReadPerMillion === undefined || cacheReadPerMillion === 0)
+  ) {
+    return undefined;
+  }
+  return {
+    currency: "USD",
+    ...(inputPerMillion === undefined ? {} : { inputPerMillion }),
+    ...(outputPerMillion === undefined ? {} : { outputPerMillion }),
+    ...(cacheReadPerMillion === undefined || cacheReadPerMillion === 0
+      ? {}
+      : { cacheReadPerMillion }),
+  };
+}
+
 function compatibleProviders() {
   return builtinProviders().flatMap((provider) => {
+    // 当前运行时、数据库约束与直连探针/标题/评测调用仅支持 openai-completions；保留过滤避免导入不可用厂商。
     const models = provider.getModels().filter((model) => model.api === "openai-completions");
     const baseUrl = provider.baseUrl ?? models[0]?.baseUrl;
     return models.length > 0 && baseUrl !== undefined ? [{ provider, models, baseUrl }] : [];
@@ -27,17 +58,21 @@ function render() {
     .sort((left, right) => left.displayName.localeCompare(right.displayName, "zh-CN"));
   const models = indexed
     .flatMap(({ provider, models: providerModels }) =>
-      providerModels.map((model) => ({
-        providerId: provider.id,
-        providerName: provider.name,
-        id: model.id,
-        name: model.name,
-        api: "openai-completions",
-        reasoning: model.reasoning,
-        input: [...model.input],
-        contextWindow: model.contextWindow,
-        maxTokens: model.maxTokens,
-      })),
+      providerModels.map((model) => {
+        const pricing = catalogPricing(model.cost);
+        return {
+          providerId: provider.id,
+          providerName: provider.name,
+          id: model.id,
+          name: model.name,
+          api: "openai-completions",
+          reasoning: model.reasoning,
+          input: [...model.input],
+          contextWindow: model.contextWindow,
+          maxTokens: model.maxTokens,
+          ...(pricing === undefined ? {} : { pricing }),
+        };
+      }),
     )
     .sort(
       (left, right) =>

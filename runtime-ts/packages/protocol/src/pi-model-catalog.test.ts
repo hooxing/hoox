@@ -13,6 +13,7 @@ function model(id: string, name: string, providerId = "first"): PiModelCatalogMo
     input: ["text", "image"],
     contextWindow: 128_000,
     maxTokens: 8_192,
+    pricing: { currency: "USD", inputPerMillion: 0.14, outputPerMillion: 0.28 },
   };
 }
 
@@ -101,10 +102,12 @@ describe("共享 Pi 模型目录查询", () => {
     providers[0].displayName = "Changed";
     models[0].name = "Changed";
     models[0].input.pop();
+    if (models[0].pricing !== undefined) models[0].pricing.inputPerMillion = 999;
     expect(catalog.listProviders()[0]?.displayName).toBe("Alpha");
     expect(catalog.findModels({ providerId: "first", limit: 1 })[0]).toMatchObject({
       name: "Unrelated",
       input: ["text", "image"],
+      pricing: { currency: "USD", inputPerMillion: 0.14, outputPerMillion: 0.28 },
     });
   });
 });

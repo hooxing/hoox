@@ -110,7 +110,9 @@ const operations = [
     method: "post",
     path: "/v1/threads/{threadId}/runs",
     id: "createRun",
-    summary: "创建 Run",
+    summary: "创建 Run，可引用当前身份已上传的文件",
+    description:
+      "input 为空或仅含空白时，必须提供至少一个附件。附件使用上传响应中的 resourceId 和 versionId。重试须保留原有输入和附件顺序。",
     scope: "runs:create",
     params: ThreadPathSchema,
     body: CreateRunRequestSchema,
@@ -358,15 +360,20 @@ function operation(item) {
     responses[415] = { description: "不支持的媒体类型", content: json(ErrorEnvelopeSchema) };
   }
   if (
-    ["cancelRun", "previewArtifact", "downloadArtifact", "previewThreadAttachment"].includes(
-      item.id,
-    )
+    [
+      "createRun",
+      "cancelRun",
+      "previewArtifact",
+      "downloadArtifact",
+      "previewThreadAttachment",
+    ].includes(item.id)
   ) {
     responses[422] = { description: "当前状态不支持该操作", content: json(ErrorEnvelopeSchema) };
   }
   return {
     operationId: item.id,
     summary: item.summary,
+    ...(item.description === undefined ? {} : { description: item.description }),
     tags: ["Public v1"],
     security: [{ bearerAuth: [] }],
     "x-hoox-api-key-scope": item.scope,

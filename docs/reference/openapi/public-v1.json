@@ -2444,7 +2444,8 @@
       },
       "post": {
         "operationId": "createRun",
-        "summary": "创建 Run",
+        "summary": "创建 Run，可引用当前身份已上传的文件",
+        "description": "input 为空或仅含空白时，必须提供至少一个附件。附件使用上传响应中的 resourceId 和 versionId。重试须保留原有输入和附件顺序。",
         "tags": ["Public v1"],
         "security": [
           {
@@ -2498,9 +2499,32 @@
                 "required": ["input"],
                 "properties": {
                   "input": {
-                    "minLength": 1,
                     "maxLength": 1048576,
                     "type": "string"
+                  },
+                  "attachments": {
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "type": "array",
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": ["resourceId", "versionId"],
+                      "properties": {
+                        "resourceId": {
+                          "minLength": 3,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                          "type": "string"
+                        },
+                        "versionId": {
+                          "minLength": 3,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                          "type": "string"
+                        }
+                      }
+                    }
                   },
                   "skillInvocation": {
                     "additionalProperties": false,
@@ -2604,6 +2628,16 @@
           },
           "415": {
             "description": "不支持的媒体类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "当前状态不支持该操作",
             "content": {
               "application/json": {
                 "schema": {

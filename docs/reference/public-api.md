@@ -2,7 +2,7 @@
 
 本文面向以服务凭据集成 Hoox 的部署方开发者，是 `/v1` 公开 API 的稳定接口参考。只有本页及[机器可读 OpenAPI](openapi/public-v1.json)列出的接口属于兼容承诺；同前缀的工作台、控制台、WebDAV 和其他内部路由不因此对 API Key 开放。
 
-TypeScript 接入可使用[SDK 使用说明](sdk-typescript.md)，包含流式续连、客户端工具辅助与最小 Node 示例。
+首次接入见[用自己的后端接入 Hoox](public-api-integration.md)，TypeScript 方法与流式续连详见 [SDK 参考](sdk-typescript.md)。
 
 ## 认证与空间边界
 
@@ -36,7 +36,7 @@ ID 区分大小写，为 1–128 个 ASCII 字符：首字符是英文字母或�
 
 首次声明时，平台原子创建内部 User、个人空间、Owner Membership 和映射；重复及并发声明返回同一身份。命名空间是 Key 所属的**空间**：同一空间下不同 Key（包括不同后台创建者创建的 Key）对相同外部 ID 返回同一 User 与个人空间；不同空间的相同外部 ID 相互隔离。Key 的轮换、吊销与新建不会改变空间级映射身份，但每个请求仍须通过当前 Key 的作用域、有效期和集成身份状态校验。
 
-携带声明的请求始终以映射 User 和个人空间执行，Thread、Run、Workspace、记忆、文件和幂等键均位于该空间，继续接受 Membership 与 PostgreSQL RLS 授权。不同终端用户以及原集成身份默认不能看到彼此数据；个人空间也不会继承 Key 所属空间的成员关系或限定空间的 Agent 使用权。若发送 `X-Tenant-Id`，其值仍只能是 Key 原属空间，不能借此选择映射空间或其他空间。
+携带声明的请求始终以映射 User 和个人空间执行，Thread、Run、Workspace、记忆、文件和幂等键均位于该空间，继续接受 Membership 与 PostgreSQL RLS 授权。不同终端用户以及原集成身份默认不能看到彼此数据；个人空间不会继承 Key 所属空间的成员关系。API Key 不能限制到单个 Agent；调用方可使用平台已发布的 Agent。若发送 `X-Tenant-Id`，其值仍只能是 Key 原属空间，不能借此选择映射空间或其他空间。
 
 未携带声明时保留集成身份及其原属空间，不会自动选择某个终端用户。创建、查询、上传、下载与 SSE 重连都必须重复携带同一个 `Hoox-End-User`，否则将访问另一个空间并通常返回 404。部署方必须先验证自身终端用户身份，再由可信服务端选择该 ID；不能把具有代用户作用域的 Key 发给终端用户或直接信任浏览器传来的身份声明。
 
@@ -68,6 +68,8 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
 | `POST /v1/threads/{threadId}/runs/{runId}/tool-results` | `tool-results:submit` | 按调用 ID 回传执行结果（仅 API Key） |
 | `POST /v1/resources/uploads` | `runs:create` | 上传不超过 16 MiB 的文件 |
 | `GET /v1/resources/{resourceId}/versions/{versionId}/download` | `runs:read` | 获取短时效下载 URL |
+| `GET /v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/download` | `runs:read` | 下载本 Thread 已受理的附件，不依赖云盘开关 |
+| `GET /v1/threads/{threadId}/attachments/{resourceId}/versions/{versionId}/preview` | `runs:read` | 获取本 Thread 已受理的附件图片预览地址 |
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts` | `runs:read` | 列出已发布 Artifact |
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/preview` | `runs:read` | 安全预览 Artifact |
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/download` | `runs:read` | 获取 Artifact 下载交付 |
@@ -100,17 +102,31 @@ Thread 创建、Run 创建与文件上传使用同一个幂等键重试时，请
 
 ## 文件与 Artifact
 
-上传时通过 `X-File-Name` 指定 URL 编码的文件名，可选 `X-File-Media-Type` 指定媒体类型；请求正文是原始字节，最大 16 MiB；超限返回 `413 PAYLOAD_TOO_LARGE`。响应包含 `resourceId` 与 `versionId`。下载文件与 Artifact 时，Hoox 先按当前认证上下文的有效空间授权（携带终端用户声明时为该用户个人空间），再返回短期 URL 或有界内容；不得长期保存或记录签名 URL。Artifact 仅列出已发布的交付物，预览类型和大小受限。
+在相同身份下先上传，再把返回的文件版本随 Run 入轮。上传时通过 `X-File-Name` 指定 URL 编码的文件名，可选 `X-File-Media-Type` 指定媒体类型；请求正文是原始字节，最大 16 MiB；超限返回 `413 PAYLOAD_TOO_LARGE`。响应包含 `resourceId` 与 `versionId`。仅上传不会把文件发送给 Agent。
 
 ```sh
 curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/resources/uploads" \
   -H "Authorization: Bearer $HOOX_API_KEY" \
   -H 'Content-Type: application/octet-stream' \
+  -H 'Hoox-End-User: customer:42' \
   -H 'Idempotency-Key: upload-brief-000001' \
   -H 'X-File-Name: brief.txt' \
   -H 'X-File-Media-Type: text/plain' \
   --data-binary @brief.txt
 ```
+
+在 `POST /v1/threads/{threadId}/runs` 正文中发送以下结构（示例 ID 替换为上传响应中的实际值）：
+
+```json
+{
+  "input": "分析这份文件，并发布一份摘要。",
+  "attachments": [{ "resourceId": "resource_example", "versionId": "version_example" }]
+}
+```
+
+一个 Run 最多引用 20 个不重复的版本；有附件时可把 `input` 设为 `""`。服务端按请求顺序保留引用，将文件名和可读路径加入本轮用户内容；附加文件事实后总输入仍受 1 MiB 上限约束。不存在、版本不匹配或对当前身份不可见的文件返回 `404 NOT_FOUND`。云盘关闭时，当前 Thread 已有的文件和由当前身份直接上传且尚未绑定 Thread 的文件仍可使用；从其他 Thread 引用文件返回 `403 FEATURE_DISABLED`。上传、建 Run、续连和下载使用同一个 `Hoox-End-User`。启用映射时，先前上传在其他用户个人空间中的版本不可引用。
+
+下载附件与 Artifact 时，Hoox 先按当前身份与有效空间授权，再返回短时效 URL 或受限内容，不应保存或记录签名 URL。签名 URL 直接请求对象存储，不携带 Hoox Key。Artifact 列表只包含已发布交付物，可用下载接口取得 URL；对于满足预览类型和大小限制的文件，也可通过 `/content` 读取字节。
 
 ## SSE 事件续连
 

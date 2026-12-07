@@ -231,7 +231,11 @@ export interface Operations {
     response: { version: "v1"; requestId: string; data: ThreadRunPageDto };
   };
   createRun: {
-    body: { input: string; skillInvocation?: { skill: string; args?: string } };
+    body: {
+      input: string;
+      attachments?: Array<{ resourceId: string; versionId: string }>;
+      skillInvocation?: { skill: string; args?: string };
+    };
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: RunDto };
   };

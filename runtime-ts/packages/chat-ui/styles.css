@@ -33,6 +33,9 @@
 .hoox-chat-message.is-assistant {
   align-self: flex-start;
 }
+.hoox-chat-message.is-user p {
+  white-space: pre-wrap;
+}
 .hoox-chat-message p {
   margin: 0;
 }
@@ -43,14 +46,24 @@
   margin-bottom: 0;
 }
 .hoox-chat-composer {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--hoox-chat-radius);
 }
+.hoox-chat-composer textarea,
+.hoox-chat-composer .hoox-chat-error {
+  grid-column: 1 / -1;
+}
+.hoox-chat-composer input[type="file"] {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+}
 .hoox-chat-composer textarea {
-  flex: 1;
   min-height: 3rem;
   resize: vertical;
   border: 0;

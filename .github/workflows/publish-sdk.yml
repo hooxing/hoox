@@ -1,0 +1,86 @@
+name: 发布 TypeScript SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 确认要发布的 SDK 精确版本（例如 0.2.0）
+        required: true
+        type: string
+      first_release:
+        description: 此包尚未在 npm 注册（使用一次性的 staging 凭据）
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: 构建并验证 npm 包
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: 校验版本与测试 SDK
+        env:
+          SDK_VERSION: ${{ inputs.version }}
+        run: |
+          test "$(node -p "require('./runtime-ts/packages/sdk/package.json').version")" = "$SDK_VERSION"
+          pnpm --filter @hoox/sdk test
+      - name: 打包并在独立目录安装
+        working-directory: runtime-ts/packages/sdk
+        run: |
+          mkdir "$RUNNER_TEMP/sdk-tarball" "$RUNNER_TEMP/sdk-consumer"
+          npm pack --pack-destination "$RUNNER_TEMP/sdk-tarball"
+          cd "$RUNNER_TEMP/sdk-consumer"
+          npm install --offline --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/sdk-tarball/*.tgz
+          node --input-type=module -e 'import { HooxClient } from "@hoox/sdk"; import "@hoox/sdk/verify"; new HooxClient({ baseUrl: "https://hoox.example.invalid/api" });'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hoox-sdk
+          path: ${{ runner.temp }}/sdk-tarball/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: 经批准暂存到 npm
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: hoox-sdk
+          path: ${{ runner.temp }}/sdk-tarball
+      - name: 生成 provenance 并暂存已验证的包
+        env:
+          FIRST_RELEASE: ${{ inputs.first_release }}
+          NODE_AUTH_TOKEN: ${{ inputs.first_release && secrets.NPM_BOOTSTRAP_TOKEN || '' }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/sdk-npmrc
+        # 首次包名不存在时不能配置包级 OIDC；只在首次暂存使用一次性凭据。
+        run: |
+          if [ "$FIRST_RELEASE" = true ]; then
+            test -n "$NODE_AUTH_TOKEN"
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          fi
+          npm stage publish "$RUNNER_TEMP"/sdk-tarball/*.tgz --registry https://registry.npmjs.org --provenance --access public

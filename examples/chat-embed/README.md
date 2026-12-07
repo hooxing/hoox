@@ -22,4 +22,6 @@ node --env-file=examples/chat-embed/.env examples/chat-embed/server.mjs
 - 业务后端必须对所有状态修改请求实施 CSRF 防护（精确 Origin 校验、SameSite Cookie，并按业务认证方案添加 CSRF Token）；不要把 CORS 当作 CSRF 防护，也不要信任浏览器提交的终端用户 ID。
 - `.env.example` 全是占位值。不要把真实 API Key 放入静态资源、前端环境变量、源码控制或浏览器存储。
 
+可在输入区选择附件并发送，文件通过业务代理上传；无需在前端处理 API Key。若 `HOOX_API_ORIGIN` 带 `/api` 前缀，代理保留该前缀。
+
 本地代理测试由 `corepack pnpm --filter @hoox/chat-ui test` 执行；组件消费同源 `/hoox` 路径，代理把它映射到 `HOOX_API_ORIGIN` 下的公开 `/v1` API。

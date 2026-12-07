@@ -11,6 +11,7 @@ import type {
   StreamOptions,
   SubmitToolResult,
   PutRunFeedbackRequest,
+  UploadResourceRequest,
 } from "./types.js";
 
 const MAX_ARTIFACT_CONTENT_BYTES = 24 * 1024 * 1024;
@@ -24,6 +25,7 @@ export type HooxClientOptions = {
 };
 
 type Operation = keyof Operations;
+type TransportOptions = RequestOptions & { upload?: UploadResourceRequest };
 type Data<Key extends Operation> = Operations[Key]["response"] extends { data: infer Value }
   ? Value
   : never;
@@ -171,6 +173,28 @@ export class HooxClient {
     options?: RequestOptions,
   ): Promise<Data<"submitToolResult">> {
     return this.request("submitToolResult", { threadId, runId }, body, undefined, options);
+  }
+
+  uploadResource(
+    file: UploadResourceRequest,
+    options: IdempotentRequestOptions,
+  ): Promise<Data<"uploadResource">> {
+    return this.request("uploadResource", {}, undefined, undefined, { ...options, upload: file });
+  }
+
+  downloadThreadAttachment(
+    threadId: string,
+    resourceId: string,
+    versionId: string,
+    options?: RequestOptions,
+  ): Promise<Data<"downloadThreadAttachment">> {
+    return this.request(
+      "downloadThreadAttachment",
+      { threadId, resourceId, versionId },
+      undefined,
+      undefined,
+      options,
+    );
   }
 
   listArtifacts(
@@ -401,7 +425,7 @@ export class HooxClient {
     params: Record<string, string>,
     body: unknown,
     query: object | undefined,
-    options: RequestOptions = {},
+    options: TransportOptions = {},
   ): Promise<Data<Key>> {
     const connection = this.connection(options);
     try {
@@ -429,13 +453,16 @@ export class HooxClient {
     params: Record<string, string>,
     body: unknown,
     query: object | undefined,
-    options: RequestOptions,
+    options: TransportOptions,
     signal: AbortSignal,
     cursor?: string,
   ): Promise<Response> {
     if (signal.aborted) throw aborted();
-    if (["createThread", "createRun"].includes(operation) && !options.idempotencyKey) {
-      throw new HooxError("创建请求必须提供 idempotencyKey", "INVALID_REQUEST");
+    if (
+      ["createThread", "createRun", "uploadResource"].includes(operation) &&
+      !options.idempotencyKey
+    ) {
+      throw new HooxError("此请求必须提供 idempotencyKey", "INVALID_REQUEST");
     }
     const route = routes[operation];
     const path = route.path.replace(/\{(\w+)\}/gu, (_, key: string) =>
@@ -457,13 +484,23 @@ export class HooxClient {
     if (this.#endUser !== undefined) headers.set("Hoox-End-User", this.#endUser);
     if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
     if (cursor !== undefined) headers.set("Last-Event-ID", cursor);
-    if (body !== undefined) headers.set("Content-Type", "application/json");
+    let requestBody: UploadResourceRequest["bytes"] | string | undefined;
+    if (operation === "uploadResource" && options.upload !== undefined) {
+      const { bytes, name, mediaType } = options.upload;
+      headers.set("Content-Type", "application/octet-stream");
+      headers.set("X-File-Name", encodeURIComponent(name));
+      if (mediaType) headers.set("X-File-Media-Type", mediaType);
+      requestBody = bytes;
+    } else if (body !== undefined) {
+      headers.set("Content-Type", "application/json");
+      requestBody = JSON.stringify(body);
+    }
     const response = await this.#fetch(url, {
       method: route.method,
       headers,
       signal,
       redirect: "error",
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(requestBody === undefined ? {} : { body: requestBody }),
     });
     if (response.ok) return response;
     let envelope: unknown;

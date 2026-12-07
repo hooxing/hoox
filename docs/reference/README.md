@@ -6,6 +6,7 @@
 
 | 文档 | 什么时候阅读 | 回答的问题 |
 | --- | --- | --- |
+| [用自己的后端接入 Hoox](public-api-integration.md) | 首次集成并跑通文件对话时 | 创建 Key 与 Thread、上传并引用文件、消费 SSE、下载交付物 |
 | [公开 API v1](public-api.md) | 以服务凭据调用 Hoox API 时 | 稳定 `/v1` 路由、API Key 作用域、`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具回传与幂等错误语义 |
 | [OpenAPI 3.1 JSON](openapi/public-v1.json) | 生成客户端代码或核对精确 Schema 时 | 公开 API v1 的机器可读契约（由 `corepack pnpm api:openapi:generate` 自动生成） |
 | [TypeScript SDK](sdk-typescript.md) | 在 Node 20+ 后端或浏览器代理中集成 `@hoox/sdk` 时 | `HooxClient`、可恢复 SSE、`ClientTools` 与 `@hoox/sdk/verify` 接收方验签（Webhook / HTTP 工具） |

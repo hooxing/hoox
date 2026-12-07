@@ -86,7 +86,7 @@ corepack pnpm quickstart
 
 > Note: `@hoox/sdk`, `@hoox/chat-ui`, and `@hoox/cli` are built from source in this repository (not yet published to npm). Run `corepack pnpm --filter @hoox/chat-ui... build` first to build `@hoox/sdk` and `@hoox/chat-ui`.
 
-**Server-side SDK (Node.js 20+, full example in [`examples/sdk-node/main.mjs`](examples/sdk-node/main.mjs)):**
+**Server-side SDK (Node.js 20+, end-to-end file example in the [integration guide](docs/reference/public-api-integration.md)):**
 
 ```ts
 import { randomUUID } from "node:crypto";

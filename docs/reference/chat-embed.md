@@ -46,4 +46,4 @@ Cookie 会话的代理必须验证精确 `Origin`，使用 HTTPS、`HttpOnly`、
 
 示例变量的名称和占位值由聊天包代理测试与 `examples/chat-embed/.env.example` 一并校验。生产业务应使用自身密钥管理与登录态，不复用演示 Token 或固定终端用户。
 
-组件不上传任意文件，也不自行构造公开 API 请求；它通过 SDK 展示已发布 Artifact 与文件。扩展附件上传前应使用 SDK 与公开 API 已定义的上传/输入契约，不把 API Key 放到浏览器。
+组件支持选择并上传附件，通过 SDK 将相应文件版本随消息发送；也可发送不含文字的附件消息。选择文件不会立即上传。代理须转发 `Content-Type`、`Idempotency-Key`、`X-File-Name` 和 `X-File-Media-Type`；若上游 API 有 `/api` 等路径前缀，应完整保留。

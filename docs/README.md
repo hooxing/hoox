@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | **首次体验 / 本地开发** | [快速上手与开发指南](development.md) | 3 步 `quickstart`、手动本地装配、数据库迁移与常用命令 |
 | **评估项目与现状** | [项目状态与后续方向](project-status.md) · [变更记录](../CHANGELOG.md) | `v0.1.2` 已实现能力、生产验收缺口、兼容性与后续方向 |
-| **集成到自己的产品** | [参考文档索引](reference/README.md) · [公开 API v1](reference/public-api.md) · [TypeScript SDK](reference/sdk-typescript.md) · [可嵌入聊天组件](reference/chat-embed.md) · [Webhook](reference/webhooks.md) | 服务凭据调用、终端用户映射、SSE 续连、客户端工具、验签与 OpenAPI |
+| **集成到自己的产品** | [从零接入指南](reference/public-api-integration.md) · [参考文档索引](reference/README.md) · [公开 API v1](reference/public-api.md) · [TypeScript SDK](reference/sdk-typescript.md) · [可嵌入聊天组件](reference/chat-embed.md) · [Webhook](reference/webhooks.md) | 服务凭据调用、终端用户映射、SSE 续连、客户端工具、验签与 OpenAPI |
 | **配置与白标定制** | [配置参考](reference/configuration.md) · [Agent YAML](reference/agent-configuration.md) · [`hoox` CLI](reference/cli.md) · [品牌设置](reference/branding.md) | 环境变量、Agent 导入导出、命令行推送拉取与白标外观 |
 | **自托管部署与运维** | [部署与生产就绪说明](operations/production-readiness.md) | 最小部署拓扑、服务秘密分片、TLS 与角色升级、回滚边界与上线清单 |
 | **理解架构与参与贡献** | [架构概览](architecture/overview.md) · [贡献指南](../CONTRIBUTING.md) | 一页架构图、领域模型、执行与恢复、隔离边界、仓库结构与依赖规则 |
@@ -28,6 +28,7 @@ docs/
 └── reference/
     ├── README.md                        # 参考文档索引
     ├── configuration.md                 # 环境变量与配置参考
+    ├── public-api-integration.md        # 后端接入、带文件对话与交付物下载
     ├── public-api.md                    # 公开 API v1 参考
     ├── openapi/public-v1.json           # OpenAPI 3.1（自动生成）
     ├── sdk-typescript.md                # TypeScript SDK 与验签参考

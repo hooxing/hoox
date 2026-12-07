@@ -1,11 +1,11 @@
 # Node SDK 流式对话示例
 
-本示例面向在业务后端接入 Hoox 的开发者，用真实公开 API 演示流式 Run 和客户端工具，不调用外部天气服务。SDK 的完整接口和失败语义见[TypeScript SDK](../../docs/reference/sdk-typescript.md)。示例需要 Node 20+；仓库安装和构建仍使用根 `package.json` 固定的工具链。
+本示例用真实公开 API 演示流式 Run 和客户端工具，不调用外部天气服务。首次接入并发送文件见[接入教程](../../docs/reference/public-api-integration.md)。SDK 的完整接口和失败语义见[TypeScript SDK](../../docs/reference/sdk-typescript.md)。示例需要 Node 20+；仓库安装和构建仍使用根 `package.json` 固定的工具链。
 
 ## 运行条件
 
 - 本地 API 与 Worker 已启动，地址通过 `HOOX_API_ORIGIN` 指定。
-- 平台管理员已发布一个允许当前空间使用的 Agent，启用 native 工具调用并声明客户端工具 `lookup_weather`，参数 Schema 为 `{ "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"], "additionalProperties": false }`；不要同时启用 PTC。
+- 平台管理员已在本实例发布 Agent，启用 native 工具调用并声明客户端工具 `lookup_weather`，参数 Schema 为 `{ "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"], "additionalProperties": false }`；不要同时启用 PTC。
 - API Key 有 `threads:read`、`threads:create`、`runs:read`、`runs:create`、`tool-results:submit`、`end-users:represent` 作用域。Key 只存在于运行此示例的后端环境，不得进入浏览器或源码。
 
 在仓库根目录执行：

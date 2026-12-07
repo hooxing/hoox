@@ -86,7 +86,7 @@ corepack pnpm quickstart
 
 > 注：`@hoox/sdk`、`@hoox/chat-ui` 与 `@hoox/cli` 当前随仓库源码构建（暂未发布至 npm）。运行示例前先执行 `corepack pnpm --filter @hoox/chat-ui... build`（会按拓扑一并构建 `@hoox/sdk`）。
 
-**后端调用（Node.js 20+ / `@hoox/sdk`，完整示例见 [`examples/sdk-node/main.mjs`](examples/sdk-node/main.mjs)）**：
+**后端调用（Node.js 20+ / `@hoox/sdk`，完整文件示例见[用自己的后端接入 Hoox](docs/reference/public-api-integration.md)）**：
 
 ```ts
 import { randomUUID } from "node:crypto";

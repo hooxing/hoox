@@ -11,7 +11,7 @@ interface RequestHeaders {
 }
 
 export interface RequestHeaderGuardOptions {
-  readonly badRequest: () => never;
+  readonly badRequest: (headerName: string) => never;
   readonly unsupportedMediaType: () => never;
   readonly authorizationSpecialCase?: boolean;
   // API 旧实现先确认值为字符串；其他调用方保留直接 split 的失败语义。
@@ -30,19 +30,19 @@ export function createRequestHeaderGuards({
         try {
           return authorizationHeader(request);
         } catch (error) {
-          if (error instanceof InvalidRequestHeaderError) return badRequest();
+          if (error instanceof InvalidRequestHeaderError) return badRequest(name);
           throw error;
         }
       }
-      const values = headerValues(request, name);
-      if (values.length > 1) return badRequest();
+      const values = headerValues(request, name.toLowerCase());
+      if (values.length > 1) return badRequest(name);
       return values[0];
     },
     requireIdempotencyKey(request: RequestHeaders): string {
       try {
         return requireSharedIdempotencyKey(request);
       } catch (error) {
-        if (error instanceof InvalidRequestHeaderError) return badRequest();
+        if (error instanceof InvalidRequestHeaderError) return badRequest("Idempotency-Key");
         throw error;
       }
     },

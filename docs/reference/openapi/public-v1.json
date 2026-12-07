@@ -906,6 +906,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": true,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1036,7 +1037,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1056,7 +1057,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1112,6 +1113,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": true,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1273,7 +1275,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1293,7 +1295,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1312,8 +1314,18 @@
               }
             }
           },
+          "413": {
+            "description": "请求正文超过大小限制；message 指明上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
-            "description": "不支持的媒体类型",
+            "description": "不支持的媒体类型；请使用 Content-Type: application/json。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1359,6 +1371,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": true,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1489,7 +1502,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1509,7 +1522,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1567,6 +1580,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1673,7 +1687,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1693,7 +1707,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 tool-results:submit 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1722,8 +1736,18 @@
               }
             }
           },
+          "413": {
+            "description": "请求正文超过大小限制；message 指明上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
-            "description": "不支持的媒体类型",
+            "description": "不支持的媒体类型；请使用 Content-Type: application/json。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1771,6 +1795,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1809,7 +1834,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1829,7 +1854,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 threads:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1887,6 +1912,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -1961,7 +1987,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1981,7 +2007,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 threads:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2010,8 +2036,18 @@
               }
             }
           },
+          "413": {
+            "description": "请求正文超过大小限制；message 指明上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
-            "description": "不支持的媒体类型",
+            "description": "不支持的媒体类型；请使用 Content-Type: application/json。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2057,6 +2093,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2116,7 +2153,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2136,7 +2173,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 threads:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2194,6 +2231,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2243,7 +2281,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2263,7 +2301,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 threads:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2321,6 +2359,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2381,7 +2420,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2401,7 +2440,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2458,6 +2497,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2577,7 +2617,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2597,7 +2637,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2626,8 +2666,18 @@
               }
             }
           },
+          "413": {
+            "description": "请求正文超过大小限制；message 指明上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "415": {
-            "description": "不支持的媒体类型",
+            "description": "不支持的媒体类型；请使用 Content-Type: application/json。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2685,6 +2735,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2745,7 +2796,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2765,7 +2816,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2821,6 +2872,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -2881,7 +2933,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2901,7 +2953,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2969,6 +3021,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3051,7 +3104,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3071,7 +3124,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3129,6 +3182,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3203,7 +3257,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3223,7 +3277,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3269,6 +3323,7 @@
       "post": {
         "operationId": "uploadResource",
         "summary": "上传文件",
+        "description": "正文为原始文件字节，最大 16 MiB。Content-Length 已超过上限时无需发送正文。",
         "tags": ["Public v1"],
         "security": [
           {
@@ -3281,6 +3336,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3304,6 +3360,7 @@
             "name": "X-File-Name",
             "in": "header",
             "required": true,
+            "description": "URL 编码的文件名。",
             "schema": {
               "type": "string",
               "maxLength": 1024
@@ -3359,7 +3416,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3379,7 +3436,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:create 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3409,7 +3466,7 @@
             }
           },
           "413": {
-            "description": "请求正文超过 16 MiB 限制",
+            "description": "请求正文超过 16 MiB 限制。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3419,7 +3476,7 @@
             }
           },
           "415": {
-            "description": "不支持的媒体类型",
+            "description": "不支持的媒体类型；请使用 Content-Type: application/octet-stream。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3467,6 +3524,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3527,7 +3585,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3547,7 +3605,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3605,6 +3663,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3676,7 +3735,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3696,7 +3755,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3764,6 +3823,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3835,7 +3895,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3855,7 +3915,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3913,6 +3973,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -3973,7 +4034,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3993,7 +4054,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4039,6 +4100,7 @@
       "get": {
         "operationId": "previewArtifact",
         "summary": "预览 Artifact",
+        "description": "UTF-8 的 text/plain、text/markdown、text/csv、text/tab-separated-values 和 application/json（可带 charset=utf-8）在 1 MiB 内以 JSON 的 text 字段返回。历史 application/octet-stream 文本交付物也可按扩展名预览。图片和 PDF 仍返回限时 URL。",
         "tags": ["Public v1"],
         "security": [
           {
@@ -4051,6 +4113,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -4122,7 +4185,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4142,7 +4205,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4210,6 +4273,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -4281,7 +4345,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4301,7 +4365,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4369,6 +4433,7 @@
             "name": "Hoox-End-User",
             "in": "header",
             "required": false,
+            "description": "终端用户标识；提供时需要 end-users:represent 作用域。",
             "schema": {
               "minLength": 1,
               "maxLength": 128,
@@ -4424,7 +4489,7 @@
             }
           },
           "400": {
-            "description": "请求参数无效",
+            "description": "请求参数无效；message 指明缺失或无效的请求头或字段。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4444,7 +4509,7 @@
             }
           },
           "403": {
-            "description": "作用域不足",
+            "description": "凭据无权执行此操作；作用域不足时，message 指明缺少的 runs:read 或 end-users:represent。",
             "content": {
               "application/json": {
                 "schema": {

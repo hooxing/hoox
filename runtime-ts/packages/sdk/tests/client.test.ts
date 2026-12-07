@@ -46,6 +46,32 @@ describe("SDK HTTP", () => {
     );
   });
 
+  it("超限的 Blob、ArrayBuffer 和 Uint8Array 在发请求前统一拒绝", async () => {
+    const limit = 16 * 1024 * 1024;
+    const oversized = new ArrayBuffer(limit + 1);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => ok({ resourceId: "resource-1" }));
+    const client = new HooxClient({ baseUrl: "https://hoox.example.invalid/api", fetch: fetcher });
+    const options = { idempotencyKey: "upload-size-limit" };
+    for (const bytes of [new Blob([oversized]), oversized, new Uint8Array(oversized)]) {
+      await expect(client.uploadResource({ name: "oversize.csv", bytes }, options)).rejects.toEqual(
+        expect.objectContaining({
+          name: "HooxError",
+          code: "PAYLOAD_TOO_LARGE",
+          message: "上传文件不能超过 16 MiB",
+          retryable: false,
+        }),
+      );
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const atLimit = new Uint8Array(oversized, 1, limit);
+    await client.uploadResource({ name: "at-limit.csv", bytes: atLimit }, options);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const sentBytes = fetcher.mock.calls[0]?.[1]?.body;
+    expect(sentBytes === atLimit).toBe(true);
+  });
+
   it("拒绝超过 Node 定时器上限的退避参数", () => {
     expect(
       retryPolicy({ initialDelayMs: 2_147_483_647, maxDelayMs: 2_147_483_647 }).initialDelayMs,

@@ -2,6 +2,8 @@
 
 Hoox 公开 API v1 的 TypeScript SDK。依赖标准 `fetch`、Web Streams 和 `AbortController`，不带运行时依赖，支持 Node 20+ 和现代浏览器。
 
+SDK 只提供 ESM 入口。在 Node.js 的 CommonJS 项目中，将使用 `import` 的脚本保存为 `.mjs`，或在 `package.json` 中设置 `"type": "module"`。
+
 发布后可用 `npm install @hoox/sdk@0.2.0` 安装；未发布时可在本仓库 `runtime-ts/packages/sdk` 目录运行 `npm pack`，在独立项目安装生成的 `.tgz`。
 
 ```ts

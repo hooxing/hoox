@@ -219,7 +219,7 @@ export class ResourceUploadService implements ResourceUploadPort {
     readonly body: Uint8Array;
   }) {
     const name = assertResourceName(input.name);
-    const mediaType = normalizeMediaType(input.mediaType);
+    const mediaType = normalizeUploadMediaType(input.mediaType);
     resourceInvariant(
       input.body instanceof Uint8Array && input.body.byteLength <= this.config.maxBytes,
       "LIMIT_EXCEEDED",
@@ -277,7 +277,7 @@ export class ResourceUploadService implements ResourceUploadPort {
   }
 }
 
-function normalizeMediaType(value: string): string {
+export function normalizeUploadMediaType(value: string): string {
   const normalized = value.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   resourceInvariant(
     normalized.length >= 3 &&

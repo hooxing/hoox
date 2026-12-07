@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { beijingPinoTimestamp, FASTIFY_LOG_REDACT_PATHS } from "@hoox/process-runtime";
 import {
   DEFAULT_BRANDING,
+  MAX_RESOURCE_UPLOAD_BYTES,
   MAX_RUN_INPUT_UTF8_BYTES,
   normalizeBranding,
   PublicUserAppFeaturesSuccessEnvelopeSchema,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
-import { beijingPinoTimestamp, FASTIFY_LOG_REDACT_PATHS } from "@hoox/process-runtime";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
 import type { ApiDependencies } from "./dependencies.js";
@@ -27,10 +28,7 @@ import {
   registerEvaluationCommandRoute,
   registerPlaygroundRoutes,
 } from "./routes/playground.js";
-import {
-  MAX_RESOURCE_UPLOAD_BYTES,
-  registerResourceUploadRoutes,
-} from "./routes/resource-uploads.js";
+import { registerResourceUploadRoutes } from "./routes/resource-uploads.js";
 import { registerRunEventRoutes } from "./routes/run-events.js";
 import { registerRunFeedbackRoutes } from "./routes/run-feedback.js";
 import { registerSkillRoutes } from "./routes/skills.js";

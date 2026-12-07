@@ -1,5 +1,5 @@
-import { headerValues } from "@hoox/process-runtime";
 import { runId } from "@hoox/domain";
+import { headerValues } from "@hoox/process-runtime";
 import {
   ErrorEnvelopeSchema,
   type RunEventListQuery,
@@ -142,14 +142,13 @@ function streamCursor(
   lastEventIds: readonly string[],
 ): RunEventStreamQuery {
   if (lastEventIds.length === 0) return query;
-  if (lastEventIds.length !== 1) throw new ApiFailure("bad_request");
   const match = /^([A-Za-z0-9][A-Za-z0-9_-]{2,127})-(start|0|[1-9][0-9]*)$/u.exec(
-    lastEventIds[0] ?? "",
+    lastEventIds.length === 1 ? (lastEventIds[0] ?? "") : "",
   );
-  if (match === null) throw new ApiFailure("bad_request");
-  const after = match[2] === "start" ? -1 : Number(match[2]);
-  const attemptId = match[1];
-  if (!Number.isSafeInteger(after) || attemptId === undefined) throw new ApiFailure("bad_request");
+  const after = match?.[2] === "start" ? -1 : Number(match?.[2]);
+  const attemptId = match?.[1];
+  if (!Number.isSafeInteger(after) || attemptId === undefined)
+    throw new ApiFailure("bad_request", "Last-Event-ID 请求头无效；应为 attemptId-sequence");
   return { after, attemptId };
 }
 

@@ -3,6 +3,7 @@ import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore } from "@hoox/persistence/blob";
 import {
   ErrorEnvelopeSchema,
+  MAX_RESOURCE_UPLOAD_BYTES,
   type ResourceDownloadPath,
   ResourceDownloadPathSchema,
   ResourceDownloadSuccessEnvelopeSchema,
@@ -15,14 +16,17 @@ import type {
   ResourceFilesystemFile,
   ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
-import { ResourceServiceError, type ResourceUploadPort } from "@hoox/resource";
+import {
+  assertResourceName,
+  normalizeUploadMediaType,
+  ResourceServiceError,
+  type ResourceUploadPort,
+} from "@hoox/resource";
 import type { FastifyInstance } from "fastify";
 import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { requireIdempotencyKey, singleHeader, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
-
-export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
 
 export function registerResourceUploadRoutes(
   app: FastifyInstance,
@@ -38,11 +42,28 @@ export function registerResourceUploadRoutes(
     app.post<{ Body: Buffer }>(
       "/v1/resources/uploads",
       {
+        bodyLimit: MAX_RESOURCE_UPLOAD_BYTES,
+        onRequest: async (request, reply) => {
+          // 在正文解析前拒绝已知超限的请求；连接上可能仍有未发送的正文，不能复用。
+          if (Number(request.headers["content-length"]) > MAX_RESOURCE_UPLOAD_BYTES) {
+            void reply.header("Connection", "close");
+            throw new ApiFailure("payload_too_large");
+          }
+          const contentType = request.headers["content-type"];
+          if (contentType?.split(";", 1)[0]?.trim().toLowerCase() !== "application/octet-stream") {
+            void reply.header("Connection", "close");
+            throw new ApiFailure(
+              "unsupported_media_type",
+              "请使用 Content-Type: application/octet-stream",
+            );
+          }
+        },
         schema: {
           response: {
             200: UploadedResourceSuccessEnvelopeSchema,
             400: ErrorEnvelopeSchema,
             401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
             404: ErrorEnvelopeSchema,
             409: ErrorEnvelopeSchema,
             413: ErrorEnvelopeSchema,
@@ -53,13 +74,9 @@ export function registerResourceUploadRoutes(
         },
       },
       async (request) => {
-        const contentType = request.headers["content-type"];
-        if (contentType?.split(";", 1)[0]?.trim().toLowerCase() !== "application/octet-stream") {
-          throw new ApiFailure("unsupported_media_type");
-        }
         const auth = await authenticate(request, "runs:create");
-        const name = decodeUploadFileName(singleHeader(request, "x-file-name"));
-        const mediaType = singleHeader(request, "x-file-media-type") ?? "application/octet-stream";
+        const name = decodeUploadFileName(singleHeader(request, "X-File-Name"));
+        const mediaType = uploadMediaType(singleHeader(request, "X-File-Media-Type"));
         try {
           const uploaded = await resourceUploads.upload({
             context: auth.scope,
@@ -220,10 +237,22 @@ function sameResourceFile(left: ResourceFilesystemFile, right: ResourceFilesyste
 }
 
 function decodeUploadFileName(value: string | undefined): string {
-  if (value === undefined || value.length > 1_024) throw new ApiFailure("bad_request");
+  if (value === undefined) throw new ApiFailure("bad_request", "请提供 X-File-Name 请求头");
+  if (value.length <= 1_024) {
+    try {
+      return assertResourceName(decodeURIComponent(value));
+    } catch (error) {
+      if (!(error instanceof URIError || error instanceof ResourceServiceError)) throw error;
+    }
+  }
+  throw new ApiFailure("bad_request", "X-File-Name 请求头无效；请提供有效的 URL 编码文件名");
+}
+
+function uploadMediaType(value: string | undefined): string {
   try {
-    return decodeURIComponent(value);
-  } catch {
-    throw new ApiFailure("bad_request");
+    return normalizeUploadMediaType(value ?? "application/octet-stream");
+  } catch (error) {
+    if (!(error instanceof ResourceServiceError)) throw error;
+    throw new ApiFailure("bad_request", "X-File-Media-Type 请求头无效；请使用 type/subtype 格式");
   }
 }

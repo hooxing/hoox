@@ -2,13 +2,13 @@ import type { ExecutionPhaseTiming } from "@hoox/domain";
 import { isoTimestamp, runId, sha256Digest, tenantId, threadId, workspaceId } from "@hoox/domain";
 import type { StableBlobRef } from "@hoox/persistence/blob";
 import type { ConsumedExternalEffectAuthorization, ExecutionScope } from "@hoox/run-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createArtifactExecutionAuthorizationAuthority } from "./authorization.js";
 import {
   SimpleArtifactDeliveryService,
+  type SimpleDeliveredFileRepositoryPort,
   SimpleDeliveryCleanupResultUnknownError,
   SimpleDeliveryCommitResultUnknownError,
-  type SimpleDeliveredFileRepositoryPort,
 } from "./simple-delivery.js";
 
 const scope: ExecutionScope = {
@@ -85,6 +85,75 @@ describe("SimpleArtifactDeliveryService", () => {
       persisted: { referenceId: "reference-simple-delivery" },
     });
     expect(committed?.persisted.blob.sha256).toMatch(/^[a-f0-9]{64}$/u);
+  });
+
+  it.each([
+    [
+      "报告.MD",
+      "text/markdown; charset=utf-8",
+      "686eae23619eb7e1403f7ba3960cb3d1d7e3f1c252e989c45aef48c48f5809c0",
+    ],
+    [
+      "报告.markdown",
+      "text/markdown; charset=utf-8",
+      "b49318ecb5560743dd29897f7b28e837eab2bba5f09448a98bc8eb3251a4ce52",
+    ],
+    [
+      "输出.log",
+      "text/plain; charset=utf-8",
+      "6ca593a922cfcaf2123c992eb6432f415952eac73c8dc7658af6163834502221",
+    ],
+    [
+      "统计.tsv",
+      "text/tab-separated-values; charset=utf-8",
+      "5019bcebd37d706a5987f52137fd3aacb89b5fc29beba64d9c6970dce789163b",
+    ],
+  ])("发布 %s 时识别文本类型，并保留旧 Blob 的重放身份", async (name, mediaType, legacyDigest) => {
+    const authority = createArtifactExecutionAuthorizationAuthority({ now: () => 100 });
+    const argsDigest = sha256Digest("a".repeat(64));
+    const authorization = authority.issuer.issue({
+      attemptId: "attempt-simple-delivery",
+      consumed: consumed(argsDigest),
+    });
+    const commit = vi.fn<SimpleDeliveredFileRepositoryPort["commit"]>(async (input) => ({
+      artifactId: input.ids.artifactId,
+      resourceVersionId: input.ids.resourceVersionId,
+      name: input.name,
+      size: input.persisted.blob.size,
+      sha256: sha256Digest(input.persisted.blob.sha256),
+      mediaType: input.mediaType,
+    }));
+    const persist = vi.fn(
+      async (input: { tenantId: string; sha256: string; body: Uint8Array; mediaType: string }) => ({
+        referenceId: "reference-simple-delivery",
+        blob: stable(input.tenantId, input.sha256, input.body.byteLength, input.mediaType),
+      }),
+    );
+    const service = new SimpleArtifactDeliveryService(
+      { commit },
+      { persist, abandon: async () => "released" },
+    );
+    const request = {
+      authorization,
+      idempotencyKey: "call-simple-delivery",
+      toolArgsDigest: argsDigest,
+      sourcePath: name,
+      name,
+      body: new TextEncoder().encode("文本交付物"),
+    };
+    await expect(service.publish(request)).resolves.toMatchObject({ mediaType });
+    expect(persist).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mediaType }));
+    expect(commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mediaType }));
+
+    const legacy = "application/octet-stream";
+    persist.mockImplementationOnce(async (input) => ({
+      referenceId: "reference-legacy",
+      blob: stable(input.tenantId, input.sha256, input.body.byteLength, legacy),
+    }));
+    await expect(service.publish(request)).resolves.toMatchObject({ mediaType: legacy });
+    expect(commit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mediaType: legacy, commandDigest: legacyDigest }),
+    );
   });
 
   it("Repository 失败时以 guarded release 回收 stable reference，并保留原始发布错误", async () => {

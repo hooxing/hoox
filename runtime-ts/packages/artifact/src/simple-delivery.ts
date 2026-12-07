@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
-  measureExecutionPhase,
-  type ExecutionPhaseTimingObserver,
   type ArtifactId,
   artifactId,
+  type ExecutionPhaseTimingObserver,
+  measureExecutionPhase,
   type ResourceVersionId,
   resourceVersionId,
   type Sha256Digest,
@@ -91,13 +91,28 @@ export class SimpleArtifactDeliveryService {
   }): Promise<SimpleDeliveredFileSnapshot> {
     const bytes = Uint8Array.from(input.body);
     const sha256 = sha256Digest(createHash("sha256").update(bytes).digest("hex"));
-    const mediaType = mediaTypeFor(input.name);
     const ids = deterministicIds(
       input.authorization.scope.tenantId,
       input.authorization.attemptId,
       input.idempotencyKey,
     );
-    // 按固定字段顺序重放已交付 Artifact 的命令；不重新解释旧许可或文件字节。
+    // Blob 写入包含对象上传及其稳定引用持久化；不等同于纯网络上传。
+    const timingDetails = { toolCallId: input.authorization.callId, toolName: "deliver_file" };
+    const persisted = await measureExecutionPhase(
+      input.phaseTiming,
+      "file_upload",
+      () =>
+        this.blobs.persist({
+          tenantId: input.authorization.scope.tenantId,
+          idempotencyKey: input.idempotencyKey,
+          body: bytes,
+          sha256,
+          mediaType: mediaTypeFor(input.name),
+        }),
+      timingDetails,
+    );
+    // 重放使用既有 Blob 的媒体类型，避免媒体类型推断升级改变旧命令摘要。
+    const mediaType = persisted.blob.mediaType;
     const commandDigest = sha256Digest(
       createHash("sha256")
         .update(
@@ -117,21 +132,6 @@ export class SimpleArtifactDeliveryService {
           }),
         )
         .digest("hex"),
-    );
-    // Blob 写入包含对象上传及其稳定引用持久化；不等同于纯网络上传。
-    const timingDetails = { toolCallId: input.authorization.callId, toolName: "deliver_file" };
-    const persisted = await measureExecutionPhase(
-      input.phaseTiming,
-      "file_upload",
-      () =>
-        this.blobs.persist({
-          tenantId: input.authorization.scope.tenantId,
-          idempotencyKey: input.idempotencyKey,
-          body: bytes,
-          sha256,
-          mediaType,
-        }),
-      timingDetails,
     );
     try {
       return await measureExecutionPhase(
@@ -182,7 +182,11 @@ function mediaTypeFor(name: string): string {
   const extension = name.toLocaleLowerCase("en-US").split(".").at(-1);
   const known: Readonly<Record<string, string>> = {
     txt: "text/plain; charset=utf-8",
+    log: "text/plain; charset=utf-8",
+    md: "text/markdown; charset=utf-8",
+    markdown: "text/markdown; charset=utf-8",
     csv: "text/csv; charset=utf-8",
+    tsv: "text/tab-separated-values; charset=utf-8",
     json: "application/json",
     pdf: "application/pdf",
     png: "image/png",

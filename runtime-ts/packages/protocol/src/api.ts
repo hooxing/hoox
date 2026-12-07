@@ -134,6 +134,8 @@ export const RenamePersonalThreadRequestSchema = Type.Object(
 export type RenamePersonalThreadRequest = Static<typeof RenamePersonalThreadRequestSchema>;
 
 /** API 与数据库共同遵守的 UTF-8 字节上限；字符数不能替代此边界。 */
+export const MAX_RESOURCE_UPLOAD_BYTES = 16 * 1_024 * 1_024;
+
 export const MAX_RUN_INPUT_UTF8_BYTES = 1_048_576;
 
 export const ResourceAttachmentReferenceSchema = Type.Object(

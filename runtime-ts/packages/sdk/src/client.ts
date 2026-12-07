@@ -1,16 +1,16 @@
 import { HooxError } from "./errors.js";
-import { routes, type Operations } from "./openapi.generated.js";
+import { type Operations, routes } from "./openapi.generated.js";
 import { aborted, pause, retryDelay, retryPolicy } from "./retry.js";
 import { parseSse } from "./sse.js";
 import type {
   CreateRunRequest,
   CreateThreadRequest,
   IdempotentRequestOptions,
+  PutRunFeedbackRequest,
   RequestOptions,
   RunStreamEvent,
   StreamOptions,
   SubmitToolResult,
-  PutRunFeedbackRequest,
   UploadResourceRequest,
 } from "./types.js";
 
@@ -175,10 +175,14 @@ export class HooxClient {
     return this.request("submitToolResult", { threadId, runId }, body, undefined, options);
   }
 
-  uploadResource(
+  async uploadResource(
     file: UploadResourceRequest,
     options: IdempotentRequestOptions,
   ): Promise<Data<"uploadResource">> {
+    const size = "size" in file.bytes ? file.bytes.size : file.bytes.byteLength;
+    if (size > 16 * 1024 * 1024) {
+      throw new HooxError("上传文件不能超过 16 MiB", "PAYLOAD_TOO_LARGE");
+    }
     return this.request("uploadResource", {}, undefined, undefined, { ...options, upload: file });
   }
 

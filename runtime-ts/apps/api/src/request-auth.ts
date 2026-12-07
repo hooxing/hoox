@@ -37,7 +37,9 @@ export function createRequestAuthentication(
       auth.apiKey !== undefined &&
       (requiredScope === undefined || !auth.apiKey.scopes.includes(requiredScope))
     ) {
-      throw new ApiFailure("forbidden");
+      throw requiredScope === undefined
+        ? new ApiFailure("forbidden")
+        : ApiFailure.missingScope(requiredScope);
     }
     return auth;
   };
@@ -74,7 +76,7 @@ function endUserId(request: FastifyRequest): string | undefined {
   const values = headerValues(request, "hoox-end-user");
   const [value] = values;
   if (values.length > 1 || (value !== undefined && !isExternalEndUserId(value))) {
-    throw new ApiFailure("bad_request");
+    throw new ApiFailure("bad_request", "请提供有效且唯一的 Hoox-End-User 请求头");
   }
   return value;
 }
@@ -83,7 +85,9 @@ export function authorization(request: FastifyRequest): string | undefined {
   try {
     return authorizationHeader(request);
   } catch (error) {
-    if (error instanceof InvalidRequestHeaderError) throw new ApiFailure("bad_request");
+    if (error instanceof InvalidRequestHeaderError) {
+      throw new ApiFailure("bad_request", "请提供唯一的 Authorization 请求头");
+    }
     throw error;
   }
 }

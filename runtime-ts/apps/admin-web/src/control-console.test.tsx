@@ -1540,7 +1540,7 @@ describe("统一平台管理导航", () => {
         providerKey: expect.stringMatching(/^custom-/u),
         defaultModelId: "model-b",
         models: [
-          expect.objectContaining({ id: "model-a", enabled: false }),
+          expect.objectContaining({ id: "model-a", enabled: true }),
           expect.objectContaining({ id: "model-b", enabled: true }),
         ],
       }),
@@ -1758,7 +1758,7 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
-  it("内置 Provider 自动载入目录并只启用选择的模型", async () => {
+  it("内置 Provider 自动载入目录、默认全部启用并展示与提交目录参考单价", async () => {
     const api = fixture();
     const piModels: readonly PiModelCatalogModelDto[] = [
       {
@@ -1771,6 +1771,12 @@ describe("统一平台管理导航", () => {
         input: ["text"],
         contextWindow: 128_000,
         maxTokens: 8_192,
+        pricing: {
+          currency: "USD",
+          inputPerMillion: 0.14,
+          outputPerMillion: 0.28,
+          cacheReadPerMillion: 0.0028,
+        },
       },
       {
         providerId: "deepseek",
@@ -1782,6 +1788,11 @@ describe("统一平台管理导航", () => {
         input: ["text"],
         contextWindow: 128_000,
         maxTokens: 8_192,
+        pricing: {
+          currency: "USD",
+          inputPerMillion: 0.435,
+          outputPerMillion: 0.87,
+        },
       },
     ];
     const lookupPromise = Promise.resolve(piModels);
@@ -1815,7 +1826,11 @@ describe("统一平台管理导航", () => {
     const rows = [...container.querySelectorAll<HTMLElement>(".model-editor-row")];
     expect(rows).toHaveLength(2);
     expect(container.textContent).toContain("DeepSeek Reasoner");
-    expect(container.textContent).toContain("选择要使用的模型；能力参数可在高级设置中调整");
+    expect(container.textContent).toContain("默认全部启用");
+    expect(rows[0]?.textContent).toContain(
+      "输入 0.14 / 输出 0.28 / 缓存 0.0028 USD/百万（参考价）",
+    );
+    expect(rows[1]?.textContent).toContain("输入 0.435 / 输出 0.87 USD/百万（参考价）");
     expect(container.querySelector<HTMLInputElement>('input[name="providerKey"]')?.type).toBe(
       "hidden",
     );
@@ -1850,14 +1865,167 @@ describe("统一平台管理导航", () => {
         apiKey: "test-deepseek-key",
         defaultModelId: "deepseek-reasoner",
         models: [
-          expect.objectContaining({ id: "deepseek-chat", enabled: false, contextWindow: 256_000 }),
-          expect.objectContaining({ id: "deepseek-reasoner", enabled: true }),
+          expect.objectContaining({
+            id: "deepseek-chat",
+            enabled: true,
+            contextWindow: 256_000,
+            pricing: {
+              currency: "USD",
+              inputPerMillion: 0.14,
+              outputPerMillion: 0.28,
+              cacheReadPerMillion: 0.0028,
+            },
+          }),
+          expect.objectContaining({
+            id: "deepseek-reasoner",
+            enabled: true,
+            pricing: {
+              currency: "USD",
+              inputPerMillion: 0.435,
+              outputPerMillion: 0.87,
+            },
+          }),
         ],
       }),
     );
     expect(request).not.toHaveProperty("reason");
     expect(request?.expectedGeneration).toBe(3);
     expect(api.publish).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("大目录默认折叠全部编辑卡片、可单行展开并保留单价与启用状态，且可手动停用非默认模型", async () => {
+    const api = fixture();
+    vi.mocked(api.listPiModelCatalogProviders).mockResolvedValue([
+      {
+        providerId: "openrouter",
+        displayName: "OpenRouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        modelCount: 276,
+      },
+    ]);
+    const bigCatalog: PiModelCatalogModelDto[] = Array.from({ length: 25 }, (_, index) => ({
+      providerId: "openrouter",
+      providerName: "OpenRouter",
+      id: `vendor/model-${index + 1}`,
+      name: `Model ${index + 1}`,
+      api: "openai-completions",
+      reasoning: false,
+      input: ["text"],
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      ...(index === 0
+        ? { pricing: { currency: "USD", inputPerMillion: 1.5, outputPerMillion: 3 } }
+        : {}),
+    }));
+    const lookupPromise = Promise.resolve(bigCatalog);
+    vi.mocked(api.findPiModelCatalogModels).mockImplementationOnce(() => lookupPromise);
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    act(() => navigationItem(container, "模型服务").click());
+    await settle();
+    const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "添加供应商",
+    );
+    if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
+    act(() => addProvider.click());
+    const openrouter = container.querySelector<HTMLButtonElement>(".provider-catalog-grid button");
+    if (openrouter === null) throw new Error("OpenRouter 按钮缺失");
+    await act(async () => {
+      openrouter.click();
+      await lookupPromise;
+      await Promise.resolve();
+    });
+
+    const rows = [...container.querySelectorAll<HTMLElement>(".model-editor-row")];
+    expect(rows).toHaveLength(25);
+    expect(container.querySelectorAll(".model-identity-fields")).toHaveLength(0);
+    expect(container.textContent).toContain("该目录共 276 个兼容模型，已载入前 25 个");
+    expect(rows[0]?.textContent).toContain("输入 1.5 / 输出 3 USD/百万（参考价）");
+
+    // 单行展开只展开当前行。
+    const expandFirst = rows[0]?.querySelector<HTMLButtonElement>(
+      'button[aria-label="展开模型 1"]',
+    );
+    if (expandFirst === null || expandFirst === undefined) throw new Error("展开按钮缺失");
+    act(() => expandFirst.click());
+    expect(container.querySelectorAll(".model-identity-fields")).toHaveLength(1);
+
+    // 停用第 2 个非默认模型，其余保持启用。
+    const secondEnabled = rows[1]?.querySelector<HTMLInputElement>(
+      'input[aria-label="模型 2 启用"]',
+    );
+    if (secondEnabled === null || secondEnabled === undefined) throw new Error("启用开关缺失");
+    act(() => secondEnabled.click());
+
+    // 折叠状态下直接保存，仍完整提交所有模型。
+    act(() => {
+      changeControl(
+        requiredControl(
+          container.querySelector<HTMLInputElement>('input[name="apiKey"]'),
+          "API Key",
+        ),
+        "test-openrouter-key",
+      );
+    });
+    const saveAndUse = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    if (saveAndUse === null) throw new Error("保存按钮缺失");
+    await act(async () => saveAndUse.click());
+    await settle();
+
+    const request = vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0];
+    expect(request?.models).toHaveLength(25);
+    expect(request?.models[0]).toMatchObject({
+      id: "vendor/model-1",
+      enabled: true,
+      pricing: { currency: "USD", inputPerMillion: 1.5, outputPerMillion: 3 },
+    });
+    expect(request?.models[1]).toMatchObject({ id: "vendor/model-2", enabled: false });
+    expect(request?.models[2]).toMatchObject({ id: "vendor/model-3", enabled: true });
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("测试连接失败时展示具体错误原因并刷新供应商列表", async () => {
+    const api = fixture();
+    vi.mocked(api.listModelProviders).mockResolvedValue([modelRevision("deepseek", "untested")]);
+    vi.mocked(api.probe).mockRejectedValueOnce(
+      new AdminApiError(
+        "模型连接测试失败：HTTP 401（API Key 无效或未授权）：Incorrect API key",
+        503,
+        true,
+        "DEPENDENCY_UNAVAILABLE",
+      ),
+    );
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+
+    act(() => navigationItem(container, "模型服务").click());
+    await settle();
+    const beforeCalls = vi.mocked(api.listModelProviders).mock.calls.length;
+    const beforeOverviewCalls = vi.mocked(api.overview).mock.calls.length;
+    const testButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) => item.textContent?.trim() === "测试已保存配置",
+    );
+    if (testButton === undefined) throw new Error("测试按钮缺失");
+    await act(async () => testButton.click());
+    await settle();
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("HTTP 401");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Incorrect API key");
+    expect(vi.mocked(api.listModelProviders).mock.calls.length).toBeGreaterThan(beforeCalls);
+    expect(vi.mocked(api.overview).mock.calls.length).toBeGreaterThan(beforeOverviewCalls);
 
     act(() => root.unmount());
     container.remove();

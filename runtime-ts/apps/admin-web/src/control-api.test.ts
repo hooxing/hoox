@@ -345,6 +345,104 @@ describe("后台控制 Web API", () => {
     expect((error as Error).message).toBe("Provider 地址必须是无凭据 HTTPS URL");
   });
 
+  it("透传探针 503 与配置 409 的具体原因，通用兜底文案仍映射为清晰提示", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        response(
+          {
+            error: {
+              code: "DEPENDENCY_UNAVAILABLE",
+              message: "模型连接测试失败：HTTP 401（API Key 无效或未授权）",
+              retryable: true,
+            },
+          },
+          503,
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(
+          {
+            error: {
+              code: "DEPENDENCY_UNAVAILABLE",
+              message: "依赖服务暂时不可用",
+              retryable: true,
+            },
+          },
+          503,
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(
+          {
+            error: {
+              code: "CONFLICT",
+              message:
+                "压缩最大输出 Token（8192）超过当前默认模型「model-a」的最大输出上限（4096）",
+              retryable: true,
+            },
+          },
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(
+          {
+            error: {
+              code: "CONFLICT",
+              message: "资源状态已经变化",
+              retryable: true,
+            },
+          },
+          409,
+        ),
+      );
+    const api = new AdminControlApi(fetcher);
+
+    await expect(
+      api.probe("model-providers", "main", 1, { expectedVersionToken: 1 }),
+    ).rejects.toMatchObject({
+      status: 503,
+      message: "模型连接测试失败：HTTP 401（API Key 无效或未授权）",
+    });
+    await expect(
+      api.probe("model-providers", "main", 1, { expectedVersionToken: 2 }),
+    ).rejects.toMatchObject({
+      status: 503,
+      message: "服务连接测试失败或依赖暂时不可用。",
+    });
+    await expect(
+      api.saveRuntimeSettingsConfiguration({
+        workerMaxConcurrentRuns: 20,
+        userMaxConcurrentRunsPerTenant: 2,
+        compactionSoftLimitPercent: 80,
+        compactionTargetPercent: 55,
+        compactionRecentUserTokens: 4096,
+        compactionMaxOutputTokens: 8192,
+        compactionTimeoutMs: 60000,
+        expectedGeneration: 1,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "压缩最大输出 Token（8192）超过当前默认模型「model-a」的最大输出上限（4096）",
+    });
+    await expect(
+      api.saveRuntimeSettingsConfiguration({
+        workerMaxConcurrentRuns: 20,
+        userMaxConcurrentRunsPerTenant: 2,
+        compactionSoftLimitPercent: 80,
+        compactionTargetPercent: 55,
+        compactionRecentUserTokens: 4096,
+        compactionMaxOutputTokens: 4096,
+        compactionTimeoutMs: 60000,
+        expectedGeneration: 1,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "配置已被更新，请刷新后重试。",
+    });
+  });
+
   it("按 Provider 或模型名读取 Pi 模型目录", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       response({

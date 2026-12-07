@@ -15,7 +15,9 @@ import {
   type DeploymentSettingDescriptor,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
+  ProviderProbeError,
   type ProviderProbePort,
+  redactProbeMessage,
   RunExplorerService,
 } from "@hoox/admin-control";
 import { bytesEqualConstantTime, userId } from "@hoox/domain";
@@ -380,6 +382,7 @@ async function assembleRealService(
 export function createProviderProbes(
   configuration: AdminControlApiProcessConfiguration,
 ): ProviderProbePort {
+  const modelProbeTimeoutMs = 5_000;
   return Object.freeze({
     probeModel: async (model: ModelProviderConfiguration, apiKey: string) => {
       const base = new URL(model.baseUrl);
@@ -390,24 +393,55 @@ export function createProviderProbes(
       const configuredModel = model.models.find(
         (candidate) => candidate.id === model.defaultModelId && candidate.enabled,
       );
-      if (configuredModel === undefined) throw new Error("MODEL_CONFIGURATION_INVALID");
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: model.defaultModelId,
-          messages: [{ role: "user", content: "Reply with OK." }],
-          max_tokens: Math.min(configuredModel.maxTokens, 32),
-          stream: false,
-        }),
-        redirect: "error",
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) throw new Error("MODEL_PROVIDER_UNAVAILABLE");
-      const payload = JSON.parse(await readBoundedText(response, 64 * 1024)) as unknown;
+      if (configuredModel === undefined) {
+        throw new ProviderProbeError("模型连接测试失败：默认模型未配置或未启用");
+      }
+      let response: Response;
+      try {
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${apiKey}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: model.defaultModelId,
+            messages: [{ role: "user", content: "Reply with OK." }],
+            max_tokens: Math.min(configuredModel.maxTokens, 32),
+            stream: false,
+          }),
+          redirect: "error",
+          signal: AbortSignal.timeout(modelProbeTimeoutMs),
+        });
+      } catch (error) {
+        throw new ProviderProbeError(
+          formatProbeTransportError("模型", error, modelProbeTimeoutMs, apiKey),
+        );
+      }
+      if (!response.ok) {
+        const snippet = await readProviderErrorSnippet(response, 8 * 1024, apiKey);
+        const summary = formatProbeHttpStatus(response.status, model.defaultModelId);
+        throw new ProviderProbeError(
+          redactProbeMessage(
+            snippet === undefined
+              ? `模型连接测试失败：${summary}`
+              : `模型连接测试失败：${summary}：${snippet}`,
+            apiKey,
+            320,
+          ),
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(await readBoundedText(response, 64 * 1024)) as unknown;
+      } catch (error) {
+        if (error instanceof Error && error.message === "PROVIDER_RESPONSE_TOO_LARGE") {
+          throw new ProviderProbeError("模型连接测试失败：上游响应超过 64 KiB 限制");
+        }
+        throw new ProviderProbeError(
+          "模型连接测试失败：上游返回非 JSON 响应，请检查接口地址是否为 OpenAI 兼容端点",
+        );
+      }
       if (
         typeof payload !== "object" ||
         payload === null ||
@@ -422,7 +456,9 @@ export function createProviderProbes(
           return typeof content === "string" || typeof reasoning === "string";
         })
       ) {
-        throw new Error("MODEL_RESPONSE_MISMATCH");
+        throw new ProviderProbeError(
+          "模型连接测试失败：上游返回格式不符合 OpenAI Chat Completions 协议（缺少 choices[].message）",
+        );
       }
     },
     probeMemory: async (memory: MemoryProviderConfiguration, managedApiKey?: string) => {
@@ -430,19 +466,172 @@ export function createProviderProbes(
         memory.apiSecretRef === "managed:memory-api"
           ? managedApiKey
           : configuration.providerSecrets.memoryApiKey;
-      if (apiKey === undefined) throw new Error("MEMORY_SECRET_UNAVAILABLE");
-      const response = await fetch(new URL(memory.baseUrl), {
-        method: "HEAD",
-        headers: { authorization: `Token ${apiKey}` },
-        redirect: "error",
-        signal: AbortSignal.timeout(memory.requestTimeoutMs),
-      });
+      if (apiKey === undefined) {
+        throw new ProviderProbeError("记忆连接测试失败：未找到已配置的 API Key");
+      }
+      let response: Response;
+      try {
+        response = await fetch(new URL(memory.baseUrl), {
+          method: "HEAD",
+          headers: { authorization: `Token ${apiKey}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(memory.requestTimeoutMs),
+        });
+      } catch (error) {
+        throw new ProviderProbeError(
+          formatProbeTransportError("记忆", error, memory.requestTimeoutMs, apiKey),
+        );
+      }
       if (!response.ok) {
-        throw new Error("MEMORY_PROVIDER_UNAVAILABLE");
+        await response.body?.cancel().catch(() => undefined);
+        throw new ProviderProbeError(`记忆连接测试失败：${formatProbeHttpStatus(response.status)}`);
       }
       await response.body?.cancel();
     },
   });
+}
+
+function formatProbeHttpStatus(status: number, modelId?: string): string {
+  switch (status) {
+    case 400:
+      return "HTTP 400（请求参数或模型不兼容）";
+    case 401:
+      return "HTTP 401（API Key 无效或未授权）";
+    case 403:
+      return "HTTP 403（无权访问该接口或模型）";
+    case 404:
+      return modelId === undefined
+        ? "HTTP 404（接口地址不存在）"
+        : `HTTP 404（接口地址或默认模型「${modelId}」不存在）`;
+    case 408:
+      return "HTTP 408（上游请求超时）";
+    case 422:
+      return "HTTP 422（请求参数无法处理）";
+    case 429:
+      return "HTTP 429（请求限流或配额不足）";
+    default:
+      return status >= 500 ? `HTTP ${status}（上游服务异常）` : `HTTP ${status}`;
+  }
+}
+
+function formatProbeTransportError(
+  label: "模型" | "记忆",
+  error: unknown,
+  timeoutMs: number,
+  apiKey: string,
+): string {
+  const err = error instanceof Error ? error : undefined;
+  if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+    const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+    return `${label}连接测试失败：请求超时（超过 ${seconds} 秒）`;
+  }
+  const cause =
+    err !== undefined && "cause" in err && typeof err.cause === "object" && err.cause !== null
+      ? (err.cause as { readonly code?: unknown; readonly message?: unknown })
+      : undefined;
+  const causeMessage = typeof cause?.message === "string" ? cause.message : (err?.message ?? "");
+  if (/redirect/iu.test(causeMessage)) {
+    return `${label}连接测试失败：接口返回重定向，请填写最终 HTTPS 地址`;
+  }
+  const code = typeof cause?.code === "string" ? cause.code : undefined;
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return `${label}连接测试失败：无法解析域名（${code}）`;
+  }
+  if (code === "ECONNREFUSED") {
+    return `${label}连接测试失败：目标服务拒绝连接（${code}）`;
+  }
+  if (code === "ECONNRESET") {
+    return `${label}连接测试失败：连接被远端重置（${code}）`;
+  }
+  if (
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    code === "UND_ERR_HEADERS_TIMEOUT"
+  ) {
+    return `${label}连接测试失败：连接超时（${code}）`;
+  }
+  if (
+    code !== undefined &&
+    (code.startsWith("CERT_") ||
+      code.startsWith("ERR_TLS_") ||
+      code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+      code === "DEPTH_ZERO_SELF_SIGNED_CERT")
+  ) {
+    return `${label}连接测试失败：TLS 证书校验失败（${code}）`;
+  }
+  const safeCode = code === undefined ? "" : redactProbeMessage(code, apiKey, 48);
+  return safeCode === ""
+    ? `${label}连接测试失败：无法连接目标服务`
+    : `${label}连接测试失败：无法连接目标服务（${safeCode}）`;
+}
+
+async function readProviderErrorSnippet(
+  response: Response,
+  maximumBytes: number,
+  apiKey: string,
+): Promise<string | undefined> {
+  let raw = "";
+  try {
+    const reader = response.body?.getReader();
+    if (reader === undefined) return undefined;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const item = await reader.read();
+      if (item.done) break;
+      const remaining = maximumBytes - size;
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      if (item.value.byteLength > remaining) {
+        chunks.push(item.value.subarray(0, remaining));
+        size += remaining;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      chunks.push(item.value);
+      size += item.value.byteLength;
+    }
+    const merged = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    raw = new TextDecoder("utf-8", { fatal: false }).decode(merged).trim();
+  } catch {
+    return undefined;
+  }
+  if (raw === "") return undefined;
+  let extracted: string | undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    extracted = extractUpstreamErrorMessage(parsed);
+  } catch {
+    if (!/^<(?:!doctype|html|[a-z])/iu.test(raw)) {
+      extracted = raw;
+    }
+  }
+  if (extracted === undefined) return undefined;
+  const sanitized = redactProbeMessage(extracted, apiKey, 160);
+  return sanitized === "" ? undefined : sanitized;
+}
+
+function extractUpstreamErrorMessage(payload: unknown): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.error === "object" && record.error !== null) {
+    const nested = record.error as Record<string, unknown>;
+    if (typeof nested.message === "string" && nested.message.trim() !== "") return nested.message;
+    if (typeof nested.code === "string" && nested.code.trim() !== "") return nested.code;
+    if (typeof nested.type === "string" && nested.type.trim() !== "") return nested.type;
+  }
+  for (const key of ["error", "message", "detail", "msg"] as const) {
+    const candidate = record[key];
+    if (typeof candidate === "string" && candidate.trim() !== "") return candidate;
+  }
+  return undefined;
 }
 
 async function readBoundedText(response: Response, maximumBytes: number): Promise<string> {

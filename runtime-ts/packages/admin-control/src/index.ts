@@ -232,7 +232,10 @@ export interface ControlMutationContext {
 
 export type ControlMutationResult<T> =
   | { readonly outcome: "applied" | "replayed"; readonly value: T }
-  | { readonly outcome: "not_found" | "conflict" | "not_authorized" | "key_conflict" };
+  | {
+      readonly outcome: "not_found" | "conflict" | "not_authorized" | "key_conflict";
+      readonly detail?: string;
+    };
 
 export interface AdminControlRepository {
   resolveRole(userId: string): Promise<ControlOperatorRole | undefined>;
@@ -391,10 +394,82 @@ export class AdminControlServiceError extends Error {
       | "KEY_CONFLICT"
       | "PROBE_FAILED"
       | "INVALID_INPUT",
+    readonly detail?: string,
   ) {
-    super(code);
+    super(detail ?? code);
     this.name = "AdminControlServiceError";
   }
+}
+
+/** 仅用于承载已脱敏、可安全返回给管理员的连接测试失败原因。 */
+export class ProviderProbeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderProbeError";
+  }
+}
+
+export function compactionMaxOutputTokensConflictMessage(
+  configured: number,
+  modelId: string,
+  modelMaxTokens: number,
+): string {
+  return `压缩最大输出 Token（${configured}）超过当前默认模型「${modelId}」的最大输出上限（${modelMaxTokens}）`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function truncateCodePoints(value: string, maxCodePoints: number): string {
+  const codePoints = Array.from(value);
+  if (codePoints.length <= maxCodePoints) return value;
+  return `${codePoints.slice(0, Math.max(1, maxCodePoints - 1)).join("")}…`;
+}
+
+/** 清理探针失败信息中的控制字符、凭据原文/常见编码及令牌片段，避免在接口或审计中回显密钥。 */
+export function redactProbeMessage(text: string, secret?: string, maxCodePoints = 240): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 明确剥离上游返回的不可见控制字符。
+  let cleaned = text.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
+  if (cleaned === "") return "";
+  if (secret !== undefined && secret.length > 0) {
+    const candidates = new Set<string>();
+    const trimmed = secret.trim();
+    if (secret.length >= 4) candidates.add(secret);
+    if (trimmed.length >= 4) candidates.add(trimmed);
+    if (trimmed.length >= 8) {
+      const reversed = Array.from(trimmed).reverse().join("");
+      candidates.add(reversed);
+      candidates.add(encodeURIComponent(trimmed));
+      const utf8 = Buffer.from(trimmed, "utf8");
+      candidates.add(utf8.toString("base64"));
+      candidates.add(utf8.toString("base64url"));
+      candidates.add(utf8.toString("hex"));
+    }
+    const ordered = [...candidates]
+      .filter((item) => item.length >= 4)
+      .sort((left, right) => right.length - left.length);
+    for (const candidate of ordered) {
+      if (candidate.length >= 8) {
+        cleaned = cleaned.replace(new RegExp(escapeRegExp(candidate), "giu"), "[已隐藏]");
+      } else {
+        cleaned = cleaned.replaceAll(candidate, "[已隐藏]");
+      }
+    }
+  }
+  cleaned = cleaned
+    .replace(/\b(Bearer|Token)\s+\S+/giu, "$1 [已隐藏]")
+    .replace(/\b(?:sk|rk|pk)[._-][A-Za-z0-9.*_-]{6,}\b/giu, "[已隐藏]")
+    .replace(/\b(?:gh[pousr]|xox[baprs]|hf)[_-][A-Za-z0-9.*_-]{8,}\b/giu, "[已隐藏]")
+    .replace(/\bAIza[A-Za-z0-9_-]{16,}\b/gu, "[已隐藏]")
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|secret)\s*([:=])\s*["']?[^\s"',;)}]+["']?/giu,
+      "$1$2[已隐藏]",
+    )
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/giu, "$1[已隐藏]@")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return truncateCodePoints(cleaned, maxCodePoints);
 }
 
 const providerKeyPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
@@ -480,7 +555,9 @@ function normalizedHttpsUrl(value: string): string {
 
 function boundedInteger(value: number, name: string, minimum: number, maximum: number): number {
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
-    throw new TypeError(`${name} 超出允许范围`);
+    throw new TypeError(
+      `${name} 超出允许范围（允许 ${minimum}–${maximum}，当前 ${String(value)}）`,
+    );
   }
   return value;
 }
@@ -516,7 +593,9 @@ function normalizedModelProviderConfiguration(
     }
     const contextWindow = boundedInteger(model.contextWindow, "上下文窗口", 1, 10_000_000);
     const maxTokens = boundedInteger(model.maxTokens, "最大输出 Token", 1, 10_000_000);
-    if (maxTokens > contextWindow) throw new TypeError("最大输出 Token 不能超过上下文窗口");
+    if (maxTokens > contextWindow) {
+      throw new TypeError(`最大输出 Token 不能超过上下文窗口（${maxTokens} > ${contextWindow}）`);
+    }
     let pricing: ModelPricingConfiguration | undefined;
     if (model.pricing !== undefined) {
       if (!/^[A-Z]{3}$/.test(model.pricing.currency))
@@ -674,7 +753,9 @@ export function normalizeRuntimeSettingsConfiguration(
     throw new TypeError("上下文压缩开关无效");
   const softLimit = boundedInteger(input.compactionSoftLimitPercent, "压缩软上限", 50, 95);
   const target = boundedInteger(input.compactionTargetPercent, "压缩目标", 20, 90);
-  if (target >= softLimit) throw new TypeError("压缩目标必须低于软上限");
+  if (target >= softLimit) {
+    throw new TypeError(`压缩目标必须低于软上限（目标 ${target}%，软上限 ${softLimit}%）`);
+  }
   return Object.freeze({
     toolCallingMode,
     ...(titleGeneration === undefined ? {} : { titleGeneration }),
@@ -732,7 +813,10 @@ function unwrapMutation<T>(result: ControlMutationResult<T>): T {
     not_authorized: "NOT_AUTHORIZED",
     key_conflict: "KEY_CONFLICT",
   } as const;
-  throw new AdminControlServiceError(mapping[result.outcome]);
+  throw new AdminControlServiceError(
+    mapping[result.outcome],
+    "detail" in result ? result.detail : undefined,
+  );
 }
 
 export class AdminControlService {
@@ -1090,24 +1174,28 @@ export class AdminControlService {
       Number.MAX_SAFE_INTEGER,
     );
     if (input.revision.versionToken !== expectedVersionToken) {
-      throw new AdminControlServiceError("CONFLICT");
+      throw new AdminControlServiceError("CONFLICT", "配置已被更新，请刷新后重试");
     }
     let status: Exclude<ProviderProbeStatus, "untested"> = "healthy";
+    let failureDetail: string | undefined;
+    let resolvedApiKey: string | undefined;
     try {
       if (input.kind === "model_provider") {
-        const apiKey = await this.repository.resolveModelCredential(
+        resolvedApiKey = await this.repository.resolveModelCredential(
           context.actorUserId,
           objectKey,
           input.revision.revision,
         );
-        if (apiKey === undefined) throw new Error("MODEL_CREDENTIAL_UNAVAILABLE");
+        if (resolvedApiKey === undefined) {
+          throw new ProviderProbeError("模型连接测试失败：未找到已保存的 API Key");
+        }
         await this.probes.probeModel(
           input.revision.configuration as ModelProviderConfiguration,
-          apiKey,
+          resolvedApiKey,
         );
       } else {
         const memory = input.revision.configuration as MemoryProviderConfiguration;
-        const apiKey =
+        resolvedApiKey =
           memory.apiSecretRef === "managed:memory-api"
             ? await this.repository.resolveMemoryCredential?.(
                 context.actorUserId,
@@ -1115,12 +1203,17 @@ export class AdminControlService {
                 input.revision.revision,
               )
             : undefined;
-        if (memory.apiSecretRef === "managed:memory-api" && apiKey === undefined)
-          throw new Error("MEMORY_CREDENTIAL_UNAVAILABLE");
-        await this.probes.probeMemory(memory, apiKey);
+        if (memory.apiSecretRef === "managed:memory-api" && resolvedApiKey === undefined) {
+          throw new ProviderProbeError("记忆连接测试失败：未找到已保存的 API Key");
+        }
+        await this.probes.probeMemory(memory, resolvedApiKey);
       }
-    } catch {
+    } catch (error) {
       status = "failed";
+      if (error instanceof ProviderProbeError) {
+        const sanitized = redactProbeMessage(error.message, resolvedApiKey, 320);
+        failureDetail = sanitized === "" ? undefined : sanitized;
+      }
     }
     const value = unwrapMutation(
       await this.repository.recordProbe({
@@ -1133,13 +1226,19 @@ export class AdminControlService {
           input.kind === "model_provider"
             ? status === "healthy"
               ? "模型文本请求测试成功"
-              : "模型文本请求测试失败"
-            : normalizeChangeReason(input.reason ?? "测试长期记忆连接"),
+              : (failureDetail ?? "模型文本请求测试失败")
+            : input.reason !== undefined
+              ? normalizeChangeReason(input.reason)
+              : status === "failed" && failureDetail !== undefined
+                ? failureDetail
+                : "测试长期记忆连接",
         status,
       }),
     );
     // 幂等重放必须复现首次持久化结果，不能被本次重复网络探测的瞬时状态改写。
-    if (value.probeStatus === "failed") throw new AdminControlServiceError("PROBE_FAILED");
+    if (value.probeStatus === "failed") {
+      throw new AdminControlServiceError("PROBE_FAILED", failureDetail);
+    }
     return value;
   }
 
@@ -1164,13 +1263,18 @@ export class AdminControlService {
       const runtimeSettings = settings.find((candidate) => candidate.revision === revision);
       if (runtimeSettings !== undefined)
         await this.validateTitleModel(context.actorUserId, runtimeSettings.configuration);
-      if (
-        model !== undefined &&
-        runtimeSettings !== undefined &&
-        runtimeSettings.configuration.compactionMaxOutputTokens >
-          defaultModelConfiguration(model.configuration).maxTokens
-      ) {
-        throw new AdminControlServiceError("CONFLICT");
+      if (model !== undefined && runtimeSettings !== undefined) {
+        const defaultModel = defaultModelConfiguration(model.configuration);
+        if (runtimeSettings.configuration.compactionMaxOutputTokens > defaultModel.maxTokens) {
+          throw new AdminControlServiceError(
+            "CONFLICT",
+            compactionMaxOutputTokensConflictMessage(
+              runtimeSettings.configuration.compactionMaxOutputTokens,
+              defaultModel.id,
+              defaultModel.maxTokens,
+            ),
+          );
+        }
       }
     }
     return unwrapMutation(

@@ -1,3 +1,4 @@
+import { ProviderProbeError } from "@hoox/admin-control";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminControlApiProcessConfiguration } from "./process-entry.js";
 import { createProviderProbes } from "./production-assembly.js";
@@ -167,5 +168,136 @@ describe("Provider 连接探针", () => {
       max_tokens: 32,
       messages: [{ role: "user", content: "Reply with OK." }],
     });
+  });
+
+  it("非 2xx 响应透传 HTTP 状态码与上游简短报错，并彻底脱敏 API Key", async () => {
+    const secret = "sk-provider-secret-99887766";
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { message: `Incorrect API key provided: ${secret} (Bearer ${secret})` },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "model not found" }), { status: 404 }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    const probes = createProviderProbes(configuration);
+    const provider = {
+      providerKey: "deepseek",
+      displayName: "DeepSeek",
+      protocol: "openai-compatible" as const,
+      baseUrl: "https://api.deepseek.com/v1/",
+      credentialConfigured: true,
+      defaultModelId: "deepseek-v4-flash",
+      models: [
+        {
+          id: "deepseek-v4-flash",
+          name: "DeepSeek V4 Flash",
+          enabled: true,
+          reasoning: true,
+          input: ["text" as const],
+          contextWindow: 1_000_000,
+          maxTokens: 384_000,
+        },
+      ],
+    };
+
+    const captureProbeError = async (): Promise<ProviderProbeError> => {
+      try {
+        await probes.probeModel(provider, secret);
+      } catch (reason) {
+        if (reason instanceof ProviderProbeError) return reason;
+        throw reason;
+      }
+      throw new Error("预期 probeModel 抛出 ProviderProbeError");
+    };
+
+    const err401 = await captureProbeError();
+    expect(err401.message).toContain("HTTP 401");
+    expect(err401.message).toContain("API Key 无效或未授权");
+    expect(err401.message).toContain("Incorrect API key provided");
+    expect(err401.message).not.toContain(secret);
+
+    const err502 = await captureProbeError();
+    expect(err502.message).toBe("模型连接测试失败：HTTP 502（上游服务异常）");
+
+    const err404 = await captureProbeError();
+    expect(err404.message).toContain("HTTP 404");
+    expect(err404.message).toContain("deepseek-v4-flash");
+    expect(err404.message).toContain("model not found");
+  });
+
+  it("超时、重定向、网络错误与协议不匹配返回明确分类提示", async () => {
+    const provider = {
+      providerKey: "main",
+      displayName: "主模型",
+      protocol: "openai-compatible" as const,
+      baseUrl: "https://model.example.com/v1/",
+      credentialConfigured: true,
+      defaultModelId: "model-a",
+      models: [
+        {
+          id: "model-a",
+          name: "Model A",
+          enabled: true,
+          reasoning: false,
+          input: ["text" as const],
+          contextWindow: 128_000,
+          maxTokens: 8_192,
+        },
+      ],
+    };
+    const timeoutError = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const redirectError = new TypeError("fetch failed", {
+      cause: new Error("unexpected redirect"),
+    });
+    const dnsError = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }),
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(timeoutError)
+      .mockRejectedValueOnce(redirectError)
+      .mockRejectedValueOnce(dnsError)
+      .mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "resp_1" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    vi.stubGlobal("fetch", fetcher);
+    const probes = createProviderProbes(configuration);
+
+    await expect(probes.probeModel(provider, "model-secret")).rejects.toThrow(
+      "请求超时（超过 5 秒）",
+    );
+    await expect(probes.probeModel(provider, "model-secret")).rejects.toThrow("重定向");
+    await expect(probes.probeModel(provider, "model-secret")).rejects.toThrow(
+      "无法解析域名（ENOTFOUND）",
+    );
+    await expect(probes.probeModel(provider, "model-secret")).rejects.toThrow("非 JSON 响应");
+    await expect(probes.probeModel(provider, "model-secret")).rejects.toThrow(
+      "不符合 OpenAI Chat Completions 协议",
+    );
+    await expect(
+      probes.probeMemory({
+        providerKey: "memory",
+        displayName: "长期记忆",
+        providerKind: "mem0",
+        baseUrl: "https://memory.example.com/",
+        apiSecretRef: "deployment:memory-api",
+        scopeSecretRef: "deployment:memory-scope",
+        requestTimeoutMs: 5_000,
+        enabled: true,
+      }),
+    ).rejects.toThrow("记忆连接测试失败：HTTP 403");
   });
 });

@@ -58,7 +58,11 @@ export function createPiModelCatalog(
             left.model.providerId.localeCompare(right.model.providerId, "en-US"),
         )
         .slice(0, limit)
-        .map(({ model }) => ({ ...model, input: [...model.input] }));
+        .map(({ model }) => ({
+          ...model,
+          input: [...model.input],
+          ...(model.pricing === undefined ? {} : { pricing: { ...model.pricing } }),
+        }));
     },
   });
 }

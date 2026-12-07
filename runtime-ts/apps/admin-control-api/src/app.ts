@@ -1076,6 +1076,76 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   return "internal";
 }
 
+const controlFieldLabels: Readonly<Record<string, string>> = Object.freeze({
+  displayName: "显示名称",
+  baseUrl: "接口地址",
+  apiKey: "API Key",
+  defaultModelId: "默认模型 ID",
+  models: "模型列表",
+  id: "模型 ID",
+  name: "模型名称",
+  contextWindow: "上下文窗口",
+  maxTokens: "最大输出 Token",
+  currency: "计价币种",
+  inputPerMillion: "输入单价",
+  outputPerMillion: "输出单价",
+  cacheReadPerMillion: "缓存读取单价",
+  requestTimeoutMs: "记忆请求超时",
+  workerMaxConcurrentRuns: "单 Worker 并行 Run 上限",
+  userMaxConcurrentRunsPerTenant: "单用户在 Tenant 内并行 Run 上限",
+  compactionSoftLimitPercent: "压缩软上限",
+  compactionTargetPercent: "压缩目标",
+  compactionRecentUserTokens: "保留用户 Token",
+  compactionMaxOutputTokens: "压缩最大输出 Token",
+  compactionTimeoutMs: "压缩超时",
+});
+
+function fastifyValidationDetail(error: unknown): string | undefined {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("validation" in error) ||
+    !Array.isArray((error as { readonly validation?: unknown }).validation)
+  ) {
+    return undefined;
+  }
+  const first = (error as { readonly validation: readonly unknown[] }).validation[0];
+  if (typeof first !== "object" || first === null) return undefined;
+  const item = first as {
+    readonly instancePath?: unknown;
+    readonly keyword?: unknown;
+    readonly params?: unknown;
+  };
+  const path = typeof item.instancePath === "string" ? item.instancePath : "";
+  const segment = path.split("/").filter(Boolean).at(-1);
+  const params =
+    typeof item.params === "object" && item.params !== null
+      ? (item.params as Record<string, unknown>)
+      : undefined;
+  const label = segment === undefined ? undefined : controlFieldLabels[segment];
+  if (item.keyword === "required" && typeof params?.missingProperty === "string") {
+    const missing = controlFieldLabels[params.missingProperty];
+    if (missing !== undefined) return `缺少必填项：${missing}`;
+  }
+  if (label === undefined) return undefined;
+  if (item.keyword === "maximum" && typeof params?.limit === "number") {
+    return `${label}不能超过 ${params.limit}`;
+  }
+  if (item.keyword === "minimum" && typeof params?.limit === "number") {
+    return `${label}不能小于 ${params.limit}`;
+  }
+  if (item.keyword === "maxItems" && typeof params?.limit === "number") {
+    return `${label}最多允许 ${params.limit} 项`;
+  }
+  if (item.keyword === "minItems" && typeof params?.limit === "number") {
+    return `${label}至少需要 ${params.limit} 项`;
+  }
+  if (item.keyword === "type") {
+    return `${label}格式无效`;
+  }
+  return undefined;
+}
+
 function validationMessage(
   error: unknown,
   request: FastifyRequest,
@@ -1086,15 +1156,25 @@ function validationMessage(
   if (error instanceof AgentConfigurationError) return "Agent 配置文件校验失败";
   if (kind === "transaction_outcome_unknown") return undefined;
   if (error instanceof ExternalToolAdminError) return error.message;
+  if (error instanceof AdminControlServiceError && error.detail !== undefined) {
+    return error.detail;
+  }
   if (kind !== "bad_request" || request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX))
     return undefined;
   if (error instanceof AgentDefinitionValidationError) return error.message;
   if (request.url.startsWith("/v1/admin/control/agent-definitions")) {
     return "Agent 配置字段或当前状态不符合要求";
   }
-  if (!request.url.includes("/model-providers")) return undefined;
+  const isModelRoute = request.url.includes("/model-providers");
+  const isRuntimeSettingsRoute = request.url.includes("/runtime-settings");
+  const isMemoryRoute = request.url.includes("/memory-providers");
+  if (!isModelRoute && !isRuntimeSettingsRoute && !isMemoryRoute) return undefined;
   if (error instanceof TypeError) return error.message;
-  return "模型配置字段不符合要求，请检查必填项、地址和数值范围";
+  const schemaMessage = fastifyValidationDetail(error);
+  if (schemaMessage !== undefined) return schemaMessage;
+  if (isModelRoute) return "模型配置字段不符合要求，请检查必填项、地址和数值范围";
+  if (isRuntimeSettingsRoute) return "运行设置字段不符合要求，请检查必填项和数值范围";
+  return "记忆配置字段不符合要求，请检查必填项、地址和数值范围";
 }
 
 function failureResponse(requestId: string, kind: FailureKind, message?: string) {
@@ -1111,9 +1191,14 @@ function failureResponse(requestId: string, kind: FailureKind, message?: string)
     internal: 500,
   }[kind];
   const envelope = createErrorEnvelope(requestId, { kind });
+  const boundedMessage =
+    message === undefined || message.length <= 500 ? message : `${message.slice(0, 499)}…`;
   return {
     status,
-    body: message === undefined ? envelope : { ...envelope, error: { ...envelope.error, message } },
+    body:
+      boundedMessage === undefined
+        ? envelope
+        : { ...envelope, error: { ...envelope.error, message: boundedMessage } },
   } as const;
 }
 

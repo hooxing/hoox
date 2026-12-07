@@ -167,7 +167,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -180,7 +185,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131000,
-    "maxTokens": 131000
+    "maxTokens": 131000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.017,
+      "outputPerMillion": 0.112
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -193,7 +203,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 24000,
-    "maxTokens": 24000
+    "maxTokens": 24000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.293,
+      "outputPerMillion": 2.253
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -207,7 +222,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.27,
+      "outputPerMillion": 0.85
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -220,7 +240,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.351,
+      "outputPerMillion": 0.555
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -234,7 +259,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -248,7 +279,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -261,7 +298,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 1.5
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -274,7 +316,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.35,
+      "outputPerMillion": 0.75
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -287,7 +334,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -300,7 +352,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.0509,
+      "outputPerMillion": 0.335
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -313,7 +370,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.0605,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "cloudflare-workers-ai",
@@ -326,7 +388,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "openrouter",
@@ -340,7 +408,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 50,
+      "cacheReadPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -354,7 +428,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 5,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -368,7 +448,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -382,7 +468,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -396,7 +488,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 7.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -410,7 +508,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 12,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -424,7 +528,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -438,7 +548,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -452,7 +568,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.75,
+      "outputPerMillion": 4.5,
+      "cacheReadPerMillion": 0.075
+    }
   },
   {
     "providerId": "openrouter",
@@ -466,7 +588,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 500000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "fireworks",
@@ -479,7 +607,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048575,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.14
+    }
   },
   {
     "providerId": "fireworks",
@@ -492,7 +626,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048575,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.1,
+      "outputPerMillion": 6.6,
+      "cacheReadPerMillion": 0.21
+    }
   },
   {
     "providerId": "openrouter",
@@ -505,7 +645,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 8
+    }
   },
   {
     "providerId": "openrouter",
@@ -518,7 +663,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.8,
+      "outputPerMillion": 1.6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -531,7 +682,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.75
+    }
   },
   {
     "providerId": "openrouter",
@@ -544,7 +701,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.7,
+      "outputPerMillion": 1.4,
+      "cacheReadPerMillion": 0.18
+    }
   },
   {
     "providerId": "openrouter",
@@ -558,7 +721,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65535
+    "maxTokens": 65535,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 2.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -572,7 +740,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 300000,
-    "maxTokens": 5120
+    "maxTokens": 5120,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.24
+    }
   },
   {
     "providerId": "openrouter",
@@ -585,7 +758,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 5120
+    "maxTokens": 5120,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.035,
+      "outputPerMillion": 0.14
+    }
   },
   {
     "providerId": "openrouter",
@@ -599,7 +777,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 32000
+    "maxTokens": 32000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 12.5,
+      "cacheReadPerMillion": 0.625
+    }
   },
   {
     "providerId": "openrouter",
@@ -613,7 +797,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 300000,
-    "maxTokens": 5120
+    "maxTokens": 5120,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.8,
+      "outputPerMillion": 3.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -627,7 +816,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1.25,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -641,7 +836,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 50,
+      "cacheReadPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -655,7 +856,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 5,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -669,7 +876,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 32000
+    "maxTokens": 32000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 15,
+      "outputPerMillion": 75,
+      "cacheReadPerMillion": 1.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -683,7 +896,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 32000
+    "maxTokens": 32000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 15,
+      "outputPerMillion": 75,
+      "cacheReadPerMillion": 1.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -697,7 +916,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -711,7 +936,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -725,7 +956,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -739,7 +976,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 30,
+      "outputPerMillion": 150,
+      "cacheReadPerMillion": 3
+    }
   },
   {
     "providerId": "openrouter",
@@ -753,7 +996,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -767,7 +1016,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 50,
+      "cacheReadPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -781,7 +1036,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 25,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -795,7 +1056,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 50,
+      "cacheReadPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -809,7 +1076,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -823,7 +1096,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -837,7 +1116,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -851,7 +1136,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -864,7 +1155,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.22,
+      "outputPerMillion": 0.85,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "openrouter",
@@ -877,7 +1174,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.75,
+      "outputPerMillion": 1.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -918,7 +1220,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -932,7 +1239,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -946,7 +1258,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -960,7 +1277,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "github-copilot",
@@ -974,7 +1296,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 50,
+      "cacheReadPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -987,7 +1315,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4000
+    "maxTokens": 4000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6
+    }
   },
   {
     "providerId": "openrouter",
@@ -1000,7 +1333,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4000
+    "maxTokens": 4000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 10
+    }
   },
   {
     "providerId": "openrouter",
@@ -1026,7 +1364,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 64000,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.7,
+      "outputPerMillion": 2.5
+    }
   },
   {
     "providerId": "huggingface",
@@ -1039,7 +1382,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 163840
+    "maxTokens": 163840,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 5
+    }
   },
   {
     "providerId": "huggingface",
@@ -1052,7 +1400,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.28,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "huggingface",
@@ -1065,7 +1418,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28
+    }
   },
   {
     "providerId": "huggingface",
@@ -1078,7 +1436,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 393216
+    "maxTokens": 393216,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.003625
+    }
   },
   {
     "providerId": "together",
@@ -1091,7 +1455,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 512000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.74,
+      "outputPerMillion": 3.48,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1130,7 +1500,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "opencode",
@@ -1143,7 +1519,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.028
+    }
   },
   {
     "providerId": "opencode-go",
@@ -1156,7 +1538,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1208,7 +1596,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.003625
+    }
   },
   {
     "providerId": "opencode",
@@ -1221,7 +1615,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.74,
+      "outputPerMillion": 3.84,
+      "cacheReadPerMillion": 0.145
+    }
   },
   {
     "providerId": "opencode-go",
@@ -1234,7 +1634,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.003625
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1273,7 +1679,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16000
+    "maxTokens": 16000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2002,
+      "outputPerMillion": 0.8001
+    }
   },
   {
     "providerId": "openrouter",
@@ -1286,7 +1697,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.27,
+      "outputPerMillion": 1.12,
+      "cacheReadPerMillion": 0.135
+    }
   },
   {
     "providerId": "openrouter",
@@ -1299,7 +1716,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 0.95,
+      "cacheReadPerMillion": 0.13
+    }
   },
   {
     "providerId": "openrouter",
@@ -1312,7 +1735,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 64000,
-    "maxTokens": 16000
+    "maxTokens": 16000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.7,
+      "outputPerMillion": 2.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -1325,7 +1753,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 2.15,
+      "cacheReadPerMillion": 0.35
+    }
   },
   {
     "providerId": "openrouter",
@@ -1338,7 +1772,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.27,
+      "outputPerMillion": 1,
+      "cacheReadPerMillion": 0.135
+    }
   },
   {
     "providerId": "openrouter",
@@ -1351,7 +1791,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.269,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.1345
+    }
   },
   {
     "providerId": "openrouter",
@@ -1364,7 +1810,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 163840,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.27,
+      "outputPerMillion": 0.41
+    }
   },
   {
     "providerId": "openrouter",
@@ -1377,7 +1828,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048575,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.0938,
+      "outputPerMillion": 0.1876,
+      "cacheReadPerMillion": 0.01876
+    }
   },
   {
     "providerId": "openrouter",
@@ -1390,7 +1847,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 384000
+    "maxTokens": 384000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.003625
+    }
   },
   {
     "providerId": "github-copilot",
@@ -1404,7 +1867,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "github-copilot",
@@ -1418,7 +1887,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "github-copilot",
@@ -1432,7 +1907,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 12,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "github-copilot",
@@ -1446,7 +1927,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 9,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "cerebras",
@@ -1460,7 +1947,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 40960
+    "maxTokens": 40960,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.99,
+      "outputPerMillion": 1.49
+    }
   },
   {
     "providerId": "zai",
@@ -1525,7 +2017,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3.2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1590,7 +2088,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "opencode-go",
@@ -1603,7 +2107,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1668,7 +2178,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "opencode-go",
@@ -1681,7 +2197,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -1775,7 +2297,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65535
+    "maxTokens": 65535,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -1789,7 +2317,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65535
+    "maxTokens": 65535,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "openrouter",
@@ -1803,7 +2337,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -1817,7 +2357,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -1831,7 +2377,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65535
+    "maxTokens": 65535,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -1845,7 +2397,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65535
+    "maxTokens": 65535,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "openrouter",
@@ -1859,7 +2417,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 65536,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 12,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -1873,7 +2437,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1.5,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -1887,7 +2457,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1.5,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -1901,7 +2477,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 12,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -1915,7 +2497,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 12,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -1929,7 +2517,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 9,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -1943,7 +2537,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -1957,7 +2557,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 7.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -1971,7 +2577,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -1985,7 +2596,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.08,
+      "outputPerMillion": 0.45,
+      "cacheReadPerMillion": 0.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -1999,7 +2616,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.12,
+      "outputPerMillion": 0.35,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "huggingface",
@@ -2013,7 +2636,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -2041,7 +2669,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "huggingface",
@@ -2055,7 +2688,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "together",
@@ -2069,7 +2707,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.39,
+      "outputPerMillion": 0.97
+    }
   },
   {
     "providerId": "openrouter",
@@ -2097,7 +2740,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "cerebras",
@@ -2110,7 +2759,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 40960
+    "maxTokens": 40960,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.35,
+      "outputPerMillion": 0.75
+    }
   },
   {
     "providerId": "xai",
@@ -2124,7 +2778,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 30000
+    "maxTokens": 30000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "opencode",
@@ -2138,7 +2798,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "xai",
@@ -2152,7 +2818,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "opencode-go",
@@ -2165,7 +2837,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 64000
+    "maxTokens": 64000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.58,
+      "cacheReadPerMillion": 0.035
+    }
   },
   {
     "providerId": "openrouter",
@@ -2178,7 +2856,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.1,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "openrouter",
@@ -2191,7 +2875,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 50000
+    "maxTokens": 50000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 0.75,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -2204,7 +2894,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.625,
+      "cacheReadPerMillion": 0.015
+    }
   },
   {
     "providerId": "openrouter",
@@ -2217,7 +2913,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.01,
+      "outputPerMillion": 0.03,
+      "cacheReadPerMillion": 0.002
+    }
   },
   {
     "providerId": "openrouter",
@@ -2243,7 +2945,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.625,
+      "cacheReadPerMillion": 0.015
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2256,7 +2964,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2269,7 +2983,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2282,7 +3002,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2295,7 +3021,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2308,7 +3040,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2321,7 +3059,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2334,7 +3078,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.15,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2347,7 +3097,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.15,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2360,7 +3116,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.4,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.6
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2373,7 +3135,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.4,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.6
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2387,7 +3155,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2401,7 +3175,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "opencode",
@@ -2415,7 +3195,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.08
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -2457,7 +3243,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2471,7 +3263,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "opencode",
@@ -2485,7 +3283,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "opencode-go",
@@ -2499,7 +3303,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -2541,7 +3351,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 32000
+    "maxTokens": 32000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2555,7 +3371,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2569,7 +3391,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "opencode",
@@ -2583,7 +3411,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "opencode-go",
@@ -2597,7 +3431,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -2639,7 +3479,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.9,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.38
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2653,7 +3499,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.9,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.38
+    }
   },
   {
     "providerId": "moonshotai",
@@ -2667,7 +3519,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "moonshotai-cn",
@@ -2681,7 +3539,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "opencode-go",
@@ -2695,7 +3559,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -2708,7 +3578,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 80000
+    "maxTokens": 80000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -2721,7 +3597,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 80000
+    "maxTokens": 80000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "openrouter",
@@ -2734,7 +3616,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 80000
+    "maxTokens": 80000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.74,
+      "outputPerMillion": 2.96,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "opencode",
@@ -2760,7 +3648,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.25
+    }
   },
   {
     "providerId": "ant-ling",
@@ -2773,7 +3666,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.01,
+      "outputPerMillion": 0.02
+    }
   },
   {
     "providerId": "opencode",
@@ -2799,7 +3697,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.08
+    }
   },
   {
     "providerId": "groq",
@@ -2812,7 +3715,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.59,
+      "outputPerMillion": 0.79
+    }
   },
   {
     "providerId": "openrouter",
@@ -2825,7 +3733,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048756,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.006
+    }
   },
   {
     "providerId": "openrouter",
@@ -2838,7 +3752,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -2851,7 +3770,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.08,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -2864,7 +3789,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "huggingface",
@@ -2877,7 +3807,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.59,
+      "outputPerMillion": 0.79
+    }
   },
   {
     "providerId": "together",
@@ -2890,7 +3825,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.04,
+      "outputPerMillion": 1.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -2904,7 +3844,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.8
+    }
   },
   {
     "providerId": "openrouter",
@@ -2918,7 +3863,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 327680,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "groq",
@@ -2932,7 +3882,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 8192
+    "maxTokens": 8192,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.11,
+      "outputPerMillion": 0.34
+    }
   },
   {
     "providerId": "nvidia",
@@ -3013,7 +3968,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 4.25,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "xiaomi",
@@ -3026,7 +3987,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "xiaomi",
@@ -3040,7 +4007,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "xiaomi",
@@ -3053,7 +4026,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.0036
+    }
   },
   {
     "providerId": "xiaomi-token-plan-ams",
@@ -3106,7 +4085,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "xiaomi",
@@ -3120,7 +4105,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "xiaomi-token-plan-ams",
@@ -3189,7 +4180,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.003625
+    }
   },
   {
     "providerId": "xiaomi",
@@ -3202,7 +4199,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.0036
+    }
   },
   {
     "providerId": "xiaomi-token-plan-ams",
@@ -3254,7 +4257,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.305,
+      "outputPerMillion": 2.61,
+      "cacheReadPerMillion": 0.0108
+    }
   },
   {
     "providerId": "opencode",
@@ -3267,7 +4276,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -3306,7 +4321,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "opencode-go",
@@ -3319,7 +4340,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "opencode",
@@ -3333,7 +4360,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 512000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "openrouter",
@@ -3346,7 +4379,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 40000
+    "maxTokens": 40000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.55,
+      "outputPerMillion": 2.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -3359,7 +4397,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.255,
+      "outputPerMillion": 1.02
+    }
   },
   {
     "providerId": "openrouter",
@@ -3372,7 +4415,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -3385,7 +4434,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 196608,
-    "maxTokens": 196608
+    "maxTokens": 196608,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.9,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "openrouter",
@@ -3398,7 +4453,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 196608,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "openrouter",
@@ -3412,7 +4473,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 524288,
-    "maxTokens": 512000
+    "maxTokens": 512000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "huggingface",
@@ -3425,7 +4492,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -3438,7 +4510,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -3451,7 +4528,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "huggingface",
@@ -3464,7 +4547,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "together",
@@ -3477,7 +4566,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "nvidia",
@@ -3505,7 +4600,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 524288,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2
+    }
   },
   {
     "providerId": "together",
@@ -3519,7 +4619,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 524288,
-    "maxTokens": 250000
+    "maxTokens": 250000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.06
+    }
   },
   {
     "providerId": "openrouter",
@@ -3532,7 +4638,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 0.9,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -3545,7 +4657,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -3559,7 +4677,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.2,
+      "cacheReadPerMillion": 0.02
+    }
   },
   {
     "providerId": "openrouter",
@@ -3573,7 +4697,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.1,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "openrouter",
@@ -3587,7 +4717,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.15,
+      "cacheReadPerMillion": 0.015
+    }
   },
   {
     "providerId": "openrouter",
@@ -3600,7 +4736,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -3613,7 +4755,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -3627,7 +4775,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 1.5,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "openrouter",
@@ -3641,7 +4795,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -3655,7 +4815,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.5,
+      "outputPerMillion": 7.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -3669,7 +4834,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -3682,7 +4853,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.019,
+      "outputPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -3695,7 +4871,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.02
+    }
   },
   {
     "providerId": "openrouter",
@@ -3709,7 +4891,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.015
+    }
   },
   {
     "providerId": "openrouter",
@@ -3723,7 +4911,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "nvidia",
@@ -3750,7 +4944,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 65536,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -3763,7 +4963,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "openrouter",
@@ -3776,7 +4982,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 100352
+    "maxTokens": 100352,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.57,
+      "outputPerMillion": 2.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -3789,7 +5000,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 100352
+    "maxTokens": 100352,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5
+    }
   },
   {
     "providerId": "huggingface",
@@ -3802,7 +5018,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "huggingface",
@@ -3815,7 +5036,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "openrouter",
@@ -3828,7 +5054,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 100352
+    "maxTokens": 100352,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "huggingface",
@@ -3841,7 +5073,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -3855,7 +5093,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.41,
+      "outputPerMillion": 2.06,
+      "cacheReadPerMillion": 0.07
+    }
   },
   {
     "providerId": "huggingface",
@@ -3869,7 +5113,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "nvidia",
@@ -3897,7 +5147,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.646,
+      "outputPerMillion": 2.72,
+      "cacheReadPerMillion": 0.1088
+    }
   },
   {
     "providerId": "huggingface",
@@ -3911,7 +5167,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "together",
@@ -3925,7 +5187,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131000
+    "maxTokens": 131000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.2,
+      "outputPerMillion": 4.5,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -3939,7 +5207,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.78,
+      "outputPerMillion": 3.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "huggingface",
@@ -3953,7 +5227,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4
+    }
   },
   {
     "providerId": "together",
@@ -3966,7 +5245,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.19
+    }
   },
   {
     "providerId": "openrouter",
@@ -3980,7 +5265,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "opencode",
@@ -4007,7 +5298,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.025,
+      "outputPerMillion": 0.1,
+      "cacheReadPerMillion": 0.0025
+    }
   },
   {
     "providerId": "openrouter",
@@ -4021,7 +5318,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "opencode",
@@ -4060,7 +5363,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 228000
+    "maxTokens": 228000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -4114,7 +5422,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.8
+    }
   },
   {
     "providerId": "openrouter",
@@ -4127,7 +5440,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.085,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -4153,7 +5471,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -4166,7 +5490,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 512288,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3.6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "together",
@@ -4179,7 +5509,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 512300,
-    "maxTokens": 512300
+    "maxTokens": 512300,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3.6,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -4245,7 +5581,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 16385,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 1.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -4258,7 +5599,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 4095,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -4271,7 +5617,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 16385,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 3,
+      "outputPerMillion": 4
+    }
   },
   {
     "providerId": "openrouter",
@@ -4284,7 +5635,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 8191,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 30,
+      "outputPerMillion": 60
+    }
   },
   {
     "providerId": "openrouter",
@@ -4298,7 +5654,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 30
+    }
   },
   {
     "providerId": "openrouter",
@@ -4311,7 +5672,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 30
+    }
   },
   {
     "providerId": "openrouter",
@@ -4325,7 +5691,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1047576,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -4339,7 +5711,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1047576,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 1.6,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -4353,7 +5731,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1047576,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -4367,7 +5751,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 1.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4381,7 +5771,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 15
+    }
   },
   {
     "providerId": "openrouter",
@@ -4395,7 +5790,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 1.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4409,7 +5810,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 1.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4423,7 +5830,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.075
+    }
   },
   {
     "providerId": "openrouter",
@@ -4437,7 +5850,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.075
+    }
   },
   {
     "providerId": "openrouter",
@@ -4451,7 +5870,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4465,7 +5890,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4479,7 +5910,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -4493,7 +5930,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.005
+    }
   },
   {
     "providerId": "openrouter",
@@ -4507,7 +5950,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 15,
+      "outputPerMillion": 120
+    }
   },
   {
     "providerId": "openrouter",
@@ -4521,7 +5969,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4535,7 +5989,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4549,7 +6009,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4563,7 +6029,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 10,
+      "cacheReadPerMillion": 0.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -4577,7 +6049,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -4591,7 +6069,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.75,
+      "outputPerMillion": 14,
+      "cacheReadPerMillion": 0.175
+    }
   },
   {
     "providerId": "openrouter",
@@ -4605,7 +6089,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.75,
+      "outputPerMillion": 14,
+      "cacheReadPerMillion": 0.175
+    }
   },
   {
     "providerId": "openrouter",
@@ -4619,7 +6109,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.75,
+      "outputPerMillion": 14,
+      "cacheReadPerMillion": 0.175
+    }
   },
   {
     "providerId": "openrouter",
@@ -4633,7 +6129,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 21,
+      "outputPerMillion": 168
+    }
   },
   {
     "providerId": "openrouter",
@@ -4647,7 +6148,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.75,
+      "outputPerMillion": 14,
+      "cacheReadPerMillion": 0.175
+    }
   },
   {
     "providerId": "openrouter",
@@ -4661,7 +6168,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.75,
+      "outputPerMillion": 14,
+      "cacheReadPerMillion": 0.175
+    }
   },
   {
     "providerId": "openrouter",
@@ -4675,7 +6188,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4689,7 +6208,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.75,
+      "outputPerMillion": 4.5,
+      "cacheReadPerMillion": 0.075
+    }
   },
   {
     "providerId": "openrouter",
@@ -4703,7 +6228,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 1.25,
+      "cacheReadPerMillion": 0.02
+    }
   },
   {
     "providerId": "openrouter",
@@ -4717,7 +6248,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 30,
+      "outputPerMillion": 180
+    }
   },
   {
     "providerId": "openrouter",
@@ -4731,7 +6267,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -4745,7 +6287,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 30,
+      "outputPerMillion": 180
+    }
   },
   {
     "providerId": "openrouter",
@@ -4759,7 +6306,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -4773,7 +6326,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -4787,7 +6346,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -4801,7 +6366,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -4815,7 +6386,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4829,7 +6406,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1050000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 15,
+      "cacheReadPerMillion": 0.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -4842,7 +6425,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.5,
+      "outputPerMillion": 10
+    }
   },
   {
     "providerId": "openrouter",
@@ -4855,7 +6443,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -4869,7 +6462,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 400000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "groq",
@@ -4882,7 +6481,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.075
+    }
   },
   {
     "providerId": "huggingface",
@@ -4895,7 +6500,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 0.69
+    }
   },
   {
     "providerId": "nvidia",
@@ -4921,7 +6531,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.037,
+      "outputPerMillion": 0.17
+    }
   },
   {
     "providerId": "together",
@@ -4934,7 +6549,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6
+    }
   },
   {
     "providerId": "groq",
@@ -4947,7 +6567,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.3,
+      "cacheReadPerMillion": 0.0375
+    }
   },
   {
     "providerId": "huggingface",
@@ -4960,7 +6586,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.5
+    }
   },
   {
     "providerId": "nvidia",
@@ -4986,7 +6617,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.03,
+      "outputPerMillion": 0.13,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "together",
@@ -4999,7 +6636,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.05,
+      "outputPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -5025,7 +6667,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -5038,7 +6685,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.075,
+      "outputPerMillion": 0.3,
+      "cacheReadPerMillion": 0.0375
+    }
   },
   {
     "providerId": "openrouter",
@@ -5052,7 +6705,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 15,
+      "outputPerMillion": 60,
+      "cacheReadPerMillion": 7.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -5066,7 +6725,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -5080,7 +6745,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 10,
+      "outputPerMillion": 40,
+      "cacheReadPerMillion": 2.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -5093,7 +6764,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.1,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.55
+    }
   },
   {
     "providerId": "openrouter",
@@ -5106,7 +6783,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.1,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.55
+    }
   },
   {
     "providerId": "openrouter",
@@ -5120,7 +6803,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 20,
+      "outputPerMillion": 80
+    }
   },
   {
     "providerId": "openrouter",
@@ -5134,7 +6822,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.1,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.275
+    }
   },
   {
     "providerId": "openrouter",
@@ -5148,7 +6842,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 8,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -5162,7 +6862,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 200000,
-    "maxTokens": 100000
+    "maxTokens": 100000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.1,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.275
+    }
   },
   {
     "providerId": "openrouter",
@@ -5230,7 +6936,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -5256,7 +6968,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.2,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "openrouter",
@@ -5282,7 +7000,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.12,
+      "cacheReadPerMillion": 0.03
+    }
   },
   {
     "providerId": "openrouter",
@@ -5308,7 +7032,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.36,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -5321,7 +7050,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.04,
+      "outputPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -5334,7 +7068,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 0.78,
+      "cacheReadPerMillion": 0.052
+    }
   },
   {
     "providerId": "openrouter",
@@ -5347,7 +7087,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 0.78
+    }
   },
   {
     "providerId": "openrouter",
@@ -5360,7 +7105,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 0.78
+    }
   },
   {
     "providerId": "together",
@@ -5373,7 +7123,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -5386,7 +7141,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 8192
+    "maxTokens": 8192,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2275,
+      "outputPerMillion": 0.91
+    }
   },
   {
     "providerId": "openrouter",
@@ -5399,7 +7159,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 8192
+    "maxTokens": 8192,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.455,
+      "outputPerMillion": 1.82
+    }
   },
   {
     "providerId": "huggingface",
@@ -5412,7 +7177,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 40960,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 0.8
+    }
   },
   {
     "providerId": "openrouter",
@@ -5425,7 +7195,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.09,
+      "outputPerMillion": 0.55
+    }
   },
   {
     "providerId": "openrouter",
@@ -5438,7 +7213,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "huggingface",
@@ -5451,7 +7231,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "openrouter",
@@ -5464,7 +7249,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 8192
+    "maxTokens": 8192,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 0.52
+    }
   },
   {
     "providerId": "openrouter",
@@ -5477,7 +7267,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -5490,7 +7285,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 81920,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 1.56
+    }
   },
   {
     "providerId": "groq",
@@ -5503,7 +7303,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 40960
+    "maxTokens": 40960,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.29,
+      "outputPerMillion": 0.59
+    }
   },
   {
     "providerId": "openrouter",
@@ -5516,7 +7321,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 40960,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.08,
+      "outputPerMillion": 0.28
+    }
   },
   {
     "providerId": "huggingface",
@@ -5529,7 +7339,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.29,
+      "outputPerMillion": 0.59
+    }
   },
   {
     "providerId": "openrouter",
@@ -5542,7 +7357,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 8192
+    "maxTokens": 8192,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.117,
+      "outputPerMillion": 0.455
+    }
   },
   {
     "providerId": "openrouter",
@@ -5555,7 +7375,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -5568,7 +7394,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 160000,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.07,
+      "outputPerMillion": 0.27
+    }
   },
   {
     "providerId": "huggingface",
@@ -5581,7 +7412,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.07,
+      "outputPerMillion": 0.26
+    }
   },
   {
     "providerId": "huggingface",
@@ -5594,7 +7430,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 66536
+    "maxTokens": 66536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -5607,7 +7448,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.195,
+      "outputPerMillion": 0.975,
+      "cacheReadPerMillion": 0.039
+    }
   },
   {
     "providerId": "openrouter",
@@ -5620,7 +7467,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.11,
+      "outputPerMillion": 0.8,
+      "cacheReadPerMillion": 0.07
+    }
   },
   {
     "providerId": "huggingface",
@@ -5633,7 +7486,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 1.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -5646,7 +7504,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.65,
+      "outputPerMillion": 3.25,
+      "cacheReadPerMillion": 0.13
+    }
   },
   {
     "providerId": "openrouter",
@@ -5659,7 +7523,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.78,
+      "outputPerMillion": 3.9,
+      "cacheReadPerMillion": 0.156
+    }
   },
   {
     "providerId": "openrouter",
@@ -5672,7 +7542,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.78,
+      "outputPerMillion": 3.9
+    }
   },
   {
     "providerId": "openrouter",
@@ -5685,7 +7560,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 1.1,
+      "cacheReadPerMillion": 0.07
+    }
   },
   {
     "providerId": "huggingface",
@@ -5698,7 +7579,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 66536
+    "maxTokens": 66536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 1
+    }
   },
   {
     "providerId": "openrouter",
@@ -5711,7 +7597,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.0975,
+      "outputPerMillion": 0.78
+    }
   },
   {
     "providerId": "huggingface",
@@ -5724,7 +7615,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -5738,7 +7634,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.21,
+      "outputPerMillion": 1.9,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -5752,7 +7654,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 2.6
+    }
   },
   {
     "providerId": "openrouter",
@@ -5766,7 +7673,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6
+    }
   },
   {
     "providerId": "openrouter",
@@ -5780,7 +7692,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 1.56
+    }
   },
   {
     "providerId": "openrouter",
@@ -5794,7 +7711,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.104,
+      "outputPerMillion": 0.416
+    }
   },
   {
     "providerId": "openrouter",
@@ -5808,7 +7730,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.117,
+      "outputPerMillion": 0.455
+    }
   },
   {
     "providerId": "openrouter",
@@ -5822,7 +7749,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.117,
+      "outputPerMillion": 1.365
+    }
   },
   {
     "providerId": "openrouter",
@@ -5836,7 +7768,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 2.08
+    }
   },
   {
     "providerId": "huggingface",
@@ -5850,7 +7787,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 3.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -5864,7 +7806,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.195,
+      "outputPerMillion": 1.56
+    }
   },
   {
     "providerId": "huggingface",
@@ -5878,7 +7825,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 2.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -5892,7 +7844,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 1
+    }
   },
   {
     "providerId": "huggingface",
@@ -5906,7 +7863,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.25,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "openrouter",
@@ -5920,7 +7882,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.39,
+      "outputPerMillion": 2.34
+    }
   },
   {
     "providerId": "huggingface",
@@ -5934,7 +7901,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3.6
+    }
   },
   {
     "providerId": "openrouter",
@@ -5948,7 +7920,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.15
+    }
   },
   {
     "providerId": "huggingface",
@@ -5962,7 +7939,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.17,
+      "outputPerMillion": 0.25
+    }
   },
   {
     "providerId": "together",
@@ -5976,7 +7958,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.17,
+      "outputPerMillion": 0.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -5990,7 +7977,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.065,
+      "outputPerMillion": 0.26
+    }
   },
   {
     "providerId": "openrouter",
@@ -6004,7 +7996,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.26,
+      "outputPerMillion": 1.56
+    }
   },
   {
     "providerId": "openrouter",
@@ -6018,7 +8015,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.8
+    }
   },
   {
     "providerId": "openrouter",
@@ -6032,7 +8034,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.289,
+      "outputPerMillion": 2.4
+    }
   },
   {
     "providerId": "huggingface",
@@ -6046,7 +8053,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.47,
+      "outputPerMillion": 3.19
+    }
   },
   {
     "providerId": "openrouter",
@@ -6060,7 +8072,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 1
+    }
   },
   {
     "providerId": "huggingface",
@@ -6074,7 +8091,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.95
+    }
   },
   {
     "providerId": "openrouter",
@@ -6088,7 +8110,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1875,
+      "outputPerMillion": 1.125
+    }
   },
   {
     "providerId": "openrouter",
@@ -6101,7 +8128,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.04,
+      "outputPerMillion": 6.24
+    }
   },
   {
     "providerId": "openrouter",
@@ -6115,7 +8147,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.325,
+      "outputPerMillion": 1.95
+    }
   },
   {
     "providerId": "together",
@@ -6128,7 +8165,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 500000
+    "maxTokens": 500000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "openrouter",
@@ -6141,7 +8183,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.475,
+      "outputPerMillion": 4.425,
+      "cacheReadPerMillion": 0.295
+    }
   },
   {
     "providerId": "together",
@@ -6154,7 +8202,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 500000
+    "maxTokens": 500000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 3.75
+    }
   },
   {
     "providerId": "openrouter",
@@ -6168,7 +8221,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.32,
+      "outputPerMillion": 1.28,
+      "cacheReadPerMillion": 0.064
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -6210,7 +8269,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.05
+    }
   },
   {
     "providerId": "qwen-token-plan",
@@ -6334,7 +8399,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 16384,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -6347,7 +8417,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "ant-ling",
@@ -6360,7 +8435,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.25
+    }
   },
   {
     "providerId": "openrouter",
@@ -6374,7 +8454,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 5,
+      "outputPerMillion": 30,
+      "cacheReadPerMillion": 0.5
+    }
   },
   {
     "providerId": "openrouter",
@@ -6387,7 +8473,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.85,
+      "outputPerMillion": 0.85
+    }
   },
   {
     "providerId": "nvidia",
@@ -6413,7 +8504,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "nvidia",
@@ -6441,7 +8537,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 262144,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 1.15
+    }
   },
   {
     "providerId": "openrouter",
@@ -6454,7 +8555,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 65536
+    "maxTokens": 65536,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -6468,7 +8574,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.2,
+      "outputPerMillion": 1.15,
+      "cacheReadPerMillion": 0.04
+    }
   },
   {
     "providerId": "openrouter",
@@ -6481,7 +8593,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.132,
+      "outputPerMillion": 0.528,
+      "cacheReadPerMillion": 0.033
+    }
   },
   {
     "providerId": "openrouter",
@@ -6494,7 +8612,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.063,
+      "outputPerMillion": 0.21,
+      "cacheReadPerMillion": 0.021
+    }
   },
   {
     "providerId": "openrouter",
@@ -6507,7 +8631,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 32768,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "openrouter",
@@ -6521,7 +8650,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 524288,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 4.05,
+      "cacheReadPerMillion": 0.17
+    }
   },
   {
     "providerId": "together",
@@ -6535,7 +8670,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 524288,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 4.05,
+      "cacheReadPerMillion": 0.17
+    }
   },
   {
     "providerId": "openrouter",
@@ -6548,7 +8689,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 128000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.15,
+      "outputPerMillion": 0.6,
+      "cacheReadPerMillion": 0.015
+    }
   },
   {
     "providerId": "cloudflare-ai-gateway",
@@ -6562,7 +8709,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 3,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "cloudflare-ai-gateway",
@@ -6576,7 +8729,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.95,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.16
+    }
   },
   {
     "providerId": "cloudflare-ai-gateway",
@@ -6589,7 +8748,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 256000,
-    "maxTokens": 256000
+    "maxTokens": 256000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 1.5
+    }
   },
   {
     "providerId": "cloudflare-ai-gateway",
@@ -6602,7 +8766,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.4
+    }
   },
   {
     "providerId": "cloudflare-ai-gateway",
@@ -6615,7 +8784,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 262144
+    "maxTokens": 262144,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   },
   {
     "providerId": "openrouter",
@@ -6629,7 +8804,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 2000000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -6643,7 +8824,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1000000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.25,
+      "outputPerMillion": 2.5,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -6657,7 +8844,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 500000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2,
+      "outputPerMillion": 6,
+      "cacheReadPerMillion": 0.3
+    }
   },
   {
     "providerId": "openrouter",
@@ -6671,7 +8864,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 256000,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "openrouter",
@@ -6685,7 +8884,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.14,
+      "outputPerMillion": 0.28,
+      "cacheReadPerMillion": 0.0028
+    }
   },
   {
     "providerId": "openrouter",
@@ -6698,7 +8903,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.435,
+      "outputPerMillion": 0.87,
+      "cacheReadPerMillion": 0.0036
+    }
   },
   {
     "providerId": "huggingface",
@@ -6711,7 +8922,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.1,
+      "outputPerMillion": 0.3
+    }
   },
   {
     "providerId": "huggingface",
@@ -6724,7 +8940,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 2
+    }
   },
   {
     "providerId": "huggingface",
@@ -6737,7 +8958,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3
+    }
   },
   {
     "providerId": "openrouter",
@@ -6750,7 +8976,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 98304
+    "maxTokens": 98304,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.2,
+      "cacheReadPerMillion": 0.11
+    }
   },
   {
     "providerId": "openrouter",
@@ -6763,7 +8995,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 98304
+    "maxTokens": 98304,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 0.85,
+      "cacheReadPerMillion": 0.025
+    }
   },
   {
     "providerId": "openrouter",
@@ -6777,7 +9015,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 65536,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 1.8,
+      "cacheReadPerMillion": 0.11
+    }
   },
   {
     "providerId": "openrouter",
@@ -6790,7 +9034,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.5,
+      "outputPerMillion": 2,
+      "cacheReadPerMillion": 0.1
+    }
   },
   {
     "providerId": "openrouter",
@@ -6804,7 +9054,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 131072,
-    "maxTokens": 32768
+    "maxTokens": 32768,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 0.9,
+      "cacheReadPerMillion": 0.055
+    }
   },
   {
     "providerId": "openrouter",
@@ -6817,7 +9073,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.4,
+      "outputPerMillion": 1.75,
+      "cacheReadPerMillion": 0.08
+    }
   },
   {
     "providerId": "openrouter",
@@ -6830,7 +9092,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.06,
+      "outputPerMillion": 0.4,
+      "cacheReadPerMillion": 0.01
+    }
   },
   {
     "providerId": "openrouter",
@@ -6843,7 +9111,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 1.9,
+      "cacheReadPerMillion": 0.119
+    }
   },
   {
     "providerId": "openrouter",
@@ -6856,7 +9130,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.2,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.24
+    }
   },
   {
     "providerId": "openrouter",
@@ -6869,7 +9149,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 200000,
-    "maxTokens": 128000
+    "maxTokens": 128000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.966,
+      "outputPerMillion": 3.036,
+      "cacheReadPerMillion": 0.1794
+    }
   },
   {
     "providerId": "nvidia",
@@ -6895,7 +9181,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 1048576,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.721,
+      "outputPerMillion": 2.266,
+      "cacheReadPerMillion": 0.1339
+    }
   },
   {
     "providerId": "openrouter",
@@ -6909,7 +9201,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.2,
+      "outputPerMillion": 4,
+      "cacheReadPerMillion": 0.24
+    }
   },
   {
     "providerId": "cerebras",
@@ -6922,7 +9220,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 40960
+    "maxTokens": 40960,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 2.25,
+      "outputPerMillion": 2.75,
+      "cacheReadPerMillion": 2.25
+    }
   },
   {
     "providerId": "huggingface",
@@ -6935,7 +9239,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 98304
+    "maxTokens": 98304,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -6948,7 +9257,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 131072,
-    "maxTokens": 98304
+    "maxTokens": 98304,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.13,
+      "outputPerMillion": 0.85
+    }
   },
   {
     "providerId": "huggingface",
@@ -6962,7 +9276,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "image"
     ],
     "contextWindow": 65536,
-    "maxTokens": 16384
+    "maxTokens": 16384,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 1.8
+    }
   },
   {
     "providerId": "huggingface",
@@ -6975,7 +9294,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.55,
+      "outputPerMillion": 2.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -6988,7 +9312,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 204800,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.6,
+      "outputPerMillion": 2.2,
+      "cacheReadPerMillion": 0.11
+    }
   },
   {
     "providerId": "huggingface",
@@ -7014,7 +9344,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3.2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -7027,7 +9363,13 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 202752,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1,
+      "outputPerMillion": 3.2,
+      "cacheReadPerMillion": 0.2
+    }
   },
   {
     "providerId": "huggingface",
@@ -7040,7 +9382,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 131072
+    "maxTokens": 131072,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4
+    }
   },
   {
     "providerId": "together",
@@ -7053,6 +9400,12 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
       "text"
     ],
     "contextWindow": 262144,
-    "maxTokens": 164000
+    "maxTokens": 164000,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 1.4,
+      "outputPerMillion": 4.4,
+      "cacheReadPerMillion": 0.26
+    }
   }
 ];

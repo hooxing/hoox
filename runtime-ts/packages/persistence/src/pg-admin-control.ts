@@ -4,6 +4,7 @@ import {
   type AdminControlStatisticsPort,
   type AgentMetricsBucket,
   type AgentMetricsQuery,
+  compactionMaxOutputTokensConflictMessage,
   type ControlAuditEvent,
   type ControlMutationContext,
   type ControlMutationResult,
@@ -517,7 +518,12 @@ export class PgAdminControlRepository
                   : undefined;
               if (isEncryptedModelProviderCredential(candidate)) credential = candidate;
             }
-            if (credential === undefined) return { outcome: "conflict" };
+            if (credential === undefined) {
+              return {
+                outcome: "conflict",
+                detail: "无法复用所选版本的模型密钥，请重新输入 API Key 后保存",
+              };
+            }
             stored = { ...configuration, credential };
           } else {
             const { apiKey, reuseCredentialFromRevision, ...configuration } = command as Omit<
@@ -537,8 +543,12 @@ export class PgAdminControlRepository
               const candidate = source.rows[0]?.configuration.credential;
               if (isEncryptedModelProviderCredential(candidate)) credential = candidate;
             }
-            if (configuration.apiSecretRef === "managed:memory-api" && credential === undefined)
-              return { outcome: "conflict" };
+            if (configuration.apiSecretRef === "managed:memory-api" && credential === undefined) {
+              return {
+                outcome: "conflict",
+                detail: "无法复用所选版本的记忆密钥，请重新输入 API Key 后保存",
+              };
+            }
             stored = { ...configuration, ...(credential === undefined ? {} : { credential }) };
           }
           const configurationDigest = digestCanonical(stored);
@@ -606,10 +616,14 @@ export class PgAdminControlRepository
                 typeof raw === "object" && raw !== null
                   ? (raw as Record<string, unknown>).credential
                   : undefined;
-              if (!isEncryptedModelProviderCredential(candidate)) return { outcome: "conflict" };
-              credential = candidate;
+              if (isEncryptedModelProviderCredential(candidate)) credential = candidate;
             }
-            if (credential === undefined) return { outcome: "conflict" };
+            if (credential === undefined) {
+              return {
+                outcome: "conflict",
+                detail: "无法复用所选版本的模型密钥，请重新输入 API Key 后保存",
+              };
+            }
             const storedConfiguration = {
               ...configuration,
               credential,
@@ -925,8 +939,9 @@ export class PgAdminControlRepository
             if (safeInteger(current.version_token, "版本令牌", 1) !== input.expectedVersionToken) {
               return { outcome: "conflict" };
             }
-            if (!(await publishPairIsCompatible(client, input.kind, current))) {
-              return { outcome: "conflict" };
+            const incompatibility = await publishPairIncompatibility(client, input.kind, current);
+            if (incompatibility !== undefined) {
+              return { outcome: "conflict", detail: incompatibility };
             }
             await activateConfiguration(
               client,
@@ -1353,12 +1368,12 @@ async function activeConfiguration(
   return row === undefined ? undefined : mapConfiguration(kind, row.configuration);
 }
 
-async function publishPairIsCompatible(
+async function publishPairIncompatibility(
   client: PoolClient,
   kind: ControlObjectKind,
   target: RevisionRow,
-): Promise<boolean> {
-  if (kind !== "runtime_settings") return true;
+): Promise<string | undefined> {
+  if (kind !== "runtime_settings") return undefined;
   const model = (await activeConfiguration(client, "model_provider")) as
     | ModelProviderConfiguration
     | undefined;
@@ -1370,7 +1385,7 @@ async function publishPairIsCompatible(
       [title.providerKey, title.providerRevision],
     );
     const selectedRow = selected.rows[0];
-    if (selectedRow === undefined) return false;
+    if (selectedRow === undefined) return "请选择已保存且启用的标题模型";
     const provider = mapConfiguration(
       "model_provider",
       selectedRow.configuration,
@@ -1382,14 +1397,20 @@ async function publishPairIsCompatible(
           candidate.id === title.modelId && candidate.enabled && candidate.maxTokens >= 32,
       )
     )
-      return false;
+      return "请选择已保存且启用的标题模型";
   }
 
-  return (
-    model === undefined ||
-    settings === undefined ||
-    settings.compactionMaxOutputTokens <= defaultModelConfiguration(model).maxTokens
-  );
+  if (model !== undefined) {
+    const defaultModel = defaultModelConfiguration(model);
+    if (settings.compactionMaxOutputTokens > defaultModel.maxTokens) {
+      return compactionMaxOutputTokensConflictMessage(
+        settings.compactionMaxOutputTokens,
+        defaultModel.id,
+        defaultModel.maxTokens,
+      );
+    }
+  }
+  return undefined;
 }
 
 interface ActiveConfigurationRow extends QueryResultRow {

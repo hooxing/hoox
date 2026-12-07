@@ -91,6 +91,12 @@ interface ErrorEnvelope {
   };
 }
 
+const GENERIC_CONFLICT_MESSAGE = "资源状态已经变化";
+const GENERIC_DEPENDENCY_MESSAGE = "依赖服务暂时不可用";
+const PROBE_PATH_PATTERN = /^\/(?:model|memory)-providers\/[^/]+\/revisions\/\d+\/probe$/u;
+const CONTROL_CONFIG_PATH_PATTERN =
+  /^\/(?:model-providers|memory-providers|runtime-settings)(?:\/|$)/u;
+
 function messageFor(status: number): string {
   if (status === 400) return "配置内容不符合要求，请检查填写的字段。";
   if (status === 401 || status === 403) return "当前账号没有访问控制面的权限。";
@@ -98,6 +104,42 @@ function messageFor(status: number): string {
   if (status === 409) return "配置已被更新，请刷新后重试。";
   if (status === 503) return "服务连接测试失败或依赖暂时不可用。";
   return "后台控制服务暂时不可用，请稍后重试。";
+}
+
+function resolveControlErrorMessage(
+  path: string,
+  status: number,
+  code: string | undefined,
+  serverMessage: string | undefined,
+): string {
+  if (status === 409 && code === USER_APP_BOUND_ERROR_CODE) {
+    return formatBoundAgentConflictMessage();
+  }
+  const normalized = serverMessage?.trim();
+  if (status === 400 && normalized !== undefined && normalized !== "") {
+    return normalized;
+  }
+  if (
+    status === 503 &&
+    code === "DEPENDENCY_UNAVAILABLE" &&
+    PROBE_PATH_PATTERN.test(path) &&
+    normalized !== undefined &&
+    normalized !== "" &&
+    normalized !== GENERIC_DEPENDENCY_MESSAGE
+  ) {
+    return normalized;
+  }
+  if (
+    status === 409 &&
+    code === "CONFLICT" &&
+    CONTROL_CONFIG_PATH_PATTERN.test(path) &&
+    normalized !== undefined &&
+    normalized !== "" &&
+    normalized !== GENERIC_CONFLICT_MESSAGE
+  ) {
+    return normalized;
+  }
+  return messageFor(status);
 }
 
 export interface AdminControlActor {
@@ -210,11 +252,7 @@ export class AdminControlApi {
         this.pendingIdempotencyKeys.delete(requestFingerprint);
       }
       throw new AdminApiError(
-        response.status === 409 && code === USER_APP_BOUND_ERROR_CODE
-          ? formatBoundAgentConflictMessage()
-          : response.status === 400 && failure?.error?.message !== undefined
-            ? failure.error.message
-            : messageFor(response.status),
+        resolveControlErrorMessage(path, response.status, code, failure?.error?.message),
         response.status,
         retryable,
         code,

@@ -343,16 +343,67 @@ export function AgentDefinitionEditor({
     instructionError ?? (submitted && missingInstructions ? "请填写 Agent 指令。" : undefined);
   const harnessError = validateHarnessPromptInput(harness);
 
+  const latestPinnedModelOptions = useMemo(() => {
+    const latestRevisionByProvider = new Map<string, number>();
+    for (const model of pinnedModelOptions) {
+      const current = latestRevisionByProvider.get(model.providerKey);
+      if (current === undefined || model.providerRevision > current) {
+        latestRevisionByProvider.set(model.providerKey, model.providerRevision);
+      }
+    }
+    return pinnedModelOptions.filter(
+      (model) => model.providerRevision === latestRevisionByProvider.get(model.providerKey),
+    );
+  }, [pinnedModelOptions]);
   const pinnedModels = useMemo(
-    () => new Map(pinnedModelOptions.map((model) => [pinnedModelKey(model), model])),
-    [pinnedModelOptions],
+    () => new Map(latestPinnedModelOptions.map((model) => [pinnedModelKey(model), model])),
+    [latestPinnedModelOptions],
   );
+  const currentPinnedModel = content.model.mode === "pinned" ? content.model : undefined;
   const selectedModelKey =
-    content.model.mode === "pinned" ? pinnedModelKey(content.model) : "platform_default";
-  const unavailableModel =
-    content.model.mode === "pinned" && !pinnedModels.has(selectedModelKey)
-      ? content.model
+    currentPinnedModel !== undefined ? pinnedModelKey(currentPinnedModel) : "platform_default";
+  const newerModelOption =
+    currentPinnedModel !== undefined && !pinnedModels.has(selectedModelKey)
+      ? latestPinnedModelOptions.find(
+          (option) =>
+            option.providerKey === currentPinnedModel.providerKey &&
+            option.modelId === currentPinnedModel.modelId &&
+            option.providerRevision > currentPinnedModel.providerRevision,
+        )
       : undefined;
+  const outdatedPinnedModel = newerModelOption !== undefined ? currentPinnedModel : undefined;
+  const unavailableModel =
+    currentPinnedModel !== undefined &&
+    !pinnedModels.has(selectedModelKey) &&
+    newerModelOption === undefined
+      ? currentPinnedModel
+      : undefined;
+  const selectPinnedModel = (nextValue: string) => {
+    if (outdatedPinnedModel && nextValue === selectedModelKey) {
+      change("model", outdatedPinnedModel);
+      return;
+    }
+    change("model", pinnedModels.get(nextValue) ?? { mode: "platform_default" });
+  };
+  const renderPinnedModelOptions = () => (
+    <>
+      {unavailableModel && (
+        <option value={selectedModelKey} disabled>
+          {unavailableModel.modelId} · {unavailableModel.providerKey}（不可用）
+        </option>
+      )}
+      {outdatedPinnedModel && (
+        <option value={selectedModelKey}>
+          {outdatedPinnedModel.modelId} · {outdatedPinnedModel.providerKey}（当前沿用旧配置）
+        </option>
+      )}
+      {Array.from(pinnedModels, ([key, model]) => (
+        <option key={key} value={key}>
+          {model.modelId} · {model.providerKey}
+        </option>
+      ))}
+    </>
+  );
   const configured = content.tools.mode === "configured" ? content.tools : undefined;
   const unavailableTools =
     configured?.builtinTools.filter((tool) => !builtinToolLimit.includes(tool)) ?? [];
@@ -810,23 +861,14 @@ export function AgentDefinitionEditor({
                     <span>模型</span>
                     <select
                       value={selectedModelKey}
-                      onChange={(event) =>
-                        change(
-                          "model",
-                          pinnedModels.get(event.target.value) ?? { mode: "platform_default" },
-                        )
-                      }
+                      onChange={(event) => selectPinnedModel(event.target.value)}
                     >
                       <option value="platform_default">
                         {defaultModelSummary
                           ? `跟随平台默认（当前：${defaultModelSummary}）`
                           : "跟随平台默认"}
                       </option>
-                      {Array.from(pinnedModels, ([key, model]) => (
-                        <option key={key} value={key}>
-                          {model.modelId} · {model.providerKey} · 版本 {model.providerRevision}
-                        </option>
-                      ))}
+                      {renderPinnedModelOptions()}
                     </select>
                   </label>
                   <label className="agent-field">
@@ -1592,12 +1634,12 @@ export function AgentDefinitionEditor({
                   className={`agent-choice-card${content.model.mode === "pinned" ? " is-selected" : ""}`}
                   onClick={() => {
                     if (content.model.mode === "pinned") return;
-                    const first = pinnedModelOptions[0];
+                    const first = latestPinnedModelOptions[0];
                     if (first) change("model", first);
                   }}
                 >
-                  <strong>固定模型版本</strong>
-                  <span>锁定 Provider 版本与模型条目；固定后不随平台默认切换。</span>
+                  <strong>固定模型</strong>
+                  <span>锁定所选供应商与模型；固定后不随平台默认切换。</span>
                 </button>
               </div>
               <label className="agent-field">
@@ -1606,27 +1648,26 @@ export function AgentDefinitionEditor({
                   aria-label="模型"
                   value={selectedModelKey}
                   disabled={readOnly}
-                  onChange={(event) =>
-                    change(
-                      "model",
-                      pinnedModels.get(event.target.value) ?? { mode: "platform_default" },
-                    )
-                  }
+                  onChange={(event) => selectPinnedModel(event.target.value)}
                 >
                   <option value="platform_default">跟随平台默认</option>
-                  {unavailableModel && (
-                    <option value={selectedModelKey} disabled>
-                      {unavailableModel.modelId} · {unavailableModel.providerKey} · 版本{" "}
-                      {unavailableModel.providerRevision}（不可用）
-                    </option>
-                  )}
-                  {Array.from(pinnedModels, ([key, model]) => (
-                    <option key={key} value={key}>
-                      {model.modelId} · {model.providerKey} · 版本 {model.providerRevision}
-                    </option>
-                  ))}
+                  {renderPinnedModelOptions()}
                 </select>
               </label>
+              {outdatedPinnedModel && newerModelOption && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="该供应商已更新配置，当前仍沿用旧快照。"
+                  action={
+                    !readOnly && (
+                      <Button size="small" onClick={() => change("model", newerModelOption)}>
+                        更新到最新
+                      </Button>
+                    )
+                  }
+                />
+              )}
               {unavailableModel && (
                 <Alert
                   type="warning"
@@ -2337,29 +2378,28 @@ export function AgentDefinitionEditor({
             <select
               value={selectedModelKey}
               disabled={readOnly}
-              onChange={(event) =>
-                change(
-                  "model",
-                  pinnedModels.get(event.target.value) ?? { mode: "platform_default" },
-                )
-              }
+              onChange={(event) => selectPinnedModel(event.target.value)}
             >
               <option value="platform_default">跟随平台默认</option>
-              {unavailableModel && (
-                <option value={selectedModelKey} disabled>
-                  {unavailableModel.modelId} · {unavailableModel.providerKey} · 版本{" "}
-                  {unavailableModel.providerRevision}（不可用）
-                </option>
-              )}
-              {Array.from(pinnedModels, ([key, model]) => (
-                <option key={key} value={key}>
-                  {model.modelId} · {model.providerKey} · 版本 {model.providerRevision}
-                </option>
-              ))}
+              {renderPinnedModelOptions()}
             </select>
           </label>
+          {outdatedPinnedModel && newerModelOption && (
+            <Alert
+              type="info"
+              showIcon
+              title="该供应商已更新配置，当前仍沿用旧快照。"
+              action={
+                !readOnly && (
+                  <Button size="small" onClick={() => change("model", newerModelOption)}>
+                    更新到最新
+                  </Button>
+                )
+              }
+            />
+          )}
           <Typography.Text type="secondary">
-            可跟随平台默认，或固定到已保存的模型版本。固定后不随平台默认模型切换。
+            可跟随平台默认，或固定到任意已保存供应商的启用模型。固定后不随平台默认模型切换。
           </Typography.Text>
         </div>
       </Card>

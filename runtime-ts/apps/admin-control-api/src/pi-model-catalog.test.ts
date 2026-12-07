@@ -16,13 +16,61 @@ describe("Pi 后台模型目录快照", () => {
         id: "deepseek-v4-flash",
         api: "openai-completions",
         reasoning: true,
+        pricing: {
+          currency: "USD",
+          inputPerMillion: 0.14,
+          outputPerMillion: 0.28,
+          cacheReadPerMillion: 0.0028,
+        },
       }),
       expect.objectContaining({
         id: "deepseek-v4-pro",
         api: "openai-completions",
         reasoning: true,
+        pricing: {
+          currency: "USD",
+          inputPerMillion: 0.435,
+          outputPerMillion: 0.87,
+          cacheReadPerMillion: 0.003625,
+        },
       }),
     ]);
+  });
+
+  it("保留目录中有效的 USD 参考单价，并过滤全 0 占位与负值哨兵", () => {
+    const allModels = catalog.listProviders().flatMap((provider) =>
+      catalog.findModels({
+        providerId: provider.providerId,
+        limit: Number.MAX_SAFE_INTEGER,
+      }),
+    );
+    const priced = allModels.filter((model) => model.pricing !== undefined);
+    expect(priced.length).toBeGreaterThan(400);
+    for (const model of priced) {
+      const pricing = model.pricing;
+      expect(pricing?.currency).toBe("USD");
+      for (const value of [
+        pricing?.inputPerMillion,
+        pricing?.outputPerMillion,
+        pricing?.cacheReadPerMillion,
+      ]) {
+        if (value === undefined) continue;
+        expect(Number.isFinite(value)).toBe(true);
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThanOrEqual(1_000_000);
+        expect(Number(value.toFixed(6))).toBe(value);
+      }
+      expect(
+        (pricing?.inputPerMillion ?? 0) > 0 ||
+          (pricing?.outputPerMillion ?? 0) > 0 ||
+          (pricing?.cacheReadPerMillion ?? 0) > 0,
+      ).toBe(true);
+    }
+    const autoRouter = catalog
+      .findModels({ providerId: "openrouter", query: "openrouter/auto", limit: 10 })
+      .find((model) => model.id === "openrouter/auto");
+    expect(autoRouter).toBeDefined();
+    expect(autoRouter?.pricing).toBeUndefined();
   });
 
   it("支持跨 Provider 检索并保留空查询边界", () => {

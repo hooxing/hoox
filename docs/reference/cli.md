@@ -12,7 +12,7 @@ corepack pnpm --filter @hoox/cli... build
 node runtime-ts/packages/cli/dist/hoox.js --help
 ```
 
-CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构建将同一份 protocol 校验器和 CLI 专用 Tool Router 文件边界打包为独立 ESM 可执行文件；发布目录为 `runtime-ts/packages/cli/dist`，发布包不依赖未发布的私有 workspace 包。可在 CLI 包目录执行 `corepack pnpm pack` 生成安装包，再通过 `npm install -g /path/to/hoox-cli-0.1.0.tgz` 安装；以下示例使用安装后的 `hoox`。
+CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构建将同一份 protocol 校验器和 CLI 专用 Tool Router 文件边界打包为独立 ESM 可执行文件；发布目录为 `runtime-ts/packages/cli/dist`，发布包不依赖未发布的私有 workspace 包。可在 CLI 包目录执行 `corepack pnpm pack` 生成安装包，再通过 `npm install -g /path/to/hoox-cli-0.1.2.tgz` 安装；以下示例使用安装后的 `hoox`。
 
 ## 后台凭据与连接
 
@@ -26,7 +26,7 @@ Demo 使用 `HOOX_URL=https://hoox.aisay.cc`（不要添加 `/api` 或 `/v1/admi
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表最多返回最近 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
-`HOOX_TOKEN` 和 `--token-file` 也接受现有后台 JWT，作为兼容备选。JWT 由部署方现有受信签发流程提供：`aud` 必须匹配 `ADMIN_CONTROL_JWT_AUDIENCE`，不能使用公开 API audience；`sub` 必须是当前有效的后台身份。不要把 `ADMIN_CONTROL_JWT_SIGNING_KEYS` 交给 CLI。JWT 没有逐令牌撤销和路由作用域；创建者失权后仍会按当前后台角色复核。管理会话也可通过既有会话验证入口使用，开发固定凭据只有在显式启用时才可用。公开 API Key 不能访问后台；详见[身份与会话](../architecture/identity-and-session.md#兼容边界)。
+`HOOX_TOKEN` 和 `--token-file` 也接受现有后台 JWT，作为兼容备选。JWT 由部署方现有受信签发流程提供：`aud` 必须匹配 `ADMIN_CONTROL_JWT_AUDIENCE`，不能使用公开 API audience；`sub` 必须是当前有效的后台身份。不要把 `ADMIN_CONTROL_JWT_SIGNING_KEYS` 交给 CLI。JWT 没有逐令牌撤销和路由作用域；创建者失权后仍会按当前后台角色复核。管理会话也可通过既有会话验证入口使用，开发固定凭据只有在显式启用时才可用。公开 API Key 不能访问后台；见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 
 ```sh
 export HOOX_URL=https://control.example.invalid

@@ -1,250 +1,145 @@
-# 开发指南
+# 快速上手与开发指南
 
-本页提供从克隆仓库到启动本地工作台的主路径。架构和实现不变量见[架构总览](architecture/overview.md)与[维护者开发边界](maintainers/runtime-development-boundaries.md)。
+本页涵盖两种本地启动方式：**一键 Quickstart**（推荐首次体验）与**手动本地开发**（适合修改源码或连接外部 PostgreSQL），以及常用开发与验证命令。架构约束见[架构概览](architecture/overview.md)，环境变量详解见[配置参考](reference/configuration.md)。
 
 ## 前置环境
 
-- macOS、Linux 或 Windows；统一使用 Node.js 启动器，Windows 可用 PowerShell 兼容入口。
-- Node.js `24.18.0`。
-- Corepack 与 pnpm `10.15.1`。
-- Docker Compose v2，用于本地 PostgreSQL 与 MinIO。
-- PostgreSQL 17：可使用本地 Compose，或连接外部专用 PostgreSQL。
-- 执行任务前需要可用 Sandbox Provider：CubeSandbox、E2B 或腾讯云 AGS，可在启动后的后台接入。
-- 可选的线上 OpenAI-compatible 模型；可在首次运行页面之后配置，不要求本地模型。
+- macOS、Linux 或 Windows
+- Node.js `24.18.0`（与 `.node-version`、`.nvmrc`、`package.json#engines.node` 严格一致）
+- Corepack 与 pnpm `10.15.1`
+- Docker Compose v2（Quickstart 或本地 PostgreSQL 17 / MinIO）
+- 模型调用需任意 OpenAI 兼容 API Key；生成与交付文件需 Sandbox 账号（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS，启动后在后台配置；不配也可体验纯文本对话）
 
-`package.json#engines.node` 是 Node.js 运行时版本契约，`.node-version`、`.nvmrc`、CI 和 Docker 镜像必须与其一致；CI 直接读取 `.node-version`。`@types/node` 使用 npm 已发布的相同主版本，并与其他依赖一样精确固定。执行 `corepack pnpm toolchain:check` 可检查这些约束。
+## 方式一：一键 Quickstart（推荐）
 
-## 1. 获取依赖
+首次构建与镜像拉取通常需要 **10–30 分钟**（已有缓存约 5–15 分钟）。
+
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+corepack enable
+corepack pnpm install --frozen-lockfile
+corepack pnpm quickstart
+```
+
+1. 打开 `http://127.0.0.1:4174/admin/`，按首次设置流程创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型与 API Key；如需文件读写/交付，再在「设置 → Sandbox」填写沙箱凭据。
+2. 在「Agent 配置」选择「导入 YAML」，导入 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话。导入不会修改已有 Agent。
+3. 清理本次启动的容器与数据卷：执行 `corepack pnpm quickstart:clean`，核对清单后输入 `yes` 确认（**会永久删除本次 PostgreSQL / MinIO 数据**；不含本次所有权标记的资源会保留）。`.env` 需自行备份或删除。
+
+### Quickstart 隔离与常见问题
+
+- **隔离机制**：首次运行会生成随机本地凭据写入权限受限的 `.env`，Compose project 名由仓库绝对路径固定，容器与卷带本次随机所有权标记；数据库与对象存储只绑定回环地址。
+- **端口冲突 / 同名资源**：启动器直接停止并提示，**不会**杀进程、接管或清理既有资源。请只停止确认属于自己的占用服务。
+- **Docker 未就绪**：启动 Docker Desktop / Engine，确认 `docker compose version` 可用后重试。
+- **迁移失败**：查看终端错误并确认数据库配置，按下方 [PostgreSQL bootstrap 与迁移](#postgresql-bootstrap-与迁移)显式选择开发模式后重试。不得修改已执行迁移或手工改 checksum。
+- **无沙箱限制**：不配置 Sandbox 时可体验后台与纯文本对话，文件读写/生成/交付不可用。
+
+## 方式二：手动本地开发
+
+### 1. 安装依赖并创建 `.env`
 
 ```sh
 corepack enable
 corepack pnpm install --frozen-lockfile
+cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-如果 Corepack 或 Node 版本不匹配，先修正工具链，不要用全局浮动版本覆盖仓库声明。
+编辑 `.env`（已被 Git 忽略，**不得提交或粘贴到公开 Issue**），准备 PostgreSQL 各角色连接、MinIO/S3、`MODEL_CREDENTIAL_ENCRYPTION_KEY`、身份签名密钥及本地监听端口。模型、沙箱、记忆和标题策略可在启动后的后台配置，无需在 `.env` 预填供应商密钥。
 
-## 2. 创建本地配置
-
-```sh
-cp .env.example .env
-```
-
-Windows PowerShell 可用 `Copy-Item .env.example .env`。编辑 `.env`，至少准备以下类别：
-
-- PostgreSQL Runtime、Migrator、Worker Coordinator、Team Coordinator、Admin Control 和 Skill Publisher 连接；
-- MinIO/S3；
-- 稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`；模型 endpoint、API Key、模型 ID 与能力可留到后台配置；
-- development 身份、签名密钥和 Tenant ID；
-- API、Worker 与 Scheduler 的本地监听及轮询参数。
-
-模型、沙箱、记忆和标题策略在启动后的后台配置，无需在 `.env` 中预填供应商密钥。完整分组见[配置参考](reference/configuration.md)。`.env` 被 Git 忽略，不得提交、截图或粘贴到公开 Issue。
-
-### PostgreSQL bootstrap 与迁移
-
-业务迁移不能创建集群级登录角色。首次准备专用数据库时，由 Database Admin：
-
-1. 创建互不相同且没有角色成员关系的 Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录登录角色；
-2. 撤销目标数据库对 `PUBLIC` 和应用角色的默认权限，只按需授予 `CONNECT`；
-3. 创建专用业务 Schema，并只让 Migrator 成为 Schema owner；
-4. 确认其他常驻角色不是数据库、Schema、表、序列或 routine owner；
-5. 将连接和角色名写入本机 `.env`。
-
-完成一次性数据库与 Schema 准备后，在终端中显式选择开发模式，再运行角色补齐和迁移：
+### 2. 启动本地 PostgreSQL 与 MinIO
 
 ```sh
-export RUNTIME_ENV=development
-pnpm db:setup
-```
-
-PowerShell 使用 `$env:RUNTIME_ENV = "development"` 设置模式。开发模式下，数据库 CLI 用仓库根 `.env` 填充未注入的配置，不覆盖进程环境。执行前确认终端没有残留指向其他数据库的变量。
-
-`pnpm db:setup` 先通过 `DATABASE_BOOTSTRAP_URL` 补齐当前数据库缺少的应用登录角色，以及由 Runtime 名派生的 NOLOGIN 评测角色和仅允许显式切换的成员关系，再对同一数据库执行迁移。补齐过程可重复执行，不修改已存在角色的密码或属性，不覆盖已有成员关系的授权选项；角色边界见[数据库角色](architecture/persistence-and-database.md#数据库角色)。如果角色被同一 PostgreSQL 集群中的其他数据库依赖，会在事务提交前失败并报告角色与数据库。只需补齐角色时可单独运行 `pnpm db:roles:bootstrap`。
-
-#### 迁移基线重置
-
-2026-11 起迁移目录只保留 `0001_baseline` 基线及其后的递增迁移，压缩前的迁移记录不再被识别。`pnpm db:setup` 若报告“已应用迁移 N 与当前源码不一致”，说明数据库仍是压缩前的 Schema，必须清空后重建：
-
-1. 停止本机 API、Worker、Scheduler 和统一 Admin API；
-2. 由 Database Admin 删除并重建业务 Schema（`DROP SCHEMA <schema> CASCADE`，再按上文第 3 步以 Migrator 为 owner 重新创建），不要只删除迁移记录；
-3. 重新运行 `pnpm db:setup`。
-
-该操作会删除该 Schema 中的全部开发数据，Blob 对象需要时可同时清空对应 MinIO 桶前缀。不得通过改写 `runtime_schema_migrations` 跳过重建。Demo 环境通过切换数据 epoch 完成同样的重置，见 [Demo 持续部署](operations/demo-cd.md)。
-
-精确权限、不变量和迁移器校验见[维护者开发边界](maintainers/runtime-development-boundaries.md#postgresql-角色-bootstrap)。数据库角色属于整个 PostgreSQL 集群，同一集群的开发、预览和生产数据库应使用不同角色集合。
-
-## 3. 启动本地 PostgreSQL 与对象存储
-
-```sh
+# 同时启动本地 PostgreSQL 17 与 MinIO（端口仅绑定 127.0.0.1）
 docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .env up -d
 docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .env ps
 ```
 
-默认 Compose 命令只启动 MinIO；`local-postgres` profile 显式启用本地 PostgreSQL，宿主端口只绑定 `127.0.0.1`。启用 profile 前必须在 `.env` 设置非空 `POSTGRES_BOOTSTRAP_PASSWORD`，并与 `DATABASE_BOOTSTRAP_URL` 密码一致；若未设置，PostgreSQL 容器会因官方镜像拒绝空密码而退出，不影响 MinIO。使用外部专用 PostgreSQL 时按其连接信息填写 `.env`，保持不带 profile 的原命令即可。Compose 不启动 CubeSandbox、E2B 或模型服务。角色初始化与迁移见第 5 步。
+- 启用 `local-postgres` profile 前，必须在 `.env` 设置非空 `POSTGRES_BOOTSTRAP_PASSWORD`（与 `DATABASE_BOOTSTRAP_URL` 密码一致）。
+- 使用外部专用 PostgreSQL 时，省略 `--profile local-postgres`（仅启动 MinIO），并在 `.env` 填入外部连接。
+- 默认 MinIO 入口：S3 API `http://127.0.0.1:19000`、Console `http://127.0.0.1:19001`。
+- 停止本地容器：`docker compose -f docker-compose.dev.yml --env-file .env down`（除非明确删除开发数据，不要加 `-v`）。
 
-默认入口：
+### PostgreSQL bootstrap 与迁移
 
-- S3 API：`http://127.0.0.1:19000`
-- MinIO Console：`http://127.0.0.1:19001`
+业务迁移不创建集群级登录角色。首次准备外部专用数据库时，由 Database Admin 创建互不相同且无角色成员关系的 8 个登录角色（Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher、轨迹目录），撤销 `PUBLIC` 默认权限并按需授予 `CONNECT`，创建专用业务 Schema 且仅让 Migrator 成为 owner。
 
-实际端口以 `.env` 为准。
-
-## 4. 检查外部服务
-
-需要在 PowerShell 中运行显式冒烟或集成测试时，可将 `.env` 加载到当前会话：
+完成一次性数据库与 Schema 准备后，在终端**显式选择开发模式**再执行角色补齐与迁移：
 
 ```sh
-Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
-  $name, $value = $_.Split('=', 2)
-  Set-Item -Path "Env:$name" -Value $value
-}
+export RUNTIME_ENV=development    # Windows PowerShell: $env:RUNTIME_ENV = "development"
+corepack pnpm db:setup
 ```
 
-检查基础端点：
+- 开发模式下，数据库 CLI 用仓库根 `.env` 填充未注入的配置，不覆盖已有进程环境变量；执行前确认终端无指向其他库的残留变量。
+- `pnpm db:setup` 先以 `DATABASE_BOOTSTRAP_URL` 补齐缺失的应用登录角色与派生的 NOLOGIN 评测角色（可重复执行，不修改已有角色密码/属性或成员授权选项），再执行向上迁移。仅补齐角色可运行 `corepack pnpm db:roles:bootstrap`。
+- 同一 PostgreSQL 集群的开发、预览与生产库应使用不同角色集合；若角色被同集群其他库依赖，补齐事务会失败回滚。
+- **新增与重编号迁移**：使用 `corepack pnpm migration:new <名称>` 创建成对 up/down 文件（名称仅允许小写字母、数字和下划线）。并行分支合并前，先同步 `origin/main`，再执行 `corepack pnpm migration:renumber` 将分支新增且**尚未执行**的迁移顺延到基准之后并更新引用。已合并或已执行的迁移禁止修改或重编号。
+- **迁移基线重置**：若 `pnpm db:setup` 报告旧压缩前迁移 checksum 不一致，须停止全部本地服务后由 Database Admin `DROP SCHEMA <schema> CASCADE` 并以 Migrator 重建 Schema，再重跑 `pnpm db:setup`；禁止手工改写 `runtime_schema_migrations`。
+
+需要隔离测试身份时，才启用 `DEV_AUTH_ENABLED=true` 并运行 `corepack pnpm dev:identity:provision`（幂等；已存在数据不匹配时失败关闭）。默认关闭固定开发身份。
+
+### 3. Worker 预检与启动服务
 
 ```sh
-$database = [Uri]$env:DATABASE_URL
-Test-NetConnection -ComputerName $database.Host -Port $database.Port
-Invoke-WebRequest -UseBasicParsing "$($env:S3_ENDPOINT)/minio/health/live"
-if ($env:CUBESANDBOX_API_URL) {
-  Invoke-RestMethod "$($env:CUBESANDBOX_API_URL.TrimEnd('/'))/health"
-}
+corepack pnpm dev:worker:check   # 只读探测 PG、S3 与已配置的 Sandbox/模型，不领取 Run
+corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统一 Admin API 与 Admin Web
 ```
 
-如果默认 Provider 为 E2B，则按 E2B 配置和真实冒烟验证，不执行 CubeSandbox 健康请求。
+- `dev:up` 支持 `-- --core-only`（省略管理面）、`-- --skip-build`（复用已有 `dist`）、`-- --no-browser`（不自动打开浏览器）；Windows PowerShell 可用 `./scripts/start-development.ps1`（`-CoreOnly`、`-SkipBuild`、`-NoBrowser`）。
+- 启动器只复用健康服务并启动缺失进程，不修改数据库或外部依赖；日志保存在 `.tmp/development-runtime/`（已被 Git 忽略）。
+- **Scheduler 是完整拓扑的必需进程**（负责 Sandbox 清理、生命周期、定时任务与标题生成）。
+- 首次启动后访问 `http://127.0.0.1:4173/admin/` 创建管理员并配置模型与沙箱；非直接回环或生产安装必须提供至少 32 字节的 `INSTALLATION_SETUP_TOKEN`。Worker 无模型时保持运行且不领取任务，配置保存后自动恢复。
 
-## 5. 执行数据库迁移
+| 服务 | 默认本地地址 | 单独启动命令 |
+| --- | --- | --- |
+| 用户工作台（Web） | `http://127.0.0.1:4173/app` | `corepack pnpm dev:web` |
+| API（live / ready） | `http://127.0.0.1:3001/live` · `/ready` | `corepack pnpm dev:api` |
+| Admin Web | `http://127.0.0.1:4173/admin/`（独立 `4174`） | `corepack pnpm dev:admin:web` |
+| 统一 Admin API | `http://127.0.0.1:3003/live` · `/ready` | `corepack pnpm dev:admin-control:api` |
+| Agent Worker | 无公开端口 | `corepack pnpm dev:worker` |
+| Scheduler | 无公开端口 | `corepack pnpm dev:scheduler` |
+| Trajectory Viewer | `http://127.0.0.1:4188` | `corepack pnpm dev:trajectory` |
 
-按[数据库配置步骤](#postgresql-bootstrap-与迁移)显式选择开发模式，再执行 `corepack pnpm db:setup`。
+用户 Web 的 Vite 代理默认转发到 `http://127.0.0.1:3001`；修改 API 地址时设置 `VITE_WEB_API_TARGET`。
 
-默认关闭固定开发身份，首次管理员在启动后的页面显式创建。需要隔离测试身份时，才启用 `DEV_AUTH_ENABLED=true` 并执行 `corepack pnpm dev:identity:provision`；该命令幂等，已存在数据必须与配置的 User、个人 Tenant 和 owner Membership 完全匹配，否则失败关闭。
+### 手动开发排查
 
-## 6. 执行 Worker 预检
+- **API `/live` 正常但 `/ready` 失败**：`/ready` 探测数据库角色与外部依赖，查看对应进程日志（勿打印连接串或密钥）。
+- **Web 可打开但 Run 不执行**：确认 Worker 与 Scheduler 均已运行、`dev:worker:check` 通过，且后台已保存启用模型（或配置完整的部署回退模型）。
+- **Sandbox 无法访问 `/resources`**：确认 Worker 可通过供应商文件 API 写入模板，且模板具备标准文件工具及 root / 无交互 sudo 权限。
 
-```sh
-corepack pnpm dev:worker:check
-```
+## 常用命令
 
-预检只读访问真实 PostgreSQL、S3，并在沙箱已配置时检查 Sandbox；有模型配置时额外发送受限 `chat/completions` 请求，无模型时跳过模型探测。不启动 polling，也不领取 Run。基础依赖和角色配置错误会阻止启动。
+所有命令在仓库根目录执行；完整脚本定义见根 [`package.json`](../package.json)。
 
-## 7. 启动工作台
-
-推荐启动包含管理面的完整拓扑：
-
-```sh
-corepack pnpm dev:up
-```
-
-默认拓扑包含 Admin API、Admin Web，以及：
-
-- API；
-- Agent Worker；
-- Scheduler；
-- Web。
-
-Scheduler 是完整开发拓扑的必需进程，负责 Sandbox cleanup、生命周期 effect、定时任务和可选标题生成。只启动 API、Web 与 Worker 会留下未消费的后台工作。
-
-首次启动后访问 `http://127.0.0.1:4173/admin/`，创建管理员邮箱和密码，再在后台配置 E2B 沙箱和任意 OpenAI 兼容模型，选择“保存并使用”。E2B 与模型均为后台配置，密钥无需写入 `.env`；CubeSandbox 和腾讯云 AGS 是可选 Provider。Worker 无模型时保持运行且不领取任务，配置后自动恢复；无需重新启动。账号和模型保存在数据库中，后续启动显示登录页面。不要删除安装状态来重跑向导。
-
-生产或非直接回环安装必须设置至少 32 字节的 `INSTALLATION_SETUP_TOKEN`，并在页面输入令牌；生产基础秘密与反向代理仍须按部署规范准备。
-
-已经完成配置且不需要管理面时可使用：
-
-```sh
-corepack pnpm dev:up -- --core-only
-```
-
-Windows PowerShell 也可运行 `./scripts/start-development.ps1`（参数为 `-SkipBuild`、`-CoreOnly`、`-NoBrowser`）。启动器支持 `--skip-build`、`--core-only`、`--no-browser`，默认已启动统一 Admin API 和 Admin Web；只复用健康服务并启动缺失进程，不会启动或修改数据库、对象存储、Sandbox、模型或代理。
-
-其他参数：
-
-```sh
-corepack pnpm dev:up -- --skip-build
-corepack pnpm dev:up -- --no-browser
-```
-
-日志和进程状态保存在被 Git 忽略的 `.tmp/development-runtime/`。
-
-## 本地入口
-
-| 服务 | 默认地址 |
+| 命令 | 用途 |
 | --- | --- |
-| 用户工作台 | `http://127.0.0.1:4173/app` |
-| API live | `http://127.0.0.1:3001/live` |
-| API ready | `http://127.0.0.1:3001/ready` |
-| Admin Web | `http://127.0.0.1:4173/admin/` |
-| Admin API live | `http://127.0.0.1:3003/live` |
-| Admin API ready | `http://127.0.0.1:3003/ready` |
-| Trajectory Viewer | `http://127.0.0.1:4188` |
+| `corepack pnpm install --frozen-lockfile` | 按锁文件安装精确依赖 |
+| `corepack pnpm build` | 按 Workspace 拓扑构建全部包 |
+| `corepack pnpm format` / `format:check` | Biome 格式化 / 格式检查 |
+| `corepack pnpm lint` | Biome lint 检查 |
+| `corepack pnpm typecheck` | 构建并执行全库类型检查 |
+| `corepack pnpm test` | 构建并运行普通单元测试（不访问网络） |
+| `corepack pnpm check` | 完整本地门禁（工具链、依赖、零引用导出、模型目录、OpenAPI、格式、lint、构建、类型、单测、集成清单、开发/生产配置） |
+| `corepack pnpm check:clean-workspace` | 清除全部 `dist` 后执行 `pnpm check`（与 CI `engineering-checks` 一致） |
+| `corepack pnpm config:check` / `config:check:production` | 校验 `.env.example` 与 `deploy/production.env.example` 契约 |
+| `corepack pnpm api:openapi:generate` / `api:openapi:check` | 生成 / 校验 `docs/reference/openapi/public-v1.json` |
+| `corepack pnpm admin:pi-catalog:generate` / `check` | 生成 / 校验后台公开模型目录快照 |
+| `corepack pnpm toolchain:check` / `deps:check` / `unused-exports:check` | 分别校验工具链版本、Workspace 依赖方向、生产源码零引用导出 |
+| `corepack pnpm security:audit:production` | 审计生产依赖漏洞（访问 npm registry） |
+| `corepack pnpm db:setup` / `db:roles:bootstrap` / `db:migrate:up` | 开发环境角色补齐与向上迁移（需显式 `RUNTIME_ENV=development`） |
+| `corepack pnpm db:migrate:down` | 破坏性回退迁移（仅限受控开发/测试环境） |
+| `corepack pnpm migration:new <名称>` / `migration:renumber` | 新建迁移 / 顺延分支未执行迁移 |
+| `corepack pnpm test:web:file-preview` / `test:admin-web:browser` | Playwright 浏览器测试（需先 `pnpm exec playwright install chromium`） |
+| `corepack pnpm test:process-runtime` | 四个后端进程生命周期与入口测试 |
+| `corepack pnpm check:integration-suites` | 校验 `tests/integration/suites.json` 集成用例清单 |
 
-监听端口可由 `.env` 或命令参数覆盖。development 服务应保持回环监听。用户 Web 的 Vite 代理默认转发到 `http://127.0.0.1:3001`；API 改用其他地址时设置 `VITE_WEB_API_TARGET`（`.env` 或进程环境均可）。
+### 显式外部服务测试
 
-## 手动启动
+以下测试会连接真实外部服务或创建云端资源，默认不随 `pnpm test` 执行，使用后自动清理（只能指向专用测试库/账号）：
 
-需要独立观察日志时，在不同终端运行：
-
-```sh
-corepack pnpm dev:api
-corepack pnpm dev:worker
-corepack pnpm dev:scheduler
-corepack pnpm dev:web
-corepack pnpm dev:admin-control:api
-corepack pnpm dev:admin:web
-```
-
-统一 Admin API 在同一个 3003 listener 提供模型、记忆、配置、统计与 Skill 管理路由，共用管理身份，但在进程内继续使用 Admin Control 和 Skill Publisher 两套数据库连接；Skill 发布对象存储也保持独立凭据。详细边界见[维护者开发边界](maintainers/runtime-development-boundaries.md#管理员-skill-上架)与[后台控制面与运行配置](architecture/admin-control-plane.md)。轨迹查看命令见[命令参考](reference/commands.md)。
-
-## 用 CLI 管理 Agent 配置
-
-准备符合 [Agent 配置文件格式](reference/agent-configuration.md)的 `agent.yaml` 后，可先离线校验，再将配置推送为草稿：
-
-```sh
-corepack pnpm --filter @hoox/cli... build
-node runtime-ts/packages/cli/dist/hoox.js validate agent.yaml
-export HOOX_URL=https://control.example.invalid
-node runtime-ts/packages/cli/dist/hoox.js push agent.yaml --token-file /path/to/hoox-access-token --json
-```
-
-推荐在后台创建仅具备所需 Agent 配置作用域的访问令牌，并将其安全写入凭据文件；JWT 仍可作为备选。push 不发布；草稿发布仍需后台显式操作。参数、退出码、pull 与重试限制见 [`hoox` 命令行参考](reference/cli.md)。
-
-## 提交前验证
-
-文档改动至少执行：
-
-```sh
-corepack pnpm format:check
-corepack pnpm lint
-```
-
-代码或行为改动按范围增加类型检查和测试。跨工作区依赖、构建、发布或影响不明确时执行：
-
-```sh
-corepack pnpm check:clean-workspace
-```
-
-真实外部服务测试不会由普通单元测试静默执行，具体入口见[命令参考](reference/commands.md)。
-
-## 停止本地 MinIO
-
-```sh
-docker compose -f docker-compose.dev.yml --env-file .env down
-```
-
-除非明确需要删除开发数据，否则不要使用 `down -v`。PostgreSQL、Sandbox 和模型不由该 Compose 管理，应按各自部署方式停止。
-
-## 常见问题
-
-### 一键启动提示缺少 `.env`
-
-一键脚本只服务于已经完成首次配置的环境。先复制 `.env.example` 并完成迁移、身份初始化和 Worker 预检。
-
-### API live 正常但 ready 失败
-
-`/live` 只表示进程存在；`/ready` 会探测当前装配声明的数据库角色和外部依赖。查看对应进程日志，但不要输出连接串和密钥。
-
-### Web 可以打开但 Run 不执行
-
-确认 Agent Worker 和 Scheduler 都已运行，`dev:worker:check` 通过，Worker Coordinator 使用独立角色，并且后台已保存启用模型（或配置完整的部署回退模型）。
-
-### Sandbox 无法访问 `/resources`
-
-检查 Worker 是否能通过供应商文件 API 写入模板，并确认模板具备 [ResourceFS 快照所需的工具和执行权限](architecture/sandbox-providers.md#resourcefs)。旧 `runtime-resourcefs` Volume driver 不再是新会话的前置条件。
+- **PostgreSQL M4 黑盒**：`RUN_PG_RUN_WORKER_INTEGRATION=true corepack pnpm test:integration:m4`
+- **MinIO 集成**：`RUN_MINIO_INTEGRATION=true node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run runtime-ts/packages/persistence/src/s3-minio.integration.test.ts`
+- **对象存储兼容性**：`corepack pnpm storage:conformance`
+- **E2B 冒烟 / 纵向链路**：配置 `E2B_API_KEY`、`E2B_DOMAIN`、`E2B_TEMPLATE_ID` 后运行 `corepack pnpm test:e2b:real` 或 `corepack pnpm test:pi-e2b:real`
+- **CubeSandbox 冒烟 / 纵向链路**：配置 `CUBESANDBOX_*` 后以 `REAL_CUBE_SMOKE=1 corepack pnpm test:cube:real` 或 `REAL_PI_CUBE_SMOKE=1 corepack pnpm test:pi-cube:real` 运行
+- **腾讯云 AGS 冒烟**：配置 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN`、`TENCENT_AGS_TEMPLATE_ID` 后运行 `corepack pnpm test:tencent-ags:real`

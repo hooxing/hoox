@@ -1,6 +1,6 @@
 # `@hoox/persistence`
 
-本包保存 Runtime 的持久化边界。目前已实现核心业务 Repository、S3/MinIO Blob Store、PostgreSQL stable blob 生命周期，以及 Run Worker 执行事实与事务适配器。跨模块不变量见[持久化与数据库边界](../../../docs/architecture/persistence-and-database.md)与 [Run 执行与恢复](../../../docs/architecture/run-execution-and-recovery.md)。
+本包保存 Runtime 的持久化边界。目前已实现核心业务 Repository、S3/MinIO Blob Store、PostgreSQL stable blob 生命周期，以及 Run Worker 执行事实与事务适配器。跨模块不变量见[架构概览](../../../docs/architecture/overview.md)。
 
 Resource Library 当前 PostgreSQL 边界只提供只读目录端口 `PgResourceCatalog`（按 Tenant、User 与 RLS 搜索和按版本解析，仅返回 searchable 记录），以及 `PgResourceFilesystemCatalog` 的文件视图。旧版显式提升仓储 `PgResourcePromotionRepository` 与其授权、幂等表已于第六轮 D-6.1／D-6.2 删除（迁移 `0083` 删除孤表），包内不再提供任何资源提升的写入或授权签发路径；未来若重新引入，须由 Workspace 事实源签发授权，并先经过设计评审。ResourceVersion 复合绑定 stable Blob 完整物理身份，pending 不可搜索。
 

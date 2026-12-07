@@ -1,95 +1,146 @@
 # Hoox
 
 <p align="center">
-  <img src="runtime-ts/public/brand/hoox-primary-horizontal.png" alt="Hoox" width="720" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="runtime-ts/public/brand/hoox-reversed-horizontal.png" />
+    <source media="(prefers-color-scheme: light)" srcset="runtime-ts/public/brand/hoox-primary-horizontal.png" />
+    <img src="runtime-ts/public/brand/hoox-primary-horizontal.png" alt="Hoox" width="280" />
+  </picture>
 </p>
 
-[![CI](https://github.com/hooxing/hoox/actions/workflows/ci.yml/badge.svg)](https://github.com/hooxing/hoox/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+<h3 align="center">Open-source, self-hostable cloud Agent platform — build in the console, ship to your customers</h3>
 
-English · [简体中文](README.md)
+<p align="center">
+  Standard <strong>Apache-2.0</strong> (white-label &amp; multi-tenant friendly) · TypeScript · Cloud Sandboxes · Workbench &amp; API / SDK / Embed
+</p>
 
-**Hoox is an open-source, self-hostable cloud Agent platform. Write the instructions, plug in your tools, publish your Skills, and you have your own dedicated Agent.**
+<p align="center">
+  <a href="https://github.com/hooxing/hoox/actions/workflows/ci.yml"><img src="https://github.com/hooxing/hoox/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/hooxing/hoox/releases"><img src="https://img.shields.io/github/v/release/hooxing/hoox?label=release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node.js-24.18.0-339933?logo=node.js&logoColor=white" alt="Node.js" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/pnpm-10.15.1-F69220?logo=pnpm&logoColor=white" alt="pnpm" /></a>
+</p>
 
-Public entry points: [Hoox](https://hoox.aisay.cc/) · [Workbench](https://hoox.aisay.cc/app) (sign-in required). The demo environment is not a production-readiness claim.
+<p align="center">
+  <strong>English</strong> · <a href="README.md">简体中文</a> ·
+  <a href="https://hoox.aisay.cc/">Website (ZH)</a> ·
+  <a href="https://hoox.aisay.cc/app">Live Demo (sign-up required)</a> ·
+  <a href="docs/README.md">Docs (ZH)</a> ·
+  <a href="https://github.com/hooxing/hoox/discussions">Discussions</a>
+</p>
+
+Hoox is built for **developers shipping AI agents to teams or external customers**. Configure instructions, connect remote MCP tools, publish Skills, evaluate revisions, and ship via a **white-label workbench**, an **embeddable chat widget** (`@hoox/chat-ui`), or **Public API v1 / TypeScript SDK** (`@hoox/sdk`). Agents read files, run code, and deliver downloadable artifacts inside isolated server-side sandboxes (E2B, CubeSandbox, or Tencent Cloud AGS)—never touching end users' local machines.
 
 > [!NOTE]
-> Issues, discussions, pull requests and commit messages may be written in Chinese or English. The maintainers' own code comments, documentation and commits are mostly in Chinese, so the Chinese documentation is more complete. This English README is a condensed version of the Chinese one.
+> **Status (`v0.1.2`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
 
-## Who it is for and what you get
+## What you get today
 
-Hoox is for developers and companies who want to hand an Agent to their team or users. The Agent works inside an isolated sandbox on the server. It does not run on the end user's computer and cannot read their local files.
+| Area | Shipped capabilities | Docs (ZH) |
+| --- | --- | --- |
+| **Build & version** | Admin editor for instructions / harness prompt, model & Skill binding, immutable revision snapshots (updates do not alter in-flight runs), revoke & restore, YAML import/export, `hoox` CLI | [Agent YAML](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) |
+| **Tools & sandboxes** | Remote MCP (Streamable HTTP) publishing with pinned versions; HTTP tools with console import preview & runtime HMAC signing; any OpenAI-compatible model; pluggable E2B / CubeSandbox / Tencent Cloud AGS sandboxes; native tool calling + experimental QuickJS WASM programmatic orchestration (PTC) | [Architecture](docs/architecture/overview.md#工具调用模式与-sandbox) · [Configuration](docs/reference/configuration.md#后台沙箱配置) |
+| **Evaluate & observe** | Playground drafts & mocks; **standalone evaluation suites** (rule assertions, tool argument assertions, **real thread import** with protected attachment copies, **LLM reviewer scoring**, multi-revision matrix comparison); metrics, cost, feedback & traces; optional OpenTelemetry (OTLP/HTTP) export | [OTel config](docs/reference/configuration.md#worker-opentelemetry-配置) · [Project status](docs/project-status.md) |
+| **Ship: Workbench** | Single-Agent binding, **white-label branding** (name, logo, accent color, footer), 5 per-feature toggles (personalization, cloud drive, scheduled tasks, skill center, teams), personal-to-team conversation branching & invite links/email, Better Auth + custom OIDC | [Branding](docs/reference/branding.md) · [Architecture](docs/architecture/overview.md#协作与-skill-边界) |
+| **Ship: Embed & API** | Public API v1 (`Hoox-End-User` mapping, resumable SSE, client-side tools), zero-dependency TypeScript SDK, React / vanilla `@hoox/chat-ui` widget, signed Webhooks (`@hoox/sdk/verify`) | [Public API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [Chat embed](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) |
+| **Reliability & isolation** | Run / ExecutionAttempt layering with lease recovery, idempotency keys & `TRANSACTION_OUTCOME_UNKNOWN` (`retryable: false`), separated Workspace / Resource / Artifact storage, PostgreSQL `FORCE RLS` multi-tenancy, unified `tool-router` boundary | [Architecture](docs/architecture/overview.md#run-执行与恢复) |
 
-Available today:
+## How Hoox differs
 
-- **Deliver Agent work through the workbench.** Users upload material and describe a task; the Agent reads files, runs code and calls tools in a cloud sandbox, then delivers the result as files in the conversation, ready to preview and download.
-- **Continuous work.** Keep adding requests in the same conversation. The Agent remembers earlier messages and files, and a long task that is interrupted can resume.
-- **Reusable Skills.** Package a proven way of working as a Skill, publish it in the Skill center, and let your team enable it when needed.
-- **Team collaboration.** Personal and team spaces are separate. A conversation can be branched into a team task; files and Skills stay in the team space.
-- **Under your control.** Bring any OpenAI-compatible model endpoint and a sandbox service (E2B, CubeSandbox or Tencent Cloud AGS), deploy on your own infrastructure, and read the Apache-2.0 source.
-- **See every step.** Task progress, tool calls and delivered results are recorded, so problems can be traced.
+| Dimension | **Hoox** | Dify / FastGPT | Coze Studio | Mastra |
+| --- | --- | --- | --- | --- |
+| **License** | **Standard Apache-2.0** (no multi-tenant / white-label restrictions) | Modified Apache-2.0 (multi-tenant / branding limits) | Standard Apache-2.0 | Apache-2.0 + Enterprise dual license |
+| **Core focus** | Cloud sandbox Agent + control plane + workbench/API delivery | Visual workflow + RAG platform | Visual bot / workflow platform | TypeScript Agent framework |
+| **Stack** | TypeScript (Node.js 24) + PostgreSQL 17 + S3 | Python/Next.js or TS/Mongo/PG | Go + React microservices | TypeScript |
+| **Cloud file sandbox** | Native (E2B / CubeSandbox / Tencent Cloud AGS) | Lightweight code node | Plugin / sandbox | Bring your own |
+| **Maturity** | `0.1.2` (no drag-and-drop canvas, no built-in RAG, pre-production) | Mature, large ecosystem | Established ecosystem | Active |
 
-## Why it is safe to put real work on it
+> If you need a **visual drag-and-drop workflow builder or built-in RAG**, Dify or FastGPT is more mature today. Hoox focuses on **standard Apache-2.0 white-label delivery, isolated cloud sandboxes that produce files, PostgreSQL RLS multi-tenancy, and recoverable execution**.
 
-- **Recoverable failures.** Persisted execution records, leases and side-effect receipts let a task resume after a crash without repeating external operations.
-- **Files have clear owners.** Scratch files, reusable material and final deliverables are kept apart.
-- **Sandbox isolation.** All host and file access goes through one tool router that applications cannot bypass.
-- **Tenant isolation.** Membership permissions and PostgreSQL row-level security together limit unauthorized access.
-- **Traceable supply chain.** Dependencies are pinned exactly, vendored sources keep their origin and licenses, and CI audits production dependencies.
+## 3-step quick start
 
-> [!IMPORTANT]
-> Hoox is at the `0.x` development stage. The development environment and engineering gates cover many core boundaries, but real production infrastructure, external identity systems, capacity planning and full disaster recovery are not yet verified. Public APIs and the database schema may still change. Do not treat this repository as a complete product that is ready to go live unconditionally.
+**Requirements:** Git, Node.js `24.18.0`, Corepack / pnpm `10.15.1`, Docker Compose v2, and an OpenAI-compatible model API key. First build and image downloads typically take **10–30 minutes** (5–15 minutes cached). File tools also require a Sandbox account ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS), configured later in the console; text-only chat works without a Sandbox.
 
-## Customization and integration
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+corepack pnpm install --frozen-lockfile
+corepack pnpm quickstart
+```
 
-- **Build an Agent.** Administrators configure instructions, models, tools, and Skills in the admin console, try drafts in the Playground, and publish Agents for the workbench. Each run pins an Agent revision. The console can publish remote MCP tools; for [HTTP tools](docs/reference/http-tools.md), it only previews imports.
-- **Integrate with your product.** Use an API key to call the [public API v1](docs/reference/public-api.md), which supports end-user mapping and client-side tools. Hoox also provides a [TypeScript SDK](docs/reference/sdk-typescript.md), [Webhooks](docs/reference/webhooks.md), and an [embeddable chat component](docs/reference/chat-embed.md).
-- **Evaluate and monitor.** Run rule-based [evaluation suites](docs/reference/admin-evaluations.md) to compare revisions, and view Agent metrics, costs, and user feedback in the admin console. Workers can optionally [export OpenTelemetry data](docs/reference/configuration.md#worker-opentelemetry-配置).
-- **Configure and publish.** Manage Agent YAML in the admin console or with the [`hoox` CLI](docs/reference/cli.md), customize [workbench and admin branding](docs/reference/branding.md), and [publish Skills](docs/reference/skill-publishing.md) in namespaces where you have publishing access.
+1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and configure a model provider, model, and API key.
+2. Under **Agent Configuration**, import `examples/agents/general-work-assistant.yaml`, publish it, and start a conversation.
+3. To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 
-See the [roadmap](docs/roadmap.md) for remaining work and the [v0.1.0 release notes](docs/releases/v0.1.0.md) for release scope and upgrade guidance (both in Chinese).
+<details>
+<summary>FAQ and isolation details</summary>
 
-## Quick start
+- **Isolation:** First run writes random local credentials to a permission-restricted `.env` with a Compose project name pinned to the repository path and a per-run ownership marker; PostgreSQL and MinIO bind to loopback. Existing project resources or port conflicts stop startup without killing processes or taking over existing services.
+- **Migration failed:** Review the error and check the database configuration. Follow the [development database setup](docs/development.md#postgresql-bootstrap-与迁移) to select development mode (`RUNTIME_ENV=development`) explicitly before retrying. Never edit an applied migration or checksum.
+- **Without a Sandbox:** Admin setup and text-only conversations work; sandbox file read/write and artifact delivery are unavailable.
+- See [quick start & development guide](docs/development.md) for manual setup and command reference.
 
-Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently available).
+</details>
 
-**Requirements:** Git, Node.js `24.18.0`, Corepack/pnpm `10.15.1`, and a running Docker Compose v2. First build and image downloads usually take 10–30 minutes; with dependencies cached, allow 5–15 minutes. Model calls require an OpenAI-compatible API key. Generating and delivering files also requires a Sandbox account (for example, [E2B](https://e2b.dev/)); add its credentials under **Settings → Sandbox** in the admin console. Without a Sandbox, you can create an administrator, import an Agent, configure a model, and try text conversations that do not require sandbox tools, but file tools are unavailable.
+## Minimal integration snippets
 
-1. Clone the repository and install dependencies:
-   ```sh
-   git clone https://github.com/hooxing/hoox.git
-   cd hoox
-   corepack pnpm install --frozen-lockfile
-   ```
-2. Start isolated PostgreSQL, MinIO, and all application services:
-   ```sh
-   corepack pnpm quickstart
-   ```
-   The first run writes random local credentials and the Compose project name to a permission-restricted `.env`. The project name is derived from the absolute repository path and remains fixed there, so each clone/worktree gets separate project resources and volumes. Existing containers/volumes in this clone’s project or a host-port conflict stop startup; the script never takes over or removes existing resources or kills processes. Containers and volumes created by each run carry a unique ownership marker. Services bind to loopback.
-3. Open `http://127.0.0.1:4174/admin/`, create the local administrator using the existing first-run setup, then configure a model provider, model, and API key. Loopback setup does not require an installation token.
-4. In **Agent Configuration**, choose **Import YAML** and import `examples/agents/general-work-assistant.yaml`; publish it as needed and start a conversation. Import is explicit and does not modify existing Agents. Configure a Sandbox before requesting generated/downloadable files.
+> Note: `@hoox/sdk`, `@hoox/chat-ui`, and `@hoox/cli` are built from source in this repository (not yet published to npm). Run `corepack pnpm --filter @hoox/chat-ui... build` first to build `@hoox/sdk` and `@hoox/chat-ui`.
 
-### FAQ
+**Server-side SDK (Node.js 20+, full example in [`examples/sdk-node/main.mjs`](examples/sdk-node/main.mjs)):**
 
-- **Port conflict:** The script reports the occupied port and does not terminate processes. Stop only a service you recognize and own, then retry. Do not stop existing PostgreSQL, MinIO, or SeaweedFS services just to start Hoox.
-- **Docker is not ready:** Start Docker Desktop/Engine and verify `docker compose version`, then retry.
-- **Migration failed:** Review the error and check the database configuration. Follow the [development database setup](docs/development.md#postgresql-bootstrap-与迁移) to select development mode explicitly before retrying. Never edit an applied migration or checksum.
-- **Model does not respond:** Check the provider endpoint, model ID, API key, and network access in the admin console. Do not commit keys or put them in logs.
-- **Sandbox/files failed:** Check the provider and credentials under Sandbox settings. Text conversations that do not require sandbox tools remain available without a Sandbox; sandbox file generation/delivery does not.
-- **Safely remove this quickstart:** Run `corepack pnpm quickstart:clean`. It lists containers and volumes with this run’s ownership marker and deletes them only after you type `yes`; unmarked resources in the same project are retained. This permanently deletes this run’s PostgreSQL/MinIO data, so do not confirm if you need it. Back up or remove the local `.env` separately.
+```ts
+import { randomUUID } from "node:crypto";
+import { HooxClient } from "@hoox/sdk";
 
-See [development setup](docs/development.md) for manual configuration and [command reference](docs/reference/commands.md) for engineering checks.
+const client = new HooxClient({
+  baseUrl: process.env.HOOX_API_ORIGIN ?? "http://127.0.0.1:3001",
+  apiKey: process.env.HOOX_API_KEY, // Keep server-side only; never expose to browsers
+  endUser: "Customer:42",
+});
+
+const thread = await client.createThread(
+  { title: "Vendor research", agentDefinitionId: process.env.HOOX_AGENT_ID },
+  { idempotencyKey: `thread-${randomUUID()}` },
+);
+const run = await client.createRun(
+  thread.id,
+  { input: "Compare these three options and write a Markdown memo" },
+  { idempotencyKey: `run-${randomUUID()}` },
+);
+```
+
+**Embeddable chat widget (`@hoox/chat-ui` via same-origin backend proxy, full example in [`examples/chat-embed/`](examples/chat-embed/README.md)):**
+
+```tsx
+import { HooxClient } from "@hoox/sdk";
+import { ChatWidget } from "@hoox/chat-ui";
+import "@hoox/ui-theme/theme.css";
+import "@hoox/chat-ui/styles.css";
+
+const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
+
+<ChatWidget
+  client={client}
+  agentDefinitionId="agent_REPLACE_WITH_PUBLISHED_ID"
+  locale="en"
+  theme={{ accentColor: "#177654", borderRadius: "12px" }}
+/>;
+```
 
 ## Architecture in brief
 
-Web and API sit in front of PostgreSQL and S3-compatible storage; an Agent Worker calls the model provider and reaches the sandbox and files only through the Tool Router; a Scheduler handles cleanup and recovery. See the [architecture overview](docs/architecture/overview.md) and the [repository map](docs/architecture/repository-map.md) (Chinese).
+Web and API sit in front of PostgreSQL 17 and S3-compatible storage; `agent-worker` drives models and reaches sandboxes/files solely through `tool-router`; `scheduler` handles sandbox cleanup/lifecycle, trace/blob GC, webhook outbox delivery, scheduled tasks, and title generation; `admin-control-api` serves the isolated control plane. See the one-page [architecture overview](docs/architecture/overview.md) (Chinese).
 
-## Documentation, contributing and security
+## Documentation (Chinese)
 
-- Start from the [documentation hub](docs/README.md) and the [project status](docs/project-status.md).
-- Read the [contributing guide](CONTRIBUTING.md) before opening a pull request. Report vulnerabilities privately following the [security policy](SECURITY.md), not in public issues.
-- Production use requires the checks in the [production readiness notes](docs/operations/production-readiness.md) and your own release records.
+| Role | Links |
+| --- | --- |
+| **Quick start & local dev** | [Quick start & dev guide](docs/development.md) · [Commands](docs/development.md#常用命令) · [Docs hub](docs/README.md) |
+| **Product integration** | [Public API v1](docs/reference/public-api.md) · [TypeScript SDK](docs/reference/sdk-typescript.md) · [Chat widget](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) · [OpenAPI JSON](docs/reference/openapi/public-v1.json) |
+| **Configuration & branding** | [Configuration reference](docs/reference/configuration.md) · [Agent YAML](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) · [Branding](docs/reference/branding.md) |
+| **Self-hosting & evaluation** | [Project status & roadmap](docs/project-status.md) · [Deployment & readiness](docs/operations/production-readiness.md) · [Changelog](CHANGELOG.md) |
+| **Contributing & security** | [Architecture overview](docs/architecture/overview.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Support](SUPPORT.md) |
 
 ## License
 
-Hoox is released under the [Apache License 2.0](LICENSE). Third-party components, vendored sources and development-only restricted assets may carry different terms; see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Hoox is released under the [Apache License 2.0](LICENSE). Third-party components and vendored sources carry their own terms; see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

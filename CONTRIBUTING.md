@@ -4,9 +4,9 @@
 
 ## 开始之前
 
-- 阅读[项目状态](docs/project-status.md)，不要把尚未完成的生产能力当作既有保证。
-- 阅读[仓库导览](docs/architecture/repository-map.md)，确认改动属于应用、共享包还是适配器。
-- 搜索已有 Issue、PR 和[架构文档](docs/architecture/README.md)，避免重复或违反现有约束。
+- 阅读[项目状态与后续方向](docs/project-status.md)，不要把尚未完成的生产能力当作既有保证。
+- 阅读[架构概览](docs/architecture/overview.md)与[仓库结构与依赖规则](docs/architecture/overview.md#仓库结构与依赖规则)，确认改动属于应用、共享包还是适配器。
+- 搜索已有 Issue 与 PR，避免重复或违反现有约束。
 - 大型功能、公共协议、持久化、安全边界或跨包重构应先创建 Issue，说明问题、范围、备选和验证方式。
 - 安全漏洞不要创建公开 Issue，按[安全策略](SECURITY.md)私下报告。
 
@@ -17,7 +17,7 @@ corepack pnpm install --frozen-lockfile
 Copy-Item .env.example .env
 ```
 
-完整依赖、数据库角色和启动步骤见[开发指南](docs/development.md)。普通单元测试不访问网络；真实 PostgreSQL、MinIO、CubeSandbox、E2B 和模型测试必须显式开启。
+完整依赖、数据库角色和启动步骤见[快速上手与开发指南](docs/development.md)。普通单元测试不访问网络；真实 PostgreSQL、MinIO、CubeSandbox、E2B、腾讯云 AGS 和模型测试必须显式开启。
 
 ## 分支和提交
 
@@ -62,17 +62,16 @@ corepack pnpm test
 corepack pnpm check:clean-workspace
 ```
 
-真实外部服务测试的适用范围见[命令参考](docs/reference/commands.md)。测试不得打印秘密值；集成测试必须使用隔离资源并在 `finally` 中清理。
+真实外部服务测试的适用范围见[常用命令](docs/development.md#常用命令)。测试不得打印秘密值；集成测试必须使用隔离资源并在 `finally` 中清理。
 
 ## 架构文档
 
-改动影响架构边界（行为、数据、安全、协议或兼容边界）时，在同一 PR 中更新 [`docs/architecture`](docs/architecture/README.md) 下对应的现状文档：
+改动影响架构边界（行为、数据、安全、协议或兼容边界）时，在同一 PR 中更新[架构概览](docs/architecture/overview.md)及对应的 `docs/reference/` 文档：
 
 1. 以仓库 HEAD 的视角描述新的约束、不变量和失败语义，不写变更过程。
-2. 没有合适文档时，在 `docs/architecture` 新增主题文档并加入索引。
-3. 在 PR 描述中说明备选方案、选择理由、验证方式和可逆性；历史讨论以 PR 与 Git 历史为准。
+2. 在 PR 描述中说明备选方案、选择理由、验证方式和可逆性；历史讨论以 PR 与 Git 历史为准。
 
-新增数据库迁移使用 `corepack pnpm migration:new <名称>`；并行分支合并前按[迁移编号约定](docs/architecture/persistence-and-database.md#routine-与迁移)顺延分支新增且尚未执行的迁移。
+新增数据库迁移使用 `corepack pnpm migration:new <名称>`；并行分支合并前按[迁移步骤](docs/development.md#postgresql-bootstrap-与迁移)顺延分支新增且尚未执行的迁移。
 
 ## Pull Request
 
@@ -91,9 +90,8 @@ PR 应包含：
 ## 文档贡献
 
 - 根 README 只保留项目定位、最短启动路径和导航。
-- 当前事实写入 `docs/architecture`、`docs/reference`、`docs/operations` 或 `docs/development.md`。
-- 实施计划写入 `docs/plans`，并明确它不是当前契约。
-- 设计约束与不变量写入 `docs/architecture` 的现状文档；架构治理的短决策记录按[文档约束](docs/AGENTS.md)维护，不另建归档目录。
+- 当前事实写入 `docs/architecture/overview.md`、`docs/reference/`、`docs/operations/production-readiness.md`、`docs/project-status.md` 或 `docs/development.md`。
+- 不在仓库提交已完成计划、治理流水账或归档目录；维护规则见[文档约束](docs/AGENTS.md)。
 - 链接使用仓库相对路径；命令、端口和环境变量必须能从当前仓库验证。
 
 ## 行为准则

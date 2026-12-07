@@ -1,6 +1,6 @@
 # 可嵌入聊天组件
 
-本文面向将 Hoox Agent 嵌入业务网站的前端与后端开发者，说明 `@hoox/chat-ui` 的浏览器入口、可定制项和认证边界。SDK 请求、SSE 与客户端工具契约见 [TypeScript SDK](sdk-typescript.md)，UI 颜色、字体与圆角基础 Token 见 [UI 主题 Token](ui-theme.md)。
+本文面向将 Hoox Agent 嵌入业务网站的前端与后端开发者，说明 `@hoox/chat-ui` 的浏览器入口、可定制项和认证边界。SDK 请求、SSE 与客户端工具契约见 [TypeScript SDK](sdk-typescript.md)，共享颜色、字体与圆角基础 Token 来自 `@hoox/ui-theme`。
 
 ## 安装与挂载
 

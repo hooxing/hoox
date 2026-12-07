@@ -162,7 +162,7 @@ export function createSandboxTools(
 
 /**
  * 有界的真实结果直接返回 Pi，不作为可恢复的工具结果持久化；Session 重建时只恢复受控回执。
- * 回执格式见[运行与恢复](../../../../docs/architecture/run-execution-and-recovery.md#重试与未知结果)。
+ * 回执格式见[架构概览](../../../../docs/architecture/overview.md#run-执行与恢复)。
  */
 export function createObservedSandboxTools(
   sandbox: SandboxToolTarget,

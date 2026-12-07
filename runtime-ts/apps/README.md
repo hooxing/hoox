@@ -15,4 +15,4 @@
 
 共享逻辑应下沉到 `runtime-ts/packages`。应用之间出现新的直接依赖前，应确认复用逻辑是否应该提取为共享包。
 
-完整说明见 [`docs/architecture/repository-map.md`](../../docs/architecture/repository-map.md)。
+完整说明见[`docs/architecture/overview.md`](../../docs/architecture/overview.md#仓库结构与依赖规则)。

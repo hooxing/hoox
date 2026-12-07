@@ -16,20 +16,21 @@ import {
 import {
   createResourceFilesystemCapabilityCodec,
   ResourceAttachmentResolver,
-  ResourceUploadService,
   type ResourceUploadBlobWriter,
+  ResourceUploadService,
 } from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RuntimeApi } from "../../runtime-ts/apps/web/src/api.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
+import { RuntimeApi } from "../../runtime-ts/apps/web/src/api.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
-import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
 import { PgPublicBrandingRepository } from "../../runtime-ts/packages/persistence/src/pg-branding.js";
 import { PgClientToolResults } from "../../runtime-ts/packages/persistence/src/pg-client-tool-calls.js";
@@ -38,15 +39,14 @@ import {
   PgCoreRepositories,
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
-import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
-import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
-import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
 
 import {
   createPostgresPool,
@@ -511,8 +511,26 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
       );
     }
     const competingThread = await newThread(client);
-    const run = await client.createRun(thread.id, payload, request);
-    await expect(client.createRun(thread.id, payload, request)).resolves.toEqual(run);
+    const competingUpload = await client.uploadResource(
+      {
+        name: "竞争.csv",
+        mediaType: "text/csv",
+        bytes: new TextEncoder().encode("名称,销量\n竞争用数据,3\n"),
+      },
+      { idempotencyKey: randomUUID() },
+    );
+    await expect(
+      client.createRun(
+        thread.id,
+        { input: "", attachments: [{ resourceId: id, versionId: competingUpload.versionId }] },
+        request,
+      ),
+    ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    const [run, replay] = await Promise.all([
+      client.createRun(thread.id, payload, request),
+      client.createRun(thread.id, payload, request),
+    ]);
+    expect(replay).toEqual(run);
     await expect(client.createRun(thread.id, { input: "分析销量" }, request)).rejects.toMatchObject(
       { status: 409 },
     );
@@ -527,6 +545,24 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
     );
     expect(receipt?.input_text).toContain(path);
     expect(receipt?.input_attachments).toEqual({ [id]: { [version]: 0 } });
+    const competingClaims = await Promise.allSettled(
+      [thread, competingThread].map(({ id }) =>
+        client.createRun(
+          id,
+          {
+            input: "",
+            attachments: [
+              { resourceId: competingUpload.resourceId, versionId: competingUpload.versionId },
+            ],
+          },
+          { idempotencyKey: randomUUID() },
+        ),
+      ),
+    );
+    expect(competingClaims.filter((claim) => claim.status === "fulfilled")).toHaveLength(1);
+    expect(competingClaims.find((claim) => claim.status === "rejected")).toMatchObject({
+      reason: { status: 403, code: "FEATURE_DISABLED" },
+    });
     const file = await filesystem.resolveCurrentThreadFile({
       tenantId: tenantId(thread.tenantId),
       threadId: thread.id,

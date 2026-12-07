@@ -25,6 +25,8 @@ import type {
   AgentMetricsRowDto,
   ControlAuditEventDto,
   CreateRuntimeSettingsDraftRequest,
+  DiscoverModelProviderModelsRequest,
+  DiscoverModelProviderModelsResponseDto,
   IdentityAdminConfigurationDto,
   MemoryProviderRevisionDto,
   ModelProviderControlRevisionRequest,
@@ -93,7 +95,8 @@ interface ErrorEnvelope {
 
 const GENERIC_CONFLICT_MESSAGE = "资源状态已经变化";
 const GENERIC_DEPENDENCY_MESSAGE = "依赖服务暂时不可用";
-const PROBE_PATH_PATTERN = /^\/(?:model|memory)-providers\/[^/]+\/revisions\/\d+\/probe$/u;
+const PROBE_PATH_PATTERN =
+  /^(?:\/(?:model|memory)-providers\/[^/]+\/revisions\/\d+\/probe|\/model-providers\/discover)$/u;
 const CONTROL_CONFIG_PATH_PATTERN =
   /^\/(?:model-providers|memory-providers|runtime-settings)(?:\/|$)/u;
 
@@ -623,6 +626,15 @@ export class AdminControlApi {
     return this.request("/model-providers/current", { method: "PUT", body: JSON.stringify(input) });
   }
 
+  discoverModelProviderModels(
+    input: DiscoverModelProviderModelsRequest,
+  ): Promise<DiscoverModelProviderModelsResponseDto> {
+    return this.request("/model-providers/discover", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
   saveMemoryConfiguration(
     input: SaveMemoryProviderConfigurationRequest,
   ): Promise<MemoryProviderRevisionDto> {
@@ -740,6 +752,7 @@ export type AdminControlApiContract = Pick<
   Partial<
     Pick<
       AdminControlApi,
+      | "discoverModelProviderModels"
       | "getUserAppSettings"
       | "updateUserAppSettings"
       | "getUserAppFeatureSettings"

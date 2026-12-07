@@ -90,7 +90,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
       configuration: {
         providerKey: "deepseek",
         displayName: "DeepSeek",
-        protocol: "openai-compatible" as const,
+        protocol: "openai-completions" as const,
         baseUrl: "https://api.deepseek.com",
         credentialConfigured: true,
         defaultModelId: "deepseek-chat",
@@ -287,6 +287,8 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
           {
             providerId: "deepseek",
             displayName: "DeepSeek",
+            protocol: "openai-completions",
+            protocols: ["openai-completions"],
             baseUrl: "https://api.deepseek.com",
             modelCount: 2,
           },
@@ -473,7 +475,7 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
     configuration: {
       providerKey: "deepseek",
       displayName: "DeepSeek",
-      protocol: "openai-compatible" as const,
+      protocol: "openai-completions" as const,
       baseUrl: "https://api.deepseek.com",
       credentialConfigured: true,
       defaultModelId: "deepseek-chat",

@@ -146,7 +146,7 @@ beforeAll(async () => {
     await insertRevision("model_provider", key, revision, {
       providerKey: key,
       displayName: "权限测试模型",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       credential: cipher.encrypt(key, "integration-test-key"),
       defaultModelId: "title",

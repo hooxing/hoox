@@ -41,9 +41,10 @@ export function officialDeepSeekV4FlashModelProtocol(): Readonly<
 }
 
 export function defaultModelThinkingLevel(
-  model: Pick<Model<Api>, "id" | "reasoning">,
+  model: Pick<Model<Api>, "id" | "reasoning"> & { readonly api?: Api },
 ): ModelThinkingLevel {
-  return isOfficialDeepSeekV4FlashModel(model.id) || model.reasoning
+  const isOpenAiCompletions = (model.api ?? "openai-completions") === "openai-completions";
+  return (isOpenAiCompletions && isOfficialDeepSeekV4FlashModel(model.id)) || model.reasoning
     ? DEEPSEEK_V4_FLASH_DEFAULT_THINKING_LEVEL
     : "off";
 }
@@ -51,13 +52,19 @@ export function defaultModelThinkingLevel(
 /**
  * 当前 Pi 版本尚未公开 DeepSeek 官方配置中的三个兼容字段。这里在最终 payload
  * 边界补齐同义约束：禁用 tool_choice，并保证工具调用消息携带非空 content 与
- * reasoning_content；thinking 始终使用官方启用格式。
+ * reasoning_content；thinking 始终使用官方启用格式。仅对 openai-completions 生效。
  */
 export function normalizeOfficialDeepSeekV4FlashPayload(
   modelId: string,
   payload: unknown,
+  api: Api = "openai-completions",
 ): unknown {
-  if (!isOfficialDeepSeekV4FlashModel(modelId) || !isRecord(payload)) return payload;
+  if (
+    api !== "openai-completions" ||
+    !isOfficialDeepSeekV4FlashModel(modelId) ||
+    !isRecord(payload)
+  )
+    return payload;
   const { tool_choice: _toolChoice, ...rest } = payload;
   return {
     ...rest,

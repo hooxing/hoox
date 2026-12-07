@@ -2,6 +2,7 @@ import {
   defaultModelConfiguration,
   type ModelProviderConfiguration,
   PinnedRunModelUnavailableError,
+  resolveModelProtocol,
   type RunCompactionSettings,
   type RunCompactionSettingsPort,
   type RuntimeControlConfigurationPort,
@@ -18,6 +19,7 @@ import {
   type RetrievedMemory,
 } from "@hoox/memory";
 import {
+  type ModelProviderProtocol,
   normalizeRuntimeToolSelection,
   RUNTIME_TOOL_NAMES,
   type RuntimeToolName,
@@ -29,6 +31,8 @@ import type {
 } from "@hoox/run-contracts";
 
 export interface RuntimeModelProbeConfiguration {
+  readonly providerKey?: string;
+  readonly protocol?: ModelProviderProtocol;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly modelId: string;
@@ -50,6 +54,8 @@ export async function resolveRuntimeModelProbeConfiguration(
   if (active === undefined) return deployment;
   const model = defaultModelConfiguration(active.configuration);
   return {
+    providerKey: active.configuration.providerKey,
+    protocol: resolveModelProtocol(active.configuration, model),
     baseUrl: active.configuration.baseUrl,
     apiKey: active.apiKey,
     modelId: model.id,

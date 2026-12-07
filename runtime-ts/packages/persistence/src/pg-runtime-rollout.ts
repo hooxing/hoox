@@ -27,6 +27,8 @@ import { pgTimestamp } from "./row-mappers.js";
 
 const HASH = /^[0-9a-f]{64}$/u;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u;
+// OpenAI Responses 工具调用 ID 采用 `${call_id}|${item_id}` 复合格式，允许 `|` 与 `:`。
+const TOOL_CALL_ID = /^[A-Za-z0-9][A-Za-z0-9._|:-]{0,199}$/u;
 const KEY = /^[\x21-\x7e]{1,512}$/u;
 
 export interface TrustedRolloutContext {
@@ -224,6 +226,10 @@ function assertIdentifier(value: string, label: string): void {
   if (!IDENTIFIER.test(value)) throw new TypeError(`${label}格式无效`);
 }
 
+function assertToolCallId(value: string, label: string): void {
+  if (!TOOL_CALL_ID.test(value)) throw new TypeError(`${label}格式无效`);
+}
+
 function assertBoundedText(value: string, label: string, maximumBytes: number): void {
   const bytes = Buffer.byteLength(value, "utf8");
   if (value.trim().length === 0 || bytes > maximumBytes) throw new TypeError(`${label}格式无效`);
@@ -376,8 +382,8 @@ async function lockActiveRolloutStream(
 function assertPtcInput(input: AppendPtcToolCallInput | AppendPtcToolResultInput): void {
   assertContext(input.context);
   if (!KEY.test(input.idempotencyKey)) throw new TypeError("PTC 幂等键格式无效");
-  assertIdentifier(input.toolCallId, "PTC Tool call ID");
-  assertIdentifier(input.parentToolCallId, "PTC 父 Tool call ID");
+  assertToolCallId(input.toolCallId, "PTC Tool call ID");
+  assertToolCallId(input.parentToolCallId, "PTC 父 Tool call ID");
   if (input.toolCallId === input.parentToolCallId)
     throw new TypeError("PTC 内层调用不能以自身为父调用");
 }
@@ -582,7 +588,7 @@ function normalizeDraft(draft: RolloutEntryDraft): NormalizedRolloutEntryDraft {
   assertJsonRecord(draft.body, "Rollout body");
   const body = JSON.parse(JSON.stringify(draft.body)) as Record<string, unknown>;
   const needsCallId = draft.kind === "tool_call" || draft.kind === "tool_result";
-  if (needsCallId) assertIdentifier(draft.toolCallId ?? "", "Tool call ID");
+  if (needsCallId) assertToolCallId(draft.toolCallId ?? "", "Tool call ID");
   else if (draft.toolCallId !== undefined) throw new TypeError("非工具 entry 不允许 Tool call ID");
   if (draft.blob !== undefined) {
     if (draft.kind !== "tool_result") throw new TypeError("只有 Tool result 可以引用受控回执 Blob");
@@ -1085,7 +1091,7 @@ export class PgRuntimeRolloutRepository {
     | { readonly outcome: "not_authorized" }
   > {
     assertContext(input.context);
-    assertIdentifier(input.parentToolCallId, "PTC 父 Tool call ID");
+    assertToolCallId(input.parentToolCallId, "PTC 父 Tool call ID");
     try {
       return await withTenantTransaction(
         this.pool,

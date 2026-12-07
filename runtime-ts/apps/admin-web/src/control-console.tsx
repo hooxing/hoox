@@ -2,13 +2,14 @@ import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
   ModelProviderModelConfigurationDto,
+  ModelProviderProtocol,
   ModelProviderRevisionDto,
   PiModelCatalogModelDto,
   PiModelCatalogProviderDto,
   RuntimeSettingsConfigurationDto,
   RuntimeToolName,
 } from "@hoox/protocol";
-import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
+import { MODEL_PROVIDER_PROTOCOLS, RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
@@ -226,10 +227,18 @@ function Overview({
   );
 }
 
+const MODEL_PROTOCOL_LABELS: Readonly<Record<ModelProviderProtocol, string>> = Object.freeze({
+  "openai-completions": "OpenAI Chat Completions",
+  "openai-responses": "OpenAI Responses",
+  "anthropic-messages": "Anthropic Messages",
+  "google-generative-ai": "Google Gemini",
+});
+
 interface EditableModelRow {
   readonly clientId: string;
   readonly id: string;
   readonly name: string;
+  readonly protocol?: ModelProviderProtocol;
   readonly enabled: boolean;
   readonly reasoning: boolean;
   readonly supportsImages: boolean;
@@ -270,10 +279,19 @@ function newModelRow(
 ): EditableModelRow {
   const pricing = seed !== undefined && "pricing" in seed ? seed.pricing : undefined;
   const pricingFromCatalog = pricing !== undefined && seed !== undefined && !("enabled" in seed);
+  const modelProtocol =
+    seed === undefined
+      ? undefined
+      : "protocol" in seed
+        ? seed.protocol
+        : "api" in seed
+          ? seed.api
+          : undefined;
   return {
     clientId: crypto.randomUUID(),
     id: seed?.id ?? "",
     name: seed?.name ?? "",
+    ...(modelProtocol === undefined ? {} : { protocol: modelProtocol }),
     enabled: seed !== undefined && "enabled" in seed ? seed.enabled : enabled,
     reasoning: seed?.reasoning ?? false,
     supportsImages: seed?.input.includes("image") ?? false,
@@ -315,6 +333,9 @@ function ModelDraftForm({
       initialConfiguration?.providerKey ??
       catalogProvider?.providerId ??
       `custom-${crypto.randomUUID()}`,
+  );
+  const [protocol, setProtocol] = useState<ModelProviderProtocol>(
+    () => initialConfiguration?.protocol ?? catalogProvider?.protocol ?? "openai-completions",
   );
   const [catalog, setCatalog] = useState(() => {
     const models = initialConfiguration?.models.map((model) => newModelRow(model)) ?? [
@@ -495,6 +516,9 @@ function ModelDraftForm({
         const models = catalog.models.map<ModelProviderModelConfigurationDto>((model) => ({
           id: model.id.trim(),
           name: model.name.trim() || model.id.trim(),
+          ...(model.protocol !== undefined && model.protocol !== protocol
+            ? { protocol: model.protocol }
+            : {}),
           enabled: model.clientId === catalog.defaultClientId || model.enabled,
           reasoning: model.reasoning,
           input: model.supportsImages ? ["text", "image"] : ["text"],
@@ -559,6 +583,20 @@ function ModelDraftForm({
           defaultValue={initialConfiguration?.displayName ?? catalogProvider?.displayName ?? ""}
         />
       </label>
+      <label>
+        接口协议
+        <select
+          name="protocol"
+          value={protocol}
+          onChange={(event) => setProtocol(event.target.value as ModelProviderProtocol)}
+        >
+          {MODEL_PROVIDER_PROTOCOLS.map((item) => (
+            <option key={item} value={item}>
+              {MODEL_PROTOCOL_LABELS[item]}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="wide">
         接口地址
         <input
@@ -566,7 +604,13 @@ function ModelDraftForm({
           required
           type="url"
           maxLength={2048}
-          placeholder="https://api.example.com/v1/"
+          placeholder={
+            protocol === "anthropic-messages"
+              ? "https://api.anthropic.com"
+              : protocol === "google-generative-ai"
+                ? "https://generativelanguage.googleapis.com/v1beta"
+                : "https://api.example.com/v1/"
+          }
           defaultValue={initialConfiguration?.baseUrl ?? catalogProvider?.baseUrl ?? ""}
         />
       </label>
@@ -1965,7 +2009,7 @@ function AdminControlConsoleView({
                     expectedGeneration: number(form, "expectedGeneration"),
                     providerKey: value(form, "providerKey"),
                     displayName: value(form, "displayName"),
-                    protocol: "openai-compatible",
+                    protocol: value(form, "protocol") as ModelProviderProtocol,
                     baseUrl: value(form, "baseUrl"),
                     defaultModelId,
                     models,

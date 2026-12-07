@@ -1,8 +1,10 @@
 import { Value } from "@sinclair/typebox/value";
 import { describe, expect, it } from "vitest";
 import {
-  CreateModelProviderDraftRequestSchema,
   AgentMetricsQueryDtoSchema,
+  CreateModelProviderDraftRequestSchema,
+  DiscoverModelProviderModelsRequestSchema,
+  MODEL_PROVIDER_PROTOCOLS,
   ModelProviderControlRevisionRequestSchema,
   PlatformUserPageDtoSchema,
   RuntimeSettingsConfigurationDtoSchema,
@@ -85,11 +87,11 @@ describe("后台运营协议", () => {
     }
   });
 
-  it("模型配置允许正常大小写且保存、测试和切换均不接收变更原因", () => {
+  it("模型配置支持四种原生协议、省略目录协议自动带出、模型级覆盖且不接收变更原因", () => {
     const draft = {
       providerKey: "DeepSeek",
       displayName: "DeepSeek",
-      protocol: "openai-compatible",
+      protocol: "openai-completions" as const,
       baseUrl: "https://api.deepseek.com/v1",
       apiKey: "test-provider-key",
       defaultModelId: "deepseek-v4-flash-vision-exp",
@@ -105,13 +107,50 @@ describe("后台运营协议", () => {
         },
       ],
     };
-    expect(Value.Check(CreateModelProviderDraftRequestSchema, draft)).toBe(true);
+    for (const protocol of MODEL_PROVIDER_PROTOCOLS) {
+      expect(Value.Check(CreateModelProviderDraftRequestSchema, { ...draft, protocol })).toBe(true);
+    }
+    const { protocol: _omitted, ...draftWithoutProtocol } = draft;
+    expect(Value.Check(CreateModelProviderDraftRequestSchema, draftWithoutProtocol)).toBe(true);
     expect(
       Value.Check(CreateModelProviderDraftRequestSchema, {
         ...draft,
-        models: [{ ...draft.models[0], pricing: { currency: "USD", inputPerMillion: 0.2 } }],
+        protocol: "openai-compatible",
+      }),
+    ).toBe(false);
+    expect(
+      Value.Check(CreateModelProviderDraftRequestSchema, {
+        ...draft,
+        models: [
+          {
+            ...draft.models[0],
+            protocol: "anthropic-messages",
+            pricing: { currency: "USD", inputPerMillion: 0.2 },
+          },
+        ],
       }),
     ).toBe(true);
+    expect(
+      Value.Check(DiscoverModelProviderModelsRequestSchema, {
+        providerKey: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "test-provider-key",
+      }),
+    ).toBe(true);
+    expect(
+      Value.Check(DiscoverModelProviderModelsRequestSchema, {
+        protocol: "google-generative-ai",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        reuseCredentialFromRevision: 2,
+      }),
+    ).toBe(true);
+    expect(
+      Value.Check(DiscoverModelProviderModelsRequestSchema, {
+        protocol: "openai-compatible",
+        baseUrl: "https://api.example.com/v1",
+        apiKey: "test-provider-key",
+      }),
+    ).toBe(false);
     for (const pricing of [
       { currency: "usd", inputPerMillion: 0.2 },
       { currency: "USD", inputPerMillion: -1 },

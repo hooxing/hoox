@@ -28,7 +28,7 @@ function snapshot(revision: number, maxTokens = 8192): RuntimeControlConfigurati
       configuration: {
         providerKey: "main",
         displayName: "主模型",
-        protocol: "openai-compatible",
+        protocol: "openai-completions",
         baseUrl: "https://model.example.com/v1",
         credentialConfigured: true,
         defaultModelId: `model-${revision}`,
@@ -557,6 +557,8 @@ describe("Worker 模型启动探针配置", () => {
         resolveActiveModelConfiguration: async () => ({ configuration, apiKey: "active-test-key" }),
       }),
     ).resolves.toEqual({
+      providerKey: "main",
+      protocol: "openai-completions",
       baseUrl: configuration.baseUrl,
       apiKey: "active-test-key",
       modelId: "model-3",

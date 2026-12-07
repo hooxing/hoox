@@ -1233,6 +1233,7 @@ function providerGatedStream(
             return normalizeOfficialDeepSeekV4FlashPayload(
               binding.model.id,
               transformed === undefined ? payload : transformed,
+              binding.model.api,
             );
           },
           ...(binding.auth.apiKey === undefined ? {} : { apiKey: binding.auth.apiKey }),
@@ -1402,7 +1403,7 @@ function formatRolloutProjection(
   const lines = projection.items.map((item) => {
     if (item.kind === "tool_receipt") {
       try {
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u.test(item.toolCallId)) throw new Error();
+        if (!/^[A-Za-z0-9][A-Za-z0-9._|:-]{0,199}$/u.test(item.toolCallId)) throw new Error();
         const receipt = parseControlledToolReceipt(
           encodeControlledToolReceipt(item.toolName, item.outcome, item.executionMode),
         );

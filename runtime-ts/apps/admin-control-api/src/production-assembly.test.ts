@@ -66,7 +66,7 @@ describe("Provider 连接探针", () => {
       {
         providerKey: "custom-newapi",
         displayName: "自建 New API",
-        protocol: "openai-compatible",
+        protocol: "openai-completions",
         baseUrl: "https://newapi.example.net/openai/v1/",
         credentialConfigured: true,
         defaultModelId: "model-a",
@@ -123,7 +123,7 @@ describe("Provider 连接探针", () => {
     const provider = {
       providerKey: "main",
       displayName: "主模型",
-      protocol: "openai-compatible" as const,
+      protocol: "openai-completions" as const,
       baseUrl: "https://model.example.com/v1/",
       credentialConfigured: true,
       defaultModelId: "model-a",
@@ -196,7 +196,7 @@ describe("Provider 连接探针", () => {
     const provider = {
       providerKey: "deepseek",
       displayName: "DeepSeek",
-      protocol: "openai-compatible" as const,
+      protocol: "openai-completions" as const,
       baseUrl: "https://api.deepseek.com/v1/",
       credentialConfigured: true,
       defaultModelId: "deepseek-v4-flash",
@@ -242,7 +242,7 @@ describe("Provider 连接探针", () => {
     const provider = {
       providerKey: "main",
       displayName: "主模型",
-      protocol: "openai-compatible" as const,
+      protocol: "openai-completions" as const,
       baseUrl: "https://model.example.com/v1/",
       credentialConfigured: true,
       defaultModelId: "model-a",
@@ -299,5 +299,158 @@ describe("Provider 连接探针", () => {
         enabled: true,
       }),
     ).rejects.toThrow("记忆连接测试失败：HTTP 403");
+  });
+
+  it("probeModel 与 discoverModels 按四种协议分发并规范化 Anthropic /v1 前缀", async () => {
+    const requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      requests.push({
+        url: String(url),
+        method: init?.method ?? "GET",
+        headers: (init?.headers ?? {}) as Record<string, string>,
+      });
+      const href = String(url);
+      if (href.endsWith("/responses")) {
+        return new Response(
+          JSON.stringify({
+            status: "completed",
+            output: [
+              {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "OK" }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (href.endsWith("/v1/messages")) {
+        return new Response(
+          JSON.stringify({
+            type: "message",
+            role: "assistant",
+            content: [{ type: "thinking", thinking: "checking" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (href.includes(":generateContent")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "STOP", content: { parts: [{ text: "OK" }] } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (href.includes("/v1/models?limit=1000")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (href.includes("/models?pageSize=1000")) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: "models/gemini-2.5-pro",
+                displayName: "Gemini 2.5 Pro",
+                inputTokenLimit: 1_048_576,
+                outputTokenLimit: 65_536,
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/text-embedding-004",
+                displayName: "Embedding",
+                supportedGenerationMethods: ["embedContent"],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ data: [{ id: "gpt-5" }] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const probes = createProviderProbes(configuration);
+    const baseModel = {
+      name: "M",
+      enabled: true,
+      reasoning: false,
+      input: ["text" as const],
+      contextWindow: 128_000,
+      maxTokens: 4_096,
+    };
+
+    await probes.probeModel(
+      {
+        providerKey: "openai",
+        displayName: "OpenAI",
+        protocol: "openai-responses",
+        baseUrl: "https://api.openai.com/v1",
+        credentialConfigured: true,
+        defaultModelId: "gpt-5",
+        models: [{ ...baseModel, id: "gpt-5" }],
+      },
+      "openai-key",
+    );
+    await probes.probeModel(
+      {
+        providerKey: "anthropic",
+        displayName: "Anthropic",
+        protocol: "anthropic-messages",
+        baseUrl: "https://api.anthropic.com/v1",
+        credentialConfigured: true,
+        defaultModelId: "claude-sonnet-4-5",
+        models: [{ ...baseModel, id: "claude-sonnet-4-5", reasoning: true }],
+      },
+      "anthropic-key",
+    );
+    await probes.probeModel(
+      {
+        providerKey: "google",
+        displayName: "Google",
+        protocol: "google-generative-ai",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        credentialConfigured: true,
+        defaultModelId: "gemini-2.5-pro",
+        models: [{ ...baseModel, id: "gemini-2.5-pro" }],
+      },
+      "google-key",
+    );
+
+    const discoveredAnthropic = await probes.discoverModels?.({
+      protocol: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com/v1",
+      apiKey: "anthropic-key",
+      providerKey: "anthropic",
+    });
+    expect(discoveredAnthropic).toEqual([{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }]);
+
+    const discoveredGemini = await probes.discoverModels?.({
+      protocol: "google-generative-ai",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      apiKey: "google-key",
+      providerKey: "google",
+    });
+    expect(discoveredGemini).toEqual([
+      {
+        id: "gemini-2.5-pro",
+        name: "Gemini 2.5 Pro",
+        contextWindow: 1_048_576,
+        maxTokens: 65_536,
+      },
+    ]);
+
+    expect(requests.map((item) => `${item.method} ${item.url}`)).toEqual([
+      "POST https://api.openai.com/v1/responses",
+      "POST https://api.anthropic.com/v1/messages",
+      "POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
+      "GET https://api.anthropic.com/v1/models?limit=1000",
+      "GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    ]);
   });
 });

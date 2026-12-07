@@ -1,4 +1,4 @@
-import type { Model, Models } from "@earendil-works/pi-ai";
+import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import {
   DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
   DEFAULT_WORKER_MAX_CONCURRENT_RUNS,
@@ -85,11 +85,14 @@ import {
 import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
 import {
   bindTrustedPiModelContextCapability,
-  createOpenAiCompatiblePiProvider,
+  createModelPiProvider,
+  createProtocolThreadTitleInvoker,
   isOfficialDeepSeekV4FlashModel,
   loadTrustedModelTokenizerCapability,
+  probeModelProvider,
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
+import type { ModelProviderProtocol } from "@hoox/protocol";
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
@@ -119,10 +122,7 @@ import {
   type SandboxProviderKey,
 } from "@hoox/sandbox";
 import { SkillRuntimeService } from "@hoox/skill";
-import {
-  OpenAiCompatibleThreadTitleGenerator,
-  ThreadTitleGenerationConsumer,
-} from "@hoox/thread-title";
+import { ModelThreadTitleGenerator, ThreadTitleGenerationConsumer } from "@hoox/thread-title";
 import { DeliverFileToolRouterFactory } from "@hoox/tool-router";
 import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
@@ -761,18 +761,24 @@ export function parseWorkerProcessEnvironment(
  * 本地 Provider 已由真实探针证明实现 Chat Completions；这里同时固定 Provider 与 Model 的
  * Pi 协议，避免其中一处漂移后静默改走不受支持的 Responses 路由。
  */
-export async function createOpenAiCompatibleModel(
+export async function createRuntimeModel(
   configuration: Pick<
     WorkerProcessConfiguration["model"],
     "baseUrl" | "apiKey" | "modelId" | "supportsImages" | "contextWindow" | "maxOutputTokens"
-  >,
+  > & {
+    readonly providerKey?: string;
+    readonly protocol?: ModelProviderProtocol;
+  },
 ): Promise<
   Readonly<{
     modelRuntime: Models;
-    model: Model<"openai-completions">;
+    model: Model<ModelProviderProtocol>;
   }>
 > {
-  return await createOpenAiCompatibleProvider({
+  const protocol = configuration.protocol ?? "openai-completions";
+  return await createRuntimeModelProvider({
+    ...(configuration.providerKey === undefined ? {} : { providerKey: configuration.providerKey }),
+    protocol,
     baseUrl: configuration.baseUrl,
     apiKey: configuration.apiKey,
     defaultModelId: configuration.modelId,
@@ -781,7 +787,9 @@ export async function createOpenAiCompatibleModel(
         id: configuration.modelId,
         name: configuration.modelId,
         enabled: true,
-        reasoning: isOfficialDeepSeekV4FlashModel(configuration.modelId),
+        reasoning:
+          protocol === "openai-completions" &&
+          isOfficialDeepSeekV4FlashModel(configuration.modelId),
         input: configuration.supportsImages ? ["text", "image"] : ["text"],
         contextWindow: configuration.contextWindow,
         maxTokens: configuration.maxOutputTokens,
@@ -790,9 +798,11 @@ export async function createOpenAiCompatibleModel(
   });
 }
 
-/** Pi Provider 拥有启用模型目录；当前 Session 使用显式默认模型。 */
-export async function createOpenAiCompatibleProvider(configuration: {
+/** Pi Provider 拥有启用模型目录；当前 Session 使用显式默认模型并按协议分发。 */
+export async function createRuntimeModelProvider(configuration: {
+  readonly providerKey?: string;
   readonly displayName?: string;
+  readonly protocol: ModelProviderProtocol;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly defaultModelId: string;
@@ -800,16 +810,16 @@ export async function createOpenAiCompatibleProvider(configuration: {
 }): Promise<
   Readonly<{
     modelRuntime: Models;
-    model: Model<"openai-completions">;
+    model: Model<ModelProviderProtocol>;
   }>
 > {
-  return await createOpenAiCompatiblePiProvider(configuration);
+  return await createModelPiProvider(configuration);
 }
 
 /** 模型计数能力由 Worker 自动解析；未知模型使用本地估算，不能阻断已发布 Provider。 */
-export async function createOpenAiCompatibleModelContextCapability(
+export async function createRuntimeModelContextCapability(
   modelRuntime: Models,
-  model: Model<"openai-completions">,
+  model: Model<Api>,
 ): Promise<TrustedPiModelContextCapability> {
   const tokenizer = await loadTrustedModelTokenizerCapability(model.id);
   return bindTrustedPiModelContextCapability(modelRuntime, model, tokenizer);
@@ -1068,9 +1078,9 @@ async function assembleWorkerRuntime(
       runtimeMode,
       configuration.model.wireTraceEnabled,
     );
-    const { modelRuntime, model } = await createOpenAiCompatibleModel(configuration.model);
+    const { modelRuntime, model } = await createRuntimeModel(configuration.model);
     telemetry?.instrumentModelRuntime(modelRuntime, model);
-    const modelContext = await createOpenAiCompatibleModelContextCapability(modelRuntime, model);
+    const modelContext = await createRuntimeModelContextCapability(modelRuntime, model);
     const threadContinuityMetrics = new PgThreadContinuityMetrics(pool);
     const runtimeCompaction = new RuntimeCompactionCoordinator(
       {
@@ -1293,7 +1303,16 @@ async function assembleWorkerRuntime(
         const titleModel = await runtimeConfigurations.resolveTitleModelConfiguration();
         return titleModel == null
           ? titleModel
-          : new OpenAiCompatibleThreadTitleGenerator(titleModel);
+          : new ModelThreadTitleGenerator({
+              modelId: titleModel.modelId,
+              maximumOutputTokens: titleModel.maximumOutputTokens,
+              complete: createProtocolThreadTitleInvoker({
+                protocol: titleModel.protocol,
+                baseUrl: titleModel.baseUrl,
+                apiKey: titleModel.apiKey,
+                modelId: titleModel.modelId,
+              }),
+            });
       },
     );
     const sessions = new RuntimeConfiguredSessionFactory(
@@ -1309,8 +1328,10 @@ async function assembleWorkerRuntime(
         const dynamicModel =
           snapshot?.model === undefined || snapshot.modelApiKey === undefined
             ? { model, modelRuntime }
-            : await createOpenAiCompatibleProvider({
+            : await createRuntimeModelProvider({
+                providerKey: snapshot.model.configuration.providerKey,
                 displayName: snapshot.model.configuration.displayName,
+                protocol: snapshot.model.configuration.protocol,
                 baseUrl: snapshot.model.configuration.baseUrl,
                 apiKey: snapshot.modelApiKey,
                 defaultModelId: snapshot.model.configuration.defaultModelId,
@@ -1320,7 +1341,7 @@ async function assembleWorkerRuntime(
         const dynamicModelContext =
           snapshot?.model === undefined
             ? modelContext
-            : await createOpenAiCompatibleModelContextCapability(
+            : await createRuntimeModelContextCapability(
                 dynamicModel.modelRuntime,
                 dynamicModel.model,
               );
@@ -1719,7 +1740,7 @@ export async function probeDevelopmentWorkerDependencies(
           configuration.model,
           configurations,
         );
-        if (model.apiKey !== "") await probeOpenAiCompatibleModel(model, "development");
+        if (model.apiKey !== "") await probeRuntimeModel(model, "development");
       })(),
     ]);
   } finally {
@@ -1730,49 +1751,19 @@ export async function probeDevelopmentWorkerDependencies(
   }
 }
 
-export async function probeOpenAiCompatibleModel(
+export async function probeRuntimeModel(
   model: RuntimeModelProbeConfiguration,
   _mode: "development" | "production",
 ): Promise<void> {
-  const endpoint = new URL(
-    "chat/completions",
-    model.baseUrl.endsWith("/") ? model.baseUrl : `${model.baseUrl}/`,
-  );
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { authorization: `Bearer ${model.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: model.modelId,
-      messages: [{ role: "user", content: "Reply with OK." }],
-      max_tokens: Math.min(model.maxOutputTokens, 32),
-      stream: false,
-    }),
-    redirect: "error",
-    signal: AbortSignal.timeout(5_000),
+  await probeModelProvider({
+    ...(model.providerKey === undefined ? {} : { providerKey: model.providerKey }),
+    protocol: model.protocol ?? "openai-completions",
+    baseUrl: model.baseUrl,
+    apiKey: model.apiKey,
+    defaultModelId: model.modelId,
+    models: [{ id: model.modelId, enabled: true, maxTokens: model.maxOutputTokens }],
+    timeoutMs: 5_000,
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error("模型 provider readiness 失败");
-  }
-  const reader = response.body?.getReader();
-  if (reader === undefined) throw new Error("模型 provider 响应无效");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > 64 * 1024) throw new Error("模型 provider 响应超限");
-      chunks.push(part.value);
-    }
-    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { choices?: unknown[] };
-    if (!Array.isArray(payload.choices) || payload.choices.length === 0)
-      throw new Error("模型 provider 响应无效");
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
 }
 
 /** 凭据会随请求头发送，生产网络边界不能把模型/S3 密钥降为明文传输。 */

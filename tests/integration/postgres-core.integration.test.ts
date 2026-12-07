@@ -448,7 +448,7 @@ async function reviewFixture(assertionCount = 1) {
   const provider = {
     providerKey: "provider_review",
     displayName: "评审 Provider",
-    protocol: "openai-compatible",
+    protocol: "openai-completions",
     baseUrl: "https://review.example.invalid/v1",
     defaultModelId: "model_review",
     credential: cipher.encrypt("provider_review", "placeholder-key-v1"),
@@ -4765,7 +4765,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const configurations = {
       providerKey,
       displayName: "Agent 固定模型测试供应商",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://pinned.example.invalid/v1",
       defaultModelId: "model-default",
       models: [
@@ -7971,7 +7971,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           expectedGeneration: await repository.generation(firstRun.user.id),
           providerKey: "main",
           displayName: "主模型",
-          protocol: "openai-compatible",
+          protocol: "openai-completions",
           baseUrl: "https://model.example.invalid/v1",
           apiKey: "integration-model-api-key",
           defaultModelId: modelId,
@@ -8109,7 +8109,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const configuration = {
       providerKey: historicalProviderKey,
       displayName: "历史测试模型",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "model-history",
@@ -8989,6 +8989,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const provider = {
         providerKey: "canonical-provider",
         displayName: "评审 Provider",
+        // 该夹具在 0073 之前的旧 Schema 写入，需使用历史协议名；升级经 0084 后转为 openai-completions。
         protocol: "openai-compatible",
         baseUrl: "https://review.example.invalid/v1",
         defaultModelId: "canonical-model",
@@ -9108,6 +9109,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           (SELECT reviewer_model->>'providerDigest' FROM agent_evaluation_review_configs WHERE suite_id='canonical_stale') AS stale_digest
         FROM admin_control_config_revisions provider WHERE object_key='canonical-provider' AND revision=1
       `);
+      const migratedProvider = { ...provider, protocol: "openai-completions" };
       expect(commandState.rows).toEqual([
         {
           admin_commands: 0,
@@ -9118,10 +9120,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           steer_legacy: true,
           steer_disposition: "pending_steer",
           input_text: "demo text",
-          configuration: provider,
+          configuration: migratedProvider,
           matching_revisions: 2,
-          configuration_digest: digestCanonical(provider),
-          reviewer_digest: digestCanonical(provider),
+          configuration_digest: digestCanonical(migratedProvider),
+          reviewer_digest: digestCanonical(migratedProvider),
           stale_digest: "b".repeat(64),
         },
       ]);
@@ -11312,7 +11314,7 @@ describe("PostgreSQL Run 压缩参数快照", () => {
     const legacyModel = {
       providerKey: "compaction-legacy",
       displayName: "历史压缩模型",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "legacy-model",
@@ -13614,7 +13616,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await service.saveModelConfiguration(context(modelId), {
         providerKey: "runtime-main",
         displayName: "Runtime 测试模型",
-        protocol: "openai-compatible",
+        protocol: "openai-completions",
         baseUrl: "https://model.example.invalid/v1",
         apiKey: `integration-${modelId}-api-key`,
         defaultModelId: modelId,

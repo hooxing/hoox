@@ -41,7 +41,7 @@ function makeOverview(withModel: boolean): AdminControlOverviewDto {
             configuration: {
               providerKey: "openai",
               displayName: "OpenAI 主路由",
-              protocol: "openai-compatible" as const,
+              protocol: "openai-completions" as const,
               baseUrl: "https://api.openai.com/v1",
               credentialConfigured: true,
               defaultModelId: "gpt-4.1",

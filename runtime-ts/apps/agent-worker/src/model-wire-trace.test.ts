@@ -521,4 +521,50 @@ describe("模型网络原始报文诊断", () => {
       ),
     ).toBe(false);
   });
+
+  it("同时捕获 responses、Anthropic v1/messages 与 Gemini streamGenerateContent 端点", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end('{"ok":true}');
+    });
+    const port = await listen(server);
+    try {
+      installModelWireFetchInstrumentation();
+      const traces = new TracePort();
+      const session = new ModelWireTraceSession(traces, 4096, `http://127.0.0.1:${port}/v1`);
+      const context = {
+        tenantId: "tenant_multi",
+        threadId: "thread_multi",
+        runId: "run_multi",
+        attemptId: "attempt_multi",
+      };
+      for (const path of [
+        "/v1/responses",
+        "/v1/messages",
+        "/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+      ]) {
+        await session.run(context, () =>
+          fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", body: path }),
+        );
+      }
+      // GET /v1/models 与无关 POST 路径不应被抓取。
+      await session.run(context, () => fetch(`http://127.0.0.1:${port}/v1/models`));
+      await session.run(context, () =>
+        fetch(`http://127.0.0.1:${port}/v1/other`, { method: "POST", body: "ignored" }),
+      );
+      await session.drain();
+      const requestBodies = traces.records
+        .filter((record) => record.part === "request")
+        .map((record) => Buffer.from(record.body).toString("utf8"));
+      expect(requestBodies).toEqual([
+        "/v1/responses",
+        "/v1/messages",
+        "/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+      ]);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
 });

@@ -11,6 +11,7 @@ import {
   normalizeStoredModelProviderConfiguration,
   ProviderProbeError,
   redactProbeMessage,
+  resolveModelProtocol,
 } from "./index.js";
 
 function modelConfiguration(
@@ -19,7 +20,7 @@ function modelConfiguration(
   return {
     providerKey: "main",
     displayName: "主模型",
-    protocol: "openai-compatible",
+    protocol: "openai-completions",
     baseUrl: "https://model.example.com/v1",
     credentialConfigured: true,
     defaultModelId: "model-a",
@@ -45,32 +46,45 @@ function firstModelConfiguration(): ModelProviderConfiguration["models"][number]
 }
 
 describe("后台控制面领域规则", () => {
-  it("规范化 OpenAI-compatible 模型配置并拒绝凭据 URL", () => {
-    expect(
-      normalizeModelProviderConfiguration({
-        ...modelConfiguration(),
-        providerKey: " Main-Model ",
-        displayName: " 主模型 ",
-        baseUrl: "https://model.example.com/v1#fragment",
-        models: [
-          ...modelConfiguration().models,
-          {
-            id: "model-b",
-            name: "Model B",
-            enabled: true,
-            reasoning: true,
-            input: ["text", "image"],
-            contextWindow: 256_000,
-            maxTokens: 16_384,
-          },
-        ],
-      }),
-    ).toMatchObject({
+  it("规范化多协议模型配置、省略冗余模型协议覆盖并拒绝凭据 URL", () => {
+    const normalized = normalizeModelProviderConfiguration({
+      ...modelConfiguration({ protocol: "anthropic-messages" }),
+      providerKey: " Main-Model ",
+      displayName: " 主模型 ",
+      baseUrl: "https://model.example.com/v1#fragment",
+      models: [
+        { ...firstModelConfiguration(), protocol: "anthropic-messages" },
+        {
+          id: "model-b",
+          name: "Model B",
+          protocol: "openai-completions",
+          enabled: true,
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 256_000,
+          maxTokens: 16_384,
+        },
+      ],
+    });
+    expect(normalized).toMatchObject({
       providerKey: "main-model",
+      protocol: "anthropic-messages",
       baseUrl: "https://model.example.com/v1",
       defaultModelId: "model-a",
-      models: [{ id: "model-a" }, { id: "model-b", reasoning: true }],
+      models: [
+        { id: "model-a" },
+        { id: "model-b", protocol: "openai-completions", reasoning: true },
+      ],
     });
+    expect("protocol" in (normalized.models[0] ?? {})).toBe(false);
+    expect(resolveModelProtocol(normalized, normalized.models[0])).toBe("anthropic-messages");
+    expect(resolveModelProtocol(normalized, normalized.models[1])).toBe("openai-completions");
+    expect(() =>
+      normalizeModelProviderConfiguration({
+        ...modelConfiguration(),
+        protocol: "openai-compatible" as unknown as ModelProviderConfiguration["protocol"],
+      }),
+    ).toThrow("模型协议不受支持");
     expect(() =>
       normalizeModelProviderConfiguration({
         ...modelConfiguration(),
@@ -769,5 +783,143 @@ describe("后台控制面领域规则", () => {
     ).rejects.toEqual(
       expect.objectContaining<Partial<AdminControlServiceError>>({ code: "CONFLICT" }),
     );
+  });
+
+  it("目录供应商省略协议时自动带出协议与混合模型覆盖，自定义供应商省略协议时报错", async () => {
+    const saveModelConfiguration = vi.fn(async ({ command }) => ({
+      outcome: "applied" as const,
+      value: {
+        revision: 1,
+        versionToken: 1,
+        status: "active" as const,
+        configuration: {
+          providerKey: command.providerKey,
+          displayName: command.displayName,
+          protocol: command.protocol,
+          baseUrl: command.baseUrl,
+          credentialConfigured: true,
+          defaultModelId: command.defaultModelId,
+          models: command.models,
+        },
+        probeStatus: "untested" as const,
+        createdBy: "user_admin",
+        createdAt: "2026-12-07T00:00:00.000Z",
+        updatedAt: "2026-12-07T00:00:00.000Z",
+      },
+    }));
+    const repository: AdminControlRepository = {
+      resolveRole: async () => "admin",
+      resolveModelCredential: async () => "saved-secret-key",
+      listModelProviders: async () => [],
+      listMemoryProviders: async () => [],
+      listRuntimeSettings: async () => [],
+      getActiveRuntimeSettings: async () => undefined,
+      generation: async () => 0,
+      createModelDraft: async () => ({ outcome: "not_found" }),
+      createMemoryDraft: async () => ({ outcome: "not_found" }),
+      saveRuntimeSettingsConfiguration: async () => ({ outcome: "not_found" as const }),
+      createRuntimeSettingsDraft: async () => ({ outcome: "not_found" }),
+      saveModelConfiguration,
+      saveMemoryConfiguration: async () => ({ outcome: "not_found" as const }),
+      recordProbe: async () => ({ outcome: "not_found" }),
+      publish: async () => ({ outcome: "not_found" }),
+      listAudits: async () => [],
+      listUsers: async () => ({ items: [], total: 0 }),
+      updateUserStatus: async () => ({ outcome: "not_found" }),
+    };
+    const discoverModels = vi.fn(async () => [
+      { id: "claude-sonnet-4-5", name: "claude-sonnet-4-5" },
+      { id: "custom-model", name: "Custom Model", contextWindow: 64_000, maxTokens: 8_192 },
+    ]);
+    const service = new AdminControlService(
+      repository,
+      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        probeModel: async () => undefined,
+        probeMemory: async () => undefined,
+        discoverModels,
+      },
+      [],
+    );
+
+    await service.saveModelConfiguration(
+      { actorUserId: "user_admin", idempotencyKey: "auto-proto-1", requestDigest: "e".repeat(64) },
+      {
+        providerKey: "anthropic",
+        displayName: "Anthropic",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant-test-key",
+        defaultModelId: "claude-sonnet-4-5",
+        expectedGeneration: 0,
+        models: [
+          {
+            id: "claude-sonnet-4-5",
+            name: "Claude Sonnet 4.5",
+            enabled: true,
+            reasoning: true,
+            input: ["text", "image"],
+            contextWindow: 200_000,
+            maxTokens: 64_000,
+          },
+        ],
+      },
+    );
+    expect(saveModelConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({
+          providerKey: "anthropic",
+          protocol: "anthropic-messages",
+        }),
+      }),
+    );
+
+    await expect(
+      service.saveModelConfiguration(
+        {
+          actorUserId: "user_admin",
+          idempotencyKey: "auto-proto-2",
+          requestDigest: "f".repeat(64),
+        },
+        {
+          providerKey: "custom-proxy",
+          displayName: "Custom",
+          baseUrl: "https://proxy.example.com/v1",
+          apiKey: "test-key",
+          defaultModelId: "m1",
+          expectedGeneration: 0,
+          models: [firstModelConfiguration()],
+        },
+      ),
+    ).rejects.toThrow("请指定供应商接口协议");
+
+    const discovered = await service.discoverModels("user_admin", {
+      providerKey: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      reuseCredentialFromRevision: 1,
+    });
+    expect(discoverModels).toHaveBeenCalledWith({
+      protocol: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com/",
+      apiKey: "saved-secret-key",
+      providerKey: "anthropic",
+    });
+    expect(discovered.protocol).toBe("anthropic-messages");
+    expect(discovered.items.find((item) => item.id === "claude-sonnet-4-5")).toMatchObject({
+      id: "claude-sonnet-4-5",
+      reasoning: true,
+      pricing: { currency: "USD" },
+    });
+
+    discoverModels.mockRejectedValueOnce(new ProviderProbeError("上游报错 sk-ant-secret-12345678"));
+    await expect(
+      service.discoverModels("user_admin", {
+        providerKey: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant-secret-12345678",
+      }),
+    ).rejects.toMatchObject({
+      code: "PROBE_FAILED",
+      detail: expect.not.stringContaining("sk-ant-secret-12345678"),
+    });
   });
 });

@@ -1,7 +1,7 @@
 export * from "./deepseek-v4-model.js";
 export * from "./deepseek-v4-tokenizer.js";
 export * from "./events.js";
-export * from "./openai-compatible-provider.js";
+export * from "./model-protocol.js";
 export {
   assertPiSessionCapabilityManifest,
   assessSafePiSessionContext,
@@ -24,6 +24,4 @@ export { DEFAULT_AGENT_OPERATOR_INSTRUCTIONS } from "@hoox/prompt-builder";
 export * from "./rollout-recovery.js";
 export * from "./runtime-compaction.js";
 export { threadActiveHistoryDigest } from "@hoox/run-contracts/thread-history";
-export * from "./external-tool-factory.js";
-
 export * from "./external-tool-factory.js";

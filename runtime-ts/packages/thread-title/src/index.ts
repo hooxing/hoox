@@ -141,75 +141,49 @@ function optionalTokenCount(value: unknown): number | undefined {
     : undefined;
 }
 
-async function readBoundedResponseBytes(
-  response: Response,
-  maximumBytes: number,
-): Promise<Uint8Array> {
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new ThreadTitleGenerationError("INVALID_RESPONSE");
-  }
-  if (response.body === null) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maximumBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new ThreadTitleGenerationError("INVALID_RESPONSE");
+export type ThreadTitleCompletionResult =
+  | {
+      readonly ok: true;
+      readonly text: string;
+      readonly promptTokens?: number;
+      readonly completionTokens?: number;
     }
-    chunks.push(value);
-  }
-  const output = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
-}
+  | {
+      readonly ok: false;
+      readonly errorCode: Exclude<ThreadTitleGenerationErrorCode, "INVALID_TITLE">;
+    };
 
-export interface OpenAiCompatibleThreadTitleGeneratorOptions {
-  readonly baseUrl: string;
-  readonly apiKey: string;
+export type ThreadTitleCompletionInvoker = (input: {
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly maxOutputTokens: number;
+  readonly signal: AbortSignal;
+}) => Promise<ThreadTitleCompletionResult>;
+
+export interface ModelThreadTitleGeneratorOptions {
   readonly modelId: string;
+  /** 按协议分发由调用方注入，保持本包零 LLM SDK 依赖（避免泄漏到 persistence/api）。 */
+  readonly complete: ThreadTitleCompletionInvoker;
   readonly timeoutMs?: number;
   readonly inputMaximumBytes?: number;
   readonly maximumOutputTokens?: number;
-  readonly fetcher?: typeof fetch;
   readonly now?: () => number;
 }
 
 /**
  * 标题调用不启用工具、不读取附件正文，也不进入主 Agent 的 system prompt；动态事实仅存在于这次独立请求。
  */
-export class OpenAiCompatibleThreadTitleGenerator implements ThreadTitleGenerator {
-  private readonly endpoint: string;
+export class ModelThreadTitleGenerator implements ThreadTitleGenerator {
   private readonly timeoutMs: number;
   private readonly inputMaximumBytes: number;
   private readonly maximumOutputTokens: number;
-  private readonly fetcher: typeof fetch;
   private readonly now: () => number;
   private readonly modelKey: string;
 
-  constructor(private readonly options: OpenAiCompatibleThreadTitleGeneratorOptions) {
-    const base = new URL(options.baseUrl);
-    if (base.username !== "" || base.password !== "")
-      throw new TypeError("标题模型 URL 禁止携带凭据");
-    if (options.apiKey.trim().length === 0 || Buffer.byteLength(options.apiKey, "utf8") > 8_192) {
-      throw new TypeError("标题模型 API Key 无效");
-    }
+  constructor(private readonly options: ModelThreadTitleGeneratorOptions) {
     if (options.modelId.trim().length === 0 || Buffer.byteLength(options.modelId, "utf8") > 512) {
       throw new TypeError("标题模型 ID 无效");
     }
-    this.endpoint = new URL(
-      "chat/completions",
-      base.href.endsWith("/") ? base : `${base.href}/`,
-    ).href;
     this.timeoutMs = options.timeoutMs ?? 20_000;
     this.inputMaximumBytes = options.inputMaximumBytes ?? 4_096;
     this.maximumOutputTokens = options.maximumOutputTokens ?? 128;
@@ -234,7 +208,6 @@ export class OpenAiCompatibleThreadTitleGenerator implements ThreadTitleGenerato
     ) {
       throw new TypeError("标题模型输出上限无效");
     }
-    this.fetcher = options.fetcher ?? fetch;
     this.now = options.now ?? Date.now;
     this.modelKey = createHash("sha256").update(options.modelId, "utf8").digest("hex");
   }
@@ -245,64 +218,25 @@ export class OpenAiCompatibleThreadTitleGenerator implements ThreadTitleGenerato
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     timer.unref();
     try {
-      const response = await this.fetcher(this.endpoint, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${this.options.apiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: this.options.modelId,
-          messages: [
-            { role: "system", content: systemPrompt },
-            {
-              role: "user",
-              content: JSON.stringify({
-                input: utf8Prefix(claim.sourceText, this.inputMaximumBytes),
-                attachments: claim.attachments.slice(0, 20).map((attachment) => ({
-                  name: boundedMetadata(attachment.name, 255),
-                  mediaType: boundedMetadata(attachment.mediaType, 128),
-                })),
-              }),
-            },
-          ],
-          temperature: 0,
-          max_tokens: this.maximumOutputTokens,
-          stream: false,
+      const completion = await this.options.complete({
+        systemPrompt,
+        userPrompt: JSON.stringify({
+          input: utf8Prefix(claim.sourceText, this.inputMaximumBytes),
+          attachments: claim.attachments.slice(0, 20).map((attachment) => ({
+            name: boundedMetadata(attachment.name, 255),
+            mediaType: boundedMetadata(attachment.mediaType, 128),
+          })),
         }),
+        maxOutputTokens: this.maximumOutputTokens,
         signal: controller.signal,
       });
-      if (!response.ok) throw new ThreadTitleGenerationError("PROVIDER_UNAVAILABLE");
-      const bytes = await readBoundedResponseBytes(response, 65_536);
-      let payload: unknown;
-      try {
-        payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-      } catch {
-        throw new ThreadTitleGenerationError("INVALID_RESPONSE");
+      if (!completion.ok) {
+        throw new ThreadTitleGenerationError(completion.errorCode);
       }
-      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-        throw new ThreadTitleGenerationError("INVALID_RESPONSE");
-      }
-      const record = payload as Record<string, unknown>;
-      const choices = record.choices;
-      const first = Array.isArray(choices) ? choices[0] : undefined;
-      const message =
-        typeof first === "object" && first !== null && !Array.isArray(first)
-          ? (first as Record<string, unknown>).message
-          : undefined;
-      const content =
-        typeof message === "object" && message !== null && !Array.isArray(message)
-          ? (message as Record<string, unknown>).content
-          : undefined;
-      if (typeof content !== "string") throw new ThreadTitleGenerationError("INVALID_RESPONSE");
-      const usage =
-        typeof record.usage === "object" && record.usage !== null && !Array.isArray(record.usage)
-          ? (record.usage as Record<string, unknown>)
-          : undefined;
-      const promptTokens = optionalTokenCount(usage?.prompt_tokens);
-      const completionTokens = optionalTokenCount(usage?.completion_tokens);
+      const promptTokens = optionalTokenCount(completion.promptTokens);
+      const completionTokens = optionalTokenCount(completion.completionTokens);
       return Object.freeze({
-        title: parseGeneratedThreadTitle(content),
+        title: parseGeneratedThreadTitle(completion.text),
         modelKey: this.modelKey,
         durationMs: Math.max(0, this.now() - startedAt),
         ...(promptTokens === undefined ? {} : { promptTokens }),

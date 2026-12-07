@@ -52,6 +52,9 @@ export default defineConfig({
       "@hoox/skill": fileURLToPath(
         new URL("./runtime-ts/packages/skill/src/index.ts", import.meta.url),
       ),
+      "@hoox/protocol/pi-model-catalog": fileURLToPath(
+        new URL("./runtime-ts/packages/protocol/src/pi-model-catalog.ts", import.meta.url),
+      ),
       "@hoox/protocol": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/index.ts", import.meta.url),
       ),
@@ -75,6 +78,9 @@ export default defineConfig({
       ),
       "@hoox/run-contracts": fileURLToPath(
         new URL("./runtime-ts/packages/run-contracts/src/index.ts", import.meta.url),
+      ),
+      "@hoox/pi-adapter/model-protocol": fileURLToPath(
+        new URL("./runtime-ts/packages/pi-adapter/src/model-protocol.ts", import.meta.url),
       ),
       "@hoox/pi-adapter": fileURLToPath(
         new URL("./runtime-ts/packages/pi-adapter/src/index.ts", import.meta.url),

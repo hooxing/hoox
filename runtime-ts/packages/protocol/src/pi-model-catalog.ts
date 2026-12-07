@@ -40,7 +40,7 @@ export function createPiModelCatalog(
   return Object.freeze({
     listProviders: () =>
       snapshot.providers
-        .map((provider) => ({ ...provider }))
+        .map((provider) => ({ ...provider, protocols: [...provider.protocols] }))
         .sort((left, right) => left.displayName.localeCompare(right.displayName, "zh-CN")),
     findModels: ({ providerId, query, limit }: Parameters<PiModelCatalogPort["findModels"]>[0]) => {
       const normalizedQuery = query?.trim().toLocaleLowerCase("en-US") ?? "";

@@ -9,7 +9,7 @@ async function callEvaluationReviewer(input: Parameters<typeof prepareEvaluation
 const configuration: ModelProviderConfiguration = {
   providerKey: "provider_test",
   displayName: "评审",
-  protocol: "openai-compatible",
+  protocol: "openai-completions",
   baseUrl: "https://model.example.invalid/v1",
   credentialConfigured: true,
   defaultModelId: "model_test",
@@ -310,5 +310,137 @@ describe("Admin Control 模型评审调用", () => {
     const result = await callEvaluationReviewer(input);
     expect(result).toMatchObject({ reasonCode: "review_http_error" });
     expect(result).not.toHaveProperty("score");
+  });
+
+  it("按协议分发 OpenAI Responses、Anthropic Messages 与 Google Gemini 评审并支持模型级覆盖", async () => {
+    const responsesFetch = vi.fn(
+      async (_url: unknown, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            status: "completed",
+            output: [
+              {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: '{"score":0.9,"reason":"清晰完整"}' }],
+              },
+            ],
+            usage: { input_tokens: 120, output_tokens: 24 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", responsesFetch);
+    const respResult = await callEvaluationReviewer({
+      ...input,
+      configuration: { ...configuration, protocol: "openai-responses" },
+    });
+    expect(respResult).toMatchObject({
+      score: 0.9,
+      reason: "清晰完整",
+      inputTokens: 120,
+      outputTokens: 24,
+    });
+    expect(String(responsesFetch.mock.calls[0]?.[0])).toBe(
+      "https://model.example.invalid/v1/responses",
+    );
+    const respBody = JSON.parse(String(responsesFetch.mock.calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(respBody.text).toMatchObject({
+      format: { type: "json_schema", name: "evaluation_score", strict: true },
+    });
+
+    const anthropicFetch = vi.fn(
+      async (_url: unknown, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            type: "message",
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [
+              { type: "thinking", thinking: "分析回答质量" },
+              { type: "text", text: '{"score":0.75,"reason":"基本正确"}' },
+            ],
+            usage: { input_tokens: 90, output_tokens: 30 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", anthropicFetch);
+    const baseModel = configuration.models[0];
+    if (baseModel === undefined) throw new Error("missing model fixture");
+    const antResult = await callEvaluationReviewer({
+      ...input,
+      configuration: {
+        ...configuration,
+        protocol: "openai-completions",
+        baseUrl: "https://api.fireworks.ai/inference/v1",
+        models: [{ ...baseModel, protocol: "anthropic-messages" }],
+      },
+    });
+    expect(antResult).toMatchObject({
+      score: 0.75,
+      reason: "基本正确",
+      inputTokens: 90,
+      outputTokens: 30,
+    });
+    expect(String(anthropicFetch.mock.calls[0]?.[0])).toBe(
+      "https://api.fireworks.ai/inference/v1/messages",
+    );
+    expect(anthropicFetch.mock.calls[0]?.[1]?.headers).toMatchObject({
+      "x-api-key": "placeholder-key",
+      "anthropic-version": "2023-06-01",
+    });
+
+    const geminiFetch = vi.fn(
+      async (_url: unknown, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  role: "model",
+                  parts: [
+                    { thought: true, text: "先思考" },
+                    { text: '{"score":0.6,"reason":"缺少细节"}' },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 80,
+              candidatesTokenCount: 18,
+              thoughtsTokenCount: 12,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", geminiFetch);
+    const gemResult = await callEvaluationReviewer({
+      ...input,
+      configuration: {
+        ...configuration,
+        protocol: "google-generative-ai",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      },
+    });
+    expect(gemResult).toMatchObject({
+      score: 0.6,
+      reason: "缺少细节",
+      inputTokens: 80,
+      outputTokens: 30,
+    });
+    expect(String(geminiFetch.mock.calls[0]?.[0])).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/model_test:generateContent",
+    );
+    const gemBody = JSON.parse(String(geminiFetch.mock.calls[0]?.[1]?.body)) as {
+      generationConfig: { responseMimeType: string; responseSchema: Record<string, unknown> };
+    };
+    expect(gemBody.generationConfig.responseMimeType).toBe("application/json");
+    expect(gemBody.generationConfig.responseSchema).not.toHaveProperty("additionalProperties");
   });
 });

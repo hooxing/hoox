@@ -14,6 +14,20 @@ const RevisionNumberSchema = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE
 const ChangeReasonSchema = Type.String({ minLength: 1, maxLength: 500 });
 const ProviderUrlSchema = Type.String({ minLength: 9, maxLength: 2_048 });
 
+export const MODEL_PROVIDER_PROTOCOLS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+export type ModelProviderProtocol = (typeof MODEL_PROVIDER_PROTOCOLS)[number];
+export const ModelProviderProtocolSchema = Type.Union([
+  Type.Literal("openai-completions"),
+  Type.Literal("openai-responses"),
+  Type.Literal("anthropic-messages"),
+  Type.Literal("google-generative-ai"),
+]);
+
 export const ControlRevisionStatusSchema = Type.Union([
   Type.Literal("draft"),
   Type.Literal("active"),
@@ -39,6 +53,7 @@ export const ModelProviderModelConfigurationDtoSchema = Type.Object(
   {
     id: Type.String({ minLength: 1, maxLength: 255 }),
     name: Type.String({ minLength: 1, maxLength: 120 }),
+    protocol: Type.Optional(ModelProviderProtocolSchema),
     enabled: Type.Boolean(),
     reasoning: Type.Boolean(),
     input: Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), {
@@ -60,7 +75,7 @@ export const ModelProviderConfigurationDtoSchema = Type.Object(
   {
     providerKey: ProviderKeySchema,
     displayName: Type.String({ minLength: 1, maxLength: 120 }),
-    protocol: Type.Literal("openai-compatible"),
+    protocol: ModelProviderProtocolSchema,
     baseUrl: ProviderUrlSchema,
     credentialConfigured: Type.Boolean(),
     defaultModelId: Type.String({ minLength: 1, maxLength: 255 }),
@@ -133,6 +148,12 @@ export const PiModelCatalogProviderDtoSchema = Type.Object(
   {
     providerId: ProviderKeySchema,
     displayName: Type.String({ minLength: 1, maxLength: 120 }),
+    protocol: ModelProviderProtocolSchema,
+    protocols: Type.Array(ModelProviderProtocolSchema, {
+      minItems: 1,
+      maxItems: MODEL_PROVIDER_PROTOCOLS.length,
+      uniqueItems: true,
+    }),
     baseUrl: ProviderUrlSchema,
     modelCount: Type.Integer({ minimum: 1, maximum: 10_000 }),
   },
@@ -146,7 +167,7 @@ export const PiModelCatalogModelDtoSchema = Type.Object(
     providerName: Type.String({ minLength: 1, maxLength: 120 }),
     id: Type.String({ minLength: 1, maxLength: 255 }),
     name: Type.String({ minLength: 1, maxLength: 120 }),
-    api: Type.Literal("openai-completions"),
+    api: ModelProviderProtocolSchema,
     reasoning: Type.Boolean(),
     input: Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), {
       minItems: 1,
@@ -380,9 +401,10 @@ export type AdminControlOverviewDto = Static<typeof AdminControlOverviewDtoSchem
 
 export const CreateModelProviderDraftRequestSchema = Type.Composite(
   [
-    Type.Omit(ModelProviderConfigurationDtoSchema, ["credentialConfigured"]),
+    Type.Omit(ModelProviderConfigurationDtoSchema, ["credentialConfigured", "protocol"]),
     Type.Object(
       {
+        protocol: Type.Optional(ModelProviderProtocolSchema),
         apiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 8_192 })),
         reuseCredentialFromRevision: Type.Optional(RevisionNumberSchema),
       },
@@ -390,6 +412,53 @@ export const CreateModelProviderDraftRequestSchema = Type.Composite(
     ),
   ],
   strict,
+);
+
+export const DiscoverModelProviderModelsRequestSchema = Type.Object(
+  {
+    providerKey: Type.Optional(ProviderKeySchema),
+    protocol: Type.Optional(ModelProviderProtocolSchema),
+    baseUrl: ProviderUrlSchema,
+    apiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 8_192 })),
+    reuseCredentialFromRevision: Type.Optional(RevisionNumberSchema),
+  },
+  strict,
+);
+export type DiscoverModelProviderModelsRequest = Static<
+  typeof DiscoverModelProviderModelsRequestSchema
+>;
+
+const DiscoveredModelDtoSchema = Type.Object(
+  {
+    id: Type.String({ minLength: 1, maxLength: 255 }),
+    name: Type.String({ minLength: 1, maxLength: 120 }),
+    protocol: Type.Optional(ModelProviderProtocolSchema),
+    reasoning: Type.Optional(Type.Boolean()),
+    input: Type.Optional(
+      Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]), {
+        minItems: 1,
+        maxItems: 2,
+        uniqueItems: true,
+      }),
+    ),
+    contextWindow: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000_000 })),
+    maxTokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000_000 })),
+    pricing: Type.Optional(ModelPricingDtoSchema),
+  },
+  strict,
+);
+const DiscoverModelProviderModelsResponseDtoSchema = Type.Object(
+  {
+    protocol: ModelProviderProtocolSchema,
+    items: Type.Array(DiscoveredModelDtoSchema, { maxItems: 2_000 }),
+  },
+  strict,
+);
+export type DiscoverModelProviderModelsResponseDto = Static<
+  typeof DiscoverModelProviderModelsResponseDtoSchema
+>;
+export const DiscoverModelProviderModelsSuccessEnvelopeSchema = successEnvelopeSchema(
+  DiscoverModelProviderModelsResponseDtoSchema,
 );
 
 export const ModelProviderControlRevisionRequestSchema = Type.Object(

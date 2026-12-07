@@ -250,7 +250,7 @@ function validDomainId(value: string): boolean {
 }
 
 function validOpaqueId(value: string): boolean {
-  return value.length >= 3 && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_./:-]*$/u.test(value);
+  return value.length >= 3 && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_./|:-]*$/u.test(value);
 }
 
 function validAuthorizationTimeline(

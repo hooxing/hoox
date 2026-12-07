@@ -1,3 +1,4 @@
+import { MODEL_PROVIDER_PROTOCOLS } from "@hoox/protocol";
 import { describe, expect, it } from "vitest";
 import { createPiModelCatalog } from "./pi-model-catalog.js";
 
@@ -8,9 +9,32 @@ describe("Pi 后台模型目录快照", () => {
     expect(catalog.listProviders()).toContainEqual({
       providerId: "deepseek",
       displayName: "DeepSeek",
+      protocol: "openai-completions",
+      protocols: ["openai-completions"],
       baseUrl: "https://api.deepseek.com",
       modelCount: 2,
     });
+    expect(catalog.listProviders()).toContainEqual(
+      expect.objectContaining({
+        providerId: "anthropic",
+        protocol: "anthropic-messages",
+        baseUrl: "https://api.anthropic.com",
+      }),
+    );
+    expect(catalog.listProviders()).toContainEqual(
+      expect.objectContaining({
+        providerId: "google",
+        protocol: "google-generative-ai",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      }),
+    );
+    expect(catalog.listProviders()).toContainEqual(
+      expect.objectContaining({
+        providerId: "openai",
+        protocol: "openai-responses",
+        baseUrl: "https://api.openai.com/v1",
+      }),
+    );
     expect(catalog.findModels({ providerId: "deepseek", limit: 100 })).toEqual([
       expect.objectContaining({
         id: "deepseek-v4-flash",
@@ -81,17 +105,21 @@ describe("Pi 后台模型目录快照", () => {
   });
 
   it("快照只包含拥有 Base URL 的兼容模型，Provider 模型数与查询结果一致", () => {
+    const supportedApis = new Set<string>(MODEL_PROVIDER_PROTOCOLS);
     const providers = catalog.listProviders();
-    expect(providers.length).toBeGreaterThan(20);
+    expect(providers.length).toBeGreaterThanOrEqual(32);
     for (const provider of providers) {
       expect(provider.baseUrl).not.toBe("");
+      expect(supportedApis.has(provider.protocol)).toBe(true);
+      expect(provider.protocols[0]).toBe(provider.protocol);
       const models = catalog.findModels({
         providerId: provider.providerId,
         limit: Number.MAX_SAFE_INTEGER,
       });
       expect(models).toHaveLength(provider.modelCount);
       expect(models.length).toBeGreaterThan(0);
-      expect(models.every((model) => model.api === "openai-completions")).toBe(true);
+      expect(models.every((model) => supportedApis.has(model.api))).toBe(true);
+      expect(models.every((model) => provider.protocols.includes(model.api))).toBe(true);
     }
   });
 });

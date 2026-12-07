@@ -57,7 +57,7 @@ describe("PostgreSQL 后台控制面读取投影", () => {
                 configuration: {
                   providerKey: historicalProviderKey,
                   displayName: "历史测试模型",
-                  protocol: "openai-compatible",
+                  protocol: "openai-completions",
                   baseUrl: "https://model.example.invalid/v1",
                   secretRef: "deployment:model",
                   defaultModelId: "model-history",
@@ -131,7 +131,7 @@ describe("后台标题模型凭据解析", () => {
   const model = {
     providerKey: "title-provider",
     displayName: "标题供应商",
-    protocol: "openai-compatible",
+    protocol: "anthropic-messages",
     baseUrl: "https://title.example.invalid/v1",
     credential: cipher.encrypt("title-provider", "unit-title-provider-key"),
     defaultModelId: "cheap",
@@ -178,6 +178,7 @@ describe("后台标题模型凭据解析", () => {
     const { repository, statements } = titleRepository(query);
     const result = await repository.resolveTitleModelConfiguration();
     expect(result).toEqual({
+      protocol: "anthropic-messages",
       baseUrl: model.baseUrl,
       apiKey: "unit-title-provider-key",
       modelId: "cheap",

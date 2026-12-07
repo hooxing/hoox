@@ -318,7 +318,7 @@ function normalizeName(value: string): string {
 }
 
 function validCallId(value: string): boolean {
-  return value.length >= 1 && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_./:-]*$/u.test(value);
+  return value.length >= 1 && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_./|:-]*$/u.test(value);
 }
 
 function invalidArgument(): DeliverFileError {

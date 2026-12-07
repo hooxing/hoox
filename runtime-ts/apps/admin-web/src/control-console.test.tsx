@@ -95,6 +95,8 @@ function fixture(): AdminControlApiContract {
       {
         providerId: "deepseek",
         displayName: "DeepSeek",
+        protocol: "openai-completions" as const,
+        protocols: ["openai-completions" as const],
         baseUrl: "https://api.deepseek.com",
         modelCount: 2,
       },
@@ -142,7 +144,7 @@ function fixture(): AdminControlApiContract {
         configuration: {
           providerKey: input.providerKey,
           displayName: input.displayName,
-          protocol: input.protocol,
+          protocol: input.protocol ?? "openai-completions",
           baseUrl: input.baseUrl,
           credentialConfigured: true,
           defaultModelId: input.defaultModelId,
@@ -173,7 +175,7 @@ function modelRevision(
     configuration: {
       providerKey,
       displayName: providerKey === "openrouter" ? "OpenRouter" : "DeepSeek",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.com/v1",
       credentialConfigured: true,
       defaultModelId: "model-a",
@@ -1902,6 +1904,8 @@ describe("统一平台管理导航", () => {
       {
         providerId: "openrouter",
         displayName: "OpenRouter",
+        protocol: "openai-completions",
+        protocols: ["openai-completions"],
         baseUrl: "https://openrouter.ai/api/v1",
         modelCount: 276,
       },
@@ -2092,7 +2096,7 @@ describe("统一平台管理导航", () => {
     if (addProvider === undefined) throw new Error("添加供应商按钮缺失");
     act(() => addProvider.click());
     expect(container.textContent).toContain("DeepSeek");
-    expect(container.textContent).toContain("25 个");
+    expect(container.textContent).toContain("32 个");
     expect(container.textContent).toContain("无法确认当前实际使用的模型");
     expect(container.textContent).toContain("暂时无法读取或保存模型配置");
 

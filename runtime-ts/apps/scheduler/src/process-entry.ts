@@ -59,10 +59,8 @@ import {
   SandboxProviderRegistry,
   TencentAgsSandboxGateway,
 } from "@hoox/sandbox";
-import {
-  OpenAiCompatibleThreadTitleGenerator,
-  ThreadTitleGenerationConsumer,
-} from "@hoox/thread-title";
+import { createProtocolThreadTitleInvoker } from "@hoox/pi-adapter/model-protocol";
+import { ModelThreadTitleGenerator, ThreadTitleGenerationConsumer } from "@hoox/thread-title";
 import { BlobRetentionPollingLoop } from "./blob-retention.js";
 import { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
 import { runRunTrajectoryRetentionPass } from "./run-trajectory-retention.js";
@@ -692,7 +690,18 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
       const deploymentTitleGenerator =
         configuration.titleGeneration === undefined
           ? undefined
-          : new OpenAiCompatibleThreadTitleGenerator(configuration.titleGeneration);
+          : new ModelThreadTitleGenerator({
+              modelId: configuration.titleGeneration.modelId,
+              timeoutMs: configuration.titleGeneration.timeoutMs,
+              inputMaximumBytes: configuration.titleGeneration.inputMaximumBytes,
+              maximumOutputTokens: configuration.titleGeneration.maximumOutputTokens,
+              complete: createProtocolThreadTitleInvoker({
+                protocol: "openai-completions",
+                baseUrl: configuration.titleGeneration.baseUrl,
+                apiKey: configuration.titleGeneration.apiKey,
+                modelId: configuration.titleGeneration.modelId,
+              }),
+            });
       const titleGenerationLoop = new TenantPollingLoop(
         new ThreadTitleGenerationConsumer(
           new PgThreadTitleGenerationStore(pool),
@@ -705,7 +714,16 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
             const model = await titleConfigurations?.resolveTitleModelConfiguration();
             if (model === null) return null;
             if (model === undefined) return deploymentTitleGenerator;
-            return new OpenAiCompatibleThreadTitleGenerator(model);
+            return new ModelThreadTitleGenerator({
+              modelId: model.modelId,
+              maximumOutputTokens: model.maximumOutputTokens,
+              complete: createProtocolThreadTitleInvoker({
+                protocol: model.protocol,
+                baseUrl: model.baseUrl,
+                apiKey: model.apiKey,
+                modelId: model.modelId,
+              }),
+            });
           },
         ),
         listTenants,

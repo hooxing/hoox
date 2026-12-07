@@ -13,6 +13,7 @@
     "@hoox/domain": "workspace:*",
     "@hoox/identity": "workspace:*",
     "@hoox/persistence": "workspace:*",
+    "@hoox/pi-adapter": "workspace:*",
     "@hoox/process-runtime": "workspace:*",
     "@hoox/prompt-builder": "workspace:*",
     "@hoox/protocol": "workspace:*",

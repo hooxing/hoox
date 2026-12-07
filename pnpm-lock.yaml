@@ -98,6 +98,9 @@ importers:
       '@hoox/persistence':
         specifier: workspace:*
         version: link:../../packages/persistence
+      '@hoox/pi-adapter':
+        specifier: workspace:*
+        version: link:../../packages/pi-adapter
       '@hoox/process-runtime':
         specifier: workspace:*
         version: link:../../packages/process-runtime
@@ -294,6 +297,9 @@ importers:
       '@hoox/persistence':
         specifier: workspace:*
         version: link:../../packages/persistence
+      '@hoox/pi-adapter':
+        specifier: workspace:*
+        version: link:../../packages/pi-adapter
       '@hoox/process-runtime':
         specifier: workspace:*
         version: link:../../packages/process-runtime

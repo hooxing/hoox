@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { createOpenAiCompatibleModel } from "./process-entry.js";
+import { createRuntimeModel } from "./process-entry.js";
 
 async function listenOnLoopback(server: Server): Promise<number> {
   await new Promise<void>((resolve, reject) => {
@@ -118,7 +118,7 @@ describe("开发 OpenAI-compatible Provider", () => {
     const apiKey = "test-only-chat-key";
 
     try {
-      const { modelRuntime, model } = await createOpenAiCompatibleModel({
+      const { modelRuntime, model } = await createRuntimeModel({
         baseUrl: `http://127.0.0.1:${port}/v1`,
         apiKey,
         modelId: "test-chat-model",

@@ -1,14 +1,32 @@
 import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   expectedProductionEnvironmentKeys,
   optionalProductionEnvironmentKeys,
   validateProductionEnvironmentExample,
 } from "../scripts/production-env-contract.mjs";
+import { parseProductionPostgresTransport } from "../runtime-ts/packages/process-runtime/src/production-postgres-transport.js";
 
 const example = readFileSync(new URL("../deploy/production.env.example", import.meta.url), "utf8");
 
+const databaseUrls = Object.entries(parseEnv(example)).filter(
+  (entry): entry is [string, string] =>
+    typeof entry[1] === "string" && /^postgres(?:ql)?:/u.test(entry[1]),
+);
+
 describe("production 部署配置契约", () => {
+  it.each(databaseUrls)("%s 符合运行时 PostgreSQL 传输契约", (key, value) => {
+    expect(parseProductionPostgresTransport(value).ssl).toEqual({ rejectUnauthorized: true });
+    const insecure = example.replace(
+      `${key}=${value}`,
+      `${key}=${value.replace(/\?.*$/u, "?sslmode=require")}`,
+    );
+    expect(validateProductionEnvironmentExample(insecure)).toContain(
+      `生产样例数据库 URL 不符合 TLS 契约：${key}`,
+    );
+  });
+
   it.each(["if-none-match", "oss-forbid-overwrite"])("接受可选条件写入覆盖：%s", (mode) => {
     expect(
       validateProductionEnvironmentExample(`${example}\nS3_CONDITIONAL_WRITE=${mode}\n`),

@@ -1,7 +1,7 @@
 import { Pool } from "pg";
+import { loadDatabaseCliEnvironment } from "./database-cli-environment.js";
 import { bootstrapMissingDatabaseRoles } from "./database-role-bootstrap.js";
 import { readDatabaseRoleBootstrapConfiguration } from "./database-role-bootstrap-config.js";
-import { loadDatabaseDevelopmentEnvironment } from "./development-database-environment.js";
 import { PersistenceError } from "./errors.js";
 import { bootstrapEvaluationRole } from "./role-bootstrap.js";
 
@@ -34,10 +34,7 @@ async function runDatabaseRoleBootstrap(
 }
 
 try {
-  const environment = await loadDatabaseDevelopmentEnvironment(
-    process.env,
-    new URL("../../../../.env", import.meta.url),
-  );
+  const environment = await loadDatabaseCliEnvironment(process.env);
   const createdRoles = await runDatabaseRoleBootstrap(environment);
   if (createdRoles.length === 0) {
     console.log("数据库应用角色已完整，评测角色及成员关系已校验");

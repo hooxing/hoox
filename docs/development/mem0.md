@@ -31,6 +31,7 @@ MEM0_REQUEST_TIMEOUT_MS=5000
 启用前必须先执行数据库迁移：
 
 ```powershell
+$env:RUNTIME_ENV = "development"
 corepack pnpm db:migrate:up
 ```
 

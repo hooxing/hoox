@@ -49,13 +49,16 @@ Windows PowerShell 可用 `Copy-Item .env.example .env`。编辑 `.env`，至少
 4. 确认其他常驻角色不是数据库、Schema、表、序列或 routine owner；
 5. 将连接和角色名写入本机 `.env`。
 
-完成一次性数据库与 Schema 准备后，日常拉取包含新增应用角色的代码时运行：
+完成一次性数据库与 Schema 准备后，在终端中显式选择开发模式，再运行角色补齐和迁移：
 
 ```sh
+export RUNTIME_ENV=development
 pnpm db:setup
 ```
 
-该命令让仓库根 `.env` 覆盖长驻终端中的旧数据库变量，先通过 `DATABASE_BOOTSTRAP_URL` 补齐当前数据库缺少的应用登录角色，以及由 Runtime 名派生的 NOLOGIN 评测角色和仅允许显式切换的成员关系，再对同一数据库执行迁移。补齐过程可重复执行，不修改已存在角色的密码或属性，不覆盖已有成员关系的授权选项；角色边界见[数据库角色](architecture/persistence-and-database.md#数据库角色)。如果角色被同一 PostgreSQL 集群中的其他数据库依赖，会在事务提交前失败并报告角色与数据库。只需补齐角色时可单独运行 `pnpm db:roles:bootstrap`。
+PowerShell 使用 `$env:RUNTIME_ENV = "development"` 设置模式。开发模式下，数据库 CLI 用仓库根 `.env` 填充未注入的配置，不覆盖进程环境。执行前确认终端没有残留指向其他数据库的变量。
+
+`pnpm db:setup` 先通过 `DATABASE_BOOTSTRAP_URL` 补齐当前数据库缺少的应用登录角色，以及由 Runtime 名派生的 NOLOGIN 评测角色和仅允许显式切换的成员关系，再对同一数据库执行迁移。补齐过程可重复执行，不修改已存在角色的密码或属性，不覆盖已有成员关系的授权选项；角色边界见[数据库角色](architecture/persistence-and-database.md#数据库角色)。如果角色被同一 PostgreSQL 集群中的其他数据库依赖，会在事务提交前失败并报告角色与数据库。只需补齐角色时可单独运行 `pnpm db:roles:bootstrap`。
 
 #### 迁移基线重置
 
@@ -111,9 +114,7 @@ if ($env:CUBESANDBOX_API_URL) {
 
 ## 5. 执行数据库迁移
 
-```sh
-corepack pnpm db:setup
-```
+按[数据库配置步骤](#postgresql-bootstrap-与迁移)显式选择开发模式，再执行 `corepack pnpm db:setup`。
 
 默认关闭固定开发身份，首次管理员在启动后的页面显式创建。需要隔离测试身份时，才启用 `DEV_AUTH_ENABLED=true` 并执行 `corepack pnpm dev:identity:provision`；该命令幂等，已存在数据必须与配置的 User、个人 Tenant 和 owner Membership 完全匹配，否则失败关闭。
 

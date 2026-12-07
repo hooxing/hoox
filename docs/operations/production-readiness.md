@@ -24,6 +24,8 @@
 
 ### 评测角色升级
 
+生产运维任务显式注入 `RUNTIME_ENV=production`。`DATABASE_BOOTSTRAP_URL` 和 `MIGRATION_DATABASE_URL` 必须与生产服务的数据库 URL 一样，只带 `?sslmode=verify-full`；客户端验证 PostgreSQL 证书链与主机名，私有 CA 可在启动 Node 时通过 `NODE_EXTRA_CA_CERTS` 配置。命令不会隐式读取 `.env`。
+
 从已应用 0031 的生产数据库升级时，发布负责人先安排数据库平台管理员（受控 PostgreSQL 超级用户）执行派生角色预置，再由数据库迁移身份执行 Schema 迁移：
 
 1. 将既有 `DATABASE_BOOTSTRAP_URL`（受控超级用户连接）和 `DATABASE_RUNTIME_ROLE` 注入一次性运维任务；不向 API、Worker、Scheduler 或 Migrator 注入该超级用户凭据。
@@ -31,7 +33,7 @@
 3. 预置成功后撤销/卸载超级用户凭据，再以受限 Migrator 配置 `MIGRATION_DATABASE_URL` 等既有迁移变量执行 `pnpm db:migrate:up`。
 4. 若角色属性、已有成员关系或权限校验失败，预置事务回滚并输出不含凭据的诊断。由数据库管理员检查派生角色与授权，按变更管理流程修复不安全状态，再安全重试预置；预置成功而迁移失败时保留角色，先修复迁移失败原因，再重复 `pnpm db:migrate:up`。两条命令均可安全重试，不要把超级用户凭据交给 Migrator，也不要让 Runtime/Migrator 获得 `CREATEROLE`。
 
-`pnpm db:migrate:up` 在角色缺失时会在 DDL 前终止，并给出以上预置命令提示。不得尝试以 `db:roles:bootstrap` 或 `db:setup` 代替该生产步骤；它们是开发入口并拒绝 production。
+`pnpm db:migrate:up` 在角色缺失时会在 DDL 前终止，并给出以上预置命令提示。不得尝试以 `db:roles:bootstrap` 或 `db:setup` 代替该生产步骤；它们只在显式的 `development` 模式开放。
 
 回滚评审应用前，先停止接收新批次，排空活动批次和在途调用。保留评审 Schema 时，旧镜像可继续发起普通批次；它不会执行模型评审，也不能通过旧评测接口读写受限配置。数据库拒绝旧接口直接删除带评分配置的套件；只有新版先经正文授权，在同一事务中删除配置及套件，才能完成删除。有批次引用时，两项删除一起回滚。迁移保留原有配置，不替旧配置补签摘要；要启用缺少批准摘要的旧配置，须在新版重新选择已发布模型并保存。新写入的模型理由不在旧结果字段中，已迁移的套件也不在旧列保留评分标准。旧接口对普通套件仍采用原有读写权限（例如列表会返回用例断言，operator 可删除无配置、无批次引用的套件）。回滚脚本不会自动封禁这些接口。若需保持新版正文与只读边界，只能退到有相同脱敏及鉴权能力的镜像，或在启动旧镜像前阻断不具正文权限者访问评测接口，并停用模型评审套件的编辑与运行。
 

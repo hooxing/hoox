@@ -1,13 +1,13 @@
-import { loadDatabaseDevelopmentEnvironment } from "./development-database-environment.js";
+import {
+  loadDatabaseCliEnvironment,
+  resolveDatabaseCliTransport,
+} from "./database-cli-environment.js";
 import { PersistenceError } from "./errors.js";
 import { assertDestructiveMigrationAllowed } from "./migration-safety.js";
 import { migrateDown, migrateUpWithReport } from "./migrations.js";
 import { createPostgresPool, probePostgres } from "./postgres.js";
 
-const environment = await loadDatabaseDevelopmentEnvironment(
-  process.env,
-  new URL("../../../../.env", import.meta.url),
-);
+const environment = await loadDatabaseCliEnvironment(process.env);
 const direction = process.argv[2];
 if (direction !== "up" && direction !== "down") {
   console.error("用法：迁移命令需要指定 up 或 down");
@@ -54,12 +54,17 @@ if (direction !== "up" && direction !== "down") {
     console.error("迁移失败：缺少 DATABASE_SCHEMA");
     process.exitCode = 2;
   } else {
-    const pool = createPostgresPool({
-      connectionString,
-      applicationName: "hoox-migration",
-      schema,
-    });
+    let pool: ReturnType<typeof createPostgresPool> | undefined;
     try {
+      pool = createPostgresPool({
+        ...resolveDatabaseCliTransport(
+          environment.RUNTIME_ENV,
+          connectionString,
+          "MIGRATION_DATABASE_URL",
+        ),
+        applicationName: "hoox-migration",
+        schema,
+      });
       await probePostgres(pool);
       const security = {
         runtimeRole,
@@ -94,7 +99,7 @@ if (direction !== "up" && direction !== "down") {
       console.error(`数据库迁移失败：${message}`);
       process.exitCode = 1;
     } finally {
-      await pool.end();
+      await pool?.end();
     }
   }
 }

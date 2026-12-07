@@ -73,7 +73,7 @@ Try the [online demo](https://hoox.aisay.cc) (visitor accounts are not currently
 
 - **Port conflict:** The script reports the occupied port and does not terminate processes. Stop only a service you recognize and own, then retry. Do not stop existing PostgreSQL, MinIO, or SeaweedFS services just to start Hoox.
 - **Docker is not ready:** Start Docker Desktop/Engine and verify `docker compose version`, then retry.
-- **Migration failed:** Review the error and check that `.env` has not been manually corrupted, then retry migrations with `corepack pnpm db:migrate:up`; if role bootstrap did not finish, run `corepack pnpm db:roles:bootstrap` first. Never edit an applied migration or checksum.
+- **Migration failed:** Review the error and check the database configuration. Follow the [development database setup](docs/development.md#postgresql-bootstrap-与迁移) to select development mode explicitly before retrying. Never edit an applied migration or checksum.
 - **Model does not respond:** Check the provider endpoint, model ID, API key, and network access in the admin console. Do not commit keys or put them in logs.
 - **Sandbox/files failed:** Check the provider and credentials under Sandbox settings. Text conversations that do not require sandbox tools remain available without a Sandbox; sandbox file generation/delivery does not.
 - **Safely remove this quickstart:** Run `corepack pnpm quickstart:clean`. It lists containers and volumes with this run’s ownership marker and deletes them only after you type `yes`; unmarked resources in the same project are retained. This permanently deletes this run’s PostgreSQL/MinIO data, so do not confirm if you need it. Back up or remove the local `.env` separately.

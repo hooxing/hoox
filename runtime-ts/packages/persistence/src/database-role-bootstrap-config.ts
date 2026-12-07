@@ -58,8 +58,8 @@ function decodedUrlPart(value: string, key: string): string {
 export function readDatabaseRoleBootstrapConfiguration(
   environment: NodeJS.ProcessEnv,
 ): DatabaseRoleBootstrapConfiguration {
-  if (environment.RUNTIME_ENV === "production") {
-    throw new TypeError("生产环境禁止使用本地数据库角色 bootstrap 命令");
+  if (environment.RUNTIME_ENV !== "development") {
+    throw new TypeError("本地数据库角色 bootstrap 命令只允许 development 环境");
   }
   const bootstrapUrl = parseUrl(environment, "DATABASE_BOOTSTRAP_URL");
   const endpoint = normalizedDatabaseEndpoint(bootstrapUrl);

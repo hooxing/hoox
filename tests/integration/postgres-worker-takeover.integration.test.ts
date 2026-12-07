@@ -1,0 +1,1039 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import {
+  createPersonalTenant,
+  createRun,
+  createThread,
+  createUser,
+  createWorkspace,
+  isoTimestamp,
+  membershipId,
+  runId,
+  sha256Digest,
+  tenantId,
+  threadId,
+  userId,
+  workspaceId,
+} from "@hoox/domain";
+import type { ExecutionFence, ExecutionScope, RuntimeMutation } from "@hoox/run-contracts";
+import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import {
+  type PgClaimedRunDispatch,
+  PgRunDispatchCreation,
+  PgRunDispatchOutbox,
+} from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import {
+  createPostgresPool,
+  type Pool,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
+
+const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
+const workerEntryPath = fileURLToPath(
+  new URL("../../runtime-ts/apps/agent-worker/src/development-main.ts", import.meta.url),
+);
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  const errors: unknown[] = [];
+  while (cleanups.length > 0) {
+    try {
+      await cleanups.pop()?.();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length > 0) throw new AggregateError(errors, "独立 Worker 测试资源清理失败");
+});
+
+class FatalWaitError extends Error {}
+
+async function waitUntil<T>(
+  description: string,
+  check: () => Promise<T | undefined>,
+  timeoutMs = 20_000,
+  intervalMs = 50,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value !== undefined) return value;
+    } catch (error) {
+      if (error instanceof FatalWaitError) throw error;
+      lastError = error;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
+  }
+  throw new Error(
+    `等待条件超时（${description}）${lastError instanceof Error ? `：${lastError.message}` : ""}`,
+  );
+}
+
+function readBody(request: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    request.on("end", () => resolve(Buffer.concat(chunks)));
+    request.on("error", reject);
+  });
+}
+
+async function listenLoopback(
+  handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>,
+): Promise<{ readonly server: Server; readonly origin: string }> {
+  const server = createServer((request, response) => {
+    void Promise.resolve(handler(request, response)).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+  const close = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  let registered = false;
+  try {
+    await new Promise<void>((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("无法分配回环端口");
+    cleanups.push(close);
+    registered = true;
+    return { server, origin: `http://127.0.0.1:${address.port}` };
+  } finally {
+    if (!registered) await close();
+  }
+}
+
+/** 轻量内存 S3 回环服务：满足 Worker 启动 readiness 与轨迹/Blob 持久化需求。 */
+async function startLoopbackS3Server() {
+  const objects = new Map<string, { readonly body: Buffer; readonly etag: string }>();
+  const { origin } = await listenLoopback(async (request, response) => {
+    const key = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    const method = request.method ?? "GET";
+    if (method === "HEAD") {
+      const entry = objects.get(key);
+      if (entry === undefined) {
+        response.writeHead(404).end();
+        return;
+      }
+      response
+        .writeHead(200, { etag: entry.etag, "content-length": String(entry.body.byteLength) })
+        .end();
+      return;
+    }
+    if (method === "PUT") {
+      const body = await readBody(request);
+      if (request.headers["if-none-match"] === "*" && objects.has(key)) {
+        response.writeHead(412).end();
+        return;
+      }
+      const etag = `"${createHash("md5").update(body).digest("hex")}"`;
+      objects.set(key, { body, etag });
+      response.writeHead(200, { etag }).end();
+      return;
+    }
+    if (method === "GET") {
+      const entry = objects.get(key);
+      if (entry === undefined) {
+        response.writeHead(404).end();
+        return;
+      }
+      response
+        .writeHead(200, { etag: entry.etag, "content-length": String(entry.body.byteLength) })
+        .end(entry.body);
+      return;
+    }
+    if (method === "DELETE") {
+      objects.delete(key);
+      response.writeHead(204).end();
+      return;
+    }
+    response.writeHead(405).end();
+  });
+  return { origin, objects };
+}
+
+/** 轻量 CubeSandbox 回环控制面：满足 Worker 沙箱配置探针，并统计创建调用次数。 */
+async function startLoopbackSandboxServer() {
+  let createCalls = 0;
+  const { origin } = await listenLoopback(async (request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (request.method === "GET" && (pathname === "/v2/sandboxes" || pathname === "/sandboxes")) {
+      response.writeHead(200, { "content-type": "application/json" }).end("[]");
+      return;
+    }
+    if (request.method === "POST" && pathname === "/sandboxes") {
+      createCalls += 1;
+      await readBody(request);
+      response.writeHead(500, { "content-type": "application/json" }).end('{"message":"unused"}');
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  return {
+    origin,
+    get createCalls() {
+      return createCalls;
+    },
+  };
+}
+
+interface RecordedModelCall {
+  readonly rawBody: string;
+  readonly stream: boolean;
+}
+
+/** 可控 OpenAI Chat Completions 回环代理：支持挂起指定请求的响应，用于确定性触发进程中断。 */
+async function startLoopbackModelServer() {
+  const calls: RecordedModelCall[] = [];
+  const heldResponses: ServerResponse[] = [];
+  let holdMarker: string | undefined;
+  let heldArrivalResolve: (() => void) | undefined;
+  let heldArrival = new Promise<void>((resolve) => {
+    heldArrivalResolve = resolve;
+  });
+  const replyByMarker = new Map<string, string>();
+
+  const writeSseReply = (response: ServerResponse, model: string, text: string) => {
+    const chunk1 = JSON.stringify({
+      id: "chatcmpl-takeover",
+      object: "chat.completion.chunk",
+      created: 1_764_000_000,
+      model,
+      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
+    });
+    const chunk2 = JSON.stringify({
+      id: "chatcmpl-takeover",
+      object: "chat.completion.chunk",
+      created: 1_764_000_000,
+      model,
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+    });
+    response.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache",
+      connection: "close",
+    });
+    response.end(`data: ${chunk1}\n\ndata: ${chunk2}\n\ndata: [DONE]\n\n`);
+  };
+
+  const { origin } = await listenLoopback(async (request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (request.method !== "POST" || !pathname.endsWith("/chat/completions")) {
+      response.writeHead(404).end();
+      return;
+    }
+    const rawBody = (await readBody(request)).toString("utf8");
+    const parsed = JSON.parse(rawBody) as { readonly model?: string; readonly stream?: boolean };
+    const model = parsed.model ?? "takeover-test-model";
+    const stream = parsed.stream !== false;
+    calls.push({ rawBody, stream });
+
+    if (holdMarker !== undefined && rawBody.includes(holdMarker)) {
+      heldResponses.push(response);
+      heldArrivalResolve?.();
+      return;
+    }
+
+    let replyText = "默认回复";
+    for (const [marker, text] of replyByMarker) {
+      if (rawBody.includes(marker)) {
+        replyText = text;
+        break;
+      }
+    }
+
+    if (stream) {
+      writeSseReply(response, model, replyText);
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        id: "chatcmpl-takeover-json",
+        object: "chat.completion",
+        created: 1_764_000_000,
+        model,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: replyText },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      }),
+    );
+  });
+
+  return {
+    baseUrl: `${origin}/v1`,
+    calls,
+    countMatching: (marker: string) => calls.filter((call) => call.rawBody.includes(marker)).length,
+    setReply: (marker: string, text: string) => {
+      replyByMarker.set(marker, text);
+    },
+    holdWhenMatching: (marker: string) => {
+      holdMarker = marker;
+      heldArrival = new Promise<void>((resolve) => {
+        heldArrivalResolve = resolve;
+      });
+      return heldArrival;
+    },
+    releaseHeldConnections: () => {
+      holdMarker = undefined;
+      while (heldResponses.length > 0) {
+        heldResponses.pop()?.destroy();
+      }
+    },
+  };
+}
+
+interface SpawnedWorker {
+  readonly pid: number;
+  readonly child: ChildProcess;
+  readonly logs: () => string;
+  killHard(): Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>;
+  stopGracefully(): Promise<{
+    readonly code: number | null;
+    readonly signal: NodeJS.Signals | null;
+  }>;
+}
+
+function spawnWorkerProcess(env: NodeJS.ProcessEnv): SpawnedWorker {
+  const output: string[] = [];
+  const ownProcessGroup = process.platform !== "win32";
+  const child = spawn(process.execPath, ["--import", "tsx", workerEntryPath], {
+    cwd: repositoryRoot,
+    env,
+    detached: ownProcessGroup,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const pid = child.pid;
+  if (pid === undefined) throw new Error("独立 Worker 子进程启动失败：缺少 PID");
+  child.stdout?.on("data", (chunk) => output.push(String(chunk)));
+  child.stderr?.on("data", (chunk) => output.push(String(chunk)));
+
+  let exitResult:
+    | { readonly code: number | null; readonly signal: NodeJS.Signals | null }
+    | undefined;
+  const exited = new Promise<{
+    readonly code: number | null;
+    readonly signal: NodeJS.Signals | null;
+  }>((resolve) => {
+    child.once("exit", (code, signal) => {
+      exitResult = { code, signal };
+      resolve(exitResult);
+    });
+  });
+
+  const waitForExit = async () => {
+    if (exitResult !== undefined) return exitResult;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        exited,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(resolve, 10_000, undefined);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const killProcessGroup = () => {
+    if (!ownProcessGroup) {
+      if (exitResult === undefined) child.kill("SIGKILL");
+      return;
+    }
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  };
+  let groupStopped = false;
+  const killHard = async () => {
+    if (!groupStopped) killProcessGroup();
+    try {
+      const result = await waitForExit();
+      if (result === undefined) throw new Error(`等待独立 Worker ${pid} 被 SIGKILL 后退出超时`);
+      groupStopped = true;
+      return result;
+    } finally {
+      if (!groupStopped) killProcessGroup();
+    }
+  };
+
+  const stopGracefully = async () => {
+    if (exitResult !== undefined) return exitResult;
+    child.kill("SIGTERM");
+    return (await waitForExit()) ?? (await killHard());
+  };
+
+  cleanups.push(async () => {
+    await killHard();
+  });
+
+  return {
+    pid,
+    child,
+    logs: () => output.join(""),
+    killHard,
+    stopGracefully,
+  };
+}
+
+async function createIsolatedWorkerDatabase() {
+  const bootstrap = process.env.DATABASE_BOOTSTRAP_URL;
+  if (!bootstrap) throw new Error("缺少 DATABASE_BOOTSTRAP_URL 测试管理连接");
+  const bootstrapUrl = new URL(bootstrap);
+  const suffix = randomBytes(6).toString("hex");
+  const database = `it_worker_tk_${suffix}`;
+  const schema = `worker_tk_${suffix}`;
+  const password = randomBytes(24).toString("hex");
+  const role = (name: string) => `it_wt_${name}_${suffix}`;
+  const roles = {
+    runtimeRole: role("runtime"),
+    migratorRole: role("migrator"),
+    skillPublisherRole: role("skill"),
+    workerCoordinatorRole: role("worker"),
+    teamCoordinatorRole: role("team"),
+    adminControlRole: role("admin"),
+    webhookDispatcherRole: role("webhook"),
+    trajectoryDirectoryRole: role("trajectory"),
+  } as const;
+
+  const cluster = createPostgresPool({ connectionString: bootstrap, maxConnections: 1 });
+  const pools: Pool[] = [];
+  let created = false;
+  cleanups.push(async () => {
+    try {
+      await Promise.all(pools.map((pool) => pool.end().catch(() => undefined)));
+      if (created) {
+        await cluster.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      }
+      await cluster.query(`DROP ROLE IF EXISTS "${evaluationRoleName(roles.runtimeRole)}"`);
+      for (const roleName of Object.values(roles)) {
+        await cluster.query(`DROP ROLE IF EXISTS "${roleName}"`);
+      }
+    } finally {
+      await cluster.end().catch(() => undefined);
+    }
+  });
+
+  const urlFor = (login?: string) => {
+    const url = new URL(bootstrapUrl);
+    url.pathname = `/${database}`;
+    if (login !== undefined) {
+      url.username = login;
+      url.password = password;
+    }
+    return url.href;
+  };
+
+  const openPool = (login?: string, maxConnections = 4) => {
+    const pool = createPostgresPool({ connectionString: urlFor(login), schema, maxConnections });
+    pools.push(pool);
+    return pool;
+  };
+
+  await cluster.query(`CREATE DATABASE "${database}"`);
+  created = true;
+  const admin = openPool(undefined, 4);
+  const roleOptions =
+    "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS";
+  await withTransaction(admin, async (client) => {
+    await client.query(
+      `REVOKE CONNECT, TEMPORARY ON DATABASE "${database}" FROM PUBLIC;
+       REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC`,
+    );
+    for (const roleName of Object.values(roles)) {
+      await client.query(
+        `CREATE ROLE "${roleName}" ${roleOptions} PASSWORD '${password}';
+         GRANT CONNECT ON DATABASE "${database}" TO "${roleName}"`,
+      );
+    }
+    await client.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    await bootstrapEvaluationRole(client, roles.runtimeRole);
+  });
+
+  const migrator = openPool(roles.migratorRole, 1);
+  await migrateUp(migrator, { ...roles, schema });
+  await migrator.end();
+
+  const runtime = openPool(roles.runtimeRole, 4);
+  const now = isoTimestamp("2026-12-01T12:00:00.000Z");
+  const user = createUser(userId(`user_tk_${suffix}`), now);
+  const personal = createPersonalTenant({
+    id: tenantId(`tenant_tk_${suffix}`),
+    ownerMembershipId: membershipId(`member_tk_${suffix}`),
+    owner: user,
+    createdAt: now,
+  });
+  await new PgCoreRepositories(runtime).tenants.createPersonal({
+    user,
+    tenant: personal.tenant,
+    membership: personal.ownerMembership,
+  });
+
+  const enqueueRun = async (label: string, inputText: string) => {
+    const thread = createThread({
+      id: threadId(`thread_${label}_${suffix}`),
+      tenant: personal.tenant,
+      user,
+      membership: personal.ownerMembership,
+      title: `接管测试-${label}`,
+      now,
+    });
+    const workspace = createWorkspace({
+      id: workspaceId(`ws_${label}_${suffix}`),
+      thread,
+      now,
+    });
+    const scope = { tenantId: personal.tenant.id, userId: user.id };
+    await new PgThreadCreation(runtime).createThread({
+      scope,
+      tenant: personal.tenant,
+      user,
+      membership: personal.ownerMembership,
+      thread,
+      workspace,
+      idempotency: {
+        key: `thread-${label}-${suffix}`,
+        requestHash: sha256Digest(createHash("sha256").update(thread.id).digest("hex")),
+      },
+    });
+    const run = createRun({ id: runId(`run_${label}_${suffix}`), thread, now });
+    await new PgRunDispatchCreation(runtime).createQueuedRun({
+      scope,
+      thread,
+      run,
+      idempotency: {
+        key: `run-${label}-${suffix}`,
+        requestHash: sha256Digest(createHash("sha256").update(run.id).digest("hex")),
+      },
+      inputText,
+    });
+    const executionScope: ExecutionScope = {
+      tenantId: personal.tenant.id,
+      threadId: thread.id,
+      runId: run.id,
+      rootRunId: run.id,
+      workspaceId: workspace.id,
+    };
+    return { thread, workspace, run, scope: executionScope };
+  };
+
+  const buildWorkerEnv = (input: {
+    readonly workerId: string;
+    readonly s3Origin: string;
+    readonly sandboxOrigin: string;
+    readonly modelBaseUrl: string;
+    readonly dispatchLeaseMs?: number;
+    readonly runLeaseMs?: number;
+  }): NodeJS.ProcessEnv => ({
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    TMPDIR: process.env.TMPDIR,
+    NODE_ENV: "development",
+    RUNTIME_ENV: "development",
+    DATABASE_URL: urlFor(roles.runtimeRole),
+    DATABASE_SCHEMA: schema,
+    DATABASE_RUNTIME_ROLE: roles.runtimeRole,
+    DATABASE_WORKER_COORDINATOR_URL: urlFor(roles.workerCoordinatorRole),
+    DATABASE_WORKER_COORDINATOR_ROLE: roles.workerCoordinatorRole,
+    S3_ENDPOINT: input.s3Origin,
+    S3_BUCKET: "worker-takeover-bucket",
+    S3_REGION: "us-east-1",
+    S3_ACCESS_KEY_ID: "takeover-s3-key",
+    S3_SECRET_ACCESS_KEY: "takeover-s3-secret",
+    S3_FORCE_PATH_STYLE: "true",
+    SANDBOX_DEFAULT_PROVIDER: "cube",
+    SANDBOX_ENABLED_PROVIDERS: "cube",
+    CUBESANDBOX_API_URL: input.sandboxOrigin,
+    CUBESANDBOX_TEMPLATE_ID: "takeover-template",
+    CUBESANDBOX_API_KEY: "takeover-sandbox-key",
+    CUBESANDBOX_SESSION_TTL_SECONDS: "3600",
+    THREAD_SANDBOX_LIFECYCLE_TIMEOUT_MS: "5000",
+    THREAD_SANDBOX_SESSION_REUSE_ENABLED: "true",
+    MODEL_BASE_URL: input.modelBaseUrl,
+    MODEL_API_KEY: "takeover-model-api-key-placeholder",
+    MODEL_CREDENTIAL_ENCRYPTION_KEY: "0".repeat(64),
+    MODEL_ID: "takeover-test-model",
+    MODEL_SUPPORTS_IMAGES: "false",
+    MODEL_CONTEXT_WINDOW: "32768",
+    MODEL_MAX_OUTPUT_TOKENS: "1024",
+    MODEL_WIRE_TRACE_ENABLED: "false",
+    MODEL_WIRE_TRACE_RETENTION_DAYS: "7",
+    MODEL_WIRE_TRACE_MAX_BYTES: "65536",
+    AGENT_WORKER_TENANT_ID: personal.tenant.id,
+    AGENT_WORKER_ID: input.workerId,
+    AGENT_WORKER_MAX_CONCURRENT_RUNS: "2",
+    AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT: "2",
+    AGENT_WORKER_POLL_INTERVAL_MS: "100",
+    AGENT_WORKER_DISPATCH_LEASE_MS: String(input.dispatchLeaseMs ?? 1_000),
+    AGENT_WORKER_RUN_LEASE_MS: String(input.runLeaseMs ?? 9_000),
+    AGENT_WORKER_RUN_TIMEOUT_MS: "60000",
+    DEV_AUTH_ENABLED: "true",
+    DEV_AUTH_USER_A_ID: user.id,
+    DEV_AUTH_USER_A_TENANT_ID: personal.tenant.id,
+    PROCESS_SHUTDOWN_TIMEOUT_MS: "5000",
+  });
+
+  return { admin, runtime, tenantId: personal.tenant.id, enqueueRun, buildWorkerEnv };
+}
+
+describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 真实子进程）", () => {
+  it("独立 Worker 进程领取 dispatch 后、副作用开始前被 SIGKILL，另一独立 Worker 进程接管同一 Run 并完成", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const s3 = await startLoopbackS3Server();
+    const sandbox = await startLoopbackSandboxServer();
+    const model = await startLoopbackModelServer();
+    model.setReply("TAKEOVER_COMPLETE_MARKER", "独立进程接管完成");
+
+    const job = await env.enqueueRun("complete", "请处理 TAKEOVER_COMPLETE_MARKER 任务");
+
+    // 持有 workspaces 行锁，让 Worker 1 完成 run_dispatch_outbox 领取后阻塞在 Attempt claim 前，
+    // 从而在不依赖固定 sleep 的前提下精确于副作用开始前中断 Worker 1。
+    const barrier = await env.admin.connect();
+    let oldClaim: PgClaimedRunDispatch;
+    let worker1Pid: number;
+    try {
+      await barrier.query("BEGIN");
+      await barrier.query("SELECT id FROM workspaces WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [
+        job.scope.tenantId,
+        job.scope.workspaceId,
+      ]);
+
+      const worker1 = spawnWorkerProcess(
+        env.buildWorkerEnv({
+          workerId: "worker-proc-1",
+          s3Origin: s3.origin,
+          sandboxOrigin: sandbox.origin,
+          modelBaseUrl: model.baseUrl,
+          dispatchLeaseMs: 1_000,
+        }),
+      );
+      worker1Pid = worker1.pid;
+      expect(worker1Pid).not.toBe(process.pid);
+
+      const claimedRow = await waitUntil(
+        "Worker 1 领取 run_dispatch_outbox",
+        async () => {
+          if (worker1.child.exitCode !== null) {
+            throw new FatalWaitError(
+              `Worker 1 提前退出（code=${worker1.child.exitCode}）：${worker1.logs()}`,
+            );
+          }
+          const res = await env.admin.query<{
+            readonly outbox_id: string;
+            readonly generation: string;
+            readonly claim_token: string;
+            readonly claimed_by: string;
+          }>(
+            `SELECT outbox_id, generation::text, claim_token, claimed_by
+                 FROM run_dispatch_outbox
+                WHERE tenant_id=$1 AND run_id=$2 AND state='claimed' AND claimed_by='worker-proc-1'`,
+            [job.scope.tenantId, job.scope.runId],
+          );
+          return res.rows[0];
+        },
+        20_000,
+      );
+      oldClaim = {
+        outboxId: claimedRow.outbox_id,
+        generation: Number(claimedRow.generation),
+        claimToken: claimedRow.claim_token,
+        scope: job.scope,
+      };
+      expect(model.countMatching("TAKEOVER_COMPLETE_MARKER")).toBe(0);
+      expect(
+        (
+          await env.admin.query(
+            "SELECT 1 FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2",
+            [job.scope.tenantId, job.scope.runId],
+          )
+        ).rowCount,
+      ).toBe(0);
+
+      const killed = await worker1.killHard();
+      expect(killed.signal).toBe("SIGKILL");
+      await barrier.query("COMMIT");
+    } catch (error) {
+      await barrier.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      barrier.release();
+    }
+
+    // 启动全新的独立 Worker 进程 2，等待 Worker 1 的 1s 真实数据库 dispatch 租约过期并接管完成同一 Run；
+    // Worker 2 使用 10s dispatchLeaseMs，确保在 Run 完成后仍在自身租约内完成 terminal ack。
+    const worker2 = spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId: "worker-proc-2",
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: model.baseUrl,
+        dispatchLeaseMs: 10_000,
+      }),
+    );
+    expect(worker2.pid).not.toBe(worker1Pid);
+    expect(worker2.pid).not.toBe(process.pid);
+
+    await waitUntil(
+      "Worker 2 接管 Run 并完成为 succeeded",
+      async () => {
+        if (worker2.child.exitCode !== null) {
+          throw new FatalWaitError(
+            `Worker 2 提前退出（code=${worker2.child.exitCode}）：${worker2.logs()}`,
+          );
+        }
+        const res = await env.admin.query<{ readonly status: string }>(
+          "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2",
+          [job.scope.tenantId, job.scope.runId],
+        );
+        return res.rows[0]?.status === "succeeded" ? true : undefined;
+      },
+      25_000,
+    );
+
+    // 等待 outbox 确认终结。
+    const finalOutbox = await waitUntil("outbox 终结为 dispatched/terminal", async () => {
+      const res = await env.admin.query<{
+        readonly state: string;
+        readonly generation: string;
+        readonly last_error_code: string | null;
+      }>(
+        `SELECT state, generation::text, last_error_code
+             FROM run_dispatch_outbox
+            WHERE tenant_id=$1 AND run_id=$2`,
+        [job.scope.tenantId, job.scope.runId],
+      );
+      return res.rows[0]?.state === "dispatched" ? res.rows[0] : undefined;
+    });
+    expect(Number(finalOutbox.generation)).toBeGreaterThan(oldClaim.generation);
+    expect(finalOutbox.last_error_code).toBe("terminal");
+
+    // 核对模型恰好调用一次，且 Attempt 由 Worker 2 执行完成。
+    expect(model.countMatching("TAKEOVER_COMPLETE_MARKER")).toBe(1);
+    expect(sandbox.createCalls).toBe(0);
+    const claims = await env.admin.query<{
+      readonly worker_id: string;
+      readonly released_at: Date | null;
+    }>("SELECT worker_id, released_at FROM run_claims WHERE tenant_id=$1 AND run_id=$2", [
+      job.scope.tenantId,
+      job.scope.runId,
+    ]);
+    expect(claims.rows).toHaveLength(1);
+    expect(claims.rows[0]?.worker_id).toBe("worker-proc-2");
+    expect(claims.rows[0]?.released_at).toBeInstanceOf(Date);
+
+    // 用 Worker 1 的旧 dispatch claim token 迟到 ack 必须是安全 no-op，不能回退 outbox 状态。
+    await new PgRunDispatchOutbox(env.runtime).acknowledge({
+      claim: oldClaim,
+      outcome: "defer",
+      retryAfterMilliseconds: 1_000,
+    });
+    expect(
+      (
+        await env.admin.query(
+          "SELECT state, last_error_code FROM run_dispatch_outbox WHERE tenant_id=$1 AND run_id=$2",
+          [job.scope.tenantId, job.scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ state: "dispatched", last_error_code: "terminal" }]);
+
+    // 核对回复正文已持久化在运行事件中。
+    const events = await env.admin.query<{ readonly payload: unknown }>(
+      `SELECT event.payload
+           FROM run_events event
+           JOIN execution_attempts attempt
+             ON attempt.tenant_id=event.tenant_id AND attempt.attempt_id=event.attempt_id
+          WHERE attempt.tenant_id=$1 AND attempt.run_id=$2
+          ORDER BY event.sequence`,
+      [job.scope.tenantId, job.scope.runId],
+    );
+    expect(JSON.stringify(events.rows)).toContain("独立进程接管完成");
+
+    const shutdown = await worker2.stopGracefully();
+    expect(shutdown.code).toBe(0);
+  }, 45_000);
+
+  it("独立 Worker 进程在模型远端请求发出后、确认前被 SIGKILL，另一独立 Worker 进程收敛且不重发副作用、旧 fence 失效并完成下一条 dispatch", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const s3 = await startLoopbackS3Server();
+    const sandbox = await startLoopbackSandboxServer();
+    const model = await startLoopbackModelServer();
+    const runAArrived = model.holdWhenMatching("RUN_A_REMOTE_START");
+    model.setReply("RUN_B_NEXT_DISPATCH", "下一条任务成功");
+
+    const runA = await env.enqueueRun("remote_a", "执行 RUN_A_REMOTE_START 远端调用");
+
+    const worker1 = spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId: "worker-crash-1",
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: model.baseUrl,
+        dispatchLeaseMs: 1_000,
+        runLeaseMs: 9_000,
+      }),
+    );
+
+    // 等待 Worker 1 真正发出模型 HTTP 请求并挂起在可控代理处。
+    await Promise.race([
+      runAArrived,
+      waitUntil(
+        "检测 Worker 1 是否异常提前退出",
+        async () => {
+          if (worker1.child.exitCode !== null) {
+            throw new FatalWaitError(
+              `Worker 1 提前退出（code=${worker1.child.exitCode}）：${worker1.logs()}`,
+            );
+          }
+          return undefined;
+        },
+        20_000,
+      ),
+    ]);
+
+    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    const inFlightAttempt = (
+      await env.admin.query<{
+        readonly attempt_id: string;
+        readonly status: string;
+        readonly stage: string;
+        readonly version: string;
+      }>(
+        `SELECT attempt_id, status, stage, version::text
+             FROM execution_attempts
+            WHERE tenant_id=$1 AND run_id=$2`,
+        [runA.scope.tenantId, runA.scope.runId],
+      )
+    ).rows[0];
+    if (inFlightAttempt === undefined) throw new Error("缺少在途 execution_attempts 行");
+    expect(inFlightAttempt.status).toBe("running");
+    expect(inFlightAttempt.stage).toBe("model_execution_started");
+
+    const inFlightClaim = (
+      await env.admin.query<{
+        readonly worker_id: string;
+        readonly claim_token: string;
+        readonly claim_epoch: string;
+        readonly workspace_lease_epoch: string;
+        readonly expires_at: Date;
+      }>(
+        `SELECT worker_id, claim_token, claim_epoch::text, workspace_lease_epoch::text, expires_at
+             FROM run_claims
+            WHERE tenant_id=$1 AND attempt_id=$2`,
+        [runA.scope.tenantId, inFlightAttempt.attempt_id],
+      )
+    ).rows[0];
+    if (inFlightClaim === undefined) throw new Error("缺少在途 run_claims 行");
+    expect(inFlightClaim.worker_id).toBe("worker-crash-1");
+
+    const inFlightOutbox = (
+      await env.admin.query<{
+        readonly outbox_id: string;
+        readonly generation: string;
+        readonly claim_token: string;
+      }>(
+        `SELECT outbox_id, generation::text, claim_token
+             FROM run_dispatch_outbox
+            WHERE tenant_id=$1 AND run_id=$2`,
+        [runA.scope.tenantId, runA.scope.runId],
+      )
+    ).rows[0];
+    if (inFlightOutbox === undefined) throw new Error("缺少在途 run_dispatch_outbox 行");
+
+    const claimExpiresAt = isoTimestamp(inFlightClaim.expires_at.toISOString());
+    const staleFence: ExecutionFence = {
+      scope: runA.scope,
+      runClaim: {
+        token: inFlightClaim.claim_token,
+        epoch: Number(inFlightClaim.claim_epoch),
+        expiresAt: claimExpiresAt,
+      },
+      workspaceLease: {
+        rootRunId: runA.scope.rootRunId,
+        epoch: Number(inFlightClaim.workspace_lease_epoch),
+        expiresAt: claimExpiresAt,
+      },
+    };
+    const staleOutboxClaim: PgClaimedRunDispatch = {
+      outboxId: inFlightOutbox.outbox_id,
+      generation: Number(inFlightOutbox.generation),
+      claimToken: inFlightOutbox.claim_token,
+      scope: runA.scope,
+    };
+
+    // 在模型应答与持久确认前直接 SIGKILL 中断 Worker 1。
+    try {
+      const killed = await worker1.killHard();
+      expect(killed.signal).toBe("SIGKILL");
+    } finally {
+      model.releaseHeldConnections();
+    }
+
+    // 启动独立进程 Worker 2，不改写数据库时钟，等待真实 9s run lease 自然过期并由 Worker 2 收敛。
+    const worker2 = spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId: "worker-takeover-2",
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: model.baseUrl,
+        dispatchLeaseMs: 10_000,
+        runLeaseMs: 9_000,
+      }),
+    );
+    expect(worker2.pid).not.toBe(worker1.pid);
+
+    await waitUntil(
+      "Worker 2 在真实租约过期后将 Run A 收敛为 recovery_required",
+      async () => {
+        if (worker2.child.exitCode !== null) {
+          throw new FatalWaitError(
+            `Worker 2 提前退出（code=${worker2.child.exitCode}）：${worker2.logs()}`,
+          );
+        }
+        const res = await env.admin.query<{
+          readonly status: string;
+          readonly released_at: Date | null;
+        }>(
+          `SELECT attempt.status, claim.released_at
+               FROM execution_attempts attempt
+               JOIN run_claims claim
+                 ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
+              WHERE attempt.tenant_id=$1 AND attempt.run_id=$2`,
+          [runA.scope.tenantId, runA.scope.runId],
+        );
+        const row = res.rows[0];
+        return row?.status === "recovery_required" && row.released_at !== null ? row : undefined;
+      },
+      30_000,
+    );
+
+    // 核心不变量：远端模型副作用绝不重发（仍恰好 1 次），且没有第二个 Attempt。
+    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT status, finished_at FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2",
+          [runA.scope.tenantId, runA.scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ status: "recovery_required", finished_at: expect.any(Date) }]);
+    expect(
+      (
+        await env.admin.query("SELECT status FROM runs WHERE tenant_id=$1 AND id=$2", [
+          runA.scope.tenantId,
+          runA.scope.runId,
+        ])
+      ).rows,
+    ).toEqual([{ status: "running" }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM workspace_write_leases WHERE tenant_id=$1 AND workspace_id=$2",
+          [runA.scope.tenantId, runA.scope.workspaceId],
+        )
+      ).rowCount,
+    ).toBe(0);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM sandbox_lifecycle_effects WHERE tenant_id=$1 AND run_id=$2",
+          [runA.scope.tenantId, runA.scope.runId],
+        )
+      ).rowCount,
+    ).toBe(0);
+    await waitUntil("Run A outbox 收敛为 dispatched", async () => {
+      const res = await env.admin.query<{ readonly state: string }>(
+        "SELECT state FROM run_dispatch_outbox WHERE tenant_id=$1 AND run_id=$2",
+        [runA.scope.tenantId, runA.scope.runId],
+      );
+      return res.rows[0]?.state === "dispatched" ? true : undefined;
+    });
+
+    // Worker 1 的旧 fence / claim token 全部失效（续租与 mutation 均被拒绝，旧 outbox ack 为 no-op）。
+    const persistence = new PgExecutionPersistence(env.runtime);
+    const renew = await persistence.inspectAndRenew({
+      fence: staleFence,
+      leaseDurationMs: 9_000,
+    });
+    expect(renew.outcome).toBe("fence_lost");
+    const unsigned: Omit<RuntimeMutation, "commandDigest"> = {
+      schemaVersion: 1,
+      idempotencyKey: `${inFlightAttempt.attempt_id}/late-worker1-write`,
+      fence: staleFence,
+      expectedAttemptVersion: Number(inFlightAttempt.version),
+      nextAttemptStatus: "running",
+      events: [],
+      outbox: [],
+    };
+    const lateWrite = await persistence.mutate({
+      ...unsigned,
+      commandDigest: runtimeMutationDigest(unsigned),
+    });
+    expect(lateWrite.outcome).toBe("fence_lost");
+    await new PgRunDispatchOutbox(env.runtime).acknowledge({
+      claim: staleOutboxClaim,
+      outcome: "defer",
+      retryAfterMilliseconds: 1_000,
+    });
+    expect(
+      (
+        await env.admin.query(
+          "SELECT state FROM run_dispatch_outbox WHERE tenant_id=$1 AND run_id=$2",
+          [runA.scope.tenantId, runA.scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ state: "dispatched" }]);
+
+    // 验证接管后的同一 Worker 2 进程继续正常领取并完成下一条 dispatch（Run B）。
+    const runB = await env.enqueueRun("next_b", "执行 RUN_B_NEXT_DISPATCH 任务");
+    await waitUntil(
+      "Worker 2 完成下一条 dispatch（Run B）",
+      async () => {
+        const res = await env.admin.query<{ readonly status: string }>(
+          "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2",
+          [runB.scope.tenantId, runB.scope.runId],
+        );
+        return res.rows[0]?.status === "succeeded" ? true : undefined;
+      },
+      20_000,
+    );
+    expect(model.countMatching("RUN_B_NEXT_DISPATCH")).toBe(1);
+    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    expect(
+      (
+        await env.admin.query<{ readonly worker_id: string }>(
+          "SELECT worker_id FROM run_claims WHERE tenant_id=$1 AND run_id=$2",
+          [runB.scope.tenantId, runB.scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ worker_id: "worker-takeover-2" }]);
+
+    const shutdown = await worker2.stopGracefully();
+    expect(shutdown.code).toBe(0);
+  }, 60_000);
+});

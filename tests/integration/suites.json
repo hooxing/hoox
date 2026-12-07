@@ -168,6 +168,16 @@
       ]
     },
     {
+      "id": "postgres-worker-takeover",
+      "job": "m4-development-blackbox",
+      "files": [
+        {
+          "file": "postgres-worker-takeover.integration.test.ts",
+          "minPassed": 2
+        }
+      ]
+    },
+    {
       "id": "postgres-run-worker",
       "job": "m4-development-blackbox",
       "files": [
@@ -183,7 +193,27 @@
       "files": [
         {
           "file": "postgres-installation.integration.test.ts",
-          "minPassed": 5
+          "minPassed": 7
+        }
+      ]
+    },
+    {
+      "id": "postgres-legacy-upgrade",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-legacy-upgrade.integration.test.ts",
+          "minPassed": 3
+        }
+      ]
+    },
+    {
+      "id": "postgres-control-concurrency",
+      "job": "postgres-integration",
+      "files": [
+        {
+          "file": "postgres-control-concurrency.integration.test.ts",
+          "minPassed": 3
         }
       ]
     },

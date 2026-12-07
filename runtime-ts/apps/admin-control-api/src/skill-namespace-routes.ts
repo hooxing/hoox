@@ -16,6 +16,7 @@ import {
 } from "@hoox/protocol";
 import { Type, type Static } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { AdminControlApiFailure } from "./admin-control-api-failure.js";
 
 const strict = { additionalProperties: false } as const;
 const NamespaceParams = Type.Object(
@@ -69,6 +70,7 @@ export function registerSkillNamespaceRoutes(
 ): void {
   void app.register(async (routes) => {
     routes.setErrorHandler(async (error, request, reply) => {
+      if (error instanceof AdminControlApiFailure) throw error;
       const outcomeUnknown = isSkillPortOutcomeUnknown(error);
       const status = outcomeUnknown ? 500 : routeStatus(error);
       // 只记录状态码与请求编号，不记录请求体、用户 ID 或底层依赖的错误文本。

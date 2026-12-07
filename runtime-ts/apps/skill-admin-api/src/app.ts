@@ -60,11 +60,13 @@ export interface SkillAdminApiRouteDependencies {
 
 interface SkillAdminApiRouteOptions {
   readonly bodyLimitBytes?: number;
+  readonly shouldDelegateError?: (error: unknown) => boolean;
 }
 
 /**
  * 将 Skill 发布路由注册到任意管理 Fastify 实例。路由级错误处理与正文上限保持封装，
  * 使统一后台进程能够复用发布能力而不继承独立 listener、JWT 或 TLS 配置。
+ * 宿主可用 shouldDelegateError 将自己抛出的错误交回父级处理器。
  */
 export function registerSkillAdminApiRoutes(
   app: FastifyInstance,
@@ -80,6 +82,7 @@ export function registerSkillAdminApiRoutes(
       void reply.header("x-request-id", String(request.id));
     });
     routes.setErrorHandler(async (error, request, reply) => {
+      if (options.shouldDelegateError?.(error)) throw error;
       await sendFailure(error, request, reply);
     });
 

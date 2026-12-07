@@ -427,6 +427,18 @@ describe("Agent Worker 进程入口", () => {
     ).toMatchObject({ sessionTtlSeconds: 1_800 });
   });
 
+  it("Worker 入口在装配前拒绝 99ms，接受 100ms 轮询间隔", async () => {
+    const environment = { ...productionEnvironment(), AGENT_WORKER_POLL_INTERVAL_MS: "99" };
+    await expect(startWorkerProcess({ environment })).rejects.toMatchObject({
+      name: "EnvironmentConfigurationError",
+      issues: [{ code: "INVALID", key: "AGENT_WORKER_POLL_INTERVAL_MS" }],
+    });
+    expect(
+      parseWorkerProcessEnvironment({ ...environment, AGENT_WORKER_POLL_INTERVAL_MS: "100" }).worker
+        .pollIntervalMs,
+    ).toBe(100);
+  });
+
   it("并发上限从部署配置解析并提供稳定默认值", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).worker).toMatchObject({
       maxConcurrentRuns: 20,
@@ -633,7 +645,7 @@ describe("Agent Worker 进程入口", () => {
   });
 
   it.each([240_000, 0])(
-    "production 请求诊断开启、心跳剩余 %d ms 时均可启动消费",
+    "production 以 100ms 轮询、开启请求诊断、心跳剩余 %d ms 时均可装配并启动消费",
     async (freshForMs) => {
       using heartbeat = vi
         .spyOn(PgSchedulerRetentionHealth.prototype, "freshForMs")

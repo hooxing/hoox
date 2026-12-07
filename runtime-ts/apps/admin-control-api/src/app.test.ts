@@ -640,9 +640,7 @@ describe("后台控制 API", () => {
   it("控制面访问只为本人产品会话返回本人资料，不返回其他用户资料", async () => {
     const resolveRole = vi.fn(async () => "operator");
     const resolveActor = vi.fn(async (userId: string) =>
-      userId === "user_admin"
-        ? { displayName: "管理员本人", email: "admin@example.invalid" }
-        : undefined,
+      userId === "user_admin" ? { displayName: "管理员本人" } : undefined,
     );
     const { app } = fixture(undefined, undefined, undefined, { resolveRole, resolveActor });
     const sessionResponse = await app.inject({
@@ -651,7 +649,7 @@ describe("后台控制 API", () => {
     });
     expect(sessionResponse.json().data).toEqual({
       allowed: true,
-      actor: { displayName: "管理员本人", email: "admin@example.invalid" },
+      actor: { displayName: "管理员本人" },
     });
     expect(resolveActor).toHaveBeenCalledWith("user_admin");
 

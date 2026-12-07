@@ -113,6 +113,10 @@ export class PgIdentityConfigurationRepository implements IdentityConfigurationR
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        // 同一操作人的同键请求必须先串行读取回执，再竞争配置版本；事务结束前不能复用该键。
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [
+          `hoox:identity-auth-command:${JSON.stringify([input.actorUserId, input.idempotencyKey])}`,
+        ]);
         const command = await client.query<{ readonly request_digest: string }>(
           `SELECT request_digest FROM identity_auth_commands
             WHERE actor_user_id=$1 AND idempotency_key=$2`,

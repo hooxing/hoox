@@ -106,6 +106,7 @@ import {
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { AdminControlApiFailure, type FailureKind } from "./admin-control-api-failure.js";
 import { registerAgentDefinitionRoutes } from "./agent-definition-routes.js";
 import {
   type IndependentEvaluationAdminPort,
@@ -169,9 +170,7 @@ export interface AdminControlApiDependencies {
   readonly control: ControlServiceContract;
   readonly controlAccess?: {
     resolveRole(userId: string): Promise<string | undefined>;
-    resolveActor?(
-      userId: string,
-    ): Promise<{ readonly displayName: string; readonly email: string } | undefined>;
+    resolveActor?(userId: string): Promise<{ readonly displayName: string } | undefined>;
   };
   readonly demoReleaseId?: string;
   readonly accessTokens?: PgAdminAccessTokenRepository;
@@ -713,7 +712,11 @@ export function createAdminControlApiApp(
   );
   registerProviderActions(app, dependencies, "model_provider", "model-providers");
   registerProviderActions(app, dependencies, "memory_provider", "memory-providers");
-  registerSkillAdminApiRoutes(app, { auth: dependencies.auth, ...dependencies.skills });
+  registerSkillAdminApiRoutes(
+    app,
+    { auth: dependencies.auth, ...dependencies.skills },
+    { shouldDelegateError: (error) => error instanceof AdminControlApiFailure },
+  );
   if (dependencies.skillNamespaces !== undefined) {
     registerSkillNamespaceRoutes(app, {
       auth: dependencies.auth,
@@ -974,24 +977,6 @@ function identityDto(configuration: import("@hoox/identity").IdentityConfigurati
     ...(configuration.updatedBy === undefined ? {} : { updatedBy: configuration.updatedBy }),
   };
 }
-type FailureKind =
-  | "bad_request"
-  | "unsupported_media_type"
-  | "unauthorized"
-  | "forbidden"
-  | "not_found"
-  | "conflict"
-  | "agent_bound_to_user_app"
-  | "dependency_unavailable"
-  | "transaction_outcome_unknown"
-  | "internal";
-
-class AdminControlApiFailure extends Error {
-  constructor(readonly kind: FailureKind) {
-    super(kind);
-  }
-}
-
 function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   if (error instanceof UserAppFeatureSettingsError) {
     if (error.kind === "forbidden") return "forbidden";

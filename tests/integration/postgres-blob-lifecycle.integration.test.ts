@@ -1604,7 +1604,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
         operationId,
         referenceId: `ref-${operationId}`,
       }),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     const readback = await repository.reserve({
       scope: scopeA,
       staged: staging,
@@ -1629,7 +1629,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     } as const;
     await expect(
       repositoryWithOneLostCommitResponse().startPromotion(startInput),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     const started = await repository.startPromotion(startInput);
     expect(started).toMatchObject({ status: "started" });
 
@@ -1660,7 +1660,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     } as const;
     await expect(
       repositoryWithOneLostCommitResponse().provePromotionNotCopied(proofInput),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await repository.provePromotionNotCopied(proofInput)).toMatchObject({
       status: "proven_not_copied",
     });
@@ -1676,7 +1676,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     const copyInput = { scope: scopeA, execution: copyClaim.execution } as const;
     await expect(
       repositoryWithOneLostCommitResponse().markPromotionCopyIssued(copyInput),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await repository.markPromotionCopyIssued(copyInput)).toMatchObject({ status: "marked" });
 
     const deletionOperation = `loss-delete-${unique}`;
@@ -1724,7 +1724,7 @@ describe("PostgreSQL stable blob 生命周期", () => {
     } as const;
     await expect(
       repositoryWithOneLostCommitResponse().beginDeletion(deletionInput),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await repository.beginDeletion(deletionInput)).toMatchObject({ status: "started" });
   });
 

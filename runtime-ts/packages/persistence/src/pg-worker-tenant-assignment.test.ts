@@ -251,10 +251,11 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
     }
 
     const client = new ListenerClient();
-    const listener = new PgWorkerDispatchWakeListener(
-      { connect: async () => client } as unknown as Pool,
-      100,
+    const pool = { connect: async () => client } as unknown as Pool;
+    expect(() => new PgWorkerDispatchWakeListener(pool, 99)).toThrow(
+      new TypeError("Worker dispatch 监听重连间隔无效"),
     );
+    const listener = new PgWorkerDispatchWakeListener(pool, 100);
     const wake = vi.fn();
     listener.start(wake);
     await vi.waitFor(() =>

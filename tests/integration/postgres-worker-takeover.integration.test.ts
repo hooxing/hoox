@@ -47,10 +47,15 @@ const workerEntryPath = fileURLToPath(
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
+  const errors: unknown[] = [];
   while (cleanups.length > 0) {
-    const cleanup = cleanups.pop();
-    if (cleanup !== undefined) await cleanup();
+    try {
+      await cleanups.pop()?.();
+    } catch (error) {
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw new AggregateError(errors, "独立 Worker 测试资源清理失败");
 });
 
 class FatalWaitError extends Error {}
@@ -96,19 +101,24 @@ async function listenLoopback(
       response.end();
     });
   });
-  await new Promise<void>((resolve, reject) =>
-    server.once("error", reject).listen(0, "127.0.0.1", resolve),
-  );
-  cleanups.push(
-    () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections?.();
-        server.close(() => resolve());
-      }),
-  );
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("无法分配回环端口");
-  return { server, origin: `http://127.0.0.1:${address.port}` };
+  const close = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  let registered = false;
+  try {
+    await new Promise<void>((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("无法分配回环端口");
+    cleanups.push(close);
+    registered = true;
+    return { server, origin: `http://127.0.0.1:${address.port}` };
+  } finally {
+    if (!registered) await close();
+  }
 }
 
 /** 轻量内存 S3 回环服务：满足 Worker 启动 readiness 与轨迹/Blob 持久化需求。 */
@@ -309,12 +319,15 @@ interface SpawnedWorker {
 
 function spawnWorkerProcess(env: NodeJS.ProcessEnv): SpawnedWorker {
   const output: string[] = [];
+  const ownProcessGroup = process.platform !== "win32";
   const child = spawn(process.execPath, ["--import", "tsx", workerEntryPath], {
     cwd: repositoryRoot,
     env,
+    detached: ownProcessGroup,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (child.pid === undefined) throw new Error("独立 Worker 子进程启动失败：缺少 PID");
+  const pid = child.pid;
+  if (pid === undefined) throw new Error("独立 Worker 子进程启动失败：缺少 PID");
   child.stdout?.on("data", (chunk) => output.push(String(chunk)));
   child.stderr?.on("data", (chunk) => output.push(String(chunk)));
 
@@ -331,24 +344,49 @@ function spawnWorkerProcess(env: NodeJS.ProcessEnv): SpawnedWorker {
     });
   });
 
-  const killHard = async () => {
+  const waitForExit = async () => {
     if (exitResult !== undefined) return exitResult;
-    child.kill("SIGKILL");
-    return await exited;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        exited,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(resolve, 10_000, undefined);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const killProcessGroup = () => {
+    if (!ownProcessGroup) {
+      if (exitResult === undefined) child.kill("SIGKILL");
+      return;
+    }
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  };
+  let groupStopped = false;
+  const killHard = async () => {
+    if (!groupStopped) killProcessGroup();
+    try {
+      const result = await waitForExit();
+      if (result === undefined) throw new Error(`等待独立 Worker ${pid} 被 SIGKILL 后退出超时`);
+      groupStopped = true;
+      return result;
+    } finally {
+      if (!groupStopped) killProcessGroup();
+    }
   };
 
   const stopGracefully = async () => {
     if (exitResult !== undefined) return exitResult;
     child.kill("SIGTERM");
-    const result = await Promise.race([
-      exited,
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 10_000)),
-    ]);
-    if (result === "timeout") {
-      child.kill("SIGKILL");
-      return await exited;
-    }
-    return result;
+    return (await waitForExit()) ?? (await killHard());
   };
 
   cleanups.push(async () => {
@@ -356,7 +394,7 @@ function spawnWorkerProcess(env: NodeJS.ProcessEnv): SpawnedWorker {
   });
 
   return {
-    pid: child.pid,
+    pid,
     child,
     logs: () => output.join(""),
     killHard,
@@ -849,9 +887,12 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     };
 
     // 在模型应答与持久确认前直接 SIGKILL 中断 Worker 1。
-    const killed = await worker1.killHard();
-    expect(killed.signal).toBe("SIGKILL");
-    model.releaseHeldConnections();
+    try {
+      const killed = await worker1.killHard();
+      expect(killed.signal).toBe("SIGKILL");
+    } finally {
+      model.releaseHeldConnections();
+    }
 
     // 启动独立进程 Worker 2，不改写数据库时钟，等待真实 9s run lease 自然过期并由 Worker 2 收敛。
     const worker2 = spawnWorkerProcess(

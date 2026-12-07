@@ -86,6 +86,8 @@ export function createEmbeddedIdentityAuthService(input: {
   const resolve = async (retryCustomDiscovery = false) => {
     const persisted = await input.configurations.read(input.secret);
     const configuration = persisted?.configuration ?? emptyIdentityConfiguration();
+    // 并发读取可能逆序完成；旧快照不能触发发现或替换已生效的认证实例。
+    if (cached !== undefined && cached.versionToken > configuration.versionToken) return cached;
     if (cached?.versionToken === configuration.versionToken) {
       const current = cached;
       if (!retryCustomDiscovery || current.retryDiscoveryAt === undefined) return current;

@@ -193,7 +193,7 @@
       "files": [
         {
           "file": "postgres-installation.integration.test.ts",
-          "minPassed": 6
+          "minPassed": 7
         }
       ]
     },

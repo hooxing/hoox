@@ -249,7 +249,6 @@ function createIsolationHarness() {
     resolveRole: vi.fn(async () => creatorRole),
     resolveActor: vi.fn(async () => ({
       displayName: "管理员",
-      email: "admin@example.invalid",
     })),
   };
 
@@ -546,10 +545,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
     ];
     for (const request of skillRequests) {
       const response = await harness.app.inject({ ...request, headers });
-      // 根 preHandler 抛出 AdminControlApiFailure("forbidden")，但 Skill 子插件的封装
-      // setErrorHandler 未识别该类型，当前返回 500 INTERNAL（请求已被安全拒绝）。
-      expect(response.statusCode, `${request.method} ${request.url}: ${response.body}`).toBe(500);
-      expect(response.json().error.code).toBe("INTERNAL");
+      expect(response.statusCode, `${request.method} ${request.url}: ${response.body}`).toBe(403);
+      expect(response.json().error.code).toBe("FORBIDDEN");
     }
     expect(harness.authenticate).toHaveBeenCalledTimes(skillRequests.length);
     expect(harness.authenticate.mock.calls).toEqual(
@@ -595,10 +592,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
     ];
     for (const request of namespaceRequests) {
       const response = await harness.app.inject({ ...request, headers });
-      // 根 preHandler 抛出 AdminControlApiFailure("forbidden")，命名空间子插件的封装
-      // setErrorHandler 未识别该类型，当前返回 500 INTERNAL（请求已被安全拒绝）。
-      expect(response.statusCode, `${request.method} ${request.url}: ${response.body}`).toBe(500);
-      expect(response.json().error.code).toBe("INTERNAL");
+      expect(response.statusCode, `${request.method} ${request.url}: ${response.body}`).toBe(403);
+      expect(response.json().error.code).toBe("FORBIDDEN");
     }
     expect(harness.authenticate).toHaveBeenCalledTimes(namespaceRequests.length);
     expect(harness.authenticate.mock.calls).toEqual(
@@ -635,12 +630,14 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
         headers: { authorization: `Bearer ${FULL_TOKEN}` },
       });
       expect(skillResponse.statusCode).toBe(404);
+      expect(skillResponse.json().error.code).toBe("NOT_FOUND");
       const namespaceResponse = await standalone.inject({
         method: "GET",
         url: "/v1/admin/control/skill-namespaces",
         headers: { authorization: `Bearer ${FULL_TOKEN}` },
       });
       expect(namespaceResponse.statusCode).toBe(401);
+      expect(namespaceResponse.json().error.code).toBe("UNAUTHORIZED");
       expect(harness.authenticate.mock.calls).toEqual([
         [FULL_TOKEN, "UNKNOWN UNKNOWN"],
         [FULL_TOKEN, "UNKNOWN UNKNOWN"],
@@ -722,76 +719,43 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
   });
 
   it("格式无效或未命中的管理令牌跨三类路由均拒绝、不回退且不触发业务写入", async () => {
-    const malformedHeader = {
-      authorization: `Bearer ${MALFORMED_TOKENS[0]}`,
-      "idempotency-key": "idem-malformed",
+    const importRequest = {
+      method: "POST" as const,
+      url: "/v1/admin/control/agent-definitions/import",
+      payload: { yaml: sampleYaml, dryRun: false },
     };
-    expect(
-      (
-        await harness.app.inject({
-          method: "POST",
-          url: "/v1/admin/control/agent-definitions/import",
-          headers: malformedHeader,
-          payload: { yaml: sampleYaml, dryRun: false },
-        })
-      ).statusCode,
-    ).toBe(401);
-    expect(
-      (
-        await harness.app.inject({
-          method: "POST",
-          url: "/v1/admin/skill-submissions",
-          headers: malformedHeader,
-          payload: sampleSubmissionBody,
-        })
-      ).statusCode,
-    ).toBe(500);
-    expect(
-      (
-        await harness.app.inject({
-          method: "POST",
-          url: "/v1/admin/control/skill-namespaces",
-          headers: malformedHeader,
-          payload: { namespace: "acme" },
-        })
-      ).statusCode,
-    ).toBe(500);
-    expect(harness.authenticate).not.toHaveBeenCalled();
-    expect(harness.finishUse).not.toHaveBeenCalled();
-    expect(harness.fallback.resolve).not.toHaveBeenCalled();
-
-    const unknownHeader = {
-      authorization: `Bearer ${UNKNOWN_TOKEN}`,
-      "idempotency-key": "idem-unknown",
-    };
-    expect(
-      (
-        await harness.app.inject({
-          method: "POST",
-          url: "/v1/admin/control/agent-definitions/import",
-          headers: unknownHeader,
-          payload: { yaml: sampleYaml, dryRun: false },
-        })
-      ).statusCode,
-    ).toBe(401);
-    expect(
-      (
-        await harness.app.inject({
-          method: "GET",
-          url: "/v1/admin/skill-submissions",
-          headers: unknownHeader,
-        })
-      ).statusCode,
-    ).toBe(500);
-    expect(
-      (
-        await harness.app.inject({
-          method: "GET",
-          url: "/v1/admin/control/skill-namespaces",
-          headers: unknownHeader,
-        })
-      ).statusCode,
-    ).toBe(500);
+    const requests = [
+      importRequest,
+      {
+        method: "POST" as const,
+        url: "/v1/admin/skill-submissions",
+        payload: sampleSubmissionBody,
+      },
+      {
+        method: "POST" as const,
+        url: "/v1/admin/control/skill-namespaces",
+        payload: { namespace: "acme" },
+      },
+    ];
+    const lookupRequests = [
+      importRequest,
+      { method: "GET" as const, url: "/v1/admin/skill-submissions" },
+      { method: "GET" as const, url: "/v1/admin/control/skill-namespaces" },
+    ];
+    for (const [token, matrix] of [
+      [MALFORMED_TOKENS[0], requests],
+      [UNKNOWN_TOKEN, lookupRequests],
+    ] as const) {
+      for (const request of matrix) {
+        const response = await harness.app.inject({
+          ...request,
+          headers: { authorization: `Bearer ${token}`, "idempotency-key": "idem-invalid" },
+        });
+        expect(response.statusCode, request.url).toBe(401);
+        expect(response.json().error.code).toBe("UNAUTHORIZED");
+      }
+      if (token === MALFORMED_TOKENS[0]) expect(harness.authenticate).not.toHaveBeenCalled();
+    }
     expect(harness.authenticate).toHaveBeenCalledTimes(3);
     expect(harness.finishUse).not.toHaveBeenCalled();
     expect(harness.fallback.resolve).not.toHaveBeenCalled();
@@ -813,7 +777,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       headers,
       payload: { yaml: sampleYaml, dryRun: false },
     });
-    expect(allowedWrite.statusCode).toBeGreaterThanOrEqual(500);
+    expect(allowedWrite.statusCode).toBe(503);
+    expect(allowedWrite.json().error.code).toBe("DEPENDENCY_UNAVAILABLE");
     expect(harness.agents.createDraft).not.toHaveBeenCalled();
 
     const deniedControl = await harness.app.inject({
@@ -821,7 +786,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       url: "/v1/admin/control/access",
       headers,
     });
-    expect(deniedControl.statusCode).toBeGreaterThanOrEqual(500);
+    expect(deniedControl.statusCode).toBe(503);
+    expect(deniedControl.json().error.code).toBe("DEPENDENCY_UNAVAILABLE");
 
     const skillWrite = await harness.app.inject({
       method: "POST",
@@ -829,7 +795,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       headers,
       payload: sampleSubmissionBody,
     });
-    expect(skillWrite.statusCode).toBeGreaterThanOrEqual(500);
+    expect(skillWrite.statusCode).toBe(500);
+    expect(skillWrite.json().error.code).toBe("INTERNAL");
     expect(harness.publications.create).not.toHaveBeenCalled();
 
     const namespaceWrite = await harness.app.inject({
@@ -838,7 +805,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       headers,
       payload: { namespace: "acme" },
     });
-    expect(namespaceWrite.statusCode).toBeGreaterThanOrEqual(500);
+    expect(namespaceWrite.statusCode).toBe(500);
+    expect(namespaceWrite.json().error.code).toBe("INTERNAL");
     expect(harness.skillNamespaces.createNamespace).not.toHaveBeenCalled();
     expect(harness.fallback.resolve).not.toHaveBeenCalled();
 
@@ -850,7 +818,8 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       url: "/v1/admin/control/agent-definitions",
       headers,
     });
-    expect(authFail.statusCode).toBeGreaterThanOrEqual(500);
+    expect(authFail.statusCode).toBe(503);
+    expect(authFail.json().error.code).toBe("DEPENDENCY_UNAVAILABLE");
     expect(harness.agents.listDefinitions).not.toHaveBeenCalled();
     expect(harness.finishUse).not.toHaveBeenCalled();
     expect(harness.fallback.resolve).not.toHaveBeenCalled();

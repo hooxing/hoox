@@ -332,9 +332,6 @@ describe("真实 PostgreSQL OIDC 配置与用户端 Agent 绑定并发不变量"
     );
     expect(commands.rows.map((row) => row.idempotency_key)).toEqual(["oidc-init-v1", winnerKey]);
 
-    // 同一操作员以相同 idempotencyKey + requestDigest 并发提交 v2→v3 时，
-    // 因命令表检查先于单例行锁，后进入者看到 version_token=3 返回 conflict 而非 replayed；
-    // 随后顺序重放返回 replayed，且只写入一条 v3 审计。
     const sameKeyRequest = {
       actorUserId: "user_admin_a",
       expectedVersionToken: 2,
@@ -352,12 +349,50 @@ describe("真实 PostgreSQL OIDC 配置与用户端 Agent 绑定并发不变量"
       2,
       () => Promise.all([repoA.save(sameKeyRequest), repoB.save(sameKeyRequest)]),
     );
-    expect([sameA, sameB].sort()).toEqual(["conflict", "saved"]);
+    expect([sameA, sameB].sort()).toEqual(["replayed", "saved"]);
     expect(await repoA.save(sameKeyRequest)).toBe("replayed");
     const auditCountV3 = await env.admin.query<{ readonly count: string }>(
       "SELECT count(*)::text AS count FROM identity_auth_audits WHERE version_token=3",
     );
     expect(auditCountV3.rows[0]?.count).toBe("1");
+    expect(
+      (
+        await env.admin.query(
+          "SELECT request_digest, response FROM identity_auth_commands WHERE actor_user_id=$1 AND idempotency_key=$2",
+          [sameKeyRequest.actorUserId, sameKeyRequest.idempotencyKey],
+        )
+      ).rows,
+    ).toEqual([{ request_digest: sameKeyRequest.requestDigest, response: { versionToken: 3 } }]);
+
+    const divergentA = {
+      ...sameKeyRequest,
+      expectedVersionToken: 3,
+      idempotencyKey: "oidc-same-key-v4",
+      requestDigest: sha256Digest("d".repeat(64)),
+      configuration: buildOidcConfig(4, "delta"),
+    };
+    const divergentB = {
+      ...divergentA,
+      requestDigest: sha256Digest("e".repeat(64)),
+      configuration: buildOidcConfig(4, "epsilon"),
+    };
+    const [resultA, resultB] = await withRowLockBarrier(
+      env.admin,
+      "SELECT version_token FROM identity_auth_configuration WHERE singleton='global' FOR UPDATE",
+      [],
+      2,
+      () => Promise.all([repoA.save(divergentA), repoB.save(divergentB)]),
+    );
+    expect([resultA, resultB].sort()).toEqual(["conflict", "saved"]);
+    const savedRequest = resultA === "saved" ? divergentA : divergentB;
+    expect(
+      (
+        await env.admin.query(
+          "SELECT request_digest, response FROM identity_auth_commands WHERE actor_user_id=$1 AND idempotency_key=$2",
+          [savedRequest.actorUserId, savedRequest.idempotencyKey],
+        )
+      ).rows,
+    ).toEqual([{ request_digest: savedRequest.requestDigest, response: { versionToken: 4 } }]);
   });
 
   it("两个管理员并发使用同一 generation 改绑不同 Agent：恰好一个成功、无重复审计，且老对话归属与快照一致", async () => {

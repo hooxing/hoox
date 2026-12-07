@@ -1,6 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { isoTimestamp } from "@hoox/domain";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  type AdminControlApiDependencies,
+  createAdminControlApiApp,
+} from "../../runtime-ts/apps/admin-control-api/src/app.js";
+import { createAdminSessionAuthResolver } from "../../runtime-ts/apps/admin-control-api/src/session-auth.js";
 import { type ApiDependencies, createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createLocalAccountAuthService } from "../../runtime-ts/apps/api/src/local-account-auth.js";
 import {
@@ -8,6 +13,8 @@ import {
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
 import { PgInstallationRepository } from "../../runtime-ts/packages/persistence/src/pg-installation.js";
 import { PgLocalAccountRepository } from "../../runtime-ts/packages/persistence/src/pg-local-account.js";
 import {
@@ -26,6 +33,7 @@ interface IsolatedSetupDatabase {
   readonly schema: string;
   readonly admin: Pool;
   readonly runtime: Pool;
+  readonly control: Pool;
   readonly installation: PgInstallationRepository;
   createRuntimePool(maxConnections?: number): Pool;
   close(): Promise<void>;
@@ -142,6 +150,7 @@ async function createIsolatedSetupDatabase(): Promise<IsolatedSetupDatabase> {
     admin,
     runtime,
     installation: new PgInstallationRepository(runtime),
+    control: openPool(roles.adminControlRole, 1),
     createRuntimePool: (maxConnections = 1) => openPool(roles.runtimeRole, maxConnections),
     close,
   };
@@ -401,6 +410,57 @@ describe("真实 PostgreSQL 首次管理员初始化（独立临时 hoox_setup_ 
       platform_skill_operators: 1,
     });
     expect(afterReopen.administratorUserId).toBe(adminId);
+  });
+
+  it("受限 Admin Control 角色可为真实管理员会话返回资料，但不能读取邮箱", async () => {
+    const env = await createIsolatedSetupDatabase();
+    const identity = await startInstallationHttpServer(env.runtime, SETUP_TOKEN);
+    try {
+      const installed = await fetch(`${identity.origin}/v1/installation/administrator`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hoox-setup-token": SETUP_TOKEN },
+        body: JSON.stringify({
+          displayName: "会话管理员",
+          email: "session-admin@example.invalid",
+          password: "installation-test-password",
+        }),
+      });
+      expect(installed.status).toBe(200);
+      const session = (await readEnvelope<{ accessToken: string }>(installed)).data;
+      if (session === undefined) throw new Error("缺少初始化会话");
+      const repository = new PgAdminControlRepository(
+        env.control,
+        new ModelProviderCredentialCipher(randomBytes(32).toString("hex")),
+      );
+      const control = createAdminControlApiApp(
+        {
+          auth: createAdminSessionAuthResolver(identity.origin),
+          controlAccess: repository,
+          control: {} as AdminControlApiDependencies["control"],
+          identity: {} as AdminControlApiDependencies["identity"],
+          modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+          skills: {} as AdminControlApiDependencies["skills"],
+          readiness: { async probe() {} },
+        },
+        { logger: false },
+      );
+      try {
+        const access = await control.inject({
+          method: "GET",
+          url: "/v1/admin/control/access",
+          headers: { authorization: `Bearer ${session.accessToken}` },
+        });
+        expect(access.statusCode).toBe(200);
+        expect(access.json().data).toEqual({ allowed: true, actor: { displayName: "会话管理员" } });
+        await expect(env.control.query("SELECT email FROM user_accounts")).rejects.toMatchObject({
+          code: "42501",
+        });
+      } finally {
+        await control.close();
+      }
+    } finally {
+      await identity.app.close();
+    }
   });
 
   it("正式 HTTP 入口并发初始化只提交一个管理员，败方返回 409 且无账号、Tenant 或 Session 残留", async () => {

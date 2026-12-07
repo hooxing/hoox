@@ -430,11 +430,8 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       content: { ...legacyAgentContent, description: "升级后新增草稿" },
     });
     expect(updatedRevision.createdByDisplayName).toBe("历史运营");
-    // PgAdminControlRepository.resolveActor 当前查询 user_accounts.email，而 Admin Control 白名单
-    // 仅授予 user_id/display_name/status/better_auth_user_id 列级 SELECT，因此以 42501 拒绝。
-    await expect(controlRepo.resolveActor("user_legacy_admin")).rejects.toMatchObject({
-      name: "PersistenceError",
-      cause: { code: "42501" },
+    await expect(controlRepo.resolveActor("user_legacy_admin")).resolves.toEqual({
+      displayName: "历史管理员",
     });
     await expect(
       agentRepo.createDraftRevision({

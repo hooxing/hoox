@@ -550,7 +550,7 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
       expectedIssuer: "https://idp-v2-replaced.example.invalid",
     },
   ])(
-    "挂起的旧版本配置读取晚于$label完成后，后续登录与回调仍绑定最新版本",
+    "挂起的旧版本配置读取晚于$label完成后，只构建最新版本的认证实例",
     async ({ v2, expectedStatus, expectedEnabled, expectedIssuer }) => {
       const v1 = oidcConfiguration(1);
       const staleRead = createDeferred<{
@@ -611,7 +611,13 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
 
       // 放行迟到的 v1 读取。
       staleRead.resolve({ configuration: v1, secrets: { providerSecrets: {} } });
-      await slowRequest;
+      const slowResponse = await slowRequest;
+      expect(slowResponse.status).toBe(expectedStatus);
+      expect(await slowResponse.json()).toMatchObject({
+        versionToken: 2,
+        enabled: expectedEnabled,
+        issuerUrl: expectedIssuer,
+      });
 
       // 后续登录、回调与公开配置不得继续停留在旧版本 v1。
       const afterLogin = await customSignIn(service);
@@ -631,8 +637,7 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
         path: "/api/auth/callback/custom",
       });
       expect((await service.publicConfiguration()).versionToken).toBe(2);
-      // 仅按 versionToken === 命中缓存时，迟到的 v1 读取会回退 cached，迫使下一次请求重建 v2。
-      expect(createdVersions).toEqual([2, 1, 2]);
+      expect(createdVersions).toEqual([2]);
     },
   );
 });

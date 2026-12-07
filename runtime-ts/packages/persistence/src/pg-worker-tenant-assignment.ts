@@ -4,6 +4,10 @@ import { mapPersistenceError } from "./errors.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 const maximumLeaseMilliseconds = 300_000;
+export const WORKER_DISPATCH_POLL_INTERVAL_BOUNDS = Object.freeze({
+  minimum: 100,
+  maximum: 60_000,
+});
 export const WORKER_DISPATCH_WAKE_CHANNEL = "hoox_worker_dispatch";
 
 function workerIdentity(value: string): string {
@@ -305,8 +309,8 @@ export class PgWorkerDispatchWakeListener {
   ) {
     if (
       !Number.isSafeInteger(retryIntervalMs) ||
-      retryIntervalMs < 100 ||
-      retryIntervalMs > 60_000
+      retryIntervalMs < WORKER_DISPATCH_POLL_INTERVAL_BOUNDS.minimum ||
+      retryIntervalMs > WORKER_DISPATCH_POLL_INTERVAL_BOUNDS.maximum
     ) {
       throw new TypeError("Worker dispatch 监听重连间隔无效");
     }

@@ -385,9 +385,7 @@ export class PgAdminControlRepository
     private readonly legacyModelApiKey?: string,
   ) {}
 
-  async resolveActor(
-    userId: string,
-  ): Promise<{ readonly displayName: string; readonly email: string } | undefined> {
+  async resolveActor(userId: string): Promise<{ readonly displayName: string } | undefined> {
     try {
       return await withControlTransaction(
         this.pool,
@@ -395,12 +393,9 @@ export class PgAdminControlRepository
         async (client) => {
           const result = await client.query<{
             readonly display_name: string;
-            readonly email: string;
-          }>(`SELECT display_name,email FROM user_accounts WHERE user_id=$1`, [userId]);
+          }>(`SELECT display_name FROM user_accounts WHERE user_id=$1`, [userId]);
           const row = result.rows[0];
-          return row === undefined
-            ? undefined
-            : { displayName: row.display_name, email: row.email };
+          return row === undefined ? undefined : { displayName: row.display_name };
         },
         { readOnly: true },
       );

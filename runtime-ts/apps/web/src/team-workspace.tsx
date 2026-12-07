@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Link2,
   Lock,
@@ -18,6 +20,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -129,44 +132,95 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+const TEAM_SIDEBAR_EXPANDED_KEY_PREFIX = "hoox.team-sidebar-expanded.v1:";
+
+export type TeamSidebarExpandPreference = "expanded" | "collapsed";
+
+function teamSidebarExpandStorageKey(userId: string, teamId: string): string {
+  return `${TEAM_SIDEBAR_EXPANDED_KEY_PREFIX}${encodeURIComponent(userId)}:${encodeURIComponent(teamId)}`;
+}
+
+/** 读取指定用户在指定团队下的侧栏展开偏好；未手动操作或存储不可用时返回 undefined，交由默认规则决定。 */
+export function readTeamSidebarExpandPreference(
+  userId: string,
+  teamId: string,
+  storage: Storage | undefined = typeof window !== "undefined" ? window.localStorage : undefined,
+): TeamSidebarExpandPreference | undefined {
+  if (!userId || !teamId || storage === undefined) return undefined;
+  try {
+    const raw = storage.getItem(teamSidebarExpandStorageKey(userId, teamId));
+    return raw === "expanded" || raw === "collapsed" ? raw : undefined;
+  } catch {
+    // 浏览器禁用或限制 localStorage 时退化为默认折叠规则，不中断侧栏交互。
+    return undefined;
+  }
+}
+
+/** 按用户与团队维度记录侧栏手动展开/折叠状态，刷新及重新登录后保持。 */
+export function writeTeamSidebarExpandPreference(
+  userId: string,
+  teamId: string,
+  preference: TeamSidebarExpandPreference,
+  storage: Storage | undefined = typeof window !== "undefined" ? window.localStorage : undefined,
+): void {
+  if (!userId || !teamId || storage === undefined) return;
+  try {
+    storage.setItem(teamSidebarExpandStorageKey(userId, teamId), preference);
+  } catch {
+    // 浏览器禁用或配额不足时保留当前会话内的内存展开态，不中断侧栏交互。
+  }
+}
+
 /**
- * 侧栏当前团队区块：按定稿约束不在侧栏展开「我的团队」列表，
- * 团队列表与切换统一收口在侧栏底部的用户名栏（账号菜单）中，此处只展示当前团队的对话。
+ * 侧栏当前团队区块：默认折叠为单行轻量小条，展开后展示当前团队对话与团队设置入口；
+ * 团队列表与切换统一收口在侧栏底部的用户名栏（账号菜单）中。
  */
 export function TeamSidebarSection({
   team,
   taskCount,
+  expanded,
+  onToggleExpanded,
   onOpenSettings,
   onNewTeamThread,
   children,
 }: {
   readonly team: TeamSummary;
   readonly taskCount: number;
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
   readonly onOpenSettings: () => void;
   readonly onNewTeamThread: () => void;
   readonly children?: ReactNode;
 }) {
+  const panelId = useId();
   return (
-    <section className="team-sidebar-section" aria-label={`当前团队：${team.displayName}`}>
+    <section
+      className={`team-sidebar-section${expanded ? " is-expanded" : ""}`}
+      aria-label={`当前团队：${team.displayName}`}
+    >
       <div className="team-sidebar-header">
-        <div className="team-sidebar-identity">
-          <span className="team-monogram" aria-hidden="true">
+        <button
+          type="button"
+          className="team-sidebar-toggle"
+          aria-expanded={expanded}
+          aria-controls={expanded ? panelId : undefined}
+          aria-label={`${team.displayName}，${taskCount} 个团队对话`}
+          onClick={onToggleExpanded}
+        >
+          <span className="team-monogram is-sm" aria-hidden="true">
             {teamMonogram(team.displayName)}
           </span>
-          <div className="team-sidebar-copy">
-            <strong title={team.displayName}>{team.displayName}</strong>
-          </div>
-        </div>
+          <strong className="team-sidebar-name" title={team.displayName}>
+            {team.displayName}
+          </strong>
+          <span className="team-sidebar-count" aria-hidden="true">
+            {taskCount}
+          </span>
+          <span className="team-sidebar-chevron" aria-hidden="true">
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </span>
+        </button>
         <div className="team-sidebar-actions">
-          <button
-            type="button"
-            className="team-icon-btn"
-            title="团队设置"
-            aria-label={`打开「${team.displayName}」团队设置`}
-            onClick={onOpenSettings}
-          >
-            <Settings size={15} />
-          </button>
           <button
             type="button"
             className="team-icon-btn"
@@ -178,11 +232,23 @@ export function TeamSidebarSection({
           </button>
         </div>
       </div>
-      <div className="team-task-heading">
-        <span>团队对话</span>
-        <span>{taskCount}</span>
-      </div>
-      <div className="team-task-list">{children}</div>
+      {expanded && (
+        <div id={panelId} className="team-sidebar-body">
+          <div className="team-task-heading">
+            <span>团队对话</span>
+            <button
+              type="button"
+              className="team-icon-btn is-sm"
+              title="团队设置"
+              aria-label={`打开「${team.displayName}」团队设置`}
+              onClick={onOpenSettings}
+            >
+              <Settings size={14} />
+            </button>
+          </div>
+          <div className="team-task-list">{children}</div>
+        </div>
+      )}
     </section>
   );
 }

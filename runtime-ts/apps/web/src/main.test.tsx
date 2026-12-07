@@ -965,6 +965,12 @@ describe("Agent 工作台恢复接入", () => {
     );
     expect(personalNavigation?.textContent).toContain("会话 personal_task");
 
+    // 团队对话区块默认折叠成小条，点击小条后展开展示团队对话列表
+    const teamToggle = container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");
+    expect(teamToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('nav[aria-label="团队对话列表"]')).toBeNull();
+    await act(async () => teamToggle?.click());
+
     const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队对话列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
     expect(container.querySelectorAll(".thread-heading")[0]?.textContent).toContain("个人任务");
@@ -1108,6 +1114,8 @@ describe("Agent 工作台恢复接入", () => {
     const { container } = mount(apiClient);
     await settle();
 
+    const teamToggle = container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");
+    await act(async () => teamToggle?.click());
     const teamNavigation = container.querySelector<HTMLElement>('nav[aria-label="团队对话列表"]');
     expect(teamNavigation?.textContent).toContain("会话 team_task");
 
@@ -1119,7 +1127,9 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () => create?.click());
     await settle();
 
-    expect(teamNavigation?.textContent).toContain("会话 team_task");
+    expect(
+      container.querySelector<HTMLElement>('nav[aria-label="团队对话列表"]')?.textContent,
+    ).toContain("会话 team_task");
   });
 
   it("打开账号菜单自动同步团队目录，清除已经退出或解散的活动 Tenant", async () => {
@@ -1154,6 +1164,9 @@ describe("Agent 工作台恢复接入", () => {
     const { container } = mount(apiClient);
     await settle();
 
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click(),
+    );
     await act(async () =>
       container
         .querySelector<HTMLElement>('nav[aria-label="团队对话列表"]')
@@ -2071,7 +2084,10 @@ describe("Agent 工作台恢复接入", () => {
       );
       expect(container.textContent).not.toContain("法务合规顾问");
 
-      // 团队对话列表直接展示当前团队的归档标识，但无 Agent 名称
+      // 团队对话列表默认折叠，展开后直接展示当前团队的归档标识，但无 Agent 名称
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click(),
+      );
       const teamThreadRow = container.querySelector(".team-task-list .thread");
       expect(teamThreadRow?.querySelector(".thread-meta")?.textContent).toBe("已归档");
     } finally {
@@ -2412,5 +2428,218 @@ describe("Agent 工作台恢复接入", () => {
     expect(tenantHeaderAtListThreads.length).toBeGreaterThan(0);
     expect(tenantHeaderAtListThreads[0]).toBeUndefined();
     expect(setTenantId).not.toHaveBeenCalledWith("team_east");
+  });
+
+  it("侧栏团队区块默认折叠，折叠态可直接新建对话，展开/折叠偏好按用户与团队持久化", async () => {
+    const teamEast: TeamSummary = {
+      id: "team_east",
+      displayName: "华东渠道运营部",
+      role: "owner",
+      joinedAt: "2026-10-12T08:00:00.000Z",
+    };
+    const teamSouth: TeamSummary = {
+      id: "team_south",
+      displayName: "华南零售拓展组",
+      role: "member",
+      joinedAt: "2026-11-01T08:00:00.000Z",
+    };
+    const setTenantId = vi.fn();
+    const makeWorkspaceApi = () =>
+      apiFixture({
+        setTenantId,
+        listTeams: vi.fn(async () => [teamEast, teamSouth]),
+        listThreadsForTenant: vi.fn(async (teamId?: string) => {
+          if (teamId === teamEast.id) return [thread("east_thread")];
+          if (teamId === teamSouth.id) return [thread("south_thread_1"), thread("south_thread_2")];
+          return [thread("personal_thread")];
+        }),
+        createTeam: vi.fn(async () => teamEast),
+        listTeamMembers: vi.fn(async () => []),
+        changeTeamMemberRole: vi.fn(async () => {
+          throw new Error("本测试不修改角色");
+        }),
+        removeTeamMember: vi.fn(async () => undefined),
+        dissolveTeam: vi.fn(async () => undefined),
+        loginAccount: vi.fn(async () => developmentSession),
+      });
+
+    const first = mount(makeWorkspaceApi());
+    await settle();
+
+    // 默认折叠成一行小条：显示团队名、对话数与 + 按钮，不显示团队对话列表
+    const toggle = () => first.container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(first.container.querySelector(".team-sidebar-name")?.textContent).toBe("华东渠道运营部");
+    expect(first.container.querySelector(".team-sidebar-count")?.textContent).toBe("1");
+    expect(first.container.querySelector('nav[aria-label="团队对话列表"]')).toBeNull();
+
+    // 折叠态直接点击 + 按钮发起团队对话，无需先展开
+    await act(async () => {
+      first.container
+        .querySelector<HTMLButtonElement>('button[aria-label="在「华东渠道运营部」新建对话"]')
+        ?.click();
+    });
+    await settle();
+    expect(setTenantId).toHaveBeenLastCalledWith(teamEast.id);
+    expect(first.container.textContent).toContain("当前将在「华东渠道运营部」中创建新会话");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+    // 点击小条展开华东团队
+    await act(async () => toggle()?.click());
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(first.container.querySelector('nav[aria-label="团队对话列表"]')?.textContent).toContain(
+      "会话 east_thread",
+    );
+
+    // 切换到华南团队：尚未手动操作过，遵循默认折叠规则
+    await act(async () => {
+      first.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click();
+    });
+    const southTeamBtn = Array.from(
+      first.container.querySelectorAll<HTMLButtonElement>(".account-menu-team-list button"),
+    ).find((btn) => btn.textContent?.includes("华南零售拓展组"));
+    await act(async () => southTeamBtn?.click());
+    await settle();
+    expect(first.container.querySelector(".team-sidebar-name")?.textContent).toBe("华南零售拓展组");
+    expect(first.container.querySelector(".team-sidebar-count")?.textContent).toBe("2");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+    // 切回华东团队：记住此前手动展开状态
+    await act(async () => {
+      first.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click();
+    });
+    const eastTeamBtn = Array.from(
+      first.container.querySelectorAll<HTMLButtonElement>(".account-menu-team-list button"),
+    ).find((btn) => btn.textContent?.includes("华东渠道运营部"));
+    await act(async () => eastTeamBtn?.click());
+    await settle();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+
+    // 退出并重新登录同一账号（同时验证刷新与重新登录后的持久化）
+    await act(async () => {
+      first.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click();
+    });
+    const signOutBtn = Array.from(
+      first.container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent?.includes("退出登录"));
+    await act(async () => signOutBtn?.click());
+    await settle();
+    act(() => first.root.unmount());
+
+    persistAccountSession(window.localStorage, developmentSession);
+    const second = mount(makeWorkspaceApi());
+    await settle();
+    expect(
+      second.container
+        .querySelector<HTMLButtonElement>(".team-sidebar-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    // 手动折叠后刷新仍保持折叠
+    await act(async () => {
+      second.container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click();
+    });
+    expect(
+      second.container
+        .querySelector<HTMLButtonElement>(".team-sidebar-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    act(() => second.root.unmount());
+
+    const third = mount(makeWorkspaceApi());
+    await settle();
+    expect(
+      third.container
+        .querySelector<HTMLButtonElement>(".team-sidebar-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    act(() => third.root.unmount());
+
+    // 另一用户登录不受前一用户偏好影响
+    persistAccountSession(window.localStorage, {
+      accessToken: "dev-user-b",
+      expiresAt: "2099-12-31T23:59:59.000Z",
+      profile: {
+        id: "dev-user-b",
+        displayName: "另一成员",
+        email: "dev-user-b@local.hoox",
+      },
+    });
+    const fourth = mount(makeWorkspaceApi());
+    await settle();
+    expect(
+      fourth.container
+        .querySelector<HTMLButtonElement>(".team-sidebar-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("当前打开该团队对话且无手动偏好时自动展开，手动折叠后持续保持折叠", async () => {
+    const teamEast: TeamSummary = {
+      id: "team_east",
+      displayName: "华东渠道运营部",
+      role: "owner",
+      joinedAt: "2026-10-12T08:00:00.000Z",
+    };
+    const personalThread = thread("personal_origin");
+    const forkedTeamThread = thread("team_forked");
+    const apiClient = apiFixture({
+      listTeams: vi.fn(async () => [teamEast]),
+      listThreadsForTenant: vi.fn(async (teamId?: string) =>
+        teamId === teamEast.id ? [forkedTeamThread] : [personalThread],
+      ),
+      forkThread: vi.fn(async () => forkedTeamThread),
+      createTeam: vi.fn(async () => teamEast),
+      listTeamMembers: vi.fn(async () => []),
+      changeTeamMemberRole: vi.fn(async () => {
+        throw new Error("本测试不修改角色");
+      }),
+      removeTeamMember: vi.fn(async () => undefined),
+      dissolveTeam: vi.fn(async () => undefined),
+    });
+
+    const { container } = mount(apiClient);
+    await settle();
+
+    const toggle = () => container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");
+    // 初始停留在个人任务，未手动操作过团队区块 -> 默认折叠
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+    // 发布当前个人任务到团队，立即进入该团队对话 -> 命中例外规则自动展开
+    const publishBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("发布到团队"),
+    );
+    expect(publishBtn).toBeDefined();
+    await act(async () => publishBtn?.click());
+    await settle();
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      container.querySelector('nav[aria-label="团队对话列表"] .thread.selected')?.textContent,
+    ).toContain("会话 team_forked");
+
+    // 未手动操作时切回个人任务 -> 回到默认折叠态
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'nav[aria-label="个人任务列表"] button[aria-label="会话 personal_origin"]',
+        )
+        ?.click();
+    });
+    await settle();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+
+    // 再次进入团队对话并手动折叠 -> 记住折叠状态，即便仍在团队对话中也不反弹展开
+    const publishBtnAgain = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent?.includes("发布到团队"));
+    expect(publishBtnAgain).toBeDefined();
+    await act(async () => publishBtnAgain?.click());
+    await settle();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => toggle()?.click());
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('nav[aria-label="团队对话列表"]')).toBeNull();
   });
 });

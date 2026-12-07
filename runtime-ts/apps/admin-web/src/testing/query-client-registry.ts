@@ -29,7 +29,8 @@ export function trackQueryClients<T extends { QueryClient: typeof QueryClient }>
 // 结算以「连续 QUIET_TICKS 个调度轮次没有进行中的 Query」为就绪信号，而不是固定轮数；
 // 页面存在长期轮询（refetchInterval），因此不能等「全部空闲」，只等待本次调用开始时可见的请求。
 // 超时预算只累计「等待请求结束」所花的时间，不计入 jsdom 渲染耗时，避免负载下渲染慢而提前结束；
-// 轮次上限保证循环必然终止。预算耗尽后即返回，不抛错：仍在等待的请求由用例断言决定结果。
+// 轮次上限保证循环必然终止。预算耗尽后会静默返回、不抛错，因此紧跟其后的负向断言不能单独作为
+// 就绪证据——必须在负向断言前用 waitForAssertion 等到明确的正向可见状态或请求完成信号。
 // 有意挂起的请求应在用例中用 deferred 显式控制，而不是依赖这里的超时。
 const SETTLE_TIMEOUT_MS = 1_000;
 const POLL_INTERVAL_MS = 5;

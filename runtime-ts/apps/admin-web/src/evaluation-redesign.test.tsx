@@ -18,6 +18,7 @@ import {
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { button, enter, render, settle, trackQueryClient } from "./testing/admin-component.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const timestamp = "2026-11-29T18:00:00.000Z";
 
@@ -1229,6 +1230,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
     // 展开历史批次表也不把原始 revisionId 放进主文本
     act(() => button(root, "历史批次 (2)").click());
+    await waitForAssertion(() => expect(button(root, "收起历史批次")).toBeTruthy());
     await settle();
     expect(root.textContent).not.toContain("rev_published");
     expect(root.textContent).not.toContain("rev_draft");

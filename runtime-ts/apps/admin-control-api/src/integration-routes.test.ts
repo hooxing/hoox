@@ -1,8 +1,8 @@
 import { userId } from "@hoox/domain";
 import { IntegrationAdminError } from "@hoox/persistence/admin";
 import type { validateExternalHttpsTarget } from "@hoox/tool-router";
-import Fastify from "fastify";
-import { describe, expect, it, vi } from "vitest";
+import Fastify, { type FastifyInstance, type InjectOptions } from "fastify";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createAdminControlApiApp, type AdminControlApiDependencies } from "./app.js";
 import { registerIntegrationRoutes, type IntegrationAdminPort } from "./integration-routes.js";
 
@@ -24,23 +24,62 @@ function repository() {
   };
 }
 
+let activeIntegrations: ReturnType<typeof repository> | undefined;
+let sharedApp: FastifyInstance | undefined;
+
+afterAll(async () => {
+  await sharedApp?.close();
+  sharedApp = undefined;
+  activeIntegrations = undefined;
+});
+
 function appFixture() {
   const integrations = repository();
-  const app = createAdminControlApiApp({
-    integrations,
-    auth: {
-      async resolve(input) {
-        return input.authorization === "Bearer administrator"
-          ? { userId: userId("admin_test") }
-          : undefined;
+  if (sharedApp === undefined) {
+    const delegated = new Proxy({} as IntegrationAdminPort, {
+      get(_target, property) {
+        return (...args: unknown[]) => {
+          if (activeIntegrations === undefined) {
+            throw new Error("共享集成路由测试实例在活跃 inject 之外访问了仓储");
+          }
+          const method = Reflect.get(activeIntegrations, property, activeIntegrations);
+          if (typeof method !== "function") {
+            throw new TypeError(`共享集成仓储缺少方法：${String(property)}`);
+          }
+          return Reflect.apply(method, activeIntegrations, args);
+        };
       },
+    });
+    sharedApp = createAdminControlApiApp({
+      integrations: delegated,
+      auth: {
+        async resolve(input) {
+          return input.authorization === "Bearer administrator"
+            ? { userId: userId("admin_test") }
+            : undefined;
+        },
+      },
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+  }
+  const instance = sharedApp;
+  const app = {
+    async inject(options: InjectOptions | string) {
+      activeIntegrations = integrations;
+      try {
+        return await instance.inject(options);
+      } finally {
+        activeIntegrations = undefined;
+      }
     },
-    control: {} as AdminControlApiDependencies["control"],
-    identity: {} as AdminControlApiDependencies["identity"],
-    modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
-    skills: {} as AdminControlApiDependencies["skills"],
-    readiness: { async probe() {} },
-  });
+    async close() {
+      if (activeIntegrations === integrations) activeIntegrations = undefined;
+    },
+  };
   return { app, integrations };
 }
 

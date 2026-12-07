@@ -14,8 +14,8 @@ import {
   withTenantTransaction,
 } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
-import type { FastifyInstance } from "fastify";
-import { describe, expect, it, vi } from "vitest";
+import type { FastifyInstance, InjectOptions } from "fastify";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
 
 async function sendRepeatedAuthorization(
@@ -89,6 +89,169 @@ const modelRevision = {
   },
 };
 
+type AdminDependencySlot = {
+  current: AdminControlApiDependencies | undefined;
+  inFlight: number;
+};
+
+const sharedAdminApps = new Map<
+  string,
+  { readonly app: FastifyInstance; readonly slot: AdminDependencySlot }
+>();
+
+afterAll(async () => {
+  const entries = [...sharedAdminApps.values()];
+  sharedAdminApps.clear();
+  await Promise.all(entries.map((entry) => entry.app.close()));
+});
+
+function readAdminSlot(slot: AdminDependencySlot): AdminControlApiDependencies {
+  if (slot.current === undefined) {
+    throw new Error("共享后台测试实例在活跃 inject 之外访问了依赖");
+  }
+  return slot.current;
+}
+
+function delegateAdminObject<T extends object>(read: () => T): T {
+  const childCache = new Map<PropertyKey, unknown>();
+  const proxy: T = new Proxy({} as T, {
+    get(_target, property) {
+      const current = read();
+      const value = Reflect.get(current, property, current);
+      if (typeof value === "function") {
+        return (...args: unknown[]) => {
+          const latest = read();
+          const method = Reflect.get(latest, property, latest);
+          if (typeof method !== "function") {
+            throw new TypeError(`共享后台测试依赖缺少方法：${String(property)}`);
+          }
+          return Reflect.apply(method, latest, args);
+        };
+      }
+      if (
+        property !== "then" &&
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        !(value instanceof Date) &&
+        !(value instanceof RegExp) &&
+        !(value instanceof URL) &&
+        !ArrayBuffer.isView(value) &&
+        typeof (value as { then?: unknown }).then !== "function"
+      ) {
+        let nested = childCache.get(property);
+        if (nested === undefined) {
+          nested = delegateAdminObject(() => Reflect.get(read(), property) as object);
+          childCache.set(property, nested);
+        }
+        return nested;
+      }
+      return value;
+    },
+    has(_target, property) {
+      return Reflect.has(read(), property);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(read());
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(read(), property);
+      if (descriptor === undefined) return undefined;
+      return { ...descriptor, configurable: true, value: Reflect.get(proxy, property) };
+    },
+  });
+  return proxy;
+}
+
+function acquireSharedAdminApp(dependencies: AdminControlApiDependencies): FastifyInstance {
+  const key = Object.entries(dependencies)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value]) =>
+      typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+        ? `${name}=${JSON.stringify(value)}`
+        : name,
+    )
+    .join("|");
+  const ensure = () => {
+    let cached = sharedAdminApps.get(key);
+    if (cached === undefined) {
+      const slot: AdminDependencySlot = { current: dependencies, inFlight: 0 };
+      const proxied: Record<string, unknown> = {};
+      for (const [name, value] of Object.entries(dependencies)) {
+        if (value === undefined) continue;
+        if (typeof value === "function") {
+          proxied[name] = (...args: unknown[]) => {
+            const current = Reflect.get(readAdminSlot(slot), name);
+            if (typeof current !== "function") {
+              throw new TypeError(`共享后台测试依赖缺少函数：${name}`);
+            }
+            return Reflect.apply(current, undefined, args);
+          };
+        } else if (value !== null && typeof value === "object") {
+          proxied[name] = delegateAdminObject(
+            () => Reflect.get(readAdminSlot(slot), name) as object,
+          );
+        } else {
+          proxied[name] = value;
+        }
+      }
+      try {
+        cached = {
+          app: createAdminControlApiApp(proxied as unknown as AdminControlApiDependencies),
+          slot,
+        };
+        sharedAdminApps.set(key, cached);
+      } finally {
+        slot.current = undefined;
+      }
+    }
+    return cached;
+  };
+  return new Proxy({} as FastifyInstance, {
+    get(_target, property) {
+      if (property === "inject") {
+        return async (options: InjectOptions | string) => {
+          const { app, slot } = ensure();
+          if (slot.inFlight > 0 && slot.current !== dependencies) {
+            throw new Error(
+              "不能在共享后台测试实例上并发注入两份不同 fixture，请传入 isolated = true",
+            );
+          }
+          slot.current = dependencies;
+          slot.inFlight += 1;
+          try {
+            return await app.inject(options);
+          } finally {
+            slot.inFlight -= 1;
+            if (slot.inFlight === 0) slot.current = undefined;
+          }
+        };
+      }
+      if (property === "close") {
+        return async () => {
+          const cached = sharedAdminApps.get(key);
+          if (
+            cached !== undefined &&
+            cached.slot.inFlight === 0 &&
+            cached.slot.current === dependencies
+          ) {
+            cached.slot.current = undefined;
+          }
+        };
+      }
+      if (property === "listen" || property === "addHook") {
+        return () => {
+          throw new Error(`共享后台测试实例不支持 ${String(property)}，请改用 isolatedFixture`);
+        };
+      }
+      const { app } = ensure();
+      const value = Reflect.get(app, property, app);
+      return typeof value === "function" ? value.bind(app) : value;
+    },
+  });
+}
+
 function fixture(
   sandbox?: AdminControlApiDependencies["sandbox"],
   agents?: AdminControlApiDependencies["agents"],
@@ -98,6 +261,7 @@ function fixture(
   independentEvaluations?: AdminControlApiDependencies["independentEvaluations"],
   teamCreatorDirectory?: AdminControlApiDependencies["teamCreatorDirectory"],
   userAppFeatures?: AdminControlApiDependencies["userAppFeatures"],
+  isolated = false,
 ) {
   const auth: AuthContextResolver = {
     resolve: vi.fn(async (input) =>
@@ -247,26 +411,27 @@ function fixture(
       },
     })),
   };
+  const dependencies: AdminControlApiDependencies = {
+    ...(branding === undefined ? {} : { branding }),
+    ...(sandbox === undefined ? {} : { sandbox }),
+    ...(agents === undefined ? {} : { agents }),
+    ...(independentEvaluations === undefined ? {} : { independentEvaluations }),
+    ...(teamCreatorDirectory === undefined ? {} : { teamCreatorDirectory }),
+    ...(userAppFeatures === undefined ? {} : { userAppFeatures }),
+    auth,
+    control,
+    ...(controlAccess === undefined ? {} : { controlAccess }),
+    ...(demoReleaseId === undefined ? {} : { demoReleaseId }),
+    modelCatalog,
+    identity,
+    skills: { publications },
+    readiness: { async probe() {} },
+  };
   return {
     control,
     identity,
     publications,
-    app: createAdminControlApiApp({
-      ...(branding === undefined ? {} : { branding }),
-      ...(sandbox === undefined ? {} : { sandbox }),
-      ...(agents === undefined ? {} : { agents }),
-      ...(independentEvaluations === undefined ? {} : { independentEvaluations }),
-      ...(teamCreatorDirectory === undefined ? {} : { teamCreatorDirectory }),
-      ...(userAppFeatures === undefined ? {} : { userAppFeatures }),
-      auth,
-      control,
-      ...(controlAccess === undefined ? {} : { controlAccess }),
-      ...(demoReleaseId === undefined ? {} : { demoReleaseId }),
-      modelCatalog,
-      identity,
-      skills: { publications },
-      readiness: { async probe() {} },
-    }),
+    app: isolated ? createAdminControlApiApp(dependencies) : acquireSharedAdminApp(dependencies),
   };
 }
 
@@ -952,14 +1117,28 @@ describe("后台控制 API", () => {
   it("回环 HTTP 探测慢于 socket 超时时仍返回成功，任何失败路径都关闭监听", async () => {
     const sandbox = {
       overview: vi.fn(async () => ({ generation: 1, routing: undefined, profiles: [] })),
-      saveProfile: vi.fn(async () => ({})),
+      saveProfile: vi.fn<NonNullable<AdminControlApiDependencies["sandbox"]>["saveProfile"]>(
+        async () => {
+          throw new Error("本用例不应调用 saveProfile");
+        },
+      ),
       publishRouting: vi.fn(async () => undefined),
       probeProfile: vi.fn(async () => {
         await new Promise((resolve) => setTimeout(resolve, 150));
         return { healthy: true, durationMs: 150 };
       }),
-    };
-    const { app } = fixture(sandbox as unknown as AdminControlApiDependencies["sandbox"]);
+    } satisfies NonNullable<AdminControlApiDependencies["sandbox"]>;
+    const { app } = fixture(
+      sandbox,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
     // 只有真实 socket 才能覆盖 Node 的连接超时语义，其余路由仍用 inject 验证。
     try {
       const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -1749,7 +1928,17 @@ describe("仅提供独立评测路由", () => {
 
 describe("请求头真实路由契约", () => {
   it("真实 HTTP 重复 Authorization 原始头统一返回 400 INVALID_REQUEST", async () => {
-    const { app } = fixture();
+    const { app } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
     const response = await sendRepeatedAuthorization(app, "/v1/admin/control/agent-definitions");
     expect(response.statusCode).toBe(400);
     expect(JSON.parse(response.body).error.code, response.body).toBe("INVALID_REQUEST");

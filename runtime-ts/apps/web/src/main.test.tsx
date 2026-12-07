@@ -26,7 +26,7 @@ import {
   shouldContinueRunPolling,
   shouldFollowLatest,
 } from "./main.js";
-import { settle } from "./testing/dom-settle.js";
+import { settle, waitForAssertion } from "./testing/dom-settle.js";
 
 type AppApi = NonNullable<ComponentProps<typeof App>["apiClient"]>;
 
@@ -330,6 +330,7 @@ describe("Agent 工作台恢复接入", () => {
       deleteWebhook: vi.fn(),
     };
     const { container } = mount(legacyApi);
+    await waitForAssertion(() => expect(container.querySelector(".workspace")).not.toBeNull());
     await settle();
     expect(container.querySelector("button.api-key-entry")).toBeNull();
     expect(container.textContent).not.toContain("API Key");
@@ -643,8 +644,8 @@ describe("Agent 工作台恢复接入", () => {
       }),
     });
     const { container, root } = mount(api);
+    await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
     await settle();
-    expect(container.textContent).toContain("不等待附件的文字");
     expect(api.listEvents).not.toHaveBeenCalled();
     artifacts.resolve([]);
     await settle();
@@ -1041,11 +1042,13 @@ describe("Agent 工作台恢复接入", () => {
       'button[aria-label^="删除个人任务"]',
     );
     await act(async () => deleteButton?.click());
+    await waitForAssertion(() =>
+      expect(document.querySelector(".action-dialog")?.textContent).toContain(
+        "删除“新的个人任务名称”？任务将从个人任务列表移除。",
+      ),
+    );
     await settle();
     expect(archiveThreadForTenant).not.toHaveBeenCalled();
-    expect(document.querySelector(".action-dialog")?.textContent).toContain(
-      "删除“新的个人任务名称”？任务将从个人任务列表移除。",
-    );
     await act(async () =>
       document.querySelector<HTMLButtonElement>(".action-dialog [data-cancel]")?.click(),
     );
@@ -1369,10 +1372,13 @@ describe("Agent 工作台恢复接入", () => {
       getRun: vi.fn(async () => createdRun),
     });
     const { container } = mount(apiClient);
+    await waitForAssertion(() => {
+      expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+      expect(container.querySelector(".suggested-question")).not.toBeNull();
+    });
     await settle();
     expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
     expect(listAvailableAgents).not.toHaveBeenCalled();
-    expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
     expect(container.querySelector(".empty.primary > p")).toBeNull();
     expect(container.textContent).not.toContain("描述任务后会自动创建会话");
     expect(container.textContent).not.toContain("法务合规顾问");
@@ -1719,8 +1725,10 @@ describe("Agent 工作台恢复接入", () => {
         setSessionInvalidationHandler: runtime.setSessionInvalidationHandler.bind(runtime),
       }),
     );
+    await waitForAssertion(() => expect(fetcher).toHaveBeenCalledTimes(1));
     await settle();
     expect(container.querySelector(".workspace")).toBeNull();
+    expect(readAccountSession(window.localStorage)).toBeUndefined();
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -1920,6 +1928,10 @@ describe("Agent 工作台恢复接入", () => {
       })),
     });
     const regular = mount(regularApi);
+    await waitForAssertion(() => {
+      expect(regularApi.getCurrentAccount).toHaveBeenCalled();
+      expect(regular.container.querySelector(".workspace")).not.toBeNull();
+    });
     await settle();
     expect(regular.container.querySelector(".workbench-admin-bridge")).toBeNull();
     expect(regular.container.querySelector('a[href="/admin/start"]')).toBeNull();
@@ -1931,6 +1943,10 @@ describe("Agent 工作台恢复接入", () => {
       }),
     });
     const failed = mount(failedApi);
+    await waitForAssertion(() => {
+      expect(failedApi.getCurrentAccount).toHaveBeenCalled();
+      expect(failed.container.querySelector(".workspace")).not.toBeNull();
+    });
     await settle();
     expect(failed.container.querySelector(".workbench-admin-bridge")).toBeNull();
 
@@ -2123,15 +2139,17 @@ describe("Agent 工作台恢复接入", () => {
       listAvailableAgents,
     });
     const unavailable = mount(unavailableApi);
+    await waitForAssertion(() => {
+      expect(unavailable.container.querySelector(".empty.primary h1")?.textContent).toBe(
+        "准备好协作了吗？",
+      );
+      expect(unavailable.container.textContent).toContain("依赖暂不可用");
+    });
     await settle();
 
     expect(listAvailableAgents).not.toHaveBeenCalled();
-    expect(unavailable.container.querySelector(".empty.primary h1")?.textContent).toBe(
-      "准备好协作了吗？",
-    );
     expect(unavailable.container.querySelector(".empty.primary > p")).toBeNull();
     expect(unavailable.container.querySelector(".new-thread-agent-welcome")).toBeNull();
-    expect(unavailable.container.textContent).toContain("依赖暂不可用");
     expect(unavailable.container.querySelector('[aria-label="用户端未开启"]')).toBeNull();
     expect(unavailable.container.textContent).not.toContain(firstAgent.displayName);
     expect(unavailable.container.textContent).not.toContain(firstAgent.description);

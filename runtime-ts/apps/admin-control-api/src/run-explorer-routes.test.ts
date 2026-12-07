@@ -1,7 +1,8 @@
 import { type RunExplorerRepository, RunExplorerService } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
-import { describe, expect, it, vi } from "vitest";
+import type { FastifyInstance, InjectOptions } from "fastify";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
 
 const secret = "SECRET-模型正文";
@@ -28,6 +29,15 @@ const summary = {
   errorCount: 0,
   usage: { inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, generationDurationMs: 5 },
 };
+
+let activeRunRepository: RunExplorerRepository | undefined;
+let sharedRunApp: FastifyInstance | undefined;
+
+afterAll(async () => {
+  await sharedRunApp?.close();
+  sharedRunApp = undefined;
+  activeRunRepository = undefined;
+});
 
 function fixture(role: "viewer" | "admin") {
   const repository = {
@@ -63,20 +73,50 @@ function fixture(role: "viewer" | "admin") {
       },
     ]),
   } satisfies RunExplorerRepository;
-  const auth: AuthContextResolver = {
-    resolve: vi.fn(async (input) =>
-      input.authorization === "Bearer member" ? { userId: userId("user_member") } : undefined,
-    ),
+  if (sharedRunApp === undefined) {
+    const delegated = new Proxy({} as RunExplorerRepository, {
+      get(_target, property) {
+        return (...args: unknown[]) => {
+          if (activeRunRepository === undefined) {
+            throw new Error("共享 Run 浏览器测试实例在活跃 inject 之外访问了仓储");
+          }
+          const method = Reflect.get(activeRunRepository, property, activeRunRepository);
+          if (typeof method !== "function") {
+            throw new TypeError(`共享 Run 浏览器仓储缺少方法：${String(property)}`);
+          }
+          return Reflect.apply(method, activeRunRepository, args);
+        };
+      },
+    });
+    const auth: AuthContextResolver = {
+      resolve: vi.fn(async (input) =>
+        input.authorization === "Bearer member" ? { userId: userId("user_member") } : undefined,
+      ),
+    };
+    sharedRunApp = createAdminControlApiApp({
+      auth,
+      runs: new RunExplorerService(delegated, () => "run_content_audit_1"),
+      control: {} as AdminControlApiDependencies["control"],
+      identity: {} as AdminControlApiDependencies["identity"],
+      modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+      skills: {} as AdminControlApiDependencies["skills"],
+      readiness: { async probe() {} },
+    });
+  }
+  const instance = sharedRunApp;
+  const app = {
+    async inject(options: InjectOptions | string) {
+      activeRunRepository = repository;
+      try {
+        return await instance.inject(options);
+      } finally {
+        activeRunRepository = undefined;
+      }
+    },
+    async close() {
+      if (activeRunRepository === repository) activeRunRepository = undefined;
+    },
   };
-  const app = createAdminControlApiApp({
-    auth,
-    runs: new RunExplorerService(repository, () => "run_content_audit_1"),
-    control: {} as AdminControlApiDependencies["control"],
-    identity: {} as AdminControlApiDependencies["identity"],
-    modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
-    skills: {} as AdminControlApiDependencies["skills"],
-    readiness: { async probe() {} },
-  });
   return { app, repository };
 }
 

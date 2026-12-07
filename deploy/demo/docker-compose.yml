@@ -129,7 +129,6 @@ services:
     <<: *runtime
     env_file:
       - ${HOOX_DEMO_ROOT:-/opt/hoox-demo}/shared/scheduler.env
-    environment:
     command: ["node", "runtime-ts/apps/scheduler/dist/development-main.js"]
     depends_on:
       postgres:

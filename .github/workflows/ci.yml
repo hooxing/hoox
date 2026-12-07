@@ -70,6 +70,17 @@ jobs:
         # actions/checkout v4.2.2
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
+      - name: 校验 Demo 发布的 Compose 配置
+        run: |
+          demo_root="$(mktemp -d)"
+          trap 'rm -rf -- "$demo_root"' EXIT
+          export HOOX_DEMO_ROOT="$demo_root"
+          mkdir "$HOOX_DEMO_ROOT/shared"
+          touch "$HOOX_DEMO_ROOT/shared/"{infra,migration,api,admin-control,scheduler,worker}.env
+          export HOOX_DEMO_IMAGE=hoox-demo:ci-placeholder
+          export HOOX_DEMO_RELEASE_DIR="$PWD/deploy/demo"
+          docker compose --env-file /dev/null -f deploy/demo/docker-compose.yml --profile '*' config --quiet
+
       - name: 安装 pnpm
         # pnpm/action-setup v4.1.0
         uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d

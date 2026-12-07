@@ -79,7 +79,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 ### Scheduler 与 Worker
 
-- Scheduler 仍按明确 Tenant 分片；Agent Worker 通过动态 Tenant assignment 发现可执行 Run，并始终在具体 Tenant RLS 中读取业务事实。
+- Agent Worker 通过动态 Tenant assignment 发现可执行 Run，并始终在对应 Tenant 的 RLS 上下文中读取业务事实。
 - `AGENT_WORKER_MAX_CONCURRENT_RUNS` 控制单 Worker 在途 Run 上限，默认 `20`；`AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT` 控制同一 Tenant 内单用户上限，默认 `2`。两者范围均为 `1..100`，作为启动回退值；后台“运行设置”保存后在后续调度读取，无需重启。读取失败保留上次有效值，初始失败采用启动回退。
 - 单用户上限按 `(tenant_id,user_id)` 统计；同一 Thread 始终最多一个活跃 Run，不设置固定 Tenant 最大运行数。
 - 调低上限不会取消在途 Run；新 dispatch 会等到 Worker 与用户活跃数低于新值后再领取。

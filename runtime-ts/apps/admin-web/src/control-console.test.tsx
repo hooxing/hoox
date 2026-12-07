@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./testing/track-query-clients.js";
 
 import type {
   MemoryProviderRevisionDto,
@@ -17,11 +18,7 @@ import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
 import { AdminControlConsole } from "./control-console.js";
 import { settle } from "./testing/query-client-registry.js";
-
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const { trackQueryClients } = await import("./testing/query-client-registry.js");
-  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
-});
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const overview = {
   generation: 3,
@@ -1179,9 +1176,13 @@ describe("统一平台管理导航", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click(),
     );
+    await waitForAssertion(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        "请输入 Mem0 API Key",
+      ),
+    );
     await settle();
     expect(api.saveMemoryConfiguration).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("请输入 Mem0 API Key");
     const key = requiredControl(
       container.querySelector<HTMLInputElement>('input[name="apiKey"]'),
       "记忆密钥",
@@ -2398,10 +2399,17 @@ describe("统一平台管理导航", () => {
     );
 
     act(() => navigationItem(container, "概览驾驶舱").click());
+    await waitForAssertion(() => expect(container.textContent).toContain("概览驾驶舱"));
+    await waitForAssertion(() =>
+      expect(container.querySelector('form button[type="submit"]')).toBeNull(),
+    );
     await settle();
     expect(container.querySelector(".error-banner")).toBeNull();
 
     act(() => navigationItem(container, "模型服务").click());
+    await waitForAssertion(() =>
+      expect(container.querySelector('form button[type="submit"]')).not.toBeNull(),
+    );
     await settle();
     expect(container.querySelector(".error-banner")).toBeNull();
 

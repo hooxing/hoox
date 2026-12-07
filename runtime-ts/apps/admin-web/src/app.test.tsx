@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./testing/track-query-clients.js";
 
 import type { SkillPublicationStatus, SkillSubmissionDto } from "@hoox/protocol";
 import { act } from "react";
@@ -12,11 +13,7 @@ import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { prefillFromSkillMarkdown } from "./skill-metadata.js";
 import { settle } from "./testing/query-client-registry.js";
-
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const { trackQueryClients } = await import("./testing/query-client-registry.js");
-  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
-});
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const digest = "b".repeat(64);
 const roots: Root[] = [];
@@ -413,6 +410,7 @@ describe("技能发布管理界面", () => {
       const item = submission(status);
       const api = apiFixture(item);
       const container = mount(api);
+      await waitForAssertion(() => expect(button(container, "发布技能")).toBeTruthy());
       await settle();
       expect(container.textContent).not.toContain("版本令牌");
       expect(container.textContent).not.toContain("提交审核");
@@ -437,6 +435,7 @@ describe("技能发布管理界面", () => {
       versionToken: 8,
     }));
     const revokeContainer = mount(apiFixture(published, { revokeSubmission }));
+    await waitForAssertion(() => expect(button(revokeContainer, "下架技能")).toBeTruthy());
     await settle();
     expect(revokeContainer.querySelector(".review-actions textarea")).toBeNull();
     await act(async () => button(revokeContainer, "下架技能").click());

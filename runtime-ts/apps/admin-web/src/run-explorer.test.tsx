@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./testing/track-query-clients.js";
 
 import { act } from "react";
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
@@ -21,11 +22,6 @@ import {
   type RunTrajectoryPageDto,
 } from "./run-explorer-api.js";
 import { settle } from "./testing/query-client-registry.js";
-
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const { trackQueryClients } = await import("./testing/query-client-registry.js");
-  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
-});
 
 const roots: Root[] = [];
 const secret = "SECRET-模型正文";

@@ -29,6 +29,7 @@ import {
 } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const timestamp = "2026-11-20T00:00:00.000Z";
 const defaultHarnessPrompt = "1. 仅使用本次 Session 声明的工具。\n2. 严禁虚构不存在的工具调用。";
@@ -2841,11 +2842,11 @@ describe("后台 Agent 管理", () => {
         expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(index + 1);
 
         select(field<HTMLSelectElement>(container, "对比版本"), draftB.id);
-        await settle();
+        // read.promise 故意保持挂起，避免 settle 等待满 1000ms 超时预算。
+        await waitForAssertion(() => expect(draftBReads).toBe(index + 1));
         const signal = api.exportAgentConfiguration.mock.calls[index]?.[2];
         if (!signal) throw new Error("导出没有传入 AbortSignal");
         expect(signal.aborted).toBe(false);
-        expect(draftBReads).toBe(index + 1);
         expect(api.getAgentAccess).toHaveBeenCalledTimes(index + 1);
         const beforeCommit = vi.fn(() => {
           const oldButton = button(container, "导出此版本 YAML");
@@ -2862,15 +2863,17 @@ describe("后台 Agent 管理", () => {
           read.reject(new AdminApiError("草稿不存在", 404, false));
           yaml.resolve("schemaVersion: 1\nharnessPrompt: SECRET_EXPORT_DRAFT_A\n");
         });
-        await settle();
+        // recheck.promise 故意保持挂起，直接等待中止、复核发起与隐藏草稿的明确信号。
+        await waitForAssertion(() => {
+          expect(signal.aborted).toBe(true);
+          expect(api.getAgentAccess).toHaveBeenCalledTimes(index + 2);
+          expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
+        });
         expect(beforeCommit.mock.results[0]?.value).toEqual({
           draftVisible: true,
           disabled: false,
         });
-        expect(signal.aborted).toBe(true);
-        expect(api.getAgentAccess).toHaveBeenCalledTimes(index + 2);
         expect(api.exportAgentConfiguration).toHaveBeenCalledTimes(index + 1);
-        expect(container.textContent).not.toContain("SECRET_EXPORT_DRAFT_A");
         expect(createObjectUrlSpy).not.toHaveBeenCalled();
         expect(anchorClickSpy).not.toHaveBeenCalled();
 
@@ -2938,19 +2941,22 @@ describe("后台 Agent 管理", () => {
     await settle();
     clickTab(view, "版本与发布");
     select(field<HTMLSelectElement>(view, "对比版本"), draft.id);
-    await settle();
+    // revision / sampled / newReview 依次故意挂起，按明确调用与 UI 禁用信号等待，避免 settle 每次空等 1000ms。
+    await waitForAssertion(() =>
+      expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, draft.id),
+    );
     act(() => window.dispatchEvent(new Event("focus")));
-    await settle();
-    expect(api.getAgentAccess).toHaveBeenCalledTimes(2);
+    await waitForAssertion(() => expect(api.getAgentAccess).toHaveBeenCalledTimes(2));
 
     await act(async () => {
       sampled.resolve({ canRead: true, canWrite: true, canPublish: true });
       await Promise.resolve();
       revision.reject(new AdminApiError("草稿不存在", 404, false));
     });
-    await settle();
-    expect(api.getAgentAccess).toHaveBeenCalledTimes(3);
-    expect(button(view, "编辑为新草稿").disabled).toBe(true);
+    await waitForAssertion(() => {
+      expect(api.getAgentAccess).toHaveBeenCalledTimes(3);
+      expect(button(view, "编辑为新草稿").disabled).toBe(true);
+    });
     await act(async () => newReview.resolve({ canRead: true, canWrite: true, canPublish: true }));
     await settle();
     expect(button(view, "编辑为新草稿").disabled).toBe(false);

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./testing/track-query-clients.js";
 
 import type {
   AdminAgentDefinitionList,
@@ -28,11 +29,6 @@ import {
 import { UserAppSettingsPage } from "./user-app-settings.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
 import { settle } from "./testing/query-client-registry.js";
-
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const { trackQueryClients } = await import("./testing/query-client-registry.js");
-  return trackQueryClients(await importOriginal<typeof import("@tanstack/react-query")>());
-});
 
 const roots: Root[] = [];
 const clients: QueryClient[] = [];

@@ -29,13 +29,11 @@ describe("首次运行配置进度", () => {
       ),
     );
     await waitForAssertion(() => expect(container.textContent).toContain("模型待配置"));
-    expect(container.textContent).toContain("模型待配置");
     expect(container.textContent).toContain("沙箱待配置");
     expect(container.querySelector('a[href="/sandboxes?setup=1"]')).not.toBeNull();
     configured = true;
     act(() => container.querySelector("button")?.click());
     await waitForAssertion(() => expect(container.textContent).toContain("必需配置已保存"));
-    expect(container.textContent).toContain("必需配置已保存");
     expect(container.textContent).not.toContain("已就绪");
     expect(container.querySelector('a[href="/app"]')).not.toBeNull();
     vi.mocked(api.overview).mockRejectedValueOnce(new Error("temporary"));
@@ -43,7 +41,6 @@ describe("首次运行配置进度", () => {
     await waitForAssertion(() =>
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("暂时无法检查配置"),
     );
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("暂时无法检查配置");
     act(() => root.unmount());
     client.clear();
   });

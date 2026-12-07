@@ -1,0 +1,755 @@
+import { randomBytes } from "node:crypto";
+import {
+  createPersonalTenant,
+  createRun,
+  createThread,
+  createUser,
+  createWorkspace,
+  isoTimestamp,
+  membershipId,
+  runId,
+  sha256Digest,
+  tenantId,
+  threadId,
+  userId,
+  workspaceId,
+} from "@hoox/domain";
+import {
+  emptyIdentityConfiguration,
+  type IdentityConfiguration,
+} from "../../runtime-ts/packages/identity/src/index.js";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
+import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import { PgIdentityConfigurationRepository } from "../../runtime-ts/packages/persistence/src/pg-identity-configuration.js";
+import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
+import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
+import {
+  PgPublicUserAppRepository,
+  PgUserAppRepository,
+  UserAppSettingsError,
+} from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import {
+  createPostgresPool,
+  type Pool,
+  withTenantTransaction,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
+
+const IDENTITY_SECRET = "concurrency-test-identity-secret-32-bytes";
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const cleanup = cleanups.pop();
+    if (cleanup !== undefined) await cleanup();
+  }
+});
+
+async function createIsolatedControlDatabase() {
+  const bootstrap = process.env.DATABASE_BOOTSTRAP_URL;
+  if (!bootstrap) throw new Error("缺少 DATABASE_BOOTSTRAP_URL 测试管理连接");
+  const bootstrapUrl = new URL(bootstrap);
+  const suffix = randomBytes(6).toString("hex");
+  const database = `it_ctrl_race_${suffix}`;
+  const schema = `ctrl_race_${suffix}`;
+  const password = randomBytes(24).toString("hex");
+  const role = (name: string) => `it_cr_${name}_${suffix}`;
+  const roles = {
+    runtimeRole: role("runtime"),
+    migratorRole: role("migrator"),
+    skillPublisherRole: role("skill"),
+    workerCoordinatorRole: role("worker"),
+    teamCoordinatorRole: role("team"),
+    adminControlRole: role("admin"),
+    webhookDispatcherRole: role("webhook"),
+    trajectoryDirectoryRole: role("trajectory"),
+  } as const;
+
+  const cluster = createPostgresPool({ connectionString: bootstrap, maxConnections: 1 });
+  const pools: Pool[] = [];
+  let created = false;
+  cleanups.push(async () => {
+    try {
+      await Promise.all(pools.map((pool) => pool.end().catch(() => undefined)));
+      if (created) {
+        await cluster.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      }
+      await cluster.query(`DROP ROLE IF EXISTS "${evaluationRoleName(roles.runtimeRole)}"`);
+      for (const roleName of Object.values(roles)) {
+        await cluster.query(`DROP ROLE IF EXISTS "${roleName}"`);
+      }
+    } finally {
+      await cluster.end().catch(() => undefined);
+    }
+  });
+
+  const openPool = (login?: string, maxConnections = 2): Pool => {
+    const url = new URL(bootstrapUrl);
+    url.pathname = `/${database}`;
+    if (login !== undefined) {
+      url.username = login;
+      url.password = password;
+    }
+    const pool = createPostgresPool({ connectionString: url.href, schema, maxConnections });
+    pools.push(pool);
+    return pool;
+  };
+
+  await cluster.query(`CREATE DATABASE "${database}"`);
+  created = true;
+  const admin = openPool(undefined, 4);
+  const roleOptions =
+    "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS";
+  await withTransaction(admin, async (client) => {
+    await client.query(
+      `REVOKE CONNECT, TEMPORARY ON DATABASE "${database}" FROM PUBLIC;
+       REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC`,
+    );
+    for (const roleName of Object.values(roles)) {
+      await client.query(
+        `CREATE ROLE "${roleName}" ${roleOptions} PASSWORD '${password}';
+         GRANT CONNECT ON DATABASE "${database}" TO "${roleName}"`,
+      );
+    }
+    await client.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    await bootstrapEvaluationRole(client, roles.runtimeRole);
+  });
+
+  const migrator = openPool(roles.migratorRole, 1);
+  await migrateUp(migrator, { ...roles, schema });
+  await migrator.end();
+
+  const runtime = openPool(roles.runtimeRole, 4);
+  const control = openPool(roles.adminControlRole, 4);
+  const openControlConnection = () => openPool(roles.adminControlRole, 1);
+
+  await admin.query(
+    `INSERT INTO app_users(id,created_at) VALUES ('user_admin_a',now()),('user_admin_b',now());
+     INSERT INTO platform_control_operators(user_id,role,status)
+       VALUES ('user_admin_a','admin','active'),('user_admin_b','admin','active')`,
+  );
+
+  return { admin, runtime, control, openControlConnection };
+}
+
+async function waitForBlockedWaiters(
+  admin: Pool,
+  blockerPid: number,
+  expectedCount: number,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // 沿 pg_blocking_pids 求传递闭包，覆盖多事务争抢同一行 FOR UPDATE 时的 tuple 锁链式等待。
+    const result = await admin.query<{ readonly count: string }>(
+      `WITH RECURSIVE blocked(pid) AS (
+         SELECT pid
+           FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND array_position(pg_blocking_pids(pid), $1) IS NOT NULL
+         UNION
+         SELECT activity.pid
+           FROM pg_stat_activity activity
+           JOIN blocked ON array_position(pg_blocking_pids(activity.pid), blocked.pid) IS NOT NULL
+          WHERE activity.datname = current_database()
+       )
+       SELECT count(*)::text AS count FROM blocked`,
+      [blockerPid],
+    );
+    if (Number(result.rows[0]?.count ?? 0) >= expectedCount) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`等待 ${expectedCount} 个并发事务阻塞在锁屏障超时`);
+}
+
+async function withRowLockBarrier<T>(
+  admin: Pool,
+  lockSql: string,
+  params: readonly unknown[],
+  expectedWaiters: number,
+  launch: () => Promise<T>,
+): Promise<T> {
+  const client = await admin.connect();
+  try {
+    await client.query("BEGIN");
+    const pid = (await client.query<{ readonly pid: number }>("SELECT pg_backend_pid() AS pid"))
+      .rows[0]?.pid;
+    if (pid === undefined) throw new Error("无法获取锁屏障连接 PID");
+    await client.query(lockSql, [...params]);
+    const inFlight = launch();
+    try {
+      await waitForBlockedWaiters(admin, pid, expectedWaiters);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      await inFlight.catch(() => undefined);
+      throw error;
+    }
+    await client.query("COMMIT");
+    return await inFlight;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function publishAgent(
+  repository: PgAgentDefinitionRepository,
+  id: string,
+  revisionId: string,
+  displayName: string,
+) {
+  const content = {
+    displayName,
+    description: `${displayName} 说明`,
+    suggestedQuestions: [],
+    operatorInstructions: `你是${displayName}。`,
+    harnessPrompt: "基于事实回答。",
+    model: { mode: "platform_default" as const },
+    tools: { mode: "platform_default" as const },
+    skillVersions: [],
+    includeTenantSkills: false,
+    sandboxIdleAction: "pause" as const,
+    memory: { mode: "platform_default" as const },
+  };
+  await repository.createDraft({
+    actorUserId: "user_admin_a",
+    id,
+    revisionId,
+    expectedGeneration: 0,
+    idempotencyKey: `create-${id}-${revisionId}`,
+    content,
+  });
+  await repository.publish({
+    actorUserId: "user_admin_a",
+    definitionId: id,
+    revisionId,
+    expectedGeneration: 0,
+    idempotencyKey: `publish-${id}-${revisionId}`,
+  });
+}
+
+function buildOidcConfig(versionToken: number, label: string): IdentityConfiguration {
+  return {
+    ...emptyIdentityConfiguration(),
+    versionToken,
+    customOidc: {
+      enabled: true,
+      disableBuiltinLogin: true,
+      protocol: "oidc",
+      issuerUrl: `https://${label}.example.invalid`,
+      displayName: `身份源 ${label}`,
+      clientId: `client-${label}`,
+      scopes: ["openid", "email"],
+      secretConfigured: true,
+    },
+  };
+}
+
+describe("真实 PostgreSQL OIDC 配置与用户端 Agent 绑定并发不变量", () => {
+  it("OIDC 身份配置在同 versionToken 下并发更新只有一个成功，配置与密文不撕裂且无重复审计", async () => {
+    const env = await createIsolatedControlDatabase();
+    const repoA = new PgIdentityConfigurationRepository(env.openControlConnection());
+    const repoB = new PgIdentityConfigurationRepository(env.openControlConnection());
+
+    // 先写入初始 v1。
+    const init = await repoA.save({
+      actorUserId: "user_admin_a",
+      expectedVersionToken: 0,
+      idempotencyKey: "oidc-init-v1",
+      requestDigest: sha256Digest("1".repeat(64)),
+      reason: "初始化 OIDC",
+      configuration: buildOidcConfig(1, "init"),
+      secrets: { customOidcSecret: "secret-init-v1", providerSecrets: {} },
+      secret: IDENTITY_SECRET,
+    });
+    expect(init).toBe("saved");
+
+    // 两个独立物理连接同时以 expectedVersionToken = 1 竞争更新为 v2。
+    const [outcomeA, outcomeB] = await withRowLockBarrier(
+      env.admin,
+      "SELECT version_token FROM identity_auth_configuration WHERE singleton='global' FOR UPDATE",
+      [],
+      2,
+      () =>
+        Promise.all([
+          repoA.save({
+            actorUserId: "user_admin_a",
+            expectedVersionToken: 1,
+            idempotencyKey: "oidc-race-a",
+            requestDigest: sha256Digest("a".repeat(64)),
+            reason: "管理员 A 切换身份源",
+            configuration: buildOidcConfig(2, "alpha"),
+            secrets: { customOidcSecret: "secret-alpha-v2", providerSecrets: {} },
+            secret: IDENTITY_SECRET,
+          }),
+          repoB.save({
+            actorUserId: "user_admin_b",
+            expectedVersionToken: 1,
+            idempotencyKey: "oidc-race-b",
+            requestDigest: sha256Digest("b".repeat(64)),
+            reason: "管理员 B 切换身份源",
+            configuration: buildOidcConfig(2, "beta"),
+            secrets: { customOidcSecret: "secret-beta-v2", providerSecrets: {} },
+            secret: IDENTITY_SECRET,
+          }),
+        ]),
+    );
+
+    expect([outcomeA, outcomeB].sort()).toEqual(["conflict", "saved"]);
+    const winner = outcomeA === "saved" ? "alpha" : "beta";
+    const winnerActor = outcomeA === "saved" ? "user_admin_a" : "user_admin_b";
+    const winnerKey = outcomeA === "saved" ? "oidc-race-a" : "oidc-race-b";
+
+    const persisted = await repoA.read(IDENTITY_SECRET, "user_admin_a");
+    expect(persisted?.configuration.versionToken).toBe(2);
+    expect(persisted?.configuration.updatedBy).toBe(winnerActor);
+    expect(persisted?.configuration.customOidc?.issuerUrl).toBe(
+      `https://${winner}.example.invalid`,
+    );
+    expect(persisted?.secrets.customOidcSecret).toBe(`secret-${winner}-v2`);
+
+    const audits = await env.admin.query<{
+      readonly actor_user_id: string;
+      readonly version_token: string;
+    }>(
+      "SELECT actor_user_id, version_token::text FROM identity_auth_audits ORDER BY version_token",
+    );
+    expect(audits.rows).toEqual([
+      { actor_user_id: "user_admin_a", version_token: "1" },
+      { actor_user_id: winnerActor, version_token: "2" },
+    ]);
+    const commands = await env.admin.query<{ readonly idempotency_key: string }>(
+      "SELECT idempotency_key FROM identity_auth_commands ORDER BY idempotency_key",
+    );
+    expect(commands.rows.map((row) => row.idempotency_key)).toEqual(["oidc-init-v1", winnerKey]);
+
+    // 同一操作员以相同 idempotencyKey + requestDigest 并发提交 v2→v3 时，
+    // 因命令表检查先于单例行锁，后进入者看到 version_token=3 返回 conflict 而非 replayed；
+    // 随后顺序重放返回 replayed，且只写入一条 v3 审计。
+    const sameKeyRequest = {
+      actorUserId: "user_admin_a",
+      expectedVersionToken: 2,
+      idempotencyKey: "oidc-same-key-v3",
+      requestDigest: sha256Digest("c".repeat(64)),
+      reason: "同键并发重放检查",
+      configuration: buildOidcConfig(3, "gamma"),
+      secrets: { customOidcSecret: "secret-gamma-v3", providerSecrets: {} },
+      secret: IDENTITY_SECRET,
+    } as const;
+    const [sameA, sameB] = await withRowLockBarrier(
+      env.admin,
+      "SELECT version_token FROM identity_auth_configuration WHERE singleton='global' FOR UPDATE",
+      [],
+      2,
+      () => Promise.all([repoA.save(sameKeyRequest), repoB.save(sameKeyRequest)]),
+    );
+    expect([sameA, sameB].sort()).toEqual(["conflict", "saved"]);
+    expect(await repoA.save(sameKeyRequest)).toBe("replayed");
+    const auditCountV3 = await env.admin.query<{ readonly count: string }>(
+      "SELECT count(*)::text AS count FROM identity_auth_audits WHERE version_token=3",
+    );
+    expect(auditCountV3.rows[0]?.count).toBe("1");
+  });
+
+  it("两个管理员并发使用同一 generation 改绑不同 Agent：恰好一个成功、无重复审计，且老对话归属与快照一致", async () => {
+    const env = await createIsolatedControlDatabase();
+    const agents = new PgAgentDefinitionRepository(env.control);
+    await publishAgent(agents, "agent_alpha", "rev_alpha_1", "阿尔法助手");
+    await publishAgent(agents, "agent_beta", "rev_beta_1", "贝塔助手");
+
+    // 改绑前先建立普通用户、老用户端对话、老 API 对话与既有 Run（均在 agent_default 期间创建）。
+    const now = isoTimestamp("2026-12-01T10:00:00.000Z");
+    const core = new PgCoreRepositories(env.runtime);
+    const endUser = createUser(userId("user_end_legacy"), now);
+    const personal = createPersonalTenant({
+      id: tenantId("tenant_end_legacy"),
+      ownerMembershipId: membershipId("membership_end_legacy"),
+      owner: endUser,
+      createdAt: now,
+    });
+    await core.tenants.createPersonal({
+      user: endUser,
+      tenant: personal.tenant,
+      membership: personal.ownerMembership,
+    });
+    const scope = { tenantId: personal.tenant.id, userId: endUser.id };
+    const threadCreation = new PgThreadCreation(env.runtime);
+    const dispatchCreation = new PgRunDispatchCreation(env.runtime);
+
+    const oldUserAppThread = createThread({
+      id: threadId("thread_old_user_app"),
+      tenant: personal.tenant,
+      user: endUser,
+      membership: personal.ownerMembership,
+      title: "改绑前用户端老对话",
+      now,
+    });
+    await expect(
+      threadCreation.createThread({
+        scope,
+        tenant: personal.tenant,
+        user: endUser,
+        membership: personal.ownerMembership,
+        thread: oldUserAppThread,
+        workspace: createWorkspace({
+          id: workspaceId("ws_old_user_app"),
+          thread: oldUserAppThread,
+          now,
+        }),
+        userApp: true,
+        idempotency: {
+          key: "create-old-user-app-thread",
+          requestHash: sha256Digest("1".repeat(64)),
+        },
+      }),
+    ).resolves.toMatchObject({
+      outcome: "created",
+      entity: { agentDefinitionId: "agent_default" },
+    });
+
+    const oldRunBeforeRebind = createRun({
+      id: runId("run_before_rebind"),
+      thread: oldUserAppThread,
+      now,
+    });
+    await expect(
+      dispatchCreation.createQueuedRun({
+        scope,
+        thread: oldUserAppThread,
+        run: oldRunBeforeRebind,
+        userApp: true,
+        idempotency: { key: "run-before-rebind", requestHash: sha256Digest("2".repeat(64)) },
+        inputText: "改绑前的历史消息",
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    // 将历史 Run 置为终态，以便后续在同一老对话继续提交新消息。
+    await env.admin.query("UPDATE runs SET status='succeeded' WHERE id=$1", [
+      oldRunBeforeRebind.id,
+    ]);
+
+    const oldApiThread = createThread({
+      id: threadId("thread_old_api"),
+      tenant: personal.tenant,
+      user: endUser,
+      membership: personal.ownerMembership,
+      title: "改绑前 API 老对话",
+      now,
+    });
+    await threadCreation.createThread({
+      scope,
+      tenant: personal.tenant,
+      user: endUser,
+      membership: personal.ownerMembership,
+      thread: oldApiThread,
+      workspace: createWorkspace({ id: workspaceId("ws_old_api"), thread: oldApiThread, now }),
+      idempotency: { key: "create-old-api-thread", requestHash: sha256Digest("3".repeat(64)) },
+    });
+
+    const userAppA = new PgUserAppRepository(env.openControlConnection());
+    const userAppB = new PgUserAppRepository(env.openControlConnection());
+    const initial = await userAppA.read("user_admin_a");
+    expect(initial).toMatchObject({
+      enabled: true,
+      agentDefinitionId: "agent_default",
+      generation: 0,
+    });
+
+    const results = await withRowLockBarrier(
+      env.admin,
+      "SELECT generation FROM user_app_settings FOR UPDATE",
+      [],
+      2,
+      () =>
+        Promise.allSettled([
+          userAppA.save("user_admin_a", {
+            enabled: true,
+            agentDefinitionId: "agent_alpha",
+            expectedGeneration: initial.generation,
+            requestId: "rebind-alpha",
+          }),
+          userAppB.save("user_admin_b", {
+            enabled: true,
+            agentDefinitionId: "agent_beta",
+            expectedGeneration: initial.generation,
+            requestId: "rebind-beta",
+          }),
+        ]),
+    );
+
+    const fulfilled = results.filter(
+      (
+        result,
+      ): result is PromiseFulfilledResult<Awaited<ReturnType<PgUserAppRepository["save"]>>> =>
+        result.status === "fulfilled",
+    );
+    const rejected = results.filter(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({ name: "PersistenceError", code: "CONFLICT" });
+
+    const winner = fulfilled[0]?.value;
+    if (winner === undefined) throw new Error("缺少并发改绑胜方结果");
+    expect(winner.generation).toBe(1);
+    expect(["agent_alpha", "agent_beta"]).toContain(winner.agentDefinitionId);
+    const winnerRevisionId =
+      winner.agentDefinitionId === "agent_alpha" ? "rev_alpha_1" : "rev_beta_1";
+
+    // 管理端与公开只读视图最终状态完全一致，且仅有一条审计记录。
+    expect(await userAppA.read("user_admin_a")).toEqual(winner);
+    expect(await new PgPublicUserAppRepository(env.runtime).read()).toMatchObject({
+      enabled: true,
+      agent: { id: winner.agentDefinitionId },
+    });
+    const audits = await env.admin.query<{
+      readonly request_id: string;
+      readonly generation: number;
+      readonly agent_definition_id: string;
+    }>("SELECT request_id, generation, agent_definition_id FROM user_app_settings_audits");
+    expect(audits.rows).toEqual([
+      {
+        request_id: winner.agentDefinitionId === "agent_alpha" ? "rebind-alpha" : "rebind-beta",
+        generation: 1,
+        agent_definition_id: winner.agentDefinitionId,
+      },
+    ]);
+
+    // 核对老对话归属：threads.agent_definition_id 保持不可变，既有 Run 快照不被改写；
+    // 老对话上的新用户端 Run 跟随最终胜出 Agent，而 API Run 仍保持原 Thread 绑定。
+    const storedThreads = await env.admin.query<{
+      readonly id: string;
+      readonly agent_definition_id: string;
+    }>("SELECT id, agent_definition_id FROM threads ORDER BY id");
+    expect(storedThreads.rows).toEqual([
+      { id: "thread_old_api", agent_definition_id: "agent_default" },
+      { id: "thread_old_user_app", agent_definition_id: "agent_default" },
+    ]);
+    const defaultRevisionId = (
+      await env.admin.query<{ readonly current_revision_id: string }>(
+        "SELECT current_revision_id FROM agent_definitions WHERE id='agent_default'",
+      )
+    ).rows[0]?.current_revision_id;
+    if (defaultRevisionId === undefined) throw new Error("缺少默认 Agent 当前版本");
+    const oldSnapshot = await withTenantTransaction(env.runtime, scope, (client) =>
+      readRunAgentSnapshot(client, {
+        ...scope,
+        threadId: oldUserAppThread.id,
+        runId: oldRunBeforeRebind.id,
+      }),
+    );
+    expect(oldSnapshot).toMatchObject({
+      userApp: true,
+      definitionId: "agent_default",
+      revisionId: defaultRevisionId,
+    });
+
+    const newUserAppRunOnOldThread = createRun({
+      id: runId("run_after_rebind_user_app"),
+      thread: oldUserAppThread,
+      now: isoTimestamp("2026-12-01T10:01:00.000Z"),
+    });
+    await expect(
+      dispatchCreation.createQueuedRun({
+        scope,
+        thread: oldUserAppThread,
+        run: newUserAppRunOnOldThread,
+        userApp: true,
+        idempotency: {
+          key: "run-after-rebind-user-app",
+          requestHash: sha256Digest("4".repeat(64)),
+        },
+        inputText: "改绑后在老对话继续发送",
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    const newUserAppSnapshot = await withTenantTransaction(env.runtime, scope, (client) =>
+      readRunAgentSnapshot(client, {
+        ...scope,
+        threadId: oldUserAppThread.id,
+        runId: newUserAppRunOnOldThread.id,
+      }),
+    );
+    expect(newUserAppSnapshot).toMatchObject({
+      userApp: true,
+      definitionId: winner.agentDefinitionId,
+      revisionId: winnerRevisionId,
+    });
+
+    const newApiRunOnOldThread = createRun({
+      id: runId("run_after_rebind_api"),
+      thread: oldApiThread,
+      now: isoTimestamp("2026-12-01T10:01:00.000Z"),
+    });
+    await expect(
+      dispatchCreation.createQueuedRun({
+        scope,
+        thread: oldApiThread,
+        run: newApiRunOnOldThread,
+        origin: "api",
+        idempotency: { key: "run-after-rebind-api", requestHash: sha256Digest("5".repeat(64)) },
+        inputText: "改绑后 API 老对话发送",
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    const newApiSnapshot = await withTenantTransaction(env.runtime, scope, (client) =>
+      readRunAgentSnapshot(client, {
+        ...scope,
+        threadId: oldApiThread.id,
+        runId: newApiRunOnOldThread.id,
+      }),
+    );
+    expect(newApiSnapshot).toMatchObject({
+      definitionId: "agent_default",
+      revisionId: defaultRevisionId,
+    });
+    expect(newApiSnapshot).not.toHaveProperty("userApp");
+  });
+
+  it("并发改绑与停用/撤销同一 Agent 相撞时结果严格可线性化，启用状态永不指向已停用或已撤销 Agent", async () => {
+    const env = await createIsolatedControlDatabase();
+    const agentsA = new PgAgentDefinitionRepository(env.openControlConnection());
+    const userAppB = new PgUserAppRepository(env.openControlConnection());
+    await publishAgent(agentsA, "agent_deactivate_race", "rev_deact_1", "停用竞态助手");
+    await publishAgent(agentsA, "agent_revoke_race", "rev_revk_1", "撤销竞态助手");
+
+    // 场景 1：bind(agent_deactivate_race) 与 deactivate(agent_deactivate_race) 同时在定义行锁相撞。
+    const [bindOutcome, deactivateOutcome] = await withRowLockBarrier(
+      env.admin,
+      "SELECT id FROM agent_definitions WHERE id=$1 FOR UPDATE",
+      ["agent_deactivate_race"],
+      2,
+      () =>
+        Promise.allSettled([
+          userAppB.save("user_admin_b", {
+            enabled: true,
+            agentDefinitionId: "agent_deactivate_race",
+            expectedGeneration: 0,
+            requestId: "race-bind-deact",
+          }),
+          agentsA.deactivate({
+            actorUserId: "user_admin_a",
+            definitionId: "agent_deactivate_race",
+            expectedGeneration: 1,
+            idempotencyKey: "race-deact",
+          }),
+        ]),
+    );
+
+    expect(
+      Number(bindOutcome.status === "fulfilled") + Number(deactivateOutcome.status === "fulfilled"),
+    ).toBe(1);
+
+    const stateAfterDeact = await userAppB.read("user_admin_b");
+    const defAfterDeact = (
+      await env.admin.query<{ readonly status: string }>(
+        "SELECT status FROM agent_definitions WHERE id='agent_deactivate_race'",
+      )
+    ).rows[0]?.status;
+    const deactAudits = (
+      await env.admin.query<{ readonly count: string }>(
+        "SELECT count(*)::text AS count FROM agent_definition_audits WHERE definition_id='agent_deactivate_race' AND action='disabled'",
+      )
+    ).rows[0]?.count;
+    const bindAudits = (
+      await env.admin.query<{ readonly count: string }>(
+        "SELECT count(*)::text AS count FROM user_app_settings_audits WHERE agent_definition_id='agent_deactivate_race'",
+      )
+    ).rows[0]?.count;
+
+    if (bindOutcome.status === "fulfilled") {
+      expect(deactivateOutcome.status).toBe("rejected");
+      expect((deactivateOutcome as PromiseRejectedResult).reason).toBeInstanceOf(
+        UserAppSettingsError,
+      );
+      expect((deactivateOutcome as PromiseRejectedResult).reason).toMatchObject({ kind: "bound" });
+      expect(stateAfterDeact).toMatchObject({
+        enabled: true,
+        agentDefinitionId: "agent_deactivate_race",
+        generation: 1,
+      });
+      expect(defAfterDeact).toBe("published");
+      expect(bindAudits).toBe("1");
+      expect(deactAudits).toBe("0");
+    } else {
+      expect(bindOutcome.reason).toBeInstanceOf(UserAppSettingsError);
+      expect(bindOutcome.reason).toMatchObject({ kind: "invalid_agent" });
+      expect(stateAfterDeact).toMatchObject({
+        enabled: true,
+        agentDefinitionId: "agent_default",
+        generation: 0,
+      });
+      expect(defAfterDeact).toBe("disabled");
+      expect(bindAudits).toBe("0");
+      expect(deactAudits).toBe("1");
+    }
+
+    // 场景 2：bind(agent_revoke_race) 与 revoke(agent_revoke_race, rev_revk_1) 同时在定义行锁相撞。
+    const currentGen = stateAfterDeact.generation;
+    const [bindRevokeOutcome, revokeOutcome] = await withRowLockBarrier(
+      env.admin,
+      "SELECT id FROM agent_definitions WHERE id=$1 FOR UPDATE",
+      ["agent_revoke_race"],
+      2,
+      () =>
+        Promise.allSettled([
+          userAppB.save("user_admin_b", {
+            enabled: true,
+            agentDefinitionId: "agent_revoke_race",
+            expectedGeneration: currentGen,
+            requestId: "race-bind-revoke",
+          }),
+          agentsA.revoke({
+            actorUserId: "user_admin_a",
+            definitionId: "agent_revoke_race",
+            revisionId: "rev_revk_1",
+            reason: "并发撤销验证",
+            expectedGeneration: 1,
+            idempotencyKey: "race-revoke",
+          }),
+        ]),
+    );
+
+    expect(
+      Number(bindRevokeOutcome.status === "fulfilled") +
+        Number(revokeOutcome.status === "fulfilled"),
+    ).toBe(1);
+
+    const finalSettings = await userAppB.read("user_admin_b");
+    const revkStatus = (
+      await env.admin.query<{ readonly status: string }>(
+        "SELECT status FROM agent_definitions WHERE id='agent_revoke_race'",
+      )
+    ).rows[0]?.status;
+    // 核心不变量：只要用户端处于 enabled，其绑定的 Agent 在数据库中必须处于 published 且未撤销。
+    const activeBoundRow = (
+      await env.admin.query<{ readonly status: string; readonly revoked: boolean }>(
+        `SELECT d.status,
+                EXISTS (
+                  SELECT 1 FROM agent_revision_revocations r WHERE r.revision_id=d.current_revision_id
+                ) AS revoked
+           FROM user_app_settings s
+           JOIN agent_definitions d ON d.id=s.agent_definition_id
+          WHERE s.enabled`,
+      )
+    ).rows[0];
+    expect(activeBoundRow).toEqual({ status: "published", revoked: false });
+
+    if (bindRevokeOutcome.status === "fulfilled") {
+      expect((revokeOutcome as PromiseRejectedResult).reason).toMatchObject({ kind: "bound" });
+      expect(finalSettings.agentDefinitionId).toBe("agent_revoke_race");
+      expect(revkStatus).toBe("published");
+    } else {
+      expect(bindRevokeOutcome.reason).toMatchObject({ kind: "invalid_agent" });
+      expect(finalSettings.agentDefinitionId).toBe(stateAfterDeact.agentDefinitionId);
+      expect(revkStatus).toBe("revoked");
+    }
+  });
+});

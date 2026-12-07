@@ -1,0 +1,632 @@
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { digestCanonical } from "@hoox/domain";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import { loadMigrations, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import { PgAdminAccessTokenRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-access-tokens.js";
+import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import {
+  AgentDefinitionAccessError,
+  PgAgentDefinitionRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
+import { PgUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import {
+  createPostgresPool,
+  type Pool,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
+
+const migrationsDir = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
+);
+const postgresInitScript = fileURLToPath(
+  new URL("../../deploy/demo/postgres-init.sh", import.meta.url),
+);
+const migrationCliScript = fileURLToPath(
+  new URL("../../runtime-ts/packages/persistence/dist/cli.js", import.meta.url),
+);
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const cleanup = cleanups.pop();
+    if (cleanup !== undefined) await cleanup();
+  }
+});
+
+interface UpgradeDatabaseHarness {
+  readonly adminUrl: URL;
+  readonly database: string;
+  readonly schema: string;
+  readonly password: string;
+  readonly roles: {
+    readonly runtimeRole: string;
+    readonly migratorRole: string;
+    readonly skillPublisherRole: string;
+    readonly workerCoordinatorRole: string;
+    readonly teamCoordinatorRole: string;
+    readonly adminControlRole: string;
+    readonly webhookDispatcherRole: string;
+    readonly trajectoryDirectoryRole: string;
+  };
+  readonly admin: Pool;
+  readonly scratch: string;
+  openPool(login?: string): Pool;
+  roleEnv(): NodeJS.ProcessEnv;
+  runPostgresInit(): void;
+  runMigrateCli(): {
+    readonly status: number | null;
+    readonly stdout: string;
+    readonly stderr: string;
+  };
+}
+
+async function createLegacyDatabase(options: {
+  readonly maxVersion: number;
+  readonly omitTrajectoryRole?: boolean;
+}): Promise<UpgradeDatabaseHarness> {
+  const bootstrap = process.env.DATABASE_BOOTSTRAP_URL;
+  if (!bootstrap) throw new Error("缺少 DATABASE_BOOTSTRAP_URL 测试管理连接");
+  const adminUrl = new URL(bootstrap);
+  const suffix = randomBytes(6).toString("hex");
+  const database = `it_upgrade_${suffix}`;
+  const schema = "demo_upgrade_schema";
+  const password = randomBytes(24).toString("hex");
+  const role = (name: string) => `it_upg_${name}_${suffix}`;
+  const roles = {
+    runtimeRole: role("runtime"),
+    migratorRole: role("migrator"),
+    skillPublisherRole: role("skill"),
+    workerCoordinatorRole: role("worker"),
+    teamCoordinatorRole: role("team"),
+    adminControlRole: role("admin"),
+    webhookDispatcherRole: role("webhook"),
+    trajectoryDirectoryRole: role("trajectory"),
+  } as const;
+
+  const cluster = createPostgresPool({ connectionString: bootstrap, maxConnections: 1 });
+  const pools: Pool[] = [];
+  const scratch = await mkdtemp(join(tmpdir(), "hoox-legacy-upgrade-"));
+  let created = false;
+  cleanups.push(async () => {
+    try {
+      await Promise.all(pools.map((pool) => pool.end().catch(() => undefined)));
+      if (created) {
+        await cluster.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      }
+      await cluster.query(`DROP ROLE IF EXISTS "${evaluationRoleName(roles.runtimeRole)}"`);
+      for (const roleName of Object.values(roles)) {
+        await cluster.query(`DROP ROLE IF EXISTS "${roleName}"`);
+      }
+    } finally {
+      await cluster.end().catch(() => undefined);
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  const openPool = (login?: string): Pool => {
+    const url = new URL(adminUrl);
+    url.pathname = `/${database}`;
+    if (login !== undefined) {
+      url.username = login;
+      url.password = password;
+    }
+    const pool = createPostgresPool({ connectionString: url.href, schema, maxConnections: 2 });
+    pools.push(pool);
+    return pool;
+  };
+
+  await cluster.query(`CREATE DATABASE "${database}"`);
+  created = true;
+  const admin = openPool();
+  await admin.query(
+    `REVOKE ALL ON DATABASE "${database}" FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC`,
+  );
+
+  const initialRoles = options.omitTrajectoryRole
+    ? Object.entries(roles)
+        .filter(([key]) => key !== "trajectoryDirectoryRole")
+        .map(([, value]) => value)
+    : Object.values(roles);
+
+  for (const roleName of initialRoles) {
+    await admin.query(
+      `CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '${password}';
+       GRANT CONNECT ON DATABASE "${database}" TO "${roleName}"`,
+    );
+  }
+  await admin.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+  await withTransaction(admin, (client) => bootstrapEvaluationRole(client, roles.runtimeRole));
+
+  const files = (await readdir(migrationsDir)).filter((file) => file.endsWith(".sql"));
+  for (const file of files) {
+    const version = Number.parseInt(file.slice(0, 4), 10);
+    if (version <= options.maxVersion) {
+      await copyFile(join(migrationsDir, file), join(scratch, file));
+    }
+  }
+  const migrator = openPool(roles.migratorRole);
+  const initialSecurity = options.omitTrajectoryRole
+    ? {
+        runtimeRole: roles.runtimeRole,
+        migratorRole: roles.migratorRole,
+        skillPublisherRole: roles.skillPublisherRole,
+        workerCoordinatorRole: roles.workerCoordinatorRole,
+        teamCoordinatorRole: roles.teamCoordinatorRole,
+        adminControlRole: roles.adminControlRole,
+        webhookDispatcherRole: roles.webhookDispatcherRole,
+      }
+    : roles;
+  await migrateUp(migrator, { ...initialSecurity, schema, directory: scratch });
+  await migrator.end();
+
+  const roleEnv = (): NodeJS.ProcessEnv => {
+    const migratorUrl = new URL(adminUrl);
+    migratorUrl.pathname = `/${database}`;
+    migratorUrl.username = roles.migratorRole;
+    migratorUrl.password = password;
+    return {
+      ...process.env,
+      PGHOST: adminUrl.hostname,
+      PGPORT: adminUrl.port || "5432",
+      PGPASSWORD: decodeURIComponent(adminUrl.password),
+      POSTGRES_USER: decodeURIComponent(adminUrl.username),
+      POSTGRES_DB: database,
+      DATABASE_SCHEMA: schema,
+      MIGRATION_DATABASE_URL: migratorUrl.href,
+      DATABASE_RUNTIME_ROLE: roles.runtimeRole,
+      DATABASE_RUNTIME_PASSWORD: password,
+      DATABASE_MIGRATOR_ROLE: roles.migratorRole,
+      DATABASE_MIGRATOR_PASSWORD: password,
+      DATABASE_SKILL_PUBLISHER_ROLE: roles.skillPublisherRole,
+      DATABASE_SKILL_PUBLISHER_PASSWORD: password,
+      DATABASE_WORKER_COORDINATOR_ROLE: roles.workerCoordinatorRole,
+      DATABASE_WORKER_COORDINATOR_PASSWORD: password,
+      DATABASE_TRAJECTORY_DIRECTORY_ROLE: roles.trajectoryDirectoryRole,
+      DATABASE_TRAJECTORY_DIRECTORY_PASSWORD: password,
+      DATABASE_TEAM_COORDINATOR_ROLE: roles.teamCoordinatorRole,
+      DATABASE_TEAM_COORDINATOR_PASSWORD: password,
+      DATABASE_WEBHOOK_DISPATCHER_ROLE: roles.webhookDispatcherRole,
+      DATABASE_WEBHOOK_DISPATCHER_PASSWORD: password,
+      DATABASE_ADMIN_CONTROL_ROLE: roles.adminControlRole,
+      DATABASE_ADMIN_CONTROL_PASSWORD: password,
+    };
+  };
+
+  const runPostgresInit = () => {
+    const result = spawnSync("sh", [postgresInitScript], {
+      env: roleEnv(),
+      encoding: "utf8",
+    });
+    if (result.status !== 0) {
+      throw new Error(`postgres-init.sh 执行失败（exit=${result.status}）：${result.stderr}`);
+    }
+  };
+
+  const runMigrateCli = () => {
+    const result = spawnSync(process.execPath, [migrationCliScript, "up"], {
+      env: roleEnv(),
+      encoding: "utf8",
+    });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+
+  return {
+    adminUrl,
+    database,
+    schema,
+    password,
+    roles,
+    admin,
+    scratch,
+    openPool,
+    roleEnv,
+    runPostgresInit,
+    runMigrateCli,
+  };
+}
+
+async function seedLegacyAccountsAndControlData(admin: Pool) {
+  const accounts = [
+    {
+      id: "user_legacy_admin",
+      tenant: "tenant_legacy_admin",
+      membership: "membership_legacy_admin",
+      email: "legacy-admin@example.invalid",
+      displayName: "历史管理员",
+      status: "active",
+    },
+    {
+      id: "user_legacy_operator",
+      tenant: "tenant_legacy_operator",
+      membership: "membership_legacy_operator",
+      email: "legacy-operator@example.invalid",
+      displayName: "历史运营",
+      status: "active",
+    },
+    {
+      id: "user_legacy_viewer",
+      tenant: "tenant_legacy_viewer",
+      membership: "membership_legacy_viewer",
+      email: "legacy-viewer@example.invalid",
+      displayName: "历史只读",
+      status: "active",
+    },
+    {
+      id: "user_legacy_disabled_admin",
+      tenant: "tenant_legacy_disabled_admin",
+      membership: "membership_legacy_disabled_admin",
+      email: "legacy-disabled@example.invalid",
+      displayName: "已停用管理员",
+      status: "active",
+    },
+    {
+      id: "user_legacy_member",
+      tenant: "tenant_legacy_member",
+      membership: "membership_legacy_member",
+      email: "legacy-member@example.invalid",
+      displayName: "普通用户",
+      status: "active",
+    },
+  ] as const;
+
+  const salt = Buffer.alloc(16, 0x11);
+  const hash = Buffer.alloc(32, 0x22);
+  for (const account of accounts) {
+    await admin.query("INSERT INTO app_users(id,created_at) VALUES($1,now())", [account.id]);
+    await admin.query(
+      "INSERT INTO tenants(id,kind,owner_user_id,created_at) VALUES($1,'personal',$2,now())",
+      [account.tenant, account.id],
+    );
+    await admin.query(
+      `INSERT INTO memberships(tenant_id,id,user_id,role,status,created_at)
+       VALUES($1,$2,$3,'owner','active',now())`,
+      [account.tenant, account.membership, account.id],
+    );
+    await admin.query(
+      `INSERT INTO user_accounts(
+         user_id,personal_tenant_id,email,normalized_email,display_name,status,
+         password_algorithm,password_salt,password_hash,created_at,updated_at
+       ) VALUES($1,$2,$3,$3,$4,$5,'scrypt-v1',$6,$7,now(),now())`,
+      [account.id, account.tenant, account.email, account.displayName, account.status, salt, hash],
+    );
+  }
+  await admin.query(
+    `UPDATE installation_state
+        SET administrator_user_id='user_legacy_admin', initialized_at=now()
+      WHERE singleton=true`,
+  );
+  await admin.query(
+    `INSERT INTO platform_control_operators(user_id,role,status) VALUES
+       ('user_legacy_admin','admin','active'),
+       ('user_legacy_operator','operator','active'),
+       ('user_legacy_viewer','viewer','active'),
+       ('user_legacy_disabled_admin','admin','disabled')`,
+  );
+  await admin.query(
+    "INSERT INTO platform_skill_operators(user_id,role,status) VALUES('user_legacy_admin','admin','active')",
+  );
+}
+
+const legacyAgentContent = {
+  displayName: "历史客服助手",
+  description: "旧版本创建的已发布 Agent",
+  suggestedQuestions: ["如何升级？"],
+  operatorInstructions: "使用中文回答。",
+  harnessPrompt: "严格基于既有事实回复。",
+  model: { mode: "platform_default" as const },
+  tools: { mode: "platform_default" as const },
+  skillVersions: [],
+  includeTenantSkills: false,
+  sandboxIdleAction: "pause" as const,
+  memory: { mode: "platform_default" as const },
+};
+
+describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
+  it("从 0046 历史库（缺失 display_name 列授权与新角色）经角色补齐与正式迁移 CLI 升级到最新，权限可用且不扩权", async () => {
+    const allMigrations = await loadMigrations();
+    const latestVersion = allMigrations.at(-1)?.version;
+    if (latestVersion === undefined) throw new Error("缺少迁移定义");
+    const expectedApplied = allMigrations.filter((migration) => migration.version > 46).length;
+
+    const env = await createLegacyDatabase({ maxVersion: 46, omitTrajectoryRole: true });
+    await seedLegacyAccountsAndControlData(env.admin);
+
+    // 写入 0046 时期（尚无 created_by_display_name 列）的已发布 Agent、访问令牌与历史对话。
+    const digest = digestCanonical(legacyAgentContent);
+    await env.admin.query(
+      `INSERT INTO agent_definitions(id,status,generation,availability_mode,is_builtin,current_revision_id)
+       VALUES('agent_legacy_support','published',1,'all_tenants',false,NULL)`,
+    );
+    await env.admin.query(
+      `INSERT INTO agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
+       VALUES('rev_legacy_1','agent_legacy_support',1,'published',$1::jsonb,$2,'user_legacy_operator')`,
+      [JSON.stringify(legacyAgentContent), digest],
+    );
+    await env.admin.query(
+      `UPDATE agent_definitions SET current_revision_id='rev_legacy_1' WHERE id='agent_legacy_support'`,
+    );
+    await env.admin.query(
+      `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,agent_definition_id,created_at,updated_at)
+       VALUES('tenant_legacy_member','thread_legacy_1','user_legacy_member','升级前对话','active','agent_legacy_support',now(),now());
+       INSERT INTO runs(tenant_id,id,thread_id,status,version,created_at,updated_at)
+       VALUES('tenant_legacy_member','run_legacy_1','thread_legacy_1','succeeded',1,now(),now())`,
+    );
+
+    const preUpgradeControl = env.openPool(env.roles.adminControlRole);
+    const createdToken = await new PgAdminAccessTokenRepository(preUpgradeControl).create(
+      "user_legacy_admin",
+      { name: "升级前只读令牌", scopes: ["agent-config:read"] },
+    );
+
+    // 还原 0046 真实历史授权状态：撤销 Admin Control 对 user_accounts.display_name 的列级 SELECT。
+    await env.admin.query(
+      `REVOKE SELECT(display_name) ON TABLE "${env.schema}".user_accounts FROM "${env.roles.adminControlRole}"`,
+    );
+    const beforeGrant = await env.admin.query<{ readonly allowed: boolean }>(
+      `SELECT has_column_privilege($1, format('%I.user_accounts', $2::text), 'display_name', 'SELECT') AS allowed`,
+      [env.roles.adminControlRole, env.schema],
+    );
+    expect(beforeGrant.rows[0]?.allowed).toBe(false);
+
+    // 幂等执行 Demo 角色补齐脚本两次，补出缺失的 trajectory_directory 角色而不改动已有角色。
+    env.runPostgresInit();
+    env.runPostgresInit();
+
+    // 走正式迁移 CLI 升级到最新版本。
+    const firstUpgrade = env.runMigrateCli();
+    expect(firstUpgrade.status, firstUpgrade.stderr).toBe(0);
+    expect(firstUpgrade.stdout).toContain(`HOOX_MIGRATIONS_APPLIED=${expectedApplied}`);
+    expect(firstUpgrade.stdout).toContain(`当前版本：${latestVersion}`);
+
+    // 二次运行迁移 CLI（verify-only 路径）必须报告 0 条待应用且无 ACL 漂移。
+    const secondUpgrade = env.runMigrateCli();
+    expect(secondUpgrade.status, secondUpgrade.stderr).toBe(0);
+    expect(secondUpgrade.stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+
+    // 验证历史 Revision 的创建者 display_name 已被 0047 回填，且保留旧 Thread/Run。
+    const backfilled = await env.admin.query<{ readonly created_by_display_name: string }>(
+      "SELECT created_by_display_name FROM agent_revisions WHERE id='rev_legacy_1'",
+    );
+    expect(backfilled.rows).toEqual([{ created_by_display_name: "历史运营" }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT id,agent_definition_id FROM threads WHERE id='thread_legacy_1'",
+        )
+      ).rows,
+    ).toEqual([{ id: "thread_legacy_1", agent_definition_id: "agent_legacy_support" }]);
+
+    // 使用真实受限 Admin Control 角色验证升级后的角色判定、Agent 创建者快照、用户端配置与令牌可用。
+    const control = env.openPool(env.roles.adminControlRole);
+    const controlRepo = new PgAdminControlRepository(
+      control,
+      new ModelProviderCredentialCipher(randomBytes(32).toString("hex")),
+    );
+    expect(await controlRepo.resolveRole("user_legacy_admin")).toBe("admin");
+    expect(await controlRepo.resolveRole("user_legacy_operator")).toBe("operator");
+    expect(await controlRepo.resolveRole("user_legacy_viewer")).toBe("viewer");
+    expect(await controlRepo.resolveRole("user_legacy_disabled_admin")).toBeUndefined();
+    expect(await controlRepo.resolveRole("user_legacy_member")).toBeUndefined();
+
+    const agentRepo = new PgAgentDefinitionRepository(control);
+    const updatedRevision = await agentRepo.createDraftRevision({
+      actorUserId: "user_legacy_operator",
+      definitionId: "agent_legacy_support",
+      revisionId: "rev_legacy_2",
+      expectedGeneration: 1,
+      idempotencyKey: "upgrade-draft-revision-2",
+      content: { ...legacyAgentContent, description: "升级后新增草稿" },
+    });
+    expect(updatedRevision.createdByDisplayName).toBe("历史运营");
+    // PgAdminControlRepository.resolveActor 当前查询 user_accounts.email，而 Admin Control 白名单
+    // 仅授予 user_id/display_name/status/better_auth_user_id 列级 SELECT，因此以 42501 拒绝。
+    await expect(controlRepo.resolveActor("user_legacy_admin")).rejects.toMatchObject({
+      name: "PersistenceError",
+      cause: { code: "42501" },
+    });
+    await expect(
+      agentRepo.createDraftRevision({
+        actorUserId: "user_legacy_disabled_admin",
+        definitionId: "agent_legacy_support",
+        revisionId: "rev_legacy_denied",
+        expectedGeneration: 1,
+        idempotencyKey: "upgrade-draft-disabled-denied",
+        content: legacyAgentContent,
+      }),
+    ).rejects.toBeInstanceOf(AgentDefinitionAccessError);
+
+    const userAppRepo = new PgUserAppRepository(control);
+    expect(await userAppRepo.read("user_legacy_admin")).toMatchObject({
+      enabled: true,
+      agentDefinitionId: "agent_default",
+    });
+    await expect(userAppRepo.read("user_legacy_viewer")).rejects.toMatchObject({
+      kind: "forbidden",
+    });
+
+    const tokenRepo = new PgAdminAccessTokenRepository(control);
+    const authenticated = await tokenRepo.authenticate(
+      createdToken.token,
+      "GET /v1/admin/control/agent-definitions",
+    );
+    expect(authenticated).toMatchObject({
+      id: createdToken.accessToken.id,
+      creatorUserId: "user_legacy_admin",
+      scopes: ["agent-config:read"],
+    });
+
+    // 核对 Admin Control 在 user_accounts 上的精确列级 SELECT 边界：必需列可读、敏感列不可读。
+    const allowedColumns = ["user_id", "display_name", "status", "better_auth_user_id"];
+    const deniedColumns = [
+      "email",
+      "normalized_email",
+      "password_algorithm",
+      "password_salt",
+      "password_hash",
+    ];
+    for (const column of allowedColumns) {
+      const check = await env.admin.query<{ readonly allowed: boolean }>(
+        `SELECT has_column_privilege($1, format('%I.user_accounts', $2::text), $3, 'SELECT') AS allowed`,
+        [env.roles.adminControlRole, env.schema, column],
+      );
+      expect(check.rows[0]?.allowed, `Admin Control 应可读 user_accounts.${column}`).toBe(true);
+    }
+    for (const column of deniedColumns) {
+      const check = await env.admin.query<{ readonly allowed: boolean }>(
+        `SELECT has_column_privilege($1, format('%I.user_accounts', $2::text), $3, 'SELECT') AS allowed`,
+        [env.roles.adminControlRole, env.schema, column],
+      );
+      expect(check.rows[0]?.allowed, `Admin Control 不得可读 user_accounts.${column}`).toBe(false);
+      await expect(
+        control.query(`SELECT ${column} FROM user_accounts LIMIT 1`),
+      ).rejects.toMatchObject({ code: "42501" });
+    }
+
+    // 核对 Runtime 与 Webhook Dispatcher 角色升级后没有扩权。
+    const runtime = env.openPool(env.roles.runtimeRole);
+    await expect(runtime.query("SELECT enabled FROM user_app_settings")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(runtime.query("SELECT id FROM admin_access_tokens")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(runtime.query("CREATE TABLE should_fail_ddl(id text)")).rejects.toMatchObject({
+      code: "42501",
+    });
+
+    // Admin Control 不得读取 Webhook 密文、Run/Thread 底表或 Webhook Outbox。
+    await expect(
+      control.query("SELECT secret_ciphertext FROM tenant_webhooks"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(control.query("SELECT id FROM runs")).rejects.toMatchObject({ code: "42501" });
+    await expect(control.query("SELECT event_id FROM webhook_outbox")).rejects.toMatchObject({
+      code: "42501",
+    });
+
+    const dispatcher = env.openPool(env.roles.webhookDispatcherRole);
+    await expect(dispatcher.query("SELECT user_id FROM user_accounts")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      dispatcher.query("SELECT user_id FROM platform_control_operators"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(dispatcher.query("SELECT id FROM runs")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(dispatcher.query("SELECT id FROM threads")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(dispatcher.query("SELECT id FROM tenants")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(dispatcher.query("SELECT id FROM memberships")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(dispatcher.query("SELECT name FROM tenant_webhooks")).rejects.toMatchObject({
+      code: "42501",
+    });
+  });
+
+  it("12 月 1 日 ACL 漂移定向回归：缺 display_name 时校验失败，自包含 0048 SQL 修复后无需全量收敛即通过", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 46, omitTrajectoryRole: false });
+    await seedLegacyAccountsAndControlData(env.admin);
+
+    await env.admin.query(
+      `REVOKE SELECT(display_name) ON TABLE "${env.schema}".user_accounts FROM "${env.roles.adminControlRole}"`,
+    );
+
+    const migrator = env.openPool(env.roles.migratorRole);
+    const security = { ...env.roles, schema: env.schema };
+
+    // 仅执行 0047 而未执行 0048 时，verifyRuntimeAccessOnClient 必须报 display_name 白名单偏离。
+    const sql0047 = await readFile(
+      join(migrationsDir, "0047_agent_revision_creator_names.up.sql"),
+      "utf8",
+    );
+    const sql0048 = await readFile(
+      join(migrationsDir, "0048_agent_creator_display_name_acl.up.sql"),
+      "utf8",
+    );
+    await withTransaction(migrator, async (client) => {
+      await client.query("SELECT set_config('app.admin_control_role', $1, true)", [
+        env.roles.adminControlRole,
+      ]);
+      await client.query(sql0047);
+      await expect(verifyRuntimeAccessOnClient(client, security)).rejects.toMatchObject({
+        name: "PersistenceError",
+        code: "CONSTRAINT_VIOLATION",
+        message: expect.stringContaining("user_accounts.display_name"),
+      });
+      // 执行自包含的 0048 前向授权迁移后，不调用 bootstrapRuntimeAccessOnClient 也能通过白名单校验。
+      await client.query(sql0048);
+      await verifyRuntimeAccessOnClient(client, security);
+    });
+  });
+
+  it("从 v0.1.1 迁移基线（0055）含用户端绑定与权限数据原位升级到最新，二次迁移报零", async () => {
+    const allMigrations = await loadMigrations();
+    const expectedApplied = allMigrations.filter((migration) => migration.version > 55).length;
+
+    const env = await createLegacyDatabase({ maxVersion: 55, omitTrajectoryRole: true });
+    await seedLegacyAccountsAndControlData(env.admin);
+
+    const controlBefore = env.openPool(env.roles.adminControlRole);
+    const agentRepoBefore = new PgAgentDefinitionRepository(controlBefore);
+    await agentRepoBefore.createDraft({
+      actorUserId: "user_legacy_operator",
+      id: "agent_v011_bound",
+      revisionId: "rev_v011_1",
+      expectedGeneration: 0,
+      idempotencyKey: "v011-create-agent",
+      content: legacyAgentContent,
+    });
+    await agentRepoBefore.publish({
+      actorUserId: "user_legacy_operator",
+      definitionId: "agent_v011_bound",
+      revisionId: "rev_v011_1",
+      expectedGeneration: 0,
+      idempotencyKey: "v011-publish-agent",
+    });
+    const boundBefore = await new PgUserAppRepository(controlBefore).save("user_legacy_admin", {
+      enabled: true,
+      agentDefinitionId: "agent_v011_bound",
+      expectedGeneration: 0,
+      requestId: "v011-bind-user-app",
+    });
+    expect(boundBefore.generation).toBe(1);
+
+    env.runPostgresInit();
+    const upgrade = env.runMigrateCli();
+    expect(upgrade.status, upgrade.stderr).toBe(0);
+    expect(upgrade.stdout).toContain(`HOOX_MIGRATIONS_APPLIED=${expectedApplied}`);
+
+    const replay = env.runMigrateCli();
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+
+    const controlAfter = env.openPool(env.roles.adminControlRole);
+    const settingsAfter = await new PgUserAppRepository(controlAfter).read("user_legacy_admin");
+    expect(settingsAfter).toMatchObject({
+      enabled: true,
+      agentDefinitionId: "agent_v011_bound",
+      generation: 1,
+    });
+    const historyAfter = await new PgAgentDefinitionRepository(controlAfter).listRevisions(
+      "user_legacy_operator",
+      "agent_v011_bound",
+    );
+    expect(historyAfter?.items[0]?.createdByDisplayName).toBe("历史运营");
+  });
+});

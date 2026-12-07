@@ -796,4 +796,131 @@ describe("P3 后台用户端设置与导航收敛", () => {
     expect(saveBtn.disabled).toBe(true);
     expect(updateUserAppFeatureSettings).not.toHaveBeenCalled();
   });
+
+  it("改绑收到过期 generation（409）后保留目标 Agent 选择，重新读取最新 generation 后重试成功", async () => {
+    const staleError = new AdminApiError(
+      "用户端设置已被其他管理员更新，请刷新后重试。",
+      409,
+      false,
+    );
+    const updateUserAppSettings = vi
+      .fn<NonNullable<AdminControlApiContract["updateUserAppSettings"]>>()
+      .mockRejectedValueOnce(staleError)
+      .mockRejectedValueOnce(staleError)
+      .mockResolvedValueOnce({
+        enabled: true,
+        boundAgentDefinitionId: supportDefinition.id,
+        generation: 4,
+      });
+    const onUserAppChanged = vi.fn();
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 2,
+      })),
+      updateUserAppSettings,
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+      updateIdentityConfiguration: vi.fn(async () => makeIdentity()),
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    clients.push(client);
+    const root = createRoot(container);
+    roots.push(root);
+    const renderWithSettings = (settingsProp?: UserAppSettingsDto) => {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <UserAppSettingsPage
+              controlApi={controlApi}
+              agentApi={agentApi}
+              {...(settingsProp === undefined ? {} : { userAppSettings: settingsProp })}
+              onUserAppChanged={onUserAppChanged}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+    };
+    renderWithSettings();
+
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("法务合规顾问");
+      findButton(container, "切换为此 Agent");
+    });
+
+    act(() => findButton(container, "切换为此 Agent").click());
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) throw new Error("未打开改绑确认弹窗");
+      findButton(dialog, "确认切换为「客户支持工程师」");
+    });
+
+    const confirmClick = () => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!dialog) throw new Error("改绑确认弹窗不应关闭");
+      act(() => findButton(dialog, "确认切换为「客户支持工程师」").click());
+    };
+
+    // 首次提交使用过期 generation=2，收到 409 后弹窗保持打开并保留所选目标 Agent。
+    confirmClick();
+    await waitForAssertion(() => {
+      expect(updateUserAppSettings).toHaveBeenCalledTimes(1);
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.textContent).toContain("确认切换为「客户支持工程师」");
+      expect(dialog?.querySelector(".ant-alert-error")?.textContent).toContain(
+        "用户端设置已被其他管理员更新",
+      );
+    });
+    const firstPayload = updateUserAppSettings.mock.calls[0]?.[0];
+    expect(firstPayload).toMatchObject({
+      expectedGeneration: 2,
+      enabled: true,
+      boundAgentDefinitionId: supportDefinition.id,
+    });
+
+    // 刷新前再次点击沿用相同 requestId（幂等重放保护）。
+    confirmClick();
+    await waitForAssertion(() => {
+      expect(updateUserAppSettings).toHaveBeenCalledTimes(2);
+    });
+    expect(updateUserAppSettings.mock.calls[1]?.[0].requestId).toBe(firstPayload?.requestId);
+    expect(updateUserAppSettings.mock.calls[1]?.[0].expectedGeneration).toBe(2);
+
+    // 重新读取服务端最新 generation=3（经 userAppSettings 同步）后重试，使用新 requestId 且成功关闭弹窗。
+    renderWithSettings({
+      enabled: true,
+      boundAgentDefinitionId: legalDefinition.id,
+      generation: 3,
+    });
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.textContent).toContain("确认切换为「客户支持工程师」");
+    });
+    confirmClick();
+    await waitForAssertion(() => {
+      expect(updateUserAppSettings).toHaveBeenCalledTimes(3);
+      expect(container.textContent).toContain("用户端已切换绑定为「客户支持工程师」");
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    const thirdPayload = updateUserAppSettings.mock.calls[2]?.[0];
+    expect(thirdPayload).toMatchObject({
+      expectedGeneration: 3,
+      enabled: true,
+      boundAgentDefinitionId: supportDefinition.id,
+    });
+    expect(thirdPayload?.requestId).not.toBe(firstPayload?.requestId);
+    expect(onUserAppChanged).toHaveBeenCalledWith({
+      enabled: true,
+      boundAgentDefinitionId: supportDefinition.id,
+      generation: 4,
+    });
+  });
 });

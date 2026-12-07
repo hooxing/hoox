@@ -321,6 +321,11 @@ jobs:
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
         run: node scripts/integration-suites.mjs run postgres-runtime-recovery
 
+      - name: 验证独立 Worker 进程中断与跨进程接管
+        env:
+          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+        run: node scripts/integration-suites.mjs run postgres-worker-takeover
+
       - name: 启动 Skill Center 对象存储
         run: bash .github/scripts/start-ci-seaweedfs.sh
 
@@ -448,22 +453,18 @@ jobs:
       - name: 构建 PostgreSQL 套件依赖
         run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/admin-control-api^..." build
 
-      - name: 准备安装 CI 空数据库（hoox_setup_ci）
+      - name: 验证首次管理员初始化、HTTP setup token、并发无残留与旧身份不可接管
         if: ${{ matrix.shard == 'foundation' }}
-        env:
-          SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
-          SETUP_CI_DATABASE_PASSWORD: ci-setup-placeholder-password
-        # 只创建 setup_ci_* 角色与 hoox_setup_ci 数据库，迁移到空状态；首个管理员由测试自己初始化。
-        run: pnpm --filter @hoox/persistence prepare:ci:setup
-
-      - name: 验证首次管理员初始化、并发与旧身份不可接管
-        if: ${{ matrix.shard == 'foundation' }}
-        env:
-          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/hoox_setup_ci
-          DATABASE_URL: postgresql://setup_ci_runtime:ci-setup-placeholder-password@127.0.0.1:5432/hoox_setup_ci
-          DATABASE_SCHEMA: setup_ci_schema
-          HOOX_INSTALLATION_TEST_ISOLATED: "true"
+        # 每个用例自行创建并清理独立的 hoox_setup_* 临时空库，不依赖跳过开关。
         run: node scripts/integration-suites.mjs run postgres-installation
+
+      - name: 验证旧数据卷真实原位升级与 Admin Control 列级 ACL 兼容
+        if: ${{ matrix.shard == 'foundation' }}
+        run: node scripts/integration-suites.mjs run postgres-legacy-upgrade
+
+      - name: 验证 OIDC 配置与用户端 Agent 绑定并发不变量
+        if: ${{ matrix.shard == 'foundation' }}
+        run: node scripts/integration-suites.mjs run postgres-control-concurrency
 
       - name: 验证模型报文跨 Tenant、User、Thread 与 Run 的读取拒绝
         if: ${{ matrix.shard == 'foundation' }}

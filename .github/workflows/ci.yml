@@ -2,6 +2,9 @@ name: 持续集成
 
 on:
   workflow_dispatch:
+  schedule:
+    # 每日定时在 main 上执行完整冷启动（含 Quickstart、macOS 进程骨架与浏览器测试），错开夜间 Blob 集成。
+    - cron: "17 4 * * *"
   pull_request:
   push:
     branches: [main]
@@ -14,23 +17,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  path-gates:
+    name: 变更路径分类
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      quickstart: ${{ steps.classify.outputs.quickstart }}
+      macos_process: ${{ steps.classify.outputs.macos_process }}
+      browser: ${{ steps.classify.outputs.browser }}
+    steps:
+      - name: 检出代码（含 PR 合并双亲）
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+
+      - name: 分类可选与路径门禁范围
+        id: classify
+        run: node scripts/ci-path-gate.mjs
+
   verify:
     name: 工程基线校验
     if: ${{ always() }}
-    needs: [engineering-checks, postgres-integration, browser-file-preview]
+    needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: 确认工程检查与新增门禁成功
         env:
+          PATH_GATES_RESULT: ${{ needs.path-gates.result }}
           ENGINEERING_RESULT: ${{ needs.engineering-checks.result }}
           POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
+          BROWSER_SHOULD_RUN: ${{ needs.path-gates.outputs.browser }}
           BROWSER_RESULT: ${{ needs.browser-file-preview.result }}
-        # 跳过、取消和失败都不能让兼容旧名称的合并门禁显示成功；新增的 PostgreSQL 与浏览器门禁同样纳入。
+        # 跳过、取消和失败都不能让兼容旧名称的合并门禁显示成功；仅当路径分类显式判定不适用时允许浏览器门禁跳过。
         run: |
+          test "$PATH_GATES_RESULT" = success
           test "$ENGINEERING_RESULT" = success
           test "$POSTGRES_INTEGRATION_RESULT" = success
-          test "$BROWSER_RESULT" = success
+          if [ "$BROWSER_SHOULD_RUN" = "false" ]; then
+            test "$BROWSER_RESULT" = skipped || test "$BROWSER_RESULT" = success
+          else
+            test "$BROWSER_RESULT" = success
+          fi
 
   engineering-checks:
     name: 工程构建与测试
@@ -68,6 +97,8 @@ jobs:
 
   developer-quickstart:
     name: 开发者快速上手（Compose E2E）
+    needs: [path-gates]
+    if: ${{ needs.path-gates.outputs.quickstart == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -119,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: 检出代码
         # actions/checkout v4.2.2
@@ -143,6 +174,36 @@ jobs:
 
       - name: 运行进程生命周期与入口测试
         # 先删除全部工作区构建产物，防止专项测试被前序或缓存中的 dist 偶然托底。
+        run: pnpm test:process-runtime:clean
+
+  process-portability-macos:
+    name: 进程骨架（macos-latest）
+    needs: [path-gates]
+    if: ${{ needs.path-gates.outputs.macos_process == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        # pnpm/action-setup v4.1.0
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 运行进程生命周期与入口测试
         run: pnpm test:process-runtime:clean
 
   m4-development-blackbox:
@@ -208,6 +269,10 @@ jobs:
         # 管理凭据只用于一次性测试夹具的角色和 Schema 准备、清理；迁移与业务查询均使用受限角色。
         run: pnpm --filter @hoox/persistence prepare:ci:m4
 
+      - name: 构建 M4 与 PostgreSQL 套件依赖
+        # 单次拓扑构建覆盖本 Job 全部前序套件，避免多个 pnpm --filter 重复编译共享包；末尾黑盒仍执行 clean 构建。
+        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/agent-worker^..." --filter "@hoox/scheduler^..." --filter "@hoox/admin-control-api^..." build
+
       - name: 验证 Runtime 模型与模式快照
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -216,9 +281,7 @@ jobs:
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
         # M4 套件结束会删除受限角色；快照验证先运行，随后 M4 仍从无 dist 状态启动。
-        run: |
-          pnpm build:m4-runtime-dependencies
-          node scripts/integration-suites.mjs run postgres-runtime-model-snapshot
+        run: node scripts/integration-suites.mjs run postgres-runtime-model-snapshot
 
       - name: 验证 Agent 平台 PostgreSQL 集成套件
         env:
@@ -229,11 +292,7 @@ jobs:
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
         # 每个套件的用例清单与执行结果由 tests/integration/suites.json 核对；新增套件时在清单中声明。
         # 必须在 M4 删除受限角色之前执行。
-        run: |
-          pnpm --filter "@hoox/persistence..." build
-          pnpm --filter "@hoox/api..." build
-          pnpm --filter "@hoox/admin-control-api^..." build
-          node scripts/integration-suites.mjs run postgres-agent-platform
+        run: node scripts/integration-suites.mjs run postgres-agent-platform
 
       - name: 验证平台管理、CLI 与 SDK 公共入口
         env:
@@ -314,9 +373,14 @@ jobs:
         run: pnpm test:integration:m4:clean
 
   postgres-integration:
-    name: PostgreSQL 集成套件（安装、迁移、Rollout 与产品数据）
+    name: PostgreSQL 集成套件（${{ matrix.shard }}）
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      # 可逆两分片：每分片使用独立 PostgreSQL 容器与受限角色，不改动 tests/integration/suites.json 清单结构。
+      matrix:
+        shard: [foundation, core-remaining]
     services:
       postgres:
         image: postgres:17.12-alpine
@@ -382,12 +446,10 @@ jobs:
         run: pnpm --filter @hoox/persistence prepare:ci:m4
 
       - name: 构建 PostgreSQL 套件依赖
-        run: |
-          pnpm --filter "@hoox/persistence..." build
-          pnpm --filter "@hoox/api..." build
-          pnpm --filter "@hoox/admin-control-api^..." build
+        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/admin-control-api^..." build
 
       - name: 准备安装 CI 空数据库（hoox_setup_ci）
+        if: ${{ matrix.shard == 'foundation' }}
         env:
           SETUP_CI_ALLOW_EPHEMERAL_DATABASE_PREPARE: "true"
           SETUP_CI_DATABASE_PASSWORD: ci-setup-placeholder-password
@@ -395,6 +457,7 @@ jobs:
         run: pnpm --filter @hoox/persistence prepare:ci:setup
 
       - name: 验证首次管理员初始化、并发与旧身份不可接管
+        if: ${{ matrix.shard == 'foundation' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/hoox_setup_ci
           DATABASE_URL: postgresql://setup_ci_runtime:ci-setup-placeholder-password@127.0.0.1:5432/hoox_setup_ci
@@ -403,23 +466,30 @@ jobs:
         run: node scripts/integration-suites.mjs run postgres-installation
 
       - name: 验证模型报文跨 Tenant、User、Thread 与 Run 的读取拒绝
+        if: ${{ matrix.shard == 'foundation' }}
         run: node scripts/integration-suites.mjs run postgres-model-wire-trace-read
 
       - name: 验证迁移并发串行化、checksum 拒绝与 Runtime 无 DDL
+        if: ${{ matrix.shard == 'foundation' }}
         run: node scripts/integration-suites.mjs run postgres-migration-integrity
 
       - name: 验证 Rollout 双栅栏与 RLS 隔离
+        if: ${{ matrix.shard == 'foundation' }}
         run: node scripts/integration-suites.mjs run postgres-rollout-fence
 
       - name: 验证产品数据表的迁移、品牌与标题模型权限
+        if: ${{ matrix.shard == 'foundation' }}
         run: node scripts/integration-suites.mjs run postgres-product-data
 
       - name: 验证其余 PostgreSQL 核心边界用例（Membership、评审结算与 Thread/Run 并发）
-        # 放在最后执行：它会在同一数据库中大量迁移与改写 Schema，不能影响前面的套件。
+        if: ${{ matrix.shard == 'core-remaining' }}
+        # 独立分片执行：它会在同一数据库中大量迁移与改写 Schema，与基础套件完全隔离。
         run: node scripts/integration-suites.mjs run postgres-core-remaining
 
   browser-file-preview:
     name: Chromium 文件预览浏览器测试
+    needs: [path-gates]
+    if: ${{ needs.path-gates.outputs.browser == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -444,10 +514,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 构建浏览器测试依赖
-        # 先完整构建被 Web / Admin Web 直接依赖的工作区包，避免 Vite 在依赖产物尚未生成时启动。
-        run: |
-          pnpm --filter "@hoox/web^..." build
-          pnpm --filter "@hoox/admin-web^..." build
+        # 单次拓扑构建被 Web / Admin Web 直接依赖的工作区包，避免重复编译共享包。
+        run: pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build
 
       - name: 安装 Chromium 与系统依赖
         run: pnpm exec playwright install --with-deps chromium

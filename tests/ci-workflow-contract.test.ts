@@ -125,18 +125,55 @@ describe("CI 工作流效率契约", () => {
     }
   });
 
-  it("工程基线校验汇总工程与新增门禁，失败或跳过不能绕过合并门禁", () => {
+  it("工程基线校验汇总工程与新增门禁，仅路径分类显式判定不适用时允许浏览器门禁跳过", () => {
     const gate = ciJob("verify");
     expect(gate).toContain("name: 工程基线校验");
     expect(gate).toContain("if: $" + "{{ always() }}");
     expect(gate).toContain(
-      "needs: [engineering-checks, postgres-integration, browser-file-preview]",
+      "needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview]",
     );
     expect(gate).not.toContain("continue-on-error:");
+    expect(gate).toContain("PATH_GATES_RESULT: $" + "{{ needs.path-gates.result }}");
     expect(gate).toContain("ENGINEERING_RESULT: $" + "{{ needs.engineering-checks.result }}");
+    expect(gate).toContain("BROWSER_SHOULD_RUN: $" + "{{ needs.path-gates.outputs.browser }}");
+    expect(gate).toContain('test "$PATH_GATES_RESULT" = success');
     expect(gate).toContain('test "$ENGINEERING_RESULT" = success');
     expect(gate).toContain('test "$POSTGRES_INTEGRATION_RESULT" = success');
+    expect(gate).toContain('if [ "$BROWSER_SHOULD_RUN" = "false" ]; then');
     expect(gate).toContain('test "$BROWSER_RESULT" = success');
+  });
+
+  it("M4、PostgreSQL 集成、浏览器与夜间 Job 在同一 Job 内合并为单次拓扑构建", () => {
+    const m4 = ciJob("m4-development-blackbox");
+    const m4BeforeClean = m4.slice(0, m4.indexOf("pnpm test:integration:m4:clean"));
+    expect(m4BeforeClean.match(/pnpm .*build/gu)).toHaveLength(1);
+    expect(m4).toContain("pnpm test:integration:m4:clean");
+
+    const pg = ciJob("postgres-integration");
+    expect(pg.match(/pnpm --filter .* build/gu)).toHaveLength(1);
+    expect(pg).toContain("shard: [foundation, core-remaining]");
+
+    const browser = ciJob("browser-file-preview");
+    expect(browser.match(/pnpm --filter .* build/gu)).toHaveLength(1);
+
+    const nightly = ciJob("blob-lifecycle", ".github/workflows/nightly-integration.yml");
+    expect(nightly.match(/pnpm --filter .* build/gu)).toHaveLength(1);
+  });
+
+  it("Quickstart、macOS 进程骨架与浏览器 Job 接入路径门禁，并保留定时完整冷启动", () => {
+    const workflow = source(".github/workflows/ci.yml");
+    expect(workflow).toContain("schedule:");
+    expect(ciJob("path-gates")).toContain("run: node scripts/ci-path-gate.mjs");
+    expect(ciJob("developer-quickstart")).toContain(
+      "if: $" + "{{ needs.path-gates.outputs.quickstart == 'true' }}",
+    );
+    expect(ciJob("process-portability")).toContain("os: [ubuntu-latest, windows-latest]");
+    expect(ciJob("process-portability-macos")).toContain(
+      "if: $" + "{{ needs.path-gates.outputs.macos_process == 'true' }}",
+    );
+    expect(ciJob("browser-file-preview")).toContain(
+      "if: $" + "{{ needs.path-gates.outputs.browser == 'true' }}",
+    );
   });
 
   it("工程 Job 经统一 pnpm check 入口校验 OpenAPI、集成套件清单与开发/生产配置契约", () => {
@@ -160,7 +197,9 @@ describe("CI 工作流效率契约", () => {
 
   it("Chromium 文件预览任务先构建依赖、安装浏览器，并运行 18 个既有用例的配置", () => {
     const job = ciJob("browser-file-preview");
-    expect(job.indexOf('pnpm --filter "@hoox/web^..." build')).toBeLessThan(
+    const buildCommand = 'pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build';
+    expect(job).toContain(buildCommand);
+    expect(job.indexOf(buildCommand)).toBeLessThan(
       job.indexOf("pnpm exec playwright install --with-deps chromium"),
     );
     expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
@@ -215,14 +254,28 @@ describe("CI 工作流效率契约", () => {
     );
   });
 
-  it("真实 Keycloak OIDC E2E 仅在相关 PR 文件变化或手动触发时运行并覆盖安全边界", () => {
+  it("真实 Keycloak OIDC E2E 按完整路径触发，保留 main/定时冷启动并覆盖安全边界", () => {
     const workflow = source(".github/workflows/custom-oidc-e2e.yml");
     const scenario = source("scripts/custom-oidc-e2e.mjs");
 
     expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toContain("schedule:");
+    expect(workflow).toContain("push:\n    branches: [main]\n    paths:");
     expect(workflow).toContain("pull_request:\n    paths:");
+    for (const requiredPath of [
+      "scripts/start-development.mjs",
+      ".env.example",
+      "scripts/cleanup-quickstart.mjs",
+      "runtime-ts/apps/admin-web/src/user-app-settings.tsx",
+      "runtime-ts/packages/persistence/**",
+    ]) {
+      expect(workflow, requiredPath).toContain(`"${requiredPath}"`);
+    }
     expect(workflow).toContain("runs-on: ubuntu-latest");
     expect(workflow).toContain("playwright install --with-deps chromium");
+    expect(workflow).toContain(
+      "cancel-in-progress: $" + "{{ github.event_name == 'pull_request' }}",
+    );
     expect(scenario).toContain("quay.io/keycloak/keycloak:26.3.3");
     expect(scenario).toContain("/v1/admin/control/identity");
     expect(scenario).toContain("${expectedState}-mismatch");

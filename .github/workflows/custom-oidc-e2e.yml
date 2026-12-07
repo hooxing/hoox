@@ -2,28 +2,95 @@ name: 自定义 OIDC 登录 E2E
 
 on:
   workflow_dispatch:
+  schedule:
+    # 每日定时在 main 上执行完整冷启动，捕获上游 Keycloak 镜像、Chromium 或系统信任库漂移。
+    - cron: "41 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/custom-oidc-e2e.yml"
+      - ".github/workflows/ci.yml"
+      - ".env.example"
+      - ".node-version"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "tsconfig.base.json"
+      - "docker-compose.quickstart.yml"
+      - "scripts/custom-oidc-e2e.mjs"
+      - "scripts/quickstart.mjs"
+      - "scripts/quickstart-project.mjs"
+      - "scripts/quickstart-ci-diagnostics.mjs"
+      - "scripts/cleanup-quickstart.mjs"
+      - "scripts/start-development.mjs"
+      - "scripts/env-contract.mjs"
+      - "runtime-ts/packages/identity/**"
+      - "runtime-ts/packages/persistence/**"
+      - "runtime-ts/packages/admin-control/**"
+      - "runtime-ts/packages/domain/**"
+      - "runtime-ts/packages/process-runtime/**"
+      - "runtime-ts/packages/protocol/src/**"
+      - "runtime-ts/packages/protocol/package.json"
+      - "runtime-ts/apps/api/src/**"
+      - "runtime-ts/apps/api/package.json"
+      - "runtime-ts/apps/admin-control-api/src/**"
+      - "runtime-ts/apps/admin-control-api/package.json"
+      - "runtime-ts/apps/web/src/account-access.tsx"
+      - "runtime-ts/apps/web/src/api.ts"
+      - "runtime-ts/apps/web/src/main.tsx"
+      - "runtime-ts/apps/web/package.json"
+      - "runtime-ts/apps/admin-web/src/user-app-settings.tsx"
+      - "runtime-ts/apps/admin-web/src/user-app-api.ts"
+      - "runtime-ts/apps/admin-web/src/control-api.ts"
+      - "runtime-ts/apps/admin-web/src/app.tsx"
+      - "runtime-ts/apps/admin-web/package.json"
   pull_request:
     paths:
       - ".github/workflows/custom-oidc-e2e.yml"
       - ".github/workflows/ci.yml"
+      - ".env.example"
+      - ".node-version"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "tsconfig.base.json"
+      - "docker-compose.quickstart.yml"
       - "scripts/custom-oidc-e2e.mjs"
+      - "scripts/quickstart.mjs"
+      - "scripts/quickstart-project.mjs"
+      - "scripts/quickstart-ci-diagnostics.mjs"
+      - "scripts/cleanup-quickstart.mjs"
+      - "scripts/start-development.mjs"
+      - "scripts/env-contract.mjs"
       - "runtime-ts/packages/identity/**"
+      - "runtime-ts/packages/persistence/**"
+      - "runtime-ts/packages/admin-control/**"
+      - "runtime-ts/packages/domain/**"
+      - "runtime-ts/packages/process-runtime/**"
+      - "runtime-ts/packages/protocol/src/**"
+      - "runtime-ts/packages/protocol/package.json"
       - "runtime-ts/apps/api/src/**"
+      - "runtime-ts/apps/api/package.json"
       - "runtime-ts/apps/admin-control-api/src/**"
+      - "runtime-ts/apps/admin-control-api/package.json"
       - "runtime-ts/apps/web/src/account-access.tsx"
       - "runtime-ts/apps/web/src/api.ts"
       - "runtime-ts/apps/web/src/main.tsx"
-      - "runtime-ts/packages/protocol/src/**"
-      - "pnpm-lock.yaml"
-      - "docker-compose.quickstart.yml"
-      - "scripts/quickstart.mjs"
+      - "runtime-ts/apps/web/package.json"
+      - "runtime-ts/apps/admin-web/src/user-app-settings.tsx"
+      - "runtime-ts/apps/admin-web/src/user-app-api.ts"
+      - "runtime-ts/apps/admin-web/src/control-api.ts"
+      - "runtime-ts/apps/admin-web/src/app.tsx"
+      - "runtime-ts/apps/admin-web/package.json"
 
 permissions:
   contents: read
 
 concurrency:
   group: custom-oidc-e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   keycloak-login:
@@ -42,8 +109,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - name: 安装依赖与 Chromium
-        run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+      - name: 安装 Chromium 与系统依赖
+        run: pnpm exec playwright install --with-deps chromium
       - name: 安装 Chromium 信任库工具
         run: sudo apt-get update && sudo apt-get install --yes libnss3-tools
       - name: 生成本次 Job 专用的 Keycloak TLS 证书

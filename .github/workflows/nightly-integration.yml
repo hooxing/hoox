@@ -85,10 +85,7 @@ jobs:
         run: pnpm --filter @hoox/persistence prepare:ci:m4
 
       - name: 构建 PostgreSQL 套件依赖
-        run: |
-          pnpm --filter "@hoox/persistence..." build
-          pnpm --filter "@hoox/api..." build
-          pnpm --filter "@hoox/admin-control-api^..." --filter "@hoox/scheduler^..." build
+        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/admin-control-api^..." --filter "@hoox/scheduler^..." build
 
       - name: 启动 Skill Center 对象存储
         run: bash .github/scripts/start-ci-seaweedfs.sh

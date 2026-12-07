@@ -13,8 +13,20 @@ export type {
   ChatWidgetProps,
 } from "./chat-widget.js";
 
-export function mount(element: Element, options: ChatWidgetProps): { unmount: () => void } {
+export function mount(
+  element: Element,
+  options: ChatWidgetProps,
+): { unmount: () => void; clearError: () => void } {
   const root: Root = createRoot(element);
+  let clearCount = 0;
   root.render(<ChatWidget {...options} />);
-  return { unmount: () => root.unmount() };
+  return {
+    unmount: () => root.unmount(),
+    clearError: () => {
+      clearCount += 1;
+      root.render(
+        <ChatWidget {...options} sessionKey={`${options.sessionKey ?? ""}:${clearCount}`} />,
+      );
+    },
+  };
 }

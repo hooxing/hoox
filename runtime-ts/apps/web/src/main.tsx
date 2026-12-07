@@ -78,9 +78,12 @@ import { initialWorkspaceState, workspaceReducer } from "./state.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
+  readTeamSidebarExpandPreference,
   TeamManagementDialog,
+  type TeamSidebarExpandPreference,
   TeamSidebarSection,
   type TeamWorkspaceApi,
+  writeTeamSidebarExpandPreference,
 } from "./team-workspace.js";
 import {
   CONSERVATIVE_USER_APP_FEATURES,
@@ -496,6 +499,9 @@ function AuthenticatedWorkspace({
   const [cloudTeamId, setCloudTeamId] = useState<string | undefined>(initialTeamId);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
+  const [teamSidebarPreferences, setTeamSidebarPreferences] = useState<
+    Readonly<Record<string, TeamSidebarExpandPreference>>
+  >({});
   const lastTeamSyncAtRef = useRef(0);
   const eventAfterRef = useRef(-1);
   const eventAttemptRef = useRef<string | undefined>(undefined);
@@ -551,6 +557,23 @@ function AuthenticatedWorkspace({
         ? (browsedTeamThreads?.threads ?? [])
         : [];
   const visiblePersonalThreads = personalThreads.filter((thread) => thread.status === "active");
+  const selectedTeamPreferenceKey =
+    selectedTeam === undefined
+      ? undefined
+      : `${encodeURIComponent(accountProfile.id)}:${encodeURIComponent(selectedTeam.id)}`;
+  const savedTeamSidebarPreference =
+    selectedTeam === undefined || selectedTeamPreferenceKey === undefined
+      ? undefined
+      : (teamSidebarPreferences[selectedTeamPreferenceKey] ??
+        readTeamSidebarExpandPreference(accountProfile.id, selectedTeam.id));
+  const isViewingSelectedTeamThread =
+    selectedTeam !== undefined &&
+    activeTeamId === selectedTeam.id &&
+    state.selectedThreadId !== undefined;
+  const teamSidebarExpanded =
+    savedTeamSidebarPreference !== undefined
+      ? savedTeamSidebarPreference === "expanded"
+      : isViewingSelectedTeamThread;
   const managedTeam = teams.find((team) => team.id === selectedTeamId);
   const personalCloudDriveApi = useMemo<CloudDriveApi | undefined>(() => {
     if (
@@ -1852,6 +1875,15 @@ function AuthenticatedWorkspace({
             <TeamSidebarSection
               team={selectedTeam}
               taskCount={teamThreads.length}
+              expanded={teamSidebarExpanded}
+              onToggleExpanded={() => {
+                const next: TeamSidebarExpandPreference = teamSidebarExpanded
+                  ? "collapsed"
+                  : "expanded";
+                const preferenceKey = `${encodeURIComponent(accountProfile.id)}:${encodeURIComponent(selectedTeam.id)}`;
+                setTeamSidebarPreferences((current) => ({ ...current, [preferenceKey]: next }));
+                writeTeamSidebarExpandPreference(accountProfile.id, selectedTeam.id, next);
+              }}
               onOpenSettings={() => {
                 setSelectedTeamId(selectedTeam.id);
                 setTeamManagementOpen(true);

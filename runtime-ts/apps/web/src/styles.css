@@ -316,39 +316,44 @@ a:focus-visible {
   padding: 24px;
   color: #777773;
 }
-/* 新版侧栏当前团队区块（仅展示当前团队对话，不展开团队列表） */
+/* 新版侧栏当前团队区块（默认折叠成单行轻量小条，展开后展示当前团队对话与设置入口） */
 .team-sidebar-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-page);
+  gap: 2px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+.team-sidebar-section.is-expanded {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .team-sidebar-header {
   display: flex;
   min-width: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
+  padding: 0 2px 0 4px;
 }
-.team-sidebar-identity {
+.team-sidebar-toggle {
   display: flex;
   min-width: 0;
   flex: 1 1 0;
+  min-height: 32px;
   align-items: center;
   gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: transparent;
+  text-align: left;
 }
-.team-sidebar-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 0;
-  align-items: center;
-  gap: 5px;
+.team-sidebar-toggle:hover {
+  background: var(--surface-hover);
 }
-.team-sidebar-copy strong {
+.team-sidebar-name {
   min-width: 0;
   flex: 0 1 auto;
   overflow: hidden;
@@ -357,6 +362,20 @@ a:focus-visible {
   white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
+}
+.team-sidebar-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.team-sidebar-chevron {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--text-tertiary);
 }
 .team-sidebar-actions {
   display: inline-flex;
@@ -374,6 +393,10 @@ a:focus-visible {
   color: var(--text-secondary);
   background: transparent;
 }
+.team-icon-btn.is-sm {
+  width: 24px;
+  height: 24px;
+}
 .team-icon-btn:hover:not(:disabled) {
   color: var(--text-primary);
   background: var(--surface-hover);
@@ -390,26 +413,37 @@ a:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
+.team-monogram.is-sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 11px;
+}
 .team-monogram.is-lg {
   width: 40px;
   height: 40px;
   border-radius: 11px;
   font-size: 16px;
 }
+.team-sidebar-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 2px;
+}
 .team-task-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 4px 0;
+  padding: 2px 3px 0 10px;
   color: var(--text-tertiary);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
 }
 .team-task-list {
   min-height: 0;
   max-height: min(210px, 28vh);
   overflow: hidden;
-  border-top: 1px solid var(--border-subtle);
 }
 
 /* 通用团队徽章、头像、按钮与提示条 */
@@ -1282,7 +1316,7 @@ input {
 }
 .team-task-list .thread-list {
   max-height: min(210px, 28vh);
-  padding-top: 5px;
+  padding-top: 2px;
   padding-bottom: 0;
 }
 .thread-list::-webkit-scrollbar,
@@ -2853,8 +2887,8 @@ small {
   font-size: 12px;
 }
 .team-task-list .empty.compact {
-  min-height: 54px;
-  padding: 12px 4px;
+  min-height: 44px;
+  padding: 10px 8px;
 }
 .composer {
   width: min(calc(100% - 48px), 840px);

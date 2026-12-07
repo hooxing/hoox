@@ -259,9 +259,15 @@ test("账号菜单承接团队切换与待处理邀请，侧栏仅展示当前�
 
   await page.goto("/app");
 
-  // 侧栏只展示当前团队对话，不展开「我的团队」列表、不显示个人角色标签、不展示内部助手名或用户 ID
+  // 侧栏默认折叠成单行小条，只展示当前团队名与对话数，不展开「我的团队」列表、不显示个人角色标签、不展示内部助手名或用户 ID
   const sidebarTeam = page.locator(".team-sidebar-section");
+  const sidebarTeamToggle = sidebarTeam.locator(".team-sidebar-toggle");
   await expect(sidebarTeam).toContainText("华东渠道运营部");
+  await expect(sidebarTeam.locator(".team-sidebar-count")).toHaveText("1");
+  await expect(sidebarTeamToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebarTeam).not.toContainText("华东 Q4 经销商返利核对");
+  await sidebarTeamToggle.click();
+  await expect(sidebarTeamToggle).toHaveAttribute("aria-expanded", "true");
   await expect(sidebarTeam).toContainText("华东 Q4 经销商返利核对");
   await expect(sidebarTeam).not.toContainText("负责人");
   await expect(sidebarTeam).not.toContainText("管理员");
@@ -338,6 +344,174 @@ test("账号菜单承接团队切换与待处理邀请，侧栏仅展示当前�
   await expect(page.locator(".team-sidebar-section")).toContainText("华南零售拓展组");
   emailInvitesAvailable = true;
   expect(emailInvitesAvailable).toBe(true);
+});
+
+test("侧栏团队区块默认折叠为单行小条，展开/折叠状态刷新保留且小条可直接发起团队对话", async ({
+  page,
+}, info) => {
+  await seedSession(page);
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const tenantId = request.headers()["x-tenant-id"];
+    const data = (value: unknown, status = 200) =>
+      route.fulfill({ status, json: { version: "v1", requestId: "req_collapsible", data: value } });
+
+    if (request.method() === "GET" && pathname === "/api/v1/installation") {
+      return data({ initialized: true });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/public/branding") {
+      return data({});
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/public/user-app") {
+      return data({
+        enabled: true,
+        agent: {
+          id: "agent_ops",
+          displayName: "内部默认助手名",
+          description: "内部说明",
+          suggestedQuestions: [],
+        },
+      });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/public/user-app/features") {
+      return data({
+        teams: true,
+        personalization: true,
+        cloudDrive: true,
+        scheduledTasks: true,
+        skillCenter: true,
+      });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/auth/me") {
+      return data({
+        id: "user_lin",
+        displayName: "林知夏",
+        email: "lin.zhixia@qinghe-ops.cn",
+        canAccessAdmin: true,
+      });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/me/teams") {
+      return data({
+        items: [
+          {
+            id: "team_east",
+            displayName: "华东渠道运营部",
+            role: "owner",
+            joinedAt: "2026-10-12T08:00:00.000Z",
+          },
+        ],
+      });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/me/team-capabilities") {
+      return data({
+        creation: { canCreate: true },
+        limits: { maxTeamsPerCreator: 3, maxMembersPerTeam: 20 },
+        emailInvitesAvailable: false,
+      });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/me/team-invitations") {
+      return data({ items: [], nextCursor: null });
+    }
+    if (request.method() === "GET" && pathname === "/api/v1/threads") {
+      if (tenantId === "team_east") {
+        return data({
+          items: [
+            {
+              id: "thread_east_1",
+              tenantId: "team_east",
+              title: "华东 Q4 经销商返利核对",
+              status: "active",
+              createdAt: "2026-12-01T08:00:00.000Z",
+              updatedAt: "2026-12-02T08:00:00.000Z",
+            },
+            {
+              id: "thread_east_2",
+              tenantId: "team_east",
+              title: "双十二重点门店备货复盘",
+              status: "active",
+              createdAt: "2026-12-02T08:00:00.000Z",
+              updatedAt: "2026-12-03T08:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return data({
+        items: [
+          {
+            id: "thread_personal_1",
+            title: "今晚 22:00 计划上线 billing 账单核对",
+            status: "active",
+            createdAt: "2026-12-01T08:00:00.000Z",
+            updatedAt: "2026-12-03T08:00:00.000Z",
+          },
+          {
+            id: "thread_personal_2",
+            title: "华东区支付回调服务排查记录",
+            status: "active",
+            createdAt: "2026-12-01T09:00:00.000Z",
+            updatedAt: "2026-12-02T09:00:00.000Z",
+          },
+          {
+            id: "thread_personal_3",
+            title: "帮我调研一下云端 Agent 能力边界",
+            status: "active",
+            createdAt: "2026-12-01T10:00:00.000Z",
+            updatedAt: "2026-12-02T10:00:00.000Z",
+          },
+        ],
+      });
+    }
+    if (request.method() === "GET" && pathname.endsWith("/context")) {
+      return data({ messages: [] });
+    }
+    if (request.method() === "GET" && pathname.endsWith("/runs")) {
+      return data({ items: [] });
+    }
+    if (request.method() === "GET" && pathname.endsWith("/continuity")) {
+      return data({ state: "idle", waitingRunId: null, sandboxState: null });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+
+  await page.goto("/app");
+
+  const sidebarTeam = page.locator(".team-sidebar-section");
+  const toggle = sidebarTeam.locator(".team-sidebar-toggle");
+  await expect(sidebarTeam).toContainText("华东渠道运营部");
+  await expect(sidebarTeam.locator(".team-sidebar-count")).toHaveText("2");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebarTeam).not.toContainText("华东 Q4 经销商返利核对");
+  await saveScreenshot(page, info, "team-sidebar-collapsed.png");
+
+  // 折叠态可直接点击 + 发起团队对话
+  await sidebarTeam.getByRole("button", { name: "在「华东渠道运营部」新建对话" }).click();
+  await expect(page.getByText("当前将在「华东渠道运营部」中创建新会话")).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  // 点击小条展开并截图
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebarTeam).toContainText("华东 Q4 经销商返利核对");
+  await expect(sidebarTeam).toContainText("双十二重点门店备货复盘");
+  await expect(
+    sidebarTeam.getByRole("button", { name: "打开「华东渠道运营部」团队设置" }),
+  ).toBeVisible();
+  await page.mouse.move(0, 0);
+  await saveScreenshot(page, info, "team-sidebar-expanded.png");
+
+  // 刷新后仍保持展开态
+  await page.reload();
+  await expect(page.locator(".team-sidebar-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".team-sidebar-section")).toContainText("华东 Q4 经销商返利核对");
+
+  // 再次折叠并刷新，仍保持折叠态
+  await page.locator(".team-sidebar-toggle").click();
+  await expect(page.locator(".team-sidebar-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.reload();
+  await expect(page.locator(".team-sidebar-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".team-sidebar-section")).not.toContainText("华东 Q4 经销商返利核对");
 });
 
 test("邀请确认页清理地址栏令牌并正确处理正常加入、过期、作废、功能关闭与策略不可用", async ({

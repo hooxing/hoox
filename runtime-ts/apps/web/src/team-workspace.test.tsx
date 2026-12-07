@@ -7,9 +7,11 @@ import { ApiError, type TeamCapabilities, type TeamMember, type TeamSummary } fr
 import {
   activeInvitationsOf,
   CreateTeamDialog,
+  readTeamSidebarExpandPreference,
   TeamManagementDialog,
   TeamSidebarSection,
   type TeamWorkspaceApi,
+  writeTeamSidebarExpandPreference,
 } from "./team-workspace.js";
 
 const SAMPLE_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA";
@@ -149,14 +151,17 @@ describe("团队改版界面组件", () => {
     container.remove();
   });
 
-  it("侧栏团队区块仅展示当前团队对话，不展开我的团队列表和刷新按钮", async () => {
+  it("侧栏团队区块支持折叠小条与展开态切换，小条直接新建对话且不展示角色标签", async () => {
     const onOpenSettings = vi.fn();
     const onNewTeamThread = vi.fn();
+    const onToggleExpanded = vi.fn();
     await act(async () =>
       root.render(
         <TeamSidebarSection
           team={primaryTeam}
           taskCount={1}
+          expanded={false}
+          onToggleExpanded={onToggleExpanded}
           onOpenSettings={onOpenSettings}
           onNewTeamThread={onNewTeamThread}
         >
@@ -165,8 +170,11 @@ describe("团队改版界面组件", () => {
       ),
     );
 
+    const toggle = container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(container.textContent).toContain("华东渠道运营部");
-    expect(container.textContent).toContain("华东 Q4 渠道返利复盘");
+    expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("1");
+    expect(container.textContent).not.toContain("华东 Q4 渠道返利复盘");
     // 对话界面侧栏不展示个人在团队里的角色标签
     expect(container.textContent).not.toContain("负责人");
     expect(container.textContent).not.toContain("管理员");
@@ -174,19 +182,75 @@ describe("团队改版界面组件", () => {
     expect(container.textContent).not.toContain("刷新");
     expect(container.querySelector("select")).toBeNull();
 
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('button[aria-label="打开「华东渠道运营部」团队设置"]')
-        ?.click();
-    });
-    expect(onOpenSettings).toHaveBeenCalledOnce();
-
+    // 折叠态即可直接点击 + 发起团队对话
     await act(async () => {
       container
         .querySelector<HTMLButtonElement>('button[aria-label="在「华东渠道运营部」新建对话"]')
         ?.click();
     });
     expect(onNewTeamThread).toHaveBeenCalledOnce();
+
+    // 点击小条触发展开
+    await act(async () => {
+      toggle?.click();
+    });
+    expect(onToggleExpanded).toHaveBeenCalledOnce();
+
+    // 展开态展示团队对话与团队设置齿轮入口，仍不展示角色标签
+    await act(async () =>
+      root.render(
+        <TeamSidebarSection
+          team={primaryTeam}
+          taskCount={1}
+          expanded={true}
+          onToggleExpanded={onToggleExpanded}
+          onOpenSettings={onOpenSettings}
+          onNewTeamThread={onNewTeamThread}
+        >
+          <button type="button">华东 Q4 渠道返利复盘</button>
+        </TeamSidebarSection>,
+      ),
+    );
+
+    expect(
+      container
+        .querySelector<HTMLButtonElement>(".team-sidebar-toggle")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(container.textContent).toContain("华东 Q4 渠道返利复盘");
+    expect(container.textContent).not.toContain("负责人");
+    expect(container.textContent).not.toContain("管理员");
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="打开「华东渠道运营部」团队设置"]')
+        ?.click();
+    });
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
+
+  it("侧栏团队展开偏好按用户与团队隔离读写，存储异常时安全回退", () => {
+    window.localStorage.clear();
+    expect(readTeamSidebarExpandPreference("user_lin", "team_east")).toBeUndefined();
+
+    writeTeamSidebarExpandPreference("user_lin", "team_east", "expanded");
+    writeTeamSidebarExpandPreference("user_lin", "team_south", "collapsed");
+    expect(readTeamSidebarExpandPreference("user_lin", "team_east")).toBe("expanded");
+    expect(readTeamSidebarExpandPreference("user_lin", "team_south")).toBe("collapsed");
+    expect(readTeamSidebarExpandPreference("user_chen", "team_east")).toBeUndefined();
+
+    const brokenStorage = {
+      getItem: () => {
+        throw new Error("storage blocked");
+      },
+      setItem: () => {
+        throw new Error("storage blocked");
+      },
+    } as unknown as Storage;
+    expect(() =>
+      writeTeamSidebarExpandPreference("user_lin", "team_east", "collapsed", brokenStorage),
+    ).not.toThrow();
+    expect(readTeamSidebarExpandPreference("user_lin", "team_east", brokenStorage)).toBeUndefined();
   });
 
   it("两步创建团队：填名创建后直接进入邀请成员并生成 7 天邀请链接", async () => {

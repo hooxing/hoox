@@ -12,10 +12,24 @@ describe("Demo 持续部署契约", () => {
     expect(migrate).toContain("RUNTIME_ENV: development");
   });
 
-  it("pipefail 下不把命令输出直接管道给 grep -q，避免 SIGPIPE 使判断随机失败", () => {
-    const script = source("deploy/demo/remote-deploy.sh");
-    expect(script).toContain("set -euo pipefail");
-    expect(script).not.toMatch(/\|\s*grep\s+-[a-zA-Z]*q/u);
+  it.each([
+    "deploy/demo/remote-deploy.sh",
+    "deploy/demo/runtime-config.sh",
+    "deploy/demo/legacy-run-inventory.sh",
+    "deploy/demo/cancel-legacy-runs.sh",
+    "tests/deployment/fixtures/demo-deploy-mocks.sh",
+  ])("%s 在 pipefail 下不把命令输出直接管道给 grep -q，避免 SIGPIPE 使判断随机失败", (path) => {
+    const script = source(path);
+    if (
+      path === "deploy/demo/remote-deploy.sh" ||
+      path === "deploy/demo/cancel-legacy-runs.sh" ||
+      path === "tests/deployment/fixtures/demo-deploy-mocks.sh"
+    ) {
+      expect(script).toContain("set -euo pipefail");
+    }
+    expect(script).not.toMatch(
+      /(?<!\|)\|\s*grep\b[^\n;|&]*(?:-[a-zA-Z]*q\b|--(?:quiet|silent)\b)/u,
+    );
   });
 
   it("Nginx 模板渲染前校验域名与桶名，并拒绝保留路由桶名", () => {

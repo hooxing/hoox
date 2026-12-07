@@ -19,7 +19,7 @@ compose_services() {
 
 docker() {
   printf 'docker %s\n' "$*" >>"$MOCK_LOG"
-  local compose_file="" previous_argument="" argument service declared_services
+  local compose_file="" previous_argument="" argument service declared_services=""
   if [[ "$1" == image ]]; then
     case "$2" in
       inspect)
@@ -73,7 +73,8 @@ docker() {
       for service in "$@"; do
         case "$service" in
           api|web|admin-control|admin-web|scheduler|worker)
-            if ! printf '%s\n' "$declared_services" | grep -Fxq "$service"; then
+            # pipefail 下不把 printf 管道给 grep -q：bash stdout 按行缓冲，grep -q 提前退出会向 printf 发送 SIGPIPE(141)，导致已声明服务偶发被误判缺失。
+            if [[ $'\n'"$declared_services"$'\n' != *$'\n'"$service"$'\n'* ]]; then
               printf 'rejected missing service=%s compose=%s\n' "$service" "$compose_file" >>"$MOCK_LOG"
               return 1
             fi

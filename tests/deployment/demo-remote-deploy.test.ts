@@ -386,10 +386,9 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       });
       expect(result.status, result.stderr).toBe(1);
       for (const service of applicationServices) {
-        expect(
-          readFileSync(join(result.root, `${service}.image`), "utf8"),
-          `${service}: ${result.log}`,
-        ).toBe(
+        const imagePath = join(result.root, `${service}.image`);
+        expect(existsSync(imagePath), `${service}: ${result.log}`).toBe(true);
+        expect(readFileSync(imagePath, "utf8"), `${service}: ${result.log}`).toBe(
           `test/previous@sha256:previous|${realpathSync(join(result.root, "releases/previous"))}|previous|tenant_previous|user_previous`,
         );
       }

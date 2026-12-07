@@ -130,7 +130,6 @@ services:
     env_file:
       - ${HOOX_DEMO_ROOT:-/opt/hoox-demo}/shared/scheduler.env
     environment:
-      SCHEDULER_TENANT_ID: ${DEMO_TENANT_ID:-tenant_demo_pending}
     command: ["node", "runtime-ts/apps/scheduler/dist/development-main.js"]
     depends_on:
       postgres:

@@ -110,7 +110,7 @@ Webhook 管理删除只写入不可恢复的停用墓碑，不物理删除订阅
 | `admin` | 模型与 Sandbox 配置、身份配置、凭据加密与 Skill 发布 |
 | `thread` | 面向用户请求的 Thread、账户、团队、个性化、资源与技能读写 |
 | `run-execution` | Worker 执行事实：调度领取、执行状态、Rollout、恢复、协作、定时任务与 Workspace 提交 |
-| `maintenance` | Scheduler 的 Sandbox 清理与 Thread Sandbox 生命周期消费 |
+| `maintenance` | Scheduler 的只读租户枚举、Sandbox 清理与 Thread Sandbox 生命周期消费 |
 
 `@hoox/persistence` 不提供聚合根入口。应用与测试必须按职责从子入口导入，使进程只加载与自身职责相关的 Repository 和 SDK。新增模块时在 `src/entrypoints/` 中选择唯一归属；一个进程需要多个领域时分别导入对应子入口，不为单个进程新建聚合入口。
 

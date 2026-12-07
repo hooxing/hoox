@@ -1,7 +1,6 @@
 import type { CleanupClaim } from "@hoox/persistence/maintenance";
 import { type SandboxProviderRegistry, SandboxRuntimeError } from "@hoox/sandbox";
 import type { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
-import { SandboxPollingLoop } from "./sandbox-polling.js";
 
 export interface SandboxCleanupResolver {
   settle(
@@ -103,15 +102,5 @@ export class SandboxCleanupConsumer {
 
   async close(): Promise<void> {
     this.stopping = true;
-  }
-}
-
-/**
- * 可关闭轮询器只在单一、显式租户内消费。跨租户扫描属于后续 dispatch/调度编排，
- * 不能借由绕过 RLS 的数据库查询混入此消费者。
- */
-export class SandboxCleanupPollingLoop extends SandboxPollingLoop {
-  constructor(consumer: SandboxCleanupConsumer, tenantId: string, intervalMs: number) {
-    super(consumer, tenantId, intervalMs, "cleanup 轮询间隔无效", "Sandbox cleanup 轮询");
   }
 }

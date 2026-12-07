@@ -551,7 +551,6 @@ describe("PostgreSQL stable blob 生命周期", () => {
           S3_ACCESS_KEY_ID: config.accessKeyId,
           S3_SECRET_ACCESS_KEY: config.secretAccessKey,
           S3_FORCE_PATH_STYLE: "true",
-          SCHEDULER_TENANT_ID: scopeA.tenantId,
           SCHEDULER_WORKER_ID: "integration-retention",
           CLEANUP_POLL_INTERVAL_MS: "1000",
           CLEANUP_LEASE_MS: "210000",

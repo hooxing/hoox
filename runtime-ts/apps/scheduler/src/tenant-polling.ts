@@ -1,17 +1,16 @@
-interface SandboxPollingConsumer {
+interface TenantPollingConsumer {
   drainTenant(tenantId: string): Promise<number>;
   close(): Promise<void>;
 }
 
-/** Scheduler 的每个 Sandbox 轮询实例仅服务一个明确的租户，且最多有一次在途消费。 */
-export class SandboxPollingLoop {
+export class TenantPollingLoop {
   private stopping = false;
   private timer: NodeJS.Timeout | undefined;
   private inFlight: Promise<void> | undefined;
 
   constructor(
-    private readonly consumer: SandboxPollingConsumer,
-    private readonly tenantId: string,
+    private readonly consumer: TenantPollingConsumer,
+    private readonly listTenants: () => Promise<readonly string[]>,
     private readonly intervalMs: number,
     intervalError: string,
     private readonly failureLabel: string,
@@ -25,20 +24,33 @@ export class SandboxPollingLoop {
     if (this.timer !== undefined || this.stopping) return;
     const tick = () => {
       if (this.stopping || this.inFlight !== undefined) return;
-      this.inFlight = this.consumer
-        .drainTenant(this.tenantId)
-        .then(
-          () => undefined,
-          // 只输出稳定的轮询类别；消费器异常可能携带数据库、对象存储或 Provider 响应。
-          () => console.error(`${this.failureLabel}失败`),
-        )
-        .finally(() => {
-          this.inFlight = undefined;
-        });
+      this.inFlight = this.poll().finally(() => {
+        this.inFlight = undefined;
+      });
     };
     tick();
     this.timer = setInterval(tick, this.intervalMs);
     this.timer.unref();
+  }
+
+  private async poll(): Promise<void> {
+    let tenants: readonly string[];
+    try {
+      tenants = await this.listTenants();
+    } catch {
+      console.error(`${this.failureLabel}读取租户目录失败`);
+      return;
+    }
+    // 每轮每租户最多领取一条；积压留到下一轮，不能抢占其他租户的机会。
+    for (const tenantId of tenants) {
+      if (this.stopping) return;
+      try {
+        await this.consumer.drainTenant(tenantId);
+      } catch {
+        // 只输出稳定类别；底层异常可能携带数据库或 Provider 响应。
+        console.error(`${this.failureLabel}失败`);
+      }
+    }
   }
 
   async close(): Promise<void> {

@@ -451,7 +451,7 @@ jobs:
         run: pnpm --filter @hoox/persistence prepare:ci:m4
 
       - name: 构建 PostgreSQL 套件依赖
-        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/admin-control-api^..." build
+        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/admin-control-api^..." --filter "@hoox/scheduler^..." build
 
       - name: 验证首次管理员初始化、HTTP setup token、并发无残留与旧身份不可接管
         if: ${{ matrix.shard == 'foundation' }}
@@ -481,6 +481,10 @@ jobs:
       - name: 验证产品数据表的迁移、品牌与标题模型权限
         if: ${{ matrix.shard == 'foundation' }}
         run: node scripts/integration-suites.mjs run postgres-product-data
+
+      - name: 验证 Scheduler 跨租户 Sandbox 清理、生命周期与标题生成
+        if: ${{ matrix.shard == 'foundation' }}
+        run: node scripts/integration-suites.mjs run postgres-scheduler-tenants
 
       - name: 验证其余 PostgreSQL 核心边界用例（Membership、评审结算与 Thread/Run 并发）
         if: ${{ matrix.shard == 'core-remaining' }}

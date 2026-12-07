@@ -161,7 +161,7 @@ export class PgThreadTitleGenerationStore implements ThreadTitleGenerationStore 
                     outbox.expected_title_generation_version,
                     outbox.claim_generation::text,outbox.attempt_count,receipt.input_text
                FROM thread_title_generation_outbox outbox
-               JOIN tenants tenant ON tenant.id=outbox.tenant_id AND tenant.kind='personal'
+               JOIN tenants tenant ON tenant.id=outbox.tenant_id AND tenant.kind IN ('personal','team')
                JOIN thread_input_receipts receipt
                  ON receipt.tenant_id=outbox.tenant_id AND receipt.thread_id=outbox.thread_id
                 AND receipt.receipt_id=outbox.source_receipt_id

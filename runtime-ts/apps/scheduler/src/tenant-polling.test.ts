@@ -1,40 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SandboxCleanupConsumer, SandboxCleanupPollingLoop } from "./sandbox-cleanup-consumer.js";
-import {
-  ThreadSandboxLifecycleConsumer,
-  ThreadSandboxLifecyclePollingLoop,
-} from "./thread-sandbox-lifecycle-consumer.js";
+import { TenantPollingLoop } from "./tenant-polling.js";
 
-const tenantId = "tenant-polling-test";
+const tenants = ["tenant-personal-a", "tenant-personal-b", "tenant-team"] as const;
+const [tenantId] = tenants;
 const intervalMs = 100;
-
-function cleanupLoop(interval: number) {
-  const consumer = new SandboxCleanupConsumer(
-    {
-      claimNext: async () => undefined,
-      markRemoteStarted: async () => false,
-      complete: async () => false,
-      unknown: async () => false,
-    },
-    { settle: async () => "unknown" },
-    "worker-polling-test",
-  );
-  return { consumer, loop: new SandboxCleanupPollingLoop(consumer, tenantId, interval) };
-}
-
-function threadLifecycleLoop(interval: number) {
-  const consumer = new ThreadSandboxLifecycleConsumer(
-    {
-      claimNext: async () => undefined,
-      markRemoteStarted: async () => false,
-      resolve: async () => false,
-    },
-    { execute: async () => "unknown", reconcile: async () => "unknown" },
-    "worker-polling-test",
-    210_000,
-  );
-  return { consumer, loop: new ThreadSandboxLifecyclePollingLoop(consumer, tenantId, interval) };
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -44,17 +13,27 @@ afterEach(() => {
 describe.each([
   {
     name: "Cleanup",
-    create: cleanupLoop,
     diagnostic: "cleanup 轮询间隔无效",
-    failure: "Sandbox cleanup 轮询失败",
+    label: "Sandbox cleanup 轮询",
   },
   {
     name: "Thread Sandbox 生命周期",
-    create: threadLifecycleLoop,
     diagnostic: "Thread Sandbox lifecycle 轮询间隔无效",
-    failure: "Thread Sandbox lifecycle 轮询失败",
+    label: "Thread Sandbox lifecycle 轮询",
   },
-])("$name 轮询契约", ({ create, diagnostic, failure }) => {
+  {
+    name: "Thread 标题生成",
+    diagnostic: "标题轮询间隔无效",
+    label: "Thread 标题生成轮询",
+  },
+])("$name 轮询契约", ({ diagnostic, label }) => {
+  function create(interval: number, ids: readonly string[] = [tenantId]) {
+    const consumer = { drainTenant: async (_tenant: string) => 0, close: async () => {} };
+    const list = vi.fn(async () => ids);
+    const loop = new TenantPollingLoop(consumer, list, interval, diagnostic, label);
+    return { consumer, list, loop };
+  }
+
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -68,7 +47,7 @@ describe.each([
 
     loop.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(console.error).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(`${label}失败`);
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("canary");
     await loop.close();
   });
@@ -89,6 +68,7 @@ describe.each([
 
     loop.start();
     loop.start();
+    await vi.advanceTimersByTimeAsync(0);
     expect(drain).toHaveBeenCalledExactlyOnceWith(tenantId);
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(3 * intervalMs);
@@ -101,16 +81,35 @@ describe.each([
     await loop.close();
   });
 
+  it("目录失败后重试，每轮只领取一次并跳过失败租户，下一轮重新读取目录", async () => {
+    vi.useFakeTimers();
+    const { consumer, list, loop } = create(intervalMs, tenants);
+    list.mockRejectedValueOnce(new Error("目录不可用"));
+    const drain = vi.spyOn(consumer, "drainTenant").mockResolvedValue(1);
+    drain.mockRejectedValueOnce(new Error("首个租户暂时不可用"));
+
+    loop.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drain).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(intervalMs);
+    expect(drain.mock.calls.flat()).toEqual(tenants);
+    list.mockResolvedValueOnce([...tenants, "tenant-new"]);
+    await vi.advanceTimersByTimeAsync(intervalMs);
+    expect(drain.mock.calls.flat()).toEqual([...tenants, ...tenants, "tenant-new"]);
+    await loop.close();
+  });
+
   it("定时器不阻止进程退出；关闭先发出停止信号，再等待在途完成，之后不可重启", async () => {
     vi.useFakeTimers();
     const setInterval = vi.spyOn(globalThis, "setInterval");
-    const { consumer, loop } = create(intervalMs);
+    const { consumer, loop } = create(intervalMs, tenants);
     const drainResult = Promise.withResolvers<number>();
     const drain = vi.spyOn(consumer, "drainTenant").mockReturnValue(drainResult.promise);
     const stop = vi.spyOn(consumer, "close");
     const closed = vi.fn();
 
     loop.start();
+    await vi.advanceTimersByTimeAsync(0);
     expect(setInterval.mock.results[0]?.value.hasRef()).toBe(false);
     const closing = loop.close().then(closed);
     expect(stop).toHaveBeenCalledOnce();

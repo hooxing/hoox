@@ -71,7 +71,7 @@ const modelRevision = {
   configuration: {
     providerKey: "main",
     displayName: "主模型",
-    protocol: "openai-compatible" as const,
+    protocol: "openai-completions" as const,
     baseUrl: "https://model.example.com/v1",
     credentialConfigured: true,
     defaultModelId: "model-a",
@@ -320,6 +320,10 @@ function fixture(
     saveModelConfiguration: vi.fn(async () => ({ ...modelRevision, status: "active" as const })),
     saveMemoryConfiguration: vi.fn(),
     saveRuntimeSettingsConfiguration: vi.fn(),
+    discoverModels: vi.fn(async () => ({
+      protocol: "anthropic-messages" as const,
+      items: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }],
+    })),
     probe: vi.fn(async () => ({
       ...modelRevision,
       versionToken: 2,
@@ -332,6 +336,8 @@ function fixture(
       {
         providerId: "deepseek",
         displayName: "DeepSeek",
+        protocol: "openai-completions" as const,
+        protocols: ["openai-completions" as const],
         baseUrl: "https://api.deepseek.com",
         modelCount: 1,
       },
@@ -1257,6 +1263,30 @@ describe("后台控制 API", () => {
     expect(models.json().data.items).toEqual([
       expect.objectContaining({ id: "deepseek-chat", contextWindow: 128_000 }),
     ]);
+
+    const discovered = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/model-providers/discover",
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+      },
+      payload: {
+        providerKey: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "sk-ant-test-key",
+      },
+    });
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.json().data).toEqual({
+      protocol: "anthropic-messages",
+      items: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }],
+    });
+    expect(control.discoverModels).toHaveBeenCalledWith("user_admin", {
+      providerKey: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      apiKey: "sk-ant-test-key",
+    });
     expect(control.listModelProviders).toHaveBeenCalledWith("user_admin");
     expect(models.body).not.toContain("apiKey");
     await app.close();

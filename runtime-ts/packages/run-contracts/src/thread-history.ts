@@ -176,7 +176,7 @@ function assertText(value: string, allowEmpty = false): void {
 }
 
 function assertIdentifier(value: string): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u.test(value)) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._|:-]{0,199}$/u.test(value)) {
     throw new TypeError("Thread history 标识符无效");
   }
 }

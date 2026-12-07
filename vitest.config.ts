@@ -20,6 +20,9 @@ export default defineConfig({
       "@hoox/sandbox": fileURLToPath(
         new URL("./runtime-ts/packages/sandbox/src/index.ts", import.meta.url),
       ),
+      "@hoox/pi-adapter/model-protocol": fileURLToPath(
+        new URL("./runtime-ts/packages/pi-adapter/src/model-protocol.ts", import.meta.url),
+      ),
       "@hoox/pi-adapter": fileURLToPath(
         new URL("./runtime-ts/packages/pi-adapter/src/index.ts", import.meta.url),
       ),

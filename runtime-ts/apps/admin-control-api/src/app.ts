@@ -47,6 +47,9 @@ import {
   type ControlRevisionPath,
   ControlRevisionPathSchema,
   createErrorEnvelope,
+  type DiscoverModelProviderModelsRequest,
+  DiscoverModelProviderModelsRequestSchema,
+  DiscoverModelProviderModelsSuccessEnvelopeSchema,
   ErrorEnvelopeSchema,
   IdentityAdminConfigurationSuccessEnvelopeSchema,
   MemoryProviderRevisionListSuccessEnvelopeSchema,
@@ -151,7 +154,8 @@ type ControlServiceContract = Pick<
   | "saveRuntimeSettingsConfiguration"
   | "probe"
   | "publish"
->;
+> &
+  Partial<Pick<AdminControlService, "discoverModels">>;
 
 export interface AdminControlApiDependencies {
   readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
@@ -623,6 +627,23 @@ export function createAdminControlApiApp(
       ),
   );
 
+  app.post<{ Body: DiscoverModelProviderModelsRequest }>(
+    "/v1/admin/control/model-providers/discover",
+    {
+      schema: {
+        body: DiscoverModelProviderModelsRequestSchema,
+        response: responseSchemas(DiscoverModelProviderModelsSuccessEnvelopeSchema),
+      },
+    },
+    async (request) => {
+      requireJson(request);
+      const userId = await actor(request);
+      if (dependencies.control.discoverModels === undefined) {
+        throw new AdminControlServiceError("PROBE_FAILED", "当前服务未启用模型列表探测");
+      }
+      return success(request, await dependencies.control.discoverModels(userId, request.body));
+    },
+  );
   app.put<{ Body: SaveModelProviderConfigurationRequest }>(
     "/v1/admin/control/model-providers/current",
     {
@@ -1078,6 +1099,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
 
 const controlFieldLabels: Readonly<Record<string, string>> = Object.freeze({
   displayName: "显示名称",
+  protocol: "接口协议",
   baseUrl: "接口地址",
   apiKey: "API Key",
   defaultModelId: "默认模型 ID",

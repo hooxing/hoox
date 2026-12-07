@@ -2901,7 +2901,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const configuration = {
       providerKey,
       displayName: "导入评审测试",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://review.example.invalid/v1",
       defaultModelId: modelId,
       models: [

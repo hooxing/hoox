@@ -9,7 +9,32 @@ describe("前端 Pi 模型目录快照", () => {
     const providers = listLocalPiModelCatalogProviders();
     expect(providers.length).toBeGreaterThan(20);
     expect(providers).toContainEqual(
-      expect.objectContaining({ providerId: "deepseek", displayName: "DeepSeek" }),
+      expect.objectContaining({
+        providerId: "deepseek",
+        displayName: "DeepSeek",
+        protocol: "openai-completions",
+      }),
+    );
+    expect(providers).toContainEqual(
+      expect.objectContaining({
+        providerId: "anthropic",
+        displayName: "Anthropic",
+        protocol: "anthropic-messages",
+      }),
+    );
+    expect(providers).toContainEqual(
+      expect.objectContaining({
+        providerId: "google",
+        displayName: "Google",
+        protocol: "google-generative-ai",
+      }),
+    );
+    expect(providers).toContainEqual(
+      expect.objectContaining({
+        providerId: "openai",
+        displayName: "OpenAI",
+        protocol: "openai-responses",
+      }),
     );
 
     expect(findLocalPiModelCatalogModels({ query: "DeepSeek V4", limit: 20 })).toEqual(

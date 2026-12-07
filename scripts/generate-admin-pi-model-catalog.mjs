@@ -37,21 +37,60 @@ function catalogPricing(cost) {
   };
 }
 
+const SUPPORTED_MODEL_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+];
+const SUPPORTED_MODEL_API_SET = new Set(SUPPORTED_MODEL_APIS);
+
+function selectProviderProtocols(models) {
+  const counts = new Map();
+  for (const model of models) {
+    counts.set(model.api, (counts.get(model.api) ?? 0) + 1);
+  }
+  const ordered = [...counts.keys()].sort(
+    (left, right) =>
+      (counts.get(right) ?? 0) - (counts.get(left) ?? 0) ||
+      SUPPORTED_MODEL_APIS.indexOf(left) - SUPPORTED_MODEL_APIS.indexOf(right),
+  );
+  return { protocol: ordered[0], protocols: ordered };
+}
+
+function selectProviderBaseUrl(provider, models, primaryProtocol) {
+  const uniqueUrls = [...new Set(models.map((model) => model.baseUrl).filter(Boolean))];
+  if (uniqueUrls.length === 1) return uniqueUrls[0];
+  // 混合协议厂商常将 Anthropic 设为 <base>、其余协议设为 <base>/v1；优先选用 <base>/v1，
+  // 运行时对 anthropic-messages 自动剥离末尾 /v1 即可共享同一 Provider baseUrl。
+  const normalizedUrlSet = new Set(uniqueUrls.map((url) => url.replace(/\/+$/u, "")));
+  const sharedV1Url = uniqueUrls.find((url) => {
+    const trimmed = url.replace(/\/+$/u, "");
+    return trimmed.endsWith("/v1") && normalizedUrlSet.has(trimmed.slice(0, -3));
+  });
+  if (sharedV1Url !== undefined) return sharedV1Url;
+  const primaryModelUrl = models.find((model) => model.api === primaryProtocol)?.baseUrl;
+  return primaryModelUrl ?? provider.baseUrl ?? uniqueUrls[0];
+}
+
 function compatibleProviders() {
   return builtinProviders().flatMap((provider) => {
-    // 当前运行时、数据库约束与直连探针/标题/评测调用仅支持 openai-completions；保留过滤避免导入不可用厂商。
-    const models = provider.getModels().filter((model) => model.api === "openai-completions");
-    const baseUrl = provider.baseUrl ?? models[0]?.baseUrl;
-    return models.length > 0 && baseUrl !== undefined ? [{ provider, models, baseUrl }] : [];
+    const models = provider.getModels().filter((model) => SUPPORTED_MODEL_API_SET.has(model.api));
+    if (models.length === 0) return [];
+    const { protocol, protocols } = selectProviderProtocols(models);
+    const baseUrl = selectProviderBaseUrl(provider, models, protocol);
+    return baseUrl !== undefined ? [{ provider, models, baseUrl, protocol, protocols }] : [];
   });
 }
 
 function render() {
   const indexed = compatibleProviders();
   const providers = indexed
-    .map(({ provider, models, baseUrl }) => ({
+    .map(({ provider, models, baseUrl, protocol, protocols }) => ({
       providerId: provider.id,
       displayName: provider.name,
+      protocol,
+      protocols,
       baseUrl,
       modelCount: models.length,
     }))
@@ -60,16 +99,18 @@ function render() {
     .flatMap(({ provider, models: providerModels }) =>
       providerModels.map((model) => {
         const pricing = catalogPricing(model.cost);
+        // 少数上游目录条目的 maxTokens 略高于 contextWindow（例如 4096 vs 4095），在此钳制以满足契约不变量。
+        const maxTokens = Math.min(model.maxTokens, model.contextWindow);
         return {
           providerId: provider.id,
           providerName: provider.name,
           id: model.id,
           name: model.name,
-          api: "openai-completions",
+          api: model.api,
           reasoning: model.reasoning,
           input: [...model.input],
           contextWindow: model.contextWindow,
-          maxTokens: model.maxTokens,
+          maxTokens,
           ...(pricing === undefined ? {} : { pricing }),
         };
       }),

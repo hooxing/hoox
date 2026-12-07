@@ -166,6 +166,9 @@ export type ToolObservationResult =
   | { readonly outcome: "conflict" | "unavailable" | "unknown" };
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u;
+// OpenAI Responses 工具调用 ID 采用 `${call_id}|${item_id}` 复合格式，允许 `|` 与 `:`。
+const TOOL_CALL_ID = /^[A-Za-z0-9][A-Za-z0-9._|:-]{0,199}$/u;
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9._|:-]{0,511}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const PHYSICAL_KEY = /^[\x21-\x7e]{1,1024}$/u;
 const TRUNCATED_PREFIX = "[执行回执已保存，以下为截断内容]\n";
@@ -343,9 +346,15 @@ function isPersistedTrace(
 function assertInput(input: ToolObservationInput): void {
   if (
     input.parentToolCallId !== undefined &&
-    (!SAFE_ID.test(input.parentToolCallId) || input.parentToolCallId === input.toolCallId)
+    (!TOOL_CALL_ID.test(input.parentToolCallId) || input.parentToolCallId === input.toolCallId)
   ) {
     throw new TypeError("PTC 父 Tool call ID 格式无效");
+  }
+  if (!IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+    throw new TypeError("幂等键格式无效");
+  }
+  if (!TOOL_CALL_ID.test(input.toolCallId)) {
+    throw new TypeError("Tool call ID格式无效");
   }
   for (const [label, value] of [
     ["Tenant ID", input.binding.tenantId],
@@ -353,8 +362,6 @@ function assertInput(input: ToolObservationInput): void {
     ["Run ID", input.binding.runId],
     ["Attempt ID", input.binding.attemptId],
     ["Agent Thread ID", input.binding.agentThreadId],
-    ["幂等键", input.idempotencyKey],
-    ["Tool call ID", input.toolCallId],
     ["Tool 名称", input.toolName],
   ] as const) {
     if (!SAFE_ID.test(value)) throw new TypeError(`${label}格式无效`);

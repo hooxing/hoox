@@ -24,6 +24,7 @@ import {
   type PlatformUserPage,
   type PlatformUserStatus,
   type PlatformUserSummary,
+  resolveModelProtocol,
   type RuntimeControlConfigurationPort,
   type RuntimeControlConfigurationSnapshot,
   type RuntimeSettingsConfiguration,
@@ -704,7 +705,7 @@ export class PgAdminControlRepository
       const credential = (configuration as Record<string, unknown>).credential;
       if (!isEncryptedModelProviderCredential(credential)) return undefined;
       const apiKey = this.credentialCipher.decrypt(model.providerKey, credential);
-      return { configuration: configuration as ModelProviderConfiguration, apiKey };
+      return { configuration: mapSavedModelProviderConfiguration(configuration), apiKey };
     });
   }
 
@@ -1644,6 +1645,7 @@ export class PgRuntimeControlConfigurationRepository
   /** undefined 表示没有后台接管，null 表示显式关闭；错误绝不能回退到部署密钥。 */
   async resolveTitleModelConfiguration(): Promise<
     | {
+        readonly protocol: ModelProviderConfiguration["protocol"];
         readonly baseUrl: string;
         readonly apiKey: string;
         readonly modelId: string;
@@ -1677,6 +1679,7 @@ export class PgRuntimeControlConfigurationRepository
           );
           if (!model) throw new Error("TITLE_MODEL_CONFIGURATION_UNAVAILABLE");
           return Object.freeze({
+            protocol: resolveModelProtocol(resolved.configuration, model),
             baseUrl: resolved.configuration.baseUrl,
             apiKey: resolved.apiKey,
             modelId: title.modelId,

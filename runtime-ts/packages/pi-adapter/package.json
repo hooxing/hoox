@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./model-protocol": {
+      "types": "./src/model-protocol.ts",
+      "default": "./dist/model-protocol.js"
     }
   },
   "types": "./src/index.ts",

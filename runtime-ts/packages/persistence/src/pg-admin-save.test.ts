@@ -10,7 +10,7 @@ const input = {
   command: {
     providerKey: "main",
     displayName: "主模型",
-    protocol: "openai-compatible" as const,
+    protocol: "openai-completions" as const,
     baseUrl: "https://model.example.invalid/v1",
     apiKey: "unit-provider-key",
     defaultModelId: "model-a",

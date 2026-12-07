@@ -16,7 +16,7 @@ function storedProviderConfiguration(
   return {
     providerKey,
     displayName: providerKey,
-    protocol: "openai-compatible",
+    protocol: "openai-completions",
     baseUrl: `https://${providerKey}.example.invalid/v1`,
     defaultModelId: models.find((model) => model.enabled)?.id ?? models[0]?.id ?? "model-a",
     credential: cipher.encrypt(providerKey, `${providerKey}-secret`),

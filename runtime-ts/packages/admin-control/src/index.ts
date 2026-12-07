@@ -1,9 +1,14 @@
 import {
   type AgentPinnedModelReferenceDto,
   isIsoUtcTimestamp,
+  MODEL_PROVIDER_PROTOCOLS,
+  type ModelProviderProtocol,
   normalizeRuntimeToolSelection,
+  type PiModelCatalogModelDto,
+  type PiModelCatalogProviderDto,
   type RuntimeToolName,
 } from "@hoox/protocol";
+import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 
 export * from "./agent-definition.js";
 export * from "./branding.js";
@@ -30,6 +35,8 @@ export interface ModelPricingConfiguration {
 export interface ModelProviderModelConfiguration {
   readonly id: string;
   readonly name: string;
+  /** 混合协议供应商可按模型覆盖协议；省略时沿用供应商协议。 */
+  readonly protocol?: ModelProviderProtocol;
   readonly enabled: boolean;
   readonly reasoning: boolean;
   readonly input: readonly ModelInputCapability[];
@@ -41,12 +48,19 @@ export interface ModelProviderModelConfiguration {
 export interface ModelProviderConfiguration {
   readonly providerKey: string;
   readonly displayName: string;
-  readonly protocol: "openai-compatible";
+  readonly protocol: ModelProviderProtocol;
   readonly baseUrl: string;
   /** 只表示该 Revision 已绑定托管凭据，任何读取接口都不得返回凭据值。 */
   readonly credentialConfigured: boolean;
   readonly defaultModelId: string;
   readonly models: readonly ModelProviderModelConfiguration[];
+}
+
+export function resolveModelProtocol(
+  configuration: Pick<ModelProviderConfiguration, "protocol">,
+  model?: Pick<ModelProviderModelConfiguration, "protocol">,
+): ModelProviderProtocol {
+  return model?.protocol ?? configuration.protocol;
 }
 
 export interface MemoryProviderConfiguration {
@@ -190,11 +204,37 @@ export interface AdminControlOverview {
 export type ControlObjectKind = ControlAuditEvent["objectKind"];
 
 export interface CreateModelProviderDraftCommand
-  extends Omit<ModelProviderConfiguration, "credentialConfigured"> {
+  extends Omit<ModelProviderConfiguration, "credentialConfigured" | "protocol"> {
+  /** 目录供应商省略时自动按目录默认协议补全；自定义供应商需显式指定。 */
+  readonly protocol?: ModelProviderProtocol;
   /** 写入后即加密，绝不能进入配置投影、响应或日志。 */
   readonly apiKey?: string;
   /** 编辑时允许复用同一 Provider 的既有密文，不需要回显密钥。 */
   readonly reuseCredentialFromRevision?: number;
+}
+
+export interface DiscoverModelProviderModelsCommand {
+  readonly providerKey?: string;
+  readonly protocol?: ModelProviderProtocol;
+  readonly baseUrl: string;
+  readonly apiKey?: string;
+  readonly reuseCredentialFromRevision?: number;
+}
+
+export interface DiscoveredModel {
+  readonly id: string;
+  readonly name: string;
+  readonly protocol?: ModelProviderProtocol;
+  readonly reasoning?: boolean;
+  readonly input?: readonly ModelInputCapability[];
+  readonly contextWindow?: number;
+  readonly maxTokens?: number;
+  readonly pricing?: ModelPricingConfiguration;
+}
+
+export interface DiscoverModelProviderModelsResult {
+  readonly protocol: ModelProviderProtocol;
+  readonly items: readonly DiscoveredModel[];
 }
 
 export interface CreateMemoryProviderDraftCommand extends MemoryProviderConfiguration {
@@ -255,7 +295,10 @@ export interface AdminControlRepository {
   ): Promise<ControlRevision<RuntimeSettingsConfiguration> | undefined>;
   createModelDraft(
     input: ControlMutationContext & {
-      readonly command: CreateModelProviderDraftCommand & { readonly reason: string };
+      readonly command: Omit<CreateModelProviderDraftCommand, "protocol"> & {
+        readonly protocol: ModelProviderProtocol;
+        readonly reason: string;
+      };
     },
   ): Promise<ControlMutationResult<ControlRevision<ModelProviderConfiguration>>>;
   resolveModelCredential(
@@ -275,7 +318,10 @@ export interface AdminControlRepository {
   ): Promise<ControlMutationResult<ControlRevision<MemoryProviderConfiguration>>>;
   saveModelConfiguration(
     input: ControlMutationContext & {
-      readonly command: SaveModelProviderConfigurationCommand & { readonly reason: string };
+      readonly command: Omit<SaveModelProviderConfigurationCommand, "protocol"> & {
+        readonly protocol: ModelProviderProtocol;
+        readonly reason: string;
+      };
     },
   ): Promise<ControlMutationResult<ControlRevision<ModelProviderConfiguration>>>;
   saveMemoryConfiguration(
@@ -383,6 +429,12 @@ export interface AdminControlStatisticsPort {
 export interface ProviderProbePort {
   probeModel(configuration: ModelProviderConfiguration, apiKey: string): Promise<void>;
   probeMemory(configuration: MemoryProviderConfiguration, apiKey?: string): Promise<void>;
+  discoverModels?(input: {
+    readonly protocol: ModelProviderProtocol;
+    readonly baseUrl: string;
+    readonly apiKey: string;
+    readonly providerKey?: string;
+  }): Promise<readonly DiscoveredModel[]>;
 }
 
 export class AdminControlServiceError extends Error {
@@ -562,11 +614,47 @@ function boundedInteger(value: number, name: string, minimum: number, maximum: n
   return value;
 }
 
+const modelProviderProtocolSet: ReadonlySet<string> = new Set(MODEL_PROVIDER_PROTOCOLS);
+
+function isModelProviderProtocol(value: unknown): value is ModelProviderProtocol {
+  return typeof value === "string" && modelProviderProtocolSet.has(value);
+}
+
+interface CatalogIndex {
+  readonly providersById: ReadonlyMap<string, PiModelCatalogProviderDto>;
+  readonly modelsByProviderAndId: ReadonlyMap<string, PiModelCatalogModelDto>;
+  readonly modelsById: ReadonlyMap<string, readonly PiModelCatalogModelDto[]>;
+}
+
+let cachedCatalogIndex: CatalogIndex | undefined;
+
+function catalogIndex(): CatalogIndex {
+  if (cachedCatalogIndex !== undefined) return cachedCatalogIndex;
+  const catalog = createPiModelCatalog();
+  const providersById = new Map<string, PiModelCatalogProviderDto>();
+  const modelsByProviderAndId = new Map<string, PiModelCatalogModelDto>();
+  const modelsById = new Map<string, PiModelCatalogModelDto[]>();
+  for (const provider of catalog.listProviders()) {
+    providersById.set(provider.providerId, provider);
+    for (const model of catalog.findModels({
+      providerId: provider.providerId,
+      limit: 10_000,
+    })) {
+      modelsByProviderAndId.set(`${provider.providerId}\0${model.id}`, model);
+      const list = modelsById.get(model.id);
+      if (list === undefined) modelsById.set(model.id, [model]);
+      else list.push(model);
+    }
+  }
+  cachedCatalogIndex = { providersById, modelsByProviderAndId, modelsById };
+  return cachedCatalogIndex;
+}
+
 function normalizedModelProviderConfiguration(
   input: ModelProviderConfiguration,
   providerKey: string,
 ): ModelProviderConfiguration {
-  if (input.protocol !== "openai-compatible") throw new TypeError("模型协议不受支持");
+  if (!isModelProviderProtocol(input.protocol)) throw new TypeError("模型协议不受支持");
   if (typeof input.credentialConfigured !== "boolean") throw new TypeError("模型凭据状态无效");
   if (!Array.isArray(input.models) || input.models.length < 1 || input.models.length > 100) {
     throw new TypeError("Provider 模型数量无效");
@@ -576,6 +664,13 @@ function normalizedModelProviderConfiguration(
     const id = normalizedText(model.id, "模型 ID", 255);
     if (identifiers.has(id)) throw new TypeError("Provider 内模型 ID 不能重复");
     identifiers.add(id);
+    if (model.protocol !== undefined && !isModelProviderProtocol(model.protocol)) {
+      throw new TypeError("模型协议不受支持");
+    }
+    const modelProtocol =
+      model.protocol !== undefined && model.protocol !== input.protocol
+        ? model.protocol
+        : undefined;
     if (typeof model.enabled !== "boolean" || typeof model.reasoning !== "boolean") {
       throw new TypeError("模型启用和推理能力必须是布尔值");
     }
@@ -631,6 +726,7 @@ function normalizedModelProviderConfiguration(
     return Object.freeze({
       id,
       name: normalizedText(model.name, "模型名称", 120),
+      ...(modelProtocol === undefined ? {} : { protocol: modelProtocol }),
       enabled: model.enabled,
       reasoning: model.reasoning,
       input: Object.freeze(capabilities),
@@ -647,7 +743,7 @@ function normalizedModelProviderConfiguration(
   return Object.freeze({
     providerKey,
     displayName: normalizedText(input.displayName, "显示名称", 120),
-    protocol: "openai-compatible",
+    protocol: input.protocol,
     baseUrl: normalizedHttpsUrl(input.baseUrl),
     credentialConfigured: input.credentialConfigured,
     defaultModelId,
@@ -1035,9 +1131,152 @@ export class AdminControlService {
     );
   }
 
-  private normalizeModelCommand(
-    command: CreateModelProviderDraftCommand,
-  ): CreateModelProviderDraftCommand {
+  async discoverModels(
+    actorUserId: string,
+    command: DiscoverModelProviderModelsCommand,
+  ): Promise<DiscoverModelProviderModelsResult> {
+    requireRole(await this.repository.resolveRole(actorUserId), ["operator", "admin"]);
+    const baseUrl = normalizedHttpsUrl(command.baseUrl);
+    const providerKey =
+      command.providerKey === undefined ? undefined : normalizedProviderKey(command.providerKey);
+    const hasApiKey = command.apiKey !== undefined;
+    const hasReuse = command.reuseCredentialFromRevision !== undefined;
+    if (hasApiKey === hasReuse) throw new TypeError("必须输入新模型密钥或明确复用既有密钥");
+    if (command.apiKey !== undefined) {
+      if (
+        command.apiKey.length < 1 ||
+        Buffer.byteLength(command.apiKey, "utf8") > 8_192 ||
+        /[\r\n\0]/u.test(command.apiKey)
+      ) {
+        throw new TypeError("模型密钥格式无效");
+      }
+    }
+    const reuseRevision =
+      command.reuseCredentialFromRevision === undefined
+        ? undefined
+        : boundedInteger(
+            command.reuseCredentialFromRevision,
+            "复用凭据 Revision",
+            1,
+            Number.MAX_SAFE_INTEGER,
+          );
+    if (reuseRevision !== undefined && providerKey === undefined) {
+      throw new TypeError("复用既有密钥时必须提供 Provider Key");
+    }
+
+    const index = catalogIndex();
+    let protocol: ModelProviderProtocol | undefined;
+    if (command.protocol !== undefined) {
+      if (!isModelProviderProtocol(command.protocol)) throw new TypeError("模型协议不受支持");
+      protocol = command.protocol;
+    } else if (providerKey !== undefined) {
+      protocol = index.providersById.get(providerKey)?.protocol;
+      if (protocol === undefined && reuseRevision !== undefined) {
+        const revisions = await this.repository.listModelProviders(actorUserId);
+        protocol = revisions.find(
+          (item) =>
+            item.configuration.providerKey === providerKey && item.revision === reuseRevision,
+        )?.configuration.protocol;
+      }
+    }
+    if (protocol === undefined) {
+      throw new TypeError("请指定供应商接口协议");
+    }
+
+    let resolvedApiKey = command.apiKey;
+    if (resolvedApiKey === undefined) {
+      resolvedApiKey = await this.repository.resolveModelCredential(
+        actorUserId,
+        providerKey as string,
+        reuseRevision as number,
+      );
+      if (resolvedApiKey === undefined) {
+        throw new AdminControlServiceError("NOT_FOUND", "未找到可复用的模型 API Key");
+      }
+    }
+    if (this.probes.discoverModels === undefined) {
+      throw new AdminControlServiceError("PROBE_FAILED", "当前服务未启用模型列表探测");
+    }
+
+    let rawItems: readonly DiscoveredModel[];
+    try {
+      rawItems = await this.probes.discoverModels({
+        protocol,
+        baseUrl,
+        apiKey: resolvedApiKey,
+        ...(providerKey === undefined ? {} : { providerKey }),
+      });
+    } catch (error) {
+      if (error instanceof ProviderProbeError) {
+        const sanitized = redactProbeMessage(error.message, resolvedApiKey, 320);
+        throw new AdminControlServiceError(
+          "PROBE_FAILED",
+          sanitized === "" ? "获取可用模型失败" : sanitized,
+        );
+      }
+      throw new AdminControlServiceError("PROBE_FAILED", "获取可用模型失败");
+    }
+
+    const seen = new Set<string>();
+    const items: DiscoveredModel[] = [];
+    for (const item of rawItems) {
+      const id = item.id.replace(/\s+/gu, " ").trim();
+      if (id.length < 1 || Array.from(id).length > 255 || seen.has(id)) continue;
+      seen.add(id);
+      const exactCatalog =
+        providerKey === undefined
+          ? undefined
+          : index.modelsByProviderAndId.get(`${providerKey}\0${id}`);
+      const fallbackCandidates = index.modelsById.get(id);
+      const fallbackCatalog =
+        exactCatalog ??
+        fallbackCandidates?.find((candidate) => candidate.api === protocol) ??
+        fallbackCandidates?.[0];
+      const rawName = item.name.replace(/\s+/gu, " ").trim();
+      const name = truncateCodePoints(
+        rawName !== "" && rawName !== id ? rawName : (exactCatalog?.name ?? rawName) || id,
+        120,
+      );
+      const contextWindow = item.contextWindow ?? fallbackCatalog?.contextWindow;
+      const rawMaxTokens = item.maxTokens ?? fallbackCatalog?.maxTokens;
+      const maxTokens =
+        rawMaxTokens !== undefined && contextWindow !== undefined
+          ? Math.min(rawMaxTokens, contextWindow)
+          : rawMaxTokens;
+      const reasoning = item.reasoning ?? fallbackCatalog?.reasoning;
+      const input = item.input ?? fallbackCatalog?.input;
+      const pricing = exactCatalog?.pricing;
+      // 仅当显式匹配到同厂商目录条目时保留模型级协议覆盖，避免跨代理误标协议。
+      const modelProtocol =
+        item.protocol !== undefined && item.protocol !== protocol
+          ? item.protocol
+          : exactCatalog !== undefined && exactCatalog.api !== protocol
+            ? exactCatalog.api
+            : undefined;
+      items.push(
+        Object.freeze({
+          id,
+          name,
+          ...(modelProtocol === undefined ? {} : { protocol: modelProtocol }),
+          ...(reasoning === undefined ? {} : { reasoning }),
+          ...(input === undefined ? {} : { input: Object.freeze([...input]) }),
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+          ...(maxTokens === undefined ? {} : { maxTokens }),
+          ...(pricing === undefined ? {} : { pricing: Object.freeze({ ...pricing }) }),
+        }),
+      );
+      if (items.length >= 2_000) break;
+    }
+    items.sort((left, right) => left.id.localeCompare(right.id, "en-US"));
+    return Object.freeze({ protocol, items: Object.freeze(items) });
+  }
+
+  private normalizeModelCommand(command: CreateModelProviderDraftCommand): Omit<
+    CreateModelProviderDraftCommand,
+    "protocol"
+  > & {
+    readonly protocol: ModelProviderProtocol;
+  } {
     const { apiKey, reuseCredentialFromRevision, ...configuration } = command;
     const hasApiKey = apiKey !== undefined;
     const hasReuse = reuseCredentialFromRevision !== undefined;
@@ -1060,8 +1299,27 @@ export class AdminControlService {
             1,
             Number.MAX_SAFE_INTEGER,
           );
+    const providerKey = normalizedProviderKey(configuration.providerKey);
+    const index = catalogIndex();
+    const catalogProvider = index.providersById.get(providerKey);
+    const protocol = configuration.protocol ?? catalogProvider?.protocol;
+    if (protocol === undefined) {
+      throw new TypeError("请指定供应商接口协议");
+    }
+    const modelsWithCatalogProtocol =
+      configuration.protocol === undefined && catalogProvider !== undefined
+        ? configuration.models.map((model) => {
+            if (model.protocol !== undefined) return model;
+            const catalogModel = index.modelsByProviderAndId.get(
+              `${providerKey}\0${model.id.replace(/\s+/gu, " ").trim()}`,
+            );
+            return catalogModel === undefined ? model : { ...model, protocol: catalogModel.api };
+          })
+        : configuration.models;
     const normalized = normalizeModelProviderConfiguration({
       ...configuration,
+      protocol,
+      models: modelsWithCatalogProtocol,
       credentialConfigured: true,
     });
     const { credentialConfigured: _credentialConfigured, ...persistedConfiguration } = normalized;

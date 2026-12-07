@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ModelThreadTitleGenerator,
   normalizeGeneratedThreadTitle,
-  OpenAiCompatibleThreadTitleGenerator,
   parseGeneratedThreadTitle,
+  type ThreadTitleCompletionInvoker,
   ThreadTitleGenerationConsumer,
   ThreadTitleGenerationError,
   type ThreadTitleGenerationClaim,
@@ -36,25 +37,22 @@ describe("低成本 Thread 标题模型", () => {
     expect(() => normalizeGeneratedThreadTitle("2026-08-07 合同审查")).toThrow("INVALID_TITLE");
   });
 
-  it("只提交受限原文与附件元数据，不启用工具或流式输出", async () => {
-    const requests: Array<{ url: string; init?: RequestInit }> = [];
-    const fetcher: typeof fetch = async (input, init) => {
-      requests.push({ url: String(input), ...(init === undefined ? {} : { init }) });
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { content: '{"title":"采购合同付款风险"}' } }],
-          usage: { prompt_tokens: 42, completion_tokens: 8 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
+  it("只提交受限原文与附件元数据，并记录脱敏模型键与用量", async () => {
+    const calls: Parameters<ThreadTitleCompletionInvoker>[0][] = [];
+    const complete: ThreadTitleCompletionInvoker = async (input) => {
+      calls.push(input);
+      return {
+        ok: true,
+        text: '{"title":"采购合同付款风险"}',
+        promptTokens: 42,
+        completionTokens: 8,
+      };
     };
     let now = 1_000;
-    const generator = new OpenAiCompatibleThreadTitleGenerator({
-      baseUrl: "https://model.example.invalid/v1",
-      apiKey: "secret-token",
+    const generator = new ModelThreadTitleGenerator({
       modelId: "cheap-title-model",
       inputMaximumBytes: 256,
-      fetcher,
+      complete,
       now: () => {
         now += 25;
         return now;
@@ -72,68 +70,55 @@ describe("低成本 Thread 标题模型", () => {
       completionTokens: 8,
     });
     expect(result.modelKey).toMatch(/^[a-f0-9]{64}$/u);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.url).toBe("https://model.example.invalid/v1/chat/completions");
-    const body = JSON.parse(String(requests[0]?.init?.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ model: "cheap-title-model", stream: false, temperature: 0 });
-    expect(body).not.toHaveProperty("tools");
-    const messages = body.messages as Array<Record<string, unknown>>;
-    expect(messages).toHaveLength(2);
-    const dynamic = JSON.parse(String(messages[1]?.content)) as Record<string, unknown>;
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.systemPrompt).toContain("只输出严格 JSON");
+    expect(calls[0]?.maxOutputTokens).toBe(128);
+    const dynamic = JSON.parse(calls[0]?.userPrompt ?? "{}") as Record<string, unknown>;
     expect(Buffer.byteLength(String(dynamic.input), "utf8")).toBeLessThanOrEqual(256);
     expect(dynamic.attachments).toEqual([
       { name: "供应商采购合同.docx", mediaType: "application/vnd.openxmlformats" },
     ]);
   });
 
-  it("不回显 Provider 错误正文，并将超时收敛为稳定错误码", async () => {
-    const unavailable = new OpenAiCompatibleThreadTitleGenerator({
-      baseUrl: "https://model.example.invalid/v1",
-      apiKey: "secret-token",
+  it("不回显 Provider 错误正文，并将超时与无效响应收敛为稳定错误码", async () => {
+    const unavailable = new ModelThreadTitleGenerator({
       modelId: "cheap-title-model",
-      fetcher: async () => new Response("provider leaked secret", { status: 503 }),
+      complete: async () => ({ ok: false, errorCode: "PROVIDER_UNAVAILABLE" }),
     });
     await expect(unavailable.generate(claim)).rejects.toEqual(
       expect.objectContaining({ code: "PROVIDER_UNAVAILABLE" }),
     );
 
-    const timeout = new OpenAiCompatibleThreadTitleGenerator({
-      baseUrl: "https://model.example.invalid/v1",
-      apiKey: "secret-token",
+    const threw = new ModelThreadTitleGenerator({
+      modelId: "cheap-title-model",
+      complete: async () => {
+        throw new Error("provider leaked secret");
+      },
+    });
+    await expect(threw.generate(claim)).rejects.toEqual(
+      expect.objectContaining({ code: "PROVIDER_UNAVAILABLE" }),
+    );
+
+    const invalid = new ModelThreadTitleGenerator({
+      modelId: "cheap-title-model",
+      complete: async () => ({ ok: false, errorCode: "INVALID_RESPONSE" }),
+    });
+    await expect(invalid.generate(claim)).rejects.toEqual(
+      expect.objectContaining({ code: "INVALID_RESPONSE" }),
+    );
+
+    const timeout = new ModelThreadTitleGenerator({
       modelId: "cheap-title-model",
       timeoutMs: 1_000,
-      fetcher: async (_input, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+      complete: async ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted")), {
             once: true,
           });
         }),
     });
     await expect(timeout.generate(claim)).rejects.toEqual(
       expect.objectContaining({ code: "MODEL_TIMEOUT" }),
-    );
-  });
-
-  it("对没有 Content-Length 的分块响应也执行字节上限", async () => {
-    const oversized = new OpenAiCompatibleThreadTitleGenerator({
-      baseUrl: "https://model.example.invalid/v1",
-      apiKey: "secret-token",
-      modelId: "cheap-title-model",
-      fetcher: async () =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array(40_000));
-              controller.enqueue(new Uint8Array(40_000));
-              controller.close();
-            },
-          }),
-          { status: 200 },
-        ),
-    });
-
-    await expect(oversized.generate(claim)).rejects.toEqual(
-      expect.objectContaining({ code: "INVALID_RESPONSE" }),
     );
   });
 });

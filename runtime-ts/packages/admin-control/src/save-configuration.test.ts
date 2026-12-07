@@ -13,7 +13,7 @@ const context = {
 const model = {
   providerKey: "main",
   displayName: "主模型",
-  protocol: "openai-compatible" as const,
+  protocol: "openai-completions" as const,
   baseUrl: "https://model.example.invalid/v1",
   defaultModelId: "model-a",
   models: [

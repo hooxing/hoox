@@ -25,7 +25,7 @@ flowchart TB
     Admin --> Object
 ```
 
-PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob 与逻辑运行轨迹；Sandbox Provider（E2B、CubeSandbox、腾讯云 AGS）提供隔离执行环境；模型 Provider 仅处理 OpenAI 兼容推理请求。外部系统的成功响应不会自动成为业务事实，必须经事务、幂等键、租约与恢复协议收敛。
+PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob 与逻辑运行轨迹；Sandbox Provider（E2B、CubeSandbox、腾讯云 AGS）提供隔离执行环境；模型 Provider 原生支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种推理协议（混合协议厂商支持模型级覆盖）。外部系统的成功响应不会自动成为业务事实，必须经事务、幂等键、租约与恢复协议收敛。
 
 ## 核心领域关系
 

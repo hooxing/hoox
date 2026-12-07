@@ -125,7 +125,7 @@ export function assertControlledRolloutProjection(projection: ControlledRolloutP
           modelVisibleBytes: item.modelVisibleBytes,
           ...(item.reason === undefined ? {} : { reason: item.reason }),
         });
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u.test(item.toolCallId)) throw new Error();
+        if (!/^[A-Za-z0-9][A-Za-z0-9._|:-]{0,199}$/u.test(item.toolCallId)) throw new Error();
       } catch {
         throw new Error("受控上下文投影无效");
       }

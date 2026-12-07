@@ -11,11 +11,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as modelWireTrace from "./model-wire-trace.js";
 import {
   assembleModelWireTraceIfEnabled,
-  createOpenAiCompatibleModel,
-  createOpenAiCompatibleModelContextCapability,
-  createOpenAiCompatibleProvider,
+  createRuntimeModel,
+  createRuntimeModelContextCapability,
+  createRuntimeModelProvider,
   parseWorkerProcessEnvironment,
-  probeOpenAiCompatibleModel,
+  probeRuntimeModel,
   selectWorkerProcessEnvironment,
   startWorkerLoopAfterDependencyProbes,
   startWorkerProcess,
@@ -900,7 +900,7 @@ describe("Agent Worker 进程入口", () => {
       MODEL_SUPPORTS_IMAGES: "true",
     });
 
-    const { model } = await createOpenAiCompatibleModel(configuration.model);
+    const { model } = await createRuntimeModel(configuration.model);
 
     expect(model).toMatchObject({
       api: "openai-completions",
@@ -913,8 +913,9 @@ describe("Agent Worker 进程入口", () => {
   });
 
   it("Pi Provider 只注册启用模型并选择显式默认模型", async () => {
-    const { modelRuntime, model } = await createOpenAiCompatibleProvider({
+    const { modelRuntime, model } = await createRuntimeModelProvider({
       displayName: "主模型供应商",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.com/v1",
       apiKey: "deployment-secret",
       defaultModelId: "model-b",
@@ -951,9 +952,9 @@ describe("Agent Worker 进程入口", () => {
 
     expect(model.id).toBe("model-b");
     expect(model.reasoning).toBe(true);
-    expect(modelRuntime.getProvider("runtime-openai-compatible")?.name).toBe("主模型供应商");
+    expect(modelRuntime.getProvider("runtime-model-provider")?.name).toBe("主模型供应商");
     expect(modelRuntime.getProviders().map((provider) => provider.id)).toEqual([
-      "runtime-openai-compatible",
+      "runtime-model-provider",
     ]);
     expect(modelRuntime.getModels().map((candidate) => candidate.id)).toEqual([
       "model-a",
@@ -962,13 +963,14 @@ describe("Agent Worker 进程入口", () => {
     expect((await modelRuntime.getAuth(model))?.auth.apiKey === "deployment-secret").toBe(true);
     expect(JSON.stringify(model).includes("deployment-secret")).toBe(false);
     expect(
-      modelRuntime.getModels("runtime-openai-compatible").map((candidate) => candidate.id),
+      modelRuntime.getModels("runtime-model-provider").map((candidate) => candidate.id),
     ).toEqual(["model-a", "model-b"]);
   });
 
   it("未知模型自动绑定 new-api 估算器，不阻断 Worker 模型上下文装配", async () => {
-    const { modelRuntime, model } = await createOpenAiCompatibleProvider({
+    const { modelRuntime, model } = await createRuntimeModelProvider({
       displayName: "自定义模型供应商",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.com/v1",
       apiKey: "deployment-secret",
       defaultModelId: "vendor-custom-chat",
@@ -985,9 +987,7 @@ describe("Agent Worker 进程入口", () => {
       ],
     });
 
-    await expect(
-      createOpenAiCompatibleModelContextCapability(modelRuntime, model),
-    ).resolves.toMatchObject({
+    await expect(createRuntimeModelContextCapability(modelRuntime, model)).resolves.toMatchObject({
       descriptor: { modelId: "vendor-custom-chat" },
       tokenizer: {
         strategy: "estimated",
@@ -998,8 +998,10 @@ describe("Agent Worker 进程入口", () => {
   });
 
   it("DeepSeek V4 当前目录值可组装，并只为 exact Flash 注入 Pi 兼容配置", async () => {
-    const { modelRuntime, model } = await createOpenAiCompatibleProvider({
+    const { modelRuntime, model } = await createRuntimeModelProvider({
+      providerKey: "deepseek",
       displayName: "DeepSeek",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.com/v1",
       apiKey: "deployment-secret",
       defaultModelId: "deepseek-v4-flash-vision-exp",
@@ -1026,7 +1028,7 @@ describe("Agent Worker 进程入口", () => {
     });
 
     expect(model.id).toBe("deepseek-v4-flash-vision-exp");
-    expect(modelRuntime.getModel("runtime-openai-compatible", "deepseek-v4-flash")).toMatchObject({
+    expect(modelRuntime.getModel("deepseek", "deepseek-v4-flash")).toMatchObject({
       id: "deepseek-v4-flash",
       reasoning: true,
       input: ["text"],
@@ -1053,14 +1055,14 @@ describe("Agent Worker 进程入口", () => {
     vi.stubGlobal("fetch", fetchSpy);
     const startLoop = vi.fn();
     const modelProbe = async () =>
-      probeOpenAiCompatibleModel(
+      probeRuntimeModel(
         await resolveRuntimeModelProbeConfiguration(deployment, {
           resolveActiveModelConfiguration: async () => ({
             apiKey: "active-test-key",
             configuration: {
               providerKey: "active",
               displayName: "当前模型",
-              protocol: "openai-compatible",
+              protocol: "openai-completions",
               baseUrl: activeBaseUrl,
               credentialConfigured: true,
               defaultModelId: "active-model",
@@ -1095,7 +1097,7 @@ describe("Agent Worker 进程入口", () => {
       await expect(startup).resolves.toBeUndefined();
       expect(startLoop).toHaveBeenCalledOnce();
     } else {
-      await expect(startup).rejects.toThrow("模型 provider readiness 失败");
+      await expect(startup).rejects.toThrow("模型连接测试失败：HTTP 401");
       expect(startLoop).not.toHaveBeenCalled();
     }
     expect(fetchSpy).toHaveBeenCalledOnce();
@@ -1119,7 +1121,7 @@ describe("Agent Worker 进程入口", () => {
           new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] })),
         ),
     );
-    await expect(probeOpenAiCompatibleModel(model, "development")).resolves.toBeUndefined();
+    await expect(probeRuntimeModel(model, "development")).resolves.toBeUndefined();
   });
 
   it("生产预检不要求供应商提供非标准模型元数据", async () => {
@@ -1132,7 +1134,7 @@ describe("Agent Worker 进程入口", () => {
           new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] })),
         ),
     );
-    await expect(probeOpenAiCompatibleModel(model, "production")).resolves.toBeUndefined();
+    await expect(probeRuntimeModel(model, "production")).resolves.toBeUndefined();
   });
 });
 describe("个人历史目录配置", () => {

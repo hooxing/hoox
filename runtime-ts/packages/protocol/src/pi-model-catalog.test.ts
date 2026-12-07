@@ -23,12 +23,16 @@ function catalogFixture() {
       {
         providerId: "second",
         displayName: "Zulu",
+        protocol: "anthropic-messages",
+        protocols: ["anthropic-messages"],
         baseUrl: "https://second.example.com/v1",
         modelCount: 1,
       },
       {
         providerId: "first",
         displayName: "Alpha",
+        protocol: "openai-completions",
+        protocols: ["openai-completions", "openai-responses"],
         baseUrl: "https://first.example.com/v1",
         modelCount: 6,
       },
@@ -46,17 +50,21 @@ function catalogFixture() {
 }
 
 describe("共享 Pi 模型目录查询", () => {
-  it("按名称排列 Provider，保留地址及模型数", () => {
+  it("按名称排列 Provider，保留协议、地址及模型数", () => {
     expect(catalogFixture().listProviders()).toEqual([
       {
         providerId: "first",
         displayName: "Alpha",
+        protocol: "openai-completions",
+        protocols: ["openai-completions", "openai-responses"],
         baseUrl: "https://first.example.com/v1",
         modelCount: 6,
       },
       {
         providerId: "second",
         displayName: "Zulu",
+        protocol: "anthropic-messages",
+        protocols: ["anthropic-messages"],
         baseUrl: "https://second.example.com/v1",
         modelCount: 1,
       },
@@ -100,14 +108,49 @@ describe("共享 Pi 模型目录查询", () => {
     const models = catalog.findModels({ providerId: "first", limit: 1 });
     if (providers[0] === undefined || models[0] === undefined) throw new Error("测试目录为空");
     providers[0].displayName = "Changed";
+    providers[0].protocols.pop();
     models[0].name = "Changed";
     models[0].input.pop();
     if (models[0].pricing !== undefined) models[0].pricing.inputPerMillion = 999;
-    expect(catalog.listProviders()[0]?.displayName).toBe("Alpha");
+    expect(catalog.listProviders()[0]).toMatchObject({
+      displayName: "Alpha",
+      protocols: ["openai-completions", "openai-responses"],
+    });
     expect(catalog.findModels({ providerId: "first", limit: 1 })[0]).toMatchObject({
       name: "Unrelated",
       input: ["text", "image"],
       pricing: { currency: "USD", inputPerMillion: 0.14, outputPerMillion: 0.28 },
     });
+  });
+
+  it("内置目录放开 OpenAI、Anthropic、Google 及混合协议厂商且每项模型参数合法", () => {
+    const catalog = createPiModelCatalog();
+    const providers = new Map(catalog.listProviders().map((item) => [item.providerId, item]));
+    expect(providers.get("openai")).toMatchObject({
+      protocol: "openai-responses",
+      protocols: ["openai-responses"],
+    });
+    expect(providers.get("anthropic")).toMatchObject({
+      protocol: "anthropic-messages",
+      protocols: ["anthropic-messages"],
+    });
+    expect(providers.get("google")).toMatchObject({
+      protocol: "google-generative-ai",
+      protocols: ["google-generative-ai"],
+    });
+    expect(providers.get("fireworks")).toMatchObject({
+      protocol: "anthropic-messages",
+      protocols: ["anthropic-messages", "openai-completions"],
+      baseUrl: "https://api.fireworks.ai/inference/v1",
+    });
+    expect(providers.get("opencode")).toMatchObject({
+      protocol: "openai-responses",
+      baseUrl: "https://opencode.ai/zen/v1",
+    });
+    for (const provider of providers.values()) {
+      for (const item of catalog.findModels({ providerId: provider.providerId, limit: 10_000 })) {
+        expect(item.maxTokens).toBeLessThanOrEqual(item.contextWindow);
+      }
+    }
   });
 });

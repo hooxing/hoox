@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { matchProtocolWireTraceUrl } from "@hoox/pi-adapter/model-protocol";
 
 export type ModelWirePart = "request" | "response";
 export type ModelWireCaptureStatus = "complete" | "truncated" | "aborted" | "failed";
@@ -74,8 +75,7 @@ interface TraceAttemptAllocation {
 }
 
 interface ProviderBoundary {
-  readonly origin: string;
-  readonly completionsPath: string;
+  readonly baseUrl: string;
 }
 
 const activeTrace = new AsyncLocalStorage<ActiveTrace>();
@@ -94,7 +94,7 @@ export function installModelWireFetchInstrumentation(): void {
     if (
       current === undefined ||
       !current.canCapture() ||
-      !isChatCompletions(input, init, current.provider)
+      !isModelRequestEndpoint(input, init, current.provider)
     )
       return originalFetch(input, init);
     // 只构造这一份 outbound Request：capture 读取 clone，原对象随后交给真实 fetch，二者字节一致。
@@ -153,7 +153,7 @@ export class ModelWireTraceSession {
     return new ModelWireTraceSession(
       this.port,
       this.maxBytes,
-      `${this.provider.origin}${this.provider.completionsPath.replace(/\/chat\/completions$/u, "")}`,
+      this.provider.baseUrl,
       this.canCapture,
       allocator,
       this.attemptAllocators,
@@ -312,7 +312,7 @@ function concat(chunks: readonly Uint8Array[], size: number): Uint8Array {
   return output;
 }
 
-function isChatCompletions(
+function isModelRequestEndpoint(
   input: FetchInput,
   init: RequestInit | undefined,
   provider: ProviderBoundary,
@@ -322,11 +322,7 @@ function isChatCompletions(
   const value =
     input instanceof Request ? input.url : input instanceof URL ? input.toString() : input;
   try {
-    const url = new URL(value);
-    return (
-      url.origin === provider.origin &&
-      url.pathname.replace(/\/+$/u, "") === provider.completionsPath
-    );
+    return matchProtocolWireTraceUrl(new URL(value), provider.baseUrl);
   } catch {
     return false;
   }
@@ -335,13 +331,7 @@ function isChatCompletions(
 function providerBoundary(baseUrl: string): ProviderBoundary {
   const url = new URL(baseUrl);
   if (url.username || url.password) throw new TypeError("模型 Provider URL 不得包含凭据");
-  return Object.freeze({
-    origin: url.origin,
-    completionsPath: `${url.pathname.replace(/\/+$/u, "")}/chat/completions`.replace(
-      /^$/u,
-      "/chat/completions",
-    ),
-  });
+  return Object.freeze({ baseUrl: url.href });
 }
 
 function track(trace: ActiveTrace, task: Promise<void>): void {

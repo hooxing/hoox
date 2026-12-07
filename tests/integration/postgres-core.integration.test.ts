@@ -448,7 +448,7 @@ async function reviewFixture(assertionCount = 1) {
   const provider = {
     providerKey: "provider_review",
     displayName: "评审 Provider",
-    protocol: "openai-compatible",
+    protocol: "openai-completions",
     baseUrl: "https://review.example.invalid/v1",
     defaultModelId: "model_review",
     credential: cipher.encrypt("provider_review", "placeholder-key-v1"),
@@ -4765,7 +4765,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const configurations = {
       providerKey,
       displayName: "Agent 固定模型测试供应商",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://pinned.example.invalid/v1",
       defaultModelId: "model-default",
       models: [
@@ -7971,7 +7971,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           expectedGeneration: await repository.generation(firstRun.user.id),
           providerKey: "main",
           displayName: "主模型",
-          protocol: "openai-compatible",
+          protocol: "openai-completions",
           baseUrl: "https://model.example.invalid/v1",
           apiKey: "integration-model-api-key",
           defaultModelId: modelId,
@@ -8109,7 +8109,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const configuration = {
       providerKey: historicalProviderKey,
       displayName: "历史测试模型",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "model-history",
@@ -8989,7 +8989,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const provider = {
         providerKey: "canonical-provider",
         displayName: "评审 Provider",
-        protocol: "openai-compatible",
+        protocol: "openai-completions",
         baseUrl: "https://review.example.invalid/v1",
         defaultModelId: "canonical-model",
         credential: new ModelProviderCredentialCipher(
@@ -11312,7 +11312,7 @@ describe("PostgreSQL Run 压缩参数快照", () => {
     const legacyModel = {
       providerKey: "compaction-legacy",
       displayName: "历史压缩模型",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "legacy-model",
@@ -13614,7 +13614,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await service.saveModelConfiguration(context(modelId), {
         providerKey: "runtime-main",
         displayName: "Runtime 测试模型",
-        protocol: "openai-compatible",
+        protocol: "openai-completions",
         baseUrl: "https://model.example.invalid/v1",
         apiKey: `integration-${modelId}-api-key`,
         defaultModelId: modelId,

@@ -8989,7 +8989,8 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       const provider = {
         providerKey: "canonical-provider",
         displayName: "评审 Provider",
-        protocol: "openai-completions",
+        // 该夹具在 0073 之前的旧 Schema 写入，需使用历史协议名；升级经 0084 后转为 openai-completions。
+        protocol: "openai-compatible",
         baseUrl: "https://review.example.invalid/v1",
         defaultModelId: "canonical-model",
         credential: new ModelProviderCredentialCipher(
@@ -9108,6 +9109,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           (SELECT reviewer_model->>'providerDigest' FROM agent_evaluation_review_configs WHERE suite_id='canonical_stale') AS stale_digest
         FROM admin_control_config_revisions provider WHERE object_key='canonical-provider' AND revision=1
       `);
+      const migratedProvider = { ...provider, protocol: "openai-completions" };
       expect(commandState.rows).toEqual([
         {
           admin_commands: 0,
@@ -9118,10 +9120,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           steer_legacy: true,
           steer_disposition: "pending_steer",
           input_text: "demo text",
-          configuration: provider,
+          configuration: migratedProvider,
           matching_revisions: 2,
-          configuration_digest: digestCanonical(provider),
-          reviewer_digest: digestCanonical(provider),
+          configuration_digest: digestCanonical(migratedProvider),
+          reviewer_digest: digestCanonical(migratedProvider),
           stale_digest: "b".repeat(64),
         },
       ]);

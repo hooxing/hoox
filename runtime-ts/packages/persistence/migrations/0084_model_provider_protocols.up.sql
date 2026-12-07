@@ -4,10 +4,12 @@
 
 ALTER TABLE admin_control_config_revisions DROP CONSTRAINT admin_control_configuration_shape;
 
+ALTER TABLE admin_control_config_revisions NO FORCE ROW LEVEL SECURITY;
 UPDATE admin_control_config_revisions
    SET configuration = jsonb_set(configuration, '{protocol}', '"openai-completions"'::jsonb)
  WHERE object_kind = 'model_provider'
    AND configuration->>'protocol' = 'openai-compatible';
+ALTER TABLE admin_control_config_revisions FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE admin_control_config_revisions
   ADD CONSTRAINT admin_control_configuration_shape CHECK (

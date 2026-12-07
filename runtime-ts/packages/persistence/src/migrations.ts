@@ -94,6 +94,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [80, "agent_definition_restore"],
   [81, "scheduler_retention_directory"],
   [82, "scheduler_retention_heartbeats"],
+  // 仅放宽 CHECK 约束与迁移既有协议字段，不新增/删除对象或变更 ACL。
+  [84, "model_provider_protocols"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";
@@ -271,7 +273,10 @@ export async function migrateUpWithReport(
         await client.query("SET CONSTRAINTS ALL IMMEDIATE");
         await client.query(migration.upSql);
         if (migration.name === "unify_canonical_json") await migrateCanonicalJson(client);
-        if (migration.name === "canonical_command_digests")
+        if (
+          migration.name === "canonical_command_digests" ||
+          migration.name === "model_provider_protocols"
+        )
           await migrateCanonicalCommandDigests(client);
         await client.query(
           "INSERT INTO runtime_schema_migrations(version, name, checksum) VALUES ($1, $2, $3)",
@@ -347,6 +352,8 @@ export async function migrateDown(
         // 与 up 保持相同的不变量：每项回退前即时检查，不能继承上一脚本的延迟状态。
         await client.query("SET CONSTRAINTS ALL IMMEDIATE");
         await client.query(source.downSql);
+        if (source.name === "model_provider_protocols")
+          await migrateCanonicalCommandDigests(client);
         await client.query("DELETE FROM runtime_schema_migrations WHERE version = $1", [
           record.version,
         ]);

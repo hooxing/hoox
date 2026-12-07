@@ -3,6 +3,7 @@
 
 ALTER TABLE admin_control_config_revisions DROP CONSTRAINT admin_control_configuration_shape;
 
+ALTER TABLE admin_control_config_revisions NO FORCE ROW LEVEL SECURITY;
 UPDATE admin_control_config_revisions
    SET configuration = jsonb_set(
          jsonb_set(configuration, '{protocol}', '"openai-compatible"'::jsonb),
@@ -22,6 +23,7 @@ UPDATE admin_control_config_revisions
      'anthropic-messages',
      'google-generative-ai'
    );
+ALTER TABLE admin_control_config_revisions FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE admin_control_config_revisions
   ADD CONSTRAINT admin_control_configuration_shape CHECK (

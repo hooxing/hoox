@@ -56,22 +56,37 @@ try {
     build: { ssr: "src/landing-prerender.tsx", outDir: temp, copyPublicDir: false },
   });
   const { renderLanding } = await import(pathToFileURL(join(temp, "landing-prerender.js")).href);
-  const landingMarkup = renderLanding(links);
+  const landingMarkupZh = renderLanding({ ...links, locale: "zh-CN" });
+  const landingMarkupEn = renderLanding({ ...links, locale: "en" });
   await build({
     root,
     build: {
       outDir,
-      rollupOptions: { input: [join(root, "index.html"), join(root, "workspace.html")] },
+      rollupOptions: {
+        input: {
+          index: join(root, "index.html"),
+          en: join(root, "en/index.html"),
+          workspace: join(root, "workspace.html"),
+        },
+      },
     },
     plugins: [
       {
         name: "hoox-landing-prerender",
         transformIndexHtml(html, context) {
-          if (context.path !== "/index.html") return;
-          return applySiteOrigin(html, origin).replace(
-            '<div id="root"></div>',
-            () => `<div id="root" data-prerendered${attributes}>${landingMarkup}</div>`,
-          );
+          if (context.path === "/index.html") {
+            return applySiteOrigin(html, origin, "zh-CN").replace(
+              '<div id="root"></div>',
+              () => `<div id="root" data-prerendered${attributes}>${landingMarkupZh}</div>`,
+            );
+          }
+          if (context.path === "/en/index.html") {
+            return applySiteOrigin(html, origin, "en").replace(
+              '<div id="root"></div>',
+              () => `<div id="root" data-prerendered${attributes}>${landingMarkupEn}</div>`,
+            );
+          }
+          return undefined;
         },
       },
     ],

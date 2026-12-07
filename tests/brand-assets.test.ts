@@ -12,6 +12,7 @@ const expectedAssets = {
   "hoox-monochrome-black.png": { width: 1916, height: 821, colorType: 6 },
   "hoox-monochrome-white.png": { width: 1916, height: 821, colorType: 6 },
   "hoox-open-graph.png": { width: 1200, height: 630, colorType: 2 },
+  "hoox-open-graph-en.png": { width: 1200, height: 630, colorType: 2 },
   "hoox-primary-horizontal.png": { width: 1916, height: 821 },
   "hoox-reversed-horizontal.png": { width: 1925, height: 817 },
   "hoox-symbol.png": { width: 1254, height: 1254 },
@@ -250,37 +251,41 @@ describe("Hoox 品牌资产", () => {
     }
     expect(maximumRadius).toBeLessThanOrEqual(512 * 0.4);
 
-    const openGraph = decodePng(
-      await readFile(new URL("../runtime-ts/public/brand/hoox-open-graph.png", import.meta.url)),
-    );
-    for (const [x, y] of [
-      [0, 0],
-      [openGraph.width - 1, 0],
-      [0, openGraph.height - 1],
-      [openGraph.width - 1, openGraph.height - 1],
-    ] as const) {
-      expect(pixel(openGraph, x, y)).toEqual([250, 249, 248]);
+    for (const ogName of ["hoox-open-graph.png", "hoox-open-graph-en.png"] as const) {
+      const openGraph = decodePng(
+        await readFile(new URL(`../runtime-ts/public/brand/${ogName}`, import.meta.url)),
+      );
+      for (const [x, y] of [
+        [0, 0],
+        [openGraph.width - 1, 0],
+        [0, openGraph.height - 1],
+        [openGraph.width - 1, openGraph.height - 1],
+      ] as const) {
+        expect(pixel(openGraph, x, y), `${ogName} corner (${x},${y})`).toEqual([250, 249, 248]);
+      }
     }
   });
 
   it("Web 与 Admin Web 共享品牌目录并引用固定尺寸入口图标", async () => {
-    const [webConfig, adminConfig, webHtml, adminHtml, manifest] = await Promise.all([
+    const [webConfig, adminConfig, webHtml, webEnHtml, adminHtml, manifest] = await Promise.all([
       readFile(new URL("../runtime-ts/apps/web/vite.config.ts", import.meta.url), "utf8"),
       readFile(new URL("../runtime-ts/apps/admin-web/vite.config.ts", import.meta.url), "utf8"),
       readFile(new URL("../runtime-ts/apps/web/index.html", import.meta.url), "utf8"),
+      readFile(new URL("../runtime-ts/apps/web/en/index.html", import.meta.url), "utf8"),
       readFile(new URL("../runtime-ts/apps/admin-web/index.html", import.meta.url), "utf8"),
       readFile(new URL("../runtime-ts/public/manifest.webmanifest", import.meta.url), "utf8"),
     ]);
     for (const config of [webConfig, adminConfig]) {
       expect(config).toContain('publicDir: resolve(import.meta.dirname, "../../public")');
     }
-    for (const html of [webHtml, adminHtml]) {
+    for (const html of [webHtml, webEnHtml, adminHtml]) {
       expect(html).toContain('href="/brand/favicon-16.png"');
       expect(html).toContain('href="/brand/favicon-32.png"');
       expect(html).toContain('href="/brand/favicon-48.png"');
       expect(html).toContain('href="/brand/apple-touch-icon-180.png"');
     }
     expect(webHtml).toContain('href="/manifest.webmanifest"');
+    expect(webEnHtml).toContain('href="/manifest.webmanifest"');
     expect(manifest).toContain('"start_url": "/app"');
     expect(manifest).toContain('"src": "brand/pwa-icon-192.png"');
     expect(manifest).toContain('"src": "brand/pwa-icon-512.png"');

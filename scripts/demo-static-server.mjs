@@ -27,6 +27,7 @@ const mimeTypes = new Map([
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
   [".txt", "text/plain; charset=utf-8"],
+  [".webmanifest", "application/manifest+json; charset=utf-8"],
   [".xml", "application/xml; charset=utf-8"],
   [".webp", "image/webp"],
   [".woff", "font/woff"],
@@ -35,6 +36,8 @@ const mimeTypes = new Map([
 
 const apiOrigin = process.argv[2] ?? "http://127.0.0.1:3001";
 const index = join(root, "index.html");
+const enIndex = join(root, "en", "index.html");
+const hasEnLanding = existsSync(enIndex);
 const robots = join(root, "robots.txt");
 const sitemap = join(root, "sitemap.xml");
 const workspace = join(root, "workspace.html");
@@ -52,23 +55,31 @@ function resolveRequestPath(url) {
   ) {
     return undefined;
   }
-  const isLandingPath = url.pathname === "/" || url.pathname === "/index.html";
-  // /app 与 /join（团队邀请确认页）始终由工作台入口 workspace.html 承载。
-  const isWorkspaceEntryPath =
+  const isZhLandingPath = url.pathname === "/" || url.pathname === "/index.html";
+  const isEnLandingPath =
+    hasEnLanding && (url.pathname === "/en/" || url.pathname === "/en/index.html");
+  const isLandingPath = isZhLandingPath || isEnLandingPath;
+  // /app/* 与 /join（团队邀请确认页）由工作台入口 workspace.html 承载。
+  const isWorkspaceRoute =
     url.pathname === "/app" ||
-    url.pathname === "/app/" ||
+    url.pathname.startsWith("/app/") ||
     url.pathname === "/join" ||
-    url.pathname === "/join/";
+    url.pathname === "/join/" ||
+    url.pathname === "/workspace.html";
   if (
     hasWorkspace &&
-    (isWorkspaceEntryPath ||
+    (isWorkspaceRoute ||
       (isLandingPath && url.searchParams.has("error")) ||
       (!isLandingPath && candidate === index))
-  )
+  ) {
     return workspace;
+  }
+  if (isEnLandingPath) return enIndex;
+  if (isZhLandingPath) return index;
   if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   if (crawlerFiles.has(pathname)) return undefined;
-  return hasWorkspace && !isLandingPath ? workspace : index;
+  // 存在独立工作台外壳时，未知非工作台路径返回真实 404，避免 Soft 404 污染爬虫索引。
+  return hasWorkspace ? undefined : index;
 }
 
 const server = createServer(async (request, response) => {
@@ -76,9 +87,19 @@ const server = createServer(async (request, response) => {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
   }
+  let parsedUrl;
   let path;
   try {
-    path = resolveRequestPath(new URL(request.url ?? "/", "http://127.0.0.1"));
+    parsedUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (hasEnLanding && parsedUrl.pathname === "/en") {
+      if (hasWorkspace && (await userAppClosed(apiOrigin))) {
+        response.writeHead(404, { "Cache-Control": "no-store" }).end();
+        return;
+      }
+      response.writeHead(308, { Location: `/en/${parsedUrl.search}` }).end();
+      return;
+    }
+    path = resolveRequestPath(parsedUrl);
   } catch {
     response.writeHead(400).end();
     return;
@@ -87,7 +108,8 @@ const server = createServer(async (request, response) => {
     response.writeHead(404).end();
     return;
   }
-  if (hasWorkspace && (path === index || path === workspace) && (await userAppClosed(apiOrigin))) {
+  const isGatedEntry = path === index || path === enIndex || path === workspace;
+  if (hasWorkspace && isGatedEntry && (await userAppClosed(apiOrigin))) {
     response.writeHead(404, { "Cache-Control": "no-store" }).end();
     return;
   }
@@ -110,8 +132,9 @@ const server = createServer(async (request, response) => {
   const origin =
     hasWorkspace && fromLoopback && parseSiteOrigin(request.headers["x-hoox-public-origin"]);
   if (origin) {
-    if (path === index) {
-      response.end(applySiteOrigin(readFileSync(path, "utf8"), origin));
+    if (path === index || path === enIndex) {
+      const locale = path === enIndex ? "en" : "zh-CN";
+      response.end(applySiteOrigin(readFileSync(path, "utf8"), origin, locale));
       return;
     }
     if (path === robots) {

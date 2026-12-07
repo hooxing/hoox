@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
 async function withStaticServer(
@@ -13,7 +13,11 @@ async function withStaticServer(
 ) {
   const root = await mkdtemp(join(tmpdir(), "hoox-static-test-"));
   await Promise.all(
-    Object.entries(files).map(([name, contents]) => writeFile(join(root, name), contents)),
+    Object.entries(files).map(async ([name, contents]) => {
+      const fullPath = join(root, name);
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, contents);
+    }),
   );
   const child = spawn(process.execPath, ["scripts/demo-static-server.mjs", apiOrigin], {
     env: {
@@ -57,7 +61,11 @@ async function withStaticServer(
 it("Demo 静态入口以可执行模块类型提供 PDF Worker，保留旧 SPA 回退", async () => {
   const module = 'export const worker = "pdf";';
   await withStaticServer(
-    { "index.html": "<!doctype html><title>Hoox</title>", "pdf.worker.mjs": module },
+    {
+      "index.html": "<!doctype html><title>Hoox</title>",
+      "pdf.worker.mjs": module,
+      "manifest.webmanifest": '{"name":"Hoox"}',
+    },
     async (origin) => {
       const url = `${origin}/pdf.worker.mjs`;
       const response = await fetch(url);
@@ -65,6 +73,11 @@ it("Demo 静态入口以可执行模块类型提供 PDF Worker，保留旧 SPA �
       expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(await response.text()).toBe(module);
+
+      const manifest = await fetch(`${origin}/manifest.webmanifest`);
+      expect(manifest.status).toBe(200);
+      expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
+
       for (const path of ["/", "/app", "/app/", "/?error=access_denied"]) {
         const page = await fetch(`${origin}${path}`);
         expect(page.status).toBe(200);
@@ -82,9 +95,10 @@ it("Demo 静态入口以可执行模块类型提供 PDF Worker，保留旧 SPA �
   );
 });
 
-it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不回退到首页", async () => {
-  const [landing, workspace, robots, nginx] = await Promise.all([
+it("Demo 爬虫文件支持中英文首页 hreflang、绝对 OG/Twitter 图与真实 404", async () => {
+  const [landing, landingEn, workspace, robots, nginx] = await Promise.all([
     readFile("runtime-ts/apps/web/index.html", "utf8"),
+    readFile("runtime-ts/apps/web/en/index.html", "utf8"),
     readFile("runtime-ts/apps/web/workspace.html", "utf8"),
     readFile("runtime-ts/apps/web/robots.txt", "utf8"),
     readFile("deploy/demo/nginx.conf.template", "utf8"),
@@ -93,6 +107,7 @@ it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不�
   await withStaticServer(
     {
       "index.html": landing,
+      "en/index.html": landingEn,
       "workspace.html": workspace,
       "robots.txt": robots,
       "sitemap.xml": '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
@@ -100,13 +115,47 @@ it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不�
     async (origin) => {
       const publicOrigin = "https://hoox.example.org";
       const headers = { "x-hoox-public-origin": publicOrigin };
+
       const homepage = await (await fetch(`${origin}/?utm_source=github`, { headers })).text();
       expect(homepage).toContain(`<link rel="canonical" href="${publicOrigin}/"`);
+      expect(homepage).toContain(
+        `<link rel="alternate" hreflang="zh-CN" href="${publicOrigin}/" />`,
+      );
+      expect(homepage).toContain(
+        `<link rel="alternate" hreflang="en" href="${publicOrigin}/en/" />`,
+      );
+      expect(homepage).toContain(
+        `<link rel="alternate" hreflang="x-default" href="${publicOrigin}/" />`,
+      );
       expect(homepage).toContain(`<meta property="og:url" content="${publicOrigin}/"`);
       expect(homepage).toContain(
         `<meta property="og:image" content="${publicOrigin}/brand/hoox-open-graph.png"`,
       );
+      expect(homepage).toContain(
+        `<meta name="twitter:image" content="${publicOrigin}/brand/hoox-open-graph.png"`,
+      );
       expect(homepage).toContain('<meta name="twitter:card" content="summary_large_image"');
+
+      // /en 308 规范化跳转到 /en/
+      const enRedirect = await fetch(`${origin}/en?utm_source=hn`, { redirect: "manual" });
+      expect(enRedirect.status).toBe(308);
+      expect(enRedirect.headers.get("location")).toBe("/en/?utm_source=hn");
+
+      const enHomepage = await (await fetch(`${origin}/en/`, { headers })).text();
+      expect(enHomepage).toContain(`<link rel="canonical" href="${publicOrigin}/en/"`);
+      expect(enHomepage).toContain(
+        `<link rel="alternate" hreflang="zh-CN" href="${publicOrigin}/" />`,
+      );
+      expect(enHomepage).toContain(
+        `<link rel="alternate" hreflang="en" href="${publicOrigin}/en/" />`,
+      );
+      expect(enHomepage).toContain(
+        `<meta property="og:image" content="${publicOrigin}/brand/hoox-open-graph-en.png"`,
+      );
+      expect(enHomepage).toContain(
+        `<meta name="twitter:image" content="${publicOrigin}/brand/hoox-open-graph-en.png"`,
+      );
+
       expect(await (await fetch(origin)).text()).not.toContain('rel="canonical"');
       expect(
         await (
@@ -118,10 +167,15 @@ it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不�
       expect(robotsResponse.headers.get("content-type")).toBe("text/plain; charset=utf-8");
       expect(robotsResponse.headers.get("cache-control")).toBe("no-cache");
       expect(await robotsResponse.text()).toContain(`Sitemap: ${publicOrigin}/sitemap.xml`);
+
       const sitemap = await fetch(`${origin}/sitemap.xml`, { headers });
       expect(sitemap.headers.get("content-type")).toBe("application/xml; charset=utf-8");
       expect(sitemap.headers.get("cache-control")).toBe("no-cache");
-      expect(await sitemap.text()).toContain(`<loc>${publicOrigin}/</loc>`);
+      const sitemapXml = await sitemap.text();
+      expect(sitemapXml).toContain(`<loc>${publicOrigin}/</loc>`);
+      expect(sitemapXml).toContain(`<loc>${publicOrigin}/en/</loc>`);
+      expect(sitemapXml).toContain(`hreflang="en" href="${publicOrigin}/en/"`);
+      expect(sitemapXml).toMatch(/<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/u);
 
       for (const path of [
         "/app",
@@ -131,16 +185,20 @@ it("Demo 爬虫文件使用配置域名和正确的媒体类型，工作台不�
         "/join/",
         "/?error=access_denied",
         "/index.html?error=",
+        "/en/?error=access_denied",
       ]) {
         const page = await (await fetch(`${origin}${path}`, { headers })).text();
         expect(page).toContain('<meta name="robots" content="noindex, nofollow"');
         expect(page).not.toContain('rel="canonical"');
       }
+
+      // 未知非工作台路径返回真实 404，避免 Soft 404
+      expect((await fetch(`${origin}/does-not-exist`)).status).toBe(404);
     },
   );
 });
 
-it("用户端开关控制营销首页和全部工作台入口，不控制静态文件或后台站点", async () => {
+it("用户端开关控制中英文营销首页和全部工作台入口，不控制静态文件或后台站点", async () => {
   let disabled = true;
   const api = createServer((request, reply) => {
     expect(request.url).toBe("/v1/public/user-app");
@@ -154,11 +212,19 @@ it("用户端开关控制营销首页和全部工作台入口，不控制静态�
   const apiOrigin = `http://127.0.0.1:${address.port}`;
   try {
     await withStaticServer(
-      { "index.html": "Hoox 首页", "workspace.html": "Hoox 工作台", "favicon.ico": "icon" },
+      {
+        "index.html": "Hoox 首页",
+        "en/index.html": "Hoox English Home",
+        "workspace.html": "Hoox 工作台",
+        "favicon.ico": "icon",
+      },
       async (origin) => {
         for (const path of [
           "/",
           "/index.html",
+          "/en",
+          "/en/",
+          "/en/index.html",
           "/?error=access_denied",
           "/app",
           "/app/thread_orders",
@@ -166,12 +232,15 @@ it("用户端开关控制营销首页和全部工作台入口，不控制静态�
           "/join/",
           "/workspace.html",
         ]) {
-          expect((await fetch(`${origin}${path}`)).status).toBe(404);
-          expect((await fetch(`${origin}${path}`, { method: "HEAD" })).status).toBe(404);
+          expect((await fetch(`${origin}${path}`, { redirect: "manual" })).status).toBe(404);
+          expect(
+            (await fetch(`${origin}${path}`, { method: "HEAD", redirect: "manual" })).status,
+          ).toBe(404);
         }
         expect((await fetch(`${origin}/favicon.ico`)).status).toBe(200);
         disabled = false;
         expect(await (await fetch(`${origin}/`)).text()).toBe("Hoox 首页");
+        expect(await (await fetch(`${origin}/en/`)).text()).toBe("Hoox English Home");
         expect(await (await fetch(`${origin}/app/thread_orders`)).text()).toBe("Hoox 工作台");
         expect(await (await fetch(`${origin}/join`)).text()).toBe("Hoox 工作台");
       },

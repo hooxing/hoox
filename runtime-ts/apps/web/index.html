@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-surface="landing">
+<html lang="zh-CN" data-surface="landing" data-locale="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,20 +10,65 @@
     <link rel="icon" type="image/png" sizes="48x48" href="/brand/favicon-48.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="description" content="Hoox — 开源、可自托管的云端 Agent 平台。写好指令、接上你的工具、上架 Skill，就是你自己的专属 Agent。" />
+    <meta
+      name="description"
+      content="Hoox 是标准 Apache-2.0 开源的 TypeScript 云端 Agent 平台。公司开发者在后台配置、评测并发布 Agent，10 分钟通过自带白标用户端、公开 API v1、TypeScript SDK 或可嵌入聊天组件交付给客户；内置隔离云端沙箱、远程 MCP 工具与 PostgreSQL RLS 多租户。"
+    />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Hoox — 开源、可自托管的云端 Agent 平台" />
-    <meta property="og:description" content="Hoox — 开源、可自托管的云端 Agent 平台。写好指令、接上你的工具、上架 Skill，就是你自己的专属 Agent。" />
+    <meta property="og:site_name" content="Hoox" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="Hoox — 10 分钟交付你的 Agent（Apache-2.0 开源自托管）" />
+    <meta
+      property="og:description"
+      content="开源自托管云端 Agent 平台。在后台构建、评测并发布 Agent，直接通过自带白标用户端或公开 API / SDK / 嵌入组件交给你的客户。"
+    />
     <meta property="og:image" content="/brand/hoox-open-graph.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Hoox" />
+    <meta property="og:image:alt" content="Hoox — 10 分钟交付你的 Agent（Apache-2.0 开源云端 Agent 平台）" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Hoox — 开源、可自托管的云端 Agent 平台" />
-    <meta name="twitter:description" content="Hoox — 开源、可自托管的云端 Agent 平台。写好指令、接上你的工具、上架 Skill，就是你自己的专属 Agent。" />
+    <meta name="twitter:title" content="Hoox — 10 分钟交付你的 Agent（Apache-2.0 开源自托管）" />
+    <meta
+      name="twitter:description"
+      content="在后台建好并发布 Agent，通过自带白标用户端、公开 API v1、TS SDK 或嵌入组件交付给客户。内置云端沙箱、MCP 与 PostgreSQL RLS。"
+    />
+    <meta name="twitter:image" content="/brand/hoox-open-graph.png" />
+    <meta name="twitter:image:alt" content="Hoox — 10 分钟交付你的 Agent（Apache-2.0 开源云端 Agent 平台）" />
     <!-- hoox:canonical -->
-    <meta name="theme-color" content="#185b43" />
-    <title>Hoox — 开源、可自托管的云端 Agent 平台</title>
+    <meta name="theme-color" content="#177654" />
+    <title>Hoox — 10 分钟交付你的 Agent | 开源自托管云端 Agent 平台（Apache-2.0）</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "Hoox",
+            "alternateName": "Hoox Agent Platform",
+            "description": "开源、可自托管的云端 Agent 平台，面向公司开发者构建、评测、发布并交付专属 Agent（支持自带白标用户端、公开 API v1、TypeScript SDK 与可嵌入聊天组件）。",
+            "url": "https://hoox.aisay.cc/",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Linux, macOS, Windows (Docker / Node.js 24)",
+            "softwareVersion": "0.1.2",
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "codeRepository": "https://github.com/hooxing/hoox",
+            "programmingLanguage": "TypeScript",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "name": "Hoox",
+            "url": "https://hoox.aisay.cc/",
+            "inLanguage": "zh-CN"
+          }
+        ]
+      }
+    </script>
   </head>
   <body><div id="root"></div><script type="module" src="/src/bootstrap.tsx"></script></body>
 </html>

@@ -1,12 +1,25 @@
 export type SiteSurface = "landing" | "workspace";
+export type LandingLocale = "zh-CN" | "en";
 
 export const TEAM_JOIN_PATH = "/join";
 const TEAM_INVITE_TOKEN_STORAGE_KEY = "hoox.team-invite.token.v1";
 
+function isEnglishLandingPath(pathname: string): boolean {
+  return pathname === "/en" || pathname === "/en/" || pathname === "/en/index.html";
+}
+
+export function resolveLandingLocale(pathname: string): LandingLocale {
+  return isEnglishLandingPath(pathname) ? "en" : "zh-CN";
+}
+
 export function resolveSiteSurface(location: Pick<Location, "pathname" | "search">): SiteSurface {
   // 旧登录错误回调仍可能返回根路径，不能被公开首页吞掉。
   if (new URLSearchParams(location.search).has("error")) return "workspace";
-  return location.pathname === "/" || location.pathname === "/index.html" ? "landing" : "workspace";
+  return location.pathname === "/" ||
+    location.pathname === "/index.html" ||
+    isEnglishLandingPath(location.pathname)
+    ? "landing"
+    : "workspace";
 }
 
 export function isTeamJoinRoute(location: Pick<Location, "pathname">): boolean {

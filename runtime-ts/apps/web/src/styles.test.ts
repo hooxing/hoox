@@ -135,13 +135,16 @@ describe("回答反馈与精简欢迎区样式", () => {
 });
 
 describe("正式首页按钮可读性", () => {
-  it("部署按钮默认和悬停保持同一组高对比颜色", () => {
+  it("主按钮与深色区快速上手按钮保持高对比文字与背景色", () => {
     const landing = readFileSync(
       fileURLToPath(new URL("./landing-page.css", import.meta.url)),
       "utf8",
     );
     expect(landing).toMatch(
-      /\.landing-page \.landing-button-light,\s*\.landing-page \.landing-button-light:hover\s*\{[^}]*background:\s*var\(--landing-paper\);[^}]*color:\s*var\(--landing-green\);/su,
+      /\.lp-btn-primary\s*\{[^}]*background:\s*var\(--lp-action\);[^}]*color:\s*var\(--lp-action-text\);/su,
+    );
+    expect(landing).toMatch(
+      /\.lp-btn-night\s*\{[^}]*background:\s*var\(--lp-night-mint\);[^}]*color:\s*var\(--lp-night\);/su,
     );
   });
 });

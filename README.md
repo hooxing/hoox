@@ -25,7 +25,8 @@
 <p align="center">
   <strong>简体中文</strong> · <a href="README.en.md">English</a> ·
   <a href="https://hoox.aisay.cc/">官网</a> ·
-  <a href="https://hoox.aisay.cc/app">在线 Demo（开放邮箱注册，无访客账号）</a> ·
+  <a href="https://hoox.aisay.cc/app">Demo 工作台</a> ·
+  <a href="https://hoox.aisay.cc/admin/">Demo 后台</a>（开放邮箱注册，API 根地址 <code>https://hoox.aisay.cc/api</code>）·
   <a href="docs/README.md">文档中心</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">讨论区</a>
 </p>
@@ -69,7 +70,7 @@ corepack pnpm quickstart
 ```
 
 1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌）并配置模型 Provider、模型与 API Key；
-2. 在「Agent 配置」导入示例 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话（生成/下载文件需先在后台配置 Sandbox）；
+2. 在「Agent 管理」导入示例 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话（生成/下载文件需先在后台配置 Sandbox）；
 3. 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`（核对后输入 `yes` 才删除，会永久删除本次 PostgreSQL / MinIO 数据）。
 
 <details>

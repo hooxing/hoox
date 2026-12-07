@@ -25,7 +25,8 @@
 <p align="center">
   <strong>English</strong> · <a href="README.md">简体中文</a> ·
   <a href="https://hoox.aisay.cc/">Website (ZH)</a> ·
-  <a href="https://hoox.aisay.cc/app">Live Demo (sign-up required)</a> ·
+  <a href="https://hoox.aisay.cc/app">Live Demo</a> ·
+  <a href="https://hoox.aisay.cc/admin/">Admin Console</a> (sign-up required, API origin <code>https://hoox.aisay.cc/api</code>) ·
   <a href="docs/README.md">Docs (ZH)</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">Discussions</a>
 </p>
@@ -69,7 +70,7 @@ corepack pnpm quickstart
 ```
 
 1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and configure a model provider, model, and API key.
-2. Under **Agent Configuration**, import `examples/agents/general-work-assistant.yaml`, publish it, and start a conversation.
+2. Under **Agent Management**, import `examples/agents/general-work-assistant.yaml`, publish it, and start a conversation.
 3. To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 
 <details>

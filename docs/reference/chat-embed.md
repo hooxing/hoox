@@ -4,6 +4,8 @@
 
 ## 安装与挂载
 
+> **当前发布状态**：`@hoox/chat-ui` 与 `@hoox/ui-theme` 尚未发布到 npm，且 `@hoox/chat-ui` 当前依赖仓库内 `workspace:*` 包，暂不支持直接 `npm install`。在仓库外项目试用时，请先在 Hoox 仓库执行 `corepack pnpm install --frozen-lockfile && corepack pnpm --filter @hoox/chat-ui... build`，再在宿主构建工具（如 Vite `resolve.alias`）中指向 `runtime-ts/packages/chat-ui/dist/index.js`、`runtime-ts/packages/chat-ui/styles.css`、`runtime-ts/packages/ui-theme/theme.css` 与 `runtime-ts/packages/sdk/dist/index.js`（参考 [`examples/chat-embed/server.mjs`](../../examples/chat-embed/server.mjs)），或直接在仓库内运行 [`examples/chat-embed`](../../examples/chat-embed/README.md)。
+
 `@hoox/chat-ui` 导出 React 组件 `ChatWidget` 和框架无关的 `mount(element, options)`。组件使用 `@hoox/sdk`，并消费 `@hoox/ui-theme` Token；页面需加载主题和组件样式：
 
 ```tsx
@@ -32,15 +34,18 @@ const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
 
 **浏览器不得持有 API Key。** `HooxClient` 不传 `apiKey`，`baseUrl` 指向业务方提供的同源代理。业务后端从自身已验证登录态映射 `Hoox-End-User`、注入 API Key，只转发白名单请求头与 SSE 流，不转发浏览器提供的认证或身份声明。代理应拒绝重定向并保留 `Last-Event-ID`。
 
+代理使用的 API Key 需至少授予以下作用域：`threads:read`、`threads:create`、`runs:read`、`runs:create`、`end-users:represent`；若宿主通过 `tools` 注册客户端工具（如示例中的 `show_account_name`），还需授予 `tool-results:submit`。
+
 Cookie 会话的代理必须验证精确 `Origin`，使用 HTTPS、`HttpOnly`、`Secure`、`SameSite` Cookie，并为状态变更按业务认证模型执行 CSRF Token 或等效防护；CORS 不是 CSRF 防护。若浏览器同源 GET 未发送 `Origin`，代理只能在 `Sec-Fetch-Site: same-origin` 且请求 Host 与配置页面源一致时允许读取；状态变更请求仍必须有精确匹配的 `Origin`。示例代码见 [`examples/chat-embed`](../../examples/chat-embed/README.md)，示例登录固定为本地演示身份，不能直接部署到生产。
 
-示例的环境变量只配置示例 Node 代理，不进入浏览器构建：
+示例的环境变量由示例 Node 服务读取，凭据变量绝不进入浏览器构建（仅非敏感的 `HOOX_AGENT_ID` 注入示例页面）：
 
 | 变量 | 示例值 | 用途 |
 | --- | --- | --- |
-| `HOOX_API_ORIGIN` | `http://127.0.0.1:3001` | Hoox API 源 |
+| `HOOX_API_ORIGIN` | `http://127.0.0.1:3001` | Hoox API 源（如经反代含 `/api` 前缀须保留） |
 | `HOOX_API_KEY` | `REPLACE_WITH_BACKEND_API_KEY` | 仅代理使用的服务凭据 |
-| `APP_ORIGIN` | `http://127.0.0.1:4173` | 代理允许的精确页面 Origin |
+| `HOOX_AGENT_ID` | `agent_REPLACE_WITH_PUBLISHED_ID` | 示例页面绑定的已发布 Agent ID |
+| `APP_ORIGIN` | `http://127.0.0.1:4173` | 代理监听地址与允许的精确页面 Origin |
 | `DEMO_SESSION_TOKEN` | `REPLACE_WITH_RANDOM_LOCAL_SESSION_TOKEN` | 本地演示 HttpOnly Cookie 值 |
 | `DEMO_END_USER_ID` | `Demo:local-user` | 该固定演示会话映射的 Hoox 终端用户 |
 

@@ -49,6 +49,7 @@
     "migration:new": "node scripts/migration-renumber.mjs --new",
     "dev:identity:provision": "corepack pnpm --filter @hoox/api^... build && corepack pnpm --filter @hoox/api dev:identity:provision",
     "dev:skill:publish:csv-pdf": "corepack pnpm --filter @hoox/persistence^... build && node --env-file-if-exists=.env runtime-ts/packages/persistence/dist/development-csv-pdf-publisher-cli.js runtime-ts/managed-skills/csv-to-pdf",
+    "skill:publish:office": "corepack pnpm --filter @hoox/persistence... build && node --env-file-if-exists=.env runtime-ts/packages/persistence/dist/managed-office-skills-publisher-cli.js runtime-ts/managed-skills",
     "dev:admin-control:api": "corepack pnpm --filter @hoox/admin-control-api... build && corepack pnpm --filter @hoox/admin-control-api dev",
     "dev:admin:web": "corepack pnpm --filter @hoox/admin-web dev",
     "dev:api": "corepack pnpm --filter @hoox/api^... build && corepack pnpm --filter @hoox/api dev",

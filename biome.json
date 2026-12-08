@@ -14,6 +14,7 @@
       "!!runtime-ts/vendor/deepseek-v4-tokenizer/tokenizer.json",
       "!!runtime-ts/vendor/deepseek-v4-tokenizer/tokenizer_config.json",
       "!!runtime-ts/vendor/deepseek-markdown/src",
+      "!!runtime-ts/managed-skills/pptx/scripts/apply_theme.js",
       "!!runtime-ts/packages/protocol/src/pi-model-catalog.generated.ts"
     ]
   },

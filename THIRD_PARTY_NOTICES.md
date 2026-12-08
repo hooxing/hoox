@@ -23,3 +23,13 @@
 ## 文件类型图标
 
 文件类型图标使用现有精确版本依赖 `lucide-react@0.544.0`（ISC）。仅导入应用实际使用的 Lucide 图标组件，按需随 Web 应用打包；无额外图标资源包或运行时 CDN 请求。许可证及版本由依赖包和 `pnpm-lock.yaml` 固定。
+
+## Anthropic 文档 Skills（docx / pptx / xlsx / pdf）
+
+`runtime-ts/managed-skills/docx/`、`runtime-ts/managed-skills/pptx/`、`runtime-ts/managed-skills/xlsx/` 与 `runtime-ts/managed-skills/pdf/` 来源于 [anthropics/skills](https://github.com/anthropics/skills)，使用 Apache License 2.0，上游提交固定为 `c82f95bc9d46711013adb11f692bcd915f559ce0`。
+
+各目录保留上游原始 `LICENSE.txt`（Apache License 2.0）及全部 `scripts/`、`FORMS.md`、`REFERENCE.md` 文件，并附带 `NOTICE` 记录来源与 Hoox 修改项（按 Apache License 2.0 第 4(b) 条在各 `SKILL.md` 标明补充了 Hoox 沙箱 `<package_root>` 路径、中文排版与字体指引以及 Skill Center 元数据 frontmatter）。
+
+## 沙箱预装工具与字体
+
+`deploy/sandbox/` 定义的两版沙箱镜像（`hoox-office-base` 与 `hoox-office-browser`）仅使用合规开源依赖与 SIL OFL 1.1 / Apache-2.0 / Bitstream Vera 字体（`fonts-noto-cjk`、`fonts-liberation`、`fonts-crosextra-carlito`、`fonts-crosextra-caladea`、`fonts-dejavu-core`），刻意避开 AGPL 依赖（不含 `PyMuPDF`、`Ghostscript`）与非自由/非 OFL 商用字体。浏览器版镜像预装 [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser)（Apache License 2.0，`0.45.0`）与 Debian 官方无界面 `chromium`。

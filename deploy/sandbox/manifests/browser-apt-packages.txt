@@ -1,0 +1,4 @@
+# hoox-office-browser 增量系统依赖清单（在 hoox-office-base 之上追加）
+# Debian 官方无界面 Chromium 及其所需系统共享库（兼容 amd64 与 arm64，支持国内 apt 镜像源）。
+
+chromium

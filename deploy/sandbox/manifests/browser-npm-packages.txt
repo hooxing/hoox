@@ -1,0 +1,4 @@
+# hoox-office-browser 增量全局 Node.js 依赖清单（在 hoox-office-base 之上追加）
+# vercel-labs/agent-browser（Apache-2.0）：含各架构原生 Rust CLI（通过 optionalDependencies 自动匹配）。
+
+agent-browser@0.45.0

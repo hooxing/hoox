@@ -464,8 +464,15 @@ function AuthenticatedWorkspace({
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
   const threadListRequestRef = useRef(0);
-  const { input, setInput, moveInputTo, clearSentInput, idempotencyKey, draftPersistenceFailed } =
-    useConversationDraft(accountProfile.id, activeTeamId, state.selectedThreadId);
+  const {
+    input,
+    setInput,
+    moveInputTo,
+    restoreInputFrom,
+    clearSentInput,
+    idempotencyKey,
+    draftPersistenceFailed,
+  } = useConversationDraft(accountProfile.id, activeTeamId, state.selectedThreadId);
   const referenceDraft = useFileReferenceDraft(
     accountProfile.id,
     activeTeamId,
@@ -1388,6 +1395,7 @@ function AuthenticatedWorkspace({
     sendInFlightRef.current = true;
     let expectedNavigation = navigationRef.current.capture();
     setActionLoading(true);
+    let createdNewThreadId: string | undefined;
     try {
       const request = input.trim() || "请处理本轮提供的文件。";
       const fileReferences: FileReference[] = [];
@@ -1440,6 +1448,7 @@ function AuthenticatedWorkspace({
       if (threadId === undefined) {
         const thread = await apiClient.createThread(deriveThreadTitle(request));
         if (!navigationRef.current.isCurrent(expectedNavigation)) return;
+        createdNewThreadId = thread.id;
         dispatch({ type: "threadCreated", thread });
         moveInputTo(thread.id);
         expectedNavigation = navigationRef.current.navigate(thread.id);
@@ -1457,6 +1466,7 @@ function AuthenticatedWorkspace({
         fileReferences,
         idempotencyKey(threadId),
       );
+      createdNewThreadId = undefined;
       if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       const run =
@@ -1499,6 +1509,33 @@ function AuthenticatedWorkspace({
       setHistoryFiles([]);
       setError(undefined);
     } catch (reason) {
+      // 新建会话首条输入被确定性、不可重试的 4xx 拒绝（如关闭浏览器能力后发 /browser 返回 422）时，
+      // 归档 0 消息空会话并把未发出的草稿还原到新会话输入框，避免侧栏残留空白孤儿会话。
+      if (
+        createdNewThreadId !== undefined &&
+        reason instanceof ApiError &&
+        reason.status >= 400 &&
+        reason.status < 500 &&
+        !reason.retryable &&
+        reason.status !== 409 &&
+        reason.status !== 429 &&
+        reason.code !== "TRANSACTION_OUTCOME_UNKNOWN"
+      ) {
+        const orphanThreadId = createdNewThreadId;
+        const archived = await apiClient
+          .archiveThread(orphanThreadId)
+          .then(() => true)
+          .catch(() => false);
+        if (archived) {
+          setPersonalThreads((current) => current.filter((item) => item.id !== orphanThreadId));
+          dispatch({ type: "threadArchived", threadId: orphanThreadId });
+          if (navigationRef.current.isCurrent(expectedNavigation)) {
+            restoreInputFrom(orphanThreadId, undefined);
+            expectedNavigation = navigationRef.current.navigate(undefined);
+            dispatch({ type: "select", threadId: undefined });
+          }
+        }
+      }
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(reason as ApiError);
     } finally {
       sendInFlightRef.current = false;

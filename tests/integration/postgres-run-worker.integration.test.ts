@@ -3088,6 +3088,129 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
   });
 
+  it("0087 约束放行 :browser=1 策略键（含停用市场摘要）并在切换浏览器能力时隔离 generation", async () => {
+    const f = await serialQueueFixture(`sandbox-browser-policy-${suffix}`);
+    const creation = new PgRunDispatchCreation(runtime);
+    const run = createRun({
+      id: runId(`sandbox-browser-policy-run-${suffix}`),
+      thread: f.thread,
+      now: isoTimestamp("2099-07-26T00:05:00.000Z"),
+    });
+    await creation.createQueuedRun({
+      scope: f.tenantScope,
+      run,
+      thread: f.thread,
+      inputText: "Sandbox browser policy",
+      idempotency: {
+        key: `sandbox-browser-policy-key-${suffix}`,
+        requestHash: requestDigest("Sandbox browser policy"),
+      },
+    });
+    const [dispatch] = await runDispatchOutbox.claim({
+      tenantId: f.tenantScope.tenantId,
+      dispatcherId: "sandbox-browser-policy-dispatcher",
+      limit: 1,
+      leaseMilliseconds: 30_000,
+    });
+    if (!dispatch) throw new Error("Sandbox browser policy dispatch 缺失");
+    const claimed = await persistence.claim({
+      scope: dispatch.scope as ExecutionScope,
+      workerId: "sandbox-browser-policy-worker",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("Sandbox browser policy claim 失败");
+    const gateway = new FakeSandboxGateway();
+    const fakeProvider = fakeThreadSandboxProvider(gateway);
+    const create = vi.fn(fakeProvider.create);
+    const connect = vi.fn(fakeProvider.connect);
+    const lifecycle = new PgThreadSandboxSessionLifecycle(
+      runtime,
+      { ...fakeProvider, create, connect },
+      {
+        pausedRetentionSeconds: 600,
+        transitionWaitMs: 1_000,
+        historyFilesystemEnabled: true,
+      },
+    );
+    const baseInput = {
+      scope: claimed.fence.scope,
+      attemptId: claimed.snapshot.attempt.attemptId,
+      owner: "sandbox-browser-policy-worker",
+      leaseDurationMs: 30_000,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: true,
+    };
+    const acquire = async (requiresBrowser: boolean) => {
+      const result = await lifecycle.acquire({
+        ...baseInput,
+        ...(requiresBrowser ? { requiresBrowser: true } : {}),
+      });
+      if (result.outcome !== "ready") {
+        throw new Error(`Sandbox browser policy acquire ${result.outcome}`);
+      }
+      return result;
+    };
+
+    try {
+      // 1. 开启 skill_center 时：snapshot-v1:1:<gen>:browser=1 可正常写入并被同策略复用
+      const first = await acquire(true);
+      expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ requiresBrowser: true }));
+      await expect(
+        lifecycle.attestMaterialized({ ...baseInput, lease: first.lease }),
+      ).resolves.toBe("attested");
+
+      const reused = await acquire(true);
+      expect(reused.lease.generation).toBe(first.lease.generation);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+
+      // 2. 停用 skill_center 时：snapshot-v1:1:<gen>:<64hex>:browser=1 同样通过 CHECK 约束
+      await admin.query(
+        `UPDATE "${schema}".user_app_feature_settings SET skill_center=false,sandbox_resource_generation=sandbox_resource_generation+1`,
+      );
+      const withSkillDigest = await acquire(true);
+      expect(withSkillDigest.lease.generation).toBe(first.lease.generation + 1);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ requiresBrowser: true }));
+
+      // 3. 切回非浏览器能力时：隔离到新 generation 且不再携带 :browser=1
+      const nonBrowser = await acquire(false);
+      expect(nonBrowser.lease.generation).toBe(withSkillDigest.lease.generation + 1);
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(create.mock.calls[2]?.[0].requiresBrowser).toBeUndefined();
+
+      const rows = await withTenantTransaction(runtime, f.tenantScope, (client) =>
+        client.query<{ generation: string; resource_policy_key: string | null }>(
+          `SELECT generation::text, resource_policy_key
+             FROM thread_sandbox_sessions
+            WHERE tenant_id=$1 AND thread_id=$2
+            ORDER BY generation`,
+          [f.tenantScope.tenantId, f.thread.id],
+        ),
+      );
+      expect(rows.rows).toHaveLength(3);
+      expect(rows.rows[0]?.resource_policy_key).toMatch(/^snapshot-v1:1:\d+:browser=1$/u);
+      expect(rows.rows[1]?.resource_policy_key).toMatch(
+        /^snapshot-v1:1:\d+:[0-9a-f]{64}:browser=1$/u,
+      );
+      expect(rows.rows[2]?.resource_policy_key).toMatch(/^snapshot-v1:1:\d+:[0-9a-f]{64}$/u);
+
+      // 4. 非法后缀仍被 CHECK 约束拒绝
+      await expect(
+        admin.query(
+          `UPDATE "${schema}".thread_sandbox_sessions
+              SET resource_policy_key='snapshot-v1:1:0:browser=2'
+            WHERE tenant_id=$1 AND session_id=$2`,
+          [f.tenantScope.tenantId, nonBrowser.lease.sessionId],
+        ),
+      ).rejects.toThrow(/thread_sandbox_sessions_resource_policy_key_check/u);
+    } finally {
+      await admin.query(
+        `UPDATE "${schema}".user_app_feature_settings SET skill_center=true,sandbox_resource_generation=sandbox_resource_generation+1`,
+      );
+    }
+  });
+
   it.each(["pending", "expired", "submitted"] as const)(
     "关闭记忆将 %s 任务收尾为 skipped，释放租户租约并立即领取新 Run",
     async (initialState) => {

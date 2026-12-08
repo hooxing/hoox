@@ -46,6 +46,8 @@ deploy/sandbox/build.sh --variant browser --provider cube --tag v1 \
 
 ## 三家沙箱适配与注册
 
+> **镜像发布说明**：仓库 CI（`.github/workflows/sandbox-images.yml`）当前仅执行构建与冒烟验收，**不会自动推送**镜像到 GHCR。自托管部署者需自行构建并推送至可访问的 OCI 仓库（如 GHCR、Docker Hub 或腾讯云 TCR）。若本机为 Apple Silicon / `aarch64` 而目标沙箱为 `linux/amd64`，请为 `deploy/sandbox/build.sh` 追加 `--platform linux/amd64`。
+
 三家 Provider 共用 `hoox-office-base` / `hoox-office-browser`，只叠加 10–25 行极薄 `envd` 适配层：
 
 ### 1. CubeSandbox（`providers/cube/Dockerfile`）
@@ -69,10 +71,14 @@ cubemastercli tpl create-from-image \
 
 ### 2. E2B（`providers/e2b/`）
 
-E2B 构建系统会自动注入官方 `envd`。先构建并推送统一基础镜像，再通过 E2B Build System 2.0 注册模板（浏览器版强制要求 `--memory >= 2048`，避免 E2B 默认 512 MiB OOM）：
+E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自动设置工作目录 `/workspace`、非 root 默认用户 `user`（`uid=1000`），并在 `--variant browser` 时显式写入 `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium` 与 `AGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage` 模板环境变量（强制要求 `--memory >= 2048`，避免 E2B 默认 512 MiB OOM）。
+
+#### 方式 A：从已推送的 OCI 镜像注册（推荐）
+
+先构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
 
 ```bash
-deploy/sandbox/build.sh --variant browser --provider none --tag v1
+deploy/sandbox/build.sh --variant browser --provider none --platform linux/amd64 --tag v1
 docker tag hoox-office-browser:v1 <your-registry>/hoox-office-browser:v1
 docker push <your-registry>/hoox-office-browser:v1
 
@@ -83,6 +89,52 @@ E2B_API_KEY=<key> node deploy/sandbox/providers/e2b/build.mjs \
   --cpu 2 \
   --memory 2048
 ```
+
+> 若使用 GitHub Packages（GHCR），请先 `docker login ghcr.io` 并推送到 `ghcr.io/<org>/hoox-office-browser:v1`（设为公开，或在自定义构建脚本中向 `Template().fromImage(image, { username, password })` 传入只读拉取凭据）。
+
+#### 方式 B：无本地 Docker / 无镜像仓库 / `aarch64` 宿主机（E2B 云端直接构建）
+
+当运维机没有 Docker、未登录任何 OCI 仓库，或受限于 `aarch64` 跨架构构建时，可直接用仓库已安装的 `e2b` v2 SDK（`Template().fromDockerfile(...)`）或 `e2b template build` 将 `deploy/sandbox` 上下文上传到 E2B 云端构建 `linux/amd64` 模板（需在 `Template` 链中显式调用 `.setWorkdir("/workspace").setUser("user")`，浏览器版补充 `.setEnvs({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/chromium", AGENT_BROWSER_ARGS: "--no-sandbox,--disable-dev-shm-usage" })` 与 `memoryMB: 2048`）：
+
+```js
+// 示例：在仓库根目录执行（Node.js + e2b v2+，先设置 E2B_API_KEY）
+// 可先按 base/Dockerfile 构建 hoox-office-base，再基于其步骤或 fromTemplate("hoox-office-base") 叠加 browser/Dockerfile 清单。
+import { Template, defaultBuildLogger } from "e2b";
+
+const base = Template({ fileContextPath: "deploy/sandbox" })
+  .fromDockerfile("deploy/sandbox/base/Dockerfile")
+  .setWorkdir("/workspace")
+  .setUser("user");
+await Template.build(base, "hoox-office-base", {
+  cpuCount: 2,
+  memoryMB: 1024,
+  onBuildLogs: defaultBuildLogger(),
+});
+
+// 浏览器版：从已构建模板或合并后的 Dockerfile 叠加 manifests/browser-{apt,npm}-packages.txt，
+// 务必配置 memoryMB >= 2048，并显式写入 AGENT_BROWSER_* 环境变量与 user 账号。
+const browser = Template({ fileContextPath: "deploy/sandbox" })
+  .fromTemplate("hoox-office-base")
+  .setUser("root")
+  .copy("manifests/browser-apt-packages.txt", "/tmp/hoox-manifests/browser-apt-packages.txt")
+  .copy("manifests/browser-npm-packages.txt", "/tmp/hoox-manifests/browser-npm-packages.txt")
+  .runCmd(
+    'apt-get update && apt-get install -y --no-install-recommends $(sed -e "s/#.*//" -e "/^$/d" /tmp/hoox-manifests/browser-apt-packages.txt) && npm install --global --omit=dev --no-audit --no-fund $(sed -e "s/#.*//" -e "/^$/d" /tmp/hoox-manifests/browser-npm-packages.txt) && npm cache clean --force && rm -rf /var/lib/apt/lists/* /tmp/hoox-manifests',
+  )
+  .setEnvs({
+    AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/chromium",
+    AGENT_BROWSER_ARGS: "--no-sandbox,--disable-dev-shm-usage",
+  })
+  .setUser("user")
+  .setWorkdir("/workspace");
+await Template.build(browser, "hoox-office-browser", {
+  cpuCount: 2,
+  memoryMB: 2048,
+  onBuildLogs: defaultBuildLogger(),
+});
+```
+
+> E2B 云端构建完成后，在 Hoox 管理后台「沙箱服务 → E2B」将 `browserTemplateId` 填写为 `hoox-office-browser`（或返回的 `templateId`），点击「测试连接」验证内存（Firecracker 2 GiB VM 实测 `MemTotal` 约 `1980 MiB`，达到 `1900 MiB` 容差即判定就绪）与无界面 Chromium 启动后应用分配。
 
 ### 3. 腾讯云 AGS（`providers/tencent-ags/Dockerfile`）
 

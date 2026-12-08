@@ -310,7 +310,7 @@ function AgentBrowserCapabilitySection({
               <span className="agent-browser-skill-dot" aria-hidden="true" />
               <strong>内置 Skill：browser</strong>
               <span className="agent-muted-text">
-                自动注入 AVAILABLE_SKILLS 与 <code>/browser</code> 显式调用
+                自动加入可用技能清单，支持 <code>/browser</code> 显式调用
               </span>
             </div>
             <div className="agent-browser-meta-list">

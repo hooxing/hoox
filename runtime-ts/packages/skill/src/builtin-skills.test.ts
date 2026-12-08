@@ -41,6 +41,10 @@ describe("builtin browser skill", () => {
     expect(browser?.instructions).toContain("screenshot --annotate");
     expect(browser?.instructions).toContain("/workspace/downloads/");
     expect(browser?.instructions).toContain("AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads");
+    expect(browser?.instructions).toContain("get attr @e5 href");
+    expect(browser?.instructions).toContain("curl -fsSL");
+    expect(browser?.instructions).toContain("os error 11");
+    expect(browser?.instructions).toContain("agent-browser install");
     expect(browser?.instructions).toContain("mktemp -d");
     expect(browser?.instructions).toContain("不可信");
     expect(browser?.instructions).toContain("timeout_ms");

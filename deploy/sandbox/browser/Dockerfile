@@ -55,11 +55,18 @@ RUN set -eux; \
 ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \
     AGENT_BROWSER_ARGS="--no-sandbox,--disable-dev-shm-usage"
 
+# 同步写入 /etc/environment 与 /etc/profile.d，兼容未继承 OCI ENV 的 envd / 登录 shell。
 RUN set -eux; \
+    printf 'AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium\nAGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage\n' >> /etc/environment; \
+    printf 'export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-/usr/bin/chromium}"\nexport AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox,--disable-dev-shm-usage}"\n' > /etc/profile.d/hoox-agent-browser.sh; \
+    chmod 0644 /etc/profile.d/hoox-agent-browser.sh; \
     command -v chromium; \
     command -v agent-browser; \
     agent-browser --version; \
     su -s /bin/bash user -c 'agent-browser --version'
+
+USER user
+WORKDIR /workspace
 
 LABEL org.opencontainers.image.title="hoox-office-browser" \
       org.opencontainers.image.description="Hoox document + headless Chromium + agent-browser sandbox image (requires >= 2 GiB RAM)" \

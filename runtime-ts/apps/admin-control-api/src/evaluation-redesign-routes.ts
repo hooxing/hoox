@@ -7,6 +7,7 @@ import {
 import {
   AgentDefinitionAccessError,
   type AgentDefinitionAdminRepositoryPort,
+  AgentDefinitionValidationError,
   EvaluationImportForbidden,
   type PgEvaluationRepository,
 } from "@hoox/persistence/admin";
@@ -70,6 +71,7 @@ type Failure = keyof typeof failure;
 
 function failureCode(error: unknown): Failure | undefined {
   if (error instanceof EvaluationRedesignError) return error.code;
+  if (error instanceof AgentDefinitionValidationError) return "INVALID_REQUEST";
   if (
     error instanceof EvaluationImportForbidden ||
     error instanceof AgentDefinitionAccessError ||
@@ -151,7 +153,12 @@ export function registerEvaluationRedesignRoutes(
       }
       const code = failureCode(error);
       if (!code) throw error;
-      const [status, message] = failure[code];
+      const [status, defaultMessage] = failure[code];
+      // AgentDefinitionValidationError 仅承载受控中文业务校验文案（不含凭据或底层 SQL），发布失败时直接透出。
+      const message =
+        code === "INVALID_REQUEST" && error instanceof AgentDefinitionValidationError
+          ? error.message
+          : defaultMessage;
       request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
       const body = {
         version: "v1",

@@ -152,9 +152,13 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
       .join("\n");
     expect(browserCommands).not.toContain("--omit=optional");
     expect(browserDockerfile).toContain("AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium");
+    expect(browserDockerfile).toContain("/etc/profile.d/hoox-agent-browser.sh");
+    expect(browserDockerfile).toMatch(/^USER user$/mu);
     expect(browserDockerfile).toContain("≥ 2 GiB");
     expect(readme).toContain("≥ 2 GiB");
     expect(readme).toContain("如何加包和重建");
+    expect(readme).toContain("不会自动推送");
+    expect(readme).toContain("E2B 云端直接构建");
   });
 
   it("三家沙箱适配层保持极薄并共用统一基础镜像", () => {
@@ -188,6 +192,9 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
 
     expect(e2bBuild).toContain("minMemoryMB: 2048");
     expect(e2bBuild).toContain("Template().fromImage");
+    expect(e2bBuild).toContain('.setUser("user")');
+    expect(e2bBuild).toContain("setEnvs(");
+    expect(e2bBuild).toContain("AGENT_BROWSER_EXECUTABLE_PATH");
   });
 
   it("冒烟脚本与专用沙箱 CI 工作流覆盖文档版、浏览器版与 envd 探活", () => {

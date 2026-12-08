@@ -928,6 +928,58 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     });
   });
 
+  it("启用浏览器的草稿在缺少浏览器沙箱模板时，发布确认弹窗给出警告、禁用确认并支持跳沙箱服务", async () => {
+    const baseAgents = createAgentFixture();
+    const summary =
+      "当前生效的沙箱模板未配置浏览器版模板（缺少：腾讯云 AGS）。请先前往「沙箱服务」配置浏览器版模板并完成探测。";
+    const originalList = baseAgents.listAgentDefinitions;
+    const originalReadRevision = baseAgents.readAgentRevision;
+    const agents = {
+      ...baseAgents,
+      listAgentDefinitions: vi.fn(async () => ({
+        ...(await originalList()),
+        sandboxBrowserStatus: {
+          status: "missing_template" as const,
+          configuredProviders: [],
+          missingProviders: ["tencent-ags" as const],
+          minMemoryMb: 2048,
+          summary,
+        },
+      })),
+      readAgentRevision: vi.fn(async (defId: string, revId: string) => {
+        const rev = await originalReadRevision(defId, revId);
+        return revId === "rev_draft"
+          ? { ...rev, content: { ...rev.content, browserEnabled: true } }
+          : rev;
+      }),
+    };
+    const api = createRedesignApiFixture();
+    const onOpenSandboxSettings = vi.fn();
+
+    const view = render(
+      <AgentDefinitionsPage
+        api={agents}
+        evaluationRedesignApi={api}
+        destination={{ kind: "detail", id: "agent_refund" }}
+        onOpenSandboxSettings={onOpenSandboxSettings}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+
+    act(() => button(view, "发布第 2 版").click());
+    await settle();
+    expect(document.body.textContent).toContain("当前生效的沙箱模板不支持浏览器能力，暂不可发布");
+    expect(document.body.textContent).toContain(summary);
+    expect(button(document.body, "确认发布").disabled).toBe(true);
+
+    act(() => button(document.body, "前往沙箱服务").click());
+    await settle();
+    expect(onOpenSandboxSettings).toHaveBeenCalledTimes(1);
+    expect(api.publishRevision).not.toHaveBeenCalled();
+  });
+
   it("发布参考遍历相关评测集（含归档）并由服务端按 Agent 和版本找最近批次，不用列表截断的结果", async () => {
     const agents = createAgentFixture();
     const api = createRedesignApiFixture();

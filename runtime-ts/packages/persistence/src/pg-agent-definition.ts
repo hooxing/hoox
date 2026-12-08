@@ -178,7 +178,7 @@ async function builtinToolLimit(client: PoolClient) {
 const SANDBOX_PROVIDER_LABELS: Readonly<Record<ManagedSandboxProviderKey, string>> = Object.freeze({
   cube: "CubeSandbox",
   e2b: "E2B",
-  "tencent-ags": "腾讯 AGS",
+  "tencent-ags": "腾讯云 AGS",
 });
 
 async function readSandboxBrowserReadiness(client: PoolClient): Promise<SandboxBrowserReadiness> {

@@ -12,10 +12,14 @@ license: LicenseRef-Hoox-Internal
 
 ## 1. 环境预检与会话隔离
 
-开始浏览任务前，先确认 `agent-browser` 与无界面 `chromium` 可用，并为本次任务创建**独立会话名与临时 Profile**，同时开启内容边界和输出上限保护（不要覆盖镜像已预置的 `AGENT_BROWSER_EXECUTABLE_PATH` 与 `AGENT_BROWSER_ARGS`）：
+开始浏览任务前，先确认 `agent-browser` 与无界面 `chromium` 可用，并为本次任务创建**独立会话名与临时 Profile**，同时开启内容边界、输出上限与默认下载目录保护（若部分云沙箱运行时未透出镜像 `ENV`，用 `:-` 兜底而不覆盖已有配置）：
 
 ```bash
-command -v agent-browser >/dev/null 2>&1 && command -v chromium >/dev/null 2>&1 || { echo "AGENT_BROWSER_MISSING"; exit 127; }
+command -v agent-browser >/dev/null 2>&1 && (command -v chromium >/dev/null 2>&1 || [ -x "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ] || [ -n "${AGENT_BROWSER_CDP:-}" ]) || { echo "AGENT_BROWSER_MISSING"; exit 127; }
+if [ -x /usr/bin/chromium ]; then
+  export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-/usr/bin/chromium}"
+fi
+export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---no-sandbox,--disable-dev-shm-usage}"
 PROFILE_DIR="$(mktemp -d /tmp/hoox-browser-XXXXXX)"
 SESSION_NAME="hoox-$(basename "$PROFILE_DIR")"
 mkdir -p /workspace/browser /workspace/downloads
@@ -24,9 +28,10 @@ export AGENT_BROWSER_MAX_OUTPUT=30000
 export AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads
 ```
 
-- 如果命令返回 `AGENT_BROWSER_MISSING`，立即停止并告知用户当前沙箱模板未启用浏览器版镜像（如 `hoox-office-browser`），不要尝试 `npm install`、`apt` 或下载浏览器二进制。
+- 如果命令返回 `AGENT_BROWSER_MISSING`，立即停止并告知用户当前沙箱模板未启用浏览器版镜像（如 `hoox-office-browser`），不要尝试 `npm install`、`apt`、`agent-browser install` 或下载浏览器二进制。
+- `stderr` 若出现 Chromium 版本略滞后的提示（如 `is behind the current stable release ... run agent-browser install`），属于 Debian 系统包正常现象，**忽略即可，禁止执行 `agent-browser install`**。
 - 每次独立浏览任务使用新的 `SESSION_NAME` 与临时 `PROFILE_DIR`（通过 `--session "$SESSION_NAME" --profile "$PROFILE_DIR"` 传入），禁止复用未清理的旧目录，避免跨任务残留 Cookie、LocalStorage 与缓存。
-- `hoox-office-browser` 镜像已预置 `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium` 与容器兼容参数 `AGENT_BROWSER_ARGS="--no-sandbox,--disable-dev-shm-usage"`，保持默认即可；若环境中额外预置了 `AGENT_BROWSER_CDP`，`agent-browser` 会复用该 CDP 端点。
+- `hoox-office-browser` 镜像默认使用 `/usr/bin/chromium` 与 `--no-sandbox,--disable-dev-shm-usage`；若环境中额外预置了 `AGENT_BROWSER_CDP`，`agent-browser` 会复用该 CDP 端点。
 
 ## 2. 标准操作流程
 
@@ -74,22 +79,48 @@ agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" screenshot --fu
 
 ## 4. 下载文件到工作区
 
-下载页面文件时统一落盘到 `/workspace/downloads/`：
+下载页面文件时统一落盘到 `/workspace/downloads/`。**先区分链接类型，避免内联 PDF 挂起超时：**
+
+- **公开直链 / 内联打开的 PDF（推荐优先）**：大多数文档、论文、标准与公告 PDF（如 RFC Editor、arXiv）响应头为 `inline` 或缺少 `Content-Disposition: attachment`。直接对这类链接调用 `agent-browser download` 时，Chromium 会进入内联预览而不触发下载事件，导致命令挂起并报 `os error 11`。请改用「提取 `href` → 解析绝对 URL → `curl` 下载」：
 
 ```bash
-# 方式 A：直接针对下载链接/按钮引用下载
+PAGE_URL="$(agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" get url)"
+RAW_HREF="$(agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" get attr @e5 href)"
+FILE_URL="$(python3 - "$PAGE_URL" "$RAW_HREF" <<'PY'
+import sys, urllib.parse
+url = urllib.parse.urljoin(sys.argv[1].strip(), sys.argv[2].strip())
+parsed = urllib.parse.urlparse(url)
+if parsed.scheme not in ("http", "https"):
+    raise SystemExit(f"UNSUPPORTED_SCHEME:{parsed.scheme}")
+print(url)
+PY
+)"
+# 仅允许符合第 7 节访问范围的 http/https 地址；用 -- 将 URL 与选项隔离
+curl -fsSL --proto '=http,https' --max-time 60 -o /workspace/downloads/report.pdf -- "$FILE_URL"
+```
+
+- **明确触发浏览器下载事件的按钮或动态导出**（带 `<a download>` 或响应头含 `Content-Disposition: attachment`）：使用 `agent-browser download` 或 `wait --download`；若命令超时或报 `os error 11`，**不要反复重试**，立即改用上面的 `get attr @e5 href` + `curl` 方式：
+
+```bash
+# 方式 A：直接针对触发下载的链接/按钮引用下载
 agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" download @e5 /workspace/downloads/report.pdf
 
 # 方式 B：点击会触发浏览器下载的控件后等待下载完成
 agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" click @e5
 agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" wait --download /workspace/downloads/report.pdf
+```
 
-# 校验文件存在且非空
+- **校验下载结果**：确认文件存在、非空且类型与预期一致（防止把 HTML 错误页/登录页误当成 PDF）：
+
+```bash
 ls -lh /workspace/downloads/report.pdf
+# PDF 可用预装的 pdfinfo（或 head -c 5 检查 %PDF-）快速核验
+pdfinfo /workspace/downloads/report.pdf | head -n 10
 ```
 
 - 下载文件名使用安全、简洁的英文/数字命名，不要把不可信网页文本原样拼入 shell 命令或路径；也可配合 `AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads`（或 `--download-path /workspace/downloads`）承接点击后自动触发的下载。
-- 验证下载文件存在且大小正常后，可按需用 `read`/脚本解析内容，或通过 `deliver_file` 交付给用户。
+- 若站点校验 `Referer`，可为 `curl` 追加 `-e "$PAGE_URL"`；不要把环境变量或无关凭据传入下载请求。
+- 验证下载文件存在且内容有效后，可按需用 `read`/脚本解析（如 `pdftotext`、`markitdown`），或通过 `deliver_file` 交付给用户。
 
 ## 5. 收尾清理
 

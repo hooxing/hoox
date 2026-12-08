@@ -3543,6 +3543,23 @@ function AgentHistory({
               : undefined
           }
           onGoToEvaluations={() => setActiveTab("evaluations")}
+          browserBlockedSummary={
+            sandboxBrowserStatus?.status === "missing_template" ||
+            sandboxBrowserStatus?.status === "unverified"
+              ? sandboxBrowserStatus.summary
+              : undefined
+          }
+          targetBrowserEnabled={(() => {
+            const loaded = [safeActiveData, resolvedOverviewRevision, safeCompareData].find(
+              (candidate) => candidate?.id === publishTarget.revisionId,
+            );
+            return loaded === undefined ? undefined : loaded.content.browserEnabled === true;
+          })()}
+          loadTargetBrowserEnabled={async () => {
+            const target = await api.readAgentRevision(id, publishTarget.revisionId);
+            return target.content.browserEnabled === true;
+          }}
+          onOpenSandboxSettings={onOpenSandboxSettings}
           onPublished={() => {
             if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             const publishedItem = items.find((item) => item.id === publishTarget.revisionId);

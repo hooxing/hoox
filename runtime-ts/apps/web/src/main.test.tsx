@@ -1350,6 +1350,48 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector("h1")?.textContent).toBe(createdThread.title);
   });
 
+  it("新建会话首条 /browser 输入返回不可重试 422 时归档空会话、还原草稿并展示清晰提示", async () => {
+    const orphanThread = thread("thread_orphan_browser");
+    const archiveThread = vi.fn(async () => ({
+      ...orphanThread,
+      archivedAt: "2026-12-08T00:00:00.000Z",
+    }));
+    const errorMessage =
+      "当前 Agent 未启用沙箱浏览器能力，无法使用 /browser；请联系管理员在后台开启后再试。";
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => []),
+      createThread: vi.fn(async () => orphanThread),
+      archiveThread,
+      submitThreadInput: vi.fn(async () => {
+        throw new ApiError(errorMessage, 422, false, "INVALID_STATE");
+      }),
+    });
+    const { container } = mount(apiClient);
+    await settle();
+    const textarea = container.querySelector("textarea");
+    const form = container.querySelector("form");
+    if (textarea === null || form === null) throw new Error("未渲染任务输入区");
+    const draftText = "/browser 打开 https://example.com";
+    act(() => {
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      valueSetter?.call(textarea, draftText);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle();
+
+    expect(apiClient.createThread).toHaveBeenCalledTimes(1);
+    expect(archiveThread).toHaveBeenCalledWith(orphanThread.id);
+    expect(container.querySelectorAll(".thread")).toHaveLength(0);
+    expect(container.querySelector("textarea")?.value).toBe(draftText);
+    expect(container.textContent).toContain(errorMessage);
+  });
+
   it("通过公开接口读取绑定配置，不暴露 Agent 身份与旧副文，仅点击推荐问题填入并创建对话", async () => {
     const createdThread = thread("thread_legal");
     const createdRun = run("run_legal", createdThread.id);

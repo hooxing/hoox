@@ -141,6 +141,14 @@ export function useConversationDraft(
       drafts.move(tenantId, threadId, targetThreadId);
       refresh();
     },
+    restoreInputFrom(sourceThreadId: string, targetThreadId: string | undefined) {
+      const value = drafts.read(tenantId, sourceThreadId);
+      if (value !== "" && drafts.read(tenantId, targetThreadId) === "") {
+        drafts.write(tenantId, targetThreadId, value);
+      }
+      drafts.write(tenantId, sourceThreadId, "");
+      refresh();
+    },
     clearSentInput(targetThreadId: string, expectedValue?: string) {
       if (expectedValue === undefined || drafts.read(tenantId, targetThreadId) === expectedValue) {
         drafts.write(tenantId, targetThreadId, "");

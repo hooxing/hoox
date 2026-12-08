@@ -96,6 +96,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [82, "scheduler_retention_heartbeats"],
   // 仅放宽 CHECK 约束与迁移既有协议字段，不新增/删除对象或变更 ACL。
   [84, "model_provider_protocols"],
+  [85, "web_tools_configuration"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

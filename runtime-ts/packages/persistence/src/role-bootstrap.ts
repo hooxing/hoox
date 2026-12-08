@@ -1632,6 +1632,8 @@ export async function activeTablePolicy(
   const policy = new Map(runtimeTablePolicy);
   if (await tableExists(client, schema, "scheduler_retention_heartbeats"))
     policy.set("scheduler_retention_heartbeats", new Set(["SELECT"]));
+  if (await tableExists(client, schema, "web_tools_configuration"))
+    policy.set("web_tools_configuration", new Set(["SELECT"]));
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -2834,6 +2836,7 @@ async function activeTeamCoordinatorTablePolicy(
   for (const table of localAccountTables) policy.set(table, new Set());
   if (policy.has("scheduler_retention_heartbeats"))
     policy.set("scheduler_retention_heartbeats", new Set());
+  if (policy.has("web_tools_configuration")) policy.set("web_tools_configuration", new Set());
   policy.delete("better_auth_mailbox_proofs");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
@@ -3159,6 +3162,8 @@ async function assertAdminControlBoundary(
         ]
       : [],
   );
+  if (enabled && (await tableExists(client, context.schema, "web_tools_configuration")))
+    allowed.set("web_tools_configuration", new Set(["SELECT", "UPDATE"]));
   if (externalToolsEnabled) {
     allowed.set("external_tool_versions", new Set(["SELECT", "INSERT"]));
     allowed.set("external_tool_credentials", new Set(["INSERT"]));
@@ -4496,6 +4501,13 @@ async function rebindRoleScopedPolicies(
   context: MigrationSecurityContext,
 ): Promise<void> {
   const schema = quoteIdentifier(context.schema);
+  if (await tableExists(client, context.schema, "web_tools_configuration")) {
+    const control = quoteIdentifier(context.adminControlRole);
+    const runtime = quoteIdentifier(context.runtimeRole);
+    await client.query(`ALTER POLICY web_tools_admin_read ON ${schema}.web_tools_configuration TO ${control};
+      ALTER POLICY web_tools_admin_update ON ${schema}.web_tools_configuration TO ${control};
+      ALTER POLICY web_tools_runtime_read ON ${schema}.web_tools_configuration TO ${runtime}`);
+  }
   if (await hasRunFeedback(client, context.schema)) {
     await client.query(
       `ALTER POLICY run_feedback_own ON ${schema}.run_feedback TO ${quoteIdentifier(context.runtimeRole)};
@@ -4884,6 +4896,10 @@ async function grantAdminControlAccess(
     );
   }
   if (!(await hasAdminControlState(client, context.schema))) return;
+  if (await tableExists(client, context.schema, "web_tools_configuration"))
+    await client.query(
+      `GRANT SELECT,UPDATE ON TABLE ${schema}.web_tools_configuration TO ${control}`,
+    );
   if (
     (
       await client.query(
@@ -5829,6 +5845,8 @@ export async function bootstrapRuntimeAccessOnClient(
     await client.query(`GRANT USAGE ON SCHEMA ${schema} TO ${directory};
       GRANT SELECT ON TABLE ${schema}.scheduler_retention_tenants TO ${directory}`);
   }
+  if (await tableExists(client, context.schema, "web_tools_configuration"))
+    await client.query(`GRANT SELECT ON TABLE ${schema}.web_tools_configuration TO ${role}`);
   if (await tableExists(client, context.schema, "scheduler_retention_heartbeats")) {
     await client.query(`GRANT SELECT ON TABLE ${schema}.scheduler_retention_heartbeats TO ${role}`);
     if (context.trajectoryDirectoryRole !== undefined) {

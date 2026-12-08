@@ -18,6 +18,7 @@ import {
   MenuUnfoldOutlined,
   PlayCircleOutlined,
   RobotOutlined,
+  SearchOutlined,
   SettingOutlined,
   ShareAltOutlined,
   TeamOutlined,
@@ -93,6 +94,7 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { UserAppSettingsPage, type UserAppSettingsTab } from "./user-app-settings.js";
+import { WebToolsWorkspace } from "./web-tools-workspace.js";
 
 const defaultApi = new SkillAdminApi();
 const defaultRunApi = new RunExplorerApi();
@@ -1124,6 +1126,7 @@ function buildAdminNavigation(
         ...(publicationAccess
           ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: "Skill 管理" }]
           : []),
+        { key: "/web-tools", icon: <SearchOutlined />, label: "网页工具" },
         { key: "/external-tools", icon: <ToolOutlined />, label: "外部工具" },
       ],
     },
@@ -1190,6 +1193,10 @@ const pageMetadata: Readonly<
     description: "用户、对话与运行可靠性指标",
   },
   "/external-tools": { title: "外部工具", description: "管理 MCP 草稿、发布批次和 HTTP 工具预览" },
+  "/web-tools": {
+    title: "网页工具",
+    description: "配置公网搜索（web_search）与网页抓取（web_fetch）的开关、供应商及密钥",
+  },
   "/integration-api-keys": { title: "API Key", description: "按租户管理部署方的集成凭据" },
   "/integration-webhooks": { title: "Webhook", description: "按租户管理部署方的事件订阅" },
   "/playground": { title: "Playground", description: "试跑 Agent 草稿与已发布版本，查看执行轨迹" },
@@ -1547,6 +1554,16 @@ function AgentDefinitionsRoute({
           }
         }
       : undefined;
+  const loadWebToolsConfiguration =
+    typeof controlApi.getWebToolsConfiguration === "function"
+      ? async () => {
+          try {
+            return await controlApi.getWebToolsConfiguration?.();
+          } catch {
+            return undefined;
+          }
+        }
+      : undefined;
   return (
     <AgentDefinitionsPage
       api={api}
@@ -1565,9 +1582,11 @@ function AgentDefinitionsRoute({
       loadAgentMetrics={loadAgentMetrics}
       loadDefaultModelSummary={loadDefaultModelSummary}
       loadPinnedModelCatalog={loadPinnedModelCatalog}
+      loadWebToolsConfiguration={loadWebToolsConfiguration}
       userAppSettings={userAppSettings}
       onUpdateUserApp={onUpdateUserApp}
       onOpenUserAppSettings={() => navigate("/user-app")}
+      onOpenWebTools={() => navigate("/web-tools")}
       {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
       onOpen={(id, options) => {
@@ -1931,6 +1950,7 @@ function AdminPlatform({
                     />
                   }
                 />
+                <Route path="/web-tools" element={<WebToolsWorkspace api={activeControlApi} />} />
                 <Route
                   path="/external-tools"
                   element={<ExternalToolsPage api={defaultManagementApi} />}

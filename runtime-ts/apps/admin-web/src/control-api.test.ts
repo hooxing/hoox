@@ -648,4 +648,98 @@ describe("后台控制 Web API", () => {
       expect(result.degraded).toBe(true);
     }
   });
+
+  it("读写网页工具配置与测试连接按后台契约路径请求并透传真实测试结果", async () => {
+    const initialConfig = {
+      enabled: false,
+      searchProvider: null,
+      fetchProvider: null,
+      defaultResultCount: 5,
+      configuredProviders: { deepseek: false, baidu: false, tavily: false },
+    };
+    const savedConfig = {
+      enabled: true,
+      searchProvider: "deepseek" as const,
+      fetchProvider: null,
+      defaultResultCount: 8,
+      configuredProviders: { deepseek: true, baidu: false, tavily: false },
+    };
+    const failedTest = {
+      ok: false as const,
+      code: "UPSTREAM_HTTP" as const,
+      upstreamStatus: 401,
+      message: "网页服务返回 HTTP 401：Invalid API key",
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ data: initialConfig }))
+      .mockResolvedValueOnce(response({ data: failedTest }))
+      .mockResolvedValueOnce(response({ data: savedConfig }))
+      .mockResolvedValueOnce(
+        response(
+          {
+            error: {
+              code: "INVALID_REQUEST",
+              message: "网页工具配置无效；启用的网页服务须配置 API Key",
+            },
+          },
+          400,
+        ),
+      );
+    const api = new AdminControlApi(
+      fetcher,
+      "/v1/admin/control",
+      () => "web-tools-key-0001",
+      () => "Bearer hoox_session_admin",
+    );
+
+    await expect(api.getWebToolsConfiguration()).resolves.toEqual(initialConfig);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/v1/admin/control/web-tools");
+    expect(fetcher.mock.calls[0]?.[1]?.cache).toBe("no-store");
+
+    await expect(
+      api.testWebToolsProvider({
+        operation: "search",
+        provider: "deepseek",
+        apiKey: "sk-test-unsaved",
+      }),
+    ).resolves.toEqual(failedTest);
+    expect(fetcher.mock.calls[1]?.[0]).toBe("/v1/admin/control/web-tools/test");
+    expect(fetcher.mock.calls[1]?.[1]?.method).toBe("POST");
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({
+      operation: "search",
+      provider: "deepseek",
+      apiKey: "sk-test-unsaved",
+    });
+
+    await expect(
+      api.saveWebToolsConfiguration({
+        enabled: true,
+        searchProvider: "deepseek",
+        fetchProvider: null,
+        defaultResultCount: 8,
+        apiKeys: { deepseek: "sk-test-saved", baidu: null },
+      }),
+    ).resolves.toEqual(savedConfig);
+    expect(fetcher.mock.calls[2]?.[0]).toBe("/v1/admin/control/web-tools");
+    expect(fetcher.mock.calls[2]?.[1]?.method).toBe("PUT");
+    expect(JSON.parse(String(fetcher.mock.calls[2]?.[1]?.body))).toEqual({
+      enabled: true,
+      searchProvider: "deepseek",
+      fetchProvider: null,
+      defaultResultCount: 8,
+      apiKeys: { deepseek: "sk-test-saved", baidu: null },
+    });
+
+    await expect(
+      api.saveWebToolsConfiguration({
+        enabled: true,
+        searchProvider: "tavily",
+        fetchProvider: null,
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "网页工具配置无效；启用的网页服务须配置 API Key",
+    });
+  });
 });

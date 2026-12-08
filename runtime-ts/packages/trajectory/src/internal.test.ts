@@ -92,6 +92,37 @@ describe("InternalTrajectoryAttemptRecorder", () => {
     ]);
   });
 
+  it("保留 usage token 计数，同时继续脱敏凭据字段", async () => {
+    const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
+    const recorder = new InternalTrajectoryAttemptRecorder(
+      { tenantId: "tenant_1", threadId: "thread_1", runId: "run_1", attemptId: "attempt_1" },
+      { persist },
+    );
+    recorder.record("pi", "message_end", {
+      usage: {
+        totalTokens: 120,
+        inputTokens: 80,
+        outputTokens: 40,
+        cacheReadTokens: 12,
+        cacheWriteTokens: 3,
+      },
+      accessToken: "private-token",
+      apiKey: "private-key",
+    });
+    await recorder.drain();
+    expect(persist.mock.calls[0]?.[0].event.event).toEqual({
+      usage: {
+        totalTokens: 120,
+        inputTokens: 80,
+        outputTokens: 40,
+        cacheReadTokens: 12,
+        cacheWriteTokens: 3,
+      },
+      accessToken: "[REDACTED]",
+      apiKey: "[REDACTED]",
+    });
+  });
+
   it("在诊断数据离开记录器前移除认证头和凭据字段", async () => {
     const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
     const recorder = new InternalTrajectoryAttemptRecorder(

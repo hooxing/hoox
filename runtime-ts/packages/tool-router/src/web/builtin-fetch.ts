@@ -3,7 +3,12 @@ import https from "node:https";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
 import { parsePublicUrl, resolvePublicAddress } from "./public-url.js";
-import { projectWebFailure, WebToolError } from "./web-errors.js";
+import {
+  projectWebFailure,
+  targetHttpFailure,
+  targetNetworkFailure,
+  WebToolError,
+} from "./web-errors.js";
 
 const MAX_DOWNLOAD = 1024 * 1024;
 const MAX_REDIRECTS = 5;
@@ -57,8 +62,20 @@ export async function fetchPublicPage(
   try {
     let url = parsePublicUrl(input);
     for (let hop = 0; ; hop++) {
-      const address = await dependencies.resolve(url, signal);
-      const response = await dependencies.open(url, address, signal);
+      let address: { address: string; family: number };
+      try {
+        address = await dependencies.resolve(url, signal);
+      } catch (error) {
+        if (error instanceof WebToolError || signal.aborted) throw projectWebFailure(error, signal);
+        throw targetNetworkFailure(error);
+      }
+      let response: IncomingMessage;
+      try {
+        response = await dependencies.open(url, address, signal);
+      } catch (error) {
+        if (error instanceof WebToolError || signal.aborted) throw projectWebFailure(error, signal);
+        throw targetNetworkFailure(error);
+      }
       try {
         const status = response.statusCode ?? 0;
         if ([301, 302, 303, 307, 308].includes(status)) {
@@ -68,8 +85,7 @@ export async function fetchPublicPage(
           url = parsePublicUrl(location, url);
           continue;
         }
-        if (status < 200 || status >= 300)
-          throw new WebToolError("UPSTREAM_HTTP", `网页返回 HTTP ${status}`, status);
+        if (status < 200 || status >= 300) throw targetHttpFailure(status);
         const type = response.headers["content-type"] ?? "";
         const encoding = response.headers["content-encoding"]?.toLowerCase();
         if (encoding !== undefined && encoding !== "identity")

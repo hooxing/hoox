@@ -173,10 +173,7 @@ export function createWebPiTools(
             JSON.stringify({
               status: "failed",
               code: failure.code,
-              message:
-                failure.upstreamStatus === undefined
-                  ? failure.message
-                  : `网页服务调用失败（HTTP ${failure.upstreamStatus}）`,
+              message: failure.message,
               correctable: ["ARGUMENTS_INVALID", "URL_INVALID", "URL_BLOCKED"].includes(
                 failure.code,
               ),

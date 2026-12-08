@@ -7,10 +7,12 @@ import {
   PgWorkerTenantAssignments,
 } from "@hoox/persistence/run-execution";
 import * as sandbox from "@hoox/sandbox";
+import { InternalTrajectoryAttemptRecorder } from "@hoox/trajectory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as modelWireTrace from "./model-wire-trace.js";
 import {
   assembleModelWireTraceIfEnabled,
+  createInternalTrajectoryDiagnosticsPort,
   createRuntimeModel,
   createRuntimeModelContextCapability,
   createRuntimeModelProvider,
@@ -1162,5 +1164,142 @@ describe("个人历史目录配置", () => {
         HISTORY_DIRECTORY_TIME_ZONE: "Mars/Base",
       }),
     ).toThrow("HISTORY_DIRECTORY_TIME_ZONE 无效");
+  });
+});
+
+describe("运行轨迹持久化端口装配", () => {
+  const trajectoryContext = {
+    tenantId: "tenant_a",
+    threadId: "thread_a",
+    runId: "run_a",
+    attemptId: "attempt_a",
+  } as const;
+
+  it("开发本地镜像遇到只读文件系统（EROFS）时不污染权威轨迹写入，且仅告警一次后跳过后续镜像", async () => {
+    const authoritativePersist = vi.fn(async () => undefined);
+    const localMirrorPersist = vi.fn(async () => {
+      throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+    });
+    const logError = vi.fn();
+    const logWarn = vi.fn();
+
+    const port = createInternalTrajectoryDiagnosticsPort({
+      authoritative: { persist: authoritativePersist },
+      localMirror: { persist: localMirrorPersist },
+      initialSecrets: ["initial-secret", ""],
+      logError,
+      logWarn,
+    });
+    port.addKnownSecrets(["dynamic-secret", ""]);
+    expect(port.knownSecrets).toEqual(["initial-secret", "dynamic-secret"]);
+
+    const recorder = new InternalTrajectoryAttemptRecorder(trajectoryContext, port);
+    recorder.record("runtime", "session_created", { type: "session_created" });
+    recorder.record("pi", "turn_start", { type: "turn_start" });
+    await recorder.drain();
+
+    expect(authoritativePersist).toHaveBeenCalledTimes(2);
+    expect(localMirrorPersist).toHaveBeenCalledTimes(1);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it("本地镜像出现瞬时错误时保持 best-effort 且不永久关闭本地镜像", async () => {
+    const authoritativePersist = vi.fn(async () => undefined);
+    const localMirrorPersist = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("temporary mirror error"))
+      .mockResolvedValue(undefined);
+    const logError = vi.fn();
+    const logWarn = vi.fn();
+
+    const port = createInternalTrajectoryDiagnosticsPort({
+      authoritative: { persist: authoritativePersist },
+      localMirror: { persist: localMirrorPersist },
+      logError,
+      logWarn,
+    });
+    const recorder = new InternalTrajectoryAttemptRecorder(trajectoryContext, port);
+    recorder.record("pi", "turn_start", { type: "turn_start" });
+    recorder.record("pi", "turn_end", { type: "turn_end" });
+    await recorder.drain();
+
+    expect(authoritativePersist).toHaveBeenCalledTimes(2);
+    expect(localMirrorPersist).toHaveBeenCalledTimes(2);
+    expect(logWarn).not.toHaveBeenCalled();
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it("权威存储失败时记录固定脱敏原因类别，不泄露原始错误消息或凭据", async () => {
+    const authoritativePersist = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(
+        new postgres.PersistenceError("UNAVAILABLE", "pg-secret-canary-must-not-leak"),
+      )
+      .mockRejectedValueOnce(
+        new blobPersistence.BlobStoreError("BLOB_PROVIDER_ERROR", "s3-secret-canary-must-not-leak"),
+      )
+      .mockRejectedValueOnce(new Error("unexpected-secret-canary-must-not-leak"));
+    const logError = vi.fn();
+
+    const port = createInternalTrajectoryDiagnosticsPort({
+      authoritative: { persist: authoritativePersist },
+      logError,
+    });
+    const recorder = new InternalTrajectoryAttemptRecorder(trajectoryContext, port);
+    recorder.record("pi", "event_1", {});
+    recorder.record("pi", "event_2", {});
+    recorder.record("pi", "event_3", {});
+    await recorder.drain();
+
+    expect(logError).toHaveBeenNthCalledWith(1, "运行轨迹事件写入失败", {
+      attemptId: "attempt_a",
+      sequence: 1,
+      reason: "persistence:UNAVAILABLE",
+    });
+    expect(logError).toHaveBeenNthCalledWith(2, "运行轨迹事件写入失败", {
+      attemptId: "attempt_a",
+      sequence: 2,
+      reason: "blob:BLOB_PROVIDER_ERROR",
+    });
+    expect(logError).toHaveBeenNthCalledWith(3, "运行轨迹事件写入失败", {
+      attemptId: "attempt_a",
+      sequence: 3,
+      reason: "unexpected_error",
+    });
+    expect(JSON.stringify(logError.mock.calls)).not.toContain("secret-canary");
+  });
+
+  it("能区分写入超时（deadline_exceeded）与队列溢出（queue_overflow）失败原因", async () => {
+    const logError = vi.fn();
+    const port = createInternalTrajectoryDiagnosticsPort({
+      authoritative: {
+        persist: vi.fn(
+          () =>
+            new Promise<void>(() => {
+              // 故意不结束，触发写入截止时间取消与后续事件队列溢出。
+            }),
+        ),
+      },
+      logError,
+    });
+    const recorder = new InternalTrajectoryAttemptRecorder(trajectoryContext, port, undefined, {
+      queueLimit: 1,
+      writeDeadlineMs: 15,
+    });
+    recorder.record("pi", "turn_start", {});
+    recorder.record("pi", "turn_end", {});
+    await recorder.drain();
+
+    expect(logError).toHaveBeenCalledWith("运行轨迹事件写入失败", {
+      attemptId: "attempt_a",
+      sequence: 2,
+      reason: "queue_overflow",
+    });
+    expect(logError).toHaveBeenCalledWith("运行轨迹事件写入失败", {
+      attemptId: "attempt_a",
+      sequence: 1,
+      reason: "deadline_exceeded",
+    });
   });
 });

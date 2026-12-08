@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Hoox 文档 + 浏览器版沙箱（hoox-office-browser）agent-browser 冒烟验收脚本。
 # 验证：
-#   1. agent-browser CLI 与无界面 Chromium 可在当前用户（建议非 root uid=1000）下正常启动
-#   2. 打开含中文内容的本地页面、执行 snapshot 交互定位与 click 点击
+#   1. 空工作区基线（/workspace 必须完全为空且对运行账号可写）以及 agent-browser CLI 与无界面 Chromium 可用
+#   2. 运行期按需创建 /workspace/downloads 与 AGENT_BROWSER_DOWNLOAD_PATH，打开含中文内容的本地页面、执行 snapshot 交互定位、click 点击与文件下载
 #   3. 截取页面 PNG 截图并校验分辨率与像素非空白
 set -euo pipefail
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hoox-browser-smoke.XXXXXX")"
 SERVER_PID=""
 SESSION_NAME="hoox-smoke-$$"
+CREATED_DOWNLOAD_DIR=0
 
 cleanup() {
   agent-browser --session "${SESSION_NAME}" close >/dev/null 2>&1 || true
@@ -16,14 +17,31 @@ cleanup() {
     kill "${SERVER_PID}" >/dev/null 2>&1 || true
     wait "${SERVER_PID}" 2>/dev/null || true
   fi
+  if [ "${CREATED_DOWNLOAD_DIR}" = "1" ]; then
+    rm -rf -- /workspace/downloads
+  fi
   rm -rf -- "${WORK_DIR}"
 }
 trap cleanup EXIT
 
-echo "==> [1/4] 检查 agent-browser 与 Chromium 版本"
+echo "==> [1/4] 检查空工作区基线、agent-browser 与 Chromium 版本"
+if [ ! -d /workspace ] || [ ! -w /workspace ]; then
+  echo "FAIL: /workspace 不存在或对当前用户不可写" >&2
+  ls -ld /workspace >&2 || true
+  exit 1
+fi
+if [ -n "$(ls -A /workspace)" ]; then
+  echo "FAIL: /workspace 镜像基线非空，将导致运行期 assertEmptyWorkspaceBaseline() 失败" >&2
+  ls -la /workspace >&2
+  exit 1
+fi
 command -v agent-browser
 agent-browser --version
 chromium --version
+
+mkdir -p /workspace/downloads
+CREATED_DOWNLOAD_DIR=1
+export AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads
 
 echo "==> [2/4] 启动本地中文测试页面"
 cat >"${WORK_DIR}/index.html" <<'HTML'
@@ -68,6 +86,7 @@ cat >"${WORK_DIR}/index.html" <<'HTML'
       <p>验证无界面 Chromium、中文字体渲染与 agent-browser 交互截图链路。</p>
       <button id="action-btn" type="button">确认点击</button>
       <p id="status">等待交互</p>
+      <a id="download-link" href="/sample.txt" download="sample.txt">下载样例</a>
     </div>
     <script>
       document.getElementById("action-btn").addEventListener("click", () => {
@@ -77,6 +96,7 @@ cat >"${WORK_DIR}/index.html" <<'HTML'
   </body>
 </html>
 HTML
+printf 'HOOX_BROWSER_DOWNLOAD_OK\n' >"${WORK_DIR}/sample.txt"
 
 PORT_FILE="${WORK_DIR}/port"
 python3 - "${WORK_DIR}" "${PORT_FILE}" <<'PY' &
@@ -125,6 +145,11 @@ agent-browser --session "${SESSION_NAME}" click "${BTN_REF}"
 STATUS_TEXT="$(agent-browser --session "${SESSION_NAME}" get text "#status")"
 echo "点击后状态文本：${STATUS_TEXT}"
 printf '%s\n' "${STATUS_TEXT}" | grep -F "点击成功：中文渲染正常" >/dev/null
+
+DOWNLOAD_PATH="${AGENT_BROWSER_DOWNLOAD_PATH}/sample.txt"
+agent-browser --session "${SESSION_NAME}" download "#download-link" "${DOWNLOAD_PATH}"
+grep -Fx "HOOX_BROWSER_DOWNLOAD_OK" "${DOWNLOAD_PATH}" >/dev/null
+echo "OK: AGENT_BROWSER_DOWNLOAD_PATH 下载验证通过 (${DOWNLOAD_PATH})"
 
 echo "==> [4/4] 截取页面截图并校验 PNG 图像"
 SHOT_PATH="${WORK_DIR}/browser-smoke.png"

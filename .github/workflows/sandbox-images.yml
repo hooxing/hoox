@@ -54,7 +54,8 @@ jobs:
             -v "$PWD/runtime-ts/managed-skills/csv-to-pdf/scripts/csv_to_pdf.py:/tmp/csv_to_pdf.py:ro" \
             hoox-office-base:ci \
             bash -euxo pipefail -c '
-              mkdir -p /workspace/output /resources/resource_smoke/version_smoke
+              test -z "$(ls -A /workspace)"
+              mkdir -p /resources/resource_smoke/version_smoke
               python3 -c "import base64; from pathlib import Path; name=base64.b64decode(\"JCh0b3VjaCBwd25lZClgdG91Y2ggcHduZWQyYC5jc3Y=\").decode(); (Path(\"/resources/resource_smoke/version_smoke\") / name).write_text(\"名称,内容\n公式前缀,=1+1\n\", encoding=\"utf-8\")"
               cd /tmp
               python3 /tmp/csv_to_pdf.py --resource-id resource_smoke --version-id version_smoke

@@ -63,7 +63,8 @@ RUN set -eux; \
     command -v chromium; \
     command -v agent-browser; \
     agent-browser --version; \
-    su -s /bin/bash user -c 'agent-browser --version'
+    su -s /bin/bash user -c 'agent-browser --version'; \
+    test -d /workspace && test -z "$(ls -A /workspace)"
 
 USER user
 WORKDIR /workspace

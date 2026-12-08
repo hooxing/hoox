@@ -15,7 +15,7 @@ source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0
 ## Hoox 沙箱与中文场景说明
 
 - **脚本路径**：下文中的 `scripts/recalc.py` 与 `scripts/office/...` 位于只读 Skill 包目录 `<package_root>/scripts/...`（取自运行时 Skill 指令的 `package_root`）。
-- **输入与交付**：用户上传表格位于 `/resources/<resourceId>/<versionId>/...`（只读）；生成或修改后的文件请保存在 `/workspace`（建议最终文件放在 `/workspace/output/`），跑完 `<package_root>/scripts/recalc.py` 确认 `errors_found` 为 0 后调用 `deliver_file` 交付。
+- **输入与交付**：用户上传表格位于 `/resources/<resourceId>/<versionId>/...`（只读）；生成或修改后的文件请保存在 `/workspace`（建议最终文件放在 `/workspace/output/`，写入前先创建该目录），跑完 `<package_root>/scripts/recalc.py` 确认 `errors_found` 为 0 后调用 `deliver_file` 交付。
 - **中文表格与格式**：
   - 字体优先使用 `Noto Sans CJK SC` 或 `微软雅黑`（沙箱已通过 fontconfig 映射到 `Noto Sans CJK SC`），并按中文字符双倍宽估算列宽，避免导出 PDF 或预览时出现 `###` 或文字截断。
   - 中文业务报表默认使用人民币格式 `¥#,##0` / `¥#,##0.00`、百分比 `0.0%` 与日期 `yyyy-mm-dd`（按用户要求切换币种与格式）。

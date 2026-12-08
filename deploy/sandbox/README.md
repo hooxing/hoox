@@ -11,6 +11,8 @@
 
 合规边界：镜像刻意**不含** AGPL 依赖（`PyMuPDF`/`fitz`、`Ghostscript`）及非 OFL/Windows 商用字体；中文字体别名通过 `config/fonts-local.conf` 将 `微软雅黑`/`黑体` 映射到 `Noto Sans CJK SC`、`宋体`/`仿宋`/`楷体` 映射到 `Noto Serif CJK SC`。
 
+空工作区基线约束：两版镜像及各 Provider 模板必须保持 `/workspace` 为**完全空目录**（归属 `user:user`、权限 `0775`，不得在镜像层预建 `/workspace/output`、`/workspace/browser`、`/workspace/downloads` 等子目录），否则首次运行会触发 `assertEmptyWorkspaceBaseline()` 失败（`WORKSPACE_MATERIALIZE_FAILED`）；所有工作区子目录均在运行期按需创建。
+
 ---
 
 ## 如何加包和重建（不改 Dockerfile）

@@ -15,7 +15,7 @@ source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0
 ## Hoox 沙箱与中文场景说明
 
 - **脚本路径**：下文中的 `scripts/...` 位于只读 Skill 包目录 `<package_root>/scripts/...`（取自运行时 Skill 指令的 `package_root`），调用时请写完整路径，不要假设脚本在 `/workspace`。
-- **输入与交付**：用户上传附件位于 `/resources/<resourceId>/<versionId>/...`（只读）；所有生成和中间文件请写入 `/workspace`（建议最终文件放在 `/workspace/output/`），确认通过视觉自检后调用 `deliver_file` 交付给用户。
+- **输入与交付**：用户上传附件位于 `/resources/<resourceId>/<versionId>/...`（只读）；所有生成和中间文件请写入 `/workspace`（建议最终文件放在 `/workspace/output/`，写入前先创建该目录），确认通过视觉自检后调用 `deliver_file` 交付给用户。
 - **中文排版与字体**：`hoox-office-base` 沙箱已预装思源中文字体（`Noto Sans CJK SC`、`Noto Serif CJK SC`）并配置 fontconfig 别名映射（`微软雅黑`/`黑体` → `Noto Sans CJK SC`，`宋体`/`仿宋`/`楷体` → `Noto Serif CJK SC`，`Calibri` → `Carlito`，`Arial` → `Liberation Sans`）。
   - 使用 `docx`（npm）或 `python-docx` 生成中文文档时，建议优先使用 `Noto Sans CJK SC` / `Noto Serif CJK SC` 或常见中文字体名，并在 `docx` 的 `TextRun` / `styles` 中同时指定 `eastAsia`（如 `font: { name: "Noto Sans CJK SC", eastAsia: "Noto Sans CJK SC" }`），避免中英文混排回退异常。
   - 中文正式文档默认使用 A4 纸张与合理的行距/段前段后间距，转换 PDF 后用 `pdftoppm` 转图并用 `read` 工具目视检查是否乱码或溢出。

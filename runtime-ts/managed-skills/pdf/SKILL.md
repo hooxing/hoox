@@ -15,13 +15,15 @@ source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0
 ## Hoox 沙箱与中文场景说明
 
 - **脚本与参考文档路径**：同目录下的 `FORMS.md`、`REFERENCE.md` 及 `scripts/*.py` 位于只读 Skill 包目录 `<package_root>/...`（取自运行时 Skill 指令的 `package_root`）。
-- **输入与交付**：用户上传的 PDF 位于 `/resources/<resourceId>/<versionId>/...`（只读）；输出请写入 `/workspace`（建议最终文件放在 `/workspace/output/`），转图自检无误后调用 `deliver_file` 交付。
+- **输入与交付**：用户上传的 PDF 位于 `/resources/<resourceId>/<versionId>/...`（只读）；输出请写入 `/workspace`（建议最终文件放在 `/workspace/output/`，写入前先创建该目录），转图自检无误后调用 `deliver_file` 交付。
 - **预装依赖与合规约束**：`hoox-office-base` 沙箱已预装 `weasyprint`、`pypdf`、`pdfplumber`、`reportlab`、`pypdfium2`、`pdf2image`、`Pillow`、`qpdf`、`poppler-utils`（`pdftotext`/`pdftoppm`/`pdfimages`/`pdfinfo`）与 `LibreOffice`。沙箱刻意**不含** AGPL 依赖（`PyMuPDF`/`fitz`、`ghostscript`），不要尝试 `import fitz` 或调用 `gs`。
 - **中文 PDF 生成建议（重要避坑）**：
   - **首选 WeasyPrint（HTML/CSS → PDF）**或 **LibreOffice**：二者通过 Pango / fontconfig 直接使用预装的 `Noto Sans CJK SC` 与 `Noto Serif CJK SC`，中文断行、表格与页眉页脚排版效果最佳。
     ```python
+    from pathlib import Path
     from weasyprint import HTML
 
+    Path("/workspace/output").mkdir(parents=True, exist_ok=True)
     HTML(
         string='<meta charset="utf-8"><style>body{font-family:"Noto Sans CJK SC",sans-serif;}</style><h1>中文报告</h1>'
     ).write_pdf("/workspace/output/report.pdf")

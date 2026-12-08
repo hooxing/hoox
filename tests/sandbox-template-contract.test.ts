@@ -55,6 +55,12 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(baseDockerfile).toContain("config/matplotlibrc");
     expect(baseDockerfile).toContain("! command -v gs");
     expect(baseDockerfile).toContain("find_spec('fitz') is None");
+    const baseCommands = baseDockerfile
+      .split(/\r?\n/u)
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .join("\n");
+    expect(baseCommands).not.toMatch(/\/workspace\/(output|browser|downloads)\b/u);
+    expect(baseCommands).toContain('test -d /workspace && test -z "$(ls -A /workspace)"');
   });
 
   it("依赖清单覆盖全部必需办公文档包并避开 AGPL 与非自由字体", () => {
@@ -151,6 +157,8 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
       .filter((line) => !line.trimStart().startsWith("#"))
       .join("\n");
     expect(browserCommands).not.toContain("--omit=optional");
+    expect(browserCommands).not.toMatch(/\/workspace\/(output|browser|downloads)\b/u);
+    expect(browserCommands).toContain('test -d /workspace && test -z "$(ls -A /workspace)"');
     expect(browserDockerfile).toContain("AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium");
     expect(browserDockerfile).toContain("/etc/profile.d/hoox-agent-browser.sh");
     expect(browserDockerfile).toMatch(/^USER user$/mu);
@@ -202,6 +210,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     const browserSmoke = readText("deploy/sandbox/smoke/smoke-browser.sh");
     const workflow = readText(".github/workflows/sandbox-images.yml");
 
+    expect(officeSmoke).toContain("ls -A /workspace");
     expect(officeSmoke).toContain("chinese-report.docx");
     expect(officeSmoke).toContain("chinese-deck.pptx");
     expect(officeSmoke).toContain("chinese-budget.xlsx");
@@ -209,9 +218,12 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(officeSmoke).toContain("UnicodeCIDFont");
     expect(officeSmoke).toContain("qpdf --check");
 
+    expect(browserSmoke).toContain("ls -A /workspace");
+    expect(browserSmoke).toContain("AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads");
     expect(browserSmoke).toContain("agent-browser");
     expect(browserSmoke).toContain("snapshot -i");
     expect(browserSmoke).toContain("screenshot");
+    expect(browserSmoke).toContain('download "#download-link"');
 
     expect(workflow).toContain("deploy/sandbox/**");
     expect(workflow).toContain("runtime-ts/managed-skills/**");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hoox 文档版沙箱（hoox-office-base）中文全格式冒烟验收脚本。
 # 验证：
-#   1. 合规约束（无 Ghostscript / 无 PyMuPDF）与中文字体别名映射
+#   1. 空工作区基线（/workspace 必须完全为空且对运行账号可写）、合规约束（无 Ghostscript / 无 PyMuPDF）与中文字体别名映射
 #   2. 中文 DOCX（docx npm + python-docx + pandoc + LibreOffice PDF + pdftoppm）
 #   3. 中文 PPTX（pptxgenjs + react-icons/sharp + python-pptx + LibreOffice PDF + pdftoppm）
 #   4. 中文 XLSX（openpyxl 公式 + LibreOffice 重算 + pandas + markitdown）
@@ -17,7 +17,17 @@ cleanup() {
 trap cleanup EXIT
 
 cd "${WORK_DIR}"
-echo "==> [1/6] 合规红线与中文字体映射检查"
+echo "==> [1/6] 空工作区基线、合规红线与中文字体映射检查"
+if [ ! -d /workspace ] || [ ! -w /workspace ]; then
+  echo "FAIL: /workspace 不存在或对当前用户不可写" >&2
+  ls -ld /workspace >&2 || true
+  exit 1
+fi
+if [ -n "$(ls -A /workspace)" ]; then
+  echo "FAIL: /workspace 镜像基线非空，将导致运行期 assertEmptyWorkspaceBaseline() 失败" >&2
+  ls -la /workspace >&2
+  exit 1
+fi
 if command -v gs >/dev/null 2>&1; then
   echo "FAIL: 检测到 AGPL 组件 ghostscript (gs)" >&2
   exit 1

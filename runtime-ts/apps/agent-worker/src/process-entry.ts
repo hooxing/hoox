@@ -22,6 +22,7 @@ import {
   PgSandboxConfigurationResolver,
 } from "@hoox/persistence/admin";
 import {
+  BlobStoreError,
   createS3BlobStore,
   createS3StableBlobGarbageCollector,
   DurableResourceBlobWriter,
@@ -39,6 +40,7 @@ import {
 } from "@hoox/persistence/maintenance";
 import {
   createPostgresPool,
+  PersistenceError,
   PgTeamRuntimeAccess,
   probePostgres,
   UserAppFeatureDisabledError,
@@ -125,7 +127,10 @@ import {
 import { SkillRuntimeService } from "@hoox/skill";
 import { ModelThreadTitleGenerator, ThreadTitleGenerationConsumer } from "@hoox/thread-title";
 import { DeliverFileToolRouterFactory, WebToolRuntime } from "@hoox/tool-router";
-import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
+import type {
+  InternalTrajectoryDiagnosticRecord,
+  InternalTrajectoryDiagnosticsPort,
+} from "@hoox/trajectory";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
 import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
@@ -874,6 +879,161 @@ export function assembleModelWireTraceIfEnabled<T>(
   return dependencies.createSession();
 }
 
+type TrajectoryFailureReason =
+  | "queue_overflow"
+  | "deadline_exceeded"
+  | "unexpected_error"
+  | `persistence:${string}`
+  | `blob:${string}`;
+
+function classifyTrajectoryFailureReason(
+  error: unknown,
+  aborted: boolean,
+): TrajectoryFailureReason {
+  if (aborted) return "deadline_exceeded";
+  if (error instanceof PersistenceError) return `persistence:${error.code}`;
+  if (error instanceof BlobStoreError) return `blob:${error.code}`;
+  return "unexpected_error";
+}
+
+function isReadOnlyFilesystemError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { readonly code?: unknown }).code === "EROFS"
+  );
+}
+
+/**
+ * 装配运行轨迹持久化端口：权威 PostgreSQL/S3 存储为主，开发期本地文件镜像为 best-effort。
+ * 只读容器（如 Demo `read_only: true`）命中 EROFS 时跳过后续本地镜像写入，绝不让镜像失败污染
+ * 权威写入结果；失败日志仅输出固定错误类别，不记录原始消息、路径或凭据。
+ */
+export function createInternalTrajectoryDiagnosticsPort(input: {
+  readonly authoritative: Pick<InternalTrajectoryDiagnosticsPort, "persist">;
+  readonly localMirror?: Pick<InternalTrajectoryDiagnosticsPort, "persist"> | undefined;
+  readonly initialSecrets?: readonly string[];
+  readonly logError?: (
+    message: string,
+    fields: Readonly<{
+      readonly attemptId: string;
+      readonly sequence: number;
+      readonly reason: TrajectoryFailureReason;
+    }>,
+  ) => void;
+  readonly logWarn?: (message: string) => void;
+}): InternalTrajectoryDiagnosticsPort & {
+  readonly knownSecrets: readonly string[];
+  addKnownSecrets(secrets: readonly string[]): void;
+} {
+  const trajectorySecrets = new Set(
+    (input.initialSecrets ?? []).filter((value) => value.length > 0),
+  );
+  const logError =
+    input.logError ??
+    ((message, fields) => {
+      console.error(message, fields);
+    });
+  const logWarn =
+    input.logWarn ??
+    ((message) => {
+      console.warn(message);
+    });
+  let localMirrorDisabled = false;
+  const inFlightCounts = new Map<string, number>();
+  const failureReasons = new Map<string, TrajectoryFailureReason>();
+  const failureKey = (attemptId: string, sequence: number) => `${attemptId}:${sequence}`;
+  const rememberFailureReason = (key: string, reason: TrajectoryFailureReason) => {
+    if (failureReasons.size >= 512) {
+      const oldest = failureReasons.keys().next().value;
+      if (oldest !== undefined) failureReasons.delete(oldest);
+    }
+    failureReasons.set(key, reason);
+  };
+  const decrementInFlight = (key: string): boolean => {
+    const count = inFlightCounts.get(key) ?? 0;
+    if (count <= 0) return false;
+    if (count === 1) inFlightCounts.delete(key);
+    else inFlightCounts.set(key, count - 1);
+    return true;
+  };
+
+  return Object.freeze({
+    get knownSecrets() {
+      return [...trajectorySecrets];
+    },
+    addKnownSecrets: (secrets: readonly string[]) => {
+      for (const secret of secrets) {
+        if (secret.length > 0) trajectorySecrets.add(secret);
+      }
+    },
+    persist: async (
+      record: InternalTrajectoryDiagnosticRecord,
+      options?: { readonly signal: AbortSignal },
+    ) => {
+      if (options?.signal.aborted) return;
+      const key = failureKey(record.context.attemptId, record.event.sequence);
+      inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
+      let stillTracked = true;
+      try {
+        const authoritativePromise = input.authoritative.persist(record, options);
+        const mirrorPromise =
+          input.localMirror === undefined || localMirrorDisabled
+            ? undefined
+            : input.localMirror.persist(record);
+        const [authoritativeResult, mirrorResult] =
+          mirrorPromise === undefined
+            ? await Promise.allSettled([authoritativePromise])
+            : await Promise.allSettled([authoritativePromise, mirrorPromise]);
+        if (
+          mirrorResult?.status === "rejected" &&
+          isReadOnlyFilesystemError(mirrorResult.reason) &&
+          !localMirrorDisabled
+        ) {
+          localMirrorDisabled = true;
+          logWarn("本地运行轨迹镜像目录只读，已跳过本地文件镜像写入；权威轨迹存储不受影响");
+        }
+        if (authoritativeResult.status === "rejected") {
+          const aborted = options?.signal.aborted === true;
+          // 若 writeDeadlineMs 已先触发 onFailure 并消耗掉 inFlight 计数，这里不再重复留存原因。
+          if (decrementInFlight(key)) {
+            stillTracked = false;
+            rememberFailureReason(
+              key,
+              classifyTrajectoryFailureReason(authoritativeResult.reason, aborted),
+            );
+          } else {
+            stillTracked = false;
+          }
+          throw new Error("RUN_TRAJECTORY_PERSISTENCE_FAILED");
+        }
+      } finally {
+        if (stillTracked) decrementInFlight(key);
+      }
+    },
+    onFailure: ({
+      attemptId,
+      sequence,
+    }: {
+      readonly attemptId: string;
+      readonly sequence: number;
+    }) => {
+      const key = failureKey(attemptId, sequence);
+      const recordedReason = failureReasons.get(key);
+      if (recordedReason !== undefined) {
+        failureReasons.delete(key);
+        logError("运行轨迹事件写入失败", { attemptId, sequence, reason: recordedReason });
+        return;
+      }
+      const reason: TrajectoryFailureReason = decrementInFlight(key)
+        ? "deadline_exceeded"
+        : "queue_overflow";
+      logError("运行轨迹事件写入失败", { attemptId, sequence, reason });
+    },
+  });
+}
+
 interface WorkerStartupProbes {
   readonly postgres: () => Promise<void>;
   readonly workerCoordinatorPostgres: () => Promise<void>;
@@ -1041,8 +1201,10 @@ async function assembleWorkerRuntime(
       new DurableTraceBlobPersistenceAdapter(blobRepository, blobs),
       configuration.model.trajectoryRetentionDays,
     );
-    const trajectorySecrets = new Set(
-      [
+    const internalTrajectoryDiagnostics = createInternalTrajectoryDiagnosticsPort({
+      authoritative: trajectoryStore,
+      localMirror: localInternalTrajectoryDiagnostics,
+      initialSecrets: [
         configuration.model.apiKey,
         configuration.model.credentialEncryptionKey,
         configuration.objectStorage.accessKeyId,
@@ -1052,39 +1214,6 @@ async function assembleWorkerRuntime(
         configuration.sandbox.tencentAgs?.apiKey,
         configuration.externalToolIdentityRootKey,
       ].filter((value): value is string => typeof value === "string" && value.length > 0),
-    );
-    const internalTrajectoryDiagnostics = Object.freeze({
-      get knownSecrets() {
-        return [...trajectorySecrets];
-      },
-      addKnownSecrets: (secrets: readonly string[]) => {
-        for (const secret of secrets) trajectorySecrets.add(secret);
-      },
-      persist: async (
-        record: InternalTrajectoryDiagnosticRecord,
-        options?: { signal: AbortSignal },
-      ) => {
-        if (options?.signal.aborted) return;
-        const writes = [
-          trajectoryStore.persist(record, options),
-          ...(localInternalTrajectoryDiagnostics === undefined
-            ? []
-            : [localInternalTrajectoryDiagnostics.persist(record)]),
-        ];
-        const results = await Promise.allSettled(writes);
-        if (results.some((result) => result.status === "rejected")) {
-          throw new Error("RUN_TRAJECTORY_PERSISTENCE_FAILED");
-        }
-      },
-      onFailure: ({
-        attemptId,
-        sequence,
-      }: {
-        readonly attemptId: string;
-        readonly sequence: number;
-      }) => {
-        console.error("运行轨迹事件写入失败", { attemptId, sequence });
-      },
     });
     const phaseTimingDiagnostics = createDevelopmentProjectRunPhaseTimingMirror(
       runtimeMode,
@@ -1343,7 +1472,8 @@ async function assembleWorkerRuntime(
       configuration.threadContext.compaction,
       configuration.model.maxOutputTokens,
       async (snapshot, compactionSettings, tools) => {
-        if (snapshot?.modelApiKey !== undefined) trajectorySecrets.add(snapshot.modelApiKey);
+        if (snapshot?.modelApiKey !== undefined)
+          internalTrajectoryDiagnostics.addKnownSecrets([snapshot.modelApiKey]);
         if (snapshot?.model === undefined && configuration.model.apiKey === "")
           throw new Error("MODEL_CONFIGURATION_REQUIRED");
         const configuredProvider = snapshot?.model?.configuration;

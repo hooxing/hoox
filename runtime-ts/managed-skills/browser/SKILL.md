@@ -67,6 +67,7 @@ agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" get text "main"
 需要检查页面视觉排版、图表、复杂弹窗或排查元素定位失败时，将截图保存到 `/workspace/browser/`，再用 `read` 工具直接查看图片：
 
 ```bash
+mkdir -p /workspace/browser
 # 带 @eN 编号标注的截图，便于结合无障碍快照核对元素位置
 agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" screenshot --annotate /workspace/browser/step-01.png
 
@@ -84,6 +85,7 @@ agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" screenshot --fu
 - **公开直链 / 内联打开的 PDF（推荐优先）**：大多数文档、论文、标准与公告 PDF（如 RFC Editor、arXiv）响应头为 `inline` 或缺少 `Content-Disposition: attachment`。直接对这类链接调用 `agent-browser download` 时，Chromium 会进入内联预览而不触发下载事件，导致命令挂起并报 `os error 11`。请改用「提取 `href` → 解析绝对 URL → `curl` 下载」：
 
 ```bash
+mkdir -p /workspace/downloads
 PAGE_URL="$(agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" get url)"
 RAW_HREF="$(agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" get attr @e5 href)"
 FILE_URL="$(python3 - "$PAGE_URL" "$RAW_HREF" <<'PY'
@@ -102,6 +104,7 @@ curl -fsSL --proto '=http,https' --max-time 60 -o /workspace/downloads/report.pd
 - **明确触发浏览器下载事件的按钮或动态导出**（带 `<a download>` 或响应头含 `Content-Disposition: attachment`）：使用 `agent-browser download` 或 `wait --download`；若命令超时或报 `os error 11`，**不要反复重试**，立即改用上面的 `get attr @e5 href` + `curl` 方式：
 
 ```bash
+mkdir -p /workspace/downloads
 # 方式 A：直接针对触发下载的链接/按钮引用下载
 agent-browser --session "$SESSION_NAME" --profile "$PROFILE_DIR" download @e5 /workspace/downloads/report.pdf
 

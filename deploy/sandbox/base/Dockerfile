@@ -105,15 +105,17 @@ RUN set -eux; \
     rm -rf /tmp/hoox-manifests
 
 # 5. 创建标准沙箱非 root 运行账号（uid=1000，与 CubeSandbox / E2B envd 约定一致）并预热 LibreOffice
+# /workspace 必须保持完全为空，避免新沙箱触发运行期 assertEmptyWorkspaceBaseline() 校验失败；
+# /workspace/output、/workspace/browser、/workspace/downloads 等目录由运行期按需创建。
 RUN set -eux; \
     if ! id -u user >/dev/null 2>&1; then \
       useradd --create-home --uid 1000 --shell /bin/bash user; \
     fi; \
     echo 'user ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/user; \
     chmod 0440 /etc/sudoers.d/user; \
-    mkdir -p /workspace/output /resources /var/log; \
-    chown -R user:user /workspace; \
-    chmod 0775 /workspace /workspace/output; \
+    mkdir -p /workspace /resources /var/log; \
+    chown user:user /workspace; \
+    chmod 0775 /workspace; \
     su -s /bin/bash user -c 'soffice --headless --nologo --nodefault --norestore --version'
 
 # 构建期最小健康自检：确认核心命令、模块、中文 fontconfig 与无 AGPL 组件。
@@ -127,6 +129,7 @@ RUN set -eux; \
     command -v qpdf; \
     command -v markitdown; \
     ! command -v gs; \
+    test -d /workspace && test -z "$(ls -A /workspace)"; \
     fc-match "Microsoft YaHei" | grep -qi "Noto Sans CJK"; \
     fc-match "SimSun" | grep -qi "Noto Serif CJK"; \
     node -e "for (const name of ['docx','pptxgenjs','react','react-dom','react-icons','sharp']) require(name)"; \

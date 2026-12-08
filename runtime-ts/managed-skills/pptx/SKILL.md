@@ -16,7 +16,7 @@ source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0
 
 - **脚本路径**：下文中的 `scripts/...`（含 `scripts/apply_theme.js`、`scripts/slide_text.py`、`scripts/office/validate.py`、`scripts/office/soffice.py`）位于只读 Skill 包目录 `<package_root>/scripts/...`（取自运行时 Skill 指令的 `package_root`）。
 - **预装依赖**：`hoox-office-base` 已通过 `NODE_PATH` 与 `/node_modules` 全局预装 `pptxgenjs`、`react`、`react-dom`、`react-icons`、`sharp`，Python 已预装 `python-pptx`、`Pillow`、`defusedxml`、`lxml`，无需在 Run 内执行 `npm install` 或 `pip install`。
-- **输入与交付**：用户上传模板或素材位于 `/resources/<resourceId>/<versionId>/...`（只读）；生成文件写入 `/workspace`（建议最终交付物写入 `/workspace/output/`），完成内容/结构/视觉 QA 后调用 `deliver_file` 交付。
+- **输入与交付**：用户上传模板或素材位于 `/resources/<resourceId>/<versionId>/...`（只读）；生成文件写入 `/workspace`（建议最终交付物写入 `/workspace/output/`，写入前先创建该目录），完成内容/结构/视觉 QA 后调用 `deliver_file` 交付。
 - **中文排版与字体**：沙箱预装 `Noto Sans CJK SC` 与 `Noto Serif CJK SC`，并将 `微软雅黑`/`黑体`/`苹方` 映射到 `Noto Sans CJK SC`、`宋体`/`楷体` 映射到 `Noto Serif CJK SC`。
   - 制作中文演示文稿时，标题与正文建议使用 `Noto Sans CJK SC`（或用户指定的 `微软雅黑`），并为中文字符预留约 10% 的文本框余量，避免在 PowerPoint / Keynote / LibreOffice 间出现折行溢出。
   - 图表与标注同样需要设置中文字体；转 PDF 后务必用 `pdftoppm` 生成逐页图片并通过 `read` 工具逐页自检。

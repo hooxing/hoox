@@ -12578,10 +12578,17 @@ thead .eval-matrix-sticky-col {
 
 .wt-switch input {
   position: absolute;
+  inset: 0;
   opacity: 0;
-  width: 1px;
-  height: 1px;
+  width: 100%;
+  height: 100%;
   margin: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+
+.wt-switch input:disabled {
+  cursor: not-allowed;
 }
 
 .wt-switch-track {
@@ -12590,6 +12597,7 @@ thead .eval-matrix-sticky-col {
   border-radius: var(--radius-full);
   background: var(--neutral-400);
   position: relative;
+  pointer-events: none;
   transition: background 140ms ease;
 }
 
@@ -12743,6 +12751,12 @@ thead .eval-matrix-sticky-col {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.wt-test-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .wt-test-result {

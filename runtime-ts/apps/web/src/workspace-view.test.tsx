@@ -1971,4 +1971,144 @@ describe("工作台展示组件", () => {
     act(() => root.unmount());
     container.remove();
   });
+
+  it("区分 web_fetch 与 web_search 文案，并在折叠摘要与思考区中保留成功网页调用与干净 URL", () => {
+    const failedFetchHtml = renderToStaticMarkup(
+      <RunTranscript
+        run={{
+          id: "run-fetch-fail",
+          threadId: "t-1",
+          status: "failed",
+          executionStatus: "recovery_required",
+          createdAt: "",
+          updatedAt: "",
+        }}
+        events={[
+          agentEvent(1, "thinking.delta", { delta: "准备读取两个文档页面。" }),
+          agentEvent(2, "tool.started", { name: "web_fetch", callId: "f-1" }),
+          agentEvent(3, "tool.started", { name: "web_fetch", callId: "f-2" }),
+          agentEvent(4, "tool.completed", {
+            name: "web_fetch",
+            callId: "f-1",
+            isError: true,
+            failure: { code: "EFFECT_REJECTED", message: "调用已取消" },
+          }),
+          agentEvent(5, "tool.completed", {
+            name: "web_fetch",
+            callId: "f-2",
+            isError: true,
+            failure: { code: "EFFECT_REJECTED", message: "调用已取消" },
+          }),
+        ]}
+      />,
+    );
+    const failedRoot = document.createElement("div");
+    failedRoot.innerHTML = failedFetchHtml;
+    expect(failedRoot.querySelector(".activity-group > summary")?.textContent).toBe(
+      "读取网页未完成",
+    );
+    expect(failedRoot.textContent).not.toContain("搜索步骤未完成");
+    expect(failedRoot.textContent).not.toContain("搜索网页未完成");
+
+    const singleSearchHtml = renderToStaticMarkup(
+      <RunTranscript
+        run={{
+          id: "run-search-ok",
+          threadId: "t-1",
+          status: "succeeded",
+          createdAt: "",
+          updatedAt: "",
+        }}
+        events={[
+          agentEvent(1, "thinking.delta", {
+            delta: "参考 https://www.bjnews.com.cn/detail-1.html、搜狐",
+          }),
+          agentEvent(2, "tool.started", { name: "web_search", callId: "s-1" }),
+          agentEvent(3, "tool.completed", { name: "web_search", callId: "s-1" }),
+          agentEvent(4, "thinking.delta", { delta: "整理搜索结果。" }),
+          agentEvent(5, "thinking.completed", {}),
+          agentEvent(6, "message.delta", { delta: "以下是 3 条重点新闻。" }),
+        ]}
+      />,
+    );
+    const searchRoot = document.createElement("div");
+    searchRoot.innerHTML = singleSearchHtml;
+    expect(searchRoot.querySelector(".activity-group > summary")?.textContent).toBe(
+      "已搜索网页 · 思考完成",
+    );
+    expect(searchRoot.querySelector(".thinking-activity a")?.getAttribute("href")).toBe(
+      "https://www.bjnews.com.cn/detail-1.html",
+    );
+
+    const multiFetchHtml = renderToStaticMarkup(
+      <RunTranscript
+        run={{
+          id: "run-fetch-ok",
+          threadId: "t-1",
+          status: "succeeded",
+          createdAt: "",
+          updatedAt: "",
+        }}
+        events={[
+          agentEvent(1, "tool.started", { name: "web_fetch", callId: "f-1" }),
+          agentEvent(2, "tool.completed", { name: "web_fetch", callId: "f-1" }),
+          agentEvent(3, "tool.started", { name: "web_fetch", callId: "f-2" }),
+          agentEvent(4, "tool.completed", { name: "web_fetch", callId: "f-2" }),
+          agentEvent(5, "thinking.delta", { delta: "对比完成。" }),
+          agentEvent(6, "thinking.completed", {}),
+          agentEvent(7, "message.delta", { delta: "Vue 与 Vite 对比如下。" }),
+        ]}
+      />,
+    );
+    const multiRoot = document.createElement("div");
+    multiRoot.innerHTML = multiFetchHtml;
+    expect(multiRoot.querySelector(".activity-group > summary")?.textContent).toBe(
+      "已读取 2 个网页 · 思考完成",
+    );
+
+    const finalizedHtml = renderToStaticMarkup(
+      <RunTranscript
+        run={{
+          id: "run-final",
+          threadId: "t-1",
+          status: "succeeded",
+          createdAt: "",
+          updatedAt: "",
+        }}
+        events={[
+          agentEvent(1, "tool.started", {
+            name: "web_search",
+            callId: "s-1",
+            presentation: { action: "search", title: "DeepSeek 新闻" },
+          }),
+          agentEvent(2, "tool.completed", { name: "web_search", callId: "s-1" }),
+          agentEvent(3, "finalization.started", { callId: "fin-1" }),
+          agentEvent(4, "message.delta", { delta: "最终回复。" }),
+          agentEvent(5, "final_answer.committed", { callId: "fin-1" }),
+        ]}
+      />,
+    );
+    const finalRoot = document.createElement("div");
+    finalRoot.innerHTML = finalizedHtml;
+    expect(finalRoot.querySelector(".final-answer-process > summary")?.textContent).toBe(
+      "查看执行过程 · 已搜索网页 · DeepSeek 新闻",
+    );
+
+    // 失败的网页读取后紧跟思考时，不得误报「已读取网页」。
+    const failedThenThinkHtml = renderToStaticMarkup(
+      <RunTranscript
+        run={{ id: "run-404", threadId: "t-1", status: "succeeded", createdAt: "", updatedAt: "" }}
+        events={[
+          agentEvent(1, "tool.started", { name: "web_fetch", callId: "f-404" }),
+          agentEvent(2, "tool.completed", { name: "web_fetch", callId: "f-404", isError: true }),
+          agentEvent(3, "thinking.delta", { delta: "页面不存在，如实告知用户。" }),
+          agentEvent(4, "thinking.completed", {}),
+          agentEvent(5, "message.delta", { delta: "目标页面返回 404。" }),
+        ]}
+      />,
+    );
+    const f404Root = document.createElement("div");
+    f404Root.innerHTML = failedThenThinkHtml;
+    expect(f404Root.querySelector(".activity-group > summary")?.textContent).toBe("思考完成");
+  });
 });

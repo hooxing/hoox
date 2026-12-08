@@ -504,7 +504,8 @@ export function RunTranscript({
 }
 
 const toolActionText: Record<ToolAction, { running: string; completed: string; failed: string }> = {
-  search: { running: "正在搜索", completed: "已搜索", failed: "搜索步骤未完成" },
+  search: { running: "正在搜索网页", completed: "已搜索网页", failed: "搜索网页未完成" },
+  fetch: { running: "正在读取网页", completed: "已读取网页", failed: "读取网页未完成" },
   read: { running: "正在读取", completed: "已读取", failed: "读取步骤未完成" },
   create: { running: "正在创建", completed: "已创建", failed: "创建步骤未完成" },
   write: { running: "正在写入", completed: "已写入", failed: "写入步骤未完成" },
@@ -513,6 +514,32 @@ const toolActionText: Record<ToolAction, { running: string; completed: string; f
   command: { running: "正在执行命令", completed: "已执行命令", failed: "命令步骤未完成" },
   other: { running: "正在执行", completed: "已完成", failed: "步骤未完成" },
 };
+
+/** 汇总已完成的网页搜索/读取调用，避免折叠后只剩「思考完成」或「查看执行过程」而隐藏联网事实。 */
+function summarizeCompletedWebTools(items: readonly ConversationBlock[]): string | undefined {
+  const completedSearch = items.filter(
+    (item): item is Extract<ConversationBlock, { type: "tool" }> =>
+      item.type === "tool" && item.status === "completed" && item.action === "search",
+  );
+  const completedFetch = items.filter(
+    (item): item is Extract<ConversationBlock, { type: "tool" }> =>
+      item.type === "tool" && item.status === "completed" && item.action === "fetch",
+  );
+  const total = completedSearch.length + completedFetch.length;
+  if (total === 0) return undefined;
+  if (total === 1) {
+    const single = completedSearch[0] ?? completedFetch[0];
+    if (single?.title !== undefined) {
+      return `${toolActionText[single.action].completed} · ${single.title}`;
+    }
+  }
+  const parts: string[] = [];
+  if (completedSearch.length === 1) parts.push("已搜索网页");
+  else if (completedSearch.length > 1) parts.push(`已搜索 ${completedSearch.length} 次`);
+  if (completedFetch.length === 1) parts.push("已读取网页");
+  else if (completedFetch.length > 1) parts.push(`已读取 ${completedFetch.length} 个网页`);
+  return parts.join(" · ");
+}
 
 function ToolActivity({
   block,
@@ -592,11 +619,18 @@ function ActivityGroup({
     : undefined;
   const completed = runIsLive ? items.filter((item) => item.status !== "running") : items;
   const lastCompleted = completed.at(-1);
+  const webSummary = summarizeCompletedWebTools(completed);
   const completedSummary =
     lastCompleted?.type === "thinking"
-      ? thinkingActivityLabel(lastCompleted, run)
+      ? webSummary === undefined
+        ? thinkingActivityLabel(lastCompleted, run)
+        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, run)}`
       : lastCompleted?.type === "tool"
-        ? `${settledToolLabel(lastCompleted)}${lastCompleted.title === undefined ? "" : ` · ${lastCompleted.title}`}`
+        ? (lastCompleted.action === "search" || lastCompleted.action === "fetch") &&
+          lastCompleted.status === "completed" &&
+          webSummary !== undefined
+          ? webSummary
+          : `${settledToolLabel(lastCompleted)}${lastCompleted.title === undefined ? "" : ` · ${lastCompleted.title}`}`
         : "执行过程";
   const summary =
     active?.type === "thinking"
@@ -663,6 +697,7 @@ function AgentTurn({
   const processBlocks = finalizationActive
     ? blocks.slice(0, markerIndex).filter((block) => block.type !== "finalization")
     : [];
+  const processWebSummary = summarizeCompletedWebTools(processBlocks);
   const answerBlocks = finalizationActive
     ? blocks.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
     : blocks.filter((block) => block.type !== "finalization");
@@ -715,7 +750,13 @@ function AgentTurn({
                   size={14}
                   aria-hidden="true"
                 />
-                <strong>{processLoading ? "正在加载执行过程" : "查看执行过程"}</strong>
+                <strong>
+                  {processLoading
+                    ? "正在加载执行过程"
+                    : processWebSummary === undefined
+                      ? "查看执行过程"
+                      : `查看执行过程 · ${processWebSummary}`}
+                </strong>
               </summary>
               <div className="final-answer-process-content">
                 {renderBlocks(processBlocks)}

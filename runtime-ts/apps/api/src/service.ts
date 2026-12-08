@@ -514,7 +514,9 @@ export class ApiService {
       if (result.outcome === "key_conflict") throw new ApiFailure("idempotency_conflict");
       if (result.outcome === "parent_inactive") throw new ApiFailure("invalid_state");
       if (result.outcome === "not_authorized") throw new ApiFailure("not_found");
-      if (result.outcome === "skill_not_available") throw new ApiFailure("invalid_state");
+      if (result.outcome === "skill_not_available") {
+        throw skillNotAvailableFailure(skillInvocation);
+      }
       if (!("entity" in result)) throw new ApiFailure("internal");
       return toRunDto(result.entity);
     } catch (error) {
@@ -648,7 +650,9 @@ export class ApiService {
       if (result.outcome === "key_conflict") throw new ApiFailure("idempotency_conflict");
       if (result.outcome === "parent_inactive") throw new ApiFailure("invalid_state");
       if (result.outcome === "not_authorized") throw new ApiFailure("not_found");
-      if (result.outcome === "skill_not_available") throw new ApiFailure("invalid_state");
+      if (result.outcome === "skill_not_available") {
+        throw skillNotAvailableFailure(skillInvocation);
+      }
       if (result.outcome !== "accepted" && result.outcome !== "replayed") {
         throw new ApiFailure("internal");
       }
@@ -758,6 +762,22 @@ export class ApiService {
       return mapDomainFailure(error);
     }
   }
+}
+
+function skillNotAvailableFailure(skillInvocation?: ExplicitSkillInvocation): ApiFailure {
+  if (skillInvocation?.invocationName === "browser") {
+    return new ApiFailure(
+      "invalid_state",
+      "当前 Agent 未启用沙箱浏览器能力，无法使用 /browser；请联系管理员在后台开启后再试。",
+    );
+  }
+  if (skillInvocation !== undefined) {
+    return new ApiFailure(
+      "invalid_state",
+      `当前 Agent 未安装或未启用技能 /${skillInvocation.invocationName}，请检查技能名称或联系管理员配置。`,
+    );
+  }
+  return new ApiFailure("invalid_state", "当前请求引用的技能不可用或已停用，请刷新后重试。");
 }
 
 function resolveSkillInvocation(

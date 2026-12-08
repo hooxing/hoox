@@ -1274,6 +1274,10 @@ export function AgentPublishModal({
   onPublished,
   onOpenSuite,
   onGoToEvaluations,
+  browserBlockedSummary,
+  targetBrowserEnabled,
+  loadTargetBrowserEnabled,
+  onOpenSandboxSettings,
 }: {
   readonly open: boolean;
   readonly api: EvaluationRedesignApiContract;
@@ -1293,6 +1297,10 @@ export function AgentPublishModal({
   readonly onPublished: (result: AgentDefinitionDto) => Promise<void> | void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onGoToEvaluations?: (() => void) | undefined;
+  readonly browserBlockedSummary?: string | undefined;
+  readonly targetBrowserEnabled?: boolean | undefined;
+  readonly loadTargetBrowserEnabled?: (() => Promise<boolean>) | undefined;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
 }) {
   const [submitError, setSubmitError] = useState<string>();
 
@@ -1316,6 +1324,29 @@ export function AgentPublishModal({
   const targetRevisionInfo = lookupRevisionLabel(revisionMap, definitionId, revisionId);
   const targetSummary = (revisions ?? []).find((item) => item.id === revisionId);
   const isRepublishHistory = targetSummary?.status === "published";
+
+  const targetBrowserQuery = useQuery({
+    queryKey: agentSessionKey(session, "publish-browser-check", definitionId, revisionId),
+    enabled:
+      open &&
+      browserBlockedSummary !== undefined &&
+      targetBrowserEnabled === undefined &&
+      loadTargetBrowserEnabled !== undefined,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: () =>
+      read(() =>
+        loadTargetBrowserEnabled === undefined
+          ? Promise.resolve(false)
+          : loadTargetBrowserEnabled(),
+      ),
+  });
+  const effectiveBrowserBlockedSummary =
+    browserBlockedSummary !== undefined &&
+    (targetBrowserEnabled === true || targetBrowserQuery.data === true)
+      ? browserBlockedSummary
+      : undefined;
 
   const targetRevisionBatch = latestEvaluation.isSuccess ? latestEvaluation.data : undefined;
   const targetRevoked = targetSummary?.status === "revoked";
@@ -1355,12 +1386,15 @@ export function AgentPublishModal({
       okText="确认发布"
       cancelText="取消"
       confirmLoading={publishMutation.isPending}
-      okButtonProps={{ disabled: writeLocked || targetRevoked, title: writeLockReason }}
+      okButtonProps={{
+        disabled: writeLocked || targetRevoked || Boolean(effectiveBrowserBlockedSummary),
+        title: effectiveBrowserBlockedSummary ?? writeLockReason,
+      }}
       onCancel={() => {
         if (!publishMutation.isPending) onClose();
       }}
       onOk={() => {
-        if (targetRevoked || !canStartWrite()) return;
+        if (targetRevoked || effectiveBrowserBlockedSummary || !canStartWrite()) return;
         setSubmitError(undefined);
         publishMutation.mutate();
       }}
@@ -1381,6 +1415,28 @@ export function AgentPublishModal({
               : "未填写版本说明"}
           </div>
         </div>
+
+        {effectiveBrowserBlockedSummary && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前生效的沙箱模板不支持浏览器能力，暂不可发布"
+            description={effectiveBrowserBlockedSummary}
+            action={
+              onOpenSandboxSettings && (
+                <Button
+                  size="small"
+                  onClick={() => {
+                    onClose();
+                    onOpenSandboxSettings();
+                  }}
+                >
+                  前往沙箱服务
+                </Button>
+              )
+            }
+          />
+        )}
 
         {/* 最近评测结果参考卡片（永不阻挡发布） */}
         {latestEvaluation.isLoading ? (

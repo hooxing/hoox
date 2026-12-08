@@ -117,7 +117,14 @@ async function main() {
     );
   }
 
-  const template = Template().fromImage(args.image).setWorkdir("/workspace");
+  let template = Template().fromImage(args.image).setWorkdir("/workspace").setUser("user");
+  if (args.variant === "browser") {
+    // E2B envd 的命令执行不会自动继承全部 OCI ENV，显式写入模板元数据确保运行期可见。
+    template = template.setEnvs({
+      AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/chromium",
+      AGENT_BROWSER_ARGS: "--no-sandbox,--disable-dev-shm-usage",
+    });
+  }
   const buildInfo = await Template.build(template, alias, {
     cpuCount,
     memoryMB,

@@ -185,6 +185,7 @@ class FakeApiState
   idempotencyBarrier: AsyncBarrier | undefined;
   beforeThreadCreate: (() => Promise<void> | void) | undefined;
   beforeRunCreate: (() => Promise<void> | void) | undefined;
+  rejectSkillUnavailable = false;
   beforeArchive: (() => Promise<void> | void) | undefined;
   beforeRename: (() => Promise<void> | void) | undefined;
   private readonly mutex = new AsyncMutex();
@@ -324,10 +325,11 @@ class FakeApiState
     readonly inputText: string;
     readonly skillInvocation?: { readonly invocationName: string; readonly args: string };
     readonly idempotency: IdempotentCommand;
-  }): Promise<IdempotentCreateResult<Run>> {
+  }): Promise<IdempotentCreateResult<Run> | { readonly outcome: "skill_not_available" }> {
     await this.beforeRunCreate?.();
     this.createdRunOrigins.push(input.origin);
     this.submittedRunSkillInvocations.push(input.skillInvocation);
+    if (this.rejectSkillUnavailable) return { outcome: "skill_not_available" };
     return this.idempotent(input.scope, "run", input.idempotency, input.run, () => {
       this.runs.set(key(input.scope, input.run.id), { entity: input.run, version: 0n });
     });
@@ -349,6 +351,7 @@ class FakeApiState
     input: Parameters<ThreadInputRoutingPort["submit"]>[0],
   ): ReturnType<ThreadInputRoutingPort["submit"]> {
     if (this.activeRole(input.scope) === undefined) return { outcome: "not_authorized" };
+    if (this.rejectSkillUnavailable) return { outcome: "skill_not_available" };
     const commandKey = `${input.scope.tenantId}:${input.thread.id}:${input.idempotency.key}`;
     const replay = this.inputReceipts.get(commandKey);
     if (replay !== undefined) {
@@ -6258,6 +6261,63 @@ describe("请求头真实路由契约", () => {
         expect(response.statusCode).toBe(400);
         expect(response.json().error.code).toBe("INVALID_REQUEST");
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("显式 /browser 或未启用技能被拒绝时返回 422 INVALID_STATE 与清晰中文提示", async () => {
+    const { app, state } = fixture({ isolated: true });
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/threads",
+        headers: {
+          authorization: "Bearer token-a",
+          "content-type": "application/json",
+          "idempotency-key": "skill-unavailable-thread-create",
+        },
+        payload: { title: "技能不可用测试" },
+      });
+      expect(created.statusCode).toBe(200);
+      const createdThreadId = created.json().data.id as string;
+
+      state.rejectSkillUnavailable = true;
+
+      const browserInput = await app.inject({
+        method: "POST",
+        url: `/v1/threads/${createdThreadId}/inputs`,
+        headers: {
+          authorization: "Bearer token-a",
+          "content-type": "application/json",
+          "idempotency-key": "skill-unavailable-browser-input",
+        },
+        payload: { input: "/browser 打开 https://example.com", mode: "auto" },
+      });
+      expect(browserInput.statusCode).toBe(422);
+      expect(browserInput.json().error).toEqual({
+        code: "INVALID_STATE",
+        message:
+          "当前 Agent 未启用沙箱浏览器能力，无法使用 /browser；请联系管理员在后台开启后再试。",
+        retryable: false,
+      });
+
+      const customSkillRun = await app.inject({
+        method: "POST",
+        url: `/v1/threads/${createdThreadId}/runs`,
+        headers: {
+          authorization: "Bearer token-a",
+          "content-type": "application/json",
+          "idempotency-key": "skill-unavailable-custom-run",
+        },
+        payload: { input: "/custom-skill 生成报告" },
+      });
+      expect(customSkillRun.statusCode).toBe(422);
+      expect(customSkillRun.json().error).toEqual({
+        code: "INVALID_STATE",
+        message: "当前 Agent 未安装或未启用技能 /custom-skill，请检查技能名称或联系管理员配置。",
+        retryable: false,
+      });
     } finally {
       await app.close();
     }

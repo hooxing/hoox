@@ -879,6 +879,7 @@ describe("后台控制 API", () => {
     const credentialSecret = "credential-secret-placeholder-e1";
     const agents = {
       validateImport: vi.fn(async () => undefined),
+      publish: vi.fn(async () => definition),
       readRevisionForExport: vi.fn(async () => ({ definition, revision, credentialSecret })),
       createDraft: vi.fn(async () => ({
         definition: { ...definition, status: "draft" },
@@ -1010,6 +1011,29 @@ describe("后台控制 API", () => {
       payload: { yaml, dryRun: false },
     });
     expect(deniedImport.statusCode).toBe(401);
+    const missingBrowserMessage =
+      "当前生效的沙箱模板未配置浏览器版模板（缺少：腾讯云 AGS）。请先前往「沙箱服务」为对应供应商配置预装 agent-browser 的浏览器版模板（如 hoox-office-browser，内存至少 2048 MiB / 2 GiB）并完成探测。";
+    vi.mocked(agents.publish).mockRejectedValueOnce(
+      new AgentDefinitionValidationError(missingBrowserMessage),
+    );
+    const publishBlocked = await app.inject({
+      method: "POST",
+      url: `${url}/agent_transfer/revisions/rev_transfer_1/publish`,
+      headers: {
+        authorization: "Bearer admin",
+        "content-type": "application/json",
+        "idempotency-key": "agent-publish-browser-missing",
+      },
+      payload: { expectedGeneration: 1 },
+    });
+    expect(publishBlocked.statusCode).toBe(400);
+    expect(publishBlocked.json()).toMatchObject({
+      error: {
+        code: "INVALID_REQUEST",
+        message: missingBrowserMessage,
+        retryable: false,
+      },
+    });
     await app.close();
   });
 

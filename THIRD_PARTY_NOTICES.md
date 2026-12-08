@@ -23,3 +23,7 @@
 ## 文件类型图标
 
 文件类型图标使用现有精确版本依赖 `lucide-react@0.544.0`（ISC）。仅导入应用实际使用的 Lucide 图标组件，按需随 Web 应用打包；无额外图标资源包或运行时 CDN 请求。许可证及版本由依赖包和 `pnpm-lock.yaml` 固定。
+
+## 内置网页抓取
+
+静态网页解析与转换使用 `@mozilla/readability`（Apache-2.0）、`jsdom`、`turndown` 和 `ipaddr.js`（MIT）；精确版本由 `pnpm-lock.yaml` 固定，许可证随依赖包分发。

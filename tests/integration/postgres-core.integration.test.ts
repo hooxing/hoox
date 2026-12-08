@@ -34,11 +34,13 @@ import {
   workspaceId,
   workspaceRevisionId,
 } from "@hoox/domain";
+import { PgAdminWebToolsConfigurationRepository } from "@hoox/persistence/admin";
 import type {
   CoreRepositories,
   TenantScope,
   WorkspaceWriteScope,
 } from "@hoox/persistence/postgres";
+import { PgRuntimeWebToolsConfigurationRepository } from "@hoox/persistence/run-execution";
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -5799,6 +5801,58 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("网页配置仅平台管理员可更改，凭据加密且 Runtime 实时读取", async () => {
+    const manager = await createFixture("web_tool_manager");
+    const operator = await createFixture("web_tool_operator");
+    await migratorPool.query(
+      "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active'),($2,'operator','active')",
+      [manager.user.id, operator.user.id],
+    );
+    const cipher = new ModelProviderCredentialCipher(
+      "placeholder-web-encryption-root-at-least-32-bytes",
+    );
+    const admin = new PgAdminWebToolsConfigurationRepository(adminControlPool, cipher);
+    const runtime = new PgRuntimeWebToolsConfigurationRepository(runtimePool, cipher);
+    const key = "placeholder-web-provider-secret";
+    const config = { enabled: true, searchProvider: "deepseek" as const, fetchProvider: null };
+    try {
+      await expect(admin.get(operator.user.id)).rejects.toThrow();
+      await expect(admin.save(operator.user.id, config)).rejects.toThrow();
+      await expect(
+        runtimePool.query("UPDATE web_tools_configuration SET enabled=true"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(admin.save(manager.user.id, config)).rejects.toThrow("API Key");
+      const saved = await admin.save(manager.user.id, { ...config, apiKeys: { deepseek: key } });
+      expect(saved).toEqual({
+        ...config,
+        defaultResultCount: 5,
+        configuredProviders: { deepseek: true, baidu: false, tavily: false },
+      });
+      const row = await runtimePool.query("SELECT credentials FROM web_tools_configuration");
+      expect(JSON.stringify(row.rows).includes(key)).toBe(false);
+      expect(row.rows[0]?.credentials.deepseek).toMatchObject({
+        version: 1,
+        ciphertext: expect.any(String),
+      });
+      expect((await runtime.resolveConnection("search")).apiKey === key).toBe(true);
+      expect((await runtime.resolveConnection("fetch")).apiKey).toBeUndefined();
+      await admin.save(manager.user.id, { ...config, defaultResultCount: 2 });
+      const updated = await runtime.resolveConnection("search");
+      expect(updated.defaultResultCount).toBe(2);
+      expect(updated.apiKey === key).toBe(true);
+      await admin.save(manager.user.id, { ...config, enabled: false, apiKeys: { deepseek: null } });
+      expect(await admin.resolveKey(manager.user.id, "deepseek")).toBeUndefined();
+      expect(await runtime.resolveConnection("search")).toMatchObject({ enabled: false });
+    } finally {
+      await admin.save(manager.user.id, {
+        enabled: false,
+        searchProvider: null,
+        fetchProvider: null,
+        apiKeys: { deepseek: null },
+      });
+    }
+  });
+
   it("后台 Agent 管理在发布时重新校验平台内置工具上限", async () => {
     const manager = await createFixture("agent_tool_manager");
     await migratorPool.query(
@@ -5861,7 +5915,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           compactionTimeoutMs: 45000,
         },
       );
-      expect((await agents.listDefinitions(manager.user.id)).builtinToolLimit).toEqual([]);
+      expect((await agents.listDefinitions(manager.user.id)).builtinToolLimit).toEqual([
+        "web_search",
+        "web_fetch",
+      ]);
       await expect(
         agents.publish({
           actorUserId: manager.user.id,

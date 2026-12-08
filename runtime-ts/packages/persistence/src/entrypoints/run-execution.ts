@@ -23,3 +23,4 @@ export * from "../pg-workspace-manifest.js";
 export * from "../thread-context.js";
 export * from "../thread-sandbox-session.js";
 export * from "../tool-observation-rollout-adapter.js";
+export { PgRuntimeWebToolsConfigurationRepository } from "../pg-web-tools-configuration.js";

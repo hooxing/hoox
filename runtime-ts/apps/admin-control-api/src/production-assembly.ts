@@ -36,6 +36,7 @@ import {
   ExternalToolDraftCredentialCipher,
   PgExternalToolAdminRepository,
   PgAdminControlRepository,
+  PgAdminWebToolsConfigurationRepository,
   PgAdminAccessTokenRepository,
   PgBrandingRepository,
   PgUserAppRepository,
@@ -67,7 +68,7 @@ import {
   startServiceProcess,
 } from "@hoox/process-runtime";
 import { probeConfiguredSandbox } from "@hoox/sandbox";
-import { previewHttpToolDeclaration, probeMcpEndpoint } from "@hoox/tool-router";
+import { previewHttpToolDeclaration, probeMcpEndpoint, WebProviderClient } from "@hoox/tool-router";
 import { SkillPublicationService } from "@hoox/skill";
 import { type AdminControlApiAppOptions, createAdminControlApiApp } from "./app.js";
 import { createIdentityAdminService } from "./identity-configuration.js";
@@ -290,6 +291,15 @@ async function assembleRealService(
         configuration.runtimeEnvironment,
       ),
       modelCatalog: createPiModelCatalog(),
+      webTools: {
+        repository: new PgAdminWebToolsConfigurationRepository(
+          controlPool,
+          new ModelProviderCredentialCipher(
+            configuration.providerSecrets.modelCredentialEncryptionKey,
+          ),
+        ),
+        client: new WebProviderClient(),
+      },
       skills: {
         publications,
       },

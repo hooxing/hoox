@@ -60,6 +60,7 @@ import {
   createObservedSandboxTools,
   createSkillPiTool,
   createTodoWritePiTool,
+  createWebPiTools,
   type DelegablePiToolName,
   type DeliverFilePiToolExecutorPort,
   publicToolParameters,
@@ -68,6 +69,8 @@ import {
   type SandboxToolHandleProvider,
   type SkillPiToolExecutorPort,
   type TodoWritePiToolExecutorPort,
+  type WebToolName,
+  type WebToolRuntime,
 } from "@hoox/tool-router";
 import {
   defaultModelThinkingLevel,
@@ -487,6 +490,7 @@ export interface CreateSafePiSessionOptions {
   agentControlToolExecutor?: AgentControlPiToolExecutorPort;
   /** 子 Session 的实际工具白名单；省略时保持 root 的完整现有工具集合。 */
   enabledToolNames?: readonly DelegablePiToolName[];
+  webTools?: { readonly runtime: WebToolRuntime; readonly enabled: readonly WebToolName[] };
   /** 由 Worker 从 Run 快照建立，使用与内置工具相同的 manifest、Schema 与预算路径。 */
   externalTools?: (ports: {
     readonly recordControlledReceipt: (
@@ -966,6 +970,16 @@ function buildSafeSessionMaterial(options: CreateSafePiSessionOptions) {
       tool.name === "collapse_process_for_final_answer" ||
       isPlatformEnabled(tool.name as RuntimeToolName),
   ) as unknown as AgentTool[];
+  if (enabled === undefined && options.webTools !== undefined) {
+    nativeTools.push(
+      ...(createWebPiTools(
+        options.webTools.runtime,
+        options.webTools.enabled,
+        options.authorizeToolEffect,
+        observedSandboxTools.recordControlledReceipt,
+      ) as unknown as AgentTool[]),
+    );
+  }
   if (options.externalTools !== undefined) {
     nativeTools.push(
       ...(options.externalTools({

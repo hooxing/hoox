@@ -24,3 +24,4 @@ export {
   UserAppFeatureSettingsError,
 } from "../pg-user-app-features.js";
 export { PgUserAppRepository, UserAppSettingsError } from "../pg-user-app.js";
+export { PgAdminWebToolsConfigurationRepository } from "../pg-web-tools-configuration.js";

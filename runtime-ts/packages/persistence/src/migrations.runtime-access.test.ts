@@ -24,6 +24,7 @@ const v81 = m(81, "scheduler_retention_directory");
 const v82 = m(82, "scheduler_retention_heartbeats");
 const v83 = m(83, "drop_orphan_resource_and_delivery_tables");
 const v84 = m(84, "model_provider_protocols");
+const v85 = m(85, "web_tools_configuration");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -61,6 +62,7 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["删除孤表后重复部署只校验 ACL", { migrations: [v82, v83], pending: [] }, "verify"],
     ["多协议约束升级不重绑既有 ACL", { migrations: [v83, v84], pending: [v84] }, "verify"],
     ["多协议约束重复部署只校验 ACL", { migrations: [v83, v84], pending: [] }, "verify"],
+    ["新增网页配置时只校验新配置与既有 ACL", { migrations: [v84, v85], pending: [v85] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

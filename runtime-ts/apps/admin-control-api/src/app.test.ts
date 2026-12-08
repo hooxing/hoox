@@ -14,6 +14,7 @@ import {
   withTenantTransaction,
 } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { WebProviderClient } from "@hoox/tool-router";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
@@ -262,6 +263,7 @@ function fixture(
   teamCreatorDirectory?: AdminControlApiDependencies["teamCreatorDirectory"],
   userAppFeatures?: AdminControlApiDependencies["userAppFeatures"],
   isolated = false,
+  webTools?: AdminControlApiDependencies["webTools"],
 ) {
   const auth: AuthContextResolver = {
     resolve: vi.fn(async (input) =>
@@ -420,6 +422,7 @@ function fixture(
   const dependencies: AdminControlApiDependencies = {
     ...(branding === undefined ? {} : { branding }),
     ...(sandbox === undefined ? {} : { sandbox }),
+    ...(webTools === undefined ? {} : { webTools }),
     ...(agents === undefined ? {} : { agents }),
     ...(independentEvaluations === undefined ? {} : { independentEvaluations }),
     ...(teamCreatorDirectory === undefined ? {} : { teamCreatorDirectory }),
@@ -442,6 +445,91 @@ function fixture(
 }
 
 describe("后台控制 API", () => {
+  it("网页配置仅管理员可读写，连接测试返回脱敏真实上游错误且不保存密钥", async () => {
+    const path = "/v1/admin/control/web-tools";
+    const role = vi.fn().mockResolvedValue("operator");
+    const config = {
+      enabled: true,
+      searchProvider: "deepseek" as const,
+      fetchProvider: null,
+      defaultResultCount: 5,
+      configuredProviders: { deepseek: true, baidu: false, tavily: false },
+    };
+    const repository = {
+      get: vi.fn(async () => ({ ...config, credentials: "内部字段" })),
+      save: vi.fn(async () => config),
+      resolveKey: vi.fn(async () => undefined),
+    };
+    const key = "placeholder-unsaved-web-key";
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ error: { message: `Invalid ${key}` } }, { status: 401 }));
+    const { app } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      { resolveRole: role },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+      { repository, client: new WebProviderClient(send) },
+    );
+    const headers = { authorization: "Bearer hoox_session_fixture" };
+    try {
+      expect((await app.inject({ url: path })).statusCode).toBe(401);
+      expect((await app.inject({ url: path, headers })).statusCode).toBe(403);
+      role.mockResolvedValue("admin");
+      expect(
+        (await app.inject({ url: path, headers: { authorization: "Bearer admin_config_token" } }))
+          .statusCode,
+      ).toBe(403);
+      const settings = await app.inject({ url: path, headers });
+      expect(settings.statusCode).toBe(200);
+      expect(settings.json().data).toEqual(config);
+      const body = {
+        enabled: true,
+        searchProvider: "deepseek",
+        fetchProvider: null,
+        apiKeys: { deepseek: key },
+      };
+      const saved = await app.inject({ method: "PUT", url: path, headers, payload: body });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json().data).toEqual(config);
+      expect(saved.body.includes(key)).toBe(false);
+      expect(repository.save).toHaveBeenCalledOnce();
+      const invalid = await app.inject({
+        method: "PUT",
+        url: path,
+        headers,
+        payload: { ...body, fetchProvider: "baidu" },
+      });
+      expect(invalid.statusCode).toBe(400);
+      const payload = { provider: "deepseek", operation: "search" };
+      const missing = await app.inject({ method: "POST", url: `${path}/test`, headers, payload });
+      expect(missing.json().data).toMatchObject({ ok: false, code: "KEY_MISSING" });
+      const test = await app.inject({
+        method: "POST",
+        url: `${path}/test`,
+        headers,
+        payload: { ...payload, apiKey: key },
+      });
+      expect(test.statusCode).toBe(200);
+      expect(test.json().data).toMatchObject({
+        ok: false,
+        code: "UPSTREAM_HTTP",
+        upstreamStatus: 401,
+        message: "网页服务返回 HTTP 401：Invalid [已隐藏]",
+      });
+      expect(test.body.includes(key)).toBe(false);
+      expect(repository.save).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("用户端功能设置对操作员开放，保存验证代数、完整开关和仅布尔的发信状态", async () => {
     const setting = {
       generation: 7,

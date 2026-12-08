@@ -18,6 +18,7 @@
 | 文档 | 什么时候阅读 | 回答的问题 |
 | --- | --- | --- |
 | [配置参考](configuration.md) | 配置 API、Worker、Scheduler、Admin API、存储、模型、OTel 或 Sandbox 时 | 环境变量分组、默认值、秘密分片矩阵、后台沙箱配置与腾讯云 AGS 参数 |
+| [网页工具](web-tools.md) | 配置平台网页搜索和抓取时 | 供应商、后台 API、Agent 选择、抓取限制与手动验证 |
 | [Agent 配置文件](agent-configuration.md) | 在后台或自动化流程导入/导出 Agent YAML 时 | YAML v1 字段约束、引用校验、dry-run 与后台导入导出接口 |
 | [`hoox` 命令行](cli.md) | 在终端或 CI 校验、推送草稿或拉取 Agent 配置时 | 后台访问令牌（`hoox_at_`）、`validate`/`push`/`pull` 参数、JSON 输出与退出码 |
 | [品牌设置](branding.md) | 定制白标工作台外观或调用品牌接口时 | `BrandConfiguration` 字段限制、公开/管理 HTTP 接口、开源署名与用户端功能开关关系 |

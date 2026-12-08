@@ -57,6 +57,7 @@ import {
   PgRunCompactionSettingsRepository,
   PgRunDispatchOutbox,
   PgRuntimeRolloutRepository,
+  PgRuntimeWebToolsConfigurationRepository,
   PgScheduledTaskDueConsumer,
   PgScheduledTaskRepository,
   PgThreadContextCompactionRepository,
@@ -64,11 +65,11 @@ import {
   PgThreadSandboxSessionLifecycle,
   PgWorkerDispatchWakeListener,
   PgWorkerTenantAssignments,
-  WORKER_DISPATCH_POLL_INTERVAL_BOUNDS,
   PgWorkspaceCandidateHandoff,
   PgWorkspaceManifestRepository,
   PgWorkspaceStableBlobAccess,
   ThreadContextBodyPersistence,
+  WORKER_DISPATCH_POLL_INTERVAL_BOUNDS,
 } from "@hoox/persistence/run-execution";
 import {
   BlobSkillContentStore,
@@ -92,7 +93,6 @@ import {
   probeModelProvider,
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
-import type { ModelProviderProtocol } from "@hoox/protocol";
 import {
   assertProductionHasNoDevelopmentIdentity,
   assertProductionInheritedEnvironment,
@@ -114,6 +114,7 @@ import {
   tencentAgsCredentialEnvironmentFields,
   urlEnvironmentField,
 } from "@hoox/process-runtime";
+import type { ModelProviderProtocol } from "@hoox/protocol";
 
 import {
   CubeTenantResourceVolume,
@@ -123,7 +124,7 @@ import {
 } from "@hoox/sandbox";
 import { SkillRuntimeService } from "@hoox/skill";
 import { ModelThreadTitleGenerator, ThreadTitleGenerationConsumer } from "@hoox/thread-title";
-import { DeliverFileToolRouterFactory } from "@hoox/tool-router";
+import { DeliverFileToolRouterFactory, WebToolRuntime } from "@hoox/tool-router";
 import type { InternalTrajectoryDiagnosticRecord } from "@hoox/trajectory";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
@@ -1286,6 +1287,12 @@ async function assembleWorkerRuntime(
           tenantId: scope.tenantId,
           threadId: scope.threadId,
         }),
+      new WebToolRuntime(
+        new PgRuntimeWebToolsConfigurationRepository(
+          pool,
+          new ModelProviderCredentialCipher(configuration.model.credentialEncryptionKey),
+        ),
+      ),
     );
     const runtimeConfigurations = new PgRuntimeControlConfigurationRepository(
       pool,

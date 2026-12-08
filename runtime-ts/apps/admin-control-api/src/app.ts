@@ -12,9 +12,11 @@ import {
   type ModelProviderConfiguration,
   RunExplorerError,
   type SandboxControlServicePort,
+  redactProbeMessage,
 } from "@hoox/admin-control";
 import { DomainError, digestCanonical } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
+import type { PgAdminWebToolsConfigurationRepository } from "@hoox/persistence/admin";
 import {
   AdminAccessTokenQuotaError,
   type AdminAccessTokenScope,
@@ -35,7 +37,6 @@ import {
   FASTIFY_LOG_REDACT_PATHS,
 } from "@hoox/process-runtime";
 import {
-  createSuccessEnvelope,
   AdminControlOverviewSuccessEnvelopeSchema,
   AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
   AdminUserAppSuccessEnvelopeSchema,
@@ -47,6 +48,7 @@ import {
   type ControlRevisionPath,
   ControlRevisionPathSchema,
   createErrorEnvelope,
+  createSuccessEnvelope,
   type DiscoverModelProviderModelsRequest,
   DiscoverModelProviderModelsRequestSchema,
   DiscoverModelProviderModelsSuccessEnvelopeSchema,
@@ -93,19 +95,26 @@ import {
   SaveUserAppFeatureSettingsRequestSchema,
   type SaveUserAppRequest,
   SaveUserAppRequestSchema,
+  type SaveWebToolsConfiguration,
+  SaveWebToolsConfigurationSchema,
   type TeamCreatorSearchQuery,
   TeamCreatorSearchQuerySchema,
   TeamCreatorSearchSuccessEnvelopeSchema,
+  type TestWebProvider,
+  TestWebProviderEnvelopeSchema,
+  TestWebProviderSchema,
   type UpdateIdentityAdminConfigurationRequest,
   UpdateIdentityAdminConfigurationRequestSchema,
   type UpdatePlatformUserStatusRequest,
   UpdatePlatformUserStatusRequestSchema,
+  WebToolsConfigurationEnvelopeSchema,
 } from "@hoox/protocol";
 import type { SkillPublicationService } from "@hoox/skill";
 import {
   registerSkillAdminApiRoutes,
   type SkillAdminApiRouteDependencies,
 } from "@hoox/skill-admin-api";
+import { type WebProviderClient, WebToolError } from "@hoox/tool-router";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -175,6 +184,13 @@ export interface AdminControlApiDependencies {
   readonly controlAccess?: {
     resolveRole(userId: string): Promise<string | undefined>;
     resolveActor?(userId: string): Promise<{ readonly displayName: string } | undefined>;
+  };
+  readonly webTools?: {
+    readonly repository: Pick<
+      PgAdminWebToolsConfigurationRepository,
+      "get" | "save" | "resolveKey"
+    >;
+    readonly client: Pick<WebProviderClient, "search" | "extract">;
   };
   readonly demoReleaseId?: string;
   readonly accessTokens?: PgAdminAccessTokenRepository;
@@ -307,6 +323,62 @@ export function createAdminControlApiApp(
       });
     },
   );
+  if (dependencies.webTools !== undefined) {
+    const { repository, client } = dependencies.webTools;
+    const path = "/v1/admin/control/web-tools";
+    const configurationResponse = responseSchemas(WebToolsConfigurationEnvelopeSchema);
+    app.get(path, { schema: { response: configurationResponse } }, async (request) =>
+      success(request, await repository.get(await requireAdministrator(request))),
+    );
+    app.put<{ Body: SaveWebToolsConfiguration }>(
+      path,
+      {
+        preValidation: async (request) => requireJson(request),
+        schema: { body: SaveWebToolsConfigurationSchema, response: configurationResponse },
+      },
+      async (request) =>
+        success(request, await repository.save(await requireAdministrator(request), request.body)),
+    );
+    app.post<{ Body: TestWebProvider }>(
+      `${path}/test`,
+      {
+        preValidation: async (request) => requireJson(request),
+        schema: {
+          body: TestWebProviderSchema,
+          response: responseSchemas(TestWebProviderEnvelopeSchema),
+        },
+      },
+      async (request) => {
+        const userId = await requireAdministrator(request);
+        const { provider, operation, apiKey } = request.body;
+        const key = apiKey ?? (await repository.resolveKey(userId, provider));
+        if (!key)
+          return success(request, {
+            ok: false,
+            code: "KEY_MISSING",
+            message: "请先提供此供应商的 API Key",
+          });
+        try {
+          if (operation === "search") await client.search(provider, key, "Example Domain IANA", 1);
+          else await client.extract(provider, key, "https://example.com/");
+          return success(request, { ok: true });
+        } catch (error) {
+          if (!(error instanceof WebToolError)) throw error;
+          const code = ["UPSTREAM_HTTP", "UPSTREAM_NETWORK", "UPSTREAM_TIMEOUT"].includes(
+            error.code,
+          )
+            ? error.code
+            : "INVALID_RESPONSE";
+          return success(request, {
+            ok: false,
+            code,
+            upstreamStatus: error.upstreamStatus,
+            message: redactProbeMessage(error.message, key, 500),
+          });
+        }
+      },
+    );
+  }
   if (dependencies.sandbox) {
     const sandbox = dependencies.sandbox;
     app.get(
@@ -801,7 +873,7 @@ export function createAdminControlApiApp(
         },
       },
       async (request) => {
-        await requireTokenAdministrator(request);
+        await requireAdministrator(request);
         return success(request, await dependencies.accessTokens?.list(request.query));
       },
     );
@@ -824,7 +896,7 @@ export function createAdminControlApiApp(
         },
       },
       async (request, reply) => {
-        const creator = await requireTokenAdministrator(request);
+        const creator = await requireAdministrator(request);
         try {
           const created = await dependencies.accessTokens?.create(creator, request.body);
           return reply.code(201).send(success(request, created));
@@ -839,7 +911,7 @@ export function createAdminControlApiApp(
       "/v1/admin/control/access-tokens/:tokenId",
       { schema: { params: Type.Object({ tokenId: Type.String({ format: "uuid" }) }, strict) } },
       async (request) => {
-        await requireTokenAdministrator(request);
+        await requireAdministrator(request);
         const revoked = await dependencies.accessTokens?.revoke(request.params.tokenId);
         if (!revoked) throw new AdminControlApiFailure("not_found");
         return success(request, { revoked: true });
@@ -853,7 +925,7 @@ export function createAdminControlApiApp(
     return principal.userId;
   }
 
-  async function requireTokenAdministrator(request: FastifyRequest): Promise<string> {
+  async function requireAdministrator(request: FastifyRequest): Promise<string> {
     const principal = await resolvePrincipal(request);
     if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
     const role = await dependencies.controlAccess?.resolveRole(principal.userId);
@@ -1184,6 +1256,8 @@ function validationMessage(
   if (kind !== "bad_request" || request.routeOptions.url?.startsWith(EXTERNAL_TOOL_ROUTE_PREFIX))
     return undefined;
   if (error instanceof AgentDefinitionValidationError) return error.message;
+  if (request.routeOptions.url === "/v1/admin/control/web-tools" && error instanceof TypeError)
+    return "网页工具配置无效；启用的网页服务须配置 API Key";
   if (request.url.startsWith("/v1/admin/control/agent-definitions")) {
     return "Agent 配置字段或当前状态不符合要求";
   }

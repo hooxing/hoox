@@ -24,5 +24,6 @@ export * from "./skill-admin.js";
 export * from "./team.js";
 export * from "./team-invitation.js";
 export * from "./tool-configuration.js";
-export * from "./webhook.js";
 export * from "./user-app.js";
+export * from "./web-tools.js";
+export * from "./webhook.js";

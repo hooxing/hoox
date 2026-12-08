@@ -35,7 +35,11 @@ import {
   type ToolCallingMode,
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
-import { normalizeRuntimeToolSelection, type RuntimeToolName } from "@hoox/protocol";
+import {
+  normalizeRuntimeToolSelection,
+  type RuntimeToolName,
+  WEB_TOOL_NAMES,
+} from "@hoox/protocol";
 import type {
   ClientToolAction,
   ExternalToolRuntimeSnapshot,
@@ -52,7 +56,7 @@ import {
   SkillRuntimeError,
   type SkillRuntimeService,
 } from "@hoox/skill";
-import type { DeliverFileToolRouterFactoryPort } from "@hoox/tool-router";
+import type { DeliverFileToolRouterFactoryPort, WebToolRuntime } from "@hoox/tool-router";
 import {
   AutomationUpdateArgumentError,
   type AutomationUpdateToolArguments,
@@ -253,6 +257,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     private readonly hasClientToolHistoryForThread?: (
       scope: Parameters<AgentSessionFactoryPort["create"]>[0]["scope"],
     ) => Promise<boolean>,
+    private readonly webToolRuntime?: WebToolRuntime,
   ) {
     this.enabledTools = normalizeRuntimeToolSelection(enabledTools);
     this.modelContext = modelContext ?? bindTrustedPiModelContextCapability(modelRuntime, model);
@@ -297,6 +302,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       this.telemetry,
       this.externalToolConfiguration,
       this.hasClientToolHistoryForThread,
+      this.webToolRuntime,
     );
   }
 
@@ -899,7 +905,23 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           executionMode?: "playground_mock",
         ) => Promise<unknown>)
       | undefined;
+    const webToolRuntime = this.webToolRuntime;
+    const selectedTools = input.agentSnapshot.content.tools;
+    const selectedWebTools = WEB_TOOL_NAMES.filter(
+      (name) =>
+        selectedTools.mode === "platform_default" || selectedTools.builtinTools.includes(name),
+    );
+    const enabledWebTools =
+      webToolRuntime === undefined ||
+      selectedWebTools.length === 0 ||
+      input.enabledToolNames !== undefined ||
+      input.agent?.agentKind === "subagent"
+        ? []
+        : (await webToolRuntime.available()).filter((name) => selectedWebTools.includes(name));
     const sessionMaterial = {
+      ...(webToolRuntime === undefined || enabledWebTools.length === 0
+        ? {}
+        : { webTools: { runtime: webToolRuntime, enabled: enabledWebTools } }),
       toolCallingMode: this.toolCallingMode,
       ...(this.enabledTools === undefined ? {} : { enabledTools: this.enabledTools }),
       preparePtcProgram: async (callId: string) => {

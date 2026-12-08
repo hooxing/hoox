@@ -62,6 +62,7 @@
     "lint": "biome lint .",
     "test": "corepack pnpm build && vitest run",
     "test:built": "vitest run",
+    "test:web-tools:real": "corepack pnpm --filter @hoox/tool-router... build && tsx runtime-ts/packages/tool-router/src/web/web-smoke.ts",
     "test:cube:real": "corepack pnpm --filter @cubesandbox/sdk build && tsx runtime-ts/packages/sandbox/src/real-smoke.ts",
     "test:tencent-ags:real": "node --env-file-if-exists=.env --import tsx runtime-ts/packages/sandbox/src/e2b-real-smoke.ts --tencent-ags",
     "test:e2b:real": "tsx runtime-ts/packages/sandbox/src/e2b-real-smoke.ts",

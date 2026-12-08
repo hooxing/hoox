@@ -89,6 +89,41 @@ describe("网页供应商协议", () => {
     ]);
   });
 
+  it("将抽取目标域名无法解析与 Tavily 目标 404 区分于供应商故障", async () => {
+    const dnsClient = new WebProviderClient(vi.fn<typeof fetch>(), async () => {
+      throw Object.assign(new Error("dns"), { code: "ENOTFOUND" });
+    });
+    await expect(dnsClient.extract("deepseek", key, result.url)).rejects.toMatchObject({
+      code: "TARGET_NETWORK",
+      message: "无法访问该网址：域名解析失败",
+    });
+
+    const deepseek404 = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ error: { message: "Not Found" } }, { status: 404 }));
+    await expect(
+      new WebProviderClient(deepseek404, resolve).extract("deepseek", key, result.url),
+    ).rejects.toMatchObject({
+      code: "TARGET_HTTP",
+      message: "目标网页不存在或不可用（HTTP 404）",
+      upstreamStatus: 404,
+    });
+
+    const send = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        results: [],
+        failed_results: [{ url: result.url, error: "HTTP 404 Not Found" }],
+      }),
+    );
+    await expect(
+      new WebProviderClient(send, resolve).extract("tavily", key, result.url),
+    ).rejects.toMatchObject({
+      code: "TARGET_HTTP",
+      message: "目标网页不存在或不可用（HTTP 404）",
+      upstreamStatus: 404,
+    });
+  });
+
   it("HTTP 失败、百度 HTTP 200 业务错误与 Tavily 单条失败均不误报成功", async () => {
     const send = vi
       .fn<typeof fetch>()

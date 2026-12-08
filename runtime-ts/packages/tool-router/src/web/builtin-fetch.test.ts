@@ -77,6 +77,24 @@ describe("内置网页获取", () => {
     expect(page.markdown).not.toMatch(/track\.png|javascript:|不可执行/u);
   });
 
+  it("将目标网页 HTTP 与 DNS 故障明确标记为目标问题", async () => {
+    const resolve = async () => publicIP;
+    const open = vi.fn(async () => incoming(404, { "content-type": "text/plain" }));
+    await expect(fetchPublicPage(url, undefined, { resolve, open })).rejects.toMatchObject({
+      code: "TARGET_HTTP",
+      message: "目标网页不存在或不可用（HTTP 404）",
+      upstreamStatus: 404,
+    });
+    await expect(
+      fetchPublicPage(url, undefined, {
+        resolve: async () => {
+          throw Object.assign(new Error("dns"), { code: "ENOTFOUND" });
+        },
+        open,
+      }),
+    ).rejects.toMatchObject({ code: "TARGET_NETWORK", message: "无法访问该网址：域名解析失败" });
+  });
+
   it("流式大小限制、重定向上限与取消在返回正文前生效", async () => {
     const resolve = async () => publicIP;
     const open = vi

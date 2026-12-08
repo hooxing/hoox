@@ -1,7 +1,12 @@
 import { WEB_MAX_RESULT_COUNT, type WebFetchProvider, type WebProvider } from "@hoox/protocol";
 import type { WebPage } from "./builtin-fetch.js";
 import { parsePublicUrl, resolvePublicAddress } from "./public-url.js";
-import { projectWebFailure, WebToolError } from "./web-errors.js";
+import {
+  projectWebFailure,
+  targetHttpFailure,
+  targetNetworkFailure,
+  WebToolError,
+} from "./web-errors.js";
 
 const SEARCH = {
   deepseek: "https://api.deepseek.com/v1/tools/search",
@@ -153,7 +158,12 @@ export class WebProviderClient {
     try {
       const url = parsePublicUrl(input);
       // 服务端只向供应商发送 URL；抓取目的地和重定向仍由供应商控制，Hoox 不直接跟随。
-      await this.resolveAddress(url, signal);
+      try {
+        await this.resolveAddress(url, signal);
+      } catch (error) {
+        if (error instanceof WebToolError || signal.aborted) throw projectWebFailure(error, signal);
+        throw targetNetworkFailure(error);
+      }
       const response = await this.post(
         FETCH[provider],
         key,
@@ -174,7 +184,11 @@ export class WebProviderClient {
         const failure = Array.isArray(response.failed_results)
           ? record(response.failed_results[0])
           : {};
-        if (typeof failure.error === "string") throw rejected(200, { message: failure.error }, key);
+        if (typeof failure.error === "string") {
+          const status = /\b404\b|not found/iu.test(failure.error) ? 404 : undefined;
+          if (status !== undefined) throw targetHttpFailure(status);
+          throw rejected(200, { message: failure.error }, key);
+        }
         invalidResponse();
       }
       const sourceUrl = parsePublicUrl(redact(text(result.url) || url.href, key)).href;
@@ -200,6 +214,8 @@ export class WebProviderClient {
         signal,
       });
       const payload = record(await responseJson(response));
+      if (url === FETCH.deepseek && response.status === 404)
+        throw targetHttpFailure(response.status);
       const { error_code: baiduErrorCode, error_msg: baiduErrorMessage } = payload;
       if (
         url === SEARCH.baidu &&

@@ -150,10 +150,10 @@ function tagged(type: string, value?: string): InternalTrajectoryValue {
 }
 
 const secretProperty =
-  /(?:authorization|proxy-authorization|cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|credential|webhook[-_]?(?:key|secret))/iu;
+  /(?:authorization|proxy-authorization|cookie|api[-_]?key|(?:access|refresh|client|session|id)[-_]?token|token(?!s$)|secret|password|credential|webhook[-_]?(?:key|secret))/iu;
 
 const credentialSuffix =
-  "(?:authorization|cookie|api[-_]?key|token|secret|password|credential|webhook[-_]?key)";
+  "(?:authorization|cookie|api[-_]?key|token(?!s)|secret|password|credential|webhook[-_]?key)";
 
 const quotedValue = String.raw`(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`;
 const serializedCredential = new RegExp(
@@ -179,7 +179,7 @@ const secretTextPatterns = [
     "giu",
   ),
   new RegExp(
-    String.raw`(\B(?:-H|-u|--header\b|--user\b|--(?:api[-_]?key|token|secret|password|credential)\b)[= \t]*)${shellArgument}`,
+    String.raw`(\B(?:-H|-u|--header\b|--user\b|--(?:api[-_]?key|token(?!s)|secret|password|credential)\b)[= \t]*)${shellArgument}`,
     "giu",
   ),
   /(\b(?:bearer|basic|token)[ \t]+)[^\s,"'`;]+/giu,

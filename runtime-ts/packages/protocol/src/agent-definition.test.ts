@@ -137,4 +137,13 @@ describe("AgentDefinition 协议 Schema", () => {
       }),
     ).toBe(false);
   });
+  it("沙箱浏览器开关归属 sandbox 分区并校验布尔类型", () => {
+    const enabled = { ...content, browserEnabled: true };
+    expect(Value.Check(AgentRevisionContentSchema, enabled)).toBe(true);
+    expect(Value.Check(AgentRevisionContentSchema, { ...content, browserEnabled: "true" })).toBe(
+      false,
+    );
+    expect(agentRevisionChangedFields(enabled, content)).toEqual(["browserEnabled"]);
+    expect(agentRevisionChangedSections(enabled, content)).toEqual(["sandbox"]);
+  });
 });

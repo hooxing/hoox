@@ -8,9 +8,23 @@ const Provider = Type.Union([
   Type.Literal("e2b"),
   Type.Literal("tencent-ags"),
 ]);
+const SandboxBrowserProbeSchema = Type.Object(
+  {
+    ready: Type.Boolean(),
+    memoryMb: Type.Optional(Type.Integer({ minimum: 0, maximum: 1048576 })),
+    failureCode: Type.Optional(
+      Type.Union([
+        Type.Literal("BROWSER_MEMORY_INSUFFICIENT"),
+        Type.Literal("BROWSER_RUNTIME_UNAVAILABLE"),
+      ]),
+    ),
+  },
+  strict,
+);
 export const SandboxPolicyDtoSchema = Type.Object(
   {
     templateId: Type.String({ minLength: 1, maxLength: 255 }),
+    browserTemplateId: Type.Optional(Type.String({ minLength: 1, maxLength: 255 })),
     sessionTtlSeconds: Type.Integer({ minimum: 1, maximum: 86400 }),
     operationTimeoutMs: Type.Integer({ minimum: 1000, maximum: 600000 }),
     lifecycleTimeoutMs: Type.Integer({ minimum: 1000, maximum: 90000 }),
@@ -49,6 +63,7 @@ export const SandboxProfileRevisionDtoSchema = Type.Object(
       Type.Literal("healthy"),
       Type.Literal("failed"),
     ]),
+    browserProbe: Type.Optional(SandboxBrowserProbeSchema),
   },
   strict,
 );
@@ -95,7 +110,11 @@ export const SandboxProfilePathSchema = Type.Object(
   strict,
 );
 export const SandboxProbeResultDtoSchema = Type.Object(
-  { healthy: Type.Boolean(), durationMs: Type.Integer({ minimum: 0, maximum: 3600000 }) },
+  {
+    healthy: Type.Boolean(),
+    durationMs: Type.Integer({ minimum: 0, maximum: 3600000 }),
+    browserProbe: Type.Optional(SandboxBrowserProbeSchema),
+  },
   strict,
 );
 export const SandboxControlSuccessSchema = successEnvelopeSchema(SandboxControlDtoSchema);

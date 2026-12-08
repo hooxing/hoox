@@ -1,5 +1,6 @@
 import { type AgentRevisionContent, sha256Digest } from "@hoox/domain";
 import { type RunAgentSnapshot, verifyRunAgentContent } from "@hoox/run-contracts";
+import { BUILTIN_BROWSER_SKILL_NAME } from "@hoox/skill";
 import type { PoolClient } from "pg";
 import { PersistenceError } from "./errors.js";
 import { UserAppSettingsError } from "./pg-user-app.js";
@@ -99,6 +100,7 @@ async function finalizeSkillSnapshot(
     ...input,
     agentSkillVersions: snapshot.content.skillVersions,
     includeTenantSkills: snapshot.content.includeTenantSkills,
+    builtinSkillNames: snapshot.content.browserEnabled === true ? [BUILTIN_BROWSER_SKILL_NAME] : [],
   });
   return snapshot;
 }

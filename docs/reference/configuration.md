@@ -180,9 +180,9 @@ corepack pnpm config:check:production
 
 空安装无需填写 `SANDBOX_*`、`CUBESANDBOX_*`、`E2B_*` 或 `TENCENT_AGS_*`。Worker/Scheduler 常驻等待，模型与沙箱配置可用后自动处理新任务；配置进度显示的是后台保存状态，不替代实际依赖探针。仅启用 E2B 或 AGS 时不要求 Cube URL 和模板。
 
-后台“沙箱服务”支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、模板和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
+后台“沙箱服务”支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
 
-管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
+管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱；配置了 `browserTemplateId` 时还会实测沙箱内存 ≥ 2048 MiB（2 GiB）并验证 `agent-browser` 与无界面 Chromium 可正常启动。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 
 Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 
@@ -195,6 +195,7 @@ Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_C
 | `TENCENT_AGS_API_KEY` | Worker、Scheduler | 启用 AGS 时必填，不回退 E2B 凭据 |
 | `TENCENT_AGS_DOMAIN` | Worker、Scheduler | 启用 AGS 时必填，仅域名，不含协议或路径 |
 | `TENCENT_AGS_TEMPLATE_ID` | Worker | 启用 AGS 时必填，对应腾讯云沙箱工具名或受支持标识 |
+| `TENCENT_AGS_BROWSER_TEMPLATE_ID` | Worker | 可选；启用浏览器能力的 Agent 所用浏览器版模板（内存 ≥ 2 GiB，如 `hoox-office-browser`） |
 | `TENCENT_AGS_SESSION_TTL_SECONDS` | Worker | 1–86400，默认 3600；有效上限还受腾讯云账号与工具限制 |
 
 AGS 采用到期销毁与主动暂停策略；部署前须执行 `corepack pnpm test:tencent-ags:real` 并在目标环境完成真实任务验证。仅启用 AGS 时不会要求、装配或探测 Cube 网关。

@@ -5,6 +5,8 @@ import {
   normalizeSandboxProviderProfile,
   normalizeSandboxRoutingConfiguration,
   type ResolvedSandboxProfile,
+  type SandboxBrowserProbeFailureCode,
+  type SandboxBrowserProbeSummary,
   type SandboxControlConfiguration,
   type SandboxProviderProfile,
   type SandboxProviderProfileRevision,
@@ -26,6 +28,9 @@ interface ProfileRow {
   credential: EncryptedModelProviderCredential | null;
   created_at: Date;
   healthy?: boolean | null;
+  browser_ready?: boolean | null;
+  browser_memory_mb?: number | null;
+  failure_code?: SandboxBrowserProbeFailureCode | null;
 }
 
 export async function readSessionSandboxPolicy(
@@ -46,15 +51,44 @@ export async function readSessionSandboxPolicy(
     : normalizeSandboxProviderProfile(configuration).policy;
 }
 
+function validBrowserFailureCode(value: unknown): SandboxBrowserProbeFailureCode | undefined {
+  return value === "BROWSER_MEMORY_INSUFFICIENT" || value === "BROWSER_RUNTIME_UNAVAILABLE"
+    ? value
+    : undefined;
+}
+
+function validBrowserMemoryMb(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1048576
+    ? value
+    : undefined;
+}
+
 function publicProfile(row: ProfileRow): SandboxProviderProfileRevision {
+  const configuration = normalizeSandboxProviderProfile({
+    ...row.configuration,
+    credentialConfigured: row.credential !== null,
+  });
+  const memoryMb =
+    row.browser_memory_mb == null ? undefined : validBrowserMemoryMb(Number(row.browser_memory_mb));
+  const failureCode = validBrowserFailureCode(row.failure_code);
+  const browserProbe: SandboxBrowserProbeSummary | undefined =
+    row.healthy != null &&
+    (configuration.policy.browserTemplateId !== undefined ||
+      row.browser_ready === true ||
+      memoryMb !== undefined ||
+      failureCode !== undefined)
+      ? Object.freeze({
+          ready: row.healthy === true && row.browser_ready === true,
+          ...(memoryMb === undefined ? {} : { memoryMb }),
+          ...(failureCode === undefined ? {} : { failureCode }),
+        })
+      : undefined;
   return {
     revision: Number(row.revision),
-    configuration: normalizeSandboxProviderProfile({
-      ...row.configuration,
-      credentialConfigured: row.credential !== null,
-    }),
+    configuration,
     createdAt: row.created_at.toISOString(),
     probeStatus: row.healthy == null ? "untested" : row.healthy ? "healthy" : "failed",
+    ...(browserProbe === undefined ? {} : { browserProbe }),
   };
 }
 
@@ -117,8 +151,8 @@ export class PgSandboxControlRepository {
       const row = head.rows[0];
       if (!row) throw new Error("沙箱配置游标缺失");
       const profiles =
-        await client.query<ProfileRow>(`SELECT profile.*,probe.healthy FROM sandbox_provider_profiles profile
-        LEFT JOIN LATERAL(SELECT healthy FROM sandbox_profile_probes WHERE provider_key=profile.provider_key AND profile_revision=profile.revision ORDER BY created_at DESC,probe_id DESC LIMIT 1) probe ON true
+        await client.query<ProfileRow>(`SELECT profile.*,probe.healthy,probe.browser_ready,probe.browser_memory_mb,probe.failure_code FROM sandbox_provider_profiles profile
+        LEFT JOIN LATERAL(SELECT healthy,browser_ready,browser_memory_mb,failure_code FROM sandbox_profile_probes WHERE provider_key=profile.provider_key AND profile_revision=profile.revision ORDER BY created_at DESC,probe_id DESC LIMIT 1) probe ON true
         ORDER BY profile.provider_key,profile.revision DESC`);
       return {
         generation: Number(row.generation),
@@ -216,8 +250,20 @@ export class PgSandboxControlRepository {
     userId: string,
     providerKey: ManagedSandboxProviderKey,
     revision: number,
-    probe: (configuration: SandboxProviderProfile, apiKey: string | undefined) => Promise<void>,
-  ): Promise<{ healthy: boolean; durationMs: number }> {
+    probe: (
+      configuration: SandboxProviderProfile,
+      apiKey: string | undefined,
+    ) => Promise<void | {
+      readonly healthy?: boolean;
+      readonly browserReady?: boolean;
+      readonly browserMemoryMb?: number;
+      readonly failureCode?: SandboxBrowserProbeFailureCode;
+    }>,
+  ): Promise<{
+    readonly healthy: boolean;
+    readonly durationMs: number;
+    readonly browserProbe?: SandboxBrowserProbeSummary;
+  }> {
     const row = await this.asActor(userId, true, async (client) => {
       const result = await client.query<ProfileRow>(
         "SELECT * FROM sandbox_provider_profiles WHERE provider_key=$1 AND revision=$2",
@@ -227,28 +273,65 @@ export class PgSandboxControlRepository {
       return result.rows[0];
     });
     const started = Date.now();
+    const configuration = publicProfile(row).configuration;
     let healthy = false;
+    let browserReady = false;
+    let browserMemoryMb: number | undefined;
+    let failureCode: SandboxBrowserProbeFailureCode | undefined;
     try {
-      await probe(
-        publicProfile(row).configuration,
+      const outcome = await probe(
+        configuration,
         row.credential === null
           ? undefined
           : this.cipher.decrypt(`sandbox:${providerKey}`, row.credential),
       );
-      healthy = true;
-    } catch {
-      /* 厂商异常可能包含请求凭据，控制面只保留成功状态与耗时。 */
+      healthy = outcome?.healthy ?? true;
+      browserReady = healthy && outcome?.browserReady === true;
+      browserMemoryMb = validBrowserMemoryMb(outcome?.browserMemoryMb);
+      failureCode = healthy ? undefined : validBrowserFailureCode(outcome?.failureCode);
+    } catch (error) {
+      /* 厂商异常可能包含请求凭据，控制面只保留受控枚举失败码与安全数值指标。 */
+      if (typeof error === "object" && error !== null) {
+        failureCode = validBrowserFailureCode((error as { readonly code?: unknown }).code);
+        browserMemoryMb = validBrowserMemoryMb(
+          (error as { readonly browserMemoryMb?: unknown }).browserMemoryMb,
+        );
+      }
     }
     const durationMs = Math.min(3600000, Date.now() - started);
     await this.asActor(userId, true, async (client) => {
       const generation = await this.lockGeneration(client);
       await client.query(
-        "INSERT INTO sandbox_profile_probes(probe_id,provider_key,profile_revision,healthy,duration_ms,actor_user_id) VALUES($1,$2,$3,$4,$5,$6)",
-        [randomUUID(), providerKey, revision, healthy, durationMs, userId],
+        "INSERT INTO sandbox_profile_probes(probe_id,provider_key,profile_revision,healthy,duration_ms,actor_user_id,browser_ready,browser_memory_mb,failure_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        [
+          randomUUID(),
+          providerKey,
+          revision,
+          healthy,
+          durationMs,
+          userId,
+          browserReady,
+          browserMemoryMb ?? null,
+          failureCode ?? null,
+        ],
       );
       await this.audit(client, userId, generation, "probe", revision, providerKey);
     });
-    return { healthy, durationMs };
+    const browserProbe: SandboxBrowserProbeSummary | undefined =
+      configuration.policy.browserTemplateId !== undefined ||
+      browserReady ||
+      failureCode !== undefined
+        ? Object.freeze({
+            ready: browserReady,
+            ...(browserMemoryMb === undefined ? {} : { memoryMb: browserMemoryMb }),
+            ...(failureCode === undefined ? {} : { failureCode }),
+          })
+        : undefined;
+    return {
+      healthy,
+      durationMs,
+      ...(browserProbe === undefined ? {} : { browserProbe }),
+    };
   }
 
   private async lockGeneration(client: PoolClient, expected?: number): Promise<number> {

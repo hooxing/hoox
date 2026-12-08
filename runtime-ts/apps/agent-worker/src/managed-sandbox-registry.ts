@@ -28,6 +28,7 @@ export function createManagedSandboxRegistry(
       policy.lifecycleTimeoutMs,
       materializer,
       createCubeVolume?.({ apiUrl: endpoint, apiKey: profile.apiKey ?? null }),
+      policy.browserTemplateId,
     );
   }
   if (!profile.apiKey) throw new Error("托管沙箱凭据缺失");
@@ -43,6 +44,7 @@ export function createManagedSandboxRegistry(
         policy.sessionTtlSeconds,
         policy.lifecycleTimeoutMs,
         materializer,
+        policy.browserTemplateId,
       )
     : new TencentAgsSandboxSessionRegistry(
         options,
@@ -50,5 +52,6 @@ export function createManagedSandboxRegistry(
         policy.sessionTtlSeconds,
         policy.lifecycleTimeoutMs,
         materializer,
+        policy.browserTemplateId,
       );
 }

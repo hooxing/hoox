@@ -52,6 +52,7 @@ export async function readRunSkillSnapshotForExecution(
   tenantId: string,
   runId: string,
   tenantSkillsEnabled?: boolean,
+  allowedExplicitNames?: readonly string[],
 ): Promise<{ readonly skills: RunSkillSnapshot; readonly explicitSkillDisabled?: true }> {
   const snapshotResult = await client.query<{
     readonly snapshot_digest: string;
@@ -117,12 +118,15 @@ export async function readRunSkillSnapshotForExecution(
     (tenantSkillsEnabled ?? (await readSkillCenterGate(client, true)))
   )
     return { skills: snapshot };
-  assertRunSkillSnapshot(snapshot);
+  assertRunSkillSnapshot(snapshot, {
+    ...(allowedExplicitNames === undefined ? {} : { allowedExplicitNames }),
+  });
   const agentOnly = Object.freeze(snapshot.items.filter(({ source }) => source === "agent"));
   const explicit = snapshot.explicitInvocation;
   const explicitSkillDisabled =
     explicit !== undefined &&
-    !agentOnly.some(({ invocationName }) => invocationName === explicit.invocationName);
+    !agentOnly.some(({ invocationName }) => invocationName === explicit.invocationName) &&
+    !(allowedExplicitNames?.includes(explicit.invocationName) ?? false);
   const active = {
     items: agentOnly,
     ...(explicit === undefined || explicitSkillDisabled ? {} : { explicitInvocation: explicit }),
@@ -143,6 +147,7 @@ export async function createRunSkillSnapshot(
     readonly explicitInvocation?: ExplicitSkillInvocation;
     readonly includeTenantSkills?: boolean;
     readonly agentSkillVersions?: readonly { readonly skillId: string; readonly version: string }[];
+    readonly builtinSkillNames?: readonly string[];
   },
 ): Promise<void> {
   const agentVersions = input.agentSkillVersions ?? [];
@@ -200,16 +205,18 @@ export async function createRunSkillSnapshot(
       throw new AgentSkillSnapshotUnavailableError();
     throw error;
   }
+  const builtinSkillNames = input.builtinSkillNames ?? [];
   if (
     wantsTenantSkills &&
     !tenantSkillsEnabled &&
     input.explicitInvocation &&
     !rows.some(
       ({ invocation_name }) => invocation_name === input.explicitInvocation?.invocationName,
-    )
+    ) &&
+    !builtinSkillNames.includes(input.explicitInvocation.invocationName)
   )
     throw new UserAppFeatureDisabledError("skillCenter");
-  const snapshotDigest = snapshotDigestFor(rows, input.explicitInvocation);
+  const snapshotDigest = snapshotDigestFor(rows, input.explicitInvocation, builtinSkillNames);
   const inserted = await client.query(
     `INSERT INTO run_skill_snapshots(
        tenant_id,run_id,user_id,schema_version,snapshot_digest,
@@ -273,6 +280,7 @@ export async function createRunSkillSnapshot(
 function snapshotDigestFor(
   rows: readonly SnapshotRow[],
   explicitInvocation?: ExplicitSkillInvocation,
+  allowedExplicitNames?: readonly string[],
 ): string {
   const items = rows.map((row): RunSkillSnapshotItem => {
     const entrypointSize = Number(row.entrypoint_size_bytes);
@@ -304,7 +312,10 @@ function snapshotDigestFor(
   const content = { items, ...(explicitInvocation === undefined ? {} : { explicitInvocation }) };
   const digest = digestRunSkillSnapshot(content);
   try {
-    assertRunSkillSnapshot({ schemaVersion: 1, digest, ...content });
+    assertRunSkillSnapshot(
+      { schemaVersion: 1, digest, ...content },
+      allowedExplicitNames === undefined ? undefined : { allowedExplicitNames },
+    );
   } catch {
     throw new SkillSnapshotUnavailableError();
   }

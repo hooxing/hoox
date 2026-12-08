@@ -116,4 +116,24 @@ describe("后端沙箱配置", () => {
     expect(ags).toBeGreaterThan(7200);
     expect(ags).toBeLessThan(7800);
   });
+  it("规范化可选浏览器模板 ID 并拒绝空白或控制字符", () => {
+    const withBrowser = normalizeSandboxProviderProfile({
+      ...profile,
+      policy: { ...profile.policy, browserTemplateId: "hoox-browser-2g" },
+    });
+    expect(withBrowser.policy.browserTemplateId).toBe("hoox-browser-2g");
+    expect(normalizeSandboxProviderProfile(profile).policy).not.toHaveProperty("browserTemplateId");
+    expect(() =>
+      normalizeSandboxProviderProfile({
+        ...profile,
+        policy: { ...profile.policy, browserTemplateId: "  hoox-browser  " },
+      }),
+    ).toThrow();
+    expect(() =>
+      normalizeSandboxProviderProfile({
+        ...profile,
+        policy: { ...profile.policy, browserTemplateId: "" },
+      }),
+    ).toThrow();
+  });
 });

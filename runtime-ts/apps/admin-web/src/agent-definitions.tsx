@@ -188,6 +188,7 @@ type AgentDefinitionsPageProps = {
     | undefined;
   readonly onOpenUserAppSettings?: (() => void) | undefined;
   readonly onOpenWebTools?: (() => void) | undefined;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -226,6 +227,7 @@ function SessionAgentDefinitionsPage({
   onUpdateUserApp,
   onOpenUserAppSettings,
   onOpenWebTools,
+  onOpenSandboxSettings,
   onOpen,
   onBack,
   onOpenPlayground,
@@ -460,6 +462,7 @@ function SessionAgentDefinitionsPage({
     canManage,
     defaultHarnessPrompt,
     builtinToolLimit,
+    sandboxBrowserStatus,
     pinnedModelOptions,
     externalToolOptions,
     skillOptions,
@@ -484,6 +487,7 @@ function SessionAgentDefinitionsPage({
           defaultHarnessPrompt={defaultHarnessPrompt}
           defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
+          sandboxBrowserStatus={sandboxBrowserStatus}
           pinnedModelOptions={pinnedModelOptions}
           pinnedModelCatalog={pinnedModelCatalog}
           webToolsConfiguration={webToolsConfiguration}
@@ -494,6 +498,7 @@ function SessionAgentDefinitionsPage({
           onSkillPublished={() => {
             void refetchList({ cancelRefetch: false });
           }}
+          onOpenSandboxSettings={onOpenSandboxSettings}
           onOpen={onOpen}
           onBack={onBack}
         />
@@ -520,6 +525,7 @@ function SessionAgentDefinitionsPage({
           defaultHarnessPrompt={defaultHarnessPrompt}
           defaultModelSummary={defaultModelQuery.data}
           builtinToolLimit={builtinToolLimit}
+          sandboxBrowserStatus={sandboxBrowserStatus}
           pinnedModelOptions={pinnedModelOptions}
           pinnedModelCatalog={pinnedModelCatalog}
           webToolsConfiguration={webToolsConfiguration}
@@ -535,6 +541,7 @@ function SessionAgentDefinitionsPage({
           userAppSettings={userAppSettings}
           onUpdateUserApp={onUpdateUserApp}
           onOpenUserAppSettings={onOpenUserAppSettings}
+          onOpenSandboxSettings={onOpenSandboxSettings}
           listItems={items}
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
@@ -1135,6 +1142,7 @@ function CreateAgent({
   defaultHarnessPrompt,
   defaultModelSummary,
   builtinToolLimit,
+  sandboxBrowserStatus,
   pinnedModelOptions,
   pinnedModelCatalog,
   webToolsConfiguration,
@@ -1143,6 +1151,7 @@ function CreateAgent({
   skillOptions,
   skillApi,
   onSkillPublished,
+  onOpenSandboxSettings,
   onOpen,
   onBack,
 }: {
@@ -1155,6 +1164,7 @@ function CreateAgent({
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
+  readonly sandboxBrowserStatus?: AdminAgentDefinitionList["sandboxBrowserStatus"] | undefined;
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
@@ -1163,6 +1173,7 @@ function CreateAgent({
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly onSkillPublished?: (() => void) | undefined;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly onOpen: (id: string) => void;
   readonly onBack: () => void;
 }) {
@@ -1217,6 +1228,7 @@ function CreateAgent({
         defaultHarnessPrompt={defaultHarnessPrompt}
         defaultModelSummary={defaultModelSummary}
         builtinToolLimit={builtinToolLimit}
+        sandboxBrowserStatus={sandboxBrowserStatus}
         pinnedModelOptions={pinnedModelOptions}
         pinnedModelCatalog={pinnedModelCatalog}
         webToolsConfiguration={webToolsConfiguration}
@@ -1225,6 +1237,7 @@ function CreateAgent({
         skillOptions={skillOptions}
         skillApi={skillApi}
         onSkillPublished={onSkillPublished}
+        onOpenSandboxSettings={onOpenSandboxSettings}
         saving={create.isPending}
         writeDisabled={writeLocked}
         onCancel={onBack}
@@ -1347,6 +1360,7 @@ function AgentHistory({
   defaultHarnessPrompt,
   defaultModelSummary,
   builtinToolLimit,
+  sandboxBrowserStatus,
   pinnedModelOptions,
   pinnedModelCatalog,
   webToolsConfiguration,
@@ -1360,6 +1374,7 @@ function AgentHistory({
   userAppSettings,
   onUpdateUserApp,
   onOpenUserAppSettings,
+  onOpenSandboxSettings,
   listItems,
   onRevalidatePermissions,
   onBack,
@@ -1380,6 +1395,7 @@ function AgentHistory({
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
+  readonly sandboxBrowserStatus?: AdminAgentDefinitionList["sandboxBrowserStatus"] | undefined;
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
@@ -1397,6 +1413,7 @@ function AgentHistory({
     | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
     | undefined;
   readonly onOpenUserAppSettings?: (() => void) | undefined;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly listItems?: Readonly<AdminAgentDefinitionList["items"]> | undefined;
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
@@ -2485,7 +2502,7 @@ function AgentHistory({
               </div>
               <div className="agent-kpi-meta">
                 {resolvedOverviewRevision
-                  ? `${overviewToolsSummary?.detail ?? ""} · ${resolvedOverviewRevision.content.includeTenantSkills ? "叠加租户 Skill" : "不叠加租户 Skill"}`
+                  ? `${overviewToolsSummary?.detail ?? ""} · ${resolvedOverviewRevision.content.includeTenantSkills ? "叠加租户 Skill" : "不叠加租户 Skill"}${resolvedOverviewRevision.content.browserEnabled ? " · 沙箱浏览器已启用" : ""}`
                   : "正在加载当前版本快照"}
               </div>
             </div>
@@ -2540,11 +2557,17 @@ function AgentHistory({
                             ? "记忆跟随平台"
                             : resolvedOverviewRevision.content.memory.longTermEnabled
                               ? "长期记忆启用"
-                              : "长期记忆关闭"}
+                              : "长期记忆关闭"}{" "}
+                          ·{" "}
+                          {resolvedOverviewRevision.content.browserEnabled
+                            ? "沙箱浏览器已启用"
+                            : "沙箱浏览器关闭"}
                           <span className="agent-kv-sub">
-                            {resolvedOverviewRevision.content.harnessPrompt !== undefined
-                              ? "已自定义基础运行规则（Harness Prompt）"
-                              : "基础运行规则使用平台默认"}
+                            {resolvedOverviewRevision.content.browserEnabled
+                              ? "自动挂载内置 browser Skill（需 ≥ 2 GiB 浏览器版沙箱）"
+                              : resolvedOverviewRevision.content.harnessPrompt !== undefined
+                                ? "已自定义基础运行规则（Harness Prompt）"
+                                : "基础运行规则使用平台默认"}
                           </span>
                         </dd>
                       </div>
@@ -2843,6 +2866,7 @@ function AgentHistory({
               defaultHarnessPrompt={defaultHarnessPrompt}
               defaultModelSummary={defaultModelSummary}
               builtinToolLimit={builtinToolLimit}
+              sandboxBrowserStatus={sandboxBrowserStatus}
               pinnedModelOptions={pinnedModelOptions}
               pinnedModelCatalog={pinnedModelCatalog}
               externalToolOptions={externalToolOptions}
@@ -2851,6 +2875,7 @@ function AgentHistory({
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
               onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
               onNavigateTools={() => setActiveTab("tools")}
+              onOpenSandboxSettings={onOpenSandboxSettings}
               saving={busy}
               writeDisabled={writeLocked}
               onCancel={requestCancelEditDraft}
@@ -2881,6 +2906,7 @@ function AgentHistory({
               defaultHarnessPrompt={defaultHarnessPrompt}
               defaultModelSummary={defaultModelSummary}
               builtinToolLimit={builtinToolLimit}
+              sandboxBrowserStatus={sandboxBrowserStatus}
               pinnedModelOptions={pinnedModelOptions}
               pinnedModelCatalog={pinnedModelCatalog}
               webToolsConfiguration={webToolsConfiguration}
@@ -2892,6 +2918,7 @@ function AgentHistory({
               nextRevisionNumber={nextRevisionNumber}
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
               onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
+              onOpenSandboxSettings={onOpenSandboxSettings}
               saving={busy}
               writeDisabled={writeLocked}
               onCancel={requestCancelEditDraft}
@@ -3716,6 +3743,7 @@ const contentLabels: Record<keyof AgentRevisionContentDto, string> = {
   includeTenantSkills: "叠加租户 Skill",
   sandboxTemplateId: "沙箱模板",
   sandboxIdleAction: "沙箱空闲策略",
+  browserEnabled: "沙箱浏览器",
   memory: "长期记忆",
 };
 

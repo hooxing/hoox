@@ -463,6 +463,7 @@ export type StableWorkerErrorCode =
   | "FENCE_LOST"
   | "SANDBOX_UNKNOWN"
   | "SANDBOX_FAILED"
+  | "SANDBOX_BROWSER_TEMPLATE_REQUIRED"
   | "WORKSPACE_CONFLICT"
   | "ARTIFACT_NOT_READY"
   | "IDEMPOTENCY_CONFLICT"
@@ -944,6 +945,8 @@ export interface SandboxSessionRegistryPort {
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
     /** 只有当前输入包含必须通过虚拟文件系统读取的附件时才挂载 `/resources`。 */
     readonly requiresResourceFilesystem: boolean;
+    /** true 时必须使用支持 agent-browser 与 ≥ 2 GiB 内存的浏览器版沙箱模板。 */
+    readonly requiresBrowser?: boolean;
   }): Promise<SandboxAcquireResult>;
   settle(input: {
     readonly scope: ExecutionScope;
@@ -1019,6 +1022,8 @@ export interface ThreadSandboxProviderPort {
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
     /** 只有当前输入包含必须通过虚拟文件系统读取的附件时才挂载 `/resources`。 */
     readonly requiresResourceFilesystem: boolean;
+    /** true 时必须使用支持 agent-browser 与 ≥ 2 GiB 内存的浏览器版沙箱模板。 */
+    readonly requiresBrowser?: boolean;
   }): Promise<SandboxAcquireResult>;
   connect(input: {
     readonly scope: ExecutionScope;
@@ -1048,6 +1053,8 @@ export interface ThreadSandboxSessionLifecyclePort {
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
     /** true 时不得复用未挂载 ResourceFS 的 Session。 */
     readonly requiresResourceFilesystem: boolean;
+    /** true 时必须使用支持浏览器的沙箱模板，且不得复用非浏览器版 Session。 */
+    readonly requiresBrowser?: boolean;
   }): Promise<ThreadSandboxAcquireResult>;
   renew(input: {
     readonly scope: ExecutionScope;

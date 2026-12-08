@@ -175,4 +175,60 @@ describe("托管沙箱 Worker 路由", () => {
     expect(probe).toHaveBeenCalledTimes(1);
     expect(legacyProbe).not.toHaveBeenCalled();
   });
+
+  it("启用浏览器时仅使用 browserTemplateId，未配置时拒绝回退文档模板", async () => {
+    const withoutBrowser = setup();
+    await expect(
+      withoutBrowser.router.create({
+        scope,
+        registryId: "browser-missing",
+        signal: new AbortController().signal,
+        requiresResourceFilesystem: false,
+        requiresBrowser: true,
+      }),
+    ).resolves.toEqual({ outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" });
+    expect(withoutBrowser.create).not.toHaveBeenCalled();
+
+    const browserProfile: ResolvedSandboxProfile = {
+      ...profile,
+      configuration: {
+        ...profile.configuration,
+        policy: { ...profile.configuration.policy, browserTemplateId: "hoox-browser-2g" },
+      },
+    };
+    const browserRegistry = createManagedSandboxRegistry(browserProfile);
+    const browserHandle: SandboxHandle = {
+      id: "managed-browser-remote",
+      command: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
+      runCode: vi.fn(),
+      readFile: vi.fn(),
+      writeFile: vi.fn(),
+      pause: vi.fn(),
+      kill: vi.fn(),
+    };
+    const browserCreate = vi
+      .spyOn(browserRegistry.gateway, "create")
+      .mockResolvedValue(browserHandle);
+    const browserRouter = new SandboxSessionRegistryRouter("cube", [withoutBrowser.fallback], {
+      resolver: {
+        bind: vi.fn(async () => browserProfile),
+        resolve: vi.fn(async () => browserProfile),
+        activeProfiles: vi.fn(async () => [browserProfile]),
+      },
+      createRegistry: vi.fn(() => browserRegistry),
+    });
+
+    const ready = await browserRouter.create({
+      scope,
+      registryId: "browser-ready",
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: false,
+      requiresBrowser: true,
+    });
+    expect(ready.outcome).toBe("ready");
+    expect(browserCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ templateId: "hoox-browser-2g" }),
+      expect.any(Object),
+    );
+  });
 });

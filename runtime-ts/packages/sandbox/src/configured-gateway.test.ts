@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createConfiguredSandboxGateway, probeConfiguredSandbox } from "./configured-gateway.js";
+import {
+  createConfiguredSandboxGateway,
+  probeConfiguredSandbox,
+  type SandboxProbeError,
+} from "./configured-gateway.js";
 
 const fixture = vi.hoisted(() => {
   const handle = {
@@ -78,5 +82,118 @@ describe("托管沙箱连接与探测", () => {
     expect(fixture.handle.kill).toHaveBeenCalledTimes(2);
     fixture.handle.kill.mockRejectedValueOnce(new Error("test cleanup failure"));
     await expect(probeConfiguredSandbox(input)).rejects.toThrow("test cleanup failure");
+  });
+  it("复用默认模板作为浏览器模板时在单次实例中校验内存 ≥ 2 GiB 与 agent-browser", async () => {
+    fixture.handle.command
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "python-ready\nnode-ready\n", stderr: "" })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_MEM_SOURCE=cgroup\nHOOX_BROWSER_MEM_MIB=2048\n",
+        stderr: "",
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_TITLE=hoox-browser-probe\n",
+        stderr: "",
+      });
+    const report = await probeConfiguredSandbox({
+      ...input,
+      idleAction: "kill",
+      browserTemplateId: "test-template",
+    });
+    expect(report).toEqual({ browserReady: true, browserMemoryMb: 2048 });
+    expect(fixture.gateway.create).toHaveBeenCalledTimes(1);
+    expect(fixture.handle.kill).toHaveBeenCalledTimes(1);
+    const browserProbeCmd = String(fixture.handle.command.mock.calls[2]?.[0] ?? "");
+    expect(browserProbeCmd).toContain("--session");
+    expect(browserProbeCmd).toContain("--profile");
+    expect(browserProbeCmd).toContain("snapshot -i");
+    expect(browserProbeCmd).toContain("AGENT_BROWSER_EXECUTABLE_PATH");
+  });
+  it("独立浏览器模板会分别探活两个模板，内存不足与缺少浏览器时抛受控错误并清理实例", async () => {
+    fixture.handle.command
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "python-ready\nnode-ready\n", stderr: "" })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "python-ready\nnode-ready\n", stderr: "" })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_MEM_SOURCE=meminfo\nHOOX_BROWSER_MEM_MIB=1980\n",
+        stderr: "",
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_TITLE=hoox-browser-probe\n",
+        stderr: "",
+      });
+    const report = await probeConfiguredSandbox({
+      ...input,
+      idleAction: "kill",
+      browserTemplateId: "hoox-browser-2g",
+    });
+    expect(report).toEqual({ browserReady: true, browserMemoryMb: 1980 });
+    expect(fixture.gateway.create).toHaveBeenNthCalledWith(
+      1,
+      { templateId: "test-template", ttlSeconds: 300 },
+      { timeoutMs: 90000 },
+    );
+    expect(fixture.gateway.create).toHaveBeenNthCalledWith(
+      2,
+      { templateId: "hoox-browser-2g", ttlSeconds: 300 },
+      { timeoutMs: 90000 },
+    );
+
+    vi.clearAllMocks();
+    fixture.gateway.create.mockResolvedValue(fixture.handle);
+    fixture.gateway.inspect.mockResolvedValue("not_found");
+    fixture.handle.readFile.mockResolvedValue("hoox-sandbox-ready");
+    fixture.handle.kill.mockResolvedValue(undefined);
+    fixture.handle.command
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "python-ready\nnode-ready\n", stderr: "" })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_MEM_SOURCE=cgroup\nHOOX_BROWSER_MEM_MIB=512\n",
+        stderr: "",
+      });
+    await expect(
+      probeConfiguredSandbox({
+        ...input,
+        idleAction: "kill",
+        browserTemplateId: "test-template",
+      }),
+    ).rejects.toMatchObject({
+      name: "SandboxProbeError",
+      code: "BROWSER_MEMORY_INSUFFICIENT",
+      browserMemoryMb: 512,
+    } satisfies Partial<SandboxProbeError>);
+    expect(fixture.handle.kill).toHaveBeenCalledTimes(1);
+
+    vi.clearAllMocks();
+    fixture.gateway.create.mockResolvedValue(fixture.handle);
+    fixture.gateway.inspect.mockResolvedValue("not_found");
+    fixture.handle.readFile.mockResolvedValue("hoox-sandbox-ready");
+    fixture.handle.kill.mockResolvedValue(undefined);
+    fixture.handle.command
+      .mockResolvedValueOnce({ exitCode: 0, stdout: "python-ready\nnode-ready\n", stderr: "" })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: "HOOX_BROWSER_MEM_SOURCE=cgroup\nHOOX_BROWSER_MEM_MIB=4096\n",
+        stderr: "",
+      })
+      .mockResolvedValueOnce({
+        exitCode: 41,
+        stdout: "HOOX_BROWSER_BIN_MISSING\n",
+        stderr: "",
+      });
+    await expect(
+      probeConfiguredSandbox({
+        ...input,
+        idleAction: "kill",
+        browserTemplateId: "test-template",
+      }),
+    ).rejects.toMatchObject({
+      name: "SandboxProbeError",
+      code: "BROWSER_RUNTIME_UNAVAILABLE",
+      browserMemoryMb: 4096,
+    } satisfies Partial<SandboxProbeError>);
+    expect(fixture.handle.kill).toHaveBeenCalledTimes(1);
   });
 });

@@ -198,6 +198,7 @@ const workerEnvironmentSchema = Object.freeze({
   SANDBOX_ENABLED_PROVIDERS: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
   E2B_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
   E2B_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  E2B_BROWSER_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   E2B_DOMAIN: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   E2B_SESSION_TTL_SECONDS: integerEnvironmentField({
     minimum: 1,
@@ -206,6 +207,7 @@ const workerEnvironmentSchema = Object.freeze({
   }),
   ...tencentAgsCredentialEnvironmentFields,
   TENCENT_AGS_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  TENCENT_AGS_BROWSER_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   TENCENT_AGS_SESSION_TTL_SECONDS: integerEnvironmentField({
     minimum: 1,
     maximum: 86_400,
@@ -213,6 +215,7 @@ const workerEnvironmentSchema = Object.freeze({
   }),
   CUBESANDBOX_API_URL: urlEnvironmentField({ requiredIn: [] }),
   CUBESANDBOX_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  CUBESANDBOX_BROWSER_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   CUBESANDBOX_API_KEY: cubeSandboxApiKeyEnvironmentField(4_096),
   CUBESANDBOX_PROXY_NODE_IP: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   CUBESANDBOX_PROXY_PORT: integerEnvironmentField({
@@ -373,17 +376,20 @@ export interface WorkerProcessConfiguration {
     e2b?: Readonly<{
       apiKey: string;
       templateId: string;
+      browserTemplateId?: string;
       domain?: string;
       sessionTtlSeconds: number;
     }>;
     tencentAgs?: Readonly<{
       apiKey: string;
       templateId: string;
+      browserTemplateId?: string;
       domain: string;
       sessionTtlSeconds: number;
     }>;
     apiUrl?: string;
     templateId?: string;
+    browserTemplateId?: string;
     apiKey?: string;
     proxyNodeIp?: string;
     proxyPort?: number;
@@ -486,6 +492,9 @@ export function parseWorkerProcessEnvironment(
     ? Object.freeze({
         apiKey: requireOptionalEnvironment(parsed.values.E2B_API_KEY, "E2B_API_KEY"),
         templateId: requireOptionalEnvironment(parsed.values.E2B_TEMPLATE_ID, "E2B_TEMPLATE_ID"),
+        ...(parsed.values.E2B_BROWSER_TEMPLATE_ID === undefined
+          ? {}
+          : { browserTemplateId: parsed.values.E2B_BROWSER_TEMPLATE_ID }),
         sessionTtlSeconds: parsed.values.E2B_SESSION_TTL_SECONDS ?? 3_600,
         ...(parsed.values.E2B_DOMAIN === undefined ? {} : { domain: parsed.values.E2B_DOMAIN }),
       })
@@ -500,6 +509,9 @@ export function parseWorkerProcessEnvironment(
           parsed.values.TENCENT_AGS_TEMPLATE_ID,
           "TENCENT_AGS_TEMPLATE_ID",
         ),
+        ...(parsed.values.TENCENT_AGS_BROWSER_TEMPLATE_ID === undefined
+          ? {}
+          : { browserTemplateId: parsed.values.TENCENT_AGS_BROWSER_TEMPLATE_ID }),
         sessionTtlSeconds: parsed.values.TENCENT_AGS_SESSION_TTL_SECONDS ?? 3_600,
         domain: requireOptionalEnvironment(parsed.values.TENCENT_AGS_DOMAIN, "TENCENT_AGS_DOMAIN"),
       })
@@ -672,6 +684,9 @@ export function parseWorkerProcessEnvironment(
       ...(parsed.values.CUBESANDBOX_TEMPLATE_ID === undefined
         ? {}
         : { templateId: parsed.values.CUBESANDBOX_TEMPLATE_ID }),
+      ...(parsed.values.CUBESANDBOX_BROWSER_TEMPLATE_ID === undefined
+        ? {}
+        : { browserTemplateId: parsed.values.CUBESANDBOX_BROWSER_TEMPLATE_ID }),
       ...(parsed.values.CUBESANDBOX_API_KEY === undefined
         ? {}
         : { apiKey: parsed.values.CUBESANDBOX_API_KEY }),
@@ -1627,6 +1642,7 @@ function createConfiguredSandboxRouter(
           apiUrl: configuration.sandbox.apiUrl,
           apiKey: configuration.sandbox.apiKey ?? null,
         }),
+        configuration.sandbox.browserTemplateId,
       ),
     );
   }
@@ -1643,6 +1659,7 @@ function createConfiguredSandboxRouter(
         e2b.sessionTtlSeconds,
         configuration.threadSandbox.lifecycleTimeoutMs,
         resourceFilesystemMaterializer,
+        e2b.browserTemplateId,
       ),
     );
   }
@@ -1659,6 +1676,7 @@ function createConfiguredSandboxRouter(
         tencentAgs.sessionTtlSeconds,
         configuration.threadSandbox.lifecycleTimeoutMs,
         resourceFilesystemMaterializer,
+        tencentAgs.browserTemplateId,
       ),
     );
   }

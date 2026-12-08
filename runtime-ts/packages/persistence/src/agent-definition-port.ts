@@ -1,3 +1,4 @@
+import type { SandboxBrowserReadiness } from "@hoox/admin-control";
 import type { AgentRevisionContent } from "@hoox/domain";
 
 export interface StoredAgentDefinition {
@@ -124,6 +125,7 @@ export interface AgentDefinitionAdminRepositoryPort
   listDefinitions(actorUserId: string): Promise<{
     readonly canManage: boolean;
     readonly builtinToolLimit: readonly string[];
+    readonly sandboxBrowserStatus?: SandboxBrowserReadiness;
     readonly skillOptions: readonly {
       readonly skillId: string;
       readonly displayName: string;

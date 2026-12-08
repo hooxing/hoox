@@ -530,6 +530,8 @@ export class RunWorker {
       leaseDurationMs: this.#leaseDurationMs,
       threadSandboxSessionReuseEnabled: this.options.threadSandboxSessionReuseEnabled === true,
       historyFilesystemEnabled: this.options.historyFilesystemEnabled === true,
+      requiresBrowser:
+        typeof snapshot.agent !== "string" && snapshot.agent.content.browserEnabled === true,
       directAttachmentPaths,
       signal: run.executionAbort.signal,
       ...(run.timings.phase === undefined ? {} : { phaseTiming: run.timings.phase }),
@@ -1196,8 +1198,12 @@ export class RunWorker {
     if (preparationResult !== undefined) return preparationResult;
     if (context.stopped) return await this.finishStopped(context, context.stopped, sandbox);
     if (context.agentFailure !== undefined) {
-      if (sandbox === undefined && context.agentFailure === "SANDBOX_FAILED") {
-        return await this.finalizeWithoutRevision(context, "failed", "SANDBOX_FAILED");
+      if (
+        sandbox === undefined &&
+        (context.agentFailure === "SANDBOX_FAILED" ||
+          context.agentFailure === "SANDBOX_BROWSER_TEMPLATE_REQUIRED")
+      ) {
+        return await this.finalizeWithoutRevision(context, "failed", context.agentFailure);
       }
       return sandbox === undefined
         ? await this.requireRecovery(context, context.agentFailure, [])

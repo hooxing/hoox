@@ -240,11 +240,198 @@ function buildContentForSave(
 
 export type AgentEditorMode = "full" | "config" | "tools" | "create";
 
+type SandboxBrowserStatus = NonNullable<AdminAgentDefinitionList["sandboxBrowserStatus"]>;
+
+function AgentBrowserCapabilitySection({
+  browserEnabled,
+  tools,
+  builtinToolLimit,
+  sandboxBrowserStatus,
+  readOnly,
+  onToggle,
+  onFixRequiredTools,
+  onOpenSandboxSettings,
+}: {
+  readonly browserEnabled: boolean;
+  readonly tools: AgentRevisionContentDto["tools"];
+  readonly builtinToolLimit: readonly string[];
+  readonly sandboxBrowserStatus?: SandboxBrowserStatus | undefined;
+  readonly readOnly: boolean;
+  readonly onToggle: (checked: boolean) => void;
+  readonly onFixRequiredTools: () => void;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
+}) {
+  const platformMissingRequired =
+    !builtinToolLimit.includes("exec_command") || !builtinToolLimit.includes("skill");
+  const configuredMissingRequired =
+    tools.mode === "configured" &&
+    (!tools.builtinTools.includes("exec_command") || !tools.builtinTools.includes("skill"));
+  const configuredMissingRead =
+    tools.mode === "configured" &&
+    builtinToolLimit.includes("read") &&
+    !tools.builtinTools.includes("read");
+  const minMemoryMb = sandboxBrowserStatus?.minMemoryMb ?? 2048;
+
+  return (
+    <div className={`agent-browser-box${browserEnabled ? " is-enabled" : ""}`}>
+      <div className="agent-browser-head">
+        <div className="agent-browser-head-copy">
+          <div className="agent-browser-title-row">
+            <strong>沙箱浏览器能力</strong>
+            {browserEnabled ? (
+              <>
+                <Tag color="processing">内置 browser Skill</Tag>
+                <Tag>沙箱内存 ≥ {Math.round(minMemoryMb / 1024)} GiB</Tag>
+              </>
+            ) : (
+              <Tag>未启用</Tag>
+            )}
+          </div>
+          <div className="agent-muted-text">
+            启用后自动挂载内置 <code>browser</code> Skill，允许在隔离沙箱内通过{" "}
+            <code>agent-browser</code> 与无界面 Chromium
+            打开网页、读取快照、点击填表、截图查图与下载文件。
+          </div>
+        </div>
+        <Switch
+          aria-label="启用沙箱浏览器"
+          checked={browserEnabled}
+          disabled={readOnly}
+          onChange={onToggle}
+        />
+      </div>
+
+      {browserEnabled && (
+        <div className="agent-browser-details">
+          <div className="agent-browser-skill-chip">
+            <div className="agent-browser-skill-chip-main">
+              <span className="agent-browser-skill-dot" aria-hidden="true" />
+              <strong>内置 Skill：browser</strong>
+              <span className="agent-muted-text">
+                自动注入 AVAILABLE_SKILLS 与 <code>/browser</code> 显式调用
+              </span>
+            </div>
+            <div className="agent-browser-meta-list">
+              <span>临时 Profile 隔离</span>
+              <span>单任务 ≤ 15 步</span>
+              <span>网页内容视为不可信数据</span>
+            </div>
+          </div>
+
+          {platformMissingRequired && (
+            <Alert
+              type="error"
+              showIcon
+              title="平台运行设置未开启 exec_command 或 skill 工具"
+              description="沙箱浏览器依赖 exec_command 执行 agent-browser 并通过 skill 加载内置规范，请先在「运行设置」中开启这两个工具。"
+            />
+          )}
+
+          {!platformMissingRequired && configuredMissingRequired && (
+            <Alert
+              type="warning"
+              showIcon
+              title="启用浏览器能力必须同时勾选 exec_command 和 skill 内置工具"
+              description="当前显式工具清单缺少必需内置工具，保存前请先补齐。"
+              action={
+                !readOnly ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    htmlType="button"
+                    onClick={onFixRequiredTools}
+                  >
+                    一键补齐必需工具
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {!platformMissingRequired && !configuredMissingRequired && configuredMissingRead && (
+            <Alert
+              type="info"
+              showIcon
+              title="建议同时勾选 read 内置工具"
+              description="勾选 read 后，Agent 可在浏览器截图落盘后直接查看图片内容。"
+              action={
+                !readOnly ? (
+                  <Button size="small" htmlType="button" onClick={onFixRequiredTools}>
+                    顺便勾选 read
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {sandboxBrowserStatus?.status === "ready" && (
+            <Alert
+              type="success"
+              showIcon
+              title="沙箱浏览器模板已就绪"
+              description={sandboxBrowserStatus.summary}
+            />
+          )}
+
+          {sandboxBrowserStatus?.status === "missing_template" && (
+            <Alert
+              type="warning"
+              showIcon
+              title="当前生效的沙箱模板未带浏览器，发布前请先配置浏览器版模板"
+              description={sandboxBrowserStatus.summary}
+              action={
+                onOpenSandboxSettings ? (
+                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
+                    前往沙箱服务
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {sandboxBrowserStatus?.status === "unverified" && (
+            <Alert
+              type="warning"
+              showIcon
+              title="浏览器沙箱模板尚未通过校验"
+              description={sandboxBrowserStatus.summary}
+              action={
+                onOpenSandboxSettings ? (
+                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
+                    前往沙箱服务探测
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+
+          {sandboxBrowserStatus?.status === "unmanaged" && (
+            <Alert
+              type="info"
+              showIcon
+              title="当前未发布托管沙箱模板"
+              description={sandboxBrowserStatus.summary}
+              action={
+                onOpenSandboxSettings ? (
+                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
+                    配置沙箱服务
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AgentDefinitionEditor({
   initial,
   defaultHarnessPrompt = "",
   defaultModelSummary,
   builtinToolLimit,
+  sandboxBrowserStatus,
   pinnedModelOptions,
   pinnedModelCatalog,
   webToolsConfiguration,
@@ -261,6 +448,7 @@ export function AgentDefinitionEditor({
   controlledWorkspace,
   onControlledWorkspaceChange,
   onNavigateTools,
+  onOpenSandboxSettings,
   onSave,
   onCancel,
 }: {
@@ -268,6 +456,7 @@ export function AgentDefinitionEditor({
   readonly defaultHarnessPrompt?: string | undefined;
   readonly defaultModelSummary?: string | undefined;
   readonly builtinToolLimit: readonly string[];
+  readonly sandboxBrowserStatus?: SandboxBrowserStatus | undefined;
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
   readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
@@ -284,6 +473,7 @@ export function AgentDefinitionEditor({
   readonly controlledWorkspace?: AgentDraftWorkspace | undefined;
   readonly onControlledWorkspaceChange?: ((next: AgentDraftWorkspace) => void) | undefined;
   readonly onNavigateTools?: (() => void) | undefined;
+  readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly onSave: (content: AgentRevisionContentDto, versionNotes?: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
@@ -490,6 +680,67 @@ export function AgentDefinitionEditor({
     ) ?? [];
   const ptcConflict = Boolean(
     configured && configured.toolCallingMode === "ptc" && configured.clientTools.length > 0,
+  );
+  const browserEnabled = content.browserEnabled === true;
+  const browserPlatformToolsMissing =
+    browserEnabled &&
+    (!builtinToolLimit.includes("exec_command") || !builtinToolLimit.includes("skill"));
+  const browserConfiguredToolsMissing =
+    browserEnabled &&
+    configured !== undefined &&
+    (!configured.builtinTools.includes("exec_command") ||
+      !configured.builtinTools.includes("skill"));
+  const browserPrerequisiteBlocked = browserPlatformToolsMissing || browserConfiguredToolsMissing;
+
+  function ensureBrowserBuiltinTools(tools: AgentRevisionContentDto["tools"]) {
+    if (tools.mode !== "configured") return tools;
+    const next = [...tools.builtinTools];
+    for (const toolName of ["exec_command", "skill", "read"] as const) {
+      if (builtinToolLimit.includes(toolName) && !next.includes(toolName)) {
+        next.push(toolName);
+      }
+    }
+    return { ...tools, builtinTools: next };
+  }
+
+  function toggleBrowserEnabled(checked: boolean) {
+    updateWorkspace((previous) => {
+      const nextContent: AgentRevisionContentDto = {
+        ...previous.content,
+        tools: checked ? ensureBrowserBuiltinTools(previous.content.tools) : previous.content.tools,
+      };
+      if (checked) {
+        return { ...previous, content: { ...nextContent, browserEnabled: true } };
+      }
+      if (initial?.browserEnabled === undefined) {
+        const { browserEnabled: _removed, ...withoutBrowser } = nextContent;
+        return { ...previous, content: withoutBrowser };
+      }
+      return { ...previous, content: { ...nextContent, browserEnabled: false } };
+    });
+  }
+
+  function fixBrowserRequiredTools() {
+    updateWorkspace((previous) => ({
+      ...previous,
+      content: {
+        ...previous.content,
+        tools: ensureBrowserBuiltinTools(previous.content.tools),
+      },
+    }));
+  }
+
+  const browserCapabilitySection = (
+    <AgentBrowserCapabilitySection
+      browserEnabled={browserEnabled}
+      tools={content.tools}
+      builtinToolLimit={builtinToolLimit}
+      sandboxBrowserStatus={sandboxBrowserStatus}
+      readOnly={readOnly}
+      onToggle={toggleBrowserEnabled}
+      onFixRequiredTools={fixBrowserRequiredTools}
+      onOpenSandboxSettings={onOpenSandboxSettings}
+    />
   );
 
   const visibleBuiltinGroups = useMemo(() => {
@@ -874,6 +1125,12 @@ export function AgentDefinitionEditor({
       }
       if (Array.from(versionNotes).length > 2000) throw new Error("版本说明不得超过 2000 字符。");
       if (ptcConflict) throw new Error("客户端工具需要 native 工具调用模式。");
+      if (browserPlatformToolsMissing) {
+        throw new Error("启用沙箱浏览器能力需要平台运行设置开启 exec_command 和 skill 工具。");
+      }
+      if (browserConfiguredToolsMissing) {
+        throw new Error("启用沙箱浏览器能力时，内置工具必须包含 exec_command 和 skill。");
+      }
       const tools =
         content.tools.mode !== "configured"
           ? content.tools
@@ -903,7 +1160,9 @@ export function AgentDefinitionEditor({
     }
   }
 
-  const submitBlocked = Boolean(instructionError || harnessError || ptcConflict || writeDisabled);
+  const submitBlocked = Boolean(
+    instructionError || harnessError || ptcConflict || browserPrerequisiteBlocked || writeDisabled,
+  );
 
   const canInlineUploadSkill = skillApi !== undefined && !readOnly;
   const skillUploadModal = canInlineUploadSkill ? (
@@ -929,8 +1188,8 @@ export function AgentDefinitionEditor({
     const readyCount = checks.filter((item) => item.ok).length;
     const allReady = readyCount === checks.length;
     const capabilitySummary = configured
-      ? `当前装配：${configured.builtinTools.length} 项内置工具 · ${configured.externalTools.length} 项外部工具 · ${content.skillVersions.length} 个 Skill`
-      : `当前装配：平台默认工具（${builtinToolLimit.length} 项） · ${content.skillVersions.length} 个 Skill`;
+      ? `当前装配：${configured.builtinTools.length} 项内置工具 · ${configured.externalTools.length} 项外部工具 · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`
+      : `当前装配：平台默认工具（${builtinToolLimit.length} 项） · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`;
     return (
       <>
         <form className="agent-create-grid" noValidate onSubmit={(event) => void submit(event)}>
@@ -1504,6 +1763,8 @@ export function AgentDefinitionEditor({
                   </>
                 )}
 
+                <div className="agent-skill-create-divider">{browserCapabilitySection}</div>
+
                 <div className="agent-skill-create-divider">
                   <div className="agent-field-header-row">
                     <strong>自带 Skill（最多 64 个）</strong>
@@ -1942,6 +2203,11 @@ export function AgentDefinitionEditor({
                     <span>任务结束后立即释放沙箱，不保留工作区。</span>
                   </button>
                 </div>
+              </div>
+
+              <div className="agent-field">
+                <span>沙箱浏览器</span>
+                {browserCapabilitySection}
               </div>
 
               <div className="agent-field">
@@ -2422,6 +2688,17 @@ export function AgentDefinitionEditor({
               </>
             )}
           </div>
+        </Card>
+
+        <Card
+          title="沙箱浏览器"
+          extra={
+            <Tag color={browserEnabled ? "success" : "default"}>
+              {browserEnabled ? "已启用" : "可选能力"}
+            </Tag>
+          }
+        >
+          {browserCapabilitySection}
         </Card>
 
         <Card
@@ -2920,6 +3197,7 @@ export function AgentDefinitionEditor({
       </Card>
       <Card title="执行设置">
         <div className="agent-fields">
+          {browserCapabilitySection}
           <label className="agent-field">
             <span>Sandbox 空闲策略</span>
             <select

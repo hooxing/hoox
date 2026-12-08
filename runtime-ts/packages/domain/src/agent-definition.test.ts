@@ -156,4 +156,33 @@ describe("AgentDefinition 领域约束", () => {
       validateAgentRevisionContent({ ...content, operatorInstructions: "é".repeat(16385) }),
     ).toThrow("长度无效");
   });
+  it("启用沙箱浏览器时要求显式工具包含 exec_command 和 skill，并拒绝非布尔值", () => {
+    expect(
+      validateAgentRevisionContent({
+        ...content,
+        tools: { mode: "platform_default" },
+        browserEnabled: true,
+      }).browserEnabled,
+    ).toBe(true);
+    expect(
+      validateAgentRevisionContent({
+        ...content,
+        tools: { ...configuredTools, builtinTools: ["exec_command", "skill", "read"] },
+        browserEnabled: true,
+      }).browserEnabled,
+    ).toBe(true);
+    expect(() =>
+      validateAgentRevisionContent({
+        ...content,
+        tools: { ...configuredTools, builtinTools: ["exec_command"] },
+        browserEnabled: true,
+      }),
+    ).toThrow("exec_command 和 skill");
+    expect(() =>
+      validateAgentRevisionContent({
+        ...content,
+        browserEnabled: "yes",
+      } as unknown as AgentRevisionContent),
+    ).toThrow("browserEnabled 必须是布尔值");
+  });
 });

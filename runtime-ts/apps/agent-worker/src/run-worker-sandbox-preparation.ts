@@ -55,6 +55,7 @@ export interface SandboxPreparationInput<Result> {
   readonly leaseDurationMs: number;
   readonly threadSandboxSessionReuseEnabled: boolean;
   readonly historyFilesystemEnabled: boolean;
+  readonly requiresBrowser?: boolean;
   readonly directAttachmentPaths: readonly string[];
   readonly signal: AbortSignal;
   readonly phaseTiming?: ExecutionPhaseTimingObserver;
@@ -280,6 +281,7 @@ export class RunSandboxPreparation<Result> {
         leaseDurationMs: this.input.leaseDurationMs,
         signal: this.input.signal,
         requiresResourceFilesystem: true,
+        ...(this.input.requiresBrowser === true ? { requiresBrowser: true } : {}),
         ...(timing === undefined ? {} : { phaseTiming: timing }),
       }),
     );
@@ -318,6 +320,7 @@ export class RunSandboxPreparation<Result> {
           scope: context.scope,
           signal: this.input.signal,
           requiresResourceFilesystem: true,
+          ...(this.input.requiresBrowser === true ? { requiresBrowser: true } : {}),
           ...(timing === undefined ? {} : { phaseTiming: timing }),
         }),
       );

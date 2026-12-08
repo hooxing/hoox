@@ -702,7 +702,10 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     if (await this.retireParkedPredecessor(client, input.scope, row)) {
       return this.prepareColdGeneration(client, input);
     }
-    if (row.resource_policy_key !== (await this.resourcePolicyKey(client, input.scope))) {
+    if (
+      row.resource_policy_key !==
+      (await this.resourcePolicyKey(client, input.scope, input.requiresBrowser === true))
+    ) {
       const lease = await attachLease(client, input, row);
       if (lease === undefined) return { kind: "lease_conflict" };
       await this.retireResourcePolicyGeneration(client, input, row, lease);
@@ -791,13 +794,19 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     return { kind: "connect", row, lease, effectId, source: "paused_resumed" };
   }
 
-  private async resourcePolicyKey(client: PoolClient, scope: ExecutionScope): Promise<string> {
+  private async resourcePolicyKey(
+    client: PoolClient,
+    scope: ExecutionScope,
+    requiresBrowser: boolean,
+  ): Promise<string> {
     const { generation, skillCenter } = await readSandboxResourceAccess(client);
-    const key = `snapshot-v1:${this.#historyFilesystemEnabled ? 1 : 0}:${generation}`;
+    const baseKey = `snapshot-v1:${this.#historyFilesystemEnabled ? 1 : 0}:${generation}`;
     // 停用市场时，上一轮 Agent 的私有技能文件也不得跟着旧 Sandbox 进入不同的技能集合。
-    return skillCenter
-      ? key
-      : `${key}:${digestCanonical(await readRunAgentSkillPackages(client, scope))}`;
+    const skillAwareKey = skillCenter
+      ? baseKey
+      : `${baseKey}:${digestCanonical(await readRunAgentSkillPackages(client, scope))}`;
+    // 启用浏览器能力必须隔离到浏览器版模板，不能复用旧的非浏览器 Sandbox。
+    return requiresBrowser ? `${skillAwareKey}:browser=1` : skillAwareKey;
   }
 
   private async retireResourcePolicyGeneration(
@@ -953,7 +962,11 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
           if (!(await activeAttemptExists(client, input.scope, input.attemptId))) {
             throw new Error("Sandbox create 的 Attempt 栅栏已失效");
           }
-          const key = await this.resourcePolicyKey(client, input.scope);
+          const key = await this.resourcePolicyKey(
+            client,
+            input.scope,
+            input.requiresBrowser === true,
+          );
           // 并发暂停若用了创建意图提交前的 SERIALIZABLE 快照，必须重试再证明可回队。
           await client.query(
             `UPDATE execution_attempts SET updated_at=clock_timestamp()
@@ -994,6 +1007,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
       registryId,
       signal: input.signal,
       requiresResourceFilesystem: input.requiresResourceFilesystem,
+      ...(input.requiresBrowser === true ? { requiresBrowser: true } : {}),
     });
     if (created.outcome !== "ready") {
       await (created.outcome === "unknown"
@@ -1054,7 +1068,10 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             ],
           );
           if (effect.rowCount !== 1) throw new Error("Sandbox create receipt CAS 冲突");
-          if (policyKey !== (await this.resourcePolicyKey(client, input.scope))) {
+          if (
+            policyKey !==
+            (await this.resourcePolicyKey(client, input.scope, input.requiresBrowser === true))
+          ) {
             await this.retireResourcePolicyGeneration(
               client,
               input,
@@ -1132,7 +1149,8 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             throw new Error("Sandbox resume receipt CAS 冲突");
         }
         if (
-          prepared.row.resource_policy_key === (await this.resourcePolicyKey(client, input.scope))
+          prepared.row.resource_policy_key ===
+          (await this.resourcePolicyKey(client, input.scope, input.requiresBrowser === true))
         )
           return "ready";
         await this.retireResourcePolicyGeneration(

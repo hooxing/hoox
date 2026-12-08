@@ -67,7 +67,7 @@ import {
   type ServiceAssemblyFactory,
   startServiceProcess,
 } from "@hoox/process-runtime";
-import { probeConfiguredSandbox } from "@hoox/sandbox";
+import { probeConfiguredSandbox, SandboxProbeError } from "@hoox/sandbox";
 import { previewHttpToolDeclaration, probeMcpEndpoint, WebProviderClient } from "@hoox/tool-router";
 import { SkillPublicationService } from "@hoox/skill";
 import { type AdminControlApiAppOptions, createAdminControlApiApp } from "./app.js";
@@ -242,15 +242,29 @@ async function assembleRealService(
           providerKey: Parameters<typeof sandboxRepository.probeProfile>[1],
           revision: number,
         ) =>
-          sandboxRepository.probeProfile(userId, providerKey, revision, async (profile, apiKey) =>
-            probeConfiguredSandbox({
-              providerKey: profile.providerKey,
-              endpoint: profile.endpoint,
-              ...(profile.cubeProxy === undefined ? {} : { cubeProxy: profile.cubeProxy }),
-              ...(apiKey === undefined ? {} : { apiKey }),
-              ...profile.policy,
-            }),
-          ),
+          sandboxRepository.probeProfile(userId, providerKey, revision, async (profile, apiKey) => {
+            try {
+              return await probeConfiguredSandbox({
+                providerKey: profile.providerKey,
+                endpoint: profile.endpoint,
+                ...(profile.cubeProxy === undefined ? {} : { cubeProxy: profile.cubeProxy }),
+                ...(apiKey === undefined ? {} : { apiKey }),
+                ...profile.policy,
+              });
+            } catch (error) {
+              if (error instanceof SandboxProbeError) {
+                return {
+                  healthy: false,
+                  browserReady: false,
+                  failureCode: error.code,
+                  ...(error.browserMemoryMb === undefined
+                    ? {}
+                    : { browserMemoryMb: error.browserMemoryMb }),
+                };
+              }
+              throw error;
+            }
+          }),
       },
       externalTools: new ExternalToolAdminService(
         new PgExternalToolAdminRepository(

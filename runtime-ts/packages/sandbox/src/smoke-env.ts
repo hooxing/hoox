@@ -11,7 +11,7 @@ import { validateBaseUrl, validateTemplateId } from "./validation.js";
  */
 export function cubeSmokeConfigFromEnv(
   env: NodeJS.ProcessEnv,
-): CubeGatewayOptions & { templateId: string } {
+): CubeGatewayOptions & { templateId: string; browserTemplateId?: string } {
   const apiUrl = env.CUBESANDBOX_API_URL;
   const templateId = env.CUBESANDBOX_TEMPLATE_ID;
   if (!apiUrl || !templateId) {
@@ -19,6 +19,8 @@ export function cubeSmokeConfigFromEnv(
   }
   const normalizedApiUrl = validateBaseUrl(apiUrl);
   validateTemplateId(templateId);
+  const browserTemplateId = normalizedOptionalText(env.CUBESANDBOX_BROWSER_TEMPLATE_ID);
+  if (browserTemplateId !== undefined) validateTemplateId(browserTemplateId);
   const proxyNodeIp = env.CUBESANDBOX_PROXY_NODE_IP;
   const proxyPort = parseOptionalInt(env.CUBESANDBOX_PROXY_PORT);
   const proxyScheme = env.CUBESANDBOX_PROXY_SCHEME;
@@ -31,6 +33,7 @@ export function cubeSmokeConfigFromEnv(
   return {
     apiUrl: normalizedApiUrl,
     templateId,
+    ...(browserTemplateId === undefined ? {} : { browserTemplateId }),
     apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY) ?? null,
     ...proxyRouting,
   };
@@ -40,6 +43,7 @@ export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {
   readonly apiKey: string;
   readonly domain: string;
   readonly templateId: string;
+  readonly browserTemplateId?: string;
 } {
   for (const key of ["TENCENT_AGS_API_KEY", "TENCENT_AGS_DOMAIN", "TENCENT_AGS_TEMPLATE_ID"]) {
     if (!env[key]?.trim()) throw new SandboxRuntimeError("INVALID_ARGUMENT", `缺少 ${key}`);
@@ -48,8 +52,18 @@ export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {
     E2B_API_KEY: env.TENCENT_AGS_API_KEY,
     E2B_DOMAIN: env.TENCENT_AGS_DOMAIN,
     E2B_TEMPLATE_ID: env.TENCENT_AGS_TEMPLATE_ID,
+    ...(env.TENCENT_AGS_BROWSER_TEMPLATE_ID === undefined
+      ? {}
+      : { E2B_BROWSER_TEMPLATE_ID: env.TENCENT_AGS_BROWSER_TEMPLATE_ID }),
   });
-  return { apiKey: config.apiKey, domain: config.domain as string, templateId: config.templateId };
+  return {
+    apiKey: config.apiKey,
+    domain: config.domain as string,
+    templateId: config.templateId,
+    ...(config.browserTemplateId === undefined
+      ? {}
+      : { browserTemplateId: config.browserTemplateId }),
+  };
 }
 
 /**
@@ -57,14 +71,17 @@ export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {
  */
 export function e2bConfigFromEnv(
   env: NodeJS.ProcessEnv,
-): E2BGatewayOptions & { readonly templateId: string } {
+): E2BGatewayOptions & { readonly templateId: string; readonly browserTemplateId?: string } {
   const apiKey = normalizedRequiredText(env.E2B_API_KEY, "缺少 E2B API Key");
   const templateId = normalizedRequiredText(env.E2B_TEMPLATE_ID, "缺少 E2B Template ID");
   validateTemplateId(templateId);
+  const browserTemplateId = normalizedOptionalText(env.E2B_BROWSER_TEMPLATE_ID);
+  if (browserTemplateId !== undefined) validateTemplateId(browserTemplateId);
   const domain = normalizedOptionalText(env.E2B_DOMAIN);
   return {
     apiKey,
     templateId,
+    ...(browserTemplateId === undefined ? {} : { browserTemplateId }),
     ...(domain === undefined ? {} : { domain }),
   };
 }

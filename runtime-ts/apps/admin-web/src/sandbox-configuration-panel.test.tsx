@@ -3,7 +3,10 @@ import type { SandboxControlDto } from "@hoox/protocol";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AdminControlApi } from "./control-api.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
+
+type ProbeResult = Awaited<ReturnType<AdminControlApi["probeSandboxProfile"]>>;
 
 const policy = {
   templateId: "test-template",
@@ -53,7 +56,9 @@ function fixture() {
       sandboxOverview: vi.fn(async () => data),
       saveSandboxProfile: vi.fn(),
       publishSandboxRouting: vi.fn(async () => data),
-      probeSandboxProfile: vi.fn(async () => ({ healthy: true, durationMs: 1234 })),
+      probeSandboxProfile: vi.fn(
+        async (): Promise<ProbeResult> => ({ healthy: true, durationMs: 1234 }),
+      ),
     },
   };
 }
@@ -152,5 +157,62 @@ describe("后台沙箱配置界面", () => {
     expect(failed.container.querySelector("form")).toBeNull();
     expect(failed.container.querySelector('[role="alert"]')).not.toBeNull();
     failed.close();
+  });
+  it("支持保存浏览器版模板 ID，并展示浏览器内存不足与就绪探活状态", async () => {
+    const { api, data } = fixture();
+    const first = data.profiles[0];
+    if (!first) throw new Error("测试供应商缺失");
+    first.configuration = {
+      ...first.configuration,
+      policy: { ...first.configuration.policy, browserTemplateId: "hoox-browser-2g" },
+    };
+    first.browserProbe = { ready: true, memoryMb: 2048 };
+    const { container, close } = await mount(api);
+    expect(container.textContent).toContain("浏览器就绪 · 2048 MiB");
+    expect(container.textContent).toContain("仅文档版");
+
+    const browserInput = element<HTMLInputElement>(container, 'input[name="browserTemplateId"]');
+    expect(browserInput.value).toBe("hoox-browser-2g");
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(browserInput, "hoox-office-base");
+      browserInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("疑似文档版");
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(browserInput, "hoox-office-browser");
+      browserInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).not.toContain("疑似文档版");
+    const form = element<HTMLFormElement>(container, "form");
+    await act(async () =>
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    expect(api.saveSandboxProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          policy: expect.objectContaining({ browserTemplateId: "hoox-office-browser" }),
+        }),
+      }),
+    );
+
+    api.probeSandboxProfile.mockResolvedValueOnce({
+      healthy: false,
+      durationMs: 2100,
+      browserProbe: {
+        ready: false,
+        memoryMb: 512,
+        failureCode: "BROWSER_MEMORY_INSUFFICIENT",
+      },
+    });
+    const probe = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "测试连接",
+    );
+    if (!probe) throw new Error("测试按钮缺失");
+    await act(async () => probe.click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("512 MiB");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("2048 MiB");
+    close();
   });
 });

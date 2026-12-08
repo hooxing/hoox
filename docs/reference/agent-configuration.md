@@ -25,6 +25,7 @@
 | `revision.content.includeTenantSkills` | 布尔值 | 是否叠加 Tenant 已安装 Skill。 |
 | `revision.content.sandboxTemplateId` | 可选 ID | Sandbox 模板引用。 |
 | `revision.content.sandboxIdleAction` | `pause` 或 `kill` | Sandbox 空闲策略。 |
+| `revision.content.browserEnabled` | 可选布尔值 | 是否启用沙箱浏览器能力（开启时自动挂载内置 `browser` Skill，要求显式工具包含 `exec_command` 和 `skill`，且发布/运行时要求内存 ≥ 2 GiB 的浏览器版沙箱模板如 `hoox-office-browser`）。 |
 | `revision.content.memory` | `platform_default` 或 `configured` | 平台默认长期记忆策略或显式开关。 |
 | `revision.versionNotes` | 可选字符串，最多 2000 字符 | 后台版本说明，不会进入模型上下文。 |
 

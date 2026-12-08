@@ -4135,4 +4135,73 @@ describe("已撤销 Agent 的独立恢复", () => {
     expect(writeText).toHaveBeenCalledWith(definition.id);
     expect(copyBtn.textContent).toContain("已复制");
   });
+
+  it("启用沙箱浏览器时展示内置 browser Skill、提示模板未配置并自动补齐必需内置工具", async () => {
+    const onSave = vi.fn(async (_draft: AgentRevisionContentDto) => undefined);
+    const onOpenSandboxSettings = vi.fn();
+    const container = render(
+      <AgentDefinitionEditor
+        mode="tools"
+        initial={{
+          displayName: "浏览器测试助手",
+          description: "验证沙箱浏览器开关与工具前置条件",
+          suggestedQuestions: [],
+          operatorInstructions: "使用中文回答。",
+          model: { mode: "platform_default" },
+          tools: {
+            mode: "configured",
+            builtinTools: ["read"],
+            externalTools: [],
+            clientTools: [],
+            toolCallingMode: "native",
+          },
+          skillVersions: [],
+          includeTenantSkills: true,
+          sandboxIdleAction: "pause",
+          memory: { mode: "platform_default" },
+        }}
+        builtinToolLimit={["exec_command", "read", "skill", "deliver_file"]}
+        sandboxBrowserStatus={{
+          status: "missing_template",
+          configuredProviders: [],
+          missingProviders: ["e2b"],
+          minMemoryMb: 2048,
+          summary: "当前生效的沙箱模板未配置浏览器版模板（缺少：E2B）。",
+        }}
+        pinnedModelOptions={[]}
+        saving={false}
+        onOpenSandboxSettings={onOpenSandboxSettings}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const browserSwitch = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="启用沙箱浏览器"]',
+    );
+    if (!browserSwitch) throw new Error("缺少沙箱浏览器开关");
+    expect(browserSwitch.getAttribute("aria-checked")).toBe("false");
+
+    act(() => browserSwitch.click());
+    await settle();
+    expect(browserSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(container.textContent).toContain("内置 Skill：browser");
+    expect(container.textContent).toContain("当前生效的沙箱模板未带浏览器");
+    expect(container.textContent).toContain("沙箱内存 ≥ 2 GiB");
+
+    act(() => button(container, "前往沙箱服务").click());
+    expect(onOpenSandboxSettings).toHaveBeenCalledTimes(1);
+
+    act(() => button(container, "保存新草稿").click());
+    await settle();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved?.browserEnabled).toBe(true);
+    expect(saved?.tools).toEqual(
+      expect.objectContaining({
+        mode: "configured",
+        builtinTools: expect.arrayContaining(["read", "exec_command", "skill"]),
+      }),
+    );
+  });
 });

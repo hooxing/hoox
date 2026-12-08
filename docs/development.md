@@ -144,3 +144,4 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 - **E2B 冒烟 / 纵向链路**：配置 `E2B_API_KEY`、`E2B_DOMAIN`、`E2B_TEMPLATE_ID` 后运行 `corepack pnpm test:e2b:real` 或 `corepack pnpm test:pi-e2b:real`
 - **CubeSandbox 冒烟 / 纵向链路**：配置 `CUBESANDBOX_*` 后以 `REAL_CUBE_SMOKE=1 corepack pnpm test:cube:real` 或 `REAL_PI_CUBE_SMOKE=1 corepack pnpm test:pi-cube:real` 运行
 - **腾讯云 AGS 冒烟**：配置 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN`、`TENCENT_AGS_TEMPLATE_ID` 后运行 `corepack pnpm test:tencent-ags:real`
+- **沙箱浏览器端到端冒烟**：配置对应供应商的 `*_BROWSER_TEMPLATE_ID`（基于 `hoox-office-browser` 且内存 ≥ 2 GiB）后运行 `corepack pnpm test:browser:real -- --e2b`、`corepack pnpm test:browser:real -- --tencent-ags` 或 `REAL_PI_BROWSER_SMOKE=1 corepack pnpm test:browser:real`

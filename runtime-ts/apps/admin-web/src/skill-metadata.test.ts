@@ -75,6 +75,22 @@ license: Apache-2.0
       "SKILL.md 未包含可识别的 YAML Front Matter。",
     );
   });
+
+  it("自动识别仓库内置的四个 Anthropic 文档 Skills 元数据", () => {
+    for (const key of ["docx", "pptx", "xlsx", "pdf"] as const) {
+      const markdown = readFileSync(
+        join(import.meta.dirname, "../../../managed-skills", key, "SKILL.md"),
+        "utf8",
+      );
+      const prefill = prefillFromSkillMarkdown(markdown);
+      expect(prefill.values.canonicalKey, key).toBe(key);
+      expect(prefill.values.publisher, key).toBe("Hoox");
+      expect(prefill.values.displayName, key).toBeTruthy();
+      expect(prefill.values.description, key).toBeTruthy();
+      expect(prefill.values.sourceUrl, key).toBe("https://github.com/anthropics/skills");
+      expect(prefill.values.sourceRevision, key).toBe("c82f95bc9d46711013adb11f692bcd915f559ce0");
+    }
+  });
 });
 
 it("申请详情必须调用元数据模块持有的来源地址判定", () => {

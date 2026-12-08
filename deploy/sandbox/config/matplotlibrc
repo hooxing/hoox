@@ -1,0 +1,4 @@
+# Hoox 沙箱 Matplotlib 全局默认配置：支持中文图表标签并正确显示负号
+font.family: sans-serif
+font.sans-serif: Noto Sans CJK SC, Liberation Sans, DejaVu Sans
+axes.unicode_minus: False

@@ -1,0 +1,44 @@
+# hoox-office-base 系统依赖清单（Debian Trixie）
+# 每行一个 apt 包名，支持 # 注释与空行。
+# 部署者追加私有/常用系统包请优先写入 manifests/extra/apt-packages.txt，无需修改 Dockerfile。
+# 许可证约束：严禁引入 AGPL 依赖（如 ghostscript）及非 OFL/非自由商用字体（如 ttf-mscorefonts-installer）。
+
+# 基础运行与常用 CLI 工具
+bash
+ca-certificates
+curl
+file
+fontconfig
+jq
+locales
+procps
+ripgrep
+sudo
+tini
+unzip
+zip
+
+# 办公文档与 PDF 命令行工具（无 GUI 精简版）
+libreoffice-calc-nogui
+libreoffice-impress-nogui
+libreoffice-writer-nogui
+pandoc
+poppler-data
+poppler-utils
+qpdf
+
+# WeasyPrint 渲染运行库（Pango / Cairo / HarfBuzz / GDK-Pixbuf）
+libcairo2
+libffi8
+libgdk-pixbuf-2.0-0
+libharfbuzz0b
+libpango-1.0-0
+libpangoft2-1.0-0
+shared-mime-info
+
+# 合规中英文字体（SIL OFL 1.1 / Apache-2.0 / Bitstream Vera）
+fonts-crosextra-caladea
+fonts-crosextra-carlito
+fonts-dejavu-core
+fonts-liberation
+fonts-noto-cjk

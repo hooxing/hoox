@@ -5,6 +5,7 @@ import {
   type AgentPinnedModelReferenceDto,
   type AgentRevisionContentDto,
   RUNTIME_TOOL_CATALOG,
+  type WebToolsConfiguration,
 } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Switch, Tag, Typography } from "antd";
 import { type FormEvent, useId, useMemo, useState } from "react";
@@ -29,6 +30,13 @@ import {
   type PinnedModelCatalogEntry,
 } from "./model-config-helpers.js";
 import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
+import {
+  formatWebToolsActiveSummary,
+  WEB_TOOL_CATALOG,
+  type WebToolCatalogItem,
+  webFetchModeLabel,
+  webProviderDisplayName,
+} from "./web-tools-helpers.js";
 
 const lines = (text: string) =>
   text
@@ -239,6 +247,8 @@ export function AgentDefinitionEditor({
   builtinToolLimit,
   pinnedModelOptions,
   pinnedModelCatalog,
+  webToolsConfiguration,
+  onOpenWebTools,
   externalToolOptions = [],
   skillOptions = [],
   skillApi,
@@ -260,6 +270,8 @@ export function AgentDefinitionEditor({
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
+  readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
+  readonly onOpenWebTools?: (() => void) | undefined;
   readonly externalToolOptions?: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions?: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -490,6 +502,174 @@ export function AgentDefinitionEditor({
       ),
     })).filter((entry) => entry.items.length > 0);
   }, [builtinToolLimit, configured?.builtinTools]);
+
+  const visibleWebTools = useMemo(() => {
+    const allowedSet = new Set(builtinToolLimit);
+    const selectedSet = new Set(configured?.builtinTools ?? []);
+    return WEB_TOOL_CATALOG.filter(
+      (tool) => allowedSet.has(tool.name) || selectedSet.has(tool.name),
+    );
+  }, [builtinToolLimit, configured?.builtinTools]);
+
+  const renderPlatformDefaultWebToolsNotice = () => {
+    if (webToolsConfiguration === undefined) return null;
+    if (!webToolsConfiguration.enabled) {
+      return (
+        <Alert
+          className="agent-web-tools-alert"
+          type="warning"
+          showIcon
+          title="平台尚未启用网页工具"
+          description="当前 Agent 跟随平台默认工具；在平台开启网页工具后将自动获得网页搜索与网页抓取能力，也可切换「显式选择工具」单独预选。"
+          action={
+            onOpenWebTools ? (
+              <Button size="small" type="primary" htmlType="button" onClick={onOpenWebTools}>
+                前往配置网页工具
+              </Button>
+            ) : undefined
+          }
+        />
+      );
+    }
+    return (
+      <div className="agent-web-tools-default-bar">
+        <div className="agent-web-tools-default-copy">
+          <div className="agent-web-tools-head-meta">
+            <strong>网页工具</strong>
+            <Tag color="success">平台已启用</Tag>
+            {webToolsConfiguration.searchProvider === null && <Tag>仅网页抓取</Tag>}
+          </div>
+          <span>
+            当前跟随平台默认：{formatWebToolsActiveSummary(webToolsConfiguration)}
+            ；如需为本 Agent 单独开启或关闭，请切换至「显式选择工具」。
+          </span>
+        </div>
+        {onOpenWebTools && (
+          <Button size="small" htmlType="button" onClick={onOpenWebTools}>
+            配置网页工具
+          </Button>
+        )}
+      </div>
+    );
+  };
+
+  const describeWebToolTile = (tool: WebToolCatalogItem, allowed: boolean): string => {
+    if (!allowed) return "平台已禁用";
+    if (webToolsConfiguration === undefined) return tool.description;
+    if (!webToolsConfiguration.enabled) return `${tool.description}（平台未启用，可预选）`;
+    if (tool.name === "web_search") {
+      return webToolsConfiguration.searchProvider === null
+        ? "平台未选搜索供应商，暂不生效（可预选）"
+        : `${tool.description}当前供应商：${webProviderDisplayName(webToolsConfiguration.searchProvider)}。`;
+    }
+    return `${tool.description}当前方式：${webFetchModeLabel(webToolsConfiguration.fetchProvider)}。`;
+  };
+
+  const renderWebToolsGroup = (groupReadOnly: boolean) => {
+    if (!configured || visibleWebTools.length === 0) return null;
+    const platformDisabled = webToolsConfiguration?.enabled === false;
+    const missingSearchProvider =
+      webToolsConfiguration?.enabled === true && webToolsConfiguration.searchProvider === null;
+    return (
+      <div className="agent-tool-group agent-web-tools-group">
+        <div className="agent-web-tools-head">
+          <div className="agent-web-tools-head-meta">
+            <span className="agent-tool-group-title">网页工具</span>
+            {platformDisabled ? (
+              <Tag color="warning">平台未启用</Tag>
+            ) : webToolsConfiguration?.enabled === true ? (
+              <>
+                <Tag color="success">平台已启用</Tag>
+                {missingSearchProvider ? (
+                  <Tag>未选搜索供应商</Tag>
+                ) : (
+                  <span className="agent-muted-text">
+                    {formatWebToolsActiveSummary(webToolsConfiguration)}
+                  </span>
+                )}
+              </>
+            ) : null}
+          </div>
+          {!platformDisabled && !missingSearchProvider && onOpenWebTools && (
+            <Button
+              size="small"
+              type="link"
+              className="agent-web-tools-link"
+              htmlType="button"
+              onClick={onOpenWebTools}
+            >
+              配置网页工具 →
+            </Button>
+          )}
+        </div>
+        {platformDisabled && (
+          <Alert
+            className="agent-web-tools-alert"
+            type="warning"
+            showIcon
+            title="平台尚未启用网页工具"
+            description="可先为当前 Agent 预选网页工具；在平台开启网页工具前，对话不会装配 web_search 或 web_fetch。"
+            action={
+              onOpenWebTools ? (
+                <Button size="small" type="primary" htmlType="button" onClick={onOpenWebTools}>
+                  前往配置网页工具
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+        {missingSearchProvider && (
+          <Alert
+            className="agent-web-tools-alert"
+            type="info"
+            showIcon
+            title="平台尚未选择搜索供应商"
+            description={`当前仅「读取网页（web_fetch）」可用（${webFetchModeLabel(webToolsConfiguration.fetchProvider)}）；可预选「搜索网页（web_search）」，配置搜索供应商后生效。`}
+            action={
+              onOpenWebTools ? (
+                <Button size="small" htmlType="button" onClick={onOpenWebTools}>
+                  前往配置网页工具
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+        <div className="agent-tool-tile-grid">
+          {visibleWebTools.map((tool) => {
+            const checked = configured.builtinTools.includes(tool.name);
+            const allowed = builtinToolLimit.includes(tool.name);
+            const tileDisabled = groupReadOnly || (!allowed && !checked);
+            return (
+              <label
+                key={tool.name}
+                className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}${platformDisabled ? " is-web-disabled" : ""}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={tileDisabled}
+                  onChange={(event) =>
+                    change("tools", {
+                      ...configured,
+                      builtinTools: event.target.checked
+                        ? [...configured.builtinTools, tool.name]
+                        : configured.builtinTools.filter((name) => name !== tool.name),
+                    })
+                  }
+                />
+                <span className="agent-tool-tile-body">
+                  <strong>
+                    {tool.label} <code className="agent-tool-code">{tool.name}</code>
+                  </strong>
+                  <small>{describeWebToolTile(tool, allowed)}</small>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   function change<K extends keyof AgentRevisionContentDto>(
     field: K,
@@ -1009,9 +1189,7 @@ export function AgentDefinitionEditor({
                     onClick={() => switchToolsMode("platform_default")}
                   >
                     <strong>跟随平台运行设置</strong>
-                    <span>
-                      自动沿用「运行设置」当前启用的 {builtinToolLimit.length} 项内置工具。
-                    </span>
+                    <span>自动沿用「运行设置」与「网页工具」的平台配置。</span>
                   </button>
                   <button
                     type="button"
@@ -1020,16 +1198,20 @@ export function AgentDefinitionEditor({
                   >
                     <strong>显式选择工具</strong>
                     <span>
-                      以平台启用项为起点，按需裁剪内置工具、勾选外部 MCP 工具或客户端工具。
+                      以平台启用项为起点，按需裁剪内置工具、网页工具、外部 MCP 工具或客户端工具。
                     </span>
                   </button>
                 </div>
 
                 {content.tools.mode === "platform_default" && (
-                  <div className="agent-default-summary-box">
-                    当前跟随平台默认启用 <strong>{builtinToolLimit.length} 项内置工具</strong>
-                    ；如需收紧权限或挂载外部 MCP 工具，可切换为「显式选择工具」。
-                  </div>
+                  <>
+                    <div className="agent-default-summary-box">
+                      当前跟随平台默认启用 <strong>{builtinToolLimit.length} 项内置工具</strong>
+                      ；如需单独勾选网页工具、收紧权限或挂载外部 MCP
+                      工具，可切换为「显式选择工具」。
+                    </div>
+                    {renderPlatformDefaultWebToolsNotice()}
+                  </>
                 )}
 
                 {configured && (
@@ -1039,10 +1221,11 @@ export function AgentDefinitionEditor({
                         内置工具（已选 {configured.builtinTools.length} / {builtinToolLimit.length}{" "}
                         平台可用）
                       </legend>
-                      {visibleBuiltinGroups.length === 0 ? (
+                      {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
                         <Typography.Text type="secondary">平台未启用内置工具。</Typography.Text>
                       ) : (
                         <div className="agent-tool-groups">
+                          {renderWebToolsGroup(false)}
                           {visibleBuiltinGroups.map(({ group, items }) => {
                             const selectedInGroup = items.filter((item) =>
                               configured.builtinTools.includes(item.name),
@@ -1862,7 +2045,7 @@ export function AgentDefinitionEditor({
                 onClick={() => switchToolsMode("platform_default")}
               >
                 <strong>跟随平台运行设置</strong>
-                <span>沿用「运行设置」中的内置工具与调用模式。</span>
+                <span>沿用「运行设置」与「网页工具」中的平台配置和调用模式。</span>
               </button>
               <button
                 type="button"
@@ -1871,9 +2054,13 @@ export function AgentDefinitionEditor({
                 onClick={() => switchToolsMode("configured")}
               >
                 <strong>显式选择工具</strong>
-                <span>在平台内置工具上限内裁剪，并按需勾选外部工具与声明客户端工具。</span>
+                <span>
+                  在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。
+                </span>
               </button>
             </div>
+
+            {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
 
             {configured && (
               <>
@@ -1928,10 +2115,11 @@ export function AgentDefinitionEditor({
                     内置工具（已选 {configured.builtinTools.length} / {builtinToolLimit.length}{" "}
                     平台可用）
                   </legend>
-                  {visibleBuiltinGroups.length === 0 ? (
+                  {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
                     <Typography.Text type="secondary">平台未启用内置工具。</Typography.Text>
                   ) : (
                     <div className="agent-tool-groups">
+                      {renderWebToolsGroup(readOnly)}
                       {visibleBuiltinGroups.map(({ group, items }) => (
                         <div key={group} className="agent-tool-group">
                           <div className="agent-tool-group-title">{group}</div>
@@ -2477,15 +2665,40 @@ export function AgentDefinitionEditor({
               <option value="configured">显式选择工具</option>
             </select>
           </label>
+          {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
           {configured && (
             <>
               <fieldset className="agent-tool-list">
                 <legend>内置工具</legend>
-                {RUNTIME_TOOL_CATALOG.filter(
-                  (tool) =>
-                    builtinToolLimit.includes(tool.name) ||
-                    configured.builtinTools.includes(tool.name),
-                ).map((tool) => (
+                {visibleWebTools.length > 0 && webToolsConfiguration?.enabled === false && (
+                  <Alert
+                    className="agent-web-tools-alert"
+                    type="warning"
+                    showIcon
+                    title="平台尚未启用网页工具"
+                    description="可先为当前 Agent 预选网页工具；在平台开启网页工具前，对话不会装配 web_search 或 web_fetch。"
+                    action={
+                      onOpenWebTools ? (
+                        <Button
+                          size="small"
+                          type="primary"
+                          htmlType="button"
+                          onClick={onOpenWebTools}
+                        >
+                          前往配置网页工具
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )}
+                {[
+                  ...visibleWebTools,
+                  ...RUNTIME_TOOL_CATALOG.filter(
+                    (tool) =>
+                      builtinToolLimit.includes(tool.name) ||
+                      configured.builtinTools.includes(tool.name),
+                  ),
+                ].map((tool) => (
                   <label key={tool.name}>
                     <input
                       type="checkbox"

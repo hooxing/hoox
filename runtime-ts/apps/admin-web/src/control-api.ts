@@ -45,8 +45,11 @@ import type {
   SaveModelProviderConfigurationRequest,
   SaveRuntimeSettingsConfigurationRequest,
   SaveSandboxProfileRequest,
+  SaveWebToolsConfiguration,
+  TestWebProvider,
   UpdateIdentityAdminConfigurationRequest,
   UpdatePlatformUserStatusRequest,
+  WebToolsConfiguration,
 } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
@@ -156,6 +159,22 @@ export interface AdminControlAccess {
   readonly actor?: AdminControlActor;
 }
 
+export type WebToolsTestErrorCode =
+  | "KEY_MISSING"
+  | "UPSTREAM_HTTP"
+  | "UPSTREAM_NETWORK"
+  | "UPSTREAM_TIMEOUT"
+  | "INVALID_RESPONSE";
+
+export type WebToolsTestResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: WebToolsTestErrorCode;
+      readonly upstreamStatus?: number;
+      readonly message: string;
+    };
+
 export function resolveAdminActorDisplayName(actor?: AdminControlActor): string {
   const displayName = actor?.displayName?.trim();
   if (displayName) return displayName;
@@ -188,6 +207,15 @@ export class AdminControlApi {
   }
   saveBranding(input: SaveBrandingRequest): Promise<AdminBranding> {
     return this.request("/branding", { method: "PUT", body: JSON.stringify(input) });
+  }
+  getWebToolsConfiguration(): Promise<WebToolsConfiguration> {
+    return this.request("/web-tools", { cache: "no-store" });
+  }
+  saveWebToolsConfiguration(input: SaveWebToolsConfiguration): Promise<WebToolsConfiguration> {
+    return this.request("/web-tools", { method: "PUT", body: JSON.stringify(input) });
+  }
+  testWebToolsProvider(input: TestWebProvider): Promise<WebToolsTestResult> {
+    return this.request("/web-tools/test", { method: "POST", body: JSON.stringify(input) });
   }
   sandboxOverview(): Promise<SandboxControlDto> {
     return this.request("/sandbox");
@@ -760,8 +788,16 @@ export type AdminControlApiContract = Pick<
       | "listTeamCreatorCandidates"
       | "getBranding"
       | "saveBranding"
+      | "getWebToolsConfiguration"
+      | "saveWebToolsConfiguration"
+      | "testWebToolsProvider"
     >
   >;
+
+export type WebToolsApiContract = Pick<
+  AdminControlApi,
+  "getWebToolsConfiguration" | "saveWebToolsConfiguration" | "testWebToolsProvider"
+>;
 
 function agentPath(id: string): string {
   return `/agent-definitions/${encodeURIComponent(id)}`;

@@ -8,6 +8,7 @@ import type {
   AgentRevisionContentDto,
   AgentRevisionDto,
   AgentRevisionSection,
+  WebToolsConfiguration,
 } from "@hoox/protocol";
 import { AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES, agentRevisionChangedFields } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -89,6 +90,7 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
+import { isWebToolName, WEB_TOOL_CATALOG } from "./web-tools-helpers.js";
 
 export const agentStatusLabels = {
   draft: "草稿",
@@ -177,11 +179,15 @@ type AgentDefinitionsPageProps = {
     | undefined;
   readonly loadDefaultModelSummary?: (() => Promise<string | undefined>) | undefined;
   readonly loadPinnedModelCatalog?: (() => Promise<readonly PinnedModelCatalogEntry[]>) | undefined;
+  readonly loadWebToolsConfiguration?:
+    | (() => Promise<WebToolsConfiguration | undefined>)
+    | undefined;
   readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onUpdateUserApp?:
     | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
     | undefined;
   readonly onOpenUserAppSettings?: (() => void) | undefined;
+  readonly onOpenWebTools?: (() => void) | undefined;
   readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -215,9 +221,11 @@ function SessionAgentDefinitionsPage({
   loadAgentMetrics,
   loadDefaultModelSummary,
   loadPinnedModelCatalog,
+  loadWebToolsConfiguration,
   userAppSettings,
   onUpdateUserApp,
   onOpenUserAppSettings,
+  onOpenWebTools,
   onOpen,
   onBack,
   onOpenPlayground,
@@ -399,6 +407,18 @@ function SessionAgentDefinitionsPage({
     retry: false,
   });
 
+  const webToolsQuery = useQuery({
+    queryKey: agentSessionKey(session, "web-tools-configuration"),
+    queryFn: () => loadWebToolsConfiguration?.() ?? Promise.resolve(undefined),
+    enabled:
+      !denied &&
+      typeof loadWebToolsConfiguration === "function" &&
+      (destination.kind === "create" || destination.kind === "detail"),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
   if (denied) {
     return <Alert type="error" showIcon title="会话已失效或权限已变更，请重新登录后刷新。" />;
   }
@@ -445,6 +465,7 @@ function SessionAgentDefinitionsPage({
     skillOptions,
   } = query.data;
   const pinnedModelCatalog = pinnedModelCatalogQuery.data;
+  const webToolsConfiguration = webToolsQuery.data;
 
   if (destination.kind === "create") {
     return canManage ? (
@@ -465,6 +486,8 @@ function SessionAgentDefinitionsPage({
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
           pinnedModelCatalog={pinnedModelCatalog}
+          webToolsConfiguration={webToolsConfiguration}
+          onOpenWebTools={onOpenWebTools}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
           skillApi={skillApi}
@@ -499,6 +522,8 @@ function SessionAgentDefinitionsPage({
           builtinToolLimit={builtinToolLimit}
           pinnedModelOptions={pinnedModelOptions}
           pinnedModelCatalog={pinnedModelCatalog}
+          webToolsConfiguration={webToolsConfiguration}
+          onOpenWebTools={onOpenWebTools}
           externalToolOptions={externalToolOptions}
           skillOptions={skillOptions}
           skillApi={skillApi}
@@ -1112,6 +1137,8 @@ function CreateAgent({
   builtinToolLimit,
   pinnedModelOptions,
   pinnedModelCatalog,
+  webToolsConfiguration,
+  onOpenWebTools,
   externalToolOptions,
   skillOptions,
   skillApi,
@@ -1130,6 +1157,8 @@ function CreateAgent({
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
+  readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
+  readonly onOpenWebTools?: (() => void) | undefined;
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -1190,6 +1219,8 @@ function CreateAgent({
         builtinToolLimit={builtinToolLimit}
         pinnedModelOptions={pinnedModelOptions}
         pinnedModelCatalog={pinnedModelCatalog}
+        webToolsConfiguration={webToolsConfiguration}
+        onOpenWebTools={onOpenWebTools}
         externalToolOptions={externalToolOptions}
         skillOptions={skillOptions}
         skillApi={skillApi}
@@ -1255,7 +1286,10 @@ function summarizeModel(model: AgentRevisionContentDto["model"]): {
   };
 }
 
-function summarizeTools(tools: AgentRevisionContentDto["tools"]): {
+function summarizeTools(
+  tools: AgentRevisionContentDto["tools"],
+  webToolsConfiguration?: WebToolsConfiguration,
+): {
   readonly total: number | undefined;
   readonly headline: string;
   readonly detail: string;
@@ -1264,14 +1298,30 @@ function summarizeTools(tools: AgentRevisionContentDto["tools"]): {
     return {
       total: undefined,
       headline: "跟随平台运行设置",
-      detail: "沿用平台默认内置工具与调用模式",
+      detail:
+        webToolsConfiguration === undefined
+          ? "沿用平台默认内置工具与调用模式"
+          : webToolsConfiguration.enabled
+            ? "沿用平台默认工具（含平台网页工具）与调用模式"
+            : "沿用平台默认内置工具（平台网页工具未启用）",
     };
   }
   const total = tools.builtinTools.length + tools.externalTools.length + tools.clientTools.length;
+  const selectedWebLabels = WEB_TOOL_CATALOG.filter((item) =>
+    tools.builtinTools.some((name) => isWebToolName(name) && name === item.name),
+  ).map((item) => item.label);
+  const modeLabel =
+    tools.toolCallingMode === "ptc" ? "程序化工具调用（ptc）" : "原生工具调用（native）";
+  const webSuffix =
+    selectedWebLabels.length === 0
+      ? ""
+      : webToolsConfiguration?.enabled === false
+        ? ` · 已预选${selectedWebLabels.join("、")}（平台未启用）`
+        : ` · 含${selectedWebLabels.join("、")}`;
   return {
     total,
     headline: `显式配置（${tools.builtinTools.length} 内置 + ${tools.externalTools.length} 外部 + ${tools.clientTools.length} 客户端）`,
-    detail: tools.toolCallingMode === "ptc" ? "程序化工具调用（ptc）" : "原生工具调用（native）",
+    detail: `${modeLabel}${webSuffix}`,
   };
 }
 
@@ -1299,6 +1349,8 @@ function AgentHistory({
   builtinToolLimit,
   pinnedModelOptions,
   pinnedModelCatalog,
+  webToolsConfiguration,
+  onOpenWebTools,
   externalToolOptions,
   skillOptions,
   skillApi,
@@ -1330,6 +1382,8 @@ function AgentHistory({
   readonly builtinToolLimit: readonly string[];
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
   readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
+  readonly webToolsConfiguration?: WebToolsConfiguration | undefined;
+  readonly onOpenWebTools?: (() => void) | undefined;
   readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly skillOptions: Readonly<AdminAgentDefinitionList["skillOptions"]>;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -1911,7 +1965,7 @@ function AgentHistory({
     : undefined;
 
   const overviewToolsSummary = resolvedOverviewRevision
-    ? summarizeTools(resolvedOverviewRevision.content.tools)
+    ? summarizeTools(resolvedOverviewRevision.content.tools, webToolsConfiguration)
     : undefined;
   const overviewCapCount =
     resolvedOverviewRevision && overviewToolsSummary?.total !== undefined
@@ -2829,6 +2883,8 @@ function AgentHistory({
               builtinToolLimit={builtinToolLimit}
               pinnedModelOptions={pinnedModelOptions}
               pinnedModelCatalog={pinnedModelCatalog}
+              webToolsConfiguration={webToolsConfiguration}
+              onOpenWebTools={onOpenWebTools ? () => guardNavigation(onOpenWebTools) : undefined}
               externalToolOptions={externalToolOptions}
               skillOptions={skillOptions}
               skillApi={skillApi}

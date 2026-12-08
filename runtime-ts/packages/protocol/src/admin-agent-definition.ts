@@ -98,11 +98,38 @@ const AgentRevisionSummarySchema = Type.Object(
   },
   strict,
 );
+const SandboxBrowserProviderKeySchema = Type.Union([
+  Type.Literal("cube"),
+  Type.Literal("e2b"),
+  Type.Literal("tencent-ags"),
+]);
+const SandboxBrowserReadinessSchema = Type.Object(
+  {
+    status: Type.Union([
+      Type.Literal("ready"),
+      Type.Literal("unverified"),
+      Type.Literal("missing_template"),
+      Type.Literal("unmanaged"),
+    ]),
+    configuredProviders: Type.Array(SandboxBrowserProviderKeySchema),
+    missingProviders: Type.Array(SandboxBrowserProviderKeySchema),
+    minMemoryMb: Type.Integer({ minimum: 1, maximum: 1048576 }),
+    summary: Type.String(),
+    probeFailureCode: Type.Optional(
+      Type.Union([
+        Type.Literal("BROWSER_MEMORY_INSUFFICIENT"),
+        Type.Literal("BROWSER_RUNTIME_UNAVAILABLE"),
+      ]),
+    ),
+  },
+  strict,
+);
 export const AdminAgentDefinitionListSchema = Type.Object(
   {
     canManage: Type.Boolean(),
     defaultHarnessPrompt: Type.String(),
     builtinToolLimit: Type.Array(Type.String()),
+    sandboxBrowserStatus: Type.Optional(SandboxBrowserReadinessSchema),
     pinnedModelOptions: Type.Array(AgentPinnedModelReferenceSchema),
     skillOptions: Type.Array(
       Type.Object(

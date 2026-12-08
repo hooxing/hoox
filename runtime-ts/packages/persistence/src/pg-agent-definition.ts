@@ -4,6 +4,10 @@ import {
   agentRevisionChangedSections,
   type ControlOperatorRole,
   EvaluationRedesignError,
+  type ManagedSandboxProviderKey,
+  MIN_BROWSER_SANDBOX_MEMORY_MB,
+  type SandboxBrowserProbeFailureCode,
+  type SandboxBrowserReadiness,
 } from "@hoox/admin-control";
 import {
   type AgentRevisionContent,
@@ -169,6 +173,110 @@ async function builtinToolLimit(client: PoolClient) {
     WHERE a.object_kind='runtime_settings' AND a.object_key='global'
   `);
   return agentBuiltinToolLimit(result.rows[0]?.configuration.enabledTools);
+}
+
+const SANDBOX_PROVIDER_LABELS: Readonly<Record<ManagedSandboxProviderKey, string>> = Object.freeze({
+  cube: "CubeSandbox",
+  e2b: "E2B",
+  "tencent-ags": "腾讯 AGS",
+});
+
+async function readSandboxBrowserReadiness(client: PoolClient): Promise<SandboxBrowserReadiness> {
+  const head = await client.query<{ routing_revision: string | null }>(
+    "SELECT routing_revision::text FROM sandbox_control_head WHERE singleton=true",
+  );
+  const routingRevision = head.rows[0]?.routing_revision;
+  if (routingRevision == null) {
+    return Object.freeze({
+      status: "unmanaged",
+      configuredProviders: Object.freeze([]),
+      missingProviders: Object.freeze([]),
+      minMemoryMb: MIN_BROWSER_SANDBOX_MEMORY_MB,
+      summary: `尚未在「沙箱服务」发布托管沙箱模板；运行时将使用部署环境变量中的浏览器模板（内存至少 ${MIN_BROWSER_SANDBOX_MEMORY_MB} MiB / 2 GiB）。`,
+    });
+  }
+  const targets = await client.query<{
+    provider_key: ManagedSandboxProviderKey;
+    browser_template_id: string | null;
+    healthy: boolean | null;
+    browser_ready: boolean | null;
+    failure_code: SandboxBrowserProbeFailureCode | null;
+  }>(
+    `SELECT target.provider_key,
+            profile.configuration->'policy'->>'browserTemplateId' AS browser_template_id,
+            probe.healthy,
+            probe.browser_ready,
+            probe.failure_code
+       FROM sandbox_routing_targets target
+       JOIN sandbox_provider_profiles profile
+         ON profile.provider_key=target.provider_key AND profile.revision=target.profile_revision
+       LEFT JOIN LATERAL (
+         SELECT healthy,browser_ready,failure_code
+           FROM sandbox_profile_probes
+          WHERE provider_key=profile.provider_key AND profile_revision=profile.revision
+          ORDER BY created_at DESC,probe_id DESC LIMIT 1
+       ) probe ON true
+      WHERE target.routing_revision=$1
+      ORDER BY target.provider_key`,
+    [Number(routingRevision)],
+  );
+  if (targets.rows.length === 0) {
+    return Object.freeze({
+      status: "unmanaged",
+      configuredProviders: Object.freeze([]),
+      missingProviders: Object.freeze([]),
+      minMemoryMb: MIN_BROWSER_SANDBOX_MEMORY_MB,
+      summary: `尚未在「沙箱服务」发布托管沙箱模板；运行时将使用部署环境变量中的浏览器模板（内存至少 ${MIN_BROWSER_SANDBOX_MEMORY_MB} MiB / 2 GiB）。`,
+    });
+  }
+  const configuredProviders: ManagedSandboxProviderKey[] = [];
+  const missingProviders: ManagedSandboxProviderKey[] = [];
+  for (const row of targets.rows) {
+    if (row.browser_template_id && row.browser_template_id.trim().length > 0) {
+      configuredProviders.push(row.provider_key);
+    } else {
+      missingProviders.push(row.provider_key);
+    }
+  }
+  if (missingProviders.length > 0) {
+    const names = missingProviders.map((key) => SANDBOX_PROVIDER_LABELS[key]).join("、");
+    return Object.freeze({
+      status: "missing_template",
+      configuredProviders: Object.freeze(configuredProviders),
+      missingProviders: Object.freeze(missingProviders),
+      minMemoryMb: MIN_BROWSER_SANDBOX_MEMORY_MB,
+      summary: `当前生效的沙箱模板未配置浏览器版模板（缺少：${names}）。请先前往「沙箱服务」为对应供应商配置预装 agent-browser 的浏览器版模板（如 hoox-office-browser，内存至少 ${MIN_BROWSER_SANDBOX_MEMORY_MB} MiB / 2 GiB）并完成探测。`,
+    });
+  }
+  const allReady = targets.rows.every((row) => row.healthy === true && row.browser_ready === true);
+  if (allReady) {
+    return Object.freeze({
+      status: "ready",
+      configuredProviders: Object.freeze(configuredProviders),
+      missingProviders: Object.freeze([]),
+      minMemoryMb: MIN_BROWSER_SANDBOX_MEMORY_MB,
+      summary: `当前生效的沙箱模板均已配置浏览器版并通过校验（内存至少 ${MIN_BROWSER_SANDBOX_MEMORY_MB} MiB / 2 GiB）。`,
+    });
+  }
+  const failureCode = targets.rows.find(
+    (row) =>
+      row.failure_code === "BROWSER_MEMORY_INSUFFICIENT" ||
+      row.failure_code === "BROWSER_RUNTIME_UNAVAILABLE",
+  )?.failure_code;
+  const summary =
+    failureCode === "BROWSER_MEMORY_INSUFFICIENT"
+      ? `当前浏览器沙箱模板内存校验未通过（至少需要 ${MIN_BROWSER_SANDBOX_MEMORY_MB} MiB / 2 GiB）；请调整模板内存规格并在「沙箱服务」重新探测。`
+      : failureCode === "BROWSER_RUNTIME_UNAVAILABLE"
+        ? "当前浏览器沙箱模板缺少可用的 agent-browser 或无界面 Chromium；请更换预装浏览器的模板并在「沙箱服务」重新探测。"
+        : "当前浏览器沙箱模板尚未通过完整浏览器探活；请前往「沙箱服务」重新执行配置探测。";
+  return Object.freeze({
+    status: "unverified",
+    configuredProviders: Object.freeze(configuredProviders),
+    missingProviders: Object.freeze([]),
+    minMemoryMb: MIN_BROWSER_SANDBOX_MEMORY_MB,
+    summary,
+    ...(failureCode == null ? {} : { probeFailureCode: failureCode }),
+  });
 }
 
 type PinnedModel = Extract<AgentRevisionContent["model"], { mode: "pinned" }>;
@@ -337,6 +445,16 @@ async function validateRevisionReferences(
     ) {
       throw new AgentDefinitionValidationError(
         "内置工具只能选择平台运行设置中启用的工具，且不得重复",
+      );
+    }
+  } else if (content.browserEnabled === true) {
+    await client.query(
+      "SELECT generation FROM admin_control_generation WHERE singleton='global' FOR SHARE",
+    );
+    const allowed = await builtinToolLimit(client);
+    if (!allowed.includes("exec_command") || !allowed.includes("skill")) {
+      throw new AgentDefinitionValidationError(
+        "启用沙箱浏览器能力需要平台运行设置同时开启 exec_command 和 skill 工具",
       );
     }
   }
@@ -547,6 +665,7 @@ export class PgAgentDefinitionRepository
       return {
         canManage,
         builtinToolLimit: canManage ? await builtinToolLimit(client) : [],
+        sandboxBrowserStatus: await readSandboxBrowserReadiness(client),
         pinnedModelOptions: canManage ? await listPinnedModelOptions(client) : [],
         skillOptions: canManage
           ? (
@@ -825,7 +944,17 @@ export class PgAgentDefinitionRepository
           };
         }
         const { revision } = await lockRevisionCommand(client, input, action);
-        await validateRevisionReferences(client, decodeRevisionContent(revision));
+        const decodedContent = decodeRevisionContent(revision);
+        await validateRevisionReferences(client, decodedContent);
+        if (decodedContent.browserEnabled === true) {
+          const browserReadiness = await readSandboxBrowserReadiness(client);
+          if (
+            browserReadiness.status === "missing_template" ||
+            browserReadiness.status === "unverified"
+          ) {
+            throw new AgentDefinitionValidationError(browserReadiness.summary);
+          }
+        }
         await requireAgentManager(client, input.actorUserId);
         const updatedDefinition = await client.query(
           "UPDATE agent_definitions SET status='published',generation=generation+1,current_revision_id=$2,updated_at=clock_timestamp() WHERE id=$1",

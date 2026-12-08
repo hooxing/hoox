@@ -471,7 +471,10 @@ function sha256Bytes(value: Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function assertRunSkillSnapshot(value: RunSkillSnapshot): void {
+export function assertRunSkillSnapshot(
+  value: RunSkillSnapshot,
+  options?: { readonly allowedExplicitNames?: readonly string[] },
+): void {
   if (value.schemaVersion !== 1 || !digestPattern.test(value.digest) || value.items.length > 64) {
     throw new TypeError("Run Skill 快照无效");
   }
@@ -496,9 +499,12 @@ export function assertRunSkillSnapshot(value: RunSkillSnapshot): void {
   }
   if (
     value.explicitInvocation !== undefined &&
-    (!value.items.some(
+    ((!value.items.some(
       (item) => item.invocationName === value.explicitInvocation?.invocationName,
-    ) ||
+    ) &&
+      !(
+        options?.allowedExplicitNames?.includes(value.explicitInvocation.invocationName) ?? false
+      )) ||
       Buffer.byteLength(value.explicitInvocation.args, "utf8") > maxArgumentsBytes)
   ) {
     throw new TypeError("显式 Skill 不在 Run 快照中");

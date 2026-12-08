@@ -1859,4 +1859,246 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
         ),
     ).toBe(true);
   });
+
+  it("Agent 开启 browserEnabled 时自动挂载内置 browser Skill 并支持 skill 工具与显式 /browser 调用", async () => {
+    const persistence = new FakeExecutionPersistence();
+    const scope = persistence.addSeed({
+      ...fakeSeed("pi-browser-builtin-skill"),
+      agent: fakeAgentSnapshot({ browserEnabled: true }),
+    });
+
+    const seenSystemPrompts: string[] = [];
+    const seenToolResults: string[] = [];
+    const faux = fauxProvider({
+      api: `faux-browser-skill-${Date.now()}`,
+      provider: `faux-browser-skill-${Date.now()}`,
+    });
+    faux.setResponses([
+      (context) => {
+        seenSystemPrompts.push(context.systemPrompt ?? "");
+        return fauxAssistantMessage(
+          fauxToolCall(
+            "skill",
+            { skill: "browser", args: "检查页面" },
+            { id: "call-browser-skill" },
+          ),
+          { stopReason: "toolUse" },
+        );
+      },
+      (context) => {
+        const last = context.messages.at(-1);
+        if (last?.role === "toolResult") {
+          for (const block of last.content) {
+            if (block.type === "text") seenToolResults.push(block.text);
+          }
+        }
+        return fauxAssistantMessage("已加载内置 browser 技能并准备好使用 agent-browser。");
+      },
+    ]);
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(faux.provider.id, async () => ({
+      type: "api_key",
+      key: "test-only-key",
+    }));
+    const modelRuntime = createModels({ credentials });
+    modelRuntime.setProvider(faux.provider);
+    const sandboxes = new FakeSandboxRegistry();
+    const simpleRecorder = (
+      _input: unknown,
+      outputs: {
+        readonly readControlledReceipt: (call: {
+          readonly toolCallId: string;
+          readonly toolName: string;
+        }) => Promise<string | undefined>;
+      },
+    ) => ({
+      recordStarted: async () => "recorded" as const,
+      record: async (call: { readonly toolCallId: string; readonly toolName: string }) => {
+        const observation = await outputs.readControlledReceipt(call);
+        return observation === undefined
+          ? { outcome: "conflict" as const }
+          : { outcome: "recorded" as const, observation, isTruncated: false };
+      },
+    });
+    const sessions = new PiWorkerSessionFactory(faux.getModel(), modelRuntime, simpleRecorder);
+    const worker = new RunWorker(
+      {
+        threadContextBodies: new FakeThreadContextBodies(),
+        persistence,
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        sessions,
+        cancellation: new FakeCancellationPort(),
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+      },
+      { workerId: "pi-browser-skill-worker", runTimeoutMs: 60_000 },
+    );
+
+    await expect(worker.execute(scope)).resolves.toEqual({ outcome: "succeeded" });
+    expect(seenSystemPrompts[0]).toContain("<AVAILABLE_SKILLS");
+    expect(seenSystemPrompts[0]).toContain('name="browser"');
+    expect(seenToolResults.join("\n")).toContain(
+      '[RUNTIME_SKILL_INSTRUCTION schema=1 name="browser"',
+    );
+    expect(seenToolResults.join("\n")).toContain("agent-browser");
+
+    // 关闭 browserEnabled 时不应挂载内置 browser Skill
+    const disabledScope = persistence.addSeed(fakeSeed("pi-browser-disabled"));
+    const disabledPrompts: string[] = [];
+    const fauxDisabled = fauxProvider({
+      api: `faux-browser-disabled-${Date.now()}`,
+      provider: `faux-browser-disabled-${Date.now()}`,
+    });
+    fauxDisabled.setResponses([
+      (context) => {
+        disabledPrompts.push(context.systemPrompt ?? "");
+        return fauxAssistantMessage("未开启浏览器技能。");
+      },
+    ]);
+    const disabledCredentials = new InMemoryCredentialStore();
+    await disabledCredentials.modify(fauxDisabled.provider.id, async () => ({
+      type: "api_key",
+      key: "test-only-key",
+    }));
+    const disabledRuntime = createModels({ credentials: disabledCredentials });
+    disabledRuntime.setProvider(fauxDisabled.provider);
+    const disabledWorker = new RunWorker(
+      {
+        threadContextBodies: new FakeThreadContextBodies(),
+        persistence,
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        sessions: new PiWorkerSessionFactory(
+          fauxDisabled.getModel(),
+          disabledRuntime,
+          simpleRecorder,
+        ),
+        cancellation: new FakeCancellationPort(),
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+      },
+      { workerId: "pi-browser-disabled-worker", runTimeoutMs: 60_000 },
+    );
+    await expect(disabledWorker.execute(disabledScope)).resolves.toEqual({ outcome: "succeeded" });
+    expect(disabledPrompts[0]).not.toContain('name="browser"');
+
+    // 显式 /browser 调用在无需外部 SkillRuntimeService 的情况下直接注入内置指令
+    const explicitInvocation = { invocationName: "browser", args: "打开 https://example.com" };
+    const explicitScope = persistence.addSeed({
+      ...fakeSeed("pi-browser-explicit"),
+      agent: fakeAgentSnapshot({ browserEnabled: true }),
+      skills: Object.freeze({
+        schemaVersion: 1 as const,
+        items: Object.freeze([]),
+        explicitInvocation,
+        digest: digestRunSkillSnapshot({ items: [], explicitInvocation }),
+      }),
+    });
+    const explicitContexts: string[] = [];
+    const fauxExplicit = fauxProvider({
+      api: `faux-browser-explicit-${Date.now()}`,
+      provider: `faux-browser-explicit-${Date.now()}`,
+    });
+    fauxExplicit.setResponses([
+      (context) => {
+        explicitContexts.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage("已按显式 /browser 技能指令执行。");
+      },
+    ]);
+    const explicitCredentials = new InMemoryCredentialStore();
+    await explicitCredentials.modify(fauxExplicit.provider.id, async () => ({
+      type: "api_key",
+      key: "test-only-key",
+    }));
+    const explicitRuntime = createModels({ credentials: explicitCredentials });
+    explicitRuntime.setProvider(fauxExplicit.provider);
+    const explicitWorker = new RunWorker(
+      {
+        threadContextBodies: new FakeThreadContextBodies(),
+        persistence,
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        sessions: new PiWorkerSessionFactory(
+          fauxExplicit.getModel(),
+          explicitRuntime,
+          simpleRecorder,
+        ),
+        cancellation: new FakeCancellationPort(),
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+      },
+      { workerId: "pi-browser-explicit-worker", runTimeoutMs: 60_000 },
+    );
+    await expect(explicitWorker.execute(explicitScope)).resolves.toEqual({ outcome: "succeeded" });
+    expect(explicitContexts[0]).toContain("RUNTIME_SKILL_INSTRUCTION");
+    expect(explicitContexts[0]).toContain("agent-browser");
+
+    // 平台临时禁用 exec_command 时，显式 /browser 不应回退请求外部 SkillRuntimeService 导致崩溃
+    const noExecScope = persistence.addSeed({
+      ...fakeSeed("pi-browser-no-exec"),
+      agent: fakeAgentSnapshot({ browserEnabled: true }),
+      skills: Object.freeze({
+        schemaVersion: 1 as const,
+        items: Object.freeze([]),
+        explicitInvocation,
+        digest: digestRunSkillSnapshot({ items: [], explicitInvocation }),
+      }),
+    });
+    const noExecContexts: string[] = [];
+    const fauxNoExec = fauxProvider({
+      api: `faux-browser-no-exec-${Date.now()}`,
+      provider: `faux-browser-no-exec-${Date.now()}`,
+    });
+    fauxNoExec.setResponses([
+      (context) => {
+        noExecContexts.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage("未启用 exec_command，跳过内置 browser 注入。");
+      },
+    ]);
+    const noExecCredentials = new InMemoryCredentialStore();
+    await noExecCredentials.modify(fauxNoExec.provider.id, async () => ({
+      type: "api_key",
+      key: "test-only-key",
+    }));
+    const noExecRuntime = createModels({ credentials: noExecCredentials });
+    noExecRuntime.setProvider(fauxNoExec.provider);
+    const noExecWorker = new RunWorker(
+      {
+        threadContextBodies: new FakeThreadContextBodies(),
+        persistence,
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        sessions: new PiWorkerSessionFactory(
+          fauxNoExec.getModel(),
+          noExecRuntime,
+          simpleRecorder,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          ["skill", "read"],
+        ),
+        cancellation: new FakeCancellationPort(),
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+      },
+      { workerId: "pi-browser-no-exec-worker", runTimeoutMs: 60_000 },
+    );
+    await expect(noExecWorker.execute(noExecScope)).resolves.toEqual({ outcome: "succeeded" });
+    expect(noExecContexts[0]).not.toContain("RUNTIME_SKILL_INSTRUCTION");
+  });
 });

@@ -2,8 +2,32 @@ import { createHash } from "node:crypto";
 
 export type ManagedSandboxProviderKey = "cube" | "e2b" | "tencent-ags";
 
+/** 启用沙箱浏览器能力时要求的最低容器/微虚拟机内存（2 GiB）。 */
+export const MIN_BROWSER_SANDBOX_MEMORY_MB = 2048;
+
+export type SandboxBrowserProbeFailureCode =
+  | "BROWSER_MEMORY_INSUFFICIENT"
+  | "BROWSER_RUNTIME_UNAVAILABLE";
+
+export interface SandboxBrowserProbeSummary {
+  readonly ready: boolean;
+  readonly memoryMb?: number;
+  readonly failureCode?: SandboxBrowserProbeFailureCode;
+}
+
+export interface SandboxBrowserReadiness {
+  readonly status: "ready" | "unverified" | "missing_template" | "unmanaged";
+  readonly configuredProviders: readonly ManagedSandboxProviderKey[];
+  readonly missingProviders: readonly ManagedSandboxProviderKey[];
+  readonly minMemoryMb: number;
+  readonly summary: string;
+  readonly probeFailureCode?: SandboxBrowserProbeFailureCode;
+}
+
 export interface SandboxProviderPolicy {
   readonly templateId: string;
+  /** 可选浏览器版沙箱模板 ID；启用浏览器的 Agent 仅使用此模板（可与 templateId 相同）。 */
+  readonly browserTemplateId?: string;
   readonly sessionTtlSeconds: number;
   readonly operationTimeoutMs: number;
   readonly lifecycleTimeoutMs: number;
@@ -29,6 +53,7 @@ export interface SandboxProviderProfileRevision {
   readonly configuration: SandboxProviderProfile;
   readonly createdAt: string;
   readonly probeStatus: "untested" | "healthy" | "failed";
+  readonly browserProbe?: SandboxBrowserProbeSummary;
 }
 
 export interface SaveSandboxProviderProfile {
@@ -76,7 +101,11 @@ export interface SandboxControlServicePort {
     userId: string,
     providerKey: ManagedSandboxProviderKey,
     revision: number,
-  ): Promise<{ healthy: boolean; durationMs: number }>;
+  ): Promise<{
+    readonly healthy: boolean;
+    readonly durationMs: number;
+    readonly browserProbe?: SandboxBrowserProbeSummary;
+  }>;
 }
 
 export function normalizeSandboxProviderProfile(
@@ -133,6 +162,9 @@ export function normalizeSandboxProviderProfile(
     credentialConfigured: input.credentialConfigured,
     policy: Object.freeze({
       templateId: text(policy.templateId, 255),
+      ...(policy.browserTemplateId === undefined
+        ? {}
+        : { browserTemplateId: text(policy.browserTemplateId, 255) }),
       sessionTtlSeconds: integer(policy.sessionTtlSeconds, 1, 86400),
       operationTimeoutMs: integer(policy.operationTimeoutMs, 1000, 600000),
       // Scheduler 一次连接加一次生命周期调用必须落在最短 210 秒租约内，预留 30 秒写回。

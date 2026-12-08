@@ -39,6 +39,7 @@ export interface AgentRevisionContent {
   readonly includeTenantSkills: boolean;
   readonly sandboxTemplateId?: string;
   readonly sandboxIdleAction: "pause" | "kill";
+  readonly browserEnabled?: boolean;
   readonly memory:
     | { readonly mode: "platform_default" }
     | { readonly mode: "configured"; readonly longTermEnabled: boolean };
@@ -106,6 +107,7 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
       "includeTenantSkills",
       "sandboxTemplateId",
       "sandboxIdleAction",
+      "browserEnabled",
       "memory",
     ],
     "AgentRevision",
@@ -144,6 +146,19 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
       : ["mode", "builtinTools", "externalTools", "clientTools", "toolCallingMode"],
     "AgentRevision tools",
   );
+  domainInvariant(
+    value.browserEnabled === undefined || typeof value.browserEnabled === "boolean",
+    "INVALID_ARGUMENT",
+    "browserEnabled 必须是布尔值",
+  );
+  if (value.browserEnabled === true && value.tools.mode === "configured") {
+    domainInvariant(
+      value.tools.builtinTools.includes("exec_command") &&
+        value.tools.builtinTools.includes("skill"),
+      "INVALID_ARGUMENT",
+      "启用沙箱浏览器能力时，内置工具必须包含 exec_command 和 skill",
+    );
+  }
   const clientTools: Extract<
     AgentRevisionContent["tools"],
     { mode: "configured" }

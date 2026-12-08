@@ -265,4 +265,122 @@ describe("PgAgentDefinitionRepository 固定模型选项与发布校验", () => 
       }),
     ).rejects.toThrow(AgentDefinitionValidationError);
   });
+
+  it("启用浏览器的 Agent 在托管沙箱缺少浏览器模板时拒绝发布，在全部就绪时允许发布", async () => {
+    const browserContent: AgentRevisionContent = {
+      ...agentContent,
+      model: { mode: "platform_default" },
+      browserEnabled: true,
+    };
+    const revisionRow = {
+      id: "rev_browser",
+      definition_id: "agent_browser",
+      revision: "1",
+      status: "draft" as const,
+      content: browserContent,
+      version_notes: null,
+      content_digest: digestCanonical(browserContent),
+      created_by: "user_admin",
+      created_at: "2026-12-07T00:00:00.000Z",
+      created_by_display_name: "管理员",
+    };
+
+    let sandboxTargets = [
+      {
+        provider_key: "e2b",
+        browser_template_id: null as string | null,
+        healthy: true,
+        browser_ready: false,
+        failure_code: null as string | null,
+      },
+    ];
+    let published = false;
+    const client = {
+      release: vi.fn(),
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM platform_control_operators")) {
+          return { rows: [{ role: "admin" }], rowCount: 1 };
+        }
+        if (sql.includes("FROM sandbox_control_head")) {
+          return { rows: [{ routing_revision: "2" }], rowCount: 1 };
+        }
+        if (sql.includes("FROM sandbox_routing_targets target")) {
+          return { rows: sandboxTargets, rowCount: sandboxTargets.length };
+        }
+        if (sql.includes("FROM agent_definitions WHERE id=$1")) {
+          return {
+            rows: [
+              {
+                id: "agent_browser",
+                status: published ? "published" : "draft",
+                generation: published ? "1" : "0",
+                current_revision_id: published ? "rev_browser" : null,
+                created_at: "2026-12-07T00:00:00.000Z",
+                updated_at: "2026-12-07T00:01:00.000Z",
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("FROM agent_revisions WHERE id=$1")) {
+          return { rows: [revisionRow], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE agent_definitions SET status='published'")) {
+          published = true;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE agent_revisions SET status='published'")) {
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const repository = new PgAgentDefinitionRepository({
+      connect: async () => client,
+    } as unknown as Pool);
+
+    const listedMissing = await repository.listDefinitions("user_admin");
+    expect(listedMissing.sandboxBrowserStatus).toMatchObject({
+      status: "missing_template",
+      missingProviders: ["e2b"],
+      minMemoryMb: 2048,
+    });
+
+    await expect(
+      repository.publish({
+        actorUserId: "user_admin",
+        definitionId: "agent_browser",
+        revisionId: "rev_browser",
+        expectedGeneration: 0,
+        idempotencyKey: "publish-browser-missing",
+      }),
+    ).rejects.toThrow("未配置浏览器版模板");
+
+    sandboxTargets = [
+      {
+        provider_key: "e2b",
+        browser_template_id: "hoox-browser-2g",
+        healthy: true,
+        browser_ready: true,
+        failure_code: null,
+      },
+    ];
+    const listedReady = await repository.listDefinitions("user_admin");
+    expect(listedReady.sandboxBrowserStatus).toMatchObject({
+      status: "ready",
+      configuredProviders: ["e2b"],
+      missingProviders: [],
+      minMemoryMb: 2048,
+    });
+
+    const result = await repository.publish({
+      actorUserId: "user_admin",
+      definitionId: "agent_browser",
+      revisionId: "rev_browser",
+      expectedGeneration: 0,
+      idempotencyKey: "publish-browser-ready",
+    });
+    expect(result.status).toBe("published");
+    expect(result.currentRevisionId).toBe("rev_browser");
+  });
 });

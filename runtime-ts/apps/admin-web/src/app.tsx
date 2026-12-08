@@ -1587,6 +1587,7 @@ function AgentDefinitionsRoute({
       onUpdateUserApp={onUpdateUserApp}
       onOpenUserAppSettings={() => navigate("/user-app")}
       onOpenWebTools={() => navigate("/web-tools")}
+      onOpenSandboxSettings={() => navigate("/sandboxes")}
       {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
       onOpen={(id, options) => {

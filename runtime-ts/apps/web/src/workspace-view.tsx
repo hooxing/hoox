@@ -455,6 +455,8 @@ function terminalFallbackText(run: Run, code: string | undefined): string {
     FENCE_LOST: "运行执行权已转移，本次任务已中断，未确认的工作不视为成功。",
     SANDBOX_UNKNOWN: "Sandbox 状态无法确认，本次任务已中断，未确认的修改不视为成功。",
     SANDBOX_FAILED: "Sandbox 连续调用失败，本次任务未能完成。",
+    SANDBOX_BROWSER_TEMPLATE_REQUIRED:
+      "当前生效的沙箱模板未配置浏览器版模板，无法执行启用浏览器能力的 Agent。请联系管理员在后台「沙箱服务」配置预装 agent-browser 的浏览器版模板（如 hoox-office-browser，内存至少 2 GiB）。",
     WORKSPACE_CONFLICT: "工作区验证或提交发生冲突，本次修改未确认成功。",
     ARTIFACT_NOT_READY: "交付文件尚未可靠发布，本次交付未确认成功。",
     IDEMPOTENCY_CONFLICT: "运行状态发生幂等冲突，本次任务已中断。",

@@ -1,3 +1,4 @@
+export * from "./builtin-skills.js";
 export * from "./contracts.js";
 export * from "./errors.js";
 export * from "./filesystem.js";

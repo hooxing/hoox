@@ -50,7 +50,13 @@ import { ExternalToolSnapshotError } from "@hoox/run-contracts";
 import type { ThreadActiveHistoryV1 } from "@hoox/run-contracts/thread-history";
 import {
   assertRunSkillSnapshot,
+  BUILTIN_BROWSER_SKILL_NAME,
   digestRunSkillSnapshot,
+  effectiveSkillSnapshotDigest,
+  mergeAvailableSkillsWithBuiltins,
+  renderBuiltinSkillInstruction,
+  resolveBuiltinSkillInvocation,
+  resolveBuiltinSkillsForAgent,
   type RunSkillSnapshot,
   type SkillExecutionBinding,
   SkillRuntimeError,
@@ -377,6 +383,13 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     const skillEnabled =
       (this.enabledTools?.includes("skill") ?? true) &&
       (input.enabledToolNames?.includes("skill") ?? true);
+    const execCommandEnabled =
+      (this.enabledTools?.includes("exec_command") ?? true) &&
+      (input.enabledToolNames?.includes("exec_command") ?? true);
+    const builtinSkills = resolveBuiltinSkillsForAgent({
+      browserEnabled:
+        input.agentSnapshot.content.browserEnabled === true && skillEnabled && execCommandEnabled,
+    });
     const agentControl = input.agentControl;
     let attachmentSandboxPreparation: Promise<SandboxSessionRef> | undefined;
     const startAttachmentSandboxPreparation = () => {
@@ -465,7 +478,12 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         digest: digestRunSkillSnapshot({ items: [] }),
         items: Object.freeze([]),
       });
-    assertRunSkillSnapshot(skillSnapshot);
+    assertRunSkillSnapshot(
+      skillSnapshot,
+      input.agentSnapshot.content.browserEnabled === true
+        ? { allowedExplicitNames: [BUILTIN_BROWSER_SKILL_NAME] }
+        : undefined,
+    );
     const personalizationSnapshot =
       input.personalizationSnapshot === undefined
         ? undefined
@@ -493,17 +511,32 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
             skillRuntime.recoverLoadedInstructions({ binding: skillBinding }),
           );
     const explicitInvocation = skillSnapshot.explicitInvocation;
+    const explicitBuiltinSkill =
+      !skillEnabled || explicitInvocation === undefined
+        ? undefined
+        : resolveBuiltinSkillInvocation(
+            skillSnapshot,
+            builtinSkills,
+            explicitInvocation.invocationName,
+          );
+    const explicitInvocationInSnapshot =
+      explicitInvocation !== undefined &&
+      skillSnapshot.items.some((item) => item.invocationName === explicitInvocation.invocationName);
     const explicitSkillInstruction =
       !skillEnabled || explicitInvocation === undefined
         ? undefined
-        : await measureStartup("explicit_skill_load", () =>
-            this.requireSkillRuntime().loadInstruction({
-              binding: skillBinding,
-              source: "explicit",
-              invocationName: explicitInvocation.invocationName,
-              args: explicitInvocation.args,
-            }),
-          );
+        : explicitBuiltinSkill !== undefined
+          ? renderBuiltinSkillInstruction(explicitBuiltinSkill, explicitInvocation.args)
+          : !explicitInvocationInSnapshot
+            ? undefined
+            : await measureStartup("explicit_skill_load", () =>
+                this.requireSkillRuntime().loadInstruction({
+                  binding: skillBinding,
+                  source: "explicit",
+                  invocationName: explicitInvocation.invocationName,
+                  args: explicitInvocation.args,
+                }),
+              );
     const recoveredForSession = recoveredSkillInstructions.filter(
       (instruction) =>
         explicitSkillInstruction === undefined ||
@@ -695,6 +728,14 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         }
         if (!durableToolCalls.has(request.callId)) {
           await recordStartedTool({ toolCallId: request.callId, toolName: "skill" });
+        }
+        const builtinSkill = resolveBuiltinSkillInvocation(
+          skillSnapshot,
+          builtinSkills,
+          request.skill,
+        );
+        if (builtinSkill !== undefined) {
+          return renderBuiltinSkillInstruction(builtinSkill, request.args).modelText;
         }
         const instruction = await this.requireSkillRuntime().loadInstruction({
           binding: skillBinding,
@@ -1050,10 +1091,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         ? {}
         : { harnessPrompt: input.agentSnapshot.content.harnessPrompt }),
       agentRevisionDigest: input.agentSnapshot.revisionDigest,
-      availableSkills: skillSnapshot.items.map((item) => ({
-        name: item.invocationName,
-        description: item.description,
-      })),
+      availableSkills: mergeAvailableSkillsWithBuiltins(skillSnapshot, builtinSkills),
       ...(personalizationSnapshot === undefined
         ? {}
         : {
@@ -1076,7 +1114,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                   }),
             },
           }),
-      skillSnapshotDigest: skillSnapshot.digest,
+      skillSnapshotDigest: effectiveSkillSnapshotDigest(skillSnapshot, builtinSkills),
       skillToolExecutor,
       todoWriteToolExecutor,
       ...(automationUpdateToolExecutor === undefined ? {} : { automationUpdateToolExecutor }),

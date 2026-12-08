@@ -49,7 +49,7 @@ const knownAgentConfigurationPaths = [
   /^\/(?:schemaVersion|definition|revision)$/u,
   /^\/definition\/id$/u,
   /^\/revision\/(?:versionNotes|content)$/u,
-  /^\/revision\/content\/(?:displayName|description|avatarRef|welcomeMessage|suggestedQuestions|operatorInstructions|harnessPrompt|model|tools|skillVersions|includeTenantSkills|sandboxTemplateId|sandboxIdleAction|memory)$/u,
+  /^\/revision\/content\/(?:displayName|description|avatarRef|welcomeMessage|suggestedQuestions|operatorInstructions|harnessPrompt|model|tools|skillVersions|includeTenantSkills|sandboxTemplateId|sandboxIdleAction|browserEnabled|memory)$/u,
   /^\/revision\/content\/(?:suggestedQuestions|skillVersions)\/\d+(?:\/(?:skillId|version))?$/u,
   /^\/revision\/content\/(?:model|tools|memory)\/(?:mode|provider|model|toolCallingMode|longTermEnabled|builtinTools|externalTools|clientTools)$/u,
   /^\/revision\/content\/tools\/(?:builtinTools|externalTools|clientTools)\/\d+(?:\/(?:kind|versionId|name|description|inputSchema|waitTimeoutMs))?$/u,

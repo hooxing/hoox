@@ -229,7 +229,11 @@ export class AdminControlApi {
   probeSandboxProfile(
     providerKey: string,
     revision: number,
-  ): Promise<{ healthy: boolean; durationMs: number }> {
+  ): Promise<{
+    healthy: boolean;
+    durationMs: number;
+    browserProbe?: SandboxProfileRevisionDto["browserProbe"];
+  }> {
     return this.request(`/sandbox/profiles/${encodeURIComponent(providerKey)}/${revision}/probe`, {
       method: "POST",
     });

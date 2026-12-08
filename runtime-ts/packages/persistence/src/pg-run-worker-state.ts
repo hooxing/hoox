@@ -39,6 +39,7 @@ import {
   sandboxCleanupIdentityDigest,
   workspaceChangeDigest,
 } from "@hoox/run-contracts/mutation-protocol";
+import { BUILTIN_BROWSER_SKILL_NAME } from "@hoox/skill";
 import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { isPgErrorCode, isPgUniqueViolation, mapPersistenceError } from "./errors.js";
@@ -1227,6 +1228,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             input.scope.tenantId,
             input.scope.runId,
             featureGate?.tenantSkills,
+            agent?.content.browserEnabled === true ? [BUILTIN_BROWSER_SKILL_NAME] : undefined,
           );
           const requestUser = await client.query<{ readonly user_id: string }>(
             `SELECT user_id FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,

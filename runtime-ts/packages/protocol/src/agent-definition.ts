@@ -70,6 +70,7 @@ export const AgentRevisionContentSchema = Type.Object(
     includeTenantSkills: Type.Boolean(),
     sandboxTemplateId: Type.Optional(IdSchema),
     sandboxIdleAction: Type.Union([Type.Literal("pause"), Type.Literal("kill")]),
+    browserEnabled: Type.Optional(Type.Boolean()),
     memory: Type.Union([
       Type.Object({ mode: Type.Literal("platform_default") }, strict),
       Type.Object({ mode: Type.Literal("configured"), longTermEnabled: Type.Boolean() }, strict),
@@ -95,7 +96,7 @@ const sectionFields = {
   model: ["model"],
   tools: ["tools"],
   skills: ["skillVersions", "includeTenantSkills"],
-  sandbox: ["sandboxTemplateId", "sandboxIdleAction"],
+  sandbox: ["sandboxTemplateId", "sandboxIdleAction", "browserEnabled"],
   memory: ["memory"],
   display: ["displayName", "description", "avatarRef", "welcomeMessage", "suggestedQuestions"],
 } as const satisfies Record<string, readonly (keyof AgentRevisionContentDto)[]>;

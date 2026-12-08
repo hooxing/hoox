@@ -208,6 +208,7 @@ export class ProviderSandboxSessionRegistry
       autoResume: true,
     },
     private readonly scopedCubeVolume?: ScopedCubeVolumePort,
+    private readonly browserTemplateId?: string,
   ) {
     if (
       !Number.isSafeInteger(lifecycleTimeoutMs) ||
@@ -246,20 +247,29 @@ export class ProviderSandboxSessionRegistry
     }
   }
 
+  private resolveTemplateId(requiresBrowser?: boolean): string | undefined {
+    return requiresBrowser === true ? this.browserTemplateId : this.templateId;
+  }
+
   async acquire(input: {
     readonly scope: ExecutionScope;
     readonly signal: AbortSignal;
     readonly requiresResourceFilesystem: boolean;
+    readonly requiresBrowser?: boolean;
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
   }): Promise<SandboxAcquireResult> {
     this.uncertainCreate = undefined;
     if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
+    const templateId = this.resolveTemplateId(input.requiresBrowser);
+    if (templateId === undefined) {
+      return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
+    }
     try {
       const volume = await this.prepareResourceVolume(input);
       const sandbox = await measureExecutionPhase(input.phaseTiming, "sandbox_create", async () =>
         this.gateway.create(
           {
-            templateId: this.templateId,
+            templateId,
             ttlSeconds: this.ttlSeconds,
             ...(volume === undefined ? {} : { volumeMounts: [volume] }),
           },
@@ -299,12 +309,16 @@ export class ProviderSandboxSessionRegistry
   ): Promise<SandboxAcquireResult> {
     this.uncertainCreate = undefined;
     if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
+    const templateId = this.resolveTemplateId(input.requiresBrowser);
+    if (templateId === undefined) {
+      return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
+    }
     try {
       const volume = await this.prepareResourceVolume(input);
       const sandbox = await measureExecutionPhase(input.phaseTiming, "sandbox_create", async () =>
         this.gateway.create(
           {
-            templateId: this.templateId,
+            templateId,
             ttlSeconds: this.ttlSeconds,
             ...(volume === undefined ? {} : { volumeMounts: [volume] }),
             lifecycle: this.threadLifecycle,
@@ -559,6 +573,7 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     lifecycleTimeoutMs = 90_000,
     resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
     scopedVolume?: ScopedCubeVolumePort,
+    browserTemplateId?: string,
   ) {
     const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
       current: undefined,
@@ -581,6 +596,7 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       uncertainEvents,
       undefined,
       scopedVolume,
+      browserTemplateId,
     );
   }
 }
@@ -592,6 +608,7 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     ttlSeconds = 120,
     lifecycleTimeoutMs = 90_000,
     resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
+    browserTemplateId?: string,
   ) {
     const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
       current: undefined,
@@ -613,6 +630,9 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       resourceFilesystemMaterializer,
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
       uncertainEvents,
+      undefined,
+      undefined,
+      browserTemplateId,
     );
   }
 }
@@ -623,6 +643,7 @@ export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegi
     ttlSeconds = 120,
     lifecycleTimeoutMs = 90_000,
     resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
+    browserTemplateId?: string,
   ) {
     const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
       current: undefined,
@@ -645,6 +666,8 @@ export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegi
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
       uncertainEvents,
       { onTimeout: "kill", autoResume: false },
+      undefined,
+      browserTemplateId,
     );
   }
 }

@@ -97,6 +97,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 仅放宽 CHECK 约束与迁移既有协议字段，不新增/删除对象或变更 ACL。
   [84, "model_provider_protocols"],
   [85, "web_tools_configuration"],
+  // 仅为既有表新增列与 CHECK 约束（沿用表级控制面授权），不新增对象或变更 ACL。
+  [86, "sandbox_browser_capability"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

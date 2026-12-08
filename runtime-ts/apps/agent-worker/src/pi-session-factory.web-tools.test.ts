@@ -23,7 +23,7 @@ import {
   fakeSeed,
 } from "./testing/fakes.js";
 
-it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下一次调用读取新配置", async () => {
+it("Worker 同轮处理多个网页调用并完成回执，不启动沙箱且后续调用读取新配置", async () => {
   const faux = fauxProvider({ api: "faux-web", provider: "faux-web", tokensPerSecond: 100_000 });
   const credentials = new InMemoryCredentialStore();
   await credentials.modify(faux.provider.id, async () => ({
@@ -46,8 +46,8 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
       results: [{ title: "来源", url: "https://example.com/post", snippet: "搜索摘要" }],
     }),
   );
-  const builtin = vi.fn(async () => ({
-    sourceUrl: "https://example.com/post",
+  const builtin = vi.fn(async (url: string) => ({
+    sourceUrl: url,
     title: "网页",
     markdown: "不可信正文",
   }));
@@ -59,19 +59,29 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
     new WebProviderClient(send),
     builtin,
   );
-  const receipts: string[] = [];
+  const receipts: { callId: string; receipt: string }[] = [];
   const sessions = new PiWorkerSessionFactory(
     faux.getModel(),
     runtime,
-    (_input, outputs) => ({
-      recordStarted: async () => "recorded",
-      record: async (call) => {
-        const receipt = await outputs.readControlledReceipt(call);
-        if (receipt === undefined) return { outcome: "conflict" };
-        receipts.push(receipt);
-        return { outcome: "recorded", observation: receipt, isTruncated: false };
-      },
-    }),
+    (_input, outputs) => {
+      let pendingCallId: string | undefined;
+      return {
+        // 与 PostgreSQL Rollout 一样：未闭合的 tool_call 后只能写同 ID 的 tool_result。
+        recordStarted: async (call) => {
+          if (pendingCallId !== undefined) return "conflict";
+          pendingCallId = call.toolCallId;
+          return "recorded";
+        },
+        record: async (call) => {
+          if (pendingCallId !== call.toolCallId) return { outcome: "conflict" };
+          const receipt = await outputs.readControlledReceipt(call);
+          if (receipt === undefined) return { outcome: "conflict" };
+          receipts.push({ callId: call.toolCallId, receipt });
+          pendingCallId = undefined;
+          return { outcome: "recorded", observation: receipt, isTruncated: false };
+        },
+      };
+    },
     undefined,
     undefined,
     undefined,
@@ -127,7 +137,10 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
         expect.arrayContaining(["web_search", "web_fetch"]),
       );
       return fauxAssistantMessage(
-        fauxToolCall("web_search", { query: "search" }, { id: "call-search" }),
+        [
+          fauxToolCall("web_search", { query: "search first" }, { id: "call-search-a" }),
+          fauxToolCall("web_search", { query: "search second" }, { id: "call-search-b" }),
+        ],
         { stopReason: "toolUse" },
       );
     },
@@ -139,7 +152,10 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
       )
         invalidPayload = true;
       return fauxAssistantMessage(
-        fauxToolCall("web_fetch", { url: "https://example.com/post" }, { id: "call-fetch" }),
+        [
+          fauxToolCall("web_fetch", { url: "https://example.com/post" }, { id: "call-fetch-a" }),
+          fauxToolCall("web_fetch", { url: "https://example.com/other" }, { id: "call-fetch-b" }),
+        ],
         { stopReason: "toolUse" },
       );
     },
@@ -149,7 +165,7 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
       );
       if (
         !messages.includes("不可信正文") ||
-        !messages.includes("https://example.com/post") ||
+        !messages.includes("https://example.com/other") ||
         messages.includes("placeholder-web-key")
       )
         invalidPayload = true;
@@ -170,13 +186,20 @@ it("Worker 中的网页搜索和抓取不启动沙箱，仅持久化回执且下
     outcome: "succeeded",
   });
   expect(invalidPayload).toBe(false);
-  expect(send).toHaveBeenCalledOnce();
-  expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toEqual({ query: "search", count: 3 });
-  expect(builtin).toHaveBeenCalledOnce();
+  expect(send.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
+    { query: "search first", count: 3 },
+    { query: "search second", count: 3 },
+  ]);
+  expect(builtin.mock.calls.map(([url]) => url)).toEqual([
+    "https://example.com/post",
+    "https://example.com/other",
+  ]);
   expect(receipts).toEqual([
-    encodeControlledToolReceipt("web_search", "succeeded"),
-    encodeControlledToolReceipt("web_fetch", "succeeded"),
-    encodeControlledToolReceipt("web_fetch", "failed"),
+    { callId: "call-search-a", receipt: encodeControlledToolReceipt("web_search", "succeeded") },
+    { callId: "call-search-b", receipt: encodeControlledToolReceipt("web_search", "succeeded") },
+    { callId: "call-fetch-a", receipt: encodeControlledToolReceipt("web_fetch", "succeeded") },
+    { callId: "call-fetch-b", receipt: encodeControlledToolReceipt("web_fetch", "succeeded") },
+    { callId: "call-disabled", receipt: encodeControlledToolReceipt("web_fetch", "failed") },
   ]);
   conf.enabled = true;
   expect(await worker.execute(seed("web-agent-fetch-only", ["web_fetch"]))).toEqual({

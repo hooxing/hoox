@@ -592,6 +592,8 @@ export async function createSafePiSession(
     },
     // durable 安全点已经冻结有序批次；底层必须一次送入下一请求。
     steeringMode: "all",
+    // Rollout 要求 tool_call 后紧接同 ID 的 tool_result；同一轮可以请求多个工具，但执行不能交错。
+    toolExecution: "sequential",
     // 亲和标识只属于传输层；同一内核跨轮稳定，不进入可缓存的系统提示词。
     sessionId: randomUUID(),
     streamFn: providerGatedStream(

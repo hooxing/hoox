@@ -1,0 +1,134 @@
+name: 沙箱镜像构建与冒烟
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "deploy/sandbox/**"
+      - "runtime-ts/managed-skills/**"
+      - ".github/workflows/sandbox-images.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/sandbox/**"
+      - "runtime-ts/managed-skills/**"
+      - ".github/workflows/sandbox-images.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-smoke:
+    name: 构建双版沙箱镜像并执行冒烟验收
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 构建文档版基础镜像（hoox-office-base）
+        run: |
+          docker build \
+            -f deploy/sandbox/base/Dockerfile \
+            -t hoox-office-base:ci \
+            deploy/sandbox
+          docker images hoox-office-base:ci
+
+      - name: 运行文档版中文全格式与内置 Skills 冒烟
+        run: |
+          docker run --rm --user 1000:1000 \
+            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
+            -v "$PWD/runtime-ts/managed-skills:/mnt/managed-skills:ro" \
+            -e MANAGED_SKILLS_DIR=/mnt/managed-skills \
+            hoox-office-base:ci \
+            bash /mnt/smoke/smoke-office.sh
+
+      - name: 回归验证 csv-to-pdf 防公式注入与中文转换
+        run: |
+          docker run --rm --user 0:0 \
+            -v "$PWD/runtime-ts/managed-skills/csv-to-pdf/scripts/csv_to_pdf.py:/tmp/csv_to_pdf.py:ro" \
+            hoox-office-base:ci \
+            bash -euxo pipefail -c '
+              mkdir -p /workspace/output /resources/resource_smoke/version_smoke
+              python3 -c "import base64; from pathlib import Path; name=base64.b64decode(\"JCh0b3VjaCBwd25lZClgdG91Y2ggcHduZWQyYC5jc3Y=\").decode(); (Path(\"/resources/resource_smoke/version_smoke\") / name).write_text(\"名称,内容\n公式前缀,=1+1\n\", encoding=\"utf-8\")"
+              cd /tmp
+              python3 /tmp/csv_to_pdf.py --resource-id resource_smoke --version-id version_smoke
+              test ! -e /tmp/pwned
+              test ! -e /tmp/pwned2
+              test -s /workspace/output/csv-to-pdf-1c16388190c5ac9c33552bef.pdf
+              pdftotext /workspace/output/csv-to-pdf-1c16388190c5ac9c33552bef.pdf - | grep -F "=1+1"
+            '
+
+      - name: 构建文档 + 浏览器版镜像（hoox-office-browser）
+        run: |
+          docker build \
+            -f deploy/sandbox/browser/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-base:ci \
+            -t hoox-office-browser:ci \
+            deploy/sandbox
+          docker images hoox-office-browser:ci
+
+      - name: 运行浏览器版 agent-browser 冒烟（2 GiB 内存限制）
+        run: |
+          docker run --rm --user 1000:1000 --memory=2g \
+            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
+            hoox-office-browser:ci \
+            bash /mnt/smoke/smoke-browser.sh
+
+      - name: 构建并探活 CubeSandbox 适配层（文档版与浏览器版）
+        run: |
+          docker build \
+            -f deploy/sandbox/providers/cube/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-base:ci \
+            -t hoox-office-base-cube:ci \
+            deploy/sandbox
+          docker build \
+            -f deploy/sandbox/providers/cube/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-browser:ci \
+            -t hoox-office-browser-cube:ci \
+            deploy/sandbox
+          cid="$(docker run -d --memory=2g hoox-office-browser-cube:ci)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 30); do
+            code="$(docker exec "$cid" curl -sS --noproxy '*' --connect-timeout 1 --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:49983/health || true)"
+            if [ "$code" = "204" ]; then
+              break
+            fi
+            sleep 0.5
+          done
+          test "$code" = "204"
+          docker exec "$cid" /usr/bin/envd -version
+          test "$(docker inspect --format '{{.State.Running}}' "$cid")" = "true"
+
+      - name: 构建并校验腾讯云 AGS 与 E2B 极薄适配层
+        run: |
+          docker build \
+            -f deploy/sandbox/providers/tencent-ags/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-base:ci \
+            -t hoox-office-base-ags:ci \
+            deploy/sandbox
+          cid="$(docker run -d hoox-office-base-ags:ci)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 30); do
+            code="$(docker exec "$cid" curl -sS --noproxy '*' --connect-timeout 1 --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:49983/health || true)"
+            if [ "$code" = "204" ]; then
+              break
+            fi
+            sleep 0.5
+          done
+          test "$code" = "204"
+          test "$(docker inspect --format '{{.State.Running}}' "$cid")" = "true"
+          docker rm -f "$cid"
+
+          docker build \
+            -f deploy/sandbox/providers/e2b/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-base:ci \
+            -t hoox-office-base-e2b:ci \
+            deploy/sandbox
+          node --check deploy/sandbox/providers/e2b/build.mjs
+          node deploy/sandbox/providers/e2b/build.mjs --help >/dev/null

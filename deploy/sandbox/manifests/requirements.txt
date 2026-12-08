@@ -1,0 +1,23 @@
+# hoox-office-base Python 依赖清单（精确版本）
+# 部署者追加私有/常用 Python 包请优先写入 manifests/extra/requirements.txt，无需修改 Dockerfile。
+# 许可证约束：全部采用 MIT / BSD / Apache-2.0 / PSF 许可；严禁引入 AGPL 依赖（如 PyMuPDF / fitz）。
+
+# 办公文档与 PDF 处理
+python-docx==1.2.0
+openpyxl==3.1.5
+python-pptx==1.0.2
+pypdf==7.3.0
+pdfplumber==0.11.11
+reportlab==5.1.3
+weasyprint==70.0
+markitdown[docx,pptx,xlsx,pdf]==0.1.10
+defusedxml==0.7.1
+lxml==6.2.1
+
+# 图像渲染与数据分析（Anthropic 文档 Skills 及图表生成所需）
+Pillow==13.0.0
+pypdfium2==5.15.2
+pdf2image==1.17.1
+pandas==3.1.2
+numpy==2.5.5
+matplotlib==3.11.2

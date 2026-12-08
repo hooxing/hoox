@@ -1,0 +1,5 @@
+# 部署者自定义 Python 包扩展清单（默认为空，支持标准 pip requirements 语法）
+# 修改后重新构建即可，无需改动 Dockerfile，也会自动继承到浏览器版镜像。
+# 示例：
+# requests==2.32.3
+# my-internal-sdk==1.0.0

@@ -132,6 +132,7 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 | `corepack pnpm test:web:file-preview` / `test:admin-web:browser` | Playwright 浏览器测试（需先 `pnpm exec playwright install chromium`） |
 | `corepack pnpm test:process-runtime` | 四个后端进程生命周期与入口测试 |
 | `corepack pnpm check:integration-suites` | 校验 `tests/integration/suites.json` 集成用例清单 |
+| `corepack pnpm skill:publish:office` | 将仓库内置的文档 Skills（`docx`/`pptx`/`xlsx`/`pdf`）幂等发布到 Skill Center；沙箱双版镜像与加包说明见 [`deploy/sandbox/README.md`](../deploy/sandbox/README.md) |
 
 ### 显式外部服务测试
 

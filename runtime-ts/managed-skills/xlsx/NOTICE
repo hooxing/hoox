@@ -1,0 +1,13 @@
+Hoox Managed Skill: xlsx
+
+This skill package is derived from Anthropic's open-source `skills` repository:
+- Upstream repository: https://github.com/anthropics/skills
+- Upstream path: skills/xlsx
+- Upstream commit: c82f95bc9d46711013adb11f692bcd915f559ce0
+- License: Apache License, Version 2.0 (see LICENSE.txt)
+
+Modifications by Hoox (per Apache License 2.0, Section 4(b)):
+- SKILL.md: Updated YAML frontmatter for Hoox Skill Center metadata prefill,
+  added Hoox sandbox path guidance (<package_root>, /resources, /workspace,
+  deliver_file), and added Chinese typography/currency/date guidance for hoox-office-base.
+- All files under scripts/ and LICENSE.txt are retained verbatim from upstream.

@@ -1,34 +1,231 @@
-import { readFileSync } from "node:fs";
-
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const dockerfile = readFileSync(
-  new URL("../deploy/cubesandbox/agent-sandbox-pptx.Dockerfile", import.meta.url),
-  "utf8",
-);
+const repositoryRoot = new URL("../", import.meta.url);
 
-describe("CubeSandbox PPTX 模板契约", () => {
-  it("固定基础镜像摘要与 PPTX 运行时依赖版本", () => {
-    expect(dockerfile).toMatch(/^FROM .+@sha256:[a-f0-9]{64}$/mu);
-    expect(dockerfile).toContain("nodejs");
-    expect(dockerfile).toContain("libreoffice-impress");
-    expect(dockerfile).toContain("poppler-utils");
+function readText(path: string): string {
+  return readFileSync(new URL(path, repositoryRoot), "utf8");
+}
 
-    for (const dependency of [
-      "pptxgenjs@3.12.0",
-      "react@18.3.1",
-      "react-dom@18.3.1",
-      "react-icons@5.4.0",
-      "sharp@0.33.5",
+function activeManifestLines(path: string): string[] {
+  return readText(path)
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/#.*$/u, "").trim())
+    .filter(Boolean);
+}
+
+describe("统一沙箱双版镜像与文档 Skills 契约", () => {
+  it("已移除旧版 CubeSandbox PPTX 模板", () => {
+    expect(
+      existsSync(new URL("deploy/cubesandbox/agent-sandbox-pptx.Dockerfile", repositoryRoot)),
+    ).toBe(false);
+  });
+
+  it("hoox-office-base 固定基础镜像摘要、支持清单/extra 扩展与私有源参数", () => {
+    const baseDockerfile = readText("deploy/sandbox/base/Dockerfile");
+    expect(baseDockerfile).toMatch(
+      /^ARG PYTHON_IMAGE=python:3\.12-slim-trixie@sha256:[a-f0-9]{64}$/mu,
+    );
+    expect(baseDockerfile).toMatch(/^ARG NODE_IMAGE=node:22-trixie-slim@sha256:[a-f0-9]{64}$/mu);
+
+    for (const buildArg of [
+      "ARG APT_MIRROR=",
+      "ARG APT_SECURITY_MIRROR=",
+      "ARG PIP_INDEX_URL=",
+      "ARG PIP_EXTRA_INDEX_URL=",
+      "ARG PIP_TRUSTED_HOST=",
+      "ARG NPM_REGISTRY=",
     ]) {
-      expect(dockerfile).toContain(dependency);
+      expect(baseDockerfile).toContain(buildArg);
+    }
+
+    for (const manifestRef of [
+      "manifests/apt-packages.txt",
+      "manifests/extra/apt-packages.txt",
+      "manifests/requirements.txt",
+      "manifests/extra/requirements.txt",
+      "manifests/npm-packages.txt",
+      "manifests/extra/npm-packages.txt",
+    ]) {
+      expect(baseDockerfile).toContain(manifestRef);
+    }
+
+    expect(baseDockerfile).toContain("ln -sf /usr/local/lib/node_modules /node_modules");
+    expect(baseDockerfile).toContain("config/fonts-local.conf");
+    expect(baseDockerfile).toContain("config/matplotlibrc");
+    expect(baseDockerfile).toContain("! command -v gs");
+    expect(baseDockerfile).toContain("find_spec('fitz') is None");
+  });
+
+  it("依赖清单覆盖全部必需办公文档包并避开 AGPL 与非自由字体", () => {
+    const aptPackages = activeManifestLines("deploy/sandbox/manifests/apt-packages.txt");
+    const pythonPackages = activeManifestLines("deploy/sandbox/manifests/requirements.txt");
+    const npmPackages = activeManifestLines("deploy/sandbox/manifests/npm-packages.txt");
+    const browserApt = activeManifestLines("deploy/sandbox/manifests/browser-apt-packages.txt");
+    const browserNpm = activeManifestLines("deploy/sandbox/manifests/browser-npm-packages.txt");
+
+    for (const pkg of [
+      "libreoffice-writer-nogui",
+      "libreoffice-calc-nogui",
+      "libreoffice-impress-nogui",
+      "poppler-utils",
+      "pandoc",
+      "qpdf",
+      "fonts-noto-cjk",
+      "fonts-liberation",
+      "fonts-crosextra-carlito",
+      "fonts-crosextra-caladea",
+    ]) {
+      expect(aptPackages, pkg).toContain(pkg);
+    }
+
+    const joinedPython = pythonPackages.join("\n").toLowerCase();
+    for (const pkg of [
+      "python-docx==",
+      "openpyxl==",
+      "python-pptx==",
+      "pypdf==",
+      "pdfplumber==",
+      "reportlab==",
+      "weasyprint==",
+      "markitdown[docx,pptx,xlsx,pdf]==",
+      "defusedxml==",
+      "lxml==",
+      "pillow==",
+      "pypdfium2==",
+      "pdf2image==",
+      "pandas==",
+      "numpy==",
+      "matplotlib==",
+    ]) {
+      expect(joinedPython, pkg).toContain(pkg);
+    }
+
+    const joinedNpm = npmPackages.join("\n");
+    expect(joinedNpm).toContain("docx@");
+    expect(joinedNpm).toContain("pptxgenjs@");
+
+    expect(browserApt).toContain("chromium");
+    expect(browserNpm.some((entry) => entry.startsWith("agent-browser@"))).toBe(true);
+
+    // 严禁 AGPL 组件与非 OFL / 非自由字体进入清单。
+    const allLower = [
+      ...aptPackages,
+      ...pythonPackages,
+      ...npmPackages,
+      ...browserApt,
+      ...browserNpm,
+    ]
+      .join("\n")
+      .toLowerCase();
+    for (const forbidden of [
+      "pymupdf",
+      "fitz",
+      "ghostscript",
+      "ttf-mscorefonts-installer",
+      "lightpanda",
+    ]) {
+      expect(allLower, forbidden).not.toContain(forbidden);
+    }
+
+    // extra 扩展清单默认为空，部署者可直接追加而无需改 Dockerfile。
+    for (const extraPath of [
+      "deploy/sandbox/manifests/extra/apt-packages.txt",
+      "deploy/sandbox/manifests/extra/requirements.txt",
+      "deploy/sandbox/manifests/extra/npm-packages.txt",
+    ]) {
+      expect(activeManifestLines(extraPath), extraPath).toEqual([]);
     }
   });
 
-  it("在镜像构建期验证命令与 Node 模块", () => {
-    expect(dockerfile).toContain("ln -s /usr/local/lib/node_modules /node_modules");
-    expect(dockerfile).toContain("require(name)");
-    expect(dockerfile).toContain("command -v soffice");
-    expect(dockerfile).toContain("command -v pdftoppm");
+  it("hoox-office-browser 叠层在文档版之上安装 Chromium 与 agent-browser 并写明 >=2 GiB 内存要求", () => {
+    const browserDockerfile = readText("deploy/sandbox/browser/Dockerfile");
+    const readme = readText("deploy/sandbox/README.md");
+
+    expect(browserDockerfile).toContain("ARG BASE_IMAGE=hoox-office-base:local");
+    expect(browserDockerfile).toMatch(/^FROM \$\{BASE_IMAGE\}$/mu);
+    expect(browserDockerfile).toContain("manifests/browser-apt-packages.txt");
+    expect(browserDockerfile).toContain("manifests/browser-npm-packages.txt");
+    const browserCommands = browserDockerfile
+      .split(/\r?\n/u)
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .join("\n");
+    expect(browserCommands).not.toContain("--omit=optional");
+    expect(browserDockerfile).toContain("AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium");
+    expect(browserDockerfile).toContain("≥ 2 GiB");
+    expect(readme).toContain("≥ 2 GiB");
+    expect(readme).toContain("如何加包和重建");
+  });
+
+  it("三家沙箱适配层保持极薄并共用统一基础镜像", () => {
+    const cube = readText("deploy/sandbox/providers/cube/Dockerfile");
+    const ags = readText("deploy/sandbox/providers/tencent-ags/Dockerfile");
+    const e2bDockerfile = readText("deploy/sandbox/providers/e2b/Dockerfile");
+    const e2bBuild = readText("deploy/sandbox/providers/e2b/build.mjs");
+
+    for (const [name, content] of [
+      ["cube", cube],
+      ["tencent-ags", ags],
+      ["e2b", e2bDockerfile],
+    ] as const) {
+      expect(content.trim().split(/\r?\n/u).length, name).toBeLessThanOrEqual(40);
+      expect(content, name).toContain("ARG BASE_IMAGE=hoox-office-base:local");
+      expect(content, name).toMatch(/^FROM \$\{BASE_IMAGE\}$/mu);
+    }
+
+    expect(cube).toMatch(
+      /^ARG ENVD_IMAGE=ghcr\.io\/tencentcloud\/cubesandbox-base:2026\.16@sha256:[a-f0-9]{64}$/mu,
+    );
+    expect(cube).toContain("/usr/bin/envd");
+    expect(cube).toContain("/usr/local/bin/cube-entrypoint.sh");
+    expect(cube).toContain("EXPOSE 49983");
+
+    expect(ags).toMatch(
+      /^ARG ENVD_IMAGE=ccr\.ccs\.tencentyun\.com\/ags-image\/envd:v0\.5\.14@sha256:[a-f0-9]{64}$/mu,
+    );
+    expect(ags).toContain("/usr/bin/envd");
+    expect(ags).toContain("EXPOSE 49983");
+
+    expect(e2bBuild).toContain("minMemoryMB: 2048");
+    expect(e2bBuild).toContain("Template().fromImage");
+  });
+
+  it("冒烟脚本与专用沙箱 CI 工作流覆盖文档版、浏览器版与 envd 探活", () => {
+    const officeSmoke = readText("deploy/sandbox/smoke/smoke-office.sh");
+    const browserSmoke = readText("deploy/sandbox/smoke/smoke-browser.sh");
+    const workflow = readText(".github/workflows/sandbox-images.yml");
+
+    expect(officeSmoke).toContain("chinese-report.docx");
+    expect(officeSmoke).toContain("chinese-deck.pptx");
+    expect(officeSmoke).toContain("chinese-budget.xlsx");
+    expect(officeSmoke).toContain("chinese-weasy.pdf");
+    expect(officeSmoke).toContain("UnicodeCIDFont");
+    expect(officeSmoke).toContain("qpdf --check");
+
+    expect(browserSmoke).toContain("agent-browser");
+    expect(browserSmoke).toContain("snapshot -i");
+    expect(browserSmoke).toContain("screenshot");
+
+    expect(workflow).toContain("deploy/sandbox/**");
+    expect(workflow).toContain("runtime-ts/managed-skills/**");
+    expect(workflow).toContain("smoke-office.sh");
+    expect(workflow).toContain("smoke-browser.sh");
+    expect(workflow).toContain("http://127.0.0.1:49983/health");
+  });
+
+  it("托管 Anthropic 文档 Skills 均保留许可证、NOTICE 与中文适配 frontmatter", () => {
+    for (const key of ["docx", "pptx", "xlsx", "pdf"] as const) {
+      const markdown = readText(`runtime-ts/managed-skills/${key}/SKILL.md`);
+      const license = readText(`runtime-ts/managed-skills/${key}/LICENSE.txt`);
+      const notice = readText(`runtime-ts/managed-skills/${key}/NOTICE`);
+
+      expect(markdown, key).toContain(`name: ${key}`);
+      expect(markdown, key).toContain("publisher: Hoox");
+      expect(markdown, key).toContain("license: Apache-2.0");
+      expect(markdown, key).toContain("source_url: https://github.com/anthropics/skills");
+      expect(markdown, key).toContain("source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0");
+      expect(license, key).toContain("Apache License");
+      expect(notice, key).toContain("https://github.com/anthropics/skills");
+    }
   });
 });

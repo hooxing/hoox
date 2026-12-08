@@ -11,6 +11,9 @@ import { App } from "./app.js";
 import type { AdminControlApiContract, WebToolsApiContract } from "./control-api.js";
 import { settle } from "./testing/query-client-registry.js";
 import {
+  countBuiltinToolAvailability,
+  formatBuiltinToolsLegend,
+  formatWebProviderKeyOptionStatus,
   formatWebTestErrorBadge,
   formatWebToolsActiveSummary,
   validateDefaultResultCount,
@@ -119,6 +122,27 @@ describe("网页工具纯函数校验", () => {
     expect(formatWebTestErrorBadge("UPSTREAM_HTTP", 401)).toBe("HTTP 401");
     expect(formatWebTestErrorBadge("UPSTREAM_HTTP", 200)).toBe("HTTP 200 业务错误");
     expect(formatWebTestErrorBadge("UPSTREAM_TIMEOUT")).toBe("请求超时");
+
+    expect(formatWebProviderKeyOptionStatus(false, "", false)).toBe("未配 Key");
+    expect(formatWebProviderKeyOptionStatus(false, "sk-temp", false)).toBe("待保存 Key");
+    expect(formatWebProviderKeyOptionStatus(true, "", false)).toBe("已配 Key");
+    expect(formatWebProviderKeyOptionStatus(true, "sk-new", false)).toBe("待替换 Key");
+    expect(formatWebProviderKeyOptionStatus(true, "", true)).toBe("待清除 Key");
+
+    const disabledCounts = countBuiltinToolAvailability(
+      ["read", "edit", "web_search", "web_fetch"],
+      ["read", "edit", "web_search", "web_fetch"],
+      defaultDisabledConfig,
+    );
+    expect(disabledCounts).toEqual({
+      effectiveLimit: 2,
+      inactiveLimit: 2,
+      effectiveSelected: 2,
+      preselectedInactive: 2,
+    });
+    expect(formatBuiltinToolsLegend(disabledCounts)).toBe(
+      "内置工具（已选 2 / 2 平台可用，另预选 2 项未生效）",
+    );
   });
 });
 
@@ -144,30 +168,49 @@ describe("网页工具后台配置界面", () => {
     expect(searchOptionValues).toEqual(["", "deepseek", "baidu", "tavily"]);
     expect(fetchOptionValues).toEqual(["", "deepseek", "tavily"]);
 
-    // 百度卡片只有「测试搜索」，没有「测试抓取」
+    // 百度卡片只有「测试搜索」，没有「测试抓取」；未配 Key 时测试按钮禁用且 DeepSeek 占位符含示例
     const baiduCard = providerCard(container, "百度千帆");
+    const deepseekCard = providerCard(container, "DeepSeek");
+    const tavilyCard = providerCard(container, "Tavily");
     expect(baiduCard.textContent).toContain("测试搜索");
     expect(baiduCard.textContent).not.toContain("测试抓取");
-    expect(providerCard(container, "DeepSeek").textContent).toContain("测试抓取");
-    expect(providerCard(container, "Tavily").textContent).toContain("测试抓取");
+    expect(findButton(baiduCard, "测试搜索").disabled).toBe(true);
+    expect(findButton(deepseekCard, "测试搜索").disabled).toBe(true);
+    expect(findButton(deepseekCard, "测试抓取").disabled).toBe(true);
+    expect(findButton(tavilyCard, "测试抓取").disabled).toBe(true);
+    expect(
+      deepseekCard.querySelector<HTMLInputElement>("#wt-key-deepseek")?.getAttribute("placeholder"),
+    ).toContain("sk-...");
 
-    // 启用并选择 DeepSeek 但未填密钥时，前端拦截保存并在 DeepSeek 字段标错
+    // 启用并同时将搜索与抓取都选为 DeepSeek 且未填密钥时，提示同时涵盖搜索与抓取
     const enableToggle = container.querySelector<HTMLInputElement>('input[role="switch"]');
-    if (enableToggle === null || searchSelect === null) throw new Error("缺少核心控件");
+    if (enableToggle === null || searchSelect === null || fetchSelect === null) {
+      throw new Error("缺少核心控件");
+    }
     act(() => enableToggle.click());
     act(() => setControlValue(searchSelect, "deepseek"));
+    act(() => setControlValue(fetchSelect, "deepseek"));
     await act(async () => {
       findButton(container, "保存并生效").click();
     });
 
     expect(saveWebToolsConfiguration).not.toHaveBeenCalled();
-    expect(providerCard(container, "DeepSeek").textContent).toContain(
+    expect(deepseekCard.textContent).toContain(
+      "启用状态下已选「DeepSeek」用于网页搜索与网页抓取，请先填写 API Key。",
+    );
+
+    // 仅保留搜索选择 DeepSeek 时，提示仅提及网页搜索
+    act(() => setControlValue(fetchSelect, ""));
+    await act(async () => {
+      findButton(container, "保存并生效").click();
+    });
+    expect(deepseekCard.textContent).toContain(
       "启用状态下已选「DeepSeek」用于网页搜索，请先填写 API Key。",
     );
 
     // 切换搜索供应商后，原未选中供应商的缺失密钥校验提示自动清除
     act(() => setControlValue(searchSelect, ""));
-    expect(providerCard(container, "DeepSeek").textContent).not.toContain(
+    expect(deepseekCard.textContent).not.toContain(
       "启用状态下已选「DeepSeek」用于网页搜索，请先填写 API Key。",
     );
   });
@@ -222,6 +265,7 @@ describe("网页工具后台配置界面", () => {
         upstreamStatus: 401,
         message: "网页服务返回 HTTP 401：Invalid API key",
       })
+      .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce({ ok: true });
     const saveWebToolsConfiguration = vi
       .fn<WebToolsApiContract["saveWebToolsConfiguration"]>()
@@ -246,6 +290,9 @@ describe("网页工具后台配置界面", () => {
     act(() => setControlValue(searchSelect, "deepseek"));
     act(() => findButton(container, "8 条").click());
     act(() => setControlValue(keyInput, "sk-bad-deepseek-key"));
+    // 未保存前顶部下拉选项应显示「待保存 Key」，而非误标「已配 Key」
+    expect(searchSelect.selectedOptions[0]?.textContent).toBe("DeepSeek（待保存 Key）");
+    expect(findButton(deepseekCard, "测试搜索").disabled).toBe(false);
 
     // 先测试坏密钥：展示真实上游 401 报错且不触发保存
     await act(async () => {
@@ -261,16 +308,22 @@ describe("网页工具后台配置界面", () => {
     expect(deepseekCard.textContent).toContain("HTTP 401");
     expect(deepseekCard.textContent).toContain("网页服务返回 HTTP 401：Invalid API key");
 
-    // 换正确密钥重新测试：通过且提示未保存密钥
+    // 换正确密钥依次测试搜索与抓取：两项结果同时保留，互不覆盖
     act(() => setControlValue(keyInput, "sk-good-deepseek-key"));
     await act(async () => {
       findButton(deepseekCard, "测试搜索").click();
     });
     await settle();
+    await act(async () => {
+      findButton(deepseekCard, "测试抓取").click();
+    });
+    await settle();
     expect(deepseekCard.textContent).toContain("搜索连接测试通过");
+    expect(deepseekCard.textContent).toContain("抓取连接测试通过");
+    expect(deepseekCard.querySelectorAll(".wt-test-result")).toHaveLength(2);
     expect(deepseekCard.textContent).toContain("未保存密钥");
 
-    // 保存并生效：密文不回显，变为「已加密保存（••••••••）」
+    // 保存并生效：密文不回显，下拉选项变为「已配 Key」，两项测试结果均移除「未保存密钥」
     await act(async () => {
       findButton(container, "保存并生效").click();
     });
@@ -282,7 +335,11 @@ describe("网页工具后台配置界面", () => {
       defaultResultCount: 8,
       apiKeys: { deepseek: "sk-good-deepseek-key" },
     });
+    expect(searchSelect.selectedOptions[0]?.textContent).toBe("DeepSeek（已配 Key）");
     expect(deepseekCard.textContent).toContain("已加密保存（••••••••）");
+    expect(deepseekCard.textContent).toContain("搜索连接测试通过");
+    expect(deepseekCard.textContent).toContain("抓取连接测试通过");
+    expect(deepseekCard.textContent).not.toContain("未保存密钥");
     expect(deepseekCard.textContent).not.toContain("sk-good-deepseek-key");
     expect(container.querySelector(".mc-toast")?.textContent).toContain("已保存并生效");
   });
@@ -332,10 +389,16 @@ describe("网页工具后台配置界面", () => {
     act(() => findButton(tavilyCard, "保留原密钥").click());
     expect(tavilyCard.textContent).toContain("已加密保存（••••••••）");
 
-    // 清除 DeepSeek 密钥并保存：发送 apiKeys: { deepseek: null }
+    // 清除 DeepSeek 密钥并保存：测试按钮随即禁用，下拉显示「待清除 Key」，保存发送 apiKeys: { deepseek: null }
     const deepseekCard = providerCard(container, "DeepSeek");
     act(() => findButton(deepseekCard, "清除").click());
     expect(deepseekCard.textContent).toContain("将在点击「保存并生效」后清除已保存密钥");
+    expect(findButton(deepseekCard, "测试搜索").disabled).toBe(true);
+    expect(findButton(deepseekCard, "测试抓取").disabled).toBe(true);
+    expect(
+      container.querySelector<HTMLOptionElement>('#wt-search-provider option[value="deepseek"]')
+        ?.textContent,
+    ).toBe("DeepSeek（待清除 Key）");
     await act(async () => {
       findButton(container, "保存并生效").click();
     });

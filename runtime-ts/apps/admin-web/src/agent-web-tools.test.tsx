@@ -166,6 +166,8 @@ describe("Agent 编辑页网页工具配置", () => {
     await settle();
 
     expect(view.textContent).toContain("平台尚未启用网页工具");
+    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用，另预选 2 项未生效）");
+    expect(view.textContent).toContain("已生效 2 项工具（另预选 2 项）");
     const searchBox = webToolCheckbox(view, "web_search");
     const fetchBox = webToolCheckbox(view, "web_fetch");
     expect(searchBox.checked).toBe(true);
@@ -220,6 +222,7 @@ describe("Agent 编辑页网页工具配置", () => {
     );
 
     expect(view.textContent).toContain("平台尚未选择搜索供应商");
+    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用，另预选 1 项未生效）");
     expect(view.textContent).toContain("Tavily");
     expect(view.textContent).toContain("平台未选搜索供应商，暂不生效（可预选）");
     act(() => button(view, "前往配置网页工具").click());
@@ -254,6 +257,7 @@ describe("Agent 编辑页网页工具配置", () => {
 
     expect(view.textContent).toContain("平台已启用");
     expect(view.textContent).toContain("搜索：DeepSeek · 抓取：内置抓取");
+    expect(view.textContent).toContain("内置工具（已选 2 / 3 平台可用）");
     expect(webToolCheckbox(view, "web_search").checked).toBe(true);
     expect(webToolCheckbox(view, "web_fetch").checked).toBe(false);
 
@@ -262,5 +266,63 @@ describe("Agent 编辑页网页工具配置", () => {
 
     act(() => button(view, "配置网页工具 →").click());
     expect(onOpenWebTools).toHaveBeenCalledOnce();
+  });
+
+  it("Agent 概览页在平台关闭网页工具或未选搜索供应商时仅将生效工具计入 KPI 与标签角标", async () => {
+    const api = agentApiFixture();
+    const configuredRevision: AgentRevisionDto = {
+      ...revision,
+      content: {
+        ...revision.content,
+        tools: {
+          mode: "configured",
+          builtinTools: ["read", "exec_command", "web_search", "web_fetch"],
+          externalTools: [],
+          clientTools: [],
+          toolCallingMode: "native",
+        },
+      },
+    };
+    vi.mocked(api.readAgentRevision).mockResolvedValue(configuredRevision);
+
+    const offView = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalFixture()}
+        destination={{ kind: "detail", id: definition.id, initialTab: "overview" }}
+        loadWebToolsConfiguration={vi.fn(async () => disabledWebTools)}
+        onOpenWebTools={vi.fn()}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(offView.textContent).toContain("2 工具 · 0 Skill");
+    expect(offView.textContent).not.toContain("4 工具 · 0 Skill");
+    expect(offView.textContent).toContain("另预选 2 项未生效");
+    expect(offView.textContent).toContain("已预选搜索网页、读取网页（平台未启用）");
+
+    const fetchOnlyView = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evalFixture()}
+        destination={{ kind: "detail", id: definition.id, initialTab: "overview" }}
+        loadWebToolsConfiguration={vi.fn(async () => ({
+          enabled: true,
+          searchProvider: null,
+          fetchProvider: null,
+          defaultResultCount: 5,
+          configuredProviders: { deepseek: false, baidu: false, tavily: false },
+        }))}
+        onOpenWebTools={vi.fn()}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(fetchOnlyView.textContent).toContain("3 工具 · 0 Skill");
+    expect(fetchOnlyView.textContent).toContain(
+      "含读取网页 · 已预选搜索网页（平台未选搜索供应商）",
+    );
   });
 });

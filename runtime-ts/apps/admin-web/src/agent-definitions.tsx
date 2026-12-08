@@ -90,7 +90,11 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
-import { isWebToolName, WEB_TOOL_CATALOG } from "./web-tools-helpers.js";
+import {
+  isWebToolName,
+  isWebToolPlatformEffective,
+  WEB_TOOL_CATALOG,
+} from "./web-tools-helpers.js";
 
 export const agentStatusLabels = {
   draft: "草稿",
@@ -1315,25 +1319,51 @@ function summarizeTools(
         webToolsConfiguration === undefined
           ? "沿用平台默认内置工具与调用模式"
           : webToolsConfiguration.enabled
-            ? "沿用平台默认工具（含平台网页工具）与调用模式"
+            ? webToolsConfiguration.searchProvider === null
+              ? "沿用平台默认工具（含读取网页，未选搜索供应商）与调用模式"
+              : "沿用平台默认工具（含平台网页工具）与调用模式"
             : "沿用平台默认内置工具（平台网页工具未启用）",
     };
   }
-  const total = tools.builtinTools.length + tools.externalTools.length + tools.clientTools.length;
-  const selectedWebLabels = WEB_TOOL_CATALOG.filter((item) =>
+  const effectiveBuiltinCount = tools.builtinTools.filter((name) =>
+    isWebToolPlatformEffective(name, webToolsConfiguration),
+  ).length;
+  const preselectedInactive = tools.builtinTools.length - effectiveBuiltinCount;
+  const total = effectiveBuiltinCount + tools.externalTools.length + tools.clientTools.length;
+  const selectedWebItems = WEB_TOOL_CATALOG.filter((item) =>
     tools.builtinTools.some((name) => isWebToolName(name) && name === item.name),
-  ).map((item) => item.label);
+  );
   const modeLabel =
     tools.toolCallingMode === "ptc" ? "程序化工具调用（ptc）" : "原生工具调用（native）";
-  const webSuffix =
-    selectedWebLabels.length === 0
-      ? ""
-      : webToolsConfiguration?.enabled === false
-        ? ` · 已预选${selectedWebLabels.join("、")}（平台未启用）`
-        : ` · 含${selectedWebLabels.join("、")}`;
+  const webParts: string[] = [];
+  if (selectedWebItems.length > 0) {
+    if (webToolsConfiguration?.enabled === false) {
+      webParts.push(`已预选${selectedWebItems.map((item) => item.label).join("、")}（平台未启用）`);
+    } else if (
+      webToolsConfiguration?.enabled === true &&
+      webToolsConfiguration.searchProvider === null
+    ) {
+      const activeLabels = selectedWebItems
+        .filter((item) => item.name !== "web_search")
+        .map((item) => item.label);
+      const pendingLabels = selectedWebItems
+        .filter((item) => item.name === "web_search")
+        .map((item) => item.label);
+      if (activeLabels.length > 0) webParts.push(`含${activeLabels.join("、")}`);
+      if (pendingLabels.length > 0) {
+        webParts.push(`已预选${pendingLabels.join("、")}（平台未选搜索供应商）`);
+      }
+    } else {
+      webParts.push(`含${selectedWebItems.map((item) => item.label).join("、")}`);
+    }
+  }
+  const webSuffix = webParts.length === 0 ? "" : ` · ${webParts.join(" · ")}`;
   return {
     total,
-    headline: `显式配置（${tools.builtinTools.length} 内置 + ${tools.externalTools.length} 外部 + ${tools.clientTools.length} 客户端）`,
+    headline:
+      preselectedInactive > 0
+        ? `显式配置（${effectiveBuiltinCount} 内置 + ${tools.externalTools.length} 外部 + ${tools.clientTools.length} 客户端，另预选 ${preselectedInactive} 项未生效）`
+        : `显式配置（${effectiveBuiltinCount} 内置 + ${tools.externalTools.length} 外部 + ${tools.clientTools.length} 客户端）`,
     detail: `${modeLabel}${webSuffix}`,
   };
 }

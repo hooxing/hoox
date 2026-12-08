@@ -17,6 +17,7 @@ import {
   type WebToolsTestErrorCode,
 } from "./control-api.js";
 import {
+  formatWebProviderKeyOptionStatus,
   formatWebTestErrorBadge,
   formatWebToolsActiveSummary,
   validateDefaultResultCount,
@@ -25,7 +26,6 @@ import {
   WEB_FETCH_PROVIDERS,
   WEB_PROVIDER_CATALOG,
   WEB_RESULT_COUNT_CHIPS,
-  webFetchModeLabel,
   webProviderDisplayName,
 } from "./web-tools-helpers.js";
 
@@ -33,6 +33,10 @@ const defaultWebToolsApi = new AdminControlApi();
 export const WEB_TOOLS_QUERY_KEY = ["admin-control", "web-tools"] as const;
 
 type WebToolOperation = "search" | "fetch";
+const WEB_TOOL_OPERATIONS: readonly WebToolOperation[] = ["search", "fetch"] as const;
+
+type ProviderOperationResults = Partial<Record<WebToolOperation, ProviderTestFeedback>>;
+type ProviderOperationTesting = Partial<Record<WebToolOperation, boolean>>;
 
 interface ProviderKeyDraft {
   readonly replacing: boolean;
@@ -87,6 +91,29 @@ function providerWillHaveKey(
   if (keyDraft.clearing) return false;
   if (keyDraft.input.trim() !== "") return true;
   return config.configuredProviders[provider];
+}
+
+function formatProviderRouteHint(
+  role: WebToolOperation,
+  provider: WebProvider,
+  savedConfigured: boolean,
+  keyDraft: ProviderKeyDraft,
+): string {
+  const name = webProviderDisplayName(provider);
+  if (keyDraft.clearing) {
+    return `已标记清除 ${name} 密钥，启用状态下不可清除当前所选供应商密钥。`;
+  }
+  if (keyDraft.input.trim() !== "") {
+    return savedConfigured
+      ? `将替换为新输入的 ${name} 密钥，点击下方「保存并生效」后生效。`
+      : `已填入 ${name} 密钥，点击下方「保存并生效」后启用。`;
+  }
+  if (savedConfigured) {
+    return role === "search"
+      ? `使用 ${name} 搜索公网资料并返回来源摘要。`
+      : `使用 ${name} 提取公网网页正文为 Markdown。`;
+  }
+  return `需在下方填入 ${name} 的 API Key 才可启用。`;
 }
 
 function RefreshIcon() {
@@ -253,7 +280,11 @@ export function WebToolsWorkspace({
   const queryClient = useQueryClient();
   const stageRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
-  const testSeqRef = useRef<Record<WebProvider, number>>({ deepseek: 0, baidu: 0, tavily: 0 });
+  const testSeqRef = useRef<Record<WebProvider, Record<WebToolOperation, number>>>({
+    deepseek: { search: 0, fetch: 0 },
+    baidu: { search: 0, fetch: 0 },
+    tavily: { search: 0, fetch: 0 },
+  });
 
   const [draft, setDraft] = useState<WebToolsDraft>();
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
@@ -267,10 +298,10 @@ export function WebToolsWorkspace({
   }>();
   const [toast, setToast] = useState<string>();
   const [testingByProvider, setTestingByProvider] = useState<
-    Partial<Record<WebProvider, WebToolOperation>>
+    Partial<Record<WebProvider, ProviderOperationTesting>>
   >({});
   const [testResults, setTestResults] = useState<
-    Partial<Record<WebProvider, ProviderTestFeedback>>
+    Partial<Record<WebProvider, ProviderOperationResults>>
   >({});
 
   const hasReadApi = typeof api.getWebToolsConfiguration === "function";
@@ -353,7 +384,9 @@ export function WebToolsWorkspace({
   };
 
   const invalidateProviderTest = (provider: WebProvider) => {
-    testSeqRef.current[provider] += 1;
+    for (const op of WEB_TOOL_OPERATIONS) {
+      testSeqRef.current[provider][op] += 1;
+    }
     setTestingByProvider((current) => {
       if (current[provider] === undefined) return current;
       const next = { ...current };
@@ -370,16 +403,26 @@ export function WebToolsWorkspace({
 
   const invalidateAllProviderTests = (clearSavedResults: boolean) => {
     for (const provider of WEB_PROVIDERS) {
-      testSeqRef.current[provider] += 1;
+      for (const op of WEB_TOOL_OPERATIONS) {
+        testSeqRef.current[provider][op] += 1;
+      }
     }
     setTestingByProvider({});
     setTestResults((current) => {
       if (clearSavedResults) return {};
-      const next: Partial<Record<WebProvider, ProviderTestFeedback>> = {};
+      const next: Partial<Record<WebProvider, ProviderOperationResults>> = {};
       for (const provider of WEB_PROVIDERS) {
-        const item = current[provider];
-        if (item !== undefined && !item.usedUnsavedKey) {
-          next[provider] = item;
+        const providerResults = current[provider];
+        if (providerResults === undefined) continue;
+        const kept: ProviderOperationResults = {};
+        for (const op of WEB_TOOL_OPERATIONS) {
+          const item = providerResults[op];
+          if (item !== undefined && !item.usedUnsavedKey) {
+            kept[op] = item;
+          }
+        }
+        if (Object.keys(kept).length > 0) {
+          next[provider] = kept;
         }
       }
       return next;
@@ -442,17 +485,7 @@ export function WebToolsWorkspace({
     const trimmedInput = keyDraft.input.trim();
     const fieldKey = `apiKey:${provider}`;
 
-    if (keyDraft.clearing) {
-      setTestResults((current) => ({
-        ...current,
-        [provider]: {
-          operation,
-          ok: false,
-          code: "KEY_MISSING",
-          message: "当前已标记清除该密钥，请先撤销清除或输入新密钥后再测试。",
-          usedUnsavedKey: false,
-        },
-      }));
+    if (!providerWillHaveKey(serverConfig, draft, provider)) {
       return;
     }
 
@@ -469,12 +502,23 @@ export function WebToolsWorkspace({
       apiKeyToSend = check.value;
     }
 
-    const seq = testSeqRef.current[provider] + 1;
-    testSeqRef.current[provider] = seq;
-    setTestingByProvider((current) => ({ ...current, [provider]: operation }));
+    const seq = testSeqRef.current[provider][operation] + 1;
+    testSeqRef.current[provider][operation] = seq;
+    setTestingByProvider((current) => ({
+      ...current,
+      [provider]: { ...current[provider], [operation]: true },
+    }));
     setTestResults((current) => {
+      const existing = current[provider];
+      if (existing?.[operation] === undefined) return current;
+      const nextProviderResults: ProviderOperationResults = { ...existing };
+      delete nextProviderResults[operation];
       const next = { ...current };
-      delete next[provider];
+      if (Object.keys(nextProviderResults).length === 0) {
+        delete next[provider];
+      } else {
+        next[provider] = nextProviderResults;
+      }
       return next;
     });
 
@@ -492,48 +536,65 @@ export function WebToolsWorkspace({
               ...(apiKeyToSend === undefined ? {} : { apiKey: apiKeyToSend }),
             };
       const result = await api.testWebToolsProvider(payload);
-      if (testSeqRef.current[provider] !== seq) return;
+      if (testSeqRef.current[provider][operation] !== seq) return;
       if (result.ok) {
         setTestResults((current) => ({
           ...current,
           [provider]: {
-            operation,
-            ok: true,
-            message: operation === "search" ? "搜索连接测试通过" : "抓取连接测试通过",
-            usedUnsavedKey: apiKeyToSend !== undefined,
+            ...current[provider],
+            [operation]: {
+              operation,
+              ok: true,
+              message: operation === "search" ? "搜索连接测试通过" : "抓取连接测试通过",
+              usedUnsavedKey: apiKeyToSend !== undefined,
+            },
           },
         }));
       } else {
         setTestResults((current) => ({
           ...current,
           [provider]: {
-            operation,
-            ok: false,
-            code: result.code,
-            ...(result.upstreamStatus === undefined
-              ? {}
-              : { upstreamStatus: result.upstreamStatus }),
-            message: result.message,
-            usedUnsavedKey: apiKeyToSend !== undefined,
+            ...current[provider],
+            [operation]: {
+              operation,
+              ok: false,
+              code: result.code,
+              ...(result.upstreamStatus === undefined
+                ? {}
+                : { upstreamStatus: result.upstreamStatus }),
+              message: result.message,
+              usedUnsavedKey: apiKeyToSend !== undefined,
+            },
           },
         }));
       }
     } catch (reason) {
-      if (testSeqRef.current[provider] !== seq) return;
+      if (testSeqRef.current[provider][operation] !== seq) return;
       setTestResults((current) => ({
         ...current,
         [provider]: {
-          operation,
-          ok: false,
-          message: adminErrorMessage(reason),
-          usedUnsavedKey: apiKeyToSend !== undefined,
+          ...current[provider],
+          [operation]: {
+            operation,
+            ok: false,
+            message: adminErrorMessage(reason),
+            usedUnsavedKey: apiKeyToSend !== undefined,
+          },
         },
       }));
     } finally {
-      if (testSeqRef.current[provider] === seq) {
+      if (testSeqRef.current[provider][operation] === seq) {
         setTestingByProvider((current) => {
+          const existing = current[provider];
+          if (existing?.[operation] === undefined) return current;
+          const nextProviderTesting: ProviderOperationTesting = { ...existing };
+          delete nextProviderTesting[operation];
           const next = { ...current };
-          delete next[provider];
+          if (Object.keys(nextProviderTesting).length === 0) {
+            delete next[provider];
+          } else {
+            next[provider] = nextProviderTesting;
+          }
           return next;
         });
       }
@@ -579,28 +640,27 @@ export function WebToolsWorkspace({
     }
 
     if (draft.enabled) {
-      if (
-        draft.searchProvider !== null &&
-        !providerWillHaveKey(serverConfig, draft, draft.searchProvider)
-      ) {
-        const name = webProviderDisplayName(draft.searchProvider);
+      for (const provider of WEB_PROVIDERS) {
+        const missingForSearch = draft.searchProvider === provider;
+        const missingForFetch = draft.fetchProvider === provider;
+        if (
+          (!missingForSearch && !missingForFetch) ||
+          providerWillHaveKey(serverConfig, draft, provider)
+        ) {
+          continue;
+        }
+        const name = webProviderDisplayName(provider);
+        const roleLabel =
+          missingForSearch && missingForFetch
+            ? "网页搜索与网页抓取"
+            : missingForSearch
+              ? "网页搜索"
+              : "网页抓取";
         mark(
-          `apiKey:${draft.searchProvider}`,
-          draft.keys[draft.searchProvider].clearing
-            ? `启用状态下已选「${name}」用于网页搜索，不可清除其密钥。`
-            : `启用状态下已选「${name}」用于网页搜索，请先填写 API Key。`,
-        );
-      }
-      if (
-        draft.fetchProvider !== null &&
-        !providerWillHaveKey(serverConfig, draft, draft.fetchProvider)
-      ) {
-        const name = webProviderDisplayName(draft.fetchProvider);
-        mark(
-          `apiKey:${draft.fetchProvider}`,
-          draft.keys[draft.fetchProvider].clearing
-            ? `启用状态下已选「${name}」用于网页抓取，不可清除其密钥。`
-            : `启用状态下已选「${name}」用于网页抓取，请先填写 API Key。`,
+          `apiKey:${provider}`,
+          draft.keys[provider].clearing
+            ? `启用状态下已选「${name}」用于${roleLabel}，不可清除其密钥。`
+            : `启用状态下已选「${name}」用于${roleLabel}，请先填写 API Key。`,
         );
       }
     }
@@ -631,14 +691,20 @@ export function WebToolsWorkspace({
       setDraft(createDraftFromConfig(saved));
       // 若某个已保存的供应商刚才以未保存密钥测试过，更新其提示不再显示「尚未保存」。
       setTestResults((current) => {
-        const next: Partial<Record<WebProvider, ProviderTestFeedback>> = { ...current };
+        const next: Partial<Record<WebProvider, ProviderOperationResults>> = { ...current };
         for (const provider of WEB_PROVIDERS) {
-          const item = next[provider];
-          if (item === undefined) continue;
+          const providerResults = next[provider];
+          if (providerResults === undefined) continue;
           if (apiKeyUpdates[provider] === null) {
             delete next[provider];
-          } else if (apiKeyUpdates[provider] !== undefined && item.usedUnsavedKey) {
-            next[provider] = { ...item, usedUnsavedKey: false };
+          } else if (apiKeyUpdates[provider] !== undefined) {
+            const updated: ProviderOperationResults = {};
+            for (const op of WEB_TOOL_OPERATIONS) {
+              const item = providerResults[op];
+              if (item === undefined) continue;
+              updated[op] = item.usedUnsavedKey ? { ...item, usedUnsavedKey: false } : item;
+            }
+            next[provider] = updated;
           }
         }
         return next;
@@ -826,10 +892,15 @@ export function WebToolsWorkspace({
                     >
                       <option value="">不启用搜索（仅提供网页抓取）</option>
                       {WEB_PROVIDER_CATALOG.map((provider) => {
-                        const ready = providerWillHaveKey(serverConfig, draft, provider.id);
+                        const keyDraft = draft.keys[provider.id];
+                        const statusText = formatWebProviderKeyOptionStatus(
+                          serverConfig.configuredProviders[provider.id],
+                          keyDraft.input,
+                          keyDraft.clearing,
+                        );
                         return (
                           <option key={provider.id} value={provider.id}>
-                            {provider.displayName}（{ready ? "已配 Key" : "未配 Key"}）
+                            {provider.displayName}（{statusText}）
                           </option>
                         );
                       })}
@@ -845,9 +916,12 @@ export function WebToolsWorkspace({
                     >
                       {draft.searchProvider === null
                         ? "未选搜索供应商时，仅向 Agent 提供网页抓取（web_fetch）。"
-                        : providerWillHaveKey(serverConfig, draft, draft.searchProvider)
-                          ? `使用 ${webProviderDisplayName(draft.searchProvider)} 搜索公网资料并返回来源摘要。`
-                          : `需在下方填入 ${webProviderDisplayName(draft.searchProvider)} 的 API Key 才可启用。`}
+                        : formatProviderRouteHint(
+                            "search",
+                            draft.searchProvider,
+                            serverConfig.configuredProviders[draft.searchProvider],
+                            draft.keys[draft.searchProvider],
+                          )}
                     </p>
                   </div>
 
@@ -873,11 +947,15 @@ export function WebToolsWorkspace({
                     >
                       <option value="">内置抓取（免费，无需 API Key）</option>
                       {WEB_FETCH_PROVIDERS.map((providerId) => {
-                        const ready = providerWillHaveKey(serverConfig, draft, providerId);
+                        const keyDraft = draft.keys[providerId];
+                        const statusText = formatWebProviderKeyOptionStatus(
+                          serverConfig.configuredProviders[providerId],
+                          keyDraft.input,
+                          keyDraft.clearing,
+                        );
                         return (
                           <option key={providerId} value={providerId}>
-                            {webProviderDisplayName(providerId)}（{ready ? "已配 Key" : "未配 Key"}
-                            ）
+                            {webProviderDisplayName(providerId)}（{statusText}）
                           </option>
                         );
                       })}
@@ -893,9 +971,12 @@ export function WebToolsWorkspace({
                     >
                       {draft.fetchProvider === null
                         ? "内置 HTTP + Readability + Markdown 抓取静态公网页面，无需 API Key；百度仅支持搜索。"
-                        : providerWillHaveKey(serverConfig, draft, draft.fetchProvider)
-                          ? `使用 ${webFetchModeLabel(draft.fetchProvider)} 提取公网网页正文为 Markdown。`
-                          : `需在下方填入 ${webFetchModeLabel(draft.fetchProvider)} 的 API Key 才可启用。`}
+                        : formatProviderRouteHint(
+                            "fetch",
+                            draft.fetchProvider,
+                            serverConfig.configuredProviders[draft.fetchProvider],
+                            draft.keys[draft.fetchProvider],
+                          )}
                     </p>
                   </div>
                 </div>
@@ -990,8 +1071,14 @@ export function WebToolsWorkspace({
                 const keyDraft = draft.keys[provider.id];
                 const fieldKey = `apiKey:${provider.id}`;
                 const fieldErr = errors[fieldKey];
-                const testingOp = testingByProvider[provider.id];
-                const testResult = testResults[provider.id];
+                const providerTesting = testingByProvider[provider.id];
+                const testingSearch = providerTesting?.search === true;
+                const testingFetch = providerTesting?.fetch === true;
+                const providerResults = testResults[provider.id];
+                const visibleTestResults = WEB_TOOL_OPERATIONS.flatMap((op) => {
+                  const item = providerResults?.[op];
+                  return item === undefined ? [] : [item];
+                });
                 const usedForSearch = draft.searchProvider === provider.id;
                 const usedForFetch = draft.fetchProvider === provider.id;
                 const activeRoleTag =
@@ -1002,8 +1089,14 @@ export function WebToolsWorkspace({
                       : usedForFetch
                         ? "当前抓取"
                         : undefined;
-                const hasError = fieldErr !== undefined || testResult?.ok === false;
+                const hasError =
+                  fieldErr !== undefined || visibleTestResults.some((item) => !item.ok);
                 const willBeConfigured = providerWillHaveKey(serverConfig, draft, provider.id);
+                const disabledTestTitle = willBeConfigured
+                  ? undefined
+                  : keyDraft.clearing
+                    ? "已标记清除密钥，请先撤销清除或输入新密钥"
+                    : "请先输入 API Key";
                 const keyStateLabel = keyDraft.clearing
                   ? "待清除密钥"
                   : keyDraft.input.trim() !== ""
@@ -1255,70 +1348,79 @@ export function WebToolsWorkspace({
                           <button
                             type="button"
                             className="mc-btn mc-btn-sm"
-                            disabled={testingOp !== undefined || saving}
+                            title={disabledTestTitle}
+                            disabled={!willBeConfigured || testingSearch || saving}
                             onClick={() => void handleTestConnection(provider.id, "search")}
                           >
-                            {testingOp === "search" && <LoaderIcon />}
-                            <span>{testingOp === "search" ? "正在测试搜索…" : "测试搜索"}</span>
+                            {testingSearch && <LoaderIcon />}
+                            <span>{testingSearch ? "正在测试搜索…" : "测试搜索"}</span>
                           </button>
                           {provider.supportsFetch && (
                             <button
                               type="button"
                               className="mc-btn mc-btn-sm"
-                              disabled={testingOp !== undefined || saving}
+                              title={disabledTestTitle}
+                              disabled={!willBeConfigured || testingFetch || saving}
                               onClick={() => void handleTestConnection(provider.id, "fetch")}
                             >
-                              {testingOp === "fetch" && <LoaderIcon />}
-                              <span>{testingOp === "fetch" ? "正在测试抓取…" : "测试抓取"}</span>
+                              {testingFetch && <LoaderIcon />}
+                              <span>{testingFetch ? "正在测试抓取…" : "测试抓取"}</span>
                             </button>
                           )}
                         </div>
                         <span className="mc-field-hint">
-                          {keyDraft.input.trim() !== ""
-                            ? "将使用当前输入框密钥测试，不会自动保存"
-                            : savedConfigured && !keyDraft.clearing
-                              ? "使用已保存密钥测试连接"
-                              : "输入密钥后即可先测试再保存"}
+                          {keyDraft.clearing
+                            ? "已标记清除密钥，撤销清除或输入新密钥后可测试"
+                            : keyDraft.input.trim() !== ""
+                              ? "将使用当前输入框密钥测试，不会自动保存"
+                              : savedConfigured
+                                ? "使用已保存密钥测试连接"
+                                : "输入密钥后即可先测试再保存"}
                         </span>
                       </div>
 
-                      {testResult !== undefined && (
-                        <div
-                          className={`wt-test-result ${testResult.ok ? "is-success" : "is-error"}`}
-                          role={testResult.ok ? "status" : "alert"}
-                        >
-                          <div className="wt-test-result-lead">
-                            {testResult.ok ? <CheckIcon /> : <AlertCircleIcon />}
-                            <div className="wt-test-result-copy">
-                              <div className="wt-test-result-title">
-                                <strong>
-                                  {testResult.ok
-                                    ? testResult.message
-                                    : `${testResult.operation === "search" ? "搜索" : "抓取"}连接测试失败`}
-                                </strong>
-                                {!testResult.ok && testResult.code !== undefined && (
-                                  <span className="mc-tag wt-test-error-tag">
-                                    {formatWebTestErrorBadge(
-                                      testResult.code,
-                                      testResult.upstreamStatus,
+                      {visibleTestResults.length > 0 && (
+                        <div className="wt-test-results">
+                          {visibleTestResults.map((testResult) => (
+                            <div
+                              key={testResult.operation}
+                              className={`wt-test-result ${testResult.ok ? "is-success" : "is-error"}`}
+                              role={testResult.ok ? "status" : "alert"}
+                            >
+                              <div className="wt-test-result-lead">
+                                {testResult.ok ? <CheckIcon /> : <AlertCircleIcon />}
+                                <div className="wt-test-result-copy">
+                                  <div className="wt-test-result-title">
+                                    <strong>
+                                      {testResult.ok
+                                        ? testResult.message
+                                        : `${testResult.operation === "search" ? "搜索" : "抓取"}连接测试失败`}
+                                    </strong>
+                                    {!testResult.ok && testResult.code !== undefined && (
+                                      <span className="mc-tag wt-test-error-tag">
+                                        {formatWebTestErrorBadge(
+                                          testResult.code,
+                                          testResult.upstreamStatus,
+                                        )}
+                                      </span>
                                     )}
-                                  </span>
-                                )}
-                                {testResult.usedUnsavedKey && (
-                                  <span className="mc-tag mc-tag-muted">未保存密钥</span>
-                                )}
+                                    {testResult.usedUnsavedKey && (
+                                      <span className="mc-tag mc-tag-muted">未保存密钥</span>
+                                    )}
+                                  </div>
+                                  {testResult.ok ? (
+                                    testResult.usedUnsavedKey && (
+                                      <p>
+                                        验证的是当前输入框中的密钥，请点击下方「保存并生效」持久化。
+                                      </p>
+                                    )
+                                  ) : (
+                                    <p>{testResult.message}</p>
+                                  )}
+                                </div>
                               </div>
-                              {testResult.ok ? (
-                                testResult.usedUnsavedKey && (
-                                  <p>
-                                    验证的是当前输入框中的密钥，请点击下方「保存并生效」持久化。
-                                  </p>
-                                )
-                              ) : (
-                                <p>{testResult.message}</p>
-                              )}
                             </div>
-                          </div>
+                          ))}
                         </div>
                       )}
                     </div>

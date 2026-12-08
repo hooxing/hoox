@@ -77,6 +77,64 @@ describe("chat-ui Markdown", () => {
     expect(host.textContent).toContain("图片：p");
   });
 
+  it("裸 URL 自动识别不吞入中文/全角标点及后续文字，并保留合法中文路径与显式链接", () => {
+    const sample = [
+      "新闻：https://www.bjnews.com.cn/detail-1796294049168943.html、搜狐",
+      "聚合：https://www.ndtv.com/topic/deepseek-ai（这个只是聚合页）",
+      "多链接：https://a.example.com、https://b.example.com。",
+      "简写：www.example.com/docs，见说明",
+      "中文路径：https://zh.wikipedia.org/wiki/人工智能（AI）",
+      "括号平衡：https://en.wikipedia.org/wiki/Rust_(programming_language)（英文）",
+      "显式链接：[新闻](https://example.com/a、b)",
+      "显式同文：[https://example.com/c、d](https://example.com/c、d)",
+      "尖括号：<https://example.com/e、f>",
+      "",
+      "[ref]: https://ref.example.com",
+    ].join("\n\n");
+
+    const host = mount(
+      <AssistantMarkdown text={sample.replace("\n\n[ref]: https://ref.example.com", "")} />,
+    );
+    const links = [...host.querySelectorAll<HTMLAnchorElement>("a")].map((a) => ({
+      href: a.getAttribute("href"),
+      text: a.textContent,
+    }));
+    expect(links).toEqual([
+      {
+        href: "https://www.bjnews.com.cn/detail-1796294049168943.html",
+        text: "https://www.bjnews.com.cn/detail-1796294049168943.html",
+      },
+      {
+        href: "https://www.ndtv.com/topic/deepseek-ai",
+        text: "https://www.ndtv.com/topic/deepseek-ai",
+      },
+      { href: "https://a.example.com", text: "https://a.example.com" },
+      { href: "https://b.example.com", text: "https://b.example.com" },
+      { href: "http://www.example.com/docs", text: "www.example.com/docs" },
+      {
+        href: "https://zh.wikipedia.org/wiki/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD",
+        text: "https://zh.wikipedia.org/wiki/人工智能",
+      },
+      {
+        href: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+        text: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      },
+      { href: "https://example.com/a%E3%80%81b", text: "新闻" },
+      { href: "https://example.com/c%E3%80%81d", text: "https://example.com/c、d" },
+      { href: "https://example.com/e%E3%80%81f", text: "https://example.com/e、f" },
+    ]);
+    expect(host.textContent).toContain("、搜狐");
+    expect(host.textContent).toContain("（这个只是聚合页）");
+    expect(host.textContent).toContain("，见说明");
+
+    // 含全局引用定义时走 ReactMarkdown 回退路径，同样不吞入中文标点。
+    const fallbackHost = mount(<AssistantMarkdown text={sample} />);
+    const firstFallback = fallbackHost.querySelector<HTMLAnchorElement>("a");
+    expect(firstFallback?.getAttribute("href")).toBe(
+      "https://www.bjnews.com.cn/detail-1796294049168943.html",
+    );
+  });
+
   it("增量呈现流式回复并接受主题 token 覆盖", () => {
     const host = document.createElement("div");
     document.body.append(host);

@@ -497,4 +497,27 @@ describe("用户运行进度投影", () => {
     });
     expect(progress.steps).toEqual([]);
   });
+
+  it("将 web_fetch 归类为 fetch（读取网页），与 web_search 和文件 read 区分", () => {
+    const events = [
+      event(1, "tool.started", { name: "web_search", callId: "c-search" }),
+      event(2, "tool.completed", { name: "web_search", callId: "c-search" }),
+      event(3, "tool.started", { name: "web_fetch", callId: "c-fetch" }),
+      event(4, "tool.completed", { name: "web_fetch", callId: "c-fetch" }),
+      event(5, "tool.started", { name: "read", callId: "c-read" }),
+      event(6, "tool.completed", { name: "read", callId: "c-read" }),
+    ];
+    const blocks = buildConversationBlocks(events);
+    expect(blocks).toMatchObject([
+      { type: "tool", callId: "c-search", action: "search", status: "completed" },
+      { type: "tool", callId: "c-fetch", action: "fetch", status: "completed" },
+      { type: "tool", callId: "c-read", action: "read", status: "completed" },
+    ]);
+    const progress = buildRunProgress(events);
+    expect(progress.steps).toEqual([
+      { id: "c-search", label: "正在搜索网页…", status: "completed", count: 1 },
+      { id: "c-fetch", label: "正在读取网页…", status: "completed", count: 1 },
+      { id: "c-read", label: "正在读取资料…", status: "completed", count: 1 },
+    ]);
+  });
 });

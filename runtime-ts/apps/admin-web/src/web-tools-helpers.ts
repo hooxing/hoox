@@ -33,7 +33,7 @@ export const WEB_PROVIDER_CATALOG: readonly WebProviderMeta[] = [
     supportsSearch: true,
     supportsFetch: true,
     summary: "支持公网搜索（Search）与网页抓取（Fetch）",
-    keyPlaceholder: "粘贴 DeepSeek API Key",
+    keyPlaceholder: "粘贴 DeepSeek API Key（如 sk-...）",
   },
   {
     id: "baidu",
@@ -84,6 +84,64 @@ export const WEB_TOOL_CATALOG: readonly WebToolCatalogItem[] = WEB_TOOL_NAMES.ma
 
 export function isWebToolName(value: string): value is WebToolName {
   return (WEB_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/** 判断工具在当前平台网页工具配置下是否实际生效；未加载平台配置时按可用计数。 */
+export function isWebToolPlatformEffective(
+  toolName: string,
+  config?: WebToolsConfiguration,
+): boolean {
+  if (!isWebToolName(toolName) || config === undefined) return true;
+  if (!config.enabled) return false;
+  if (toolName === "web_search") return config.searchProvider !== null;
+  return true;
+}
+
+export interface BuiltinToolAvailabilityCounts {
+  readonly effectiveLimit: number;
+  readonly inactiveLimit: number;
+  readonly effectiveSelected: number;
+  readonly preselectedInactive: number;
+}
+
+/** 统计内置工具的平台实际可用数与预选未生效网页工具数，避免关闭平台网页工具后仍显示全部可用。 */
+export function countBuiltinToolAvailability(
+  builtinToolLimit: readonly string[],
+  selectedBuiltinTools: readonly string[] | undefined,
+  config?: WebToolsConfiguration,
+): BuiltinToolAvailabilityCounts {
+  let effectiveLimit = 0;
+  let inactiveLimit = 0;
+  for (const name of builtinToolLimit) {
+    if (isWebToolPlatformEffective(name, config)) effectiveLimit += 1;
+    else inactiveLimit += 1;
+  }
+  let effectiveSelected = 0;
+  let preselectedInactive = 0;
+  for (const name of selectedBuiltinTools ?? []) {
+    if (isWebToolPlatformEffective(name, config)) effectiveSelected += 1;
+    else preselectedInactive += 1;
+  }
+  return { effectiveLimit, inactiveLimit, effectiveSelected, preselectedInactive };
+}
+
+export function formatBuiltinToolsLegend(counts: BuiltinToolAvailabilityCounts): string {
+  const base = `已选 ${counts.effectiveSelected} / ${counts.effectiveLimit} 平台可用`;
+  if (counts.preselectedInactive > 0) {
+    return `内置工具（${base}，另预选 ${counts.preselectedInactive} 项未生效）`;
+  }
+  return `内置工具（${base}）`;
+}
+
+/** 区分下拉选项中的已持久化 Key 与未保存草稿状态，避免输入未保存 Key 时误标「已配 Key」。 */
+export function formatWebProviderKeyOptionStatus(
+  savedConfigured: boolean,
+  input: string,
+  clearing: boolean,
+): string {
+  if (clearing) return "待清除 Key";
+  if (input.trim() !== "") return savedConfigured ? "待替换 Key" : "待保存 Key";
+  return savedConfigured ? "已配 Key" : "未配 Key";
 }
 
 export function webProviderDisplayName(provider: WebProvider): string {

@@ -316,11 +316,18 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
     return ok({ items: [] });
   });
 
-  // 1. 桌面端：网页工具初始未启用状态
+  // 1. 桌面端：网页工具初始未启用状态（未配 Key 时测试按钮禁用，DeepSeek 占位符含 sk-...）
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/web-tools");
   await expect(page.getByRole("heading", { name: "网页工具", level: 1 })).toBeVisible();
   await expect(page.getByText("平台网页工具")).toBeVisible();
+  const deepseekCard = page.getByRole("article", { name: "DeepSeek 网页工具配置" });
+  await expect(deepseekCard.getByRole("button", { name: "测试搜索" })).toBeDisabled();
+  await expect(deepseekCard.getByRole("button", { name: "测试抓取" })).toBeDisabled();
+  await expect(deepseekCard.locator("#wt-key-deepseek")).toHaveAttribute(
+    "placeholder",
+    /sk-\.\.\./u,
+  );
   await assertContainerFitsViewport(page, ".wt-stage");
   await saveScreenshot(page, info, "01-web-tools-initial-desktop.png");
 
@@ -329,14 +336,25 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await assertContainerFitsViewport(page, ".wt-stage");
   await saveScreenshot(page, info, "05-web-tools-initial-mobile.png");
 
-  // 2. 桌面端：开启开关、选 DeepSeek 搜索 + 内置抓取、测试连接展示真实 401 报错
+  // 2. 桌面端：直接点击 role="switch" 开启开关（验证不被装饰轨道遮挡）、同时选 DeepSeek 搜索与抓取触发联合校验
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator(".wt-switch-control").click();
+  await page.getByRole("switch", { name: "启用网页工具" }).click();
   await page.getByLabel("搜索供应商").selectOption("deepseek");
+  await page.getByLabel("抓取供应商").selectOption("deepseek");
   await page.getByRole("button", { name: "8 条" }).click();
+  await page.getByRole("button", { name: "保存并生效" }).click();
+  await expect(
+    deepseekCard.getByText("启用状态下已选「DeepSeek」用于网页搜索与网页抓取，请先填写 API Key。"),
+  ).toBeVisible();
+  await saveScreenshot(page, info, "09-web-tools-both-validation-desktop.png");
 
-  const deepseekCard = page.getByRole("article", { name: "DeepSeek 网页工具配置" });
+  // 填未保存密钥：顶部下拉应显示「待保存 Key」而非「已配 Key」；测试连接展示真实 401 报错
+  await page.getByLabel("抓取供应商").selectOption("");
   await deepseekCard.locator("#wt-key-deepseek").fill("sk-invalid-key-demo");
+  await expect(page.locator('#wt-search-provider option[value="deepseek"]')).toHaveText(
+    "DeepSeek（待保存 Key）",
+  );
+  await expect(deepseekCard.getByRole("button", { name: "测试搜索" })).toBeEnabled();
   await deepseekCard.getByRole("button", { name: "测试搜索" }).click();
   await expect(deepseekCard.getByText("HTTP 401", { exact: true })).toBeVisible();
   await expect(
@@ -344,14 +362,22 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   ).toBeVisible();
   await saveScreenshot(page, info, "02-web-tools-test-error-desktop.png");
 
-  // 3. 换有效密钥测试通过并保存，验证变为「已加密保存（••••••••）」
+  // 3. 换有效密钥依次测试搜索与抓取：两项结果同时展示互不覆盖；保存后下拉变为「已配 Key」
   await deepseekCard.locator("#wt-key-deepseek").fill("sk-valid-deepseek-demo");
   await deepseekCard.getByRole("button", { name: "测试搜索" }).click();
   await expect(deepseekCard.getByText("搜索连接测试通过")).toBeVisible();
-  await expect(deepseekCard.getByText("未保存密钥")).toBeVisible();
+  await deepseekCard.getByRole("button", { name: "测试抓取" }).click();
+  await expect(deepseekCard.getByText("抓取连接测试通过")).toBeVisible();
+  await expect(deepseekCard.getByText("搜索连接测试通过")).toBeVisible();
+  await expect(deepseekCard.locator(".wt-test-result")).toHaveCount(2);
 
   await page.getByRole("button", { name: "保存并生效" }).click();
+  await expect(page.locator('#wt-search-provider option[value="deepseek"]')).toHaveText(
+    "DeepSeek（已配 Key）",
+  );
   await expect(deepseekCard.getByText("已加密保存（••••••••）")).toBeVisible();
+  await expect(deepseekCard.locator(".wt-test-result")).toHaveCount(2);
+  await expect(deepseekCard.getByText("未保存密钥")).toHaveCount(0);
   await expect(page.locator(".mc-toast")).toContainText("已保存并生效");
   await expect(page.locator(".mc-toast")).toBeHidden({ timeout: 6_000 });
   await assertContainerFitsViewport(page, ".wt-stage");
@@ -372,6 +398,7 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
   await page.locator(".agent-choice-card", { hasText: "显式选择工具" }).click();
   await expect(page.locator(".agent-web-tools-group")).toContainText("平台尚未启用网页工具");
+  await expect(page.getByText("内置工具（已选 3 / 3 平台可用，另预选 2 项未生效）")).toBeVisible();
   await expect(page.locator(".agent-tool-tile", { hasText: "web_search" })).toBeVisible();
   await expect(page.locator(".agent-tool-tile", { hasText: "web_fetch" })).toBeVisible();
   await page.locator(".agent-tool-tile", { hasText: "exec_command" }).scrollIntoViewIfNeeded();
@@ -394,7 +421,13 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
       .builtinTools,
   ).toEqual(["read", "edit", "exec_command", "web_fetch"]);
 
-  // 5. 平台启用后，点击「前往配置网页工具」可正确跳转到 /admin/web-tools
+  // 5. 平台关闭状态下检查 Agent 概览页 KPI 只计入 3 个实际生效工具（不含预选未生效的 web_fetch）
+  await page.goto("/admin/agent-definitions/agent_research");
+  await expect(page.getByText("3 工具 · 0 Skill")).toBeVisible();
+  await expect(page.getByText(/另预选 1 项未生效/u)).toBeVisible();
+  await saveScreenshot(page, info, "10-agent-overview-platform-off-desktop.png");
+
+  // 点击「前往配置网页工具」可正确跳转到 /admin/web-tools
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");
   await page.getByRole("button", { name: "前往配置网页工具" }).first().click();
   await expect(page).toHaveURL(/\/admin\/web-tools$/u);

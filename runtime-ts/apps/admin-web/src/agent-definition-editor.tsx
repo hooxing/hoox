@@ -31,6 +31,8 @@ import {
 } from "./model-config-helpers.js";
 import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
 import {
+  countBuiltinToolAvailability,
+  formatBuiltinToolsLegend,
   formatWebToolsActiveSummary,
   WEB_TOOL_CATALOG,
   type WebToolCatalogItem,
@@ -762,6 +764,17 @@ export function AgentDefinitionEditor({
     );
   }, [builtinToolLimit, configured?.builtinTools]);
 
+  const builtinCounts = useMemo(
+    () =>
+      countBuiltinToolAvailability(
+        builtinToolLimit,
+        configured?.builtinTools,
+        webToolsConfiguration,
+      ),
+    [builtinToolLimit, configured?.builtinTools, webToolsConfiguration],
+  );
+  const builtinToolsLegend = formatBuiltinToolsLegend(builtinCounts);
+
   const renderPlatformDefaultWebToolsNotice = () => {
     if (webToolsConfiguration === undefined) return null;
     if (!webToolsConfiguration.enabled) {
@@ -1188,8 +1201,8 @@ export function AgentDefinitionEditor({
     const readyCount = checks.filter((item) => item.ok).length;
     const allReady = readyCount === checks.length;
     const capabilitySummary = configured
-      ? `当前装配：${configured.builtinTools.length} 项内置工具 · ${configured.externalTools.length} 项外部工具 · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`
-      : `当前装配：平台默认工具（${builtinToolLimit.length} 项） · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`;
+      ? `当前装配：${builtinCounts.effectiveSelected} 项内置工具${builtinCounts.preselectedInactive > 0 ? `（另预选 ${builtinCounts.preselectedInactive} 项未生效）` : ""} · ${configured.externalTools.length} 项外部工具 · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`
+      : `当前装配：平台默认工具（${builtinCounts.effectiveLimit} 项${builtinCounts.inactiveLimit > 0 ? `，${builtinCounts.inactiveLimit} 项网页工具未生效` : ""}） · ${content.skillVersions.length} 个 Skill${browserEnabled ? " · 沙箱浏览器" : ""}`;
     return (
       <>
         <form className="agent-create-grid" noValidate onSubmit={(event) => void submit(event)}>
@@ -1435,8 +1448,8 @@ export function AgentDefinitionEditor({
               extra={
                 <Tag color="blue">
                   {configured
-                    ? `显式选择 · ${configured.builtinTools.length + configured.externalTools.length + configured.clientTools.length} 项工具`
-                    : `跟随平台默认（${builtinToolLimit.length} 项内置工具）`}
+                    ? `显式选择 · ${builtinCounts.effectiveSelected + configured.externalTools.length + configured.clientTools.length} 项工具${builtinCounts.preselectedInactive > 0 ? `（另预选 ${builtinCounts.preselectedInactive} 项未生效）` : ""}`
+                    : `跟随平台默认（${builtinCounts.effectiveLimit} 项内置工具）`}
                 </Tag>
               }
             >
@@ -1465,7 +1478,11 @@ export function AgentDefinitionEditor({
                 {content.tools.mode === "platform_default" && (
                   <>
                     <div className="agent-default-summary-box">
-                      当前跟随平台默认启用 <strong>{builtinToolLimit.length} 项内置工具</strong>
+                      当前跟随平台默认启用{" "}
+                      <strong>{builtinCounts.effectiveLimit} 项内置工具</strong>
+                      {builtinCounts.inactiveLimit > 0
+                        ? `（${builtinCounts.inactiveLimit} 项网页工具当前未生效）`
+                        : ""}
                       ；如需单独勾选网页工具、收紧权限或挂载外部 MCP
                       工具，可切换为「显式选择工具」。
                     </div>
@@ -1476,10 +1493,7 @@ export function AgentDefinitionEditor({
                 {configured && (
                   <>
                     <fieldset className="agent-tool-section">
-                      <legend>
-                        内置工具（已选 {configured.builtinTools.length} / {builtinToolLimit.length}{" "}
-                        平台可用）
-                      </legend>
+                      <legend>{builtinToolsLegend}</legend>
                       {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
                         <Typography.Text type="secondary">平台未启用内置工具。</Typography.Text>
                       ) : (
@@ -2285,8 +2299,8 @@ export function AgentDefinitionEditor({
   }
 
   if (mode === "tools") {
-    const totalSelectedTools = configured
-      ? configured.builtinTools.length +
+    const totalEffectiveTools = configured
+      ? builtinCounts.effectiveSelected +
         configured.externalTools.length +
         configured.clientTools.length
       : 0;
@@ -2298,7 +2312,9 @@ export function AgentDefinitionEditor({
             <Tag>
               {content.tools.mode === "platform_default"
                 ? "跟随平台设置"
-                : `已选 ${totalSelectedTools} 项工具`}
+                : builtinCounts.preselectedInactive > 0
+                  ? `已生效 ${totalEffectiveTools} 项工具（另预选 ${builtinCounts.preselectedInactive} 项）`
+                  : `已选 ${totalEffectiveTools} 项工具`}
             </Tag>
           }
         >
@@ -2377,10 +2393,7 @@ export function AgentDefinitionEditor({
                 </div>
 
                 <fieldset className="agent-tool-section">
-                  <legend>
-                    内置工具（已选 {configured.builtinTools.length} / {builtinToolLimit.length}{" "}
-                    平台可用）
-                  </legend>
+                  <legend>{builtinToolsLegend}</legend>
                   {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
                     <Typography.Text type="secondary">平台未启用内置工具。</Typography.Text>
                   ) : (

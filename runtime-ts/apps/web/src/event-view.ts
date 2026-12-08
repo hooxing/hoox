@@ -58,6 +58,7 @@ export type ConversationBlock =
 
 export type ToolAction =
   | "search"
+  | "fetch"
   | "read"
   | "create"
   | "write"
@@ -147,7 +148,8 @@ function todoSnapshot(value: unknown): UserFacingTodo | undefined {
 /** 工具名只用于归类，不把调用标识或工具协议直接暴露给用户。 */
 export function toolActionLabel(name: string | undefined): string {
   const normalized = name?.toLowerCase() ?? "";
-  if (/(search|web|browse|fetch|crawl)/u.test(normalized)) return "正在搜索网页…";
+  if (/(fetch|crawl|browse)/u.test(normalized)) return "正在读取网页…";
+  if (/(search|web)/u.test(normalized)) return "正在搜索网页…";
   if (/(write|artifact|export|generate.*file|create.*file)/u.test(normalized)) {
     return "正在生成文件…";
   }
@@ -160,7 +162,8 @@ export function toolActionLabel(name: string | undefined): string {
 
 function toolAction(name: string | undefined): ToolAction {
   const normalized = name?.toLowerCase() ?? "";
-  if (/(search|web|browse|fetch|crawl)/u.test(normalized)) return "search";
+  if (/(fetch|crawl|browse)/u.test(normalized)) return "fetch";
+  if (/(search|web)/u.test(normalized)) return "search";
   if (/(write|artifact|export|generate.*file|create.*file|deliver_file)/u.test(normalized)) {
     return "create";
   }
@@ -174,6 +177,7 @@ function toolPresentationAction(
 ): ToolAction | undefined {
   const action = text(object(payload?.presentation)?.action);
   return action === "search" ||
+    action === "fetch" ||
     action === "read" ||
     action === "create" ||
     action === "write" ||

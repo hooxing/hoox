@@ -3,7 +3,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { memo, useMemo, useRef, type ReactNode } from "react";
 import type { Root, RootContent } from "mdast";
-import { MarkdownStream } from "./markdown-stream.js";
+import { MarkdownStream, remarkTrimCjkAutolinks } from "./markdown-stream.js";
 export { MarkdownStream, parseMarkdown } from "./markdown-stream.js";
 
 const markdownComponents: Components = {
@@ -112,7 +112,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
       {blocks === undefined ? (
         <ReactMarkdown
           components={markdownComponents}
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, remarkTrimCjkAutolinks]}
           skipHtml
           urlTransform={defaultUrlTransform}
         >

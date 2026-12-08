@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
     publisherConstructed: vi.fn(),
     publisherClose: vi.fn(),
     adminRepositoryConstructed: vi.fn(),
+    webToolsRepositoryConstructed: vi.fn(),
     featureSettingsConstructed: vi.fn(),
     evaluationClose: vi.fn(),
     invitationMailConfigured: vi.fn(async () => true),
@@ -33,7 +34,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@hoox/tool-router", () => ({ probeMcpEndpoint: mocks.probeMcpEndpoint }));
+vi.mock("@hoox/tool-router", () => ({
+  probeMcpEndpoint: mocks.probeMcpEndpoint,
+  WebProviderClient: class {},
+}));
 
 vi.mock("@hoox/persistence/admin", () => ({
   PgBrandingRepository: class {},
@@ -86,6 +90,11 @@ vi.mock("@hoox/persistence/admin", () => ({
     }
     probeProfile() {
       return Promise.resolve({ healthy: true, durationMs: 1 });
+    }
+  },
+  PgAdminWebToolsConfigurationRepository: class {
+    constructor(pool: unknown) {
+      mocks.webToolsRepositoryConstructed(pool);
     }
   },
   PgAdminControlRepository: class {
@@ -286,6 +295,7 @@ describe("统一后台 API 固定装配", () => {
         }),
       );
       expect(mocks.adminRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
+      expect(mocks.webToolsRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
       expect(mocks.featureSettingsConstructed).toHaveBeenCalledWith(mocks.controlPool);
       expect(mocks.agentRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
       // Run 浏览器只使用 Admin Control 连接，不借用 Skill Publisher 角色。
@@ -305,6 +315,7 @@ describe("统一后台 API 固定装配", () => {
         runtimeEnvironment: "development",
       });
       expect(dependencies.skills.publications).toBeDefined();
+      expect(dependencies.webTools).toBeDefined();
       expect(dependencies.agents).toBeDefined();
       expect(dependencies.independentEvaluations).toBeDefined();
       expect(dependencies.branding).toBeDefined();

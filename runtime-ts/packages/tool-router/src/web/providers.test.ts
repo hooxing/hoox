@@ -120,6 +120,21 @@ describe("网页供应商协议", () => {
     });
   });
 
+  it("百度千帆 HTTP 200 返回数值业务错误码时保留错误详情并脱敏", async () => {
+    const payload = {
+      error_code: 110,
+      error_msg: `Access token ${key} invalid or no longer valid`,
+    };
+    const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json(payload));
+    await expect(
+      new WebProviderClient(send, resolve).search("baidu", key, query, 2),
+    ).rejects.toMatchObject({
+      code: "UPSTREAM_HTTP",
+      upstreamStatus: 200,
+      message: "网页服务返回 HTTP 200 (110)：Access token [已隐藏] invalid or no longer valid",
+    });
+  });
+
   it("丢弃非网页链接，限制条数并拒绝无效或超大响应", async () => {
     const send = vi
       .fn<typeof fetch>()

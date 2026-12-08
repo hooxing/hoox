@@ -200,6 +200,18 @@ export class WebProviderClient {
         signal,
       });
       const payload = record(await responseJson(response));
+      const { error_code: baiduErrorCode, error_msg: baiduErrorMessage } = payload;
+      if (
+        url === SEARCH.baidu &&
+        typeof baiduErrorCode === "number" &&
+        Number.isSafeInteger(baiduErrorCode) &&
+        baiduErrorCode !== 0
+      )
+        throw rejected(
+          response.status,
+          { code: String(baiduErrorCode), message: baiduErrorMessage },
+          key,
+        );
       if (
         !response.ok ||
         typeof payload.code === "string" ||

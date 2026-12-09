@@ -1,12 +1,12 @@
-# 页面 CSS 删除核对
+# 样式删除核对
 
-取 8a8b2217 的全部 pages/*.css 与 PR 分支逐文件计数：10458 → 10133 行，净减少 325 行。
+后台全部源 CSS 12,684 → 11,918 行，净减 766 行；其中 pages/*.css 为 10,458 → 10,118 行，净减 340 行。
 
-按选择器比对删除 51 项。候选必须含有源码缺失的限定类名。保留 Ant Design 类、动态状态类和无法判定的条件分支；校对字符串插值所在的属性，区分 DOM ID 与 className。
+比对删除 121 个选择器分支；68 个已失效的限定类名均未出现在构建后的 JS 中。另删除 42 个相同选择器、相同条件及优先级下被后续同名属性覆盖的声明。
 
-复核产物：29 个候选类名，构建后 JS 中出现完整同名词的有 0 个。
+以 8a8b2217 为基线，只统计应用 src 目录中的 .css 源文件；不含依赖和 dist。核对 React/TS 源码、共享包和动态类名前缀。选择器中的条件分支不作为判死依据。动态状态、组件库运行时类以及无法证明的规则保留。
 
-| 文件 | 移除的选择器 | 缺失类名 |
+| 文件 | 选择器 | 无渲染来源的类名 |
 | --- | --- | --- |
 | agents.css | `.statistics-grid-4x2` | `statistics-grid-4x2` |
 | evaluations.css | `.eval-redesign-breadcrumb` | `eval-redesign-breadcrumb` |
@@ -59,10 +59,78 @@
 | agents.css | `.agent-tenant-chips code` | `agent-tenant-chips` |
 | agents.css | `.wt-save-foot` | `wt-save-foot` |
 | agents.css | `.wt-save-foot .mc-editor-foot-right` | `wt-save-foot` |
+| ../base.css | `.admin-hl` | `admin-hl` |
+| ../base.css | `.visually-hidden` | `visually-hidden` |
+| ../components.css | `.admin-btn-outline-strong` | `admin-btn-outline-strong` |
+| ../components.css | `.admin-btn-ghost` | `admin-btn-ghost` |
+| ../components.css | `.admin-btn-ghost:hover:not(:disabled)` | `admin-btn-ghost` |
+| ../components.css | `.admin-btn-icon` | `admin-btn-icon` |
+| ../components.css | `.admin-btn-icon.admin-btn-sm` | `admin-btn-icon` |
+| ../components.css | `.admin-btn-link` | `admin-btn-link` |
+| ../components.css | `.admin-btn-link:hover:not(:disabled)` | `admin-btn-link` |
+| ../components.css | `.admin-btn-danger` | `admin-btn-danger` |
+| ../components.css | `.admin-btn-danger:hover:not(:disabled)` | `admin-btn-danger` |
+| ../components.css | `.admin-btn-link.is-danger` | `admin-btn-link` |
+| ../components.css | `.admin-btn-link.is-danger:hover:not(:disabled)` | `admin-btn-link` |
+| ../components.css | `.admin-pill-sm` | `admin-pill-sm` |
+| ../components.css | `.admin-pill-alert` | `admin-pill-alert` |
+| ../components.css | `.admin-dot-alert` | `admin-dot-alert` |
+| ../components.css | `.admin-page-title-row` | `admin-page-title-row` |
+| ../components.css | `.admin-id-copy` | `admin-id-copy` |
+| ../components.css | `.admin-id-copy:hover` | `admin-id-copy` |
+| ../components.css | `.admin-toolbar` | `admin-toolbar` |
+| ../components.css | `.admin-search-input` | `admin-search-input` |
+| ../components.css | `.admin-search-input:focus` | `admin-search-input` |
+| ../components.css | `.admin-filter-pills` | `admin-filter-pills` |
+| ../components.css | `.admin-filter-pill` | `admin-filter-pill` |
+| ../components.css | `.admin-filter-pill:hover` | `admin-filter-pill` |
+| ../components.css | `.admin-filter-pill.is-on` | `admin-filter-pill` |
+| ../components.css | `[data-theme="dark"] .admin-filter-pill.is-on` | `admin-filter-pill` |
+| ../components.css | `[data-theme="dark"] .admin-kpi-card` | `admin-kpi-card` |
+| ../components.css | `[data-theme="dark"] .admin-draft-bar` | `admin-draft-bar` |
+| ../components.css | `.admin-draft-bar` | `admin-draft-bar` |
+| ../components.css | `.admin-kpi-grid` | `admin-kpi-grid` |
+| ../components.css | `.admin-kpi-card` | `admin-kpi-card` |
+| ../components.css | `.admin-kpi-top` | `admin-kpi-top` |
+| ../components.css | `.admin-kpi-num` | `admin-kpi-num` |
+| ../components.css | `.admin-kpi-num-split` | `admin-kpi-num-split` |
+| ../components.css | `.admin-kpi-num-split small` | `admin-kpi-num-split` |
+| ../components.css | `.admin-kpi-sep` | `admin-kpi-sep` |
+| ../components.css | `.admin-kpi-foot` | `admin-kpi-foot` |
+| ../components.css | `.admin-grid-2` | `admin-grid-2` |
+| ../components.css | `.admin-stack` | `admin-stack` |
+| ../components.css | `.admin-row-list` | `admin-row-list` |
+| ../components.css | `.admin-row-item` | `admin-row-item` |
+| ../components.css | `.admin-row-item:last-child` | `admin-row-item` |
+| ../components.css | `.admin-kv-row` | `admin-kv-row` |
+| ../components.css | `.admin-kv-row dt` | `admin-kv-row` |
+| ../components.css | `.admin-kv-row dd` | `admin-kv-row` |
+| ../components.css | `.admin-kv-row dd strong` | `admin-kv-row` |
+| ../components.css | `.admin-kv-row dd small` | `admin-kv-row` |
+| ../components.css | `.admin-entity-avatar` | `admin-entity-avatar` |
+| ../components.css | `.admin-select` | `admin-select` |
+| ../components.css | `.admin-textarea` | `admin-textarea` |
+| ../components.css | `.admin-select:focus` | `admin-select` |
+| ../components.css | `.admin-textarea:focus` | `admin-textarea` |
+| ../components.css | `.admin-switch` | `admin-switch` |
+| ../components.css | `.admin-switch::after` | `admin-switch` |
+| ../components.css | `.admin-switch[aria-checked="true"]` | `admin-switch` |
+| ../components.css | `.admin-switch[aria-checked="true"]::after` | `admin-switch` |
+| ../components.css | `.admin-toast` | `admin-toast` |
+| ../components.css | `.control-hero` | `control-hero` |
+| ../components.css | `.control-hero p` | `control-hero` |
+| ../components.css | `.control-hero .eyebrow` | `control-hero` |
+| ../components.css | `.control-hero h2` | `control-hero` |
+| ../components.css | `.active-stack span` | `active-stack` |
+| ../components.css | `.trajectory-viewer-link` | `trajectory-viewer-link` |
+| ../components.css | `.trajectory-viewer-link:hover` | `trajectory-viewer-link` |
+| ../components.css | `.revision-actions input` | `revision-actions` |
+| ../components.css | `.user-directory-note` | `user-directory-note` |
+| ../components.css | `.admin-kpi-grid` | `admin-kpi-grid` |
+| ../components.css | `.admin-grid-2` | `admin-grid-2` |
+| ../components.css | `.admin-kv-row` | `admin-kv-row` |
 
 ## 同条件覆盖
-
-只比较相同选择器、相同媒体条件及相同优先级的同一属性。
 
 | 文件 | 选择器 | 属性 | 原值 → 最终值 |
 | --- | --- | --- | --- |

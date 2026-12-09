@@ -218,7 +218,11 @@ jobs:
         run: pnpm test:process-runtime:clean
 
   m4-development-blackbox:
-    name: M4 开发黑盒（Linux PostgreSQL）
+    name: M4 PostgreSQL（${{ matrix.shard }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [agent, platform, worker]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -285,16 +289,17 @@ jobs:
         run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/agent-worker^..." --filter "@hoox/scheduler^..." --filter "@hoox/admin-control-api^..." build
 
       - name: 验证 Runtime 模型与模式快照
+        if: ${{ matrix.shard == 'platform' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
-        # M4 套件结束会删除受限角色；快照验证先运行，随后 M4 仍从无 dist 状态启动。
         run: node scripts/integration-suites.mjs run postgres-runtime-model-snapshot
 
       - name: 验证 Agent 平台 PostgreSQL 集成套件
+        if: ${{ matrix.shard == 'agent' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -302,10 +307,10 @@ jobs:
           DATABASE_RUNTIME_ROLE: m4_ci_runtime
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
         # 每个套件的用例清单与执行结果由 tests/integration/suites.json 核对；新增套件时在清单中声明。
-        # 必须在 M4 删除受限角色之前执行。
         run: node scripts/integration-suites.mjs run postgres-agent-platform
 
       - name: 验证平台管理、CLI 与 SDK 公共入口
+        if: ${{ matrix.shard == 'platform' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -315,6 +320,7 @@ jobs:
         run: node scripts/integration-suites.mjs run postgres-platform-surfaces
 
       - name: 验证 ResourceFS PostgreSQL 来源隔离与历史目录
+        if: ${{ matrix.shard == 'platform' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -324,6 +330,7 @@ jobs:
         run: node scripts/integration-suites.mjs run postgres-resource
 
       - name: 验证 Rollout 流锁后的双租约与 PTC journal
+        if: ${{ matrix.shard == 'platform' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -333,14 +340,17 @@ jobs:
         run: node scripts/integration-suites.mjs run postgres-runtime-recovery
 
       - name: 验证独立 Worker 进程中断与跨进程接管
+        if: ${{ matrix.shard == 'worker' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
         run: node scripts/integration-suites.mjs run postgres-worker-takeover
 
       - name: 启动 Skill Center 对象存储
+        if: ${{ matrix.shard == 'worker' }}
         run: bash .github/scripts/start-ci-seaweedfs.sh
 
       - name: 验证 Skill Center 命名空间发布、审核与回退
+        if: ${{ matrix.shard == 'worker' }}
         env:
           DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
           MIGRATION_DATABASE_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
@@ -356,6 +366,7 @@ jobs:
         run: node scripts/integration-suites.mjs run postgres-skill-center
 
       - name: 验证对象存储兼容性（Blob、条件写入、预签名、Worker 物化与 WebDAV）
+        if: ${{ matrix.shard == 'worker' }}
         env:
           S3_ENDPOINT: http://127.0.0.1:19000
           S3_PUBLIC_ENDPOINT: http://127.0.0.1:19000
@@ -367,6 +378,7 @@ jobs:
         run: node scripts/integration-suites.mjs run object-storage-conformance
 
       - name: 运行 M4 真实 PostgreSQL 黑盒 Gate
+        if: ${{ matrix.shard == 'worker' }}
         env:
           RUN_PG_RUN_WORKER_INTEGRATION: "true"
           M4_PREPROVISIONED_DATABASE: "true"
@@ -387,6 +399,18 @@ jobs:
           DATABASE_SCHEMA: m4_ci_runtime_schema
         # M4 独立清理运行时依赖的 dist，以此回归验证黑盒不依赖其他 Job 或缓存遗留。
         run: pnpm test:integration:m4:clean
+
+  m4-required:
+    name: M4 开发黑盒（Linux PostgreSQL）
+    needs: [m4-development-blackbox]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 确认全部 M4 分片成功
+        env:
+          M4_RESULT: ${{ needs.m4-development-blackbox.result }}
+        run: test "$M4_RESULT" = success
 
   postgres-integration:
     name: PostgreSQL 集成套件（${{ matrix.shard }}）
@@ -507,6 +531,8 @@ jobs:
     needs: [path-gates]
     if: ${{ needs.path-gates.outputs.browser == 'true' }}
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
     timeout-minutes: 20
     steps:
       - name: 检出代码
@@ -532,9 +558,6 @@ jobs:
       - name: 构建浏览器测试依赖
         # 单次拓扑构建被 Web / Admin Web 直接依赖的工作区包，避免重复编译共享包。
         run: pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build
-
-      - name: 安装 Chromium 与系统依赖
-        run: pnpm exec playwright install --with-deps chromium
 
       - name: 运行文件预览与用户端浏览器用例
         # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。

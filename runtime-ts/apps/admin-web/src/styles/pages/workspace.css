@@ -1,0 +1,98 @@
+.workspace-page {
+  min-width: 0;
+  width: 100%;
+}
+.workspace-page .workspace-page-head {
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+}
+.workspace-page-intro {
+  min-width: 0;
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.workspace-page-meta {
+  color: var(--ink-secondary);
+  font-size: 14px;
+  line-height: 1.57;
+}
+.workspace-page .workspace-page-head h1.ant-typography {
+  margin: 0 0 4px;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.21;
+  color: var(--ink-primary);
+  letter-spacing: -0.03em;
+}
+.workspace-page-actions {
+  margin-inline-start: auto;
+}
+.platform-page-context:has(.platform-breadcrumb > button) > .workspace-breadcrumb-fallback,
+.platform-page-context > .platform-breadcrumb:empty {
+  display: none;
+}
+.workspace-page :is(.ant-tag, .admin-pill, .status, .run-status, .mc-tag) {
+  width: fit-content;
+  font-weight: 400;
+}
+.workspace-page textarea::placeholder {
+  color: var(--ink-subtle);
+  opacity: 1;
+}
+.workspace-page :is(.ant-select-selection-placeholder, .ant-select-placeholder) {
+  color: var(--ink-subtle);
+}
+.workspace-page input[type="file"]::file-selector-button {
+  border: 1px solid var(--border-control);
+  background: var(--surface-card);
+  color: var(--ink-body);
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  font: inherit;
+}
+.workspace-page table :is(th, td) {
+  vertical-align: middle;
+  border-inline: 0;
+}
+.workspace-page table thead th {
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.platform-content .workspace-page:has(> .workspace-page-head) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  margin: 0;
+}
+.workspace-page .workspace-page-actions .ant-space {
+  flex-wrap: wrap;
+}
+.workspace-page .workspace-page-meta .text-button {
+  font: inherit;
+}
+.workspace-page .workspace-page-actions:empty {
+  display: none;
+}
+.workspace-page .eval-mono:not(code) {
+  font-family: inherit;
+}
+.workspace-page code,
+.workspace-page .mono {
+  font-family: var(--font-mono);
+}
+.workspace-page td.eval-id {
+  font-family: var(--font-mono);
+}
+.workspace-page table thead th,
+.workspace-page table tbody td {
+  vertical-align: middle;
+}
+
+@media (min-width: 900px) {
+  .workspace-page .workspace-page-actions {
+    align-self: flex-start;
+    margin-top: 11px;
+  }
+}

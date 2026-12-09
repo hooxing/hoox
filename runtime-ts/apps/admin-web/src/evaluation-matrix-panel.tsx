@@ -28,7 +28,7 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
-import { formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 
 const MAX_MATRIX_COLUMNS = 6;
 
@@ -353,7 +353,7 @@ export function EvaluationMatrixPanel({
 
         {historyOpen && allBatches.length > 0 && (
           <div className="eval-redesign-table-wrap">
-            <table className="eval-redesign-table" aria-label="历史运行批次只读列表">
+            <table className="admin-table eval-redesign-table" aria-label="历史运行批次只读列表">
               <thead>
                 <tr>
                   <th>批次 ID</th>
@@ -372,7 +372,7 @@ export function EvaluationMatrixPanel({
                   const inMatrix = activeIds.includes(batch.batchId);
                   return (
                     <tr key={batch.batchId}>
-                      <td className="eval-mono">{batch.batchId}</td>
+                      <td className="eval-id">{batch.batchId}</td>
                       <td>
                         <div className="eval-target-inline">
                           <strong>
@@ -402,11 +402,13 @@ export function EvaluationMatrixPanel({
                           </span>
                         </Space>
                       </td>
-                      <td className="eval-mono">{formatTimestamp(batch.createdAt)}</td>
+                      <td>
+                        <PlatformDate value={batch.createdAt} />
+                      </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           {inMatrix ? (
-                            <Tag color="blue">已在矩阵中</Tag>
+                            <Tag>已在矩阵中</Tag>
                           ) : (
                             <Button
                               size="small"
@@ -478,9 +480,7 @@ export function EvaluationMatrixPanel({
           <div className="eval-redesign-state">
             <Empty description="该评测集尚无运行批次">
               {suite.permissions.canLaunch && suite.status === "active" && (
-                <Button type="primary" onClick={onOpenLaunch}>
-                  发起首次运行
-                </Button>
+                <Button onClick={onOpenLaunch}>发起首次运行</Button>
               )}
             </Empty>
           </div>
@@ -504,52 +504,6 @@ export function EvaluationMatrixPanel({
                         key={col.batchId}
                         className={`eval-matrix-col-head${isBaseline ? " is-baseline" : ""}`}
                       >
-                        <div className="eval-col-top">
-                          <div className="eval-col-identity">
-                            {onOpenAgent ? (
-                              <button
-                                type="button"
-                                className="eval-redesign-link-btn"
-                                onClick={() => onOpenAgent(col.target.definitionId)}
-                              >
-                                {agentName}
-                              </button>
-                            ) : (
-                              <strong>{agentName}</strong>
-                            )}
-                            <RevisionLabel
-                              revisionId={col.target.revisionId}
-                              info={revisionInfo}
-                              fallbackStatus={col.target.revisionStatus}
-                              batchId={col.batchId}
-                            />
-                          </div>
-                          <Space size={4} wrap>
-                            {isBaseline ? (
-                              <Tag color="green">基线</Tag>
-                            ) : (
-                              <Button
-                                size="small"
-                                type="link"
-                                style={{ padding: 0, height: "auto" }}
-                                onClick={() => handleBaselineChange(col.batchId)}
-                              >
-                                设为基线
-                              </Button>
-                            )}
-                            {col.target.revisionStatus === "draft" && onOpenAgent && (
-                              <Button
-                                size="small"
-                                type="primary"
-                                ghost
-                                onClick={() => onOpenAgent(col.target.definitionId)}
-                              >
-                                去发布 →
-                              </Button>
-                            )}
-                          </Space>
-                        </div>
-
                         <div className="eval-col-rate-row">
                           <strong className="eval-col-rate eval-mono">
                             {formatPassRate(col.passRate)}
@@ -574,17 +528,7 @@ export function EvaluationMatrixPanel({
 
                         <div className="eval-col-badges">
                           <Tag className="eval-mono">v{col.suiteVersion}</Tag>
-                          <Tag
-                            color={
-                              col.status === "completed"
-                                ? "success"
-                                : col.status === "failed"
-                                  ? "error"
-                                  : isBatchActive(col.status)
-                                    ? "processing"
-                                    : "default"
-                            }
-                          >
+                          <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels[col.status]}
                           </Tag>
                           {col.canCancel && (
@@ -613,35 +557,85 @@ export function EvaluationMatrixPanel({
                           </div>
                         )}
 
-                        <dl className="eval-col-metrics">
-                          <div>
-                            <dt>平均延迟</dt>
-                            <dd className="eval-mono">
-                              {formatLatencyMs(col.metrics.averageLatencyMs)} ·{" "}
-                              {formatCoverageBadge(col.metrics.latencyCoverage)}
-                            </dd>
+                        <details className="eval-column-details">
+                          <summary>批次详情</summary>{" "}
+                          <div className="eval-col-top">
+                            <div className="eval-col-identity">
+                              {onOpenAgent ? (
+                                <button
+                                  type="button"
+                                  className="eval-redesign-link-btn"
+                                  onClick={() => onOpenAgent(col.target.definitionId)}
+                                >
+                                  {agentName}
+                                </button>
+                              ) : (
+                                <strong>{agentName}</strong>
+                              )}
+                              <RevisionLabel
+                                revisionId={col.target.revisionId}
+                                info={revisionInfo}
+                                fallbackStatus={col.target.revisionStatus}
+                                batchId={col.batchId}
+                              />
+                            </div>
+                            <Space size={4} wrap>
+                              {isBaseline ? (
+                                <Tag>基线</Tag>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  type="link"
+                                  style={{ padding: 0, height: "auto" }}
+                                  onClick={() => handleBaselineChange(col.batchId)}
+                                >
+                                  设为基线
+                                </Button>
+                              )}
+                              {col.target.revisionStatus === "draft" && onOpenAgent && (
+                                <Button
+                                  size="small"
+                                  type="default"
+                                  onClick={() => onOpenAgent(col.target.definitionId)}
+                                >
+                                  去发布 →
+                                </Button>
+                              )}
+                            </Space>
                           </div>
-                          <div>
-                            <dt>Run 用量（输入 / 输出 Token）</dt>
-                            <dd className="eval-mono">{formatUsageTokens(col.metrics.runUsage)}</dd>
+                          <dl className="eval-col-metrics">
+                            <div>
+                              <dt>平均延迟</dt>
+                              <dd className="eval-mono">
+                                {formatLatencyMs(col.metrics.averageLatencyMs)} ·{" "}
+                                {formatCoverageBadge(col.metrics.latencyCoverage)}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Run 用量（输入 / 输出 Token）</dt>
+                              <dd className="eval-mono">
+                                {formatUsageTokens(col.metrics.runUsage)}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Run 费用</dt>
+                              <dd className="eval-mono">
+                                {formatUsageCosts(col.metrics.runUsage)}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>评审用量 / 费用</dt>
+                              <dd className="eval-mono">
+                                {formatUsageTokens(col.metrics.reviewUsage)} ·{" "}
+                                {formatUsageCosts(col.metrics.reviewUsage)}
+                              </dd>
+                            </div>
+                          </dl>
+                          <div className="eval-col-phase2-slot">
+                            <span>执行时间</span>
+                            <PlatformDate value={col.createdAt} />
                           </div>
-                          <div>
-                            <dt>Run 费用</dt>
-                            <dd className="eval-mono">{formatUsageCosts(col.metrics.runUsage)}</dd>
-                          </div>
-                          <div>
-                            <dt>评审用量 / 费用</dt>
-                            <dd className="eval-mono">
-                              {formatUsageTokens(col.metrics.reviewUsage)} ·{" "}
-                              {formatUsageCosts(col.metrics.reviewUsage)}
-                            </dd>
-                          </div>
-                        </dl>
-
-                        <div className="eval-col-phase2-slot">
-                          <span>执行时间</span>
-                          <span className="eval-mono">{formatTimestamp(col.createdAt)}</span>
-                        </div>
+                        </details>
                       </th>
                     );
                   })}
@@ -696,15 +690,11 @@ export function EvaluationMatrixPanel({
                                 ? "is-changed"
                                 : "";
                         const outcomeColor =
-                          cell.outcome === "passed"
-                            ? "success"
-                            : cell.outcome === "failed"
-                              ? "error"
-                              : cell.outcome === "unknown"
-                                ? "warning"
-                                : cell.outcome === "running" || cell.outcome === "queued"
-                                  ? "processing"
-                                  : "default";
+                          cell.outcome === "failed"
+                            ? "error"
+                            : cell.outcome === "unknown"
+                              ? "warning"
+                              : "default";
 
                         const cellRevisionLabel = formatRevisionLabel({
                           info: lookupRevisionLabel(

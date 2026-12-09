@@ -86,7 +86,7 @@ describe("后台外部工具", () => {
     const { root, click, fill, fetcher } = await mount(ok({ drafts: [], batches: [] }));
     await click("新建 MCP 草稿");
     fill("显示名称", draft.displayName);
-    fill("Server 名称", draft.serverName);
+    fill("服务标识", draft.serverName);
     fill("HTTPS 端点", draft.endpoint);
     fetcher.mockResolvedValueOnce(ok(draft)).mockResolvedValueOnce(ok(overview()));
     await click("保存草稿");
@@ -113,7 +113,7 @@ describe("后台外部工具", () => {
     await click("编辑设置");
     expect(field<HTMLInputElement>(root, "HTTPS 端点").readOnly).toBe(true);
     expect(root.textContent).toContain("先清除草稿凭据");
-    await click("取消");
+    await click(draft.displayName);
     fetcher.mockResolvedValueOnce(
       ok({ draftId: draft.draftId, generation: 2, publishable: true, tools: [firstTool] }),
     );
@@ -185,7 +185,7 @@ describe("后台外部工具", () => {
       ok(overview()),
       "/external-tools/http-preview",
     );
-    expect(root.textContent).toContain("发布即将支持");
+    expect(root.textContent).toContain("预览结果仅供核对，无法加入 Agent");
     fill("工具名称", "search");
     fill("HTTPS 端点", draft.endpoint);
     const preview = {

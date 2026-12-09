@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   AppstoreAddOutlined,
   AuditOutlined,
@@ -219,7 +220,6 @@ function SubmissionList({
     <aside className="submission-list" aria-label="发布申请列表">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">Skill</span>
           <h2>Skill 列表</h2>
         </div>
         <span className="count">{items.length}</span>
@@ -237,16 +237,16 @@ function SubmissionList({
               className={
                 submission.submissionId === selectedId ? "submission selected" : "submission"
               }
+              aria-pressed={submission.submissionId === selectedId}
               onClick={() => onSelect(submission.submissionId)}
             >
               <span className="submission-title">{submission.displayName}</span>
               <span className="submission-key">
-                {submission.canonicalKey} · {resolveSkillSubmissionVersionLabel(submission)}
+                {resolveSkillSubmissionVersionLabel(submission)}
               </span>
               <span className={`status status-${submission.status}`}>
                 {statusLabels[submission.status]}
               </span>
-              <time>{formatDate(submission.updatedAt)}</time>
             </button>
           ))}
         </div>
@@ -387,16 +387,8 @@ function CreateSubmissionForm({
   };
 
   return (
-    <details className="create-panel" open={replacing === undefined ? undefined : true}>
-      <summary>
-        <span>
-          <span className="eyebrow">{replacing === undefined ? "添加技能" : "更新技能"}</span>
-          <strong>
-            {replacing === undefined ? "上传技能包" : `上传更新：${replacing.displayName}`}
-          </strong>
-        </span>
-        <span aria-hidden="true">＋</span>
-      </summary>
+    <section className="create-panel" aria-label="上传技能包">
+      <h2>{replacing ? `上传更新：${replacing.displayName}` : "技能包信息"}</h2>
       <form className="create-form" onSubmit={(event) => void submit(event)}>
         <div className="form-grid">
           <label>
@@ -518,7 +510,7 @@ function CreateSubmissionForm({
           )}
         </fieldset>
         <div className="form-actions">
-          <button type="submit" className="primary-button" disabled={submitting}>
+          <button type="submit" className="quiet-button" disabled={submitting}>
             {submitting ? "正在上传并校验…" : "上传并预览"}
           </button>
           {replacing !== undefined && (
@@ -533,7 +525,7 @@ function CreateSubmissionForm({
           )}
         </div>
       </form>
-    </details>
+    </section>
   );
 }
 
@@ -572,7 +564,7 @@ function StatusActions({
               ? "发布后，用户可以安装此包。"
               : "已发布内容和已有安装继续有效；发布后，新安装使用此包。"}
           </p>
-          <button type="button" className="primary-button" disabled={busy} onClick={onPublish}>
+          <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
             发布技能
           </button>
         </div>
@@ -683,8 +675,8 @@ function SubmissionDetail({
         </section>
       )}
 
-      <section className="metadata-card" aria-label="申请元数据">
-        <h3>元数据</h3>
+      <details className="metadata-card" aria-label="申请元数据">
+        <summary>版本与来源</summary>
         <dl className="metadata-grid">
           <div>
             <dt>格式兼容性</dt>
@@ -731,7 +723,7 @@ function SubmissionDetail({
             <dd>{formatDate(submission.updatedAt)}</dd>
           </div>
         </dl>
-      </section>
+      </details>
 
       <section className="entrypoint-card" aria-label="SKILL.md">
         <div className="section-heading">
@@ -755,7 +747,7 @@ function SubmissionDetail({
           <span>{submission.files.length} 项</span>
         </div>
         <div className="file-table-wrap">
-          <table>
+          <table className="admin-table">
             <thead>
               <tr>
                 <th>路径</th>
@@ -794,7 +786,6 @@ export function SkillConsole({
 }: {
   readonly apiClient?: SkillAdminApiContract;
 }) {
-  const { configuration: branding } = useBranding();
   const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [selected, setSelected] = useState<SkillSubmissionViewDto>();
@@ -803,6 +794,7 @@ export function SkillConsole({
   const [detailLoading, setDetailLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<AdminApiError>();
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [replacing, setReplacing] = useState<SkillSubmissionViewDto>();
   const [publicationAccess, setPublicationAccess] =
     useState<Readonly<{ role: SkillPlatformRole; namespaces: readonly string[] }>>();
@@ -907,116 +899,49 @@ export function SkillConsole({
   const current = selected?.submissionId === selectedId ? selected : selectedSummary;
 
   return (
-    <main className="admin-shell">
-      <header className="topbar">
-        <div>
-          <span className="eyebrow">{branding.productName}</span>
-          <h1>{publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}</h1>
-          {publicationAccess?.role === "publisher" && (
-            <p>可发布命名空间：{publicationAccess.namespaces.join("、") || "暂无授权"}</p>
-          )}
-        </div>
-        <button
-          type="button"
-          className="quiet-button refresh-button"
-          onClick={() => void loadFirstPage()}
-        >
-          刷新列表
-        </button>
-      </header>
-
-      {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
-        <section className="create-panel" aria-label="Skill 命名空间与发布者授权">
-          <h2>命名空间与发布者</h2>
-          <form
-            className="create-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void apiClient
-                .createNamespace?.(newNamespace)
-                .then(() => {
-                  setNewNamespace("");
-                  return loadNamespaceAccess();
-                })
-                .catch((reason: unknown) => setError(presentError(reason)));
-            }}
-          >
-            <label>
-              新建命名空间
-              <input
-                required
-                maxLength={63}
-                pattern="[a-z0-9][a-z0-9_-]{0,62}"
-                value={newNamespace}
-                onChange={(event) => setNewNamespace(event.target.value)}
-              />
-            </label>
-            <Button htmlType="submit" type="primary">
-              创建命名空间
+    <main className="admin-page agent-page-wide workspace-page skill-page">
+      <WorkspacePageHead
+        title={publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}
+        description={
+          publicationAccess?.role === "publisher"
+            ? `可发布命名空间：${publicationAccess.namespaces.join("、") || "暂无授权"}`
+            : "查看技能包、核对版本并管理发布。"
+        }
+        actions={
+          <>
+            <Button onClick={() => void loadFirstPage()}>刷新列表</Button>
+            <Button
+              type="primary"
+              aria-expanded={uploadOpen}
+              aria-controls="skill-upload-panel"
+              onClick={() => setUploadOpen(!uploadOpen)}
+            >
+              {uploadOpen ? "收起上传表单" : "上传技能包"}
             </Button>
-          </form>
-          {managedNamespaces.map((namespace) => (
-            <section key={namespace.namespace} aria-label={`${namespace.namespace} 发布者`}>
-              <h3>{namespace.namespace}</h3>
-              {namespace.publishers.map((publisher) => (
-                <p key={publisher.userId}>
-                  {publisher.userId}{" "}
-                  <Button
-                    onClick={() =>
-                      void apiClient
-                        .revokeNamespace?.(namespace.namespace, publisher.userId)
-                        .then(loadNamespaceAccess)
-                        .catch((reason: unknown) => setError(presentError(reason)))
-                    }
-                  >
-                    撤销授权
-                  </Button>
-                </p>
-              ))}
-              <form
-                className="create-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void apiClient
-                    .grantNamespace?.(namespace.namespace, publisherUserId)
-                    .then(() => {
-                      setPublisherUserId("");
-                      return loadNamespaceAccess();
-                    })
-                    .catch((reason: unknown) => setError(presentError(reason)));
-                }}
-              >
-                <label>
-                  发布者用户 ID
-                  <input
-                    required
-                    maxLength={128}
-                    value={publisherUserId}
-                    onChange={(event) => setPublisherUserId(event.target.value)}
-                  />
-                </label>
-                <Button htmlType="submit">授权发布</Button>
-              </form>
-            </section>
-          ))}
-        </section>
-      )}
-
+          </>
+        }
+      />
       {error !== undefined && <ErrorBanner error={error} onDismiss={() => setError(undefined)} />}
 
-      <CreateSubmissionForm
-        key={replacing?.submissionId ?? "new-skill"}
-        api={apiClient}
-        namespaces={publicationAccess?.namespaces ?? []}
-        replacing={replacing}
-        onCancelReplacement={() => setReplacing(undefined)}
-        onCreated={(submission) => {
-          updateSubmission(submission);
-          setSelectedId(submission.submissionId);
-          setReplacing(undefined);
-        }}
-        onError={setError}
-      />
+      <div id="skill-upload-panel" hidden={!uploadOpen}>
+        <CreateSubmissionForm
+          key={replacing?.submissionId ?? "new-skill"}
+          api={apiClient}
+          namespaces={publicationAccess?.namespaces ?? []}
+          replacing={replacing}
+          onCancelReplacement={() => {
+            setReplacing(undefined);
+            setUploadOpen(false);
+          }}
+          onCreated={(submission) => {
+            updateSubmission(submission);
+            setSelectedId(submission.submissionId);
+            setReplacing(undefined);
+            setUploadOpen(false);
+          }}
+          onError={setError}
+        />
+      </div>
 
       <div className="workspace-grid">
         <SubmissionList
@@ -1079,11 +1004,91 @@ export function SkillConsole({
                   };
                 })
               }
-              onReplace={() => setReplacing(current)}
+              onReplace={() => {
+                setReplacing(current);
+                setUploadOpen(true);
+                document
+                  .getElementById("skill-upload-panel")
+                  ?.parentElement?.scrollIntoView?.({ block: "start" });
+              }}
             />
           )}
         </section>
       </div>
+      {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
+        <details className="skill-access admin-card" aria-label="Skill 命名空间与发布者授权">
+          <summary>命名空间与发布者</summary>
+          <form
+            className="create-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void apiClient
+                .createNamespace?.(newNamespace)
+                .then(() => {
+                  setNewNamespace("");
+                  return loadNamespaceAccess();
+                })
+                .catch((reason: unknown) => setError(presentError(reason)));
+            }}
+          >
+            <label>
+              新建命名空间
+              <input
+                required
+                maxLength={63}
+                pattern="[a-z0-9][a-z0-9_-]{0,62}"
+                value={newNamespace}
+                onChange={(event) => setNewNamespace(event.target.value)}
+              />
+            </label>
+            <Button htmlType="submit">创建命名空间</Button>
+          </form>
+          {managedNamespaces.map((namespace) => (
+            <section key={namespace.namespace} aria-label={`${namespace.namespace} 发布者`}>
+              <h3>{namespace.namespace}</h3>
+              {namespace.publishers.map((publisher) => (
+                <p key={publisher.userId}>
+                  {publisher.userId}{" "}
+                  <Button
+                    onClick={() =>
+                      void apiClient
+                        .revokeNamespace?.(namespace.namespace, publisher.userId)
+                        .then(loadNamespaceAccess)
+                        .catch((reason: unknown) => setError(presentError(reason)))
+                    }
+                  >
+                    撤销授权
+                  </Button>
+                </p>
+              ))}
+              <form
+                className="create-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void apiClient
+                    .grantNamespace?.(namespace.namespace, publisherUserId)
+                    .then(() => {
+                      setPublisherUserId("");
+                      return loadNamespaceAccess();
+                    })
+                    .catch((reason: unknown) => setError(presentError(reason)));
+                }}
+              >
+                <label>
+                  发布者用户 ID
+                  <input
+                    required
+                    maxLength={128}
+                    value={publisherUserId}
+                    onChange={(event) => setPublisherUserId(event.target.value)}
+                  />
+                </label>
+                <Button htmlType="submit">授权发布</Button>
+              </form>
+            </section>
+          ))}
+        </details>
+      )}
     </main>
   );
 }
@@ -1808,11 +1813,20 @@ function AdminPlatform({
               />
             </Tooltip>
             <div className="platform-page-context">
-              {agentDetail ? (
-                <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
+              {location.pathname === "/overview" ? (
+                <nav className="platform-breadcrumb" aria-label="面包屑">
+                  <button type="button" onClick={() => navigate("/start")}>
+                    开始使用
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <strong>{pageTitle}</strong>
+                </nav>
               ) : (
-                <strong>{pageTitle}</strong>
+                !agentDetail && (
+                  <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
+                )
               )}
+              <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
             </div>
           </div>
           <div className="platform-header-actions">

@@ -19,27 +19,32 @@ export function IntegrationTenant({
 }: {
   readonly title: string;
   readonly api?: IntegrationApi;
-  readonly children: (tenant: string) => ReactNode;
+  readonly children: (tenant: string, toolbar: ReactNode, creating: boolean) => ReactNode;
 }) {
   const selectId = useId();
+  const [creating, setCreating] = useState(false);
   const [tenant, setTenant] = useState("");
   const [tenants, setTenants] = useState<Awaited<ReturnType<IntegrationApi["listTenants"]>>>([]);
   const [tenantError, setTenantError] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
+  const [tenantLoading, setTenantLoading] = useState(true);
+  const [copyStatus, setCopyStatus] = useState("复制示例");
   const copyTimerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
   const apiOrigin = resolvePublicApiOrigin();
   const exampleCurl = `curl -H 'Authorization: Bearer $HOOX_API_KEY' ${apiOrigin}/v1/agents`;
-  const copyExampleCurl = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(exampleCurl).catch(() => undefined);
+  const copyExampleCurl = async () => {
+    try {
+      await navigator.clipboard.writeText(exampleCurl);
+      setCopyStatus("已复制");
+    } catch {
+      setCopyStatus("请手动复制");
     }
-    setCopiedCurl(true);
     window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedCurl(false), 2000);
+    copyTimerRef.current = window.setTimeout(() => setCopyStatus("复制示例"), 2000);
   };
   useEffect(() => {
     let active = true;
+    setTenantLoading(true);
     void api
       .listTenants()
       .then((items) => {
@@ -50,16 +55,46 @@ export function IntegrationTenant({
       })
       .catch(() => {
         if (active) setTenantError(true);
+      })
+      .finally(() => {
+        if (active) setTenantLoading(false);
       });
     return () => {
       active = false;
     };
   }, [api]);
   const selected = tenants.find((item) => item.tenantId === tenant);
-  return (
-    <div className="agent-page integration-page">
-      <Typography.Title level={2}>{title}</Typography.Title>
-      <Card title="选择接入空间">
+  const toolbar = (
+    <div className="integration-toolbar">
+      {tenantError && <Alert type="error" title="无法读取空间列表，请确认平台管理员身份后重试。" />}
+      <div className="agent-field integration-tenant-field">
+        <label htmlFor={selectId}>空间</label>
+        <Select
+          id={selectId}
+          aria-label="选择空间"
+          showSearch={{ optionFilterProp: "label" }}
+          value={tenant || null}
+          loading={tenantLoading}
+          disabled={tenantLoading || tenants.length === 0}
+          placeholder={
+            tenantLoading ? "正在读取空间…" : tenants.length ? "请选择空间" : "暂无可管理的空间"
+          }
+          options={tenants.map((item) => ({
+            value: item.tenantId,
+            label: `${item.displayName} (${item.tenantId})${item.isDefault ? "（初始化管理员的个人空间）" : item.kind === "personal" ? "（个人空间）" : "（团队空间）"}`,
+          }))}
+          onChange={(space) => {
+            setTenant(space);
+            setCreating(false);
+          }}
+          className="integration-tenant-select"
+        />
+      </div>
+      {!tenantError && !tenant && tenants.length > 0 && (
+        <Alert type="info" title="此实例未标记默认接入空间，请选择要管理的空间。" />
+      )}
+      <details className="integration-reference">
+        <summary>接入说明</summary>
         {title === "API Key" ? (
           <>
             <Typography.Paragraph>
@@ -78,10 +113,10 @@ export function IntegrationTenant({
               <code className="integration-curl-code">{exampleCurl}</code>
               <Button
                 size="small"
-                icon={copiedCurl ? <CheckOutlined /> : <CopyOutlined />}
+                icon={copyStatus === "已复制" ? <CheckOutlined /> : <CopyOutlined />}
                 onClick={copyExampleCurl}
               >
-                {copiedCurl ? "已复制" : "复制示例"}
+                {copyStatus}
               </Button>
             </div>
           </>
@@ -102,36 +137,40 @@ export function IntegrationTenant({
         <Typography.Paragraph type="secondary">
           通常使用初始化管理员的个人空间；仅在为特定用户或团队空间单独接入时选择其他空间。
         </Typography.Paragraph>
-        {tenantError && (
-          <Alert type="error" title="无法读取空间列表，请确认平台管理员身份后重试。" />
-        )}
-        <div className="agent-field integration-tenant-field">
-          <label htmlFor={selectId}>空间</label>
-          <Select
-            id={selectId}
-            aria-label="选择空间"
-            showSearch={{ optionFilterProp: "label" }}
-            value={tenant || null}
-            placeholder="请选择空间"
-            options={tenants.map((item) => ({
-              value: item.tenantId,
-              label: `${item.displayName} (${item.tenantId})${item.isDefault ? "（初始化管理员的个人空间）" : item.kind === "personal" ? "（个人空间）" : "（团队空间）"}`,
-            }))}
-            onChange={setTenant}
-            className="integration-tenant-select"
-          />
-        </div>
-        {!tenantError && !tenant && tenants.length > 0 && (
-          <Alert type="info" title="此实例未标记默认接入空间，请选择要管理的空间。" />
-        )}
-      </Card>
-      {tenant && (
-        <section key={tenant} aria-label={`租户 ${tenant}`}>
+        {tenant && (
           <Typography.Paragraph>
             当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
           </Typography.Paragraph>
-          {children(tenant)}
+        )}
+      </details>
+    </div>
+  );
+  return (
+    <div className="admin-page integration-page">
+      <header className="admin-page-head">
+        <div>
+          <h1>{title}</h1>
+          <p className="admin-head-meta">
+            {title === "API Key"
+              ? "管理后端服务和脚本的访问凭据。"
+              : "在运行状态变化时通知你的系统。"}
+          </p>
+        </div>
+        <Button
+          type={creating ? "default" : "primary"}
+          disabled={!tenant}
+          aria-expanded={creating}
+          onClick={() => setCreating(!creating)}
+        >
+          {creating ? "收起表单" : title === "API Key" ? "新建 API Key" : "添加 Webhook"}
+        </Button>
+      </header>
+      {tenant ? (
+        <section key={tenant} aria-label={`租户 ${tenant}`}>
+          {children(tenant, toolbar, creating)}
         </section>
+      ) : (
+        <section className="admin-card">{toolbar}</section>
       )}
     </div>
   );
@@ -151,7 +190,7 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       const next = await load();
       if (scope.current) setItems(next);
     } catch {
-      if (scope.current) setError("无法刷新列表，请核对租户和平台管理员身份。");
+      if (scope.current) setError("无法刷新列表，请确认你有权管理所选空间。");
     } finally {
       if (scope.current) setBusy(false);
     }

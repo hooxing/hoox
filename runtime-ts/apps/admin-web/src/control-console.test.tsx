@@ -483,8 +483,8 @@ describe("统一平台管理导航", () => {
       const description = document.getElementById(
         modeSelect().getAttribute("aria-describedby") ?? "",
       );
-      expect(description?.textContent).toContain("首次建立 Run 配置快照时固定");
-      expect(description?.textContent).toContain("已有快照的 Run 执行和恢复均保持原模式");
+      expect(description?.textContent).toContain("任务首次开始执行时确定工具调用模式");
+      expect(description?.textContent).toContain("后续执行和恢复均沿用原模式");
       for (const toolCallingMode of ["ptc", "native"] as const) {
         const expectedGeneration = active.revision;
         act(() => {
@@ -771,7 +771,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} initialPath="/overview" />));
     await settle();
-    expect(container.textContent).toContain("累计运行12");
+    expect(container.querySelectorAll(".platform-statistics article")).toHaveLength(4);
     expect(container.textContent).not.toContain("Generation");
     expect(container.textContent).not.toContain("部署配置地图");
     expect(container.textContent).not.toContain("MODEL_API_KEY");
@@ -802,7 +802,7 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "操作审计").click());
     await settle();
     expect(api.listAudits).toHaveBeenCalledWith(100);
-    expect(container.textContent).toContain("操作者：user_operator");
+    expect(container.textContent).toContain("user_operator");
     expect(container.textContent).toContain("使用配置");
     expect(container.textContent).toContain("成功");
     expect(container.textContent).not.toContain("1234");
@@ -828,9 +828,9 @@ describe("统一平台管理导航", () => {
     await settle();
 
     expect(api.getIdentityConfiguration).toHaveBeenCalledOnce();
-    expect(container.textContent).toContain("登录入口控制");
-    expect(container.textContent).toContain("基础访问策略");
-    expect(container.textContent).toContain("第三方身份源");
+    expect(container.querySelector(".identity-hero")).toBeNull();
+    expect(container.textContent).toContain("登录与注册");
+    expect(container.textContent).toContain("第三方登录");
     expect(container.textContent).toContain("发信邮箱与 SMTP");
     expect(container.textContent).toContain("密钥只保存在服务端");
     expect(container.querySelectorAll(".identity-provider-card")).toHaveLength(4);
@@ -970,7 +970,7 @@ describe("统一平台管理导航", () => {
     });
     expect(status()).toEqual([enabled ? "已开启" : "已关闭", enabled ? "已开启" : "已关闭"]);
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[form="identity-settings-form"]')?.click(),
     );
     await settle();
     expect(status()).toEqual([enabled ? "已关闭" : "已开启", enabled ? "已关闭" : "已开启"]);
@@ -1024,7 +1024,7 @@ describe("统一平台管理导航", () => {
     expect(
       container.querySelector<HTMLFieldSetElement>(".memory-configuration-fields")?.disabled,
     ).toBe(false);
-    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
     expect(save?.disabled).toBe(false);
     const secret = container.querySelector<HTMLInputElement>('input[name="apiKey"]');
     if (secret === null) throw new Error("记忆密钥输入缺失");
@@ -1057,7 +1057,7 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "记忆服务").click());
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
-    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
     expect(save?.disabled).toBe(false);
     await act(async () => save?.click());
     await settle();
@@ -1130,7 +1130,7 @@ describe("统一平台管理导航", () => {
     ]) {
       expect(container.textContent).not.toContain(label);
     }
-    const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
     if (save === null) throw new Error("记忆保存按钮缺失");
     act(() => container.querySelector<HTMLInputElement>('input[name="enabled"]')?.click());
     await act(async () => save.click());
@@ -1158,9 +1158,9 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "记忆服务").click());
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe("状态未知");
-    expect(container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled).toBe(
-      true,
-    );
+    expect(
+      container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]')?.disabled,
+    ).toBe(true);
     expect(api.saveMemoryConfiguration).not.toHaveBeenCalled();
     act(() => root.unmount());
     container.remove();
@@ -1197,7 +1197,7 @@ describe("统一平台管理导航", () => {
     });
     const reads = vi.mocked(api.overview).mock.calls.length;
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]')?.click(),
     );
     await waitForAssertion(() =>
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
@@ -1212,7 +1212,7 @@ describe("统一平台管理导航", () => {
     );
     act(() => changeControl(key, "unit-unsaved-memory-key"));
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]')?.click(),
     );
     await settle();
     expect(api.overview).toHaveBeenCalledTimes(reads);
@@ -1250,7 +1250,7 @@ describe("统一平台管理导航", () => {
     );
     act(() => changeControl(name, "待保存的发件人"));
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[form="identity-settings-form"]')?.click(),
     );
     await settle();
     expect(api.getIdentityConfiguration).toHaveBeenCalledOnce();
@@ -1283,7 +1283,7 @@ describe("统一平台管理导航", () => {
     expect(accounts?.textContent).not.toContain("对话创建者");
     expect(conversations?.textContent).toContain("7 日活跃对话创建者2");
     expect(conversations?.textContent).toContain("含 API 身份");
-    expect(container.textContent).toContain("Thread.updated_at");
+    expect(container.textContent).toContain("最近 24 小时更新过的对话");
     expect(container.textContent).toContain("等待写入 Mem0");
     expect(container.textContent).toContain("Tokens/s");
     expect(container.textContent).toContain("62.5");
@@ -1294,7 +1294,7 @@ describe("统一平台管理导航", () => {
     expect(container.textContent).toContain("平均轮次");
     expect(container.textContent).toContain("结果未知率");
     expect(api.agentMetrics).toHaveBeenCalled();
-    const metricForm = container.querySelector<HTMLFormElement>(".agent-metrics-filters");
+    const metricForm = container.querySelector<HTMLFormElement>(".platform-metric-filters");
     if (metricForm === null) throw new Error("Agent 指标筛选表单缺失");
     const metricInputs = metricForm.querySelectorAll<HTMLInputElement>("input");
     vi.mocked(api.agentMetrics).mockResolvedValue([
@@ -1359,7 +1359,7 @@ describe("统一平台管理导航", () => {
       }),
     );
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
-      '.agent-metrics-dashboard a[href^="/runs?"]',
+      '.platform-agent-metrics a[href^="/runs?"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
     const runBrowserQuery = new URLSearchParams(runBrowserLink.search);
@@ -1383,7 +1383,7 @@ describe("统一平台管理导航", () => {
     await settle();
     expect(api.listUsers).toHaveBeenCalledWith({ limit: 100 });
     expect(container.textContent).toContain("customer@example.com");
-    expect(container.textContent).toContain("不返回密码散列");
+    expect(container.querySelector(".user-management h2")?.textContent).toBe("用户目录");
 
     const disable = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent === "停用",
@@ -2243,8 +2243,8 @@ describe("统一平台管理导航", () => {
     act(() => navigationItem(container, "概览驾驶舱").click());
     await settle();
     expect(document.title).toContain("概览驾驶舱");
-    expect(container.textContent).toContain("累计运行");
-    expect(container.textContent).toContain("24h 成功运行");
+    expect(container.textContent).toContain("24 小时失败运行");
+    expect(container.textContent).toContain("24 小时成功运行");
 
     const modelChip = [...container.querySelectorAll<HTMLButtonElement>("button")].find((node) =>
       node.textContent?.includes("默认模型"),
@@ -2452,7 +2452,7 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 2);
     expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
     const saveSettingsButton = container.querySelector<HTMLButtonElement>(
-      'form button[type="submit"]',
+      'button[form="runtime-settings-form"]',
     );
     if (saveSettingsButton === null) throw new Error("运行设置保存按钮缺失");
     await act(async () => saveSettingsButton.click());
@@ -2494,7 +2494,9 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.getIdentityConfiguration)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(api.overview)).not.toHaveBeenCalled();
 
-    const saveButton = container.querySelector<HTMLButtonElement>('form button[type="submit"]');
+    const saveButton = container.querySelector<HTMLButtonElement>(
+      'button[form="identity-settings-form"]',
+    );
     if (saveButton === null) throw new Error("身份配置保存按钮缺失");
     await act(async () => saveButton.click());
     await settle();

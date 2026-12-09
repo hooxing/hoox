@@ -1,9 +1,11 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
   Checkbox,
+  Dropdown,
   Empty,
   Input,
   Modal,
@@ -13,7 +15,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -34,7 +36,7 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
-import { formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 
 export interface EvaluationAgentContext {
   readonly definitionId: string;
@@ -91,6 +93,19 @@ function SessionSuitesPage({
   const [archiveTarget, setArchiveTarget] = useState<EvaluationSuiteSummary>();
   const [archiveError, setArchiveError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+
+  const archiveTrigger = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (archiveTarget) {
+      archiveTrigger.current = `eval-suite-more-${archiveTarget.suiteId}`;
+    } else if (archiveTrigger.current) {
+      const target =
+        document.getElementById(archiveTrigger.current) ??
+        document.getElementById("eval-suites-title");
+      target?.focus();
+      archiveTrigger.current = undefined;
+    }
+  }, [archiveTarget]);
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
 
@@ -189,28 +204,28 @@ function SessionSuitesPage({
     : undefined;
 
   return (
-    <div className="eval-redesign-page">
-      <div className="eval-redesign-head">
-        <div>
-          <Typography.Title level={2} style={{ margin: 0 }}>
-            评测集
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            评测集独立于 Agent 维护，多个 Agent 可共用同一套评测集；运行结果归属各自 Agent 与版本。
-          </Typography.Text>
-        </div>
-        <Space wrap>
-          {canCreate && (
-            <>
-              <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
-              <Button type="primary" onClick={() => setCreateOpen(true)}>
-                新建评测集
-              </Button>
-            </>
-          )}
-        </Space>
-      </div>
-
+    <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+      <WorkspacePageHead
+        title="评测集"
+        titleId="eval-suites-title"
+        description={
+          <>
+            本页 {items.length} 个评测集 · 活跃 {activeCount} 个 · 共 {totalCaseCount} 条用例
+          </>
+        }
+        actions={
+          <Space wrap>
+            {canCreate && (
+              <>
+                <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
+                <Button type="primary" onClick={() => setCreateOpen(true)}>
+                  新建评测集
+                </Button>
+              </>
+            )}
+          </Space>
+        }
+      />
       {contextAgent && (
         <section className="eval-context-strip" aria-label="来源 Agent 上下文">
           <div className="eval-context-strip-copy">
@@ -229,11 +244,7 @@ function SessionSuitesPage({
           </div>
           <Space wrap size={8}>
             {onOpenAgent && (
-              <Button
-                size="small"
-                type="primary"
-                onClick={() => onOpenAgent(contextAgent.definitionId)}
-              >
+              <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
                 返回 Agent 去发布 →
               </Button>
             )}
@@ -260,19 +271,6 @@ function SessionSuitesPage({
           title={notice}
         />
       )}
-
-      <section className="eval-redesign-stats" aria-label="评测集概览">
-        <div className="eval-redesign-stat-card">
-          <span className="eval-redesign-stat-label">本页评测集</span>
-          <strong className="eval-redesign-stat-value">{items.length}</strong>
-          <span className="eval-redesign-stat-sub">活跃 {activeCount} 个</span>
-        </div>
-        <div className="eval-redesign-stat-card">
-          <span className="eval-redesign-stat-label">可复用验证用例</span>
-          <strong className="eval-redesign-stat-value">{totalCaseCount}</strong>
-          <span className="eval-redesign-stat-sub">点击评测集进入多版本结果矩阵</span>
-        </div>
-      </section>
 
       <section className="eval-redesign-panel">
         <div className="eval-redesign-toolbar">
@@ -343,7 +341,7 @@ function SessionSuitesPage({
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
-            <table className="eval-redesign-table">
+            <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
                   <th>评测集</th>
@@ -404,17 +402,7 @@ function SessionSuitesPage({
                         {recent ? (
                           <div className="eval-redesign-recent-batch">
                             <Space size={6} wrap>
-                              <Tag
-                                color={
-                                  recent.status === "completed"
-                                    ? "success"
-                                    : recent.status === "failed"
-                                      ? "error"
-                                      : recent.status === "running" || recent.status === "queued"
-                                        ? "processing"
-                                        : "default"
-                                }
-                              >
+                              <Tag color={recent.status === "failed" ? "error" : "default"}>
                                 {batchStatusLabels[recent.status]}
                               </Tag>
                               <strong className="eval-mono">
@@ -443,7 +431,9 @@ function SessionSuitesPage({
                           <Typography.Text type="secondary">尚无运行记录</Typography.Text>
                         )}
                       </td>
-                      <td className="eval-mono">{formatTimestamp(suite.updatedAt)}</td>
+                      <td>
+                        <PlatformDate value={suite.updatedAt} />
+                      </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           <Button
@@ -453,37 +443,45 @@ function SessionSuitesPage({
                           >
                             结果矩阵
                           </Button>
-                          <Button
-                            size="small"
-                            type="link"
-                            onClick={() => onOpenSuite(suite.suiteId, "cases", contextAgent)}
+                          <Dropdown
+                            trigger={["click"]}
+                            menu={{
+                              items: [
+                                {
+                                  key: "cases",
+                                  label: "用例",
+                                  onClick: () => onOpenSuite(suite.suiteId, "cases", contextAgent),
+                                },
+                                ...(canCreate && suite.status === "active"
+                                  ? [
+                                      {
+                                        key: "launch",
+                                        label: "发起运行",
+                                        disabled: suite.caseCount === 0,
+                                        onClick: () => onOpenLaunch(suite.suiteId, contextAgent),
+                                      },
+                                      {
+                                        key: "archive",
+                                        label: "归档",
+                                        danger: true,
+                                        onClick: () => {
+                                          setArchiveError(undefined);
+                                          setArchiveTarget(suite);
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ],
+                            }}
                           >
-                            用例
-                          </Button>
-                          {canCreate && suite.status === "active" && (
                             <Button
+                              id={`eval-suite-more-${suite.suiteId}`}
                               size="small"
-                              type="link"
-                              disabled={suite.caseCount === 0}
-                              title={suite.caseCount === 0 ? "请先添加用例后再发起运行" : undefined}
-                              onClick={() => onOpenLaunch(suite.suiteId, contextAgent)}
+                              aria-label={`更多操作：${suite.name}`}
                             >
-                              发起运行
+                              ⋯
                             </Button>
-                          )}
-                          {canCreate && suite.status === "active" && (
-                            <Button
-                              size="small"
-                              type="text"
-                              danger
-                              onClick={() => {
-                                setArchiveError(undefined);
-                                setArchiveTarget(suite);
-                              }}
-                            >
-                              归档
-                            </Button>
-                          )}
+                          </Dropdown>
                         </Space>
                       </td>
                     </tr>
@@ -536,6 +534,7 @@ function SessionSuitesPage({
       {archiveTarget && (
         <Modal
           open
+          focusable={{ focusTriggerAfterClose: false }}
           title={`归档评测集：${archiveTarget.name}`}
           okText="确认归档"
           cancelText="取消"

@@ -1,3 +1,4 @@
+import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
@@ -32,6 +33,16 @@ export type ControlView =
   | "audits";
 const defaultControlApi = new AdminControlApi();
 
+const controlHeadings = {
+  overview: ["概览驾驶舱", "查看平台用量、当前生效配置与近期变更。"],
+  analytics: ["数据运营", "按时间查看账号、对话与运行指标。"],
+  users: ["用户管理", "按姓名、邮箱或用户 ID 查找账号。"],
+  memory: ["记忆服务", "配置跨对话使用的长期记忆。"],
+  settings: ["运行设置", "管理任务并发、工具权限与上下文压缩。"],
+  audits: ["操作审计", "查看配置变更的操作人、结果与时间。"],
+  identity: ["身份与登录", "管理用户注册与登录方式。"],
+} as const;
+
 function number(form: FormData, key: string): number {
   return Number(form.get(key));
 }
@@ -55,11 +66,10 @@ function AuditTrail({
   readonly onOpenAll?: (() => void) | undefined;
 }) {
   return (
-    <section className="control-panel revision-list" aria-label="配置审计">
-      <div className="panel-heading">
+    <section className="admin-card platform-audit" aria-label="配置审计">
+      <div className="admin-card-head">
         <div>
-          <span className="eyebrow">审计</span>
-          <h2>近期配置变更</h2>
+          <h2>{onOpenAll ? "近期配置变更" : "配置变更记录"}</h2>
         </div>
         <div className="panel-heading-actions">
           {onOpenAll !== undefined && (
@@ -76,17 +86,17 @@ function AuditTrail({
         <div className="audit-list">
           {items.map((item) => (
             <article key={item.auditId}>
-              <div>
+              <span className="audit-change">
                 <strong>
                   {auditActionLabels[item.action]} · {displayedProviderKey(item.objectKey)}
                 </strong>
-                <span>操作者：{item.actorUserId}</span>
-                <span>{item.reason}</span>
-              </div>
+                {item.reason && <small>{item.reason}</small>}
+              </span>
+              <span>{item.actorUserId}</span>
               <span className={`audit-outcome ${item.outcome}`}>
                 {item.outcome === "succeeded" ? "成功" : "失败"}
               </span>
-              <time>{new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}</time>
+              <PlatformDate value={item.createdAt} />
             </article>
           ))}
         </div>
@@ -97,29 +107,17 @@ function AuditTrail({
 
 function Overview({
   value: overview,
-  audits,
   onNavigate,
-  onRefresh,
 }: {
   readonly value: AdminControlOverviewDto;
-  readonly audits: readonly ControlAuditEventDto[];
   readonly onNavigate?: ((path: string) => void) | undefined;
-  readonly onRefresh: () => void;
 }) {
   const stats = overview.statistics;
   const cards = [
-    ["累计用户", stats.users.total, `${stats.users.registered24h} 位 24h 新增`],
-    ["累计对话", stats.conversations.total, `${stats.conversations.active24h} 条 24h 活跃`],
-    ["累计运行", stats.runs.total, `${stats.runs.running} 个正在执行`],
-    ["24h 成功运行", stats.runs.succeeded24h, `${stats.runs.failed24h} 个失败`],
-    ["活跃沙箱", stats.sandboxes.active, `${stats.sandboxes.cleanupPending} 个待清理`],
-    ["记忆队列", stats.memory.pending, `${stats.memory.failed} 个失败`],
-    [
-      "活跃定时任务",
-      stats.automations.active,
-      `${stats.automations.failedOccurrences24h} 个 24h 失败`,
-    ],
-    ["已发布 Skill", stats.skills.published, `${stats.skills.installed} 次安装`],
+    ["累计用户", stats.users.total],
+    ["累计对话", stats.conversations.total],
+    ["24 小时成功运行", stats.runs.succeeded24h],
+    ["24 小时失败运行", stats.runs.failed24h],
   ] as const;
   const activeModelText =
     overview.activeModel === undefined
@@ -136,7 +134,16 @@ function Overview({
 
   return (
     <>
+      <section className="statistics-grid platform-statistics" aria-label="运行统计">
+        {cards.map(([label, count]) => (
+          <article key={label}>
+            <span>{label}</span>
+            <strong>{count}</strong>
+          </article>
+        ))}
+      </section>
       <section className="control-panel overview-ops-bar" aria-label="当前生效配置">
+        <h2>当前生效配置</h2>
         <div className="overview-ops-stack">
           <button
             type="button"
@@ -172,30 +179,7 @@ function Overview({
             </span>
           </button>
         </div>
-        <div className="overview-ops-actions">
-          {onNavigate !== undefined && (
-            <button type="button" className="quiet-button" onClick={() => onNavigate("/start")}>
-              返回开始使用
-            </button>
-          )}
-          <button type="button" className="quiet-button" onClick={onRefresh}>
-            刷新
-          </button>
-        </div>
       </section>
-      <section className="statistics-grid statistics-grid-4x2" aria-label="运行统计">
-        {cards.map(([label, count, note]) => (
-          <article key={label}>
-            <span>{label}</span>
-            <strong>{count}</strong>
-            <small>{note}</small>
-          </article>
-        ))}
-      </section>
-      <AuditTrail
-        items={audits}
-        {...(onNavigate === undefined ? {} : { onOpenAll: () => onNavigate("/audits") })}
-      />
     </>
   );
 }
@@ -232,9 +216,6 @@ function MemoryProviderWorkspace({
   return (
     <div className="memory-provider-workspace">
       <section className="memory-provider-hero">
-        <span className="mem0-mark" aria-hidden="true">
-          M
-        </span>
         <div>
           <h2>长期记忆</h2>
           <p>让后续对话记住用户的长期偏好。保存后对新任务生效。</p>
@@ -245,6 +226,7 @@ function MemoryProviderWorkspace({
       </section>
       <form
         key={activeMemory?.revision ?? "initial"}
+        id="memory-settings-form"
         className="control-form memory-control-form"
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
@@ -321,9 +303,16 @@ function MemoryProviderWorkspace({
               </label>
             </div>
           </details>
-          <button type="submit" className="primary-button" disabled={busy || !available}>
-            {busy ? "正在保存…" : "保存并生效"}
-          </button>
+          <PageAction>
+            <button
+              form="memory-settings-form"
+              type="submit"
+              className="primary-button"
+              disabled={busy || !available}
+            >
+              {busy ? "正在保存…" : "保存并生效"}
+            </button>
+          </PageAction>
         </fieldset>
       </form>
     </div>
@@ -331,7 +320,7 @@ function MemoryProviderWorkspace({
 }
 
 const runtimeSettingFields = [
-  ["workerMaxConcurrentRuns", "每个 Worker 同时运行的任务数", 1, 100, 20],
+  ["workerMaxConcurrentRuns", "每个执行节点同时运行的任务数", 1, 100, 20],
   ["userMaxConcurrentRunsPerTenant", "每位用户同时运行的任务数", 1, 100, 2],
   ["compactionSoftLimitPercent", "开始压缩的上下文占比（%）", 50, 95, 80],
   ["compactionTargetPercent", "压缩后的目标占比（%）", 20, 90, 55],
@@ -444,7 +433,7 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2>运行设置</h2>
+      <h2>任务执行</h2>
       <p>
         保存后无需重启。并发上限影响新任务领取，上下文压缩设置对新任务生效，正在执行的任务继续完成。
       </p>
@@ -453,6 +442,7 @@ function RuntimeSettingsWorkspace({
       )}
       <form
         key={overview?.activeRuntimeSettings?.revision ?? "defaults"}
+        id="runtime-settings-form"
         className="control-form runtime-settings-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -472,10 +462,9 @@ function RuntimeSettingsWorkspace({
             <option value="ptc">PTC 模式（实验）</option>
           </select>
           <p id="runtime-tool-calling-mode-description">
-            工具调用模式在 Worker 首次建立 Run 配置快照时固定；已有快照的 Run
-            执行和恢复均保持原模式。
+            任务首次开始执行时确定工具调用模式，后续执行和恢复均沿用原模式。
           </p>
-          <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
+
           <div className="form-grid">
             {runtimeSettingFields.slice(0, 2).map(([name, label, min, max, fallback]) => (
               <label key={name}>
@@ -550,6 +539,10 @@ function RuntimeSettingsWorkspace({
             复用已保存的供应商密钥，可选择低成本模型。配置仅发送首条输入和附件名称；后续供应商更新后可重新选择。
           </p>
           <details>
+            <summary>工具权限</summary>
+            <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
+          </details>
+          <details>
             <summary>上下文压缩设置</summary>
             <label className="runtime-tool-option">
               <input
@@ -575,13 +568,16 @@ function RuntimeSettingsWorkspace({
               ))}
             </div>
           </details>
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={busy || overview === undefined}
-          >
-            {busy ? "正在保存…" : "保存并生效"}
-          </button>
+          <PageAction>
+            <button
+              type="submit"
+              form="runtime-settings-form"
+              className="primary-button"
+              disabled={busy || overview === undefined}
+            >
+              {busy ? "正在保存…" : "保存并生效"}
+            </button>
+          </PageAction>
         </fieldset>
       </form>
     </section>
@@ -590,7 +586,6 @@ function RuntimeSettingsWorkspace({
 
 const localPiModelCatalogProviders = listLocalPiModelCatalogProviders();
 const emptyModelProviders: readonly ModelProviderRevisionDto[] = [];
-const emptyAudits: readonly ControlAuditEventDto[] = [];
 
 const controlQueryKeys = {
   overview: ["admin-control", "overview"] as const,
@@ -684,7 +679,17 @@ function AdminControlConsoleView({
 
   const overview = overviewQuery.data;
   const items = modelProvidersQuery.data ?? emptyModelProviders;
-  const audits = auditsQuery.data ?? emptyAudits;
+  const auditTrail =
+    auditsQuery.data === undefined ? (
+      <p role="status" className="admin-card">
+        {auditsQuery.isError ? "暂时无法读取操作记录，请刷新重试。" : "正在读取操作记录…"}
+      </p>
+    ) : (
+      <AuditTrail
+        items={auditsQuery.data}
+        {...(view === "overview" && onNavigate ? { onOpenAll: () => onNavigate("/audits") } : {})}
+      />
+    );
   const catalogProviders = catalogProvidersQuery.data ?? localPiModelCatalogProviders;
   const users = usersQuery.data;
   const identity = identityQuery.data;
@@ -796,262 +801,253 @@ function AdminControlConsoleView({
     await performOperation(work, invalidateQueryKeys);
   };
 
+  const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null);
   return (
-    <main className={`admin-shell control-shell${view === "models" ? " is-models-view" : ""}`}>
-      {view !== "overview" && view !== "models" && (
-        <header className="topbar control-topbar">
-          <div>
-            <span className="eyebrow">Hoox 管理后台</span>
-            <h1>
-              {view === "analytics"
-                ? "数据运营"
-                : view === "users"
-                  ? "用户管理"
-                  : view === "identity"
-                    ? "身份与登录"
-                    : view === "memory"
-                      ? "记忆服务"
-                      : view === "audits"
-                        ? "操作审计"
-                        : "运行设置"}
-            </h1>
+    <PageActionTarget.Provider value={headerActions}>
+      <main
+        className={
+          view === "models"
+            ? "admin-shell control-shell is-models-view"
+            : "platform-workspace admin-page"
+        }
+      >
+        {view !== "models" && (
+          <header className="admin-page-head control-topbar">
+            <div>
+              <h1>{controlHeadings[view][0]}</h1>
+              <p className="admin-head-meta">{controlHeadings[view][1]}</p>
+            </div>
+            <div className="admin-head-actions">
+              <button
+                type="button"
+                className="quiet-button refresh-button"
+                onClick={() => void refresh()}
+              >
+                刷新
+              </button>
+              <div ref={setHeaderActions} />
+            </div>
+          </header>
+        )}
+        {view !== "models" && error !== undefined && (
+          <div className="error-banner" role="alert">
+            <span>
+              <strong>操作未完成</strong>
+              {error}
+            </span>
+            <button
+              type="button"
+              className="quiet-button"
+              onClick={() => {
+                setOperationError(undefined);
+                if (activeQueryErrorEntry !== undefined) {
+                  setDismissedErrorKey(activeQueryErrorEntry.key);
+                }
+              }}
+            >
+              关闭
+            </button>
           </div>
-          <button
-            type="button"
-            className="quiet-button refresh-button"
-            onClick={() => void refresh()}
-          >
-            刷新
-          </button>
-        </header>
-      )}
-      {view !== "models" && error !== undefined && (
-        <div className="error-banner" role="alert">
-          <span>
-            <strong>操作未完成</strong>
-            {error}
-          </span>
-          <button
-            type="button"
-            className="quiet-button"
-            onClick={() => {
-              setOperationError(undefined);
+        )}
+        {view === "overview" ? (
+          overview === undefined ? (
+            overviewQuery.isError ? (
+              <ControlDataUnavailable
+                title="运营数据暂不可用"
+                description="无法读取用户、对话和运行统计。"
+                onRetry={() => void refresh()}
+              />
+            ) : (
+              <p className="empty-state large">正在读取概览…</p>
+            )
+          ) : (
+            <>
+              <Overview value={overview} onNavigate={onNavigate} />
+              {auditTrail}
+            </>
+          )
+        ) : view === "analytics" ? (
+          overview === undefined ? (
+            overviewQuery.isError ? (
+              <ControlDataUnavailable
+                title="真实统计暂不可用"
+                description="请检查服务连接后刷新页面。"
+              />
+            ) : (
+              <p className="empty-state large">正在加载运营数据…</p>
+            )
+          ) : (
+            <>
+              <OperationsDashboard value={overview} />
+              <AgentMetricsDashboard api={api} />
+            </>
+          )
+        ) : view === "users" ? (
+          <UserManagementWorkspace
+            value={users}
+            loading={usersQuery.isPending}
+            query={userQuery}
+            busy={busy}
+            onSearch={setUserQuery}
+            onStatusChange={(userId, status) =>
+              performOperation(
+                () => api.updateUserStatus(userId, { status }),
+                [controlQueryKeys.users(), controlQueryKeys.overview, controlQueryKeys.audits()],
+              )
+            }
+          />
+        ) : view === "identity" ? (
+          <IdentityConfigurationPanel
+            {...(identity === undefined ? {} : { value: identity })}
+            busy={busy}
+            onSave={(input) =>
+              operation(
+                () => api.updateIdentityConfiguration(input),
+                [controlQueryKeys.identity, controlQueryKeys.audits()],
+              )
+            }
+          />
+        ) : view === "audits" ? (
+          <div className="audit-workspace">{auditTrail}</div>
+        ) : view === "settings" ? (
+          <RuntimeSettingsWorkspace
+            overview={overview}
+            models={items}
+            busy={busy}
+            onSave={(form) =>
+              operation(
+                () =>
+                  api.saveRuntimeSettingsConfiguration({
+                    toolCallingMode: form.get("toolCallingMode") === "ptc" ? "ptc" : "native",
+                    compactionEnabled: form.has("compactionEnabled"),
+                    ...(value(form, "titleGeneration") === "deployment"
+                      ? {}
+                      : {
+                          titleGeneration:
+                            value(form, "titleGeneration") === "disabled"
+                              ? { enabled: false as const }
+                              : (JSON.parse(value(form, "titleGeneration")) as NonNullable<
+                                  RuntimeSettingsConfigurationDto["titleGeneration"]
+                                >),
+                        }),
+                    enabledTools: form.getAll("enabledTools") as RuntimeToolName[],
+                    workerMaxConcurrentRuns: number(form, "workerMaxConcurrentRuns"),
+                    userMaxConcurrentRunsPerTenant: number(form, "userMaxConcurrentRunsPerTenant"),
+                    compactionSoftLimitPercent: number(form, "compactionSoftLimitPercent"),
+                    compactionTargetPercent: number(form, "compactionTargetPercent"),
+                    compactionRecentUserTokens: number(form, "compactionRecentUserTokens"),
+                    compactionMaxOutputTokens: number(form, "compactionMaxOutputTokens"),
+                    compactionTimeoutMs: number(form, "compactionTimeoutMs"),
+                    expectedGeneration: number(form, "expectedGeneration"),
+                  }),
+                [controlQueryKeys.overview, controlQueryKeys.audits()],
+              )
+            }
+          />
+        ) : view === "models" ? (
+          <ModelConfigWorkspace
+            api={api}
+            catalogProviders={catalogProviders}
+            {...(overview === undefined ? {} : { overview })}
+            controlUnavailable={overview === undefined && overviewQuery.isError}
+            revisions={items}
+            revisionsLoaded={modelProvidersQuery.isSuccess || modelProvidersQuery.isError}
+            {...(visibleQueryError === undefined ? {} : { queryError: visibleQueryError })}
+            onDismissQueryError={() => {
               if (activeQueryErrorEntry !== undefined) {
                 setDismissedErrorKey(activeQueryErrorEntry.key);
               }
             }}
-          >
-            关闭
-          </button>
-        </div>
-      )}
-      {view === "overview" ? (
-        overview === undefined ? (
-          overviewQuery.isError ? (
-            <ControlDataUnavailable
-              title="运营数据暂不可用"
-              description="后台控制服务尚未连接 PostgreSQL；配置说明仍可浏览，但真实用户、对话和运行统计无法读取。"
-            />
-          ) : (
-            <p className="empty-state large">正在加载控制面…</p>
-          )
-        ) : (
-          <Overview
-            value={overview}
-            audits={audits}
-            onNavigate={onNavigate}
-            onRefresh={() => void refresh()}
-          />
-        )
-      ) : view === "analytics" ? (
-        overview === undefined ? (
-          overviewQuery.isError ? (
-            <ControlDataUnavailable
-              title="真实统计暂不可用"
-              description="统计直接来自 PostgreSQL 受限聚合投影；请检查部署网络和后台控制服务后重试。"
-            />
-          ) : (
-            <p className="empty-state large">正在加载运营数据…</p>
-          )
-        ) : (
-          <>
-            <OperationsDashboard value={overview} />
-            <AgentMetricsDashboard api={api} />
-          </>
-        )
-      ) : view === "users" ? (
-        <UserManagementWorkspace
-          value={users}
-          query={userQuery}
-          busy={busy}
-          onSearch={setUserQuery}
-          onStatusChange={(userId, status) =>
-            performOperation(
-              () => api.updateUserStatus(userId, { status }),
-              [controlQueryKeys.users(), controlQueryKeys.overview, controlQueryKeys.audits()],
-            )
-          }
-        />
-      ) : view === "identity" ? (
-        <IdentityConfigurationPanel
-          {...(identity === undefined ? {} : { value: identity })}
-          busy={busy}
-          onSave={(input) =>
-            operation(
-              () => api.updateIdentityConfiguration(input),
-              [controlQueryKeys.identity, controlQueryKeys.audits()],
-            )
-          }
-        />
-      ) : view === "audits" ? (
-        <div className="audit-workspace">
-          <section className="audit-workspace-hero">
-            <div>
-              <span className="eyebrow">Governance</span>
-              <h2>控制面操作记录</h2>
-              <p>配置探测、发布和治理动作由服务端记录；这里仅展示不可变审计事实。</p>
-            </div>
-            <span className="count">{audits.length}</span>
-          </section>
-          <AuditTrail items={audits} />
-        </div>
-      ) : view === "settings" ? (
-        <RuntimeSettingsWorkspace
-          overview={overview}
-          models={items}
-          busy={busy}
-          onSave={(form) =>
-            operation(
-              () =>
-                api.saveRuntimeSettingsConfiguration({
-                  toolCallingMode: form.get("toolCallingMode") === "ptc" ? "ptc" : "native",
-                  compactionEnabled: form.has("compactionEnabled"),
-                  ...(value(form, "titleGeneration") === "deployment"
-                    ? {}
-                    : {
-                        titleGeneration:
-                          value(form, "titleGeneration") === "disabled"
-                            ? { enabled: false as const }
-                            : (JSON.parse(value(form, "titleGeneration")) as NonNullable<
-                                RuntimeSettingsConfigurationDto["titleGeneration"]
-                              >),
-                      }),
-                  enabledTools: form.getAll("enabledTools") as RuntimeToolName[],
-                  workerMaxConcurrentRuns: number(form, "workerMaxConcurrentRuns"),
-                  userMaxConcurrentRunsPerTenant: number(form, "userMaxConcurrentRunsPerTenant"),
-                  compactionSoftLimitPercent: number(form, "compactionSoftLimitPercent"),
-                  compactionTargetPercent: number(form, "compactionTargetPercent"),
-                  compactionRecentUserTokens: number(form, "compactionRecentUserTokens"),
-                  compactionMaxOutputTokens: number(form, "compactionMaxOutputTokens"),
-                  compactionTimeoutMs: number(form, "compactionTimeoutMs"),
-                  expectedGeneration: number(form, "expectedGeneration"),
-                }),
-              [controlQueryKeys.overview, controlQueryKeys.audits()],
-            )
-          }
-        />
-      ) : view === "models" ? (
-        <ModelConfigWorkspace
-          api={api}
-          catalogProviders={catalogProviders}
-          {...(overview === undefined ? {} : { overview })}
-          controlUnavailable={overview === undefined && overviewQuery.isError}
-          revisions={items}
-          revisionsLoaded={modelProvidersQuery.isSuccess || modelProvidersQuery.isError}
-          {...(visibleQueryError === undefined ? {} : { queryError: visibleQueryError })}
-          onDismissQueryError={() => {
-            if (activeQueryErrorEntry !== undefined) {
-              setDismissedErrorKey(activeQueryErrorEntry.key);
-            }
-          }}
-          onRefresh={refresh}
-          onSaveProvider={async (input, options) => {
-            const saved = await api.saveModelConfiguration(input);
-            let restoreDefaultError: string | undefined;
-            if (options?.preserveActive !== undefined) {
-              try {
-                await api.publish(
-                  "model-providers",
-                  options.preserveActive.configuration.providerKey,
-                  options.preserveActive.revision,
-                  { expectedVersionToken: options.preserveActive.versionToken },
-                );
-              } catch (reason) {
-                restoreDefaultError = adminErrorMessage(reason);
+            onRefresh={refresh}
+            onSaveProvider={async (input, options) => {
+              const saved = await api.saveModelConfiguration(input);
+              let restoreDefaultError: string | undefined;
+              if (options?.preserveActive !== undefined) {
+                try {
+                  await api.publish(
+                    "model-providers",
+                    options.preserveActive.configuration.providerKey,
+                    options.preserveActive.revision,
+                    { expectedVersionToken: options.preserveActive.versionToken },
+                  );
+                } catch (reason) {
+                  restoreDefaultError = adminErrorMessage(reason);
+                }
               }
-            }
-            await invalidateModelQueries();
-            return restoreDefaultError === undefined
-              ? { revision: saved }
-              : { revision: saved, restoreDefaultError };
-          }}
-          onProbeProvider={async (revision) => {
-            try {
-              const probed = (await api.probe(
+              await invalidateModelQueries();
+              return restoreDefaultError === undefined
+                ? { revision: saved }
+                : { revision: saved, restoreDefaultError };
+            }}
+            onProbeProvider={async (revision) => {
+              try {
+                const probed = (await api.probe(
+                  "model-providers",
+                  revision.configuration.providerKey,
+                  revision.revision,
+                  { expectedVersionToken: revision.versionToken },
+                )) as ModelProviderRevisionDto;
+                await invalidateModelQueries();
+                return probed;
+              } catch (reason) {
+                // 探测失败也会在服务端写入 failed 状态并递增 versionToken，刷新列表与概览以免后续重试冲突。
+                await invalidateModelQueries();
+                throw reason;
+              }
+            }}
+            onActivateProvider={async (revision) => {
+              const published = (await api.publish(
                 "model-providers",
                 revision.configuration.providerKey,
                 revision.revision,
                 { expectedVersionToken: revision.versionToken },
               )) as ModelProviderRevisionDto;
               await invalidateModelQueries();
-              return probed;
-            } catch (reason) {
-              // 探测失败也会在服务端写入 failed 状态并递增 versionToken，刷新列表与概览以免后续重试冲突。
-              await invalidateModelQueries();
-              throw reason;
-            }
-          }}
-          onActivateProvider={async (revision) => {
-            const published = (await api.publish(
-              "model-providers",
-              revision.configuration.providerKey,
-              revision.revision,
-              { expectedVersionToken: revision.versionToken },
-            )) as ModelProviderRevisionDto;
-            await invalidateModelQueries();
-            return published;
-          }}
-        />
-      ) : (
-        <section className="control-panel">
-          <MemoryProviderWorkspace
-            busy={busy}
-            deploymentSettings={overview?.deploymentSettings ?? []}
-            activeMemory={overview?.activeMemory}
-            available={overview !== undefined}
-            onSave={(form) =>
-              operation(
-                () =>
-                  api.saveMemoryConfiguration({
-                    expectedGeneration: overview?.generation ?? 0,
-                    providerKey: overview?.activeMemory?.configuration.providerKey ?? "mem0",
-                    displayName: value(form, "displayName"),
-                    providerKind: "mem0",
-                    baseUrl: value(form, "baseUrl"),
-                    apiSecretRef:
-                      value(form, "apiKey") ||
-                      overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                        ? "managed:memory-api"
-                        : "deployment:memory-api",
-                    scopeSecretRef:
-                      value(form, "apiKey") ||
-                      overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                        ? "platform:memory-scope"
-                        : "deployment:memory-scope",
-                    ...(value(form, "apiKey")
-                      ? { apiKey: value(form, "apiKey") }
-                      : overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
-                        ? { reuseCredentialFromRevision: overview.activeMemory.revision }
-                        : {}),
-                    requestTimeoutMs: number(form, "requestTimeoutMs"),
-                    enabled: form.get("enabled") === "on",
-                  }),
-                [controlQueryKeys.overview, controlQueryKeys.audits()],
-              )
-            }
+              return published;
+            }}
           />
-        </section>
-      )}
-    </main>
+        ) : (
+          <section className="control-panel">
+            <MemoryProviderWorkspace
+              busy={busy}
+              deploymentSettings={overview?.deploymentSettings ?? []}
+              activeMemory={overview?.activeMemory}
+              available={overview !== undefined}
+              onSave={(form) =>
+                operation(
+                  () =>
+                    api.saveMemoryConfiguration({
+                      expectedGeneration: overview?.generation ?? 0,
+                      providerKey: overview?.activeMemory?.configuration.providerKey ?? "mem0",
+                      displayName: value(form, "displayName"),
+                      providerKind: "mem0",
+                      baseUrl: value(form, "baseUrl"),
+                      apiSecretRef:
+                        value(form, "apiKey") ||
+                        overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
+                          ? "managed:memory-api"
+                          : "deployment:memory-api",
+                      scopeSecretRef:
+                        value(form, "apiKey") ||
+                        overview?.activeMemory?.configuration.apiSecretRef === "managed:memory-api"
+                          ? "platform:memory-scope"
+                          : "deployment:memory-scope",
+                      ...(value(form, "apiKey")
+                        ? { apiKey: value(form, "apiKey") }
+                        : overview?.activeMemory?.configuration.apiSecretRef ===
+                            "managed:memory-api"
+                          ? { reuseCredentialFromRevision: overview.activeMemory.revision }
+                          : {}),
+                      requestTimeoutMs: number(form, "requestTimeoutMs"),
+                      enabled: form.get("enabled") === "on",
+                    }),
+                  [controlQueryKeys.overview, controlQueryKeys.audits()],
+                )
+              }
+            />
+          </section>
+        )}
+      </main>
+    </PageActionTarget.Provider>
   );
 }

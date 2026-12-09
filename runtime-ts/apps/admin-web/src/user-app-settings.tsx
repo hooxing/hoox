@@ -10,7 +10,7 @@ import type {
   IdentityAdminConfigurationDto,
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
-import { useBranding } from "@hoox/ui-theme/branding";
+import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import { Alert, Button, Card, Input, Spin, Tag } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BrandingSettings } from "./branding-settings.js";
@@ -19,11 +19,10 @@ import {
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
-import { formatTimestamp } from "./format-time.js";
+
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import {
   buildIdentityUpdateWithCustomOidc,
-  type CustomOidcConfigurationDto,
   type CustomOidcProtocol,
   type CustomOidcTokenEndpointAuth,
   createDegradedUserAppFeatureSettings,
@@ -36,7 +35,6 @@ import {
   publicUserAppUrl,
   readCustomOidcConfiguration,
   USER_APP_FALLBACK_AGENT_ID,
-  USER_APP_FEATURE_LABELS,
   type UserAppBoundAgentSummary,
   type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
@@ -44,7 +42,13 @@ import {
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
 
-export type UserAppSettingsTab = "binding" | "auth" | "features" | "branding";
+const settingsTabs = [
+  ["binding", "基本与绑定"],
+  ["auth", "账号方式"],
+  ["features", "功能"],
+  ["branding", "品牌外观"],
+] as const;
+export type UserAppSettingsTab = (typeof settingsTabs)[number][0];
 
 const defaultControlApi = new AdminControlApi();
 
@@ -184,20 +188,20 @@ function CustomOidcSettingsPanel({
   };
 
   return (
-    <form className="user-app-oidc-form" onSubmit={handleSubmit}>
+    <form id={formId} className="user-app-oidc-form" onSubmit={handleSubmit}>
       <Card
         title={
           <span className="user-app-card-title-row">
             <span>自定义 OIDC / OAuth 2.0 身份源</span>
-            <Tag color={existing?.enabled ? "success" : "default"}>
-              {existing?.enabled ? "已启用" : "未启用"}
-            </Tag>
+            <Tag>{existing?.enabled ? "已启用" : "未启用"}</Tag>
           </span>
         }
         extra={
-          <Button type="primary" htmlType="submit" loading={busy}>
-            保存开发者登录配置
-          </Button>
+          <PageAction>
+            <Button form={formId} type="primary" htmlType="submit" loading={busy}>
+              保存开发者登录配置
+            </Button>
+          </PageAction>
         }
       >
         <div className="user-app-stack">
@@ -211,10 +215,7 @@ function CustomOidcSettingsPanel({
           <div className={`user-app-switch-row${enabled ? " is-enabled" : ""}`}>
             <div className="user-app-switch-copy">
               <strong>启用自定义 OIDC / OAuth 2.0 登录</strong>
-              <p>
-                基于 Better Auth genericOAuth 对接企业 SSO、Authing、Keycloak、飞书或自建 OAuth 2.0
-                认证中心；用户在你的系统完成登录后自动进入用户端，复用团队协作与历史对话。
-              </p>
+              <p>连接企业账号后，用户可用现有身份登录并继续团队协作与历史对话。</p>
             </div>
             <button
               type="button"
@@ -437,7 +438,7 @@ export function UserAppSettingsPage({
   readonly onOpenAgent?: (definitionId: string) => void;
   readonly onOpenAgents?: () => void;
 }) {
-  const { configuration: branding } = useBranding();
+  const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<UserAppSettingsTab>(initialTab);
   const [settings, setSettings] = useState<UserAppSettingsDto | undefined>(userAppSettings);
   const [featureSettings, setFeatureSettings] = useState<UserAppFeatureSettingsDto>();
@@ -514,19 +515,6 @@ export function UserAppSettingsPage({
 
   const effectiveSettings = settings ?? createDegradedUserAppSettings();
   const effectiveFeatures = featureSettings ?? createDegradedUserAppFeatureSettings();
-  const enabledFeatureCount =
-    Number(effectiveFeatures.features.teams) +
-    Number(effectiveFeatures.features.personalization) +
-    Number(effectiveFeatures.features.cloudDrive) +
-    Number(effectiveFeatures.features.scheduledTasks) +
-    Number(effectiveFeatures.features.skillCenter);
-  const disabledFeatureNames = [
-    !effectiveFeatures.features.teams ? USER_APP_FEATURE_LABELS.teams : null,
-    !effectiveFeatures.features.personalization ? USER_APP_FEATURE_LABELS.personalization : null,
-    !effectiveFeatures.features.cloudDrive ? USER_APP_FEATURE_LABELS.cloudDrive : null,
-    !effectiveFeatures.features.scheduledTasks ? USER_APP_FEATURE_LABELS.scheduledTasks : null,
-    !effectiveFeatures.features.skillCenter ? USER_APP_FEATURE_LABELS.skillCenter : null,
-  ].filter((name): name is string => name !== null);
   const agentItems = agentsData?.items ?? [];
   const publishedAgents = useMemo(
     () => agentItems.filter((item) => item.definition.status === "published"),
@@ -564,31 +552,6 @@ export function UserAppSettingsPage({
           : effectiveSettings.boundAgentDefinitionId,
     };
   }, [boundAgentItem, effectiveSettings.agent, effectiveSettings.boundAgentDefinitionId]);
-
-  const customOidc: CustomOidcConfigurationDto | undefined = useMemo(
-    () => readCustomOidcConfiguration(identity),
-    [identity],
-  );
-
-  const authSummary = useMemo(() => {
-    if (customOidc?.enabled) {
-      return {
-        title: "开发者自己的登录",
-        detail: `${customOidc.displayName} · ${customOidc.protocol.toUpperCase()}`,
-      };
-    }
-    if (!identity) {
-      return {
-        title: "自带注册登录",
-        detail: "邮箱密码与第三方 OAuth",
-      };
-    }
-    const enabledOAuth = identity.providers.filter((provider) => provider.enabled).length;
-    return {
-      title: "自带注册登录",
-      detail: `${identity.registrationEnabled ? "开放注册" : "关闭注册"}${enabledOAuth > 0 ? ` · ${enabledOAuth} 个第三方登录` : ""}`,
-    };
-  }, [customOidc, identity]);
 
   const switchTab = (nextTab: UserAppSettingsTab) => {
     if (nextTab !== "auth") setHighlightMailSettings(false);
@@ -694,474 +657,407 @@ export function UserAppSettingsPage({
   }
 
   return (
-    <div className="user-app-page">
-      {loadError && (
-        <Alert
-          type="error"
-          showIcon
-          title={loadError}
-          action={
-            <Button size="small" onClick={() => void loadAll()}>
-              重试
-            </Button>
-          }
-        />
-      )}
-      {notice && <Alert type="success" showIcon title={notice} />}
-      {actionError && !disableModalOpen && !rebindTargetId && (
-        <Alert type="error" showIcon title={actionError} />
-      )}
-
-      <section className="user-app-summary-strip" aria-label="用户端配置状态摘要">
-        <div className="user-app-summary-tile">
-          <span className="user-app-summary-label">用户端状态</span>
-          <div className="user-app-summary-value">
-            <span className={`user-app-live-dot${effectiveSettings.enabled ? "" : " is-muted"}`} />
-            <span>{effectiveSettings.enabled ? "已开启" : "已关闭（404）"}</span>
+    <PageActionTarget.Provider value={actionTarget}>
+      <div className="admin-page user-app-page">
+        <header className="admin-page-head">
+          <div>
+            <h1>用户端设置</h1>
+            <p className="admin-head-meta">管理用户入口、账号方式和品牌外观。</p>
           </div>
-          <span className="user-app-summary-sub">
-            入口：<code>/app</code>
-          </span>
-        </div>
-        <div className="user-app-summary-tile">
-          <span className="user-app-summary-label">当前绑定 Agent</span>
-          <div className="user-app-summary-value">{boundAgentSummary.displayName}</div>
-          <span className="user-app-summary-sub">
-            {boundAgentSummary.currentRevision !== undefined
-              ? `第 ${boundAgentSummary.currentRevision} 版 · 发新版自动跟随`
-              : "发新版自动跟随"}
-          </span>
-        </div>
-        <div className="user-app-summary-tile">
-          <span className="user-app-summary-label">功能开关</span>
-          <div className="user-app-summary-value">
-            <span
-              className={`user-app-live-dot${enabledFeatureCount === 5 ? "" : enabledFeatureCount === 0 ? " is-muted" : " is-warn"}`}
-            />
-            <span>{enabledFeatureCount} / 5 已开启</span>
-          </div>
-          <span className="user-app-summary-sub">
-            {disabledFeatureNames.length === 0
-              ? "全部功能正常运行"
-              : `已关闭：${disabledFeatureNames.join("、")}`}
-          </span>
-        </div>
-        <div className="user-app-summary-tile">
-          <span className="user-app-summary-label">账号方式</span>
-          <div className="user-app-summary-value">{authSummary.title}</div>
-          <span className="user-app-summary-sub">{authSummary.detail}</span>
-        </div>
-        <div className="user-app-summary-tile">
-          <span className="user-app-summary-label">品牌外观</span>
-          <div className="user-app-summary-value">{branding.productName}</div>
-          <span className="user-app-summary-sub">主色 {branding.primaryColor ?? "默认深绿"}</span>
-        </div>
-      </section>
-
-      <div className="agent-tabs" role="tablist" aria-label="用户端配置分区">
-        {(
-          [
-            ["binding", "基本与绑定"],
-            ["auth", "账号方式"],
-            ["features", "功能"],
-            ["branding", "品牌外观"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === key}
-            className={`agent-tab${activeTab === key ? " is-active" : ""}`}
-            onClick={() => switchTab(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {activeTab === "binding" && (
-        <div className="user-app-stack">
-          {effectiveSettings.degraded && (
-            <Alert
-              type="info"
-              showIcon
-              title="当前后端尚未启用用户端配置接口，以下展示默认绑定状态"
-              description="待后端完成用户端配置接口上线后，开关与改绑操作将自动生效。"
-            />
-          )}
-          <Card
-            title="自带用户端开关"
-            extra={
-              <Tag color={effectiveSettings.enabled ? "success" : "warning"}>
-                {effectiveSettings.enabled ? "对外服务中" : "已关闭（返回 404）"}
-              </Tag>
+          <div className="admin-head-actions" ref={setActionTarget} />
+        </header>
+        {loadError && (
+          <Alert
+            type="error"
+            showIcon
+            title={loadError}
+            action={
+              <Button size="small" onClick={() => void loadAll()}>
+                重试
+              </Button>
             }
-          >
-            <div className="user-app-stack">
-              <div
-                className={`user-app-switch-row ${
-                  effectiveSettings.enabled ? "is-enabled" : "is-disabled"
-                }`}
-              >
-                <div className="user-app-switch-copy">
-                  <strong>
-                    {effectiveSettings.enabled ? "自带用户端已开启" : "自带用户端已关闭"}
-                  </strong>
-                  <p>
-                    {effectiveSettings.enabled
-                      ? "终端用户可直接访问下方入口登录并与已绑定的 Agent 对话，无需额外部署前端。"
-                      : "当前访问 /app 及产品介绍首页（/）均直接返回 HTTP 404。管理后台（/admin）与公开 API（/v1/*）不受影响，随时可重新开启。"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={`identity-toggle${effectiveSettings.enabled ? " checked" : ""}`}
-                  role="switch"
-                  aria-checked={effectiveSettings.enabled}
-                  aria-label={effectiveSettings.enabled ? "关闭自带用户端" : "开启自带用户端"}
-                  disabled={savingUserApp}
-                  onClick={() => {
-                    if (effectiveSettings.enabled) {
-                      setActionError(undefined);
-                      setDisableModalOpen(true);
-                    } else {
-                      void persistUserApp(
-                        {
-                          enabled: true,
-                          boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
-                        },
-                        "自带用户端已重新开启，访问 /app 立即可用。",
-                      );
-                    }
-                  }}
-                >
-                  <span aria-hidden="true" />
-                </button>
-              </div>
+          />
+        )}
+        {notice && <Alert type="success" showIcon title={notice} />}
+        {actionError && !disableModalOpen && !rebindTargetId && (
+          <Alert type="error" showIcon title={actionError} />
+        )}
 
-              <div className="user-app-url-bar">
-                <div>
-                  <div className="user-app-muted">用户端访问入口</div>
-                  <code className="user-app-url-code">{appUrl}</code>
-                </div>
-                <div className="user-app-btn-row">
-                  {effectiveSettings.enabled ? (
-                    <>
-                      <Button
-                        size="small"
-                        icon={copiedUrl ? <CheckOutlined /> : <CopyOutlined />}
-                        onClick={() => {
-                          void copyText(appUrl).then((ok) => {
-                            if (ok) {
-                              setCopiedUrl(true);
-                              window.setTimeout(() => setCopiedUrl(false), 2000);
-                            }
-                          });
-                        }}
-                      >
-                        {copiedUrl ? "已复制地址" : "复制访问地址"}
-                      </Button>
-                      <Button size="small" type="primary" href="/app">
-                        打开用户端 <ExportOutlined />
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={savingUserApp}
+        <div className="admin-tabs" role="tablist" aria-label="用户端配置分区">
+          {settingsTabs.map(([key, label], index) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === key}
+              tabIndex={activeTab === key ? 0 : -1}
+              onKeyDown={(event) => {
+                const last = settingsTabs.length - 1;
+                const next = {
+                  ArrowLeft: (index + last) % settingsTabs.length,
+                  ArrowRight: (index + 1) % settingsTabs.length,
+                  Home: 0,
+                  End: last,
+                }[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                const nextTab = settingsTabs[next];
+                if (!nextTab) return;
+                switchTab(nextTab[0]);
+                event.currentTarget.parentElement
+                  ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                  [next]?.focus();
+              }}
+              className={`admin-tab${activeTab === key ? " is-active" : ""}`}
+              onClick={() => switchTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === "binding" && (
+          <>
+            <div className="user-app-stack">
+              {effectiveSettings.degraded && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="当前后端尚未启用用户端配置接口，以下展示默认绑定状态"
+                  description="待后端完成用户端配置接口上线后，开关与改绑操作将自动生效。"
+                />
+              )}
+              <Card title="用户端入口">
+                <div className="user-app-stack">
+                  <div
+                    className={`user-app-switch-row ${
+                      effectiveSettings.enabled ? "is-enabled" : "is-disabled"
+                    }`}
+                  >
+                    <div className="user-app-switch-copy">
+                      <strong>
+                        {effectiveSettings.enabled ? "自带用户端已开启" : "自带用户端已关闭"}
+                      </strong>
+                      <p>
+                        {effectiveSettings.enabled
+                          ? "用户可从下方入口登录，与当前绑定的 Agent 对话。"
+                          : "当前访问 /app 及产品介绍首页（/）均直接返回 HTTP 404。管理后台（/admin）与公开 API（/v1/*）不受影响，随时可重新开启。"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`identity-toggle${effectiveSettings.enabled ? " checked" : ""}`}
+                      role="switch"
+                      aria-checked={effectiveSettings.enabled}
+                      aria-label={effectiveSettings.enabled ? "关闭自带用户端" : "开启自带用户端"}
+                      disabled={savingUserApp || effectiveSettings.degraded === true}
                       onClick={() => {
-                        void persistUserApp(
-                          {
-                            enabled: true,
-                            boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
-                          },
-                          "自带用户端已重新开启，访问 /app 立即可用。",
-                        );
+                        if (effectiveSettings.enabled) {
+                          setActionError(undefined);
+                          setDisableModalOpen(true);
+                        } else {
+                          void persistUserApp(
+                            {
+                              enabled: true,
+                              boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
+                            },
+                            "自带用户端已重新开启，访问 /app 立即可用。",
+                          );
+                        }
                       }}
                     >
-                      重新开启用户端
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </Card>
+                      <span aria-hidden="true" />
+                    </button>
+                  </div>
 
-          <Card
-            title="绑定 Agent（仅 1 个已发布 Agent）"
-            extra={
-              onOpenAgents && (
-                <Button size="small" onClick={onOpenAgents}>
-                  前往 Agent 管理 →
-                </Button>
-              )
-            }
-          >
-            <div className="user-app-stack">
-              <Alert
-                type="info"
-                showIcon
-                title="改绑影响说明"
-                description="更换绑定后，所有对话（含历史老对话）都会跟随新 Agent。老对话继续发送消息时，聊天记录会完整保留并作为上下文交给新 Agent（旧工具调用自动转为普通文字，超长时按新模型窗口压缩），旧运行中状态作废，不向用户提示换了助手。"
-              />
-
-              {publishedAgents.length === 0 ? (
-                <div className="user-app-empty-box">
-                  当前没有可绑定的已发布 Agent。请先在「Agent 管理」中发布至少一个 Agent。
-                </div>
-              ) : (
-                <div className="user-app-agent-list">
-                  {publishedAgents.map(({ definition, revision }) => {
-                    const isBound = definition.id === effectiveSettings.boundAgentDefinitionId;
-                    const displayName = revision?.displayName ?? definition.id;
-                    const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
-                    const avatarChar = Array.from(displayName)[0] ?? "A";
-                    return (
-                      <article
-                        key={definition.id}
-                        className={`user-app-agent-option${isBound ? " is-bound" : ""}`}
-                      >
-                        <div className="user-app-agent-option-main">
-                          <div
-                            className={`agent-avatar-box${isBuiltin ? " is-builtin" : ""}`}
-                            aria-hidden="true"
+                  <div className="user-app-url-bar">
+                    <div>
+                      <div className="user-app-muted">用户端访问入口</div>
+                      <code className="user-app-url-code">{appUrl}</code>
+                    </div>
+                    <div className="user-app-btn-row">
+                      {effectiveSettings.enabled ? (
+                        <>
+                          <Button
+                            size="small"
+                            icon={copiedUrl ? <CheckOutlined /> : <CopyOutlined />}
+                            onClick={() => {
+                              void copyText(appUrl).then((ok) => {
+                                if (ok) {
+                                  setCopiedUrl(true);
+                                  window.setTimeout(() => setCopiedUrl(false), 2000);
+                                }
+                              });
+                            }}
                           >
-                            {avatarChar}
-                          </div>
-                          <div className="user-app-agent-option-copy">
-                            <div className="user-app-agent-option-title">
-                              <strong>{displayName}</strong>
-                              <Tag>已发布{revision ? ` · 第 ${revision.revision} 版` : ""}</Tag>
-                              {isBuiltin && <Tag>平台内置</Tag>}
-                              {isBound && (
-                                <Tag color={effectiveSettings.enabled ? "success" : "warning"}>
-                                  {effectiveSettings.enabled
-                                    ? "当前用户端使用中"
-                                    : "已绑定（用户端已关闭）"}
-                                </Tag>
+                            {copiedUrl ? "已复制地址" : "复制访问地址"}
+                          </Button>
+                          <PageAction>
+                            <Button type="primary" href="/app">
+                              打开用户端 <ExportOutlined />
+                            </Button>
+                          </PageAction>
+                        </>
+                      ) : (
+                        <PageAction>
+                          <Button
+                            type="primary"
+                            loading={savingUserApp}
+                            disabled={effectiveSettings.degraded === true}
+                            onClick={() => {
+                              void persistUserApp(
+                                {
+                                  enabled: true,
+                                  boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
+                                },
+                                "自带用户端已重新开启，访问 /app 立即可用。",
+                              );
+                            }}
+                          >
+                            重新开启用户端
+                          </Button>
+                        </PageAction>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              <Card
+                title="绑定 Agent"
+                extra={
+                  onOpenAgents && (
+                    <Button size="small" onClick={onOpenAgents}>
+                      前往 Agent 管理 →
+                    </Button>
+                  )
+                }
+              >
+                <div className="user-app-stack">
+                  <p
+                    className="user-app-muted"
+                    title="更换绑定后，所有对话（含历史老对话）都会跟随新 Agent。老对话继续发送消息时，聊天记录会完整保留并作为上下文交给新 Agent（旧工具调用自动转为普通文字，超长时按新模型窗口压缩），旧运行中状态作废，不向用户提示换了助手。"
+                  >
+                    换绑后所有对话将由新 Agent 继续，聊天记录保留。
+                  </p>
+
+                  {publishedAgents.length === 0 ? (
+                    <div className="user-app-empty-box">
+                      当前没有可绑定的已发布 Agent。请先在「Agent 管理」中发布至少一个 Agent。
+                    </div>
+                  ) : (
+                    <div className="user-app-agent-list">
+                      {publishedAgents.map(({ definition, revision }) => {
+                        const isBound = definition.id === effectiveSettings.boundAgentDefinitionId;
+                        const displayName = revision?.displayName ?? definition.id;
+                        const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
+                        const avatarChar = Array.from(displayName)[0] ?? "A";
+                        return (
+                          <article
+                            key={definition.id}
+                            className={`user-app-agent-option${isBound && effectiveSettings.enabled ? " is-bound" : ""}`}
+                          >
+                            <div className="user-app-agent-option-main">
+                              <div
+                                className={`agent-avatar-box${isBuiltin ? " is-builtin" : ""}`}
+                                aria-hidden="true"
+                              >
+                                {avatarChar}
+                              </div>
+                              <div className="user-app-agent-option-copy">
+                                <div className="user-app-agent-option-title">
+                                  <strong>{displayName}</strong>
+                                  <Tag>已发布{revision ? ` · 第 ${revision.revision} 版` : ""}</Tag>
+                                  {isBuiltin && <Tag>平台内置</Tag>}
+                                  {isBound && (
+                                    <Tag
+                                      className={
+                                        effectiveSettings.enabled ? "platform-live-tag" : ""
+                                      }
+                                    >
+                                      {effectiveSettings.enabled
+                                        ? "用户端使用中"
+                                        : "已绑定（用户端已关闭）"}
+                                    </Tag>
+                                  )}
+                                </div>
+                                <div className="user-app-agent-option-meta">
+                                  {revision?.versionNotes?.trim()
+                                    ? `${revision.versionNotes.trim()} · `
+                                    : ""}
+                                  更新于 <PlatformDate value={definition.updatedAt} />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="user-app-btn-row">
+                              {onOpenAgent && (
+                                <Button size="small" onClick={() => onOpenAgent(definition.id)}>
+                                  查看详情
+                                </Button>
+                              )}
+                              {isBound ? (
+                                <Button size="small" disabled>
+                                  当前已绑定
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  type="link"
+                                  disabled={savingUserApp || effectiveSettings.degraded === true}
+                                  onClick={() => {
+                                    setActionError(undefined);
+                                    setRebindTargetId(definition.id);
+                                  }}
+                                >
+                                  切换为此 Agent
+                                </Button>
                               )}
                             </div>
-                            <div className="user-app-agent-option-meta">
-                              {revision?.versionNotes?.trim()
-                                ? `${revision.versionNotes.trim()} · `
-                                : ""}
-                              更新于 {formatTimestamp(definition.updatedAt)}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="user-app-btn-row">
-                          {onOpenAgent && (
-                            <Button size="small" onClick={() => onOpenAgent(definition.id)}>
-                              查看详情
-                            </Button>
-                          )}
-                          {isBound ? (
-                            <Button size="small" disabled>
-                              当前已绑定
-                            </Button>
-                          ) : (
-                            <Button
-                              size="small"
-                              type="primary"
-                              disabled={savingUserApp}
-                              onClick={() => {
-                                setActionError(undefined);
-                                setRebindTargetId(definition.id);
-                              }}
-                            >
-                              切换为此 Agent
-                            </Button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {draftAgents.length > 0 && (
+                    <p className="user-app-muted">
+                      尚有 {draftAgents.length} 个未发布草稿（
+                      {draftAgents
+                        .map((item) => `「${item.revision?.displayName ?? item.definition.id}」`)
+                        .join("、")}
+                      ），发布后即可在此绑定。如需同时面向用户提供多个不同 Agent，请通过「上线与运行
+                      → API Key」调用公开 API 自建前端。
+                    </p>
+                  )}
                 </div>
-              )}
-
-              {draftAgents.length > 0 && (
-                <p className="user-app-muted">
-                  尚有 {draftAgents.length} 个未发布草稿（
-                  {draftAgents
-                    .map((item) => `「${item.revision?.displayName ?? item.definition.id}」`)
-                    .join("、")}
-                  ），发布后即可在此绑定。如需同时面向用户提供多个不同 Agent，请通过「上线与运行 →
-                  API Key」调用公开 API 自建前端。
-                </p>
-              )}
+              </Card>
             </div>
-          </Card>
+          </>
+        )}
 
-          <div className="user-app-quick-grid">
-            <Card
-              size="small"
-              title="账号方式摘要"
-              extra={
-                <Button size="small" onClick={() => switchTab("auth")}>
-                  配置账号方式 →
-                </Button>
-              }
-            >
-              <p className="user-app-quick-value">
-                <strong>{authSummary.title}</strong> · {authSummary.detail}
-              </p>
-              <p className="user-app-muted">
-                支持 Hoox 自带注册登录，或接入自定义 OIDC / OAuth
-                2.0；仅作用于自带用户端，不影响管理员登录与公开 API。
-              </p>
-            </Card>
-            <Card
-              size="small"
-              title="品牌外观摘要"
-              extra={
-                <Button size="small" onClick={() => switchTab("branding")}>
-                  配置品牌外观 →
-                </Button>
-              }
-            >
-              <p className="user-app-quick-value">
-                产品名「<strong>{branding.productName}</strong>」 · 主色{" "}
-                <code>{branding.primaryColor ?? "#176b4d"}</code>
-              </p>
-              <p className="user-app-muted">
-                复用现有品牌设置，定制用户端名称、Logo、主题色与页脚链接。
-              </p>
-            </Card>
+        {activeTab === "auth" && (
+          <div className="user-app-stack">
+            <fieldset className="user-app-mode-grid" aria-label="用户端账号方式">
+              <button
+                type="button"
+                aria-pressed={authMode === "builtin"}
+                className={`user-app-mode-card${authMode === "builtin" ? " is-selected" : ""}`}
+                onClick={() => setAuthMode("builtin")}
+              >
+                <div className="user-app-mode-head">
+                  <strong>
+                    <SafetyCertificateOutlined /> 自带注册登录
+                  </strong>
+                </div>
+                <p>用户通过邮箱、手机或第三方账号登录。</p>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={authMode === "external"}
+                className={`user-app-mode-card${authMode === "external" ? " is-selected" : ""}`}
+                onClick={() => setAuthMode("external")}
+              >
+                <div className="user-app-mode-head">
+                  <strong>
+                    <LockOutlined /> 接开发者自己的登录
+                  </strong>
+                  <Tag>OIDC / OAuth 2.0</Tag>
+                </div>
+                <p>用户通过企业已有的账号系统登录。</p>
+              </button>
+            </fieldset>
+
+            {authMode === "builtin" ? (
+              <IdentityConfigurationPanel
+                {...(identity === undefined ? {} : { value: identity })}
+                busy={savingIdentity}
+                highlightMailSettings={highlightMailSettings}
+                onBackToFeatures={() => switchTab("features")}
+                onSave={handleSaveIdentity}
+              />
+            ) : (
+              <CustomOidcSettingsPanel
+                identity={identity}
+                busy={savingIdentity}
+                onSave={handleSaveIdentity}
+              />
+            )}
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === "auth" && (
-        <div className="user-app-stack">
-          <fieldset className="user-app-mode-grid" aria-label="用户端账号方式">
-            <button
-              type="button"
-              aria-pressed={authMode === "builtin"}
-              className={`user-app-mode-card${authMode === "builtin" ? " is-selected" : ""}`}
-              onClick={() => setAuthMode("builtin")}
-            >
-              <div className="user-app-mode-head">
-                <strong>
-                  <SafetyCertificateOutlined /> 自带注册登录
-                </strong>
-                <Tag color={customOidc?.enabled ? "default" : "success"}>内置账号体系</Tag>
-              </div>
-              <p>
-                直接使用 Hoox 内置账号体系：邮箱密码、开放注册、邮箱验证码、手机验证码及微信 /
-                Google / GitHub / QQ 第三方登录。
-              </p>
-            </button>
+        {activeTab === "features" && (
+          <UserAppFeaturesPanel
+            controlApi={controlApi}
+            settings={effectiveFeatures}
+            onSaved={(updated) => setFeatureSettings(updated)}
+            onReload={async () => {
+              if (typeof controlApi.getUserAppFeatureSettings === "function") {
+                setFeatureSettings(await controlApi.getUserAppFeatureSettings());
+              }
+            }}
+            onGoToMailSettings={goToMailSettings}
+          />
+        )}
 
-            <button
-              type="button"
-              aria-pressed={authMode === "external"}
-              className={`user-app-mode-card${authMode === "external" ? " is-selected" : ""}`}
-              onClick={() => setAuthMode("external")}
-            >
-              <div className="user-app-mode-head">
-                <strong>
-                  <LockOutlined /> 接开发者自己的登录
-                </strong>
-                <Tag color={customOidc?.enabled ? "success" : "blue"}>OIDC / OAuth 2.0</Tag>
-              </div>
-              <p>
-                接入标准自定义 OIDC 或 OAuth 2.0 身份源（企业
-                SSO、Authing、Keycloak、飞书或自建认证中心），复用团队协作与历史对话。
-              </p>
-            </button>
-          </fieldset>
+        {activeTab === "branding" && (
+          <BrandingSettings
+            {...(brandingApi === undefined ? {} : { api: brandingApi })}
+            boundAgent={boundAgentSummary}
+          />
+        )}
 
-          {authMode === "builtin" ? (
-            <IdentityConfigurationPanel
-              {...(identity === undefined ? {} : { value: identity })}
-              busy={savingIdentity}
-              highlightMailSettings={highlightMailSettings}
-              onBackToFeatures={() => switchTab("features")}
-              onSave={handleSaveIdentity}
-            />
-          ) : (
-            <CustomOidcSettingsPanel
-              identity={identity}
-              busy={savingIdentity}
-              onSave={handleSaveIdentity}
-            />
-          )}
-        </div>
-      )}
-
-      {activeTab === "features" && (
-        <UserAppFeaturesPanel
-          controlApi={controlApi}
-          settings={effectiveFeatures}
-          onSaved={(updated) => setFeatureSettings(updated)}
-          onReload={async () => {
-            if (typeof controlApi.getUserAppFeatureSettings === "function") {
-              setFeatureSettings(await controlApi.getUserAppFeatureSettings());
-            }
+        <DisableUserAppModal
+          open={disableModalOpen}
+          currentAgentName={boundAgentSummary.displayName}
+          confirmLoading={savingUserApp}
+          error={actionError}
+          onCancel={() => setDisableModalOpen(false)}
+          onConfirm={() => {
+            void persistUserApp(
+              {
+                enabled: false,
+                boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
+              },
+              "自带用户端已关闭（/app 与 / 将返回 404）。",
+            ).then((ok) => {
+              if (ok) setDisableModalOpen(false);
+            });
           }}
-          onGoToMailSettings={goToMailSettings}
         />
-      )}
 
-      {activeTab === "branding" && (
-        <BrandingSettings
-          {...(brandingApi === undefined ? {} : { api: brandingApi })}
-          boundAgent={boundAgentSummary}
-        />
-      )}
-
-      <DisableUserAppModal
-        open={disableModalOpen}
-        currentAgentName={boundAgentSummary.displayName}
-        confirmLoading={savingUserApp}
-        error={actionError}
-        onCancel={() => setDisableModalOpen(false)}
-        onConfirm={() => {
-          void persistUserApp(
-            {
-              enabled: false,
-              boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
-            },
-            "自带用户端已关闭（/app 与 / 将返回 404）。",
-          ).then((ok) => {
-            if (ok) setDisableModalOpen(false);
-          });
-        }}
-      />
-
-      <RebindUserAppModal
-        open={rebindTargetId !== undefined}
-        currentAgentName={boundAgentSummary.displayName}
-        currentAgentRevision={boundAgentSummary.currentRevision}
-        targetAgentName={
-          rebindTargetItem?.revision?.displayName ??
-          rebindTargetItem?.definition.id ??
-          rebindTargetId ??
-          ""
-        }
-        targetAgentRevision={rebindTargetItem?.revision?.revision}
-        confirmLoading={savingUserApp}
-        error={actionError}
-        onCancel={() => setRebindTargetId(undefined)}
-        onConfirm={() => {
-          if (!rebindTargetId) return;
-          const targetName =
+        <RebindUserAppModal
+          open={rebindTargetId !== undefined}
+          currentAgentName={boundAgentSummary.displayName}
+          currentAgentRevision={boundAgentSummary.currentRevision}
+          targetAgentName={
             rebindTargetItem?.revision?.displayName ??
             rebindTargetItem?.definition.id ??
-            rebindTargetId;
-          void persistUserApp(
-            {
-              enabled: effectiveSettings.enabled,
-              boundAgentDefinitionId: rebindTargetId,
-            },
-            `用户端已切换绑定为「${targetName}」。`,
-          ).then((ok) => {
-            if (ok) setRebindTargetId(undefined);
-          });
-        }}
-      />
-    </div>
+            rebindTargetId ??
+            ""
+          }
+          targetAgentRevision={rebindTargetItem?.revision?.revision}
+          confirmLoading={savingUserApp}
+          error={actionError}
+          onCancel={() => setRebindTargetId(undefined)}
+          onConfirm={() => {
+            if (!rebindTargetId) return;
+            const targetName =
+              rebindTargetItem?.revision?.displayName ??
+              rebindTargetItem?.definition.id ??
+              rebindTargetId;
+            void persistUserApp(
+              {
+                enabled: effectiveSettings.enabled,
+                boundAgentDefinitionId: rebindTargetId,
+              },
+              `用户端已切换绑定为「${targetName}」。`,
+            ).then((ok) => {
+              if (ok) setRebindTargetId(undefined);
+            });
+          }}
+        />
+      </div>
+    </PageActionTarget.Provider>
   );
 }

@@ -100,8 +100,8 @@
 }
 
 .credential-scope-card.is-selected {
-  border-color: var(--admin-brand);
-  background: var(--admin-select-bg);
+  border-color: var(--ink-secondary);
+  background: var(--surface-subtle);
 }
 
 .credential-scope-card .ant-checkbox-wrapper {
@@ -121,4 +121,120 @@
 
 .credential-submit {
   justify-self: start;
+}
+
+.integration-page,
+.access-token-page,
+.integration-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin-inline: auto;
+}
+.integration-page .admin-page-head,
+.access-token-page .admin-page-head {
+  margin: 0;
+}
+
+.credential-toolbar,
+.integration-toolbar,
+.integration-tenant-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.credential-toolbar {
+  justify-content: space-between;
+  padding-bottom: 18px;
+}
+.integration-tenant-select {
+  width: min(280px, 100%);
+}
+.credential-form-fields label {
+  display: grid;
+  gap: 6px;
+}
+.credential-create[hidden] {
+  display: none;
+}
+.credential-create form {
+  display: grid;
+  gap: 20px;
+}
+.credential-create .credential-submit,
+.credential-create form > button {
+  justify-self: start;
+}
+.credential-list {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.credential-list .admin-table {
+  min-width: 660px;
+}
+.credential-list td small {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.credential-list td time {
+  white-space: nowrap;
+  font-family: inherit;
+}
+.credential-list td code {
+  white-space: nowrap;
+}
+.credential-list-note {
+  margin: 12px 0 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.integration-reference[open] {
+  width: 100%;
+}
+.integration-reference[open] summary {
+  margin-bottom: 12px;
+}
+.integration-reference summary {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.credential-scope-card,
+.credential-scope-card.is-selected {
+  padding-inline: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
+}
+.access-token-page .ant-btn.ant-btn-link.ant-btn-dangerous:not(:disabled) {
+  color: var(--color-alert-text);
+}
+.access-token-page .ant-table-wrapper .ant-table-thead > tr > th {
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.access-token-page .ant-table-thead > tr > th::before {
+  display: none;
+}
+.access-token-page .ant-table-cell {
+  vertical-align: middle;
+  font-family: inherit;
+}
+.access-token-page .ant-tag {
+  width: fit-content;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .integration-toolbar,
+  .integration-tenant-field {
+    width: 100%;
+  }
+  .integration-tenant-select {
+    width: 100%;
+  }
+  .credential-list {
+    padding: 18px 16px;
+  }
 }

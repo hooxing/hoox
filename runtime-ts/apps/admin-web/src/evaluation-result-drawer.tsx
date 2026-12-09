@@ -489,7 +489,7 @@ export function EvaluationResultDrawer({
             <Tag
               color={
                 detail.outcome === "passed"
-                  ? "success"
+                  ? "default"
                   : detail.outcome === "failed"
                     ? "error"
                     : detail.outcome === "unknown"
@@ -649,7 +649,7 @@ export function EvaluationResultDrawer({
                           <Tag
                             color={
                               item.outcome === "passed"
-                                ? "success"
+                                ? "default"
                                 : item.outcome === "failed"
                                   ? "error"
                                   : "warning"
@@ -731,7 +731,7 @@ export function EvaluationResultDrawer({
             {detail.contentAccess ? (
               <Space orientation="vertical" style={{ width: "100%" }} size={10}>
                 {detail.content.source && (
-                  <Tag color="cyan">
+                  <Tag>
                     导入来源：{detail.content.source.origin} · 租户 {detail.content.source.tenantId}{" "}
                     · 会话 {detail.content.source.threadId} · Run {detail.content.source.runId}
                   </Tag>

@@ -319,6 +319,19 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(page.getByText("客服工单助手")).toBeVisible();
   await expect(page.getByText("已撤销，不可调用")).toBeVisible();
   await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
+  const boundRow = page.locator("tr.is-active-row");
+  await expect(boundRow.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
+  const tableRight = await page
+    .locator(".agent-table-wrap")
+    .evaluate((e) => e.getBoundingClientRect().right);
+  for (const button of await page
+    .locator(".agent-table")
+    .getByRole("button", { name: "查看详情" })
+    .all()) {
+    expect(await button.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(
+      tableRight,
+    );
+  }
   const create = page.getByRole("button", { name: "新建 Agent" });
   for (const theme of ["深色", "浅色"]) {
     await page.getByRole("button", { name: `切换至${theme}模式` }).click();

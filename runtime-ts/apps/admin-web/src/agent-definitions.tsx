@@ -697,12 +697,12 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table admin-table">
               <colgroup>
-                <col style={{ width: "28%" }} />
-                <col style={{ width: "9%" }} />
                 <col style={{ width: "18%" }} />
-                <col style={{ width: "17%" }} />
-                <col style={{ width: "13%" }} />
-                <col style={{ width: 210 }} />
+                <col style={{ width: "8%" }} />
+                <col style={{ width: "25%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: "15%" }} />
+                <col />
               </colgroup>
               <thead>
                 <tr>
@@ -828,7 +828,11 @@ function SessionAgentDefinitionsPage({
                               <span className="agent-muted-text agent-sub-meta">恢复后可绑定</span>
                             </div>
                           ) : (
-                            <span className="agent-muted-text">发布后可绑定</span>
+                            <span className="agent-muted-text">
+                              {definition.status === "disabled"
+                                ? "已停用，无法绑定"
+                                : "发布后可绑定"}
+                            </span>
                           )}
                         </td>
                         <td>
@@ -842,11 +846,7 @@ function SessionAgentDefinitionsPage({
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <Space size={4}>
-                            {isLiveInUserApp ? (
-                              <Button size="small" type="link" href="/app">
-                                打开用户端 <ExportOutlined />
-                              </Button>
-                            ) : isPublished && !isBound && canManage && onUpdateUserApp ? (
+                            {isPublished && !isBound && canManage && onUpdateUserApp ? (
                               <Button
                                 size="small"
                                 type="link"
@@ -2562,7 +2562,9 @@ function AgentHistory({
               </div>
               <div className="agent-kpi-meta">
                 {resolvedOverviewRevision
-                  ? `${overviewToolsSummary?.detail ?? ""} · ${resolvedOverviewRevision.content.includeTenantSkills ? "叠加租户 Skill" : "不叠加租户 Skill"}${resolvedOverviewRevision.content.browserEnabled ? " · 沙箱浏览器已启用" : ""}`
+                  ? resolvedOverviewRevision.content.tools.mode === "platform_default"
+                    ? "使用平台默认工具"
+                    : `已配置工具 · ${resolvedOverviewRevision.content.tools.toolCallingMode === "ptc" ? "程序化调用" : "原生调用"}`
                   : "正在加载当前版本快照"}
               </div>
             </div>
@@ -2742,7 +2744,9 @@ function AgentHistory({
                       ) : isRevoked ? (
                         <Tag color="error">已撤销 · 恢复后可绑定</Tag>
                       ) : (
-                        <Tag>发布后可绑定</Tag>
+                        <Tag>
+                          {definition.status === "disabled" ? "已停用，无法绑定" : "发布后可绑定"}
+                        </Tag>
                       )}
                     </div>
                     {isLiveInUserApp ? (

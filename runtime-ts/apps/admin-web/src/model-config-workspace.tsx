@@ -3183,7 +3183,7 @@ export function ModelConfigWorkspace({
             {probeNode}
             <button
               type="button"
-              className="mc-btn mc-btn-sm mc-btn-ghost"
+              className="mc-btn mc-btn-sm"
               disabled={isTesting || sensitive}
               onClick={() => void handleTestProvider(revision)}
             >

@@ -309,7 +309,6 @@
 
 .agent-table th:last-child,
 .agent-table td:last-child {
-  min-width: 210px;
   white-space: nowrap;
 }
 
@@ -530,6 +529,7 @@
 }
 
 .agent-tab-pill {
+  margin-inline-start: 6px;
   padding: 0 6px;
   border-radius: var(--radius-full);
   background: var(--surface-sunken);
@@ -609,6 +609,9 @@
 }
 
 .agent-kpi-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--border-hairline);
@@ -2600,6 +2603,7 @@
 }
 
 .user-app-usage-cell {
+  justify-items: start;
   display: grid;
   gap: 2px;
 }
@@ -2762,4 +2766,12 @@
   .agent-detail-head .agent-head-actions {
     flex-shrink: 1;
   }
+}
+
+.agent-table td:last-child .ant-btn-link.ant-btn-sm {
+  padding-inline: 4px;
+}
+.agent-table .ant-tag.ant-tag-warning.ant-tag-filled:not(.ant-tag-disabled) {
+  background: var(--color-alert-soft);
+  color: var(--color-alert-text);
 }

@@ -607,7 +607,7 @@ function SessionAgentDefinitionsPage({
         <div>
           <Typography.Title level={1}>Agent 管理</Typography.Title>
           <Typography.Text type="secondary">
-            共 {items.length} 个 Agent ·{" "}
+            共 {items.length} 个 Agent · {counts.published} 个已发布 ·{" "}
             {effectiveUserApp.enabled ? "用户端当前绑定" : "用户端已关闭，原绑定"} {boundAgentName}
             {boundAgentRevision !== undefined && `（第 ${boundAgentRevision} 版）`}
             {effectiveUserApp.enabled && (
@@ -708,7 +708,7 @@ function SessionAgentDefinitionsPage({
                 <tr>
                   <th>Agent</th>
                   <th>状态</th>
-                  <th>当前版本</th>
+                  <th>当前版本与说明</th>
                   <th>用户端使用</th>
                   <th>最近更新</th>
                   <th style={{ textAlign: "right" }}>操作</th>
@@ -1996,6 +1996,7 @@ function AgentHistory({
     ? recentEvalBatches.batches.find((batch) => batch.target.revisionId === latestDraft.id)
     : undefined;
 
+  const evaluationSummary = latestDraftBatch ?? latestEvalBatch;
   const overviewToolsSummary = resolvedOverviewRevision
     ? summarizeTools(resolvedOverviewRevision.content.tools, webToolsConfiguration)
     : undefined;
@@ -2494,25 +2495,17 @@ function AgentHistory({
                       ? `最近评测参考（第 ${latestDraft.revision} 版草稿）`
                       : "最近评测参考"}
                   </div>
-                  <div
-                    className={`agent-kpi-val${latestDraftBatch || latestEvalBatch ? " is-number" : ""}${
-                      latestDraftBatch && latestDraftBatch.passRate < 1 ? " is-warn" : ""
-                    }`}
-                  >
+                  <div className={evaluationSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
                     {recentEvalBatches.loading
                       ? "读取中…"
-                      : latestDraftBatch
-                        ? `${formatPassRate(latestDraftBatch.passRate)} (${latestDraftBatch.passedCases}/${latestDraftBatch.totalCases})`
-                        : latestEvalBatch
-                          ? `${formatPassRate(latestEvalBatch.passRate)} (${latestEvalBatch.passedCases}/${latestEvalBatch.totalCases})`
-                          : "尚未评测"}
+                      : evaluationSummary
+                        ? formatPassRate(evaluationSummary.passRate)
+                        : "尚未评测"}
                   </div>
                   <div className="agent-kpi-meta">
-                    {latestDraftBatch
-                      ? `${latestDraftBatch.suiteName} · 评测仅作参考不阻挡 · `
-                      : latestEvalBatch
-                        ? `${latestEvalBatch.suiteName} · 评测仅作参考不阻挡 · `
-                        : "推荐先选评测集验证，不阻挡发布 · "}
+                    {evaluationSummary
+                      ? `${evaluationSummary.passedCases} / ${evaluationSummary.totalCases} 通过 · ${evaluationSummary.suiteName} · 评测仅作参考不阻挡 · `
+                      : "推荐先选评测集验证，不阻挡发布 · "}
                     <button
                       type="button"
                       className="agent-inline-link"
@@ -2544,7 +2537,13 @@ function AgentHistory({
                 {isPublishedOverview ? "线上已装配能力" : "当前草稿能力"}
                 {resolvedOverviewRevision ? `（第 ${resolvedOverviewRevision.revision} 版）` : ""}
               </div>
-              <div className="agent-kpi-val">
+              <div
+                className={
+                  overviewToolsSummary?.total !== undefined
+                    ? "agent-kpi-val is-number"
+                    : "agent-kpi-val"
+                }
+              >
                 {resolvedOverviewRevision ? (
                   overviewToolsSummary?.total !== undefined ? (
                     <>
@@ -2838,15 +2837,7 @@ function AgentHistory({
                   <div className="user-app-delivery-row">
                     <div className="user-app-delivery-head">
                       <strong>公开 API（/v1/threads）</strong>
-                      <Tag
-                        color={
-                          definition.status === "published"
-                            ? "blue"
-                            : isRevoked
-                              ? "error"
-                              : "default"
-                        }
-                      >
+                      <Tag color={isRevoked ? "error" : "default"}>
                         {definition.status === "published"
                           ? "全部 API Key 可调用"
                           : isRevoked

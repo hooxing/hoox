@@ -213,4 +213,17 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
   await expect(page.locator("#identity-mail-settings.is-highlighted")).toBeVisible();
   await expect(page.getByText("已定位至「发信邮箱与 SMTP」")).toBeVisible();
   await saveScreenshot(page, info, "13-admin-auth-smtp-highlighted.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const authTab = page.getByRole("tab", { name: "账号方式" });
+  await authTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "功能", exact: true })).toBeFocused();
+  await expect(page.locator(".user-app-mail-callout-copy")).toBeVisible();
+  await expect
+    .poll(async () => (await page.locator(".user-app-mail-callout-copy").boundingBox())?.width)
+    .toBeGreaterThan(100);
+  await page.keyboard.press("ArrowLeft");
+  await page.getByRole("button", { name: /接开发者自己的登录/ }).click();
+  await expect(page.getByRole("button", { name: "保存开发者登录配置" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

@@ -48,9 +48,11 @@ function formatRate(value: number | null): string {
 export function ControlDataUnavailable({
   title,
   description,
+  onRetry,
 }: {
   readonly title: string;
   readonly description: string;
+  readonly onRetry?: () => void;
 }) {
   return (
     <section className="control-panel control-data-unavailable">
@@ -58,7 +60,11 @@ export function ControlDataUnavailable({
       <div>
         <strong>{title}</strong>
         <p>{description}</p>
-        <small>页面不会使用示例数字冒充真实生产数据。</small>
+        {onRetry && (
+          <button type="button" className="quiet-button" onClick={onRetry}>
+            重试
+          </button>
+        )}
       </div>
     </section>
   );
@@ -607,12 +613,14 @@ function UserRow({
 
 export function UserManagementWorkspace({
   value,
+  loading,
   query,
   busy,
   onSearch,
   onStatusChange,
 }: {
   readonly value: PlatformUserPageDto | undefined;
+  readonly loading: boolean;
   readonly query: string;
   readonly busy: boolean;
   readonly onSearch: (query: string) => void;
@@ -631,7 +639,7 @@ export function UserManagementWorkspace({
           <h2>用户目录</h2>
           <p>按姓名、邮箱或用户 ID 查找账号。</p>
         </div>
-        <span className="count">{value?.total ?? 0}</span>
+        <span className="count">{value?.total ?? "—"}</span>
       </div>
       <form className="user-search" onSubmit={submitSearch}>
         <input
@@ -659,7 +667,9 @@ export function UserManagementWorkspace({
         )}
       </form>
       {value === undefined ? (
-        <p className="empty-state">连接后台控制服务后显示真实用户目录。</p>
+        <p className="empty-state" role="status">
+          {loading ? "正在读取用户目录…" : "暂时无法读取用户目录，请刷新重试。"}
+        </p>
       ) : value.items.length === 0 ? (
         <p className="empty-state">没有找到符合条件的用户。</p>
       ) : (

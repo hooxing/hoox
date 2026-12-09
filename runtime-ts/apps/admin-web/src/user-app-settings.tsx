@@ -44,7 +44,13 @@ import {
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
 
-export type UserAppSettingsTab = "binding" | "auth" | "features" | "branding";
+const settingsTabs = [
+  ["binding", "基本与绑定"],
+  ["auth", "账号方式"],
+  ["features", "功能"],
+  ["branding", "品牌外观"],
+] as const;
+export type UserAppSettingsTab = (typeof settingsTabs)[number][0];
 
 const defaultControlApi = new AdminControlApi();
 
@@ -714,19 +720,30 @@ export function UserAppSettingsPage({
       )}
 
       <div className="admin-tabs" role="tablist" aria-label="用户端配置分区">
-        {(
-          [
-            ["binding", "基本与绑定"],
-            ["auth", "账号方式"],
-            ["features", "功能"],
-            ["branding", "品牌外观"],
-          ] as const
-        ).map(([key, label]) => (
+        {settingsTabs.map(([key, label], index) => (
           <button
             key={key}
             type="button"
             role="tab"
             aria-selected={activeTab === key}
+            tabIndex={activeTab === key ? 0 : -1}
+            onKeyDown={(event) => {
+              const last = settingsTabs.length - 1;
+              const next = {
+                ArrowLeft: (index + last) % settingsTabs.length,
+                ArrowRight: (index + 1) % settingsTabs.length,
+                Home: 0,
+                End: last,
+              }[event.key];
+              if (next === undefined) return;
+              event.preventDefault();
+              const nextTab = settingsTabs[next];
+              if (!nextTab) return;
+              switchTab(nextTab[0]);
+              event.currentTarget.parentElement
+                ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                [next]?.focus();
+            }}
             className={`admin-tab${activeTab === key ? " is-active" : ""}`}
             onClick={() => switchTab(key)}
           >

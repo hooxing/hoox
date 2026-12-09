@@ -337,6 +337,8 @@
 
 .user-app-field {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   font-size: 13px;
   color: var(--text-primary);
@@ -352,7 +354,9 @@
 }
 
 .user-app-select {
-  height: 36px;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
   padding: 0 10px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
@@ -801,13 +805,38 @@
   }
 
   .user-app-mail-callout {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+  .user-app-mail-callout button {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+  .user-app-card-title-row,
+  .user-app-oidc-form .ant-card-head-wrapper {
     flex-wrap: wrap;
+  }
+  .user-app-oidc-form .ant-card-head-wrapper {
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .user-app-oidc-form .ant-card-head-title {
+    white-space: normal;
+  }
+  .user-app-oidc-form,
+  .user-app-page .ant-card {
+    min-width: 0;
+  }
+  .user-app-oidc-form .ant-card-extra {
+    margin: 0;
   }
 
   .user-app-mode-grid,
   .user-app-field-grid-2,
   .user-app-field-grid-3 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

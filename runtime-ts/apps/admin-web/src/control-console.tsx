@@ -96,12 +96,10 @@ function AuditTrail({
 
 function Overview({
   value: overview,
-  audits,
   onNavigate,
   onRefresh,
 }: {
   readonly value: AdminControlOverviewDto;
-  readonly audits: readonly ControlAuditEventDto[];
   readonly onNavigate?: ((path: string) => void) | undefined;
   readonly onRefresh: () => void;
 }) {
@@ -198,10 +196,6 @@ function Overview({
           </article>
         ))}
       </section>
-      <AuditTrail
-        items={audits}
-        {...(onNavigate === undefined ? {} : { onOpenAll: () => onNavigate("/audits") })}
-      />
     </>
   );
 }
@@ -596,7 +590,6 @@ function RuntimeSettingsWorkspace({
 
 const localPiModelCatalogProviders = listLocalPiModelCatalogProviders();
 const emptyModelProviders: readonly ModelProviderRevisionDto[] = [];
-const emptyAudits: readonly ControlAuditEventDto[] = [];
 
 const controlQueryKeys = {
   overview: ["admin-control", "overview"] as const,
@@ -690,7 +683,17 @@ function AdminControlConsoleView({
 
   const overview = overviewQuery.data;
   const items = modelProvidersQuery.data ?? emptyModelProviders;
-  const audits = auditsQuery.data ?? emptyAudits;
+  const auditTrail =
+    auditsQuery.data === undefined ? (
+      <p role="status" className="admin-card">
+        {auditsQuery.isError ? "暂时无法读取操作记录，请刷新重试。" : "正在读取操作记录…"}
+      </p>
+    ) : (
+      <AuditTrail
+        items={auditsQuery.data}
+        {...(view === "overview" && onNavigate ? { onOpenAll: () => onNavigate("/audits") } : {})}
+      />
+    );
   const catalogProviders = catalogProvidersQuery.data ?? localPiModelCatalogProviders;
   const users = usersQuery.data;
   const identity = identityQuery.data;
@@ -861,25 +864,24 @@ function AdminControlConsoleView({
           overviewQuery.isError ? (
             <ControlDataUnavailable
               title="运营数据暂不可用"
-              description="后台控制服务尚未连接 PostgreSQL；配置说明仍可浏览，但真实用户、对话和运行统计无法读取。"
+              description="无法读取用户、对话和运行统计。"
+              onRetry={() => void refresh()}
             />
           ) : (
             <p className="empty-state large">正在读取概览…</p>
           )
         ) : (
-          <Overview
-            value={overview}
-            audits={audits}
-            onNavigate={onNavigate}
-            onRefresh={() => void refresh()}
-          />
+          <>
+            <Overview value={overview} onNavigate={onNavigate} onRefresh={() => void refresh()} />
+            {auditTrail}
+          </>
         )
       ) : view === "analytics" ? (
         overview === undefined ? (
           overviewQuery.isError ? (
             <ControlDataUnavailable
               title="真实统计暂不可用"
-              description="统计直接来自 PostgreSQL 受限聚合投影；请检查部署网络和后台控制服务后重试。"
+              description="请检查服务连接后刷新页面。"
             />
           ) : (
             <p className="empty-state large">正在加载运营数据…</p>
@@ -893,6 +895,7 @@ function AdminControlConsoleView({
       ) : view === "users" ? (
         <UserManagementWorkspace
           value={users}
+          loading={usersQuery.isPending}
           query={userQuery}
           busy={busy}
           onSearch={setUserQuery}
@@ -915,9 +918,7 @@ function AdminControlConsoleView({
           }
         />
       ) : view === "audits" ? (
-        <div className="audit-workspace">
-          <AuditTrail items={audits} />
-        </div>
+        <div className="audit-workspace">{auditTrail}</div>
       ) : view === "settings" ? (
         <RuntimeSettingsWorkspace
           overview={overview}

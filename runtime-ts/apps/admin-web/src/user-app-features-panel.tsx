@@ -269,12 +269,15 @@ export function UserAppFeaturesPanel({
         />
       )}
 
-      <Alert
-        type="info"
-        showIcon
-        title="用户端功能开关默认全部开启"
-        description="关闭任意功能后，用户端不再展示对应入口且相关能力停止生效；所有历史数据均保留不删除，重新开启后原样恢复。"
-      />
+      <div className="admin-card user-app-feature-summary">
+        <div>
+          <h2>{Object.values(features).filter(Boolean).length} / 5 已开启</h2>
+          <p>关闭功能会隐藏入口并暂停使用，重新开启后可继续使用历史数据。</p>
+        </div>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={isDegraded}>
+          保存功能设置
+        </Button>
+      </div>
 
       {saveNotice && <Alert type="success" showIcon title={saveNotice} />}
       {validationError && <Alert type="error" showIcon title={validationError} />}
@@ -304,9 +307,7 @@ export function UserAppFeaturesPanel({
               <div className="user-app-feature-copy">
                 <div className="user-app-feature-title-row">
                   <strong>{USER_APP_FEATURE_LABELS.teams}</strong>
-                  <Tag color={features.teams ? "success" : "warning"}>
-                    {features.teams ? "已开启" : "已关闭"}
-                  </Tag>
+                  <Tag>{features.teams ? "已开启" : "已关闭"}</Tag>
                 </div>
                 <p>
                   {features.teams
@@ -355,174 +356,179 @@ export function UserAppFeaturesPanel({
                   </div>
                 ))}
 
-              <div className="user-app-team-subsection">
-                <span className="user-app-field-label">谁能创建团队</span>
-                <fieldset className="user-app-mode-grid" aria-label="谁能创建团队">
-                  <button
-                    type="button"
-                    aria-pressed={creationMode === "all"}
-                    className={`user-app-mode-card${creationMode === "all" ? " is-selected" : ""}`}
-                    disabled={saving || settings.degraded}
-                    onClick={() => setCreationMode("all")}
-                  >
-                    <div className="user-app-mode-head">
-                      <strong>所有用户都能创建</strong>
-                      <Tag color="success">默认</Tag>
-                    </div>
-                    <p>所有已登录用户均可自主创建团队，受下方单人创建数量上限约束。</p>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={creationMode === "allowlist"}
-                    className={`user-app-mode-card${creationMode === "allowlist" ? " is-selected" : ""}`}
-                    disabled={saving || settings.degraded}
-                    onClick={() => setCreationMode("allowlist")}
-                  >
-                    <div className="user-app-mode-head">
-                      <strong>只有指定用户能创建</strong>
-                      <Tag>白名单</Tag>
-                    </div>
-                    <p>仅下方选中的用户可创建团队；未授权用户仍可通过邀请加入已有团队。</p>
-                  </button>
-                </fieldset>
-
-                {creationMode === "allowlist" && (
-                  <section
-                    className="user-app-creator-picker"
-                    aria-label="允许创建团队的用户选择器"
-                  >
-                    <div className="user-app-creator-picker-head">
-                      <strong>允许创建团队的用户（已选 {creatorUserIds.length} 人）</strong>
-                      <span className="user-app-muted">未选中用户在用户端不显示创建入口</span>
-                    </div>
-
-                    <section className="user-app-chip-wrap" aria-label="已选创建者名单">
-                      {creatorUserIds.length === 0 ? (
-                        <span className="user-app-muted">暂未选择用户，当前无人可创建新团队。</span>
-                      ) : (
-                        creatorUserIds.map((userId) => {
-                          const user = knownUsers.get(userId);
-                          const label = candidateLabel(user);
-                          return (
-                            <span className="user-app-user-chip" key={userId}>
-                              <span className="user-app-chip-avatar" aria-hidden="true">
-                                {candidateInitial(label)}
-                              </span>
-                              <strong>{label}</strong>
-                              {user?.email && (
-                                <span className="user-app-chip-email">{user.email}</span>
-                              )}
-                              <button
-                                type="button"
-                                aria-label={`移除 ${label}`}
-                                disabled={controlsDisabled}
-                                onClick={() =>
-                                  setCreatorUserIds((current) =>
-                                    current.filter((id) => id !== userId),
-                                  )
-                                }
-                              >
-                                ×
-                              </button>
-                            </span>
-                          );
-                        })
-                      )}
-                    </section>
-
-                    <Input
-                      aria-label="搜索可创建团队的用户"
-                      placeholder="按姓名或邮箱搜索用户并添加…"
-                      value={searchQuery}
-                      disabled={controlsDisabled}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                    />
-
-                    {candidatesError && <Alert type="error" showIcon title={candidatesError} />}
-
-                    {loadingCandidates ? (
-                      <div className="user-app-candidate-loading">
-                        <Spin size="small" />
-                        <span className="user-app-muted">正在加载可选用户…</span>
+              <details>
+                <summary>团队创建权限与人数上限</summary>
+                <div className="user-app-team-subsection">
+                  <span className="user-app-field-label">谁能创建团队</span>
+                  <fieldset className="user-app-mode-grid" aria-label="谁能创建团队">
+                    <button
+                      type="button"
+                      aria-pressed={creationMode === "all"}
+                      className={`user-app-mode-card${creationMode === "all" ? " is-selected" : ""}`}
+                      disabled={saving || settings.degraded}
+                      onClick={() => setCreationMode("all")}
+                    >
+                      <div className="user-app-mode-head">
+                        <strong>所有用户都能创建</strong>
+                        <Tag>默认</Tag>
                       </div>
-                    ) : unselectedCandidates.length > 0 ? (
-                      <ul className="user-app-candidate-list" aria-label="可选用户列表">
-                        {unselectedCandidates.map((candidate) => {
-                          const label = candidateLabel(candidate);
-                          return (
-                            <li className="user-app-candidate-row" key={candidate.userId}>
-                              <div className="user-app-candidate-info">
-                                <span className="user-app-candidate-avatar" aria-hidden="true">
+                      <p>所有已登录用户均可自主创建团队，受下方单人创建数量上限约束。</p>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={creationMode === "allowlist"}
+                      className={`user-app-mode-card${creationMode === "allowlist" ? " is-selected" : ""}`}
+                      disabled={saving || settings.degraded}
+                      onClick={() => setCreationMode("allowlist")}
+                    >
+                      <div className="user-app-mode-head">
+                        <strong>只有指定用户能创建</strong>
+                        <Tag>白名单</Tag>
+                      </div>
+                      <p>仅下方选中的用户可创建团队；未授权用户仍可通过邀请加入已有团队。</p>
+                    </button>
+                  </fieldset>
+
+                  {creationMode === "allowlist" && (
+                    <section
+                      className="user-app-creator-picker"
+                      aria-label="允许创建团队的用户选择器"
+                    >
+                      <div className="user-app-creator-picker-head">
+                        <strong>允许创建团队的用户（已选 {creatorUserIds.length} 人）</strong>
+                        <span className="user-app-muted">未选中用户在用户端不显示创建入口</span>
+                      </div>
+
+                      <section className="user-app-chip-wrap" aria-label="已选创建者名单">
+                        {creatorUserIds.length === 0 ? (
+                          <span className="user-app-muted">
+                            暂未选择用户，当前无人可创建新团队。
+                          </span>
+                        ) : (
+                          creatorUserIds.map((userId) => {
+                            const user = knownUsers.get(userId);
+                            const label = candidateLabel(user);
+                            return (
+                              <span className="user-app-user-chip" key={userId}>
+                                <span className="user-app-chip-avatar" aria-hidden="true">
                                   {candidateInitial(label)}
                                 </span>
-                                <div>
-                                  <strong>{label}</strong>
-                                  {candidate.email && (
-                                    <div className="user-app-muted">{candidate.email}</div>
-                                  )}
+                                <strong>{label}</strong>
+                                {user?.email && (
+                                  <span className="user-app-chip-email">{user.email}</span>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`移除 ${label}`}
+                                  disabled={controlsDisabled}
+                                  onClick={() =>
+                                    setCreatorUserIds((current) =>
+                                      current.filter((id) => id !== userId),
+                                    )
+                                  }
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            );
+                          })
+                        )}
+                      </section>
+
+                      <Input
+                        aria-label="搜索可创建团队的用户"
+                        placeholder="按姓名或邮箱搜索用户并添加…"
+                        value={searchQuery}
+                        disabled={controlsDisabled}
+                        onChange={(event) => setSearchQuery(event.target.value)}
+                      />
+
+                      {candidatesError && <Alert type="error" showIcon title={candidatesError} />}
+
+                      {loadingCandidates ? (
+                        <div className="user-app-candidate-loading">
+                          <Spin size="small" />
+                          <span className="user-app-muted">正在加载可选用户…</span>
+                        </div>
+                      ) : unselectedCandidates.length > 0 ? (
+                        <ul className="user-app-candidate-list" aria-label="可选用户列表">
+                          {unselectedCandidates.map((candidate) => {
+                            const label = candidateLabel(candidate);
+                            return (
+                              <li className="user-app-candidate-row" key={candidate.userId}>
+                                <div className="user-app-candidate-info">
+                                  <span className="user-app-candidate-avatar" aria-hidden="true">
+                                    {candidateInitial(label)}
+                                  </span>
+                                  <div>
+                                    <strong>{label}</strong>
+                                    {candidate.email && (
+                                      <div className="user-app-muted">{candidate.email}</div>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                              <Button
-                                size="small"
-                                icon={<PlusOutlined />}
-                                disabled={controlsDisabled}
-                                onClick={() =>
-                                  setCreatorUserIds((current) =>
-                                    current.includes(candidate.userId)
-                                      ? current
-                                      : [...current, candidate.userId],
-                                  )
-                                }
-                              >
-                                添加
-                              </Button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : (
-                      <span className="user-app-muted">
-                        {searchQuery.trim().length > 0
-                          ? "没有匹配的可选活跃登录账号。"
-                          : "当前所有可选用户均已加入名单。"}
-                      </span>
-                    )}
-                  </section>
-                )}
-              </div>
+                                <Button
+                                  size="small"
+                                  icon={<PlusOutlined />}
+                                  disabled={controlsDisabled}
+                                  onClick={() =>
+                                    setCreatorUserIds((current) =>
+                                      current.includes(candidate.userId)
+                                        ? current
+                                        : [...current, candidate.userId],
+                                    )
+                                  }
+                                >
+                                  添加
+                                </Button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <span className="user-app-muted">
+                          {searchQuery.trim().length > 0
+                            ? "没有匹配的可选活跃登录账号。"
+                            : "当前所有可选用户均已加入名单。"}
+                        </span>
+                      )}
+                    </section>
+                  )}
+                </div>
 
-              <div className="user-app-field-grid-2 user-app-team-quota-grid">
-                <label className="user-app-field" htmlFor={`${formId}-max-teams`}>
-                  <span>每人最多创建团队数</span>
-                  <Input
-                    id={`${formId}-max-teams`}
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={maxTeamsInput}
-                    disabled={controlsDisabled}
-                    onChange={(event) => setMaxTeamsInput(event.target.value)}
-                  />
-                  <small>默认 3。解散的团队不占额度；调低上限不影响已有团队。</small>
-                </label>
+                <div className="user-app-field-grid-2 user-app-team-quota-grid">
+                  <label className="user-app-field" htmlFor={`${formId}-max-teams`}>
+                    <span>每人最多创建团队数</span>
+                    <Input
+                      id={`${formId}-max-teams`}
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={maxTeamsInput}
+                      disabled={controlsDisabled}
+                      onChange={(event) => setMaxTeamsInput(event.target.value)}
+                    />
+                    <small>默认 3。解散的团队不占额度；调低上限不影响已有团队。</small>
+                  </label>
 
-                <label className="user-app-field" htmlFor={`${formId}-max-members`}>
-                  <span>每个团队成员上限（可选）</span>
-                  <Input
-                    id={`${formId}-max-members`}
-                    type="number"
-                    min={1}
-                    max={10000}
-                    placeholder="留空表示不限制"
-                    value={maxMembersInput}
-                    disabled={controlsDisabled}
-                    onChange={(event) => setMaxMembersInput(event.target.value)}
-                  />
-                  <small>
-                    留空 = 不限；上限包含负责人，达到上限时无法通过链接或邮箱加入新成员。
-                  </small>
-                </label>
-              </div>
+                  <label className="user-app-field" htmlFor={`${formId}-max-members`}>
+                    <span>每个团队成员上限（可选）</span>
+                    <Input
+                      id={`${formId}-max-members`}
+                      type="number"
+                      min={1}
+                      max={10000}
+                      placeholder="留空表示不限制"
+                      value={maxMembersInput}
+                      disabled={controlsDisabled}
+                      onChange={(event) => setMaxMembersInput(event.target.value)}
+                    />
+                    <small>
+                      留空 = 不限；上限包含负责人，达到上限时无法通过链接或邮箱加入新成员。
+                    </small>
+                  </label>
+                </div>
+              </details>
             </section>
           )}
         </div>
@@ -540,7 +546,7 @@ export function UserAppFeaturesPanel({
                   <div className="user-app-feature-copy">
                     <div className="user-app-feature-title-row">
                       <strong>{item.title}</strong>
-                      <Tag color={isOn ? "success" : "warning"}>{isOn ? "已开启" : "已关闭"}</Tag>
+                      <Tag>{isOn ? "已开启" : "已关闭"}</Tag>
                     </div>
                     <p>{isOn ? item.onDescription : item.offDescription}</p>
                   </div>
@@ -561,18 +567,6 @@ export function UserAppFeaturesPanel({
           );
         })}
       </section>
-
-      <div className="user-app-publish-bar">
-        <div>
-          <strong>保存功能设置</strong>
-          <span className="user-app-muted">
-            保存后立即生效，控制用户端入口可见性、对应能力及团队创建与人数策略。
-          </span>
-        </div>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={isDegraded}>
-          保存功能设置
-        </Button>
-      </div>
     </form>
   );
 }

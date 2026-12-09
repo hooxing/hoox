@@ -25,21 +25,25 @@ export function IntegrationTenant({
   const [tenant, setTenant] = useState("");
   const [tenants, setTenants] = useState<Awaited<ReturnType<IntegrationApi["listTenants"]>>>([]);
   const [tenantError, setTenantError] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
+  const [tenantLoading, setTenantLoading] = useState(true);
+  const [copyStatus, setCopyStatus] = useState("复制示例");
   const copyTimerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
   const apiOrigin = resolvePublicApiOrigin();
   const exampleCurl = `curl -H 'Authorization: Bearer $HOOX_API_KEY' ${apiOrigin}/v1/agents`;
-  const copyExampleCurl = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(exampleCurl).catch(() => undefined);
+  const copyExampleCurl = async () => {
+    try {
+      await navigator.clipboard.writeText(exampleCurl);
+      setCopyStatus("已复制");
+    } catch {
+      setCopyStatus("请手动复制");
     }
-    setCopiedCurl(true);
     window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedCurl(false), 2000);
+    copyTimerRef.current = window.setTimeout(() => setCopyStatus("复制示例"), 2000);
   };
   useEffect(() => {
     let active = true;
+    setTenantLoading(true);
     void api
       .listTenants()
       .then((items) => {
@@ -50,6 +54,9 @@ export function IntegrationTenant({
       })
       .catch(() => {
         if (active) setTenantError(true);
+      })
+      .finally(() => {
+        if (active) setTenantLoading(false);
       });
     return () => {
       active = false;
@@ -57,51 +64,69 @@ export function IntegrationTenant({
   }, [api]);
   const selected = tenants.find((item) => item.tenantId === tenant);
   return (
-    <div className="agent-page integration-page">
-      <Typography.Title level={2}>{title}</Typography.Title>
-      <Card title="选择接入空间">
-        {title === "API Key" ? (
-          <>
+    <div className="admin-page integration-page">
+      <header className="admin-page-head">
+        <div>
+          <h1>{title}</h1>
+          <p className="admin-head-meta">
+            {title === "API Key"
+              ? "管理后端服务和脚本的访问凭据。"
+              : "在运行状态变化时通知你的系统。"}
+          </p>
+        </div>
+      </header>
+      <section className="admin-card integration-space">
+        <h2>接入空间</h2>
+        <details className="integration-reference">
+          <summary>接入说明</summary>
+          {title === "API Key" ? (
+            <>
+              <Typography.Paragraph>
+                API Key 供部署方自己的后端或脚本调用 Hoox API。当前部署 API 根地址：
+                <code>{apiOrigin}</code>，详见{" "}
+                <a
+                  href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  API 参考
+                </a>
+                。
+              </Typography.Paragraph>
+              <div className="integration-curl-box">
+                <code className="integration-curl-code">{exampleCurl}</code>
+                <Button
+                  size="small"
+                  icon={copyStatus === "已复制" ? <CheckOutlined /> : <CopyOutlined />}
+                  onClick={copyExampleCurl}
+                >
+                  {copyStatus}
+                </Button>
+              </div>
+            </>
+          ) : (
             <Typography.Paragraph>
-              API Key 供部署方自己的后端或脚本调用 Hoox API。当前部署 API 根地址：
-              <code>{apiOrigin}</code>，详见{" "}
+              Webhook 在 Run
+              等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
               <a
-                href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
                 target="_blank"
                 rel="noreferrer"
               >
-                API 参考
+                Webhook 参考
               </a>
               。
             </Typography.Paragraph>
-            <div className="integration-curl-box">
-              <code className="integration-curl-code">{exampleCurl}</code>
-              <Button
-                size="small"
-                icon={copiedCurl ? <CheckOutlined /> : <CopyOutlined />}
-                onClick={copyExampleCurl}
-              >
-                {copiedCurl ? "已复制" : "复制示例"}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <Typography.Paragraph>
-            Webhook 在 Run
-            等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
-            <a
-              href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Webhook 参考
-            </a>
-            。
+          )}
+          <Typography.Paragraph type="secondary">
+            通常使用初始化管理员的个人空间；仅在为特定用户或团队空间单独接入时选择其他空间。
           </Typography.Paragraph>
-        )}
-        <Typography.Paragraph type="secondary">
-          通常使用初始化管理员的个人空间；仅在为特定用户或团队空间单独接入时选择其他空间。
-        </Typography.Paragraph>
+          {tenant && (
+            <Typography.Paragraph>
+              当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
+            </Typography.Paragraph>
+          )}
+        </details>
         {tenantError && (
           <Alert type="error" title="无法读取空间列表，请确认平台管理员身份后重试。" />
         )}
@@ -112,7 +137,11 @@ export function IntegrationTenant({
             aria-label="选择空间"
             showSearch={{ optionFilterProp: "label" }}
             value={tenant || null}
-            placeholder="请选择空间"
+            loading={tenantLoading}
+            disabled={tenantLoading || tenants.length === 0}
+            placeholder={
+              tenantLoading ? "正在读取空间…" : tenants.length ? "请选择空间" : "暂无可管理的空间"
+            }
             options={tenants.map((item) => ({
               value: item.tenantId,
               label: `${item.displayName} (${item.tenantId})${item.isDefault ? "（初始化管理员的个人空间）" : item.kind === "personal" ? "（个人空间）" : "（团队空间）"}`,
@@ -124,12 +153,9 @@ export function IntegrationTenant({
         {!tenantError && !tenant && tenants.length > 0 && (
           <Alert type="info" title="此实例未标记默认接入空间，请选择要管理的空间。" />
         )}
-      </Card>
+      </section>
       {tenant && (
         <section key={tenant} aria-label={`租户 ${tenant}`}>
-          <Typography.Paragraph>
-            当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
-          </Typography.Paragraph>
           {children(tenant)}
         </section>
       )}
@@ -151,7 +177,7 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       const next = await load();
       if (scope.current) setItems(next);
     } catch {
-      if (scope.current) setError("无法刷新列表，请核对租户和平台管理员身份。");
+      if (scope.current) setError("无法刷新列表，请确认你有权管理所选空间。");
     } finally {
       if (scope.current) setBusy(false);
     }

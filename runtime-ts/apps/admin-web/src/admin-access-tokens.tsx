@@ -11,7 +11,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
@@ -37,20 +37,27 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   const [write, setWrite] = useState(false);
   const [expiryDays, setExpiryDays] = useState("90");
   const [oneTimeToken, setOneTimeToken] = useState("");
+  const requestSequence = useRef(0);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const reload = useCallback(
     async (filter: AdminAccessTokenStatus, cursor: string | null) => {
+      const sequence = ++requestSequence.current;
+      setLoading(true);
       try {
         const page = await api.listAccessTokens({
           status: filter,
           ...(cursor === null ? {} : { cursor }),
         });
+        if (sequence !== requestSequence.current) return;
         setTokens(page.items);
         setNextCursor(page.nextCursor);
       } catch {
-        setError("无法读取后台访问令牌。");
+        if (sequence === requestSequence.current) setError("无法读取后台访问令牌。");
+      } finally {
+        if (sequence === requestSequence.current) setLoading(false);
       }
     },
     [api],
@@ -129,72 +136,81 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   };
 
   return (
-    <section className="agent-page access-token-page" aria-label="后台访问令牌">
-      <Card title="创建令牌">
-        <Typography.Paragraph>
-          令牌供 CLI 和 CI 管理 Agent 配置，以创建者身份执行，并在每次请求时检查当前后台权限。详见{" "}
-          <a
-            href="https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md"
-            target="_blank"
-            rel="noreferrer"
-          >
-            CLI 参考
-          </a>
-          。
-        </Typography.Paragraph>
-        <form className="agent-fields" onSubmit={(event) => void create(event)}>
-          <div className="credential-form-fields">
-            <label className="agent-field" htmlFor={`${formId}-name`}>
-              名称
-              <Input
-                id={`${formId}-name`}
-                required
-                maxLength={120}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <label className="agent-field" htmlFor={`${formId}-expiry`}>
-              有效期
-              <Select
-                id={`${formId}-expiry`}
-                value={expiryDays}
-                onChange={setExpiryDays}
-                options={[
-                  { value: "7", label: "7 天" },
-                  { value: "30", label: "30 天" },
-                  { value: "60", label: "60 天" },
-                  { value: "90", label: "90 天（默认）" },
-                ]}
-              />
-            </label>
-          </div>
-          <fieldset className="credential-scopes">
-            <legend>作用域</legend>
-            <div className="credential-scope-options">
-              <Checkbox
-                checked={read || write}
-                disabled={write}
-                onChange={(event) => setRead(event.target.checked)}
-              >
-                Agent 配置读取
-              </Checkbox>
-              <Checkbox checked={write} onChange={(event) => setWrite(event.target.checked)}>
-                Agent 配置写入（包含读取）
-              </Checkbox>
+    <section className="admin-page access-token-page" aria-label="后台访问令牌">
+      <header className="admin-page-head">
+        <div>
+          <h1>后台访问令牌</h1>
+          <p className="admin-head-meta">管理命令行与自动化流程使用的凭据。</p>
+        </div>
+      </header>
+      <details className="credential-create">
+        <summary className="admin-btn admin-btn-primary">创建令牌</summary>
+        <div className="admin-card">
+          <Typography.Paragraph>
+            令牌供 CLI 和 CI 管理 Agent 配置，以创建者身份执行，并在每次请求时检查当前后台权限。详见{" "}
+            <a
+              href="https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              CLI 参考
+            </a>
+            。
+          </Typography.Paragraph>
+          <form className="agent-fields" onSubmit={(event) => void create(event)}>
+            <div className="credential-form-fields">
+              <label className="agent-field" htmlFor={`${formId}-name`}>
+                名称
+                <Input
+                  id={`${formId}-name`}
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label className="agent-field" htmlFor={`${formId}-expiry`}>
+                有效期
+                <Select
+                  id={`${formId}-expiry`}
+                  value={expiryDays}
+                  onChange={setExpiryDays}
+                  options={[
+                    { value: "7", label: "7 天" },
+                    { value: "30", label: "30 天" },
+                    { value: "60", label: "60 天" },
+                    { value: "90", label: "90 天（默认）" },
+                  ]}
+                />
+              </label>
             </div>
-          </fieldset>
-          <Button
-            className="credential-submit"
-            type="primary"
-            htmlType="submit"
-            loading={busy}
-            disabled={!name.trim() || (!read && !write)}
-          >
-            创建令牌
-          </Button>
-        </form>
-      </Card>
+            <fieldset className="credential-scopes">
+              <legend>作用域</legend>
+              <div className="credential-scope-options">
+                <Checkbox
+                  checked={read || write}
+                  disabled={write}
+                  onChange={(event) => setRead(event.target.checked)}
+                >
+                  Agent 配置读取
+                </Checkbox>
+                <Checkbox checked={write} onChange={(event) => setWrite(event.target.checked)}>
+                  Agent 配置写入（包含读取）
+                </Checkbox>
+              </div>
+            </fieldset>
+            <Button
+              className="credential-submit"
+              type="primary"
+              htmlType="submit"
+              loading={busy}
+              disabled={!name.trim() || (!read && !write)}
+            >
+              创建令牌
+            </Button>
+          </form>
+        </div>
+      </details>
       {error && <Alert type="error" showIcon title={error} />}
       {oneTimeToken && (
         <Modal
@@ -226,6 +242,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             ]}
           />
           <Table
+            loading={loading}
             rowKey="id"
             dataSource={tokens}
             pagination={false}
@@ -246,7 +263,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                   ) : Date.parse(token.expiresAt) <= now ? (
                     <Tag color="warning">已过期</Tag>
                   ) : (
-                    <Tag color="success">有效</Tag>
+                    <Tag>有效</Tag>
                   ),
               },
               {

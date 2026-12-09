@@ -28,7 +28,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
     {
       key: SESSION_KEY,
       value: JSON.stringify({
-        accessToken: "hoox_session_admin_demo",
+        accessToken: "hoox_session_local-placeholder",
         expiresAt: "2099-12-31T23:59:59.000Z",
       }),
     },
@@ -352,6 +352,9 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(page.getByText("浏览器就绪 · 2048 MiB")).toBeVisible();
   await expect(page.getByText("仅文档版")).toBeVisible();
   await expect(page.getByText("内存不足（实测 512 MiB < 2048 MiB）")).toBeVisible();
+  const policy = page.locator("details").filter({ has: page.getByText("浏览器版模板（可选）") });
+  await expect(policy).not.toHaveAttribute("open", "");
+  await policy.locator("summary").click();
   await expect(page.getByText("浏览器版模板（可选）")).toBeVisible();
   await expect(page.locator('input[name="browserTemplateId"]')).toHaveValue("hoox-office-browser");
   await saveScreenshot(page, info, "sandbox-browser-config.png");

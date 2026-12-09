@@ -58,8 +58,7 @@ function AuditTrail({
     <section className="control-panel revision-list" aria-label="配置审计">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">审计</span>
-          <h2>近期配置变更</h2>
+          <h2>{onOpenAll ? "近期配置变更" : "配置变更记录"}</h2>
         </div>
         <div className="panel-heading-actions">
           {onOpenAll !== undefined && (
@@ -136,7 +135,24 @@ function Overview({
 
   return (
     <>
+      <header className="admin-page-head">
+        <div>
+          <h1>概览驾驶舱</h1>
+          <p className="admin-head-meta">查看平台运行情况与近期配置变更。</p>
+        </div>
+        <div className="admin-head-actions">
+          {onNavigate && (
+            <button className="quiet-button" type="button" onClick={() => onNavigate("/start")}>
+              返回开始使用
+            </button>
+          )}
+          <button type="button" className="primary-button" onClick={onRefresh}>
+            刷新
+          </button>
+        </div>
+      </header>
       <section className="control-panel overview-ops-bar" aria-label="当前生效配置">
+        <h2>当前生效配置</h2>
         <div className="overview-ops-stack">
           <button
             type="button"
@@ -172,18 +188,8 @@ function Overview({
             </span>
           </button>
         </div>
-        <div className="overview-ops-actions">
-          {onNavigate !== undefined && (
-            <button type="button" className="quiet-button" onClick={() => onNavigate("/start")}>
-              返回开始使用
-            </button>
-          )}
-          <button type="button" className="quiet-button" onClick={onRefresh}>
-            刷新
-          </button>
-        </div>
       </section>
-      <section className="statistics-grid statistics-grid-4x2" aria-label="运行统计">
+      <section className="statistics-grid platform-statistics" aria-label="运行统计">
         {cards.map(([label, count, note]) => (
           <article key={label}>
             <span>{label}</span>
@@ -232,9 +238,6 @@ function MemoryProviderWorkspace({
   return (
     <div className="memory-provider-workspace">
       <section className="memory-provider-hero">
-        <span className="mem0-mark" aria-hidden="true">
-          M
-        </span>
         <div>
           <h2>长期记忆</h2>
           <p>让后续对话记住用户的长期偏好。保存后对新任务生效。</p>
@@ -331,7 +334,7 @@ function MemoryProviderWorkspace({
 }
 
 const runtimeSettingFields = [
-  ["workerMaxConcurrentRuns", "每个 Worker 同时运行的任务数", 1, 100, 20],
+  ["workerMaxConcurrentRuns", "每个执行节点同时运行的任务数", 1, 100, 20],
   ["userMaxConcurrentRunsPerTenant", "每位用户同时运行的任务数", 1, 100, 2],
   ["compactionSoftLimitPercent", "开始压缩的上下文占比（%）", 50, 95, 80],
   ["compactionTargetPercent", "压缩后的目标占比（%）", 20, 90, 55],
@@ -444,7 +447,7 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2>运行设置</h2>
+      <h2>任务执行</h2>
       <p>
         保存后无需重启。并发上限影响新任务领取，上下文压缩设置对新任务生效，正在执行的任务继续完成。
       </p>
@@ -472,10 +475,9 @@ function RuntimeSettingsWorkspace({
             <option value="ptc">PTC 模式（实验）</option>
           </select>
           <p id="runtime-tool-calling-mode-description">
-            工具调用模式在 Worker 首次建立 Run 配置快照时固定；已有快照的 Run
-            执行和恢复均保持原模式。
+            任务首次开始执行时确定工具调用模式，后续执行和恢复均沿用原模式。
           </p>
-          <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
+
           <div className="form-grid">
             {runtimeSettingFields.slice(0, 2).map(([name, label, min, max, fallback]) => (
               <label key={name}>
@@ -549,6 +551,10 @@ function RuntimeSettingsWorkspace({
           <p>
             复用已保存的供应商密钥，可选择低成本模型。配置仅发送首条输入和附件名称；后续供应商更新后可重新选择。
           </p>
+          <details>
+            <summary>工具权限</summary>
+            <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
+          </details>
           <details>
             <summary>上下文压缩设置</summary>
             <label className="runtime-tool-option">
@@ -797,11 +803,12 @@ function AdminControlConsoleView({
   };
 
   return (
-    <main className={`admin-shell control-shell${view === "models" ? " is-models-view" : ""}`}>
+    <main
+      className={`admin-shell control-shell${view === "models" ? " is-models-view" : " platform-workspace admin-page"}`}
+    >
       {view !== "overview" && view !== "models" && (
-        <header className="topbar control-topbar">
+        <header className="admin-page-head control-topbar">
           <div>
-            <span className="eyebrow">Hoox 管理后台</span>
             <h1>
               {view === "analytics"
                 ? "数据运营"
@@ -818,7 +825,11 @@ function AdminControlConsoleView({
           </div>
           <button
             type="button"
-            className="quiet-button refresh-button"
+            className={
+              view === "audits" || view === "analytics"
+                ? "primary-button refresh-button"
+                : "quiet-button refresh-button"
+            }
             onClick={() => void refresh()}
           >
             刷新
@@ -853,7 +864,7 @@ function AdminControlConsoleView({
               description="后台控制服务尚未连接 PostgreSQL；配置说明仍可浏览，但真实用户、对话和运行统计无法读取。"
             />
           ) : (
-            <p className="empty-state large">正在加载控制面…</p>
+            <p className="empty-state large">正在读取概览…</p>
           )
         ) : (
           <Overview
@@ -905,14 +916,6 @@ function AdminControlConsoleView({
         />
       ) : view === "audits" ? (
         <div className="audit-workspace">
-          <section className="audit-workspace-hero">
-            <div>
-              <span className="eyebrow">Governance</span>
-              <h2>控制面操作记录</h2>
-              <p>配置探测、发布和治理动作由服务端记录；这里仅展示不可变审计事实。</p>
-            </div>
-            <span className="count">{audits.length}</span>
-          </section>
           <AuditTrail items={audits} />
         </div>
       ) : view === "settings" ? (

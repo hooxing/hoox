@@ -113,9 +113,9 @@ export function BrandingSettings({
     }
   };
   return (
-    <section className="branding-settings" aria-label="品牌设置">
-      <h1>品牌设置</h1>
-      <p>整个平台共用一份品牌设置，不按空间区分。功能入口开关已统一收口至「功能」标签页。</p>
+    <section className="branding-settings admin-card" aria-label="品牌设置">
+      <h2>品牌设置</h2>
+      <p>产品名称、标志和主色适用于所有空间。</p>
       {message && <p role="status">{message}</p>}
       <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
@@ -143,72 +143,76 @@ export function BrandingSettings({
             主题主色
             <input
               aria-label="主题主色"
-              placeholder="留空使用默认主色，如 #176b4d"
+              placeholder="留空使用默认主色"
               value={draft.primaryColor ?? ""}
               maxLength={7}
               onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
             />
           </label>
           <p>仅接受 #RRGGBB；按钮前景色自动选择黑或白，保证可读对比度。</p>
-          <h2>页脚链接（最多 5 个，仅 HTTPS / mailto）</h2>
-          {draft.footerLinks
-            .map((link, index) => ({ link, index, key: linkIds.current[index] }))
-            .map(({ link, index, key }) => (
-              <div className="branding-link-row" key={key}>
-                <label>
-                  链接文字 {index + 1}
-                  <input
-                    maxLength={60}
-                    value={link.text}
-                    onChange={(event) =>
+          <details>
+            <summary>页脚链接（最多 5 个，仅 HTTPS / mailto）</summary>
+            {draft.footerLinks
+              .map((link, index) => ({ link, index, key: linkIds.current[index] }))
+              .map(({ link, index, key }) => (
+                <div className="branding-link-row" key={key}>
+                  <label>
+                    链接文字 {index + 1}
+                    <input
+                      maxLength={60}
+                      value={link.text}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                            ordinal === index ? { ...entry, text: event.target.value } : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    链接地址 {index + 1}
+                    <input
+                      maxLength={2048}
+                      value={link.url}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                            ordinal === index ? { ...entry, url: event.target.value } : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      linkIds.current.splice(index, 1);
                       setDraft({
                         ...draft,
-                        footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                          ordinal === index ? { ...entry, text: event.target.value } : entry,
+                        footerLinks: draft.footerLinks.filter(
+                          (_entry, ordinal) => ordinal !== index,
                         ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  链接地址 {index + 1}
-                  <input
-                    maxLength={2048}
-                    value={link.url}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                          ordinal === index ? { ...entry, url: event.target.value } : entry,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    linkIds.current.splice(index, 1);
-                    setDraft({
-                      ...draft,
-                      footerLinks: draft.footerLinks.filter((_entry, ordinal) => ordinal !== index),
-                    });
-                  }}
-                >
-                  删除链接 {index + 1}
-                </button>
-              </div>
-            ))}
-          <button
-            type="button"
-            disabled={draft.footerLinks.length >= 5}
-            onClick={() => {
-              linkIds.current.push(crypto.randomUUID());
-              setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
-            }}
-          >
-            添加页脚链接
-          </button>
+                      });
+                    }}
+                  >
+                    删除链接 {index + 1}
+                  </button>
+                </div>
+              ))}
+            <button
+              type="button"
+              disabled={draft.footerLinks.length >= 5}
+              onClick={() => {
+                linkIds.current.push(crypto.randomUUID());
+                setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
+              }}
+            >
+              添加页脚链接
+            </button>
+          </details>
           <div className="branding-actions">
             <button type="button" onClick={validate}>
               预览
@@ -224,7 +228,9 @@ export function BrandingSettings({
             >
               恢复默认
             </button>
-            <button type="submit">{busy ? "正在保存…" : "保存品牌设置"}</button>
+            <button className="primary-button" type="submit">
+              {busy ? "正在保存…" : "保存品牌设置"}
+            </button>
           </div>
         </fieldset>
       </form>

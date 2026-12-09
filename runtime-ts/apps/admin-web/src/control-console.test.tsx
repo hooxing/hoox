@@ -483,8 +483,8 @@ describe("统一平台管理导航", () => {
       const description = document.getElementById(
         modeSelect().getAttribute("aria-describedby") ?? "",
       );
-      expect(description?.textContent).toContain("首次建立 Run 配置快照时固定");
-      expect(description?.textContent).toContain("已有快照的 Run 执行和恢复均保持原模式");
+      expect(description?.textContent).toContain("任务首次开始执行时确定工具调用模式");
+      expect(description?.textContent).toContain("后续执行和恢复均沿用原模式");
       for (const toolCallingMode of ["ptc", "native"] as const) {
         const expectedGeneration = active.revision;
         act(() => {
@@ -829,8 +829,8 @@ describe("统一平台管理导航", () => {
 
     expect(api.getIdentityConfiguration).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("登录入口控制");
-    expect(container.textContent).toContain("基础访问策略");
-    expect(container.textContent).toContain("第三方身份源");
+    expect(container.textContent).toContain("登录与注册");
+    expect(container.textContent).toContain("第三方登录");
     expect(container.textContent).toContain("发信邮箱与 SMTP");
     expect(container.textContent).toContain("密钥只保存在服务端");
     expect(container.querySelectorAll(".identity-provider-card")).toHaveLength(4);
@@ -1294,7 +1294,7 @@ describe("统一平台管理导航", () => {
     expect(container.textContent).toContain("平均轮次");
     expect(container.textContent).toContain("结果未知率");
     expect(api.agentMetrics).toHaveBeenCalled();
-    const metricForm = container.querySelector<HTMLFormElement>(".agent-metrics-filters");
+    const metricForm = container.querySelector<HTMLFormElement>(".platform-metric-filters");
     if (metricForm === null) throw new Error("Agent 指标筛选表单缺失");
     const metricInputs = metricForm.querySelectorAll<HTMLInputElement>("input");
     vi.mocked(api.agentMetrics).mockResolvedValue([
@@ -1359,7 +1359,7 @@ describe("统一平台管理导航", () => {
       }),
     );
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
-      '.agent-metrics-dashboard a[href^="/runs?"]',
+      '.platform-agent-metrics a[href^="/runs?"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
     const runBrowserQuery = new URLSearchParams(runBrowserLink.search);
@@ -1383,7 +1383,7 @@ describe("统一平台管理导航", () => {
     await settle();
     expect(api.listUsers).toHaveBeenCalledWith({ limit: 100 });
     expect(container.textContent).toContain("customer@example.com");
-    expect(container.textContent).toContain("不返回密码散列");
+    expect(container.querySelector(".user-management h2")?.textContent).toBe("用户目录");
 
     const disable = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent === "停用",

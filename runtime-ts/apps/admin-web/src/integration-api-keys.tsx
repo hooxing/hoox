@@ -40,99 +40,102 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
     "runs:read",
   ]);
   return (
-    <div className="agent-page">
+    <div className="integration-editor">
       {state.error && <Alert type="error" title={state.error} />}
       {state.secret && <IntegrationSecret value={state.secret} dismiss={state.dismissSecret} />}
-      <Card title="创建 API Key">
-        <form
-          className="agent-fields"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void state.run(
-              async () =>
-                (
-                  await api.createKey(tenant, {
-                    name,
-                    ...(note.trim() ? { note: note.trim() } : {}),
-                    scopes: selected,
-                    ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
-                  })
-                ).token,
-            );
-          }}
-        >
-          <div className="credential-form-fields">
-            <label className="agent-field" htmlFor={`${formId}-name`}>
-              名称
-              <Input
-                id={`${formId}-name`}
-                required
-                maxLength={120}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <label className="agent-field" htmlFor={`${formId}-note`}>
-              备注
-              <Input
-                id={`${formId}-note`}
-                maxLength={500}
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </label>
-            <label className="agent-field" htmlFor={`${formId}-expires`}>
-              到期时间
-              <Input
-                id={`${formId}-expires`}
-                type="datetime-local"
-                value={expiresAt}
-                onChange={(event) => setExpiresAt(event.target.value)}
-              />
-            </label>
-          </div>
-          <fieldset className="credential-scopes">
-            <legend>作用域</legend>
-            <div className="credential-scope-grid">
-              {scopeOptions.map(({ scope, description }) => {
-                const checked = selected.includes(scope);
-                const descriptionId = `${formId}-scope-${scope}`;
-                return (
-                  <div
-                    key={scope}
-                    className={`credential-scope-card${checked ? " is-selected" : ""}`}
-                  >
-                    <Checkbox
-                      checked={checked}
-                      aria-describedby={descriptionId}
-                      onChange={(event) =>
-                        setSelected((current) =>
-                          event.target.checked
-                            ? [...current, scope]
-                            : current.filter((value) => value !== scope),
-                        )
-                      }
-                    >
-                      {scope}
-                    </Checkbox>
-                    <span id={descriptionId} className="credential-scope-desc">
-                      {description}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </fieldset>
-          <Button
-            type="primary"
-            htmlType="submit"
-            className="credential-submit"
-            disabled={state.busy || !name.trim() || !selected.length}
+      <details className="credential-create">
+        <summary className="admin-btn admin-btn-primary">创建 API Key</summary>
+        <div className="admin-card">
+          <form
+            className="agent-fields"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void state.run(
+                async () =>
+                  (
+                    await api.createKey(tenant, {
+                      name,
+                      ...(note.trim() ? { note: note.trim() } : {}),
+                      scopes: selected,
+                      ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
+                    })
+                  ).token,
+              );
+            }}
           >
-            创建 API Key
-          </Button>
-        </form>
-      </Card>
+            <div className="credential-form-fields">
+              <label className="agent-field" htmlFor={`${formId}-name`}>
+                名称
+                <Input
+                  id={`${formId}-name`}
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label className="agent-field" htmlFor={`${formId}-note`}>
+                备注
+                <Input
+                  id={`${formId}-note`}
+                  maxLength={500}
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </label>
+              <label className="agent-field" htmlFor={`${formId}-expires`}>
+                到期时间
+                <Input
+                  id={`${formId}-expires`}
+                  type="datetime-local"
+                  value={expiresAt}
+                  onChange={(event) => setExpiresAt(event.target.value)}
+                />
+              </label>
+            </div>
+            <fieldset className="credential-scopes">
+              <legend>作用域</legend>
+              <div className="credential-scope-grid">
+                {scopeOptions.map(({ scope, description }) => {
+                  const checked = selected.includes(scope);
+                  const descriptionId = `${formId}-scope-${scope}`;
+                  return (
+                    <div
+                      key={scope}
+                      className={`credential-scope-card${checked ? " is-selected" : ""}`}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        aria-describedby={descriptionId}
+                        onChange={(event) =>
+                          setSelected((current) =>
+                            event.target.checked
+                              ? [...current, scope]
+                              : current.filter((value) => value !== scope),
+                          )
+                        }
+                      >
+                        {scope}
+                      </Checkbox>
+                      <span id={descriptionId} className="credential-scope-desc">
+                        {description}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <Button
+              type="primary"
+              htmlType="submit"
+              className="credential-submit"
+              disabled={state.busy || !name.trim() || !selected.length}
+            >
+              创建 API Key
+            </Button>
+          </form>
+        </div>
+      </details>
       <Card
         title="API Key 列表"
         extra={
@@ -142,7 +145,7 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
         }
       >
         <p>
-          轮换立即使旧 Key 失效，保留集成身份、作用域与到期时间；吊销同时撤销集成身份的 Membership。
+          轮换立即使旧 Key 失效，保留集成身份、作用域与到期时间；吊销同时撤销该身份的空间成员资格。
         </p>
         {!state.items.length && <p>{state.busy ? "正在读取…" : "暂无 API Key。"}</p>}
         <ul className="agent-row-list">
@@ -161,31 +164,34 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
               {key.revokedAt ? (
                 <Tag>已吊销：{key.revokedAt}</Tag>
               ) : (
-                <Space>
-                  <Button
-                    disabled={
-                      state.busy ||
-                      (key.expiresAt !== undefined && Date.parse(key.expiresAt) <= Date.now())
-                    }
-                    onClick={() =>
-                      void state.run(async () => (await api.rotateKey(tenant, key.id)).token)
-                    }
-                  >
-                    轮换
-                  </Button>
-                  <Button
-                    danger
-                    disabled={state.busy}
-                    onClick={() =>
-                      void state.run(async () => {
-                        await api.revokeKey(tenant, key.id);
-                        return undefined;
-                      })
-                    }
-                  >
-                    吊销
-                  </Button>
-                </Space>
+                <details className="credential-row-actions">
+                  <summary>更多操作</summary>
+                  <Space wrap>
+                    <Button
+                      disabled={
+                        state.busy ||
+                        (key.expiresAt !== undefined && Date.parse(key.expiresAt) <= Date.now())
+                      }
+                      onClick={() =>
+                        void state.run(async () => (await api.rotateKey(tenant, key.id)).token)
+                      }
+                    >
+                      轮换
+                    </Button>
+                    <Button
+                      danger
+                      disabled={state.busy}
+                      onClick={() =>
+                        void state.run(async () => {
+                          await api.revokeKey(tenant, key.id);
+                          return undefined;
+                        })
+                      }
+                    >
+                      吊销
+                    </Button>
+                  </Space>
+                </details>
               )}
             </li>
           ))}

@@ -71,9 +71,8 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
     <div className="operations-dashboard">
       <section className="operations-summary">
         <div>
-          <span className="eyebrow">Business observability</span>
-          <h2>数据运营</h2>
-          <p>指标直接来自 PostgreSQL 受限聚合投影，不读取对话正文或用户密码材料。</p>
+          <h2>平台用量</h2>
+          <p>查看账号、对话和任务的使用情况。</p>
         </div>
         <div className="operations-summary-actions">
           <time>数据生成于 {formatDate(stats.generatedAt)}</time>
@@ -83,7 +82,6 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
       <section className="metric-section model-usage-section" aria-labelledby="model-usage-title">
         <div className="metric-section-heading">
           <div>
-            <span className="metric-icon">AI</span>
             <span>
               <h3 id="model-usage-title">模型用量与吞吐</h3>
               <p>过去 24 小时已观测模型调用的聚合结果，不读取请求或响应正文。</p>
@@ -111,7 +109,6 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
       <section className="metric-section" aria-labelledby="user-metrics-title">
         <div className="metric-section-heading">
           <div>
-            <span className="metric-icon">U</span>
             <span>
               <h3 id="user-metrics-title">产品账号</h3>
               <p>按已注册的产品账号统计，不含仅通过 API 使用的身份。</p>
@@ -138,7 +135,6 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
       <section className="metric-section" aria-labelledby="conversation-metrics-title">
         <div className="metric-section-heading">
           <div>
-            <span className="metric-icon">C</span>
             <span>
               <h3 id="conversation-metrics-title">对话使用情况</h3>
               <p>一个 Thread 计为一条对话；Run 是对话内的一次执行。</p>
@@ -174,7 +170,6 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
       <section className="metric-section" aria-labelledby="reliability-metrics-title">
         <div className="metric-section-heading">
           <div>
-            <span className="metric-icon">R</span>
             <span>
               <h3 id="reliability-metrics-title">运行可靠性</h3>
               <p>Run、派发、沙箱和异步记忆链路的实时状态。</p>
@@ -225,11 +220,8 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         </div>
       </section>
 
-      <section className="metric-definition-panel">
-        <div>
-          <span className="eyebrow">Metric contract</span>
-          <h3>统计口径</h3>
-        </div>
+      <details className="metric-definition-panel">
+        <summary>统计口径</summary>
         <dl>
           <div>
             <dt>7 日活跃对话创建者</dt>
@@ -259,7 +251,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
             </dd>
           </div>
         </dl>
-      </section>
+      </details>
     </div>
   );
 }
@@ -358,15 +350,14 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     return `/runs?${params.toString()}`;
   };
   return (
-    <div className="operations-dashboard agent-metrics-dashboard">
+    <div className="operations-dashboard platform-agent-metrics">
       <section className="operations-summary">
         <div>
-          <span className="eyebrow">Agent observability</span>
           <h2>Agent 运营指标</h2>
           <p>按小时聚合 Run 结果、延迟、轮次、Token 与成本；不读取 Prompt 或正文。</p>
         </div>
       </section>
-      <form className="control-form agent-metrics-filters" onSubmit={submit}>
+      <form className="control-form platform-metric-filters" onSubmit={submit}>
         <label>
           开始时间
           <input
@@ -419,7 +410,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <option value="evaluation">评测</option>
           </select>
         </label>
-        <button type="submit" disabled={busy}>
+        <button className="quiet-button" type="submit" disabled={busy}>
           {busy ? "读取中…" : "应用筛选"}
         </button>
       </form>
@@ -440,7 +431,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <p>每根柱表示一个小时窗口内的 Run 总量。</p>
           </div>
         </div>
-        <div className="agent-metrics-trend" role="img" aria-label="每小时 Run 数趋势">
+        <div className="platform-metric-trend" role="img" aria-label="每小时 Run 数趋势">
           {trend.map((point) => (
             <span
               key={point.date}
@@ -461,7 +452,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           </div>
         </div>
         <div className="table-scroll">
-          <table>
+          <table className="admin-table">
             <thead>
               <tr>
                 <th>时间</th>
@@ -637,21 +628,21 @@ export function UserManagementWorkspace({
     <section className="control-panel user-management">
       <div className="user-management-heading">
         <div>
-          <span className="eyebrow">Identity operations</span>
-          <h2>用户管理</h2>
-          <p>查询产品账号、使用情况和会话状态；操作会自动记录。</p>
+          <h2>用户目录</h2>
+          <p>按姓名、邮箱或用户 ID 查找账号。</p>
         </div>
         <span className="count">{value?.total ?? 0}</span>
       </div>
       <form className="user-search" onSubmit={submitSearch}>
         <input
+          className="admin-input"
           aria-label="搜索用户"
           value={draftQuery}
           maxLength={120}
-          placeholder="按姓名、邮箱或 userId 搜索"
+          placeholder="搜索用户"
           onChange={(event) => setDraftQuery(event.target.value)}
         />
-        <button type="submit" className="quiet-button" disabled={busy}>
+        <button type="submit" className="primary-button" disabled={busy}>
           查询
         </button>
         {query.length > 0 && (
@@ -667,10 +658,6 @@ export function UserManagementWorkspace({
           </button>
         )}
       </form>
-      <div className="user-directory-note">
-        <strong>隐私边界</strong>
-        <span>目录只包含账号资料与计数，不返回密码散列、盐、Session Token 或对话正文。</span>
-      </div>
       {value === undefined ? (
         <p className="empty-state">连接后台控制服务后显示真实用户目录。</p>
       ) : value.items.length === 0 ? (

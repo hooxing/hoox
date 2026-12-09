@@ -321,7 +321,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await settle();
 
     // 默认在自带注册登录模式，复用现有 IdentityConfigurationPanel
-    expect(container.textContent).toContain("基础访问策略");
+    expect(container.textContent).toContain("登录与注册");
 
     // 切换到「接开发者自己的登录」
     const externalToggle = [

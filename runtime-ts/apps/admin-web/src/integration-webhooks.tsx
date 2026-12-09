@@ -33,71 +33,76 @@ function WebhookEditor({ api, tenant }: { readonly api: IntegrationApi; readonly
   const [endpointUrl, setEndpointUrl] = useState("");
   const [selected, setSelected] = useState<WebhookEventType[]>(["run.succeeded", "run.failed"]);
   return (
-    <div className="agent-page">
+    <div className="integration-editor">
       {state.error && <Alert type="error" title={state.error} />}
       {state.secret && <IntegrationSecret value={state.secret} dismiss={state.dismissSecret} />}
-      <Card title="注册 Webhook">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void state.run(
-              async () =>
-                (await api.createWebhook(tenant, { name, endpointUrl, eventTypes: selected }))
-                  .secret,
-            );
-          }}
-        >
-          <Space wrap>
-            <label htmlFor={`${formId}-name`}>
-              名称
-              <Input
-                id={`${formId}-name`}
-                required
-                maxLength={120}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <label htmlFor={`${formId}-endpoint`}>
-              公网 HTTPS 地址
-              <Input
-                id={`${formId}-endpoint`}
-                type="url"
-                required
-                maxLength={2048}
-                value={endpointUrl}
-                onChange={(event) => setEndpointUrl(event.target.value)}
-              />
-            </label>
-          </Space>
-          <fieldset>
-            <legend>事件订阅</legend>
-            {events.map((type) => (
-              <label key={type}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(type)}
-                  onChange={(event) =>
-                    setSelected((current) =>
-                      event.target.checked
-                        ? [...current, type]
-                        : current.filter((value) => value !== type),
-                    )
-                  }
-                />
-                {type}
-              </label>
-            ))}
-          </fieldset>
-          <Button
-            type="primary"
-            htmlType="submit"
-            disabled={state.busy || !name.trim() || !endpointUrl || !selected.length}
+      <details className="credential-create">
+        <summary className="admin-btn admin-btn-primary">注册 Webhook</summary>
+        <div className="admin-card">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void state.run(
+                async () =>
+                  (await api.createWebhook(tenant, { name, endpointUrl, eventTypes: selected }))
+                    .secret,
+              );
+            }}
           >
-            注册 Webhook
-          </Button>
-        </form>
-      </Card>
+            <Space wrap>
+              <label htmlFor={`${formId}-name`}>
+                名称
+                <Input
+                  id={`${formId}-name`}
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label htmlFor={`${formId}-endpoint`}>
+                公网 HTTPS 地址
+                <Input
+                  id={`${formId}-endpoint`}
+                  type="url"
+                  required
+                  maxLength={2048}
+                  value={endpointUrl}
+                  onChange={(event) => setEndpointUrl(event.target.value)}
+                />
+              </label>
+            </Space>
+            <fieldset className="credential-scopes">
+              <legend>事件订阅</legend>
+              <div className="credential-scope-options">
+                {events.map((type) => (
+                  <label key={type}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(type)}
+                      onChange={(event) =>
+                        setSelected((current) =>
+                          event.target.checked
+                            ? [...current, type]
+                            : current.filter((value) => value !== type),
+                        )
+                      }
+                    />
+                    {type}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <Button
+              type="primary"
+              htmlType="submit"
+              disabled={state.busy || !name.trim() || !endpointUrl || !selected.length}
+            >
+              注册 Webhook
+            </Button>
+          </form>
+        </div>
+      </details>
       <Card
         title="Webhook 列表"
         extra={
@@ -119,42 +124,47 @@ function WebhookEditor({ api, tenant }: { readonly api: IntegrationApi; readonly
                 {webhook.disabledAt && <span>停用时间：{webhook.disabledAt}</span>}
               </div>
               {webhook.disabledReason && <Tag>停用原因：{webhook.disabledReason}</Tag>}
-              <Space>
-                <Button
-                  disabled={state.busy}
-                  onClick={() =>
-                    void state.run(async () => (await api.rotateWebhook(tenant, webhook.id)).secret)
-                  }
-                >
-                  轮换密钥
-                </Button>
-                {!webhook.disabledAt && (
+              <details className="credential-row-actions">
+                <summary>更多操作</summary>
+                <Space wrap>
+                  <Button
+                    disabled={state.busy}
+                    onClick={() =>
+                      void state.run(
+                        async () => (await api.rotateWebhook(tenant, webhook.id)).secret,
+                      )
+                    }
+                  >
+                    轮换密钥
+                  </Button>
+                  {!webhook.disabledAt && (
+                    <Button
+                      danger
+                      disabled={state.busy}
+                      onClick={() =>
+                        void state.run(async () => {
+                          await api.disableWebhook(tenant, webhook.id);
+                          return undefined;
+                        })
+                      }
+                    >
+                      停用
+                    </Button>
+                  )}
                   <Button
                     danger
                     disabled={state.busy}
                     onClick={() =>
                       void state.run(async () => {
-                        await api.disableWebhook(tenant, webhook.id);
+                        await api.removeWebhook(tenant, webhook.id);
                         return undefined;
                       })
                     }
                   >
-                    停用
+                    删除
                   </Button>
-                )}
-                <Button
-                  danger
-                  disabled={state.busy}
-                  onClick={() =>
-                    void state.run(async () => {
-                      await api.removeWebhook(tenant, webhook.id);
-                      return undefined;
-                    })
-                  }
-                >
-                  删除
-                </Button>
-              </Space>
+                </Space>
+              </details>
             </li>
           ))}
         </ul>

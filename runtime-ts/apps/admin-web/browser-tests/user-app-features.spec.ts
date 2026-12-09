@@ -24,7 +24,7 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
     {
       key: SESSION_KEY,
       value: JSON.stringify({
-        accessToken: "hoox_session_admin_demo",
+        accessToken: "hoox_session_local-placeholder",
         expiresAt: "2099-12-31T23:59:59.000Z",
       }),
     },
@@ -197,6 +197,7 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
   await saveScreenshot(page, info, "11-admin-features-default-no-smtp.png");
 
   // 切换到「只有指定用户能创建」并选择创建人
+  await page.getByText("团队创建权限与人数上限", { exact: true }).click();
   await page.getByRole("button", { name: /只有指定用户能创建/u }).click();
   await expect(page.getByText("林知夏")).toBeVisible();
   await page.getByRole("button", { name: "添加" }).first().click();

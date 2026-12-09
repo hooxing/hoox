@@ -100,8 +100,8 @@
 }
 
 .credential-scope-card.is-selected {
-  border-color: var(--admin-brand);
-  background: var(--admin-select-bg);
+  border-color: var(--ink-secondary);
+  background: var(--surface-subtle);
 }
 
 .credential-scope-card .ant-checkbox-wrapper {
@@ -121,4 +121,115 @@
 
 .credential-submit {
   justify-self: start;
+}
+
+.integration-page,
+.access-token-page,
+.integration-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin-inline: auto;
+}
+.integration-page .admin-page-head,
+.access-token-page .admin-page-head {
+  margin: 0;
+}
+.integration-space {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+}
+.integration-space h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.integration-reference {
+  text-align: end;
+}
+.integration-reference[open] {
+  grid-column: 1 / -1;
+  text-align: start;
+}
+.integration-reference > summary,
+.credential-row-actions > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+.integration-reference[open] summary {
+  margin-bottom: 12px;
+}
+.integration-tenant-field,
+.integration-space .ant-alert {
+  grid-column: 1 / -1;
+}
+.integration-tenant-field label {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.credential-create {
+  display: block;
+}
+.credential-create > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.credential-create > .admin-card {
+  margin-top: 16px;
+}
+.integration-editor .ant-card,
+.access-token-page .ant-card {
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.integration-editor form,
+.access-token-page form {
+  display: grid;
+  gap: 20px;
+}
+.integration-editor .agent-row-list {
+  padding: 0;
+  list-style: none;
+}
+.integration-editor .agent-row {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
+  padding: 16px 0;
+}
+.integration-editor .agent-row-identity {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.integration-editor .agent-row-identity strong {
+  font-size: 15px;
+  color: var(--ink-primary);
+}
+.credential-row-actions .ant-space {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .credential-create .admin-card,
+  .integration-page .ant-card-body,
+  .access-token-page .ant-card-body {
+    padding: 16px;
+  }
+}
+.credential-create[open] > summary {
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  border-color: var(--border-control);
 }

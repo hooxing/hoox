@@ -1,3 +1,4 @@
+import { redactProbeMessage } from "@hoox/process-runtime";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AdminControlRepository,
@@ -10,7 +11,6 @@ import {
   normalizeStoredMemoryProviderConfiguration,
   normalizeStoredModelProviderConfiguration,
   ProviderProbeError,
-  redactProbeMessage,
   resolveModelProtocol,
 } from "./index.js";
 

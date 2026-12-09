@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@hoox/process-runtime": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/run-contracts": "workspace:*",
     "@hoox/trajectory": "workspace:*",

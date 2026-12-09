@@ -24,6 +24,7 @@
     "@earendil-works/pi-ai": "0.82.1",
     "@hoox/context-policy": "workspace:*",
     "@hoox/domain": "workspace:*",
+    "@hoox/process-runtime": "workspace:*",
     "@hoox/prompt-builder": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/run-contracts": "workspace:*",

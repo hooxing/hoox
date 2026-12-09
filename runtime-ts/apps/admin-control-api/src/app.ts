@@ -12,7 +12,6 @@ import {
   type ModelProviderConfiguration,
   RunExplorerError,
   type SandboxControlServicePort,
-  redactProbeMessage,
 } from "@hoox/admin-control";
 import { DomainError, digestCanonical } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
@@ -35,6 +34,7 @@ import {
   beijingPinoTimestamp,
   createRequestHeaderGuards,
   FASTIFY_LOG_REDACT_PATHS,
+  redactProbeMessage,
 } from "@hoox/process-runtime";
 import {
   AdminControlOverviewSuccessEnvelopeSchema,

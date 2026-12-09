@@ -233,3 +233,7 @@
   color: var(--ink-primary);
   border-color: var(--border-control);
 }
+
+.access-token-page .ant-btn.ant-btn-link.ant-btn-dangerous:not(:disabled) {
+  color: var(--color-alert-text);
+}

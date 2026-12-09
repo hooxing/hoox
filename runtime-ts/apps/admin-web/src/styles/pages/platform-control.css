@@ -577,3 +577,20 @@
 .platform-workspace .user-list .user-status {
   font-weight: 600;
 }
+
+.platform-workspace .form-grid,
+.sandbox-configuration .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.platform-workspace .form-grid label,
+.sandbox-configuration .form-grid label {
+  color: var(--ink-secondary);
+}
+@media (max-width: 640px) {
+  .platform-workspace .form-grid,
+  .sandbox-configuration .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -3587,15 +3587,23 @@ export function ModelConfigWorkspace({
               : "填入供应商的 API Key 并保存即可生效；所有已配供应商的启用模型均可被选用。"}
           </p>
         </div>
-        <button
-          type="button"
-          className="mc-btn mc-btn-sm"
-          disabled={refreshing}
-          onClick={() => void handleRefresh()}
-        >
-          {refreshing ? <LoaderIcon /> : <RefreshIcon />}
-          <span>刷新</span>
-        </button>
+        <div className="admin-head-actions">
+          <button
+            type="button"
+            className="mc-btn mc-btn-sm"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+          >
+            {refreshing ? <LoaderIcon /> : <RefreshIcon />}
+            <span>刷新</span>
+          </button>
+          {!adding && (
+            <button type="button" className="mc-btn mc-btn-primary" onClick={handleStartAdd}>
+              <PlusIcon />
+              <span>添加模型供应商</span>
+            </button>
+          )}
+        </div>
       </header>
 
       {controlUnavailable ? (
@@ -3741,13 +3749,6 @@ export function ModelConfigWorkspace({
 
         {adding && renderAddCard()}
       </div>
-
-      {!adding && (
-        <button type="button" className="mc-add-provider-btn" onClick={handleStartAdd}>
-          <PlusIcon />
-          <span>添加模型供应商</span>
-        </button>
-      )}
 
       {renderModal()}
 

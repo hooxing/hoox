@@ -600,7 +600,7 @@ function SessionAgentDefinitionsPage({
       {reconnectingBanner}
       <div className="agent-page-heading">
         <div>
-          <Typography.Title level={2}>Agent 列表</Typography.Title>
+          <Typography.Title level={1}>Agent 列表</Typography.Title>
           <Typography.Text type="secondary">
             管理平台内所有 Agent 的发布状态、当前版本与用户端绑定关系。
           </Typography.Text>
@@ -615,30 +615,6 @@ function SessionAgentDefinitionsPage({
             </Button>
           </Space>
         )}
-      </div>
-      <div
-        className={`user-app-binding-banner ${effectiveUserApp.enabled ? "is-enabled" : "is-disabled"}`}
-      >
-        <div className="user-app-binding-banner-copy">
-          <strong>
-            {effectiveUserApp.enabled
-              ? `自带用户端（/app）当前使用：${boundAgentName}${boundAgentRevision !== undefined ? `（第 ${boundAgentRevision} 版）` : ""}`
-              : `自带用户端已关闭（访问 /app 返回 404），原绑定：${boundAgentName}`}
-          </strong>
-          <span>所有已发布 Agent 均可通过 API Key 调用。</span>
-        </div>
-        <Space wrap size={8}>
-          {effectiveUserApp.enabled && (
-            <Button size="small" href="/app">
-              打开用户端 <ExportOutlined />
-            </Button>
-          )}
-          {onOpenUserAppSettings && (
-            <Button size="small" type="primary" onClick={onOpenUserAppSettings}>
-              用户端设置 →
-            </Button>
-          )}
-        </Space>
       </div>
       {importResult && <Alert type="success" showIcon title={importResult} />}
       {rebindNotice && <Alert type="success" showIcon title={rebindNotice} />}
@@ -661,7 +637,7 @@ function SessionAgentDefinitionsPage({
       {items.length === 0 ? (
         <Empty description="没有可查看的 Agent" />
       ) : (
-        <section className="agent-list-panel">
+        <section className="agent-list-panel admin-card">
           <div className="agent-list-toolbar">
             <div className="agent-list-toolbar-left">
               <Input
@@ -670,7 +646,7 @@ function SessionAgentDefinitionsPage({
                 placeholder="按名称、版本说明或 ID 搜索…"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                style={{ width: 250 }}
+                className="agent-list-search"
                 allowClear
               />
               <fieldset className="agent-filter-pills" aria-label="状态筛选">
@@ -698,7 +674,7 @@ function SessionAgentDefinitionsPage({
             </div>
           </div>
           <div className="agent-table-wrap">
-            <table className="agent-table">
+            <table className="agent-table admin-table">
               <colgroup>
                 <col style={{ width: "28%" }} />
                 <col style={{ width: "9%" }} />
@@ -750,7 +726,13 @@ function SessionAgentDefinitionsPage({
                     return (
                       <tr
                         key={definition.id}
-                        className={isRevoked ? "agent-row-revoked" : undefined}
+                        className={
+                          isLiveInUserApp
+                            ? "is-active-row"
+                            : isRevoked
+                              ? "agent-row-revoked"
+                              : undefined
+                        }
                       >
                         <td>
                           <div className="agent-list-cell">
@@ -902,6 +884,30 @@ function SessionAgentDefinitionsPage({
           </div>
         </section>
       )}
+      <div
+        className={`user-app-binding-banner ${effectiveUserApp.enabled ? "is-enabled" : "is-disabled"}`}
+      >
+        <div className="user-app-binding-banner-copy">
+          <strong>
+            {effectiveUserApp.enabled
+              ? `自带用户端（/app）当前使用：${boundAgentName}${boundAgentRevision !== undefined ? `（第 ${boundAgentRevision} 版）` : ""}`
+              : `自带用户端已关闭（访问 /app 返回 404），原绑定：${boundAgentName}`}
+          </strong>
+          <span>所有已发布 Agent 均可通过 API Key 调用。</span>
+        </div>
+        <Space wrap size={8}>
+          {effectiveUserApp.enabled && (
+            <Button size="small" href="/app">
+              打开用户端 <ExportOutlined />
+            </Button>
+          )}
+          {onOpenUserAppSettings && (
+            <Button size="small" onClick={onOpenUserAppSettings}>
+              用户端设置 →
+            </Button>
+          )}
+        </Space>
+      </div>
       {onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindTargetId !== undefined}
@@ -1954,7 +1960,6 @@ function AgentHistory({
     isRevoked && definition.currentRevisionId
       ? items.find((item) => item.id === definition.currentRevisionId)
       : undefined;
-  const avatarText = Array.from(displayedName)[0] ?? "A";
   const openRestoreModal = () => {
     mutation.reset();
     setPublishedSuccess(undefined);
@@ -2131,12 +2136,9 @@ function AgentHistory({
       {/* 统一 Agent 详情页头 */}
       <div className="agent-detail-head">
         <div className="agent-detail-identity">
-          <div className="agent-avatar-lg" aria-hidden="true">
-            {avatarText}
-          </div>
           <div className="agent-detail-title-block">
             <div className="agent-detail-title-row">
-              <Typography.Title level={2} style={{ margin: 0 }}>
+              <Typography.Title level={1} style={{ margin: 0 }}>
                 {displayedName}
               </Typography.Title>
               <RevisionStatus status={definition.status} />
@@ -2179,14 +2181,12 @@ function AgentHistory({
 
         <Space wrap className="agent-head-actions">
           {!isEditing && isLiveInUserApp && (
-            <Button type="primary" href="/app">
+            <Button href="/app">
               打开用户端 <ExportOutlined />
             </Button>
           )}
           {!isEditing && isBoundButClosed && onOpenUserAppSettings && (
-            <Button type="primary" onClick={() => guardNavigation(onOpenUserAppSettings)}>
-              去开启用户端
-            </Button>
+            <Button onClick={() => guardNavigation(onOpenUserAppSettings)}>去开启用户端</Button>
           )}
           {!isEditing &&
             definition.status === "published" &&
@@ -2194,7 +2194,6 @@ function AgentHistory({
             canManage &&
             onUpdateUserApp && (
               <Button
-                type="primary"
                 disabled={baselineLocked}
                 onClick={() => {
                   setRebindError(undefined);
@@ -2266,14 +2265,14 @@ function AgentHistory({
       </div>
 
       {/* 统一 5 标签栏 */}
-      <div className="agent-tabs" role="tablist" aria-label="Agent 详情分区">
+      <div className="admin-tabs agent-detail-tabs" role="tablist" aria-label="Agent 详情分区">
         {tabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
             role="tab"
             aria-selected={activeTab === tab.key}
-            className={`agent-tab${activeTab === tab.key ? " is-active" : ""}`}
+            className={`admin-tab${activeTab === tab.key ? " is-active" : ""}`}
             onClick={() => setActiveTab(tab.key)}
           >
             <span>{tab.label}</span>
@@ -2345,7 +2344,7 @@ function AgentHistory({
           <Space wrap size={8}>
             {isLiveInUserApp ? (
               <>
-                <Button size="small" type="primary" href="/app">
+                <Button size="small" href="/app">
                   打开用户端 <ExportOutlined />
                 </Button>
                 <Button
@@ -2451,7 +2450,7 @@ function AgentHistory({
           <section className="agent-kpi-grid" aria-label="关键运行概览">
             <div className="agent-kpi-card">
               <div className="agent-kpi-label">近 7 日正式运行</div>
-              <div className="agent-kpi-val">
+              <div className={metricsSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
                 {metricsQuery.isLoading
                   ? "读取中…"
                   : metricsSummary
@@ -2474,7 +2473,7 @@ function AgentHistory({
                       : "最近评测参考"}
                   </div>
                   <div
-                    className={`agent-kpi-val${
+                    className={`agent-kpi-val${latestDraftBatch || latestEvalBatch ? " is-number" : ""}${
                       latestDraftBatch && latestDraftBatch.passRate < 1 ? " is-warn" : ""
                     }`}
                   >
@@ -2726,7 +2725,7 @@ function AgentHistory({
                           。
                         </p>
                         <Space wrap size={6}>
-                          <Button size="small" type="primary" href="/app">
+                          <Button size="small" href="/app">
                             打开用户端 <ExportOutlined />
                           </Button>
                           <Button

@@ -78,7 +78,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
     <div className="operations-dashboard">
       <section className="operations-summary">
         <div>
-          <h2>平台用量</h2>
+          <h2 className="admin-section-title">平台用量</h2>
           <p>查看账号、对话和任务的使用情况。</p>
         </div>
         <div className="operations-summary-actions">
@@ -92,7 +92,9 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="model-usage-title">模型用量与吞吐</h3>
+              <h3 className="admin-section-title" id="model-usage-title">
+                模型用量与吞吐
+              </h3>
               <p>过去 24 小时已观测模型调用的聚合结果，不读取请求或响应正文。</p>
             </span>
           </div>
@@ -119,7 +121,9 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="user-metrics-title">产品账号</h3>
+              <h3 className="admin-section-title" id="user-metrics-title">
+                产品账号
+              </h3>
               <p>按已注册的产品账号统计，不含仅通过 API 使用的身份。</p>
             </span>
           </div>
@@ -370,7 +374,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     <div className="operations-dashboard platform-agent-metrics">
       <section className="operations-summary">
         <div>
-          <h2>Agent 运营指标</h2>
+          <h2 className="admin-section-title">Agent 运营指标</h2>
           <p>按小时查看运行结果、延迟、轮次和成本。</p>
         </div>
       </section>
@@ -464,7 +468,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3>版本对比与明细</h3>
+            <h3 className="admin-section-title">版本对比与明细</h3>
             <p>
               成功/失败/结果未知率以已结束或结果未知运行为分母；工具失败率按失败调用数/工具调用数计算。延迟为运行创建至最新执行结束（含排队）的
               P50/P90/P99；平均轮次按已记录模型生成次数计算。

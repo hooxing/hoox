@@ -179,21 +179,6 @@
   padding-top: 2px;
 }
 
-.wt-section-heading h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: var(--weight-semibold);
-  color: var(--ink-body);
-  line-height: 1.35;
-}
-
-.wt-section-heading p {
-  margin: 3px 0 0;
-  font-size: var(--text-xs);
-  color: var(--ink-subtle);
-  line-height: 1.5;
-}
-
 .mc-provider-avatar.is-baidu {
   background: var(--surface-subtle);
   border: 1px solid var(--border-hairline);

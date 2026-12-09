@@ -1081,7 +1081,7 @@ export function WebToolsWorkspace({
             {/* 区块标题：供应商连接 */}
             <div className="wt-section-heading">
               <div>
-                <h2>供应商连接</h2>
+                <h2 className="admin-section-title">供应商连接</h2>
                 <p>密钥加密保存。可先验证新密钥，再保存更改。</p>
               </div>
             </div>

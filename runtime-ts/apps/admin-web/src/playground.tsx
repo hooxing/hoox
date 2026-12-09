@@ -107,7 +107,7 @@ function PlaygroundWorkspace({
           }}
         >
           <header>
-            <h2>新建对话</h2>
+            <h2 className="admin-section-title">新建对话</h2>
             <p>每次运行创建独立对话，所选版本保持原发布状态。</p>
           </header>
           <label className="agent-field">

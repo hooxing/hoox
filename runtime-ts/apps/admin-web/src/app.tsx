@@ -639,7 +639,7 @@ function SubmissionDetail({
           <span className="eyebrow">
             {submission.canonicalKey} · {versionDisplay}
           </span>
-          <h2>{submission.displayName}</h2>
+          <h2 className="admin-section-title">{submission.displayName}</h2>
           <p>{submission.publisher}</p>
         </div>
         <span className={`status large status-${submission.status}`}>
@@ -973,7 +973,7 @@ export function SkillConsole({
           ) : current === undefined ? (
             <div className="empty-detail">
               <span aria-hidden="true">◇</span>
-              <h2>选择一个技能</h2>
+              <h2 className="admin-section-title">选择一个技能</h2>
               <p>上传技能包，检查预览后即可发布。</p>
             </div>
           ) : (

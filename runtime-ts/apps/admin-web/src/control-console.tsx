@@ -1,3 +1,4 @@
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
   AdminControlOverviewDto,
@@ -6,7 +7,6 @@ import type {
   RuntimeSettingsConfigurationDto,
   RuntimeToolName,
 } from "@hoox/protocol";
-import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
@@ -329,7 +329,7 @@ const runtimeSettingFields = [
   ["compactionTimeoutMs", "压缩请求超时（毫秒）", 1000, 600000, 60000],
 ] as const;
 
-const runtimeToolGroups = [...new Set(RUNTIME_TOOL_CATALOG.map((tool) => tool.group))];
+const runtimeToolGroups = [...new Set(adminRuntimeTools.map((tool) => tool.group))];
 
 function RuntimeToolSelection({
   enabledTools,
@@ -338,7 +338,7 @@ function RuntimeToolSelection({
 }) {
   // 表单按配置 revision 重挂载；保存失败不会重置尚未保存的勾选。
   const [selected, setSelected] = useState(
-    () => new Set(enabledTools ?? RUNTIME_TOOL_CATALOG.map((tool) => tool.name)),
+    () => new Set(enabledTools ?? adminRuntimeTools.map((tool) => tool.name)),
   );
   return (
     <section className="runtime-tool-selection" aria-labelledby="runtime-tools-heading">
@@ -348,7 +348,7 @@ function RuntimeToolSelection({
           <button
             type="button"
             className="quiet-button"
-            onClick={() => setSelected(new Set(RUNTIME_TOOL_CATALOG.map((tool) => tool.name)))}
+            onClick={() => setSelected(new Set(adminRuntimeTools.map((tool) => tool.name)))}
           >
             全选
           </button>
@@ -370,33 +370,35 @@ function RuntimeToolSelection({
           <fieldset key={group} className="runtime-tool-group">
             <legend>{group}</legend>
             <div className="runtime-tool-options">
-              {RUNTIME_TOOL_CATALOG.filter((tool) => tool.group === group).map((tool) => (
-                <label key={tool.name} className="runtime-tool-option">
-                  <input
-                    type="checkbox"
-                    name="enabledTools"
-                    value={tool.name}
-                    checked={selected.has(tool.name)}
-                    aria-describedby={`runtime-tool-description-${tool.name}`}
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked;
-                      setSelected((previous) => {
-                        const next = new Set(previous);
-                        if (checked) next.add(tool.name);
-                        else next.delete(tool.name);
-                        return next;
-                      });
-                    }}
-                  />
-                  <span className="runtime-tool-content">
-                    <span className="runtime-tool-name">
-                      <strong>{tool.label}</strong>
-                      <code>{tool.name}</code>
+              {adminRuntimeTools
+                .filter((tool) => tool.group === group)
+                .map((tool) => (
+                  <label key={tool.name} className="runtime-tool-option">
+                    <input
+                      type="checkbox"
+                      name="enabledTools"
+                      value={tool.name}
+                      checked={selected.has(tool.name)}
+                      aria-describedby={`runtime-tool-description-${tool.name}`}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setSelected((previous) => {
+                          const next = new Set(previous);
+                          if (checked) next.add(tool.name);
+                          else next.delete(tool.name);
+                          return next;
+                        });
+                      }}
+                    />
+                    <span className="runtime-tool-content">
+                      <span className="runtime-tool-name">
+                        <strong>{tool.label}</strong>
+                        <code>{tool.name}</code>
+                      </span>
+                      <small id={`runtime-tool-description-${tool.name}`}>{tool.description}</small>
                     </span>
-                    <small id={`runtime-tool-description-${tool.name}`}>{tool.description}</small>
-                  </span>
-                </label>
-              ))}
+                  </label>
+                ))}
             </div>
           </fieldset>
         ))}

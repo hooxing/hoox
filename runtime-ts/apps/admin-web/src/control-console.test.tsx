@@ -562,7 +562,7 @@ describe("统一平台管理导航", () => {
       expect(checkbox.closest("label")?.textContent).toContain(tool.name);
       expect(
         document.getElementById(checkbox.getAttribute("aria-describedby") ?? "")?.textContent,
-      ).toBe(tool.description);
+      ).toBe(tool.name === "list_agents" ? "查看本次运行的子任务。" : tool.description);
     }
     expect(container.querySelector('input[value="run_code"]')).toBeNull();
     expect(container.querySelector('input[value="collapse_process_for_final_answer"]')).toBeNull();

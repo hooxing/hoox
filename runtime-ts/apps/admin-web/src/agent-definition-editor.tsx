@@ -1,10 +1,10 @@
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 import {
   type AdminAgentDefinitionList,
   AGENT_HARNESS_PROMPT_MAX_BYTES,
   AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES,
   type AgentPinnedModelReferenceDto,
   type AgentRevisionContentDto,
-  RUNTIME_TOOL_CATALOG,
   type WebToolsConfiguration,
 } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Switch, Tag, Typography } from "antd";
@@ -750,7 +750,7 @@ export function AgentDefinitionEditor({
     const selectedSet = new Set(configured?.builtinTools ?? []);
     return TOOL_GROUP_ORDER.map((group) => ({
       group,
-      items: RUNTIME_TOOL_CATALOG.filter(
+      items: adminRuntimeTools.filter(
         (tool) => tool.group === group && (allowedSet.has(tool.name) || selectedSet.has(tool.name)),
       ),
     })).filter((entry) => entry.items.length > 0);
@@ -2983,7 +2983,7 @@ export function AgentDefinitionEditor({
                 )}
                 {[
                   ...visibleWebTools,
-                  ...RUNTIME_TOOL_CATALOG.filter(
+                  ...adminRuntimeTools.filter(
                     (tool) =>
                       builtinToolLimit.includes(tool.name) ||
                       configured.builtinTools.includes(tool.name),

@@ -168,7 +168,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(caught instanceof Error ? caught.message : "读取 Thread 轮次失败");
+      setError(caught instanceof Error ? caught.message : "无法读取对话轮次");
     } finally {
       setLoading(false);
     }

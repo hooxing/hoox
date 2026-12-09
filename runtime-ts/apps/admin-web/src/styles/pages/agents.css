@@ -2747,17 +2747,17 @@
   justify-content: flex-start;
   border: 0;
 }
-.agent-page-wide .ant-tag-success {
+.agent-page-wide .ant-tag.ant-tag-filled.ant-tag-success {
   color: var(--color-on-accent);
   background: var(--color-accent);
   border-color: transparent;
 }
-.agent-page-wide .ant-tag-processing {
+.agent-page-wide .ant-tag.ant-tag-filled.ant-tag-processing {
   color: var(--ink-secondary);
   background: var(--surface-subtle);
   border-color: var(--border-hairline);
 }
-.agent-page-wide .ant-tag-error {
+.agent-page-wide .ant-tag.ant-tag-filled.ant-tag-error {
   color: var(--color-alert-text);
   background: var(--color-alert-soft);
 }

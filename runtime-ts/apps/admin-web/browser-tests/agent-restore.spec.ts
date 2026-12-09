@@ -84,6 +84,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "张敏",
       changedSections: ["instructions", "tools"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "大额退款须二次核验订单号与金额后再引导人工审核。",
@@ -108,6 +109,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "林涛",
       changedSections: ["tools", "instructions"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "你是平台售后工单助手。优先查询订单状态与物流节点。",
@@ -132,6 +134,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "林涛",
       changedSections: ["instructions", "display"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions:
@@ -156,6 +159,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdBy: "user_zhang",
       createdByDisplayName: "张敏",
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "负责工单分类与常见问题解答。",

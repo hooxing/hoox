@@ -482,7 +482,7 @@
 }
 
 .mc-provider-subline .mc-sep {
-  color: var(--border-default);
+  color: var(--ink-subtle);
 }
 
 .mc-key-summary {

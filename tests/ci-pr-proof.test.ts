@@ -72,7 +72,6 @@ function data() {
 describe("main 合并提交的 PR 检查证明", () => {
   it("只复用已在合成提交上通过的检查，缺少的可选门禁重新执行", async () => {
     const d = data();
-    d.actual.tree.sha = before;
     expect(await mainPushProof(env, d.get)).toEqual({
       runId: 91,
       pull: 42,

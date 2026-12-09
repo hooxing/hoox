@@ -84,6 +84,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "张敏",
       changedSections: ["instructions", "tools"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "大额退款须二次核验订单号与金额后再引导人工审核。",
@@ -108,6 +109,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "林涛",
       changedSections: ["tools", "instructions"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "你是平台售后工单助手。优先查询订单状态与物流节点。",
@@ -132,6 +134,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdByDisplayName: "林涛",
       changedSections: ["instructions", "display"] as const,
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions:
@@ -156,6 +159,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
       createdBy: "user_zhang",
       createdByDisplayName: "张敏",
       content: {
+        suggestedQuestions: [],
         displayName: "客服工单助手",
         description: "接入退款查询与工单分类，支持售后分流",
         operatorInstructions: "负责工单分类与常见问题解答。",
@@ -311,9 +315,29 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
 
   // 1. Agent 列表页（已撤销态 + 恢复快捷按钮）
   await page.goto("/admin/agent-definitions");
-  await expect(page.getByRole("heading", { name: "Agent 列表" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent 管理" })).toBeVisible();
   await expect(page.getByText("客服工单助手")).toBeVisible();
   await expect(page.getByText("已撤销，不可调用")).toBeVisible();
+  await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
+  const boundRow = page.locator("tr.is-active-row");
+  await expect(boundRow.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
+  const tableRight = await page
+    .locator(".agent-table-wrap")
+    .evaluate((e) => e.getBoundingClientRect().right);
+  for (const button of await page
+    .locator(".agent-table")
+    .getByRole("button", { name: "查看详情" })
+    .all()) {
+    expect(await button.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(
+      tableRight,
+    );
+  }
+  const create = page.getByRole("button", { name: "新建 Agent" });
+  for (const theme of ["深色", "浅色"]) {
+    await page.getByRole("button", { name: `切换至${theme}模式` }).click();
+    await expect(create).toHaveCSS("background-color", "rgb(23, 107, 77)");
+    await expect(create).toHaveCSS("color", "rgb(255, 255, 255)");
+  }
   await saveScreenshot(page, info, "01-list-revoked.png");
 
   // 2. 点击「查看详情」切到「版本与发布」，验证禁用发布按钮与提示条
@@ -322,6 +346,19 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(
     page.getByText("该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。"),
   ).toBeVisible();
+  await expect(page.locator(".platform-breadcrumb")).toContainText("客服工单助手");
+  const selectedTab = page.getByRole("tab", { selected: true });
+  await selectedTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(selectedTab).toBeFocused();
+  await expect(selectedTab).toContainText("配置");
+  await page.keyboard.press("Home");
+  await expect(selectedTab).toContainText("概览");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: /版本与发布/ }).click();
   await expect(page.getByText("撤销前当前版本")).toBeVisible();
   await saveScreenshot(page, info, "02-detail-revoked.png");

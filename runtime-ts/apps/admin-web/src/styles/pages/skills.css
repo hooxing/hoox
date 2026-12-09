@@ -78,7 +78,10 @@
   gap: 14px;
 }
 
-.form-grid label,
+.form-grid label {
+  display: grid;
+}
+
 .review-actions label {
   display: grid;
   gap: 6px;
@@ -342,7 +345,6 @@
 .empty-state {
   margin: 0;
   padding: 22px;
-  color: var(--ink-secondary);
   font-size: 13px;
   text-align: center;
 }

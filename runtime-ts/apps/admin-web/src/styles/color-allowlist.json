@@ -2,8 +2,6 @@
   "description": "尚未按 DESIGN.md 完成改版的旧页面样式/组件临时豁免清单。每完成一页改版，请立即删除对应条目；自动检查会在条目不再含硬编码颜色时报错提醒清理。",
   "files": [
     "src/branding-settings.tsx",
-    "src/styles/pages/agents.css",
-    "src/styles/pages/models.css",
     "src/styles/pages/platform-control.css",
     "src/styles/pages/user-app.css",
     "src/user-app-settings.tsx"

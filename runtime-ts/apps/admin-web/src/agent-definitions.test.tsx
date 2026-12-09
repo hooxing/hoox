@@ -356,6 +356,11 @@ describe("后台 Agent 管理", () => {
       items: [
         { definition, revision: summary(current) },
         {
+          definition: { ...definition, id: "disabled_agent", status: "disabled" },
+          revision: { ...summary(current), displayName: "已停用助手" },
+        },
+
+        {
           definition: draftDef,
           revision: {
             ...summary(previous),
@@ -377,9 +382,11 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(
-      view.querySelector(".agent-table colgroup col:last-child")?.getAttribute("style"),
-    ).toContain("210px");
+    const disabledRow = [...view.querySelectorAll("tbody tr")].find((row) =>
+      row.textContent?.includes("已停用助手"),
+    );
+    expect(disabledRow?.textContent).toContain("已停用，无法绑定");
+    expect(disabledRow?.textContent).not.toContain("发布后可绑定");
     expect(view.textContent).toContain("用户端使用");
     expect(view.textContent).toContain("查看详情");
     expect(view.textContent).toContain("新版助手");

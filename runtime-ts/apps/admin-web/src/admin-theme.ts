@@ -1,3 +1,4 @@
+import { brandForeground, brandingTokens, contrast } from "@hoox/ui-theme/branding";
 import { theme as antdTheme, type ThemeConfig } from "antd";
 import {
   ADMIN_FONT_BODY,
@@ -35,8 +36,23 @@ export function applyAdminThemeMode(mode: AdminThemeMode): void {
   document.documentElement.style.colorScheme = mode;
 }
 
-export function buildAntdThemeConfig(mode: AdminThemeMode): ThemeConfig {
-  const palette = ADMIN_PALETTES[mode];
+export function adminBrandColors(color: string) {
+  const foreground = brandForeground(color);
+  const hover = brandingTokens(color)["--action-primary-hover"] ?? color;
+  return {
+    colorPrimary: color,
+    colorPrimaryHover: contrast(hover, foreground) >= 4.5 ? hover : color,
+    colorOnPrimary: foreground,
+  };
+}
+
+export function buildAntdThemeConfig(
+  mode: AdminThemeMode,
+  primaryColor: string | null = null,
+): ThemeConfig {
+  const palette = primaryColor
+    ? { ...ADMIN_PALETTES[mode], ...adminBrandColors(primaryColor) }
+    : ADMIN_PALETTES[mode];
   return {
     algorithm: mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {

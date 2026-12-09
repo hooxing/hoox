@@ -11,7 +11,7 @@ import {
 } from "e2b";
 import { mapE2BError } from "./e2b-errors.js";
 import { registerE2BHandleSdk, reusableE2BSdk } from "./e2b-handle-sdk.js";
-import { SandboxRuntimeError, settledOperation } from "./errors.js";
+import { SandboxCreateUnknownError, SandboxRuntimeError, settledOperation } from "./errors.js";
 import type { UncertainLifecycleEvent } from "./lifecycle.js";
 import type {
   CodeOutput,
@@ -191,15 +191,14 @@ export class E2BSandboxGateway implements SandboxGateway {
         throw mapped;
       }
       if (await this.reconcileFailedCreate(requestId, ttlSeconds, effective)) throw mapped;
-      await this.recordUnknownCreate({
-        stage: "create_response",
-        requestId,
-        actualTtlSeconds: ttlSeconds,
-      });
-      throw new SandboxRuntimeError(
-        "UNKNOWN",
+      throw new SandboxCreateUnknownError(
         `创建 E2B Sandbox 的结果未知；最长 TTL 为 ${ttlSeconds} 秒`,
         mapped,
+        await this.recordUnknownCreate({
+          stage: "create_response",
+          requestId,
+          actualTtlSeconds: ttlSeconds,
+        }),
       );
     } finally {
       effective.signal?.removeEventListener("abort", onAbort);
@@ -339,13 +338,16 @@ export class E2BSandboxGateway implements SandboxGateway {
           .then((sandbox) => sandbox.kill(this.connection(control.timeoutMs, control.signal)));
         return true;
       } catch (error) {
-        await this.recordUnknownCreate({
-          stage: "cleanup_after_reconcile",
-          requestId,
-          sandboxId: match.sandboxId,
-          actualTtlSeconds,
-        });
-        throw new SandboxRuntimeError("UNKNOWN", "对账找到 E2B Sandbox，但清理结果未知", error);
+        throw new SandboxCreateUnknownError(
+          "对账找到 E2B Sandbox，但清理结果未知",
+          error,
+          await this.recordUnknownCreate({
+            stage: "cleanup_after_reconcile",
+            requestId,
+            sandboxId: match.sandboxId,
+            actualTtlSeconds,
+          }),
+        );
       }
     }
     return false;
@@ -360,29 +362,34 @@ export class E2BSandboxGateway implements SandboxGateway {
     try {
       await sandbox.kill(this.connection(control.timeoutMs, control.signal));
     } catch (error) {
-      await this.recordUnknownCreate({
-        stage: "cleanup_after_create",
-        requestId,
-        sandboxId: sandbox.sandboxId,
-        actualTtlSeconds,
-      });
-      throw new SandboxRuntimeError("UNKNOWN", "E2B Sandbox 创建后清理失败", error);
+      throw new SandboxCreateUnknownError(
+        "E2B Sandbox 创建后清理失败",
+        error,
+        await this.recordUnknownCreate({
+          stage: "cleanup_after_create",
+          requestId,
+          sandboxId: sandbox.sandboxId,
+          actualTtlSeconds,
+        }),
+      );
     }
   }
 
   private async recordUnknownCreate(
     event: Omit<UncertainLifecycleEvent, "providerKey" | "kind" | "occurredAt">,
-  ): Promise<void> {
+  ): Promise<UncertainLifecycleEvent> {
+    const result: UncertainLifecycleEvent = Object.freeze({
+      providerKey: this.providerKey,
+      kind: "sandbox_create_outcome_unknown",
+      ...event,
+      occurredAt: new Date().toISOString(),
+    });
     try {
-      await this.onUncertainLifecycle?.({
-        providerKey: this.providerKey,
-        kind: "sandbox_create_outcome_unknown",
-        ...event,
-        occurredAt: new Date().toISOString(),
-      });
+      await this.onUncertainLifecycle?.(result);
     } catch {
       // 告警回调不能覆盖主要 UNKNOWN 失败。
     }
+    return result;
   }
 
   private connection(requestTimeoutMs: number, signal?: AbortSignal): E2BSandboxConnectOptions {

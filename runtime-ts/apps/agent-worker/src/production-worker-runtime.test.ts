@@ -1,4 +1,8 @@
-import { SandboxRuntimeError } from "@hoox/sandbox";
+import {
+  SandboxCreateUnknownError,
+  SandboxRuntimeError,
+  type UncertainLifecycleEvent,
+} from "@hoox/sandbox";
 import type { ExecutionPhaseTiming } from "@hoox/domain";
 import type {
   PgClaimedRunDispatch,
@@ -1060,8 +1064,55 @@ describe("生产 Workspace revision 安全下限", () => {
         providerKey: "e2b",
         stage: "cleanup_after_create",
         sandboxId: "sandbox-e2b-prepare-unknown",
+        actualTtlSeconds: 3_600,
+        requestId: expect.stringMatching(/^prepare-/u),
       },
     });
+  });
+
+  it("并发创建分别保留随调用返回的未知结果", async () => {
+    const first = deferred<void>();
+    const [known, unconfirmed] = [
+      {
+        providerKey: "e2b",
+        kind: "sandbox_create_outcome_unknown",
+        stage: "cleanup_after_create",
+        requestId: "request-known",
+        sandboxId: "sandbox-known",
+        actualTtlSeconds: 90,
+        occurredAt: new Date(0).toISOString(),
+      },
+      {
+        providerKey: "e2b",
+        kind: "sandbox_create_outcome_unknown",
+        stage: "create_response",
+        requestId: "request-unconfirmed",
+        actualTtlSeconds: 120,
+        occurredAt: new Date(1).toISOString(),
+      },
+    ] as const satisfies readonly UncertainLifecycleEvent[];
+    const create = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        await first.promise;
+        throw new SandboxCreateUnknownError("创建结果未知", undefined, known);
+      })
+      .mockRejectedValueOnce(new SandboxCreateUnknownError("创建结果未知", undefined, unconfirmed));
+    const registry = new ProviderSandboxSessionRegistry(
+      { providerKey: "e2b", create } as never,
+      "base",
+    );
+    const input = {
+      scope: claim().scope as ExecutionScope,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: false,
+    };
+    const pending = registry.acquire(input);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    const second = await registry.create({ ...input, registryId: "registry-second" });
+    first.resolve();
+    expect(await pending).toEqual({ outcome: "unknown", event: known });
+    expect(second).toEqual({ outcome: "unknown", event: unconfirmed });
   });
 
   it("E2B ResourceFS required 缺少受控物化器时仍在远端 create 前失败关闭", async () => {

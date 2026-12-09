@@ -77,7 +77,7 @@ function AuditTrail({
               查看全部操作审计 →
             </button>
           )}
-          <span className="count">{items.length}</span>
+          <span className="count">{items.length.toLocaleString("zh-CN")}</span>
         </div>
       </div>
       {items.length === 0 ? (
@@ -130,7 +130,9 @@ function Overview({
         ? overview.activeMemory.configuration.displayName
         : "未启用";
   const activeSandboxText =
-    stats.sandboxes.active > 0 ? `${stats.sandboxes.active} 个活跃实例` : "管理路由策略";
+    stats.sandboxes.active > 0
+      ? `${stats.sandboxes.active.toLocaleString("zh-CN")} 个活跃实例`
+      : "管理路由策略";
 
   return (
     <>
@@ -138,7 +140,7 @@ function Overview({
         {cards.map(([label, count]) => (
           <article key={label}>
             <span>{label}</span>
-            <strong>{count}</strong>
+            <strong>{count.toLocaleString("zh-CN")}</strong>
           </article>
         ))}
       </section>

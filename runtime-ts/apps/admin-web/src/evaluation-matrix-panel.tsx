@@ -612,13 +612,13 @@ export function EvaluationMatrixPanel({
                               </dd>
                             </div>
                             <div>
-                              <dt>运行 用量（输入 / 输出 Token）</dt>
+                              <dt>运行用量（输入 / 输出 Token）</dt>
                               <dd className="eval-mono">
                                 {formatUsageTokens(col.metrics.runUsage)}
                               </dd>
                             </div>
                             <div>
-                              <dt>运行 费用</dt>
+                              <dt>运行费用</dt>
                               <dd className="eval-mono">
                                 {formatUsageCosts(col.metrics.runUsage)}
                               </dd>

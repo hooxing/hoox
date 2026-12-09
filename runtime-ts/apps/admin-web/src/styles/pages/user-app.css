@@ -1,3 +1,6 @@
+.branding-settings > form {
+  margin-top: var(--space-4);
+}
 .branding-settings fieldset {
   display: grid;
   gap: 16px;

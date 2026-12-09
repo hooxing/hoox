@@ -104,7 +104,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <MetricCard
             label="Tokens/s"
             value={formatThroughput(usage.outputTokensPerSecond)}
-            note="输出 Token ÷ 模型 生成时长"
+            note="输出 Token ÷ 模型生成时长"
             tone="positive"
           />
           <MetricCard
@@ -267,8 +267,8 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <dt>Tokens/s 与缓存率</dt>
             <dd>
-              Tokens/s 使用聚合输出量除以聚合 模型
-              生成时长；缓存率使用缓存读取除以未缓存输入与缓存读取之和。
+              Tokens/s 使用输出 Token
+              总数除以模型生成总时长；缓存率使用缓存读取除以未缓存输入与缓存读取之和。
             </dd>
           </div>
         </dl>

@@ -99,6 +99,7 @@ export function buildAntdThemeConfig(
         itemSelectedBg: palette.surfaceNavActive,
         itemSelectedColor: palette.inkSidebarActive,
         groupTitleColor: palette.inkSidebarMuted,
+        subMenuItemSelectedColor: palette.inkSidebar,
         subMenuItemBg: "transparent",
       },
       Button: {
@@ -152,6 +153,14 @@ export function buildAntdThemeConfig(
         activeBorderColor: palette.inkPrimary,
         hoverBorderColor: palette.inkSecondary,
       },
+      Checkbox:
+        mode === "dark"
+          ? {
+              colorPrimary: palette.colorBrandPine,
+              colorPrimaryHover: palette.colorBrandPine,
+              colorWhite: palette.colorAccent,
+            }
+          : {},
       Switch: {
         handleBg: palette.surfaceCard,
         colorPrimary: palette.colorBrandPine,

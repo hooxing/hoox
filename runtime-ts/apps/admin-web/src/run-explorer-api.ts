@@ -196,7 +196,7 @@ export interface RunExplorerApiContract {
 function messageFor(status: number): string {
   if (status === 400) return "筛选条件不符合要求，请检查后重试。";
   if (status === 401 || status === 403) return "当前账号没有执行该操作的权限。";
-  if (status === 404) return "运行 不存在或已不可访问。";
+  if (status === 404) return "该运行不存在或已无法访问。";
   return "后台控制服务暂时不可用，请稍后重试。";
 }
 

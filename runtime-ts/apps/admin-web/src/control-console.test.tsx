@@ -764,14 +764,19 @@ describe("统一平台管理导航", () => {
     unmount();
   });
 
-  it("概览驾驶舱展示真实指标，隐藏内部配置和版本信息", async () => {
+  it("概览驾驶舱展示带千分位的指标，隐藏内部配置和版本信息", async () => {
     const api = fixture();
+    vi.mocked(api.overview).mockResolvedValue({
+      ...overview,
+      statistics: { ...overview.statistics, users: { ...overview.statistics.users, total: 1248 } },
+    });
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} initialPath="/overview" />));
     await settle();
     expect(container.querySelectorAll(".platform-statistics article")).toHaveLength(4);
+    expect(container.querySelector(".platform-statistics strong")?.textContent).toBe("1,248");
     expect(container.textContent).not.toContain("Generation");
     expect(container.textContent).not.toContain("部署配置地图");
     expect(container.textContent).not.toContain("MODEL_API_KEY");

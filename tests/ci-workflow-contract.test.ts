@@ -213,19 +213,20 @@ describe("CI 工作流效率契约", () => {
     );
   });
 
-  it("Chromium 文件预览任务先构建依赖、安装浏览器，并运行 18 个既有用例的配置", () => {
+  it("浏览器镜像与 Playwright 版本一致，构建工作区依赖后运行两套浏览器测试", () => {
     const job = ciJob("browser-file-preview");
+    const manifest = JSON.parse(source("package.json")) as {
+      devDependencies: Record<string, string>;
+    };
+    const image = job.match(
+      /image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[a-f0-9]{64}$/mu,
+    );
+    expect(image?.[1]).toBe(manifest.devDependencies["@playwright/test"]);
     const buildCommand = 'pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build';
     expect(job).toContain(buildCommand);
-    expect(job.indexOf(buildCommand)).toBeLessThan(
-      job.indexOf("pnpm exec playwright install --with-deps chromium"),
-    );
-    expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
-      job.indexOf("run: pnpm test:web:file-preview"),
-    );
-    expect(job.indexOf("pnpm exec playwright install --with-deps chromium")).toBeLessThan(
-      job.indexOf("run: pnpm test:admin-web:browser"),
-    );
+    for (const command of ["run: pnpm test:web:file-preview", "run: pnpm test:admin-web:browser"]) {
+      expect(job.indexOf(command)).toBeGreaterThan(job.indexOf(buildCommand));
+    }
     const config = source("playwright.file-preview.config.ts");
     expect(config).toContain("reuseExistingServer: false");
     expect(config).not.toContain("reuseExistingServer: true");

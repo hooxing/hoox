@@ -475,6 +475,11 @@
   padding: 28px var(--space-8) 64px;
 }
 
+.platform-content:has(.agent-page-wide, .models-stage) {
+  width: 100%;
+  max-width: var(--content-max);
+}
+
 /* ── 权限检查、未登录与首次初始化页面 ── */
 .admin-login-required {
   display: grid;

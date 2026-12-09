@@ -580,13 +580,13 @@
 .agent-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: 18px;
 }
 
 .agent-kpi-card {
   display: flex;
   flex-direction: column;
-  padding: var(--space-6);
+  padding: 22px 24px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-card);
@@ -594,13 +594,13 @@
 }
 
 .agent-kpi-label {
-  margin-bottom: 6px;
+  margin-bottom: 0;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
 }
 
 .agent-kpi-val {
-  margin-block: 12px;
+  margin-block: 10px;
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
   color: var(--ink-primary);
@@ -608,17 +608,9 @@
   line-height: 1.15;
 }
 
-.agent-kpi-val.is-danger {
-  color: var(--status-error-text);
-}
-
-.agent-kpi-val.is-warn {
-  color: var(--status-warning-text);
-}
-
 .agent-kpi-meta {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-hairline);
   color: var(--text-tertiary);
   font-size: var(--text-xs);
@@ -628,7 +620,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
   align-items: start;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
 .agent-kv-grid {

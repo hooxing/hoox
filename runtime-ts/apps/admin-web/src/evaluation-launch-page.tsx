@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationRedesignResponse } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Tag, Typography } from "antd";
@@ -70,10 +71,12 @@ function SessionLaunchPage(
   const guard = useEvaluationOperationGuard(session, props.sessionToken);
   if (guard.revoked || props.contentAccess === false) {
     return (
-      <div className="admin-page eval-redesign-page">
-        <div>
-          <Button onClick={props.onBack}>返回评测集列表</Button>
-        </div>
+      <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+        <WorkspacePageHead
+          title="发起评测运行"
+          description="选择评测集与目标版本。"
+          parent={{ label: "评测集", onBack: props.onBack }}
+        />
         <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />
       </div>
     );
@@ -328,25 +331,28 @@ function EvaluationLaunchForm({
   }, [preview]);
 
   return (
-    <div className="admin-page eval-redesign-page">
-      <div className="eval-redesign-breadcrumb">
-        <Button size="small" onClick={onBack}>
-          ← 返回
-        </Button>
-        <Typography.Text type="secondary">发起评测运行</Typography.Text>
-      </div>
-
-      <div className="eval-redesign-head">
-        <div>
-          <Typography.Title level={1} style={{ margin: 0 }}>
-            发起评测运行
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            选择评测集，对比最多 6 个 Agent 版本的表现。
-          </Typography.Text>
-        </div>
-      </div>
-
+    <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+      <WorkspacePageHead
+        title="发起评测运行"
+        description="选择评测集，对比最多 6 个 Agent 版本的表现。"
+        parent={{ label: initialSuiteId ? (suiteDetail?.name ?? "评测集详情") : "评测集", onBack }}
+        actions={
+          <Button
+            type="primary"
+            loading={launchMutation.isPending}
+            disabled={
+              !canLaunchEvaluationSuite(suiteDetail) ||
+              targets.length === 0 ||
+              Boolean(launchedResult)
+            }
+            onClick={() => launchMutation.mutate()}
+          >
+            {launchedResult
+              ? "已发起，正在进入结果矩阵…"
+              : `发起评测运行（${targets.length} 个目标）`}
+          </Button>
+        }
+      />
       {launchedResult && (
         <Alert
           type="success"
@@ -365,7 +371,6 @@ function EvaluationLaunchForm({
           }
           action={
             <Button
-              type="primary"
               onClick={() => {
                 if (
                   !guard.isCurrent() ||
@@ -673,34 +678,12 @@ function EvaluationLaunchForm({
           <Alert
             type="warning"
             showIcon
-            title="真实执行与副作用提示"
-            description="评测将在发起人的个人租户中真实调用模型与工具（不读取 Playground Mock）。工具调用可能产生真实外部副作用，请确认已对接隔离环境，切勿将个人租户视为外部副作用隔离保证。"
+            title="评测会真的调用模型和工具，可能产生费用或改动外部数据。"
           />
 
           {launchMutation.isError && conflictVersion === undefined && (
             <Alert type="error" showIcon title={launchMutation.error.message} />
           )}
-
-          <Space orientation="vertical" style={{ width: "100%" }} size={8}>
-            <Button
-              type="primary"
-              block
-              loading={launchMutation.isPending}
-              disabled={
-                !canLaunchEvaluationSuite(suiteDetail) ||
-                targets.length === 0 ||
-                Boolean(launchedResult)
-              }
-              onClick={() => launchMutation.mutate()}
-            >
-              {launchedResult
-                ? "已发起，正在进入结果矩阵…"
-                : `发起评测运行（${targets.length} 个目标）`}
-            </Button>
-            <Button block onClick={onBack}>
-              取消并返回
-            </Button>
-          </Space>
         </aside>
       </div>
     </div>

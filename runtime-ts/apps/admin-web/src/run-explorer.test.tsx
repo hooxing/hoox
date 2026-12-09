@@ -186,7 +186,9 @@ describe("运行记录列表", () => {
     await settle();
 
     const row = container.querySelector("tbody tr");
-    expect(row?.querySelector('[title="run_1"]')).not.toBeNull();
+    expect(row?.querySelector('[aria-label="复制运行 ID"]')?.getAttribute("title")).toBe("run_1");
+    expect(row?.querySelector("time")?.textContent).not.toContain(":");
+    expect(row?.querySelector("time")?.title).toContain(":");
     expect(row?.textContent).toContain("失败");
     expect(row?.textContent).toContain("12.0 s");
     expect(row?.textContent).toContain("2,000 / 300");

@@ -43,30 +43,6 @@
   box-shadow: var(--shadow-card);
 }
 
-.create-panel summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 66px;
-  padding: 13px 18px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.create-panel summary::-webkit-details-marker {
-  display: none;
-}
-
-.create-panel summary > span:last-child {
-  color: var(--ink-secondary);
-  font-size: 25px;
-  transition: transform 160ms ease;
-}
-
-.create-panel[open] summary > span:last-child {
-  transform: rotate(45deg);
-}
-
 .create-form {
   border-top: 1px solid var(--border-hairline);
   padding: 20px;
@@ -419,7 +395,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
   gap: 20px;
-  background: var(--surface-subtle);
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 
 .summary-description p,
@@ -657,12 +635,7 @@
 .skill-page .files-card {
   overflow-x: auto;
 }
-.skill-page .create-panel summary strong {
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  padding: 9px 18px;
-}
+
 .skill-page .metadata-card summary {
   cursor: pointer;
   font-weight: 600;
@@ -671,11 +644,33 @@
   margin-bottom: 16px;
 }
 .skill-page .submission .status {
-  justify-self: start;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
 }
 .skill-page :is(.metadata-card, .files-card, .entrypoint-card, .action-panel) {
   border: 0;
   border-top: 1px solid var(--border-hairline);
   border-radius: 0;
   padding: 20px 0 0;
+}
+
+.skill-page .create-panel {
+  margin: 0;
+}
+.skill-page .create-panel > h2 {
+  margin: 0;
+  padding: 20px 24px;
+  font-size: var(--text-md);
+}
+.skill-page .file-button {
+  border-radius: var(--radius-pill);
+  color: var(--ink-body);
+  background: var(--surface-card);
+}
+.skill-page .file-button:focus-within {
+  outline: 2px solid var(--focus-outline);
+}
+.skill-access {
+  margin: 0;
 }

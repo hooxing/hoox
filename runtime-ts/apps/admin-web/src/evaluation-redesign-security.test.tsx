@@ -230,7 +230,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       );
       await settle();
       expect(button(host, "从真实对话导入").disabled).toBe(true);
-      expect(host.textContent).toContain("正在确认真实对话导入权限");
+      expect(button(host, "从真实对话导入").title).toContain("正在确认真实对话导入权限");
 
       resolveAccess({ contentAccess: false });
       await settle();
@@ -678,7 +678,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
     );
     await settle();
     expect(detailView.textContent).toContain("只读脱敏视图");
-    expect(detailView.textContent).not.toContain("编辑评测集与评审配置");
+    expect(detailView.textContent).not.toContain("编辑评测集");
     expect(detailView.textContent).not.toContain("发起运行");
 
     act(() => button(detailView, "取消批次").click());

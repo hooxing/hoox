@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { AdminAgentDefinitionList } from "@hoox/protocol";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
@@ -90,15 +91,25 @@ function PlaygroundWorkspace({
   }
 
   return (
-    <div className="admin-page playground-page">
-      <header className="admin-page-head">
-        <div>
-          <h1>Playground</h1>
-          <p className="admin-head-meta">选择 Agent 版本，在个人空间试聊并查看执行轨迹。</p>
-        </div>
-      </header>
+    <div className="admin-page agent-page-wide workspace-page playground-page">
+      <WorkspacePageHead
+        title="Playground"
+        description="选择 Agent 版本，在个人空间试聊并查看执行轨迹。"
+        actions={
+          <Button
+            type="primary"
+            htmlType="submit"
+            form="playground-run"
+            loading={busy}
+            disabled={!ready}
+          >
+            发起运行
+          </Button>
+        }
+      />
       <div className="playground-workspace">
         <form
+          id="playground-run"
           className="admin-card playground-form"
           onSubmit={(event) => void submit(event)}
           onChange={() => {
@@ -194,9 +205,6 @@ function PlaygroundWorkspace({
             <Alert type="error" showIcon title="Mock 配置必须是有效的 JSON 对象。" />
           )}
           {error && <Alert type="error" showIcon title={error} />}
-          <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
-            发起运行
-          </Button>
         </form>
         <aside className="playground-trace" aria-label="执行轨迹">
           {accepted ? (

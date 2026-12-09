@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -35,7 +36,7 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
-import { formatTimestamp } from "./format-time.js";
+import { formatCalendarDate, formatTimestamp } from "./format-time.js";
 
 export interface EvaluationAgentContext {
   readonly definitionId: string;
@@ -203,28 +204,28 @@ function SessionSuitesPage({
     : undefined;
 
   return (
-    <div className="admin-page eval-redesign-page">
-      <div className="eval-redesign-head">
-        <div>
-          <Typography.Title level={1} id="eval-suites-title" tabIndex={-1} style={{ margin: 0 }}>
-            评测集
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            多个 Agent 可共用一套用例，运行结果按版本保存。
-          </Typography.Text>
-        </div>
-        <Space wrap>
-          {canCreate && (
-            <>
-              <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
-              <Button type="primary" onClick={() => setCreateOpen(true)}>
-                新建评测集
-              </Button>
-            </>
-          )}
-        </Space>
-      </div>
-
+    <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+      <WorkspacePageHead
+        title="评测集"
+        titleId="eval-suites-title"
+        description={
+          <>
+            本页 {items.length} 个评测集 · 活跃 {activeCount} 个 · 共 {totalCaseCount} 条用例
+          </>
+        }
+        actions={
+          <Space wrap>
+            {canCreate && (
+              <>
+                <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
+                <Button type="primary" onClick={() => setCreateOpen(true)}>
+                  新建评测集
+                </Button>
+              </>
+            )}
+          </Space>
+        }
+      />
       {contextAgent && (
         <section className="eval-context-strip" aria-label="来源 Agent 上下文">
           <div className="eval-context-strip-copy">
@@ -270,14 +271,6 @@ function SessionSuitesPage({
           title={notice}
         />
       )}
-
-      <section className="eval-redesign-stats" aria-label="评测集概览">
-        <span className="eval-redesign-stat-label">本页评测集</span>
-        <strong className="eval-redesign-stat-value">{items.length}</strong>
-        <span className="eval-redesign-stat-sub">
-          活跃 {activeCount} 个 · 共 {totalCaseCount} 条用例
-        </span>
-      </section>
 
       <section className="eval-redesign-panel">
         <div className="eval-redesign-toolbar">
@@ -348,7 +341,7 @@ function SessionSuitesPage({
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
-            <table className="eval-redesign-table">
+            <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
                   <th>评测集</th>
@@ -438,7 +431,9 @@ function SessionSuitesPage({
                           <Typography.Text type="secondary">尚无运行记录</Typography.Text>
                         )}
                       </td>
-                      <td className="eval-mono">{formatTimestamp(suite.updatedAt)}</td>
+                      <td title={formatTimestamp(suite.updatedAt)}>
+                        {formatCalendarDate(suite.updatedAt)}
+                      </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           <Button
@@ -484,7 +479,7 @@ function SessionSuitesPage({
                               size="small"
                               aria-label={`更多操作：${suite.name}`}
                             >
-                              更多
+                              ⋯
                             </Button>
                           </Dropdown>
                         </Space>

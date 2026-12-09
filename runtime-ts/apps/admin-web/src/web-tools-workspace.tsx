@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   type SaveWebToolsConfiguration,
   WEB_DEFAULT_RESULT_COUNT,
@@ -105,8 +106,8 @@ function formatProviderRouteHint(
   }
   if (keyDraft.input.trim() !== "") {
     return savedConfigured
-      ? `将替换为新输入的 ${name} 密钥，点击下方「保存并生效」后生效。`
-      : `已填入 ${name} 密钥，点击下方「保存并生效」后启用。`;
+      ? `将替换为新输入的 ${name} 密钥，点击页头「保存并生效」后生效。`
+      : `已填入 ${name} 密钥，点击页头「保存并生效」后启用。`;
   }
   if (savedConfigured) {
     return role === "search"
@@ -729,45 +730,45 @@ export function WebToolsWorkspace({
 
   return (
     <main className="wt-page">
-      <div className="admin-page wt-stage" ref={stageRef}>
-        <header className="admin-page-head">
-          <div>
-            <h1>网页工具</h1>
-            <p className="admin-head-meta">配置 Agent 的网页搜索与正文抓取服务，保存后立即生效。</p>
-          </div>
-          <div className="admin-head-actions">
-            {" "}
-            <button
-              type="button"
-              className="admin-btn admin-btn-outline"
-              disabled={refreshing || saving || !hasReadApi}
-              onClick={() => void handleRefresh()}
-            >
-              {refreshing ? <LoaderIcon /> : <RefreshIcon />}
-              <span>刷新</span>
-            </button>
-            {isDirty && (
+      <div className="admin-page agent-page-wide workspace-page wt-stage" ref={stageRef}>
+        <WorkspacePageHead
+          title="网页工具"
+          description="配置 Agent 的网页搜索与正文抓取服务，保存后立即生效。"
+          actions={
+            <>
+              {" "}
               <button
                 type="button"
                 className="admin-btn admin-btn-outline"
-                disabled={saving}
-                onClick={handleReset}
+                disabled={refreshing || saving || !hasReadApi}
+                onClick={() => void handleRefresh()}
               >
-                还原更改
+                {refreshing ? <LoaderIcon /> : <RefreshIcon />}
+                <span>刷新</span>
               </button>
-            )}
-            {draft && serverConfig && hasReadApi && (
-              <button
-                type="submit"
-                form="web-tool-config"
-                className="admin-btn admin-btn-primary"
-                disabled={saving}
-              >
-                {saving ? "正在保存…" : "保存并生效"}
-              </button>
-            )}
-          </div>
-        </header>
+              {isDirty && (
+                <button
+                  type="button"
+                  className="admin-btn admin-btn-outline"
+                  disabled={saving}
+                  onClick={handleReset}
+                >
+                  还原更改
+                </button>
+              )}
+              {draft && serverConfig && hasReadApi && (
+                <button
+                  type="submit"
+                  form="web-tool-config"
+                  className="admin-btn admin-btn-primary"
+                  disabled={saving}
+                >
+                  {saving ? "正在保存…" : "保存并生效"}
+                </button>
+              )}
+            </>
+          }
+        />
 
         {!hasReadApi || (configQuery.isError && serverConfig === undefined) ? (
           isForbidden ? (
@@ -1433,7 +1434,7 @@ export function WebToolsWorkspace({
                                   {testResult.ok ? (
                                     testResult.usedUnsavedKey && (
                                       <p>
-                                        验证的是当前输入框中的密钥，请点击下方「保存并生效」持久化。
+                                        验证的是当前输入框中的密钥，请点击页头「保存并生效」持久化。
                                       </p>
                                     )
                                   ) : (

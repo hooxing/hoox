@@ -64,3 +64,14 @@
 .tool-advanced[open] summary {
   margin-bottom: 16px;
 }
+
+.external-form-page .tool-form-fields {
+  max-width: 640px;
+}
+.external-form-page .tool-form-fields small {
+  color: var(--ink-secondary);
+}
+
+.external-form-page > .ant-card {
+  width: min(690px, 100%);
+}

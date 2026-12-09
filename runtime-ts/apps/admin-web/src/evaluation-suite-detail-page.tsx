@@ -1,6 +1,7 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs } from "antd";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
 import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
@@ -154,10 +155,12 @@ function SessionSuiteDetail({
 
   if (accessRevoked || rejected) {
     return (
-      <div className="admin-page eval-redesign-page">
-        <div>
-          <Button onClick={onBack}>返回评测集列表</Button>
-        </div>
+      <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+        <WorkspacePageHead
+          title="评测集详情"
+          description="查看用例和结果矩阵。"
+          parent={{ label: "评测集", onBack }}
+        />
         <Alert
           type="error"
           showIcon
@@ -170,10 +173,12 @@ function SessionSuiteDetail({
 
   if (suiteQuery.isError) {
     return (
-      <div className="admin-page eval-redesign-page">
-        <div>
-          <Button onClick={onBack}>返回评测集列表</Button>
-        </div>
+      <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+        <WorkspacePageHead
+          title="评测集详情"
+          description="查看用例和结果矩阵。"
+          parent={{ label: "评测集", onBack }}
+        />
         <Alert
           type="error"
           showIcon
@@ -186,7 +191,7 @@ function SessionSuiteDetail({
 
   if (!confirmed) {
     return (
-      <div className="admin-page eval-redesign-page">
+      <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <div className="eval-redesign-state">
           <Spin aria-label="正在确认评测集权限与元数据" />
         </div>
@@ -207,16 +212,66 @@ function SessionSuiteDetail({
     : undefined;
 
   return (
-    <div className="admin-page eval-redesign-page">
-      <div className="eval-redesign-breadcrumb">
-        <Button size="small" onClick={onBack}>
-          ← 返回评测集列表
-        </Button>
-        <Typography.Text type="secondary" className="eval-mono">
-          {suite.suiteId}
-        </Typography.Text>
-      </div>
-
+    <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
+      <WorkspacePageHead
+        title={suite.name}
+        parent={{ label: "评测集", onBack }}
+        description={
+          <>
+            {suite.description && <>{suite.description} · </>}v{suite.contentVersion} ·{" "}
+            {suite.status === "active" ? "活跃" : "已归档"} · {suite.caseCount} 条用例
+            {suite.contentAccess && (
+              <>
+                {" "}
+                · 评审模型：
+                {suite.reviewer ? (
+                  <span title={`评分标准：${suite.reviewer.rubric}`}>
+                    {suite.reviewer.model.providerKey} / {suite.reviewer.model.modelId}（版本{" "}
+                    {suite.reviewer.model.providerRevision}）
+                  </span>
+                ) : (
+                  "未配置"
+                )}
+              </>
+            )}
+            {sharedAgentIds.length > 0 && (
+              <>
+                {" "}
+                · {sharedAgentIds.length} 个 Agent 共用：
+                {sharedAgentIds.map((id, index) => (
+                  <span key={id}>
+                    {index > 0 && "、"}
+                    {onOpenAgent ? (
+                      <button type="button" className="text-button" onClick={() => onOpenAgent(id)}>
+                        {agentNameById.get(id) ?? id}
+                      </button>
+                    ) : (
+                      (agentNameById.get(id) ?? id)
+                    )}
+                  </span>
+                ))}
+              </>
+            )}
+          </>
+        }
+        actions={
+          <Space wrap>
+            {suite.permissions.canWrite && suite.status === "active" && (
+              <Button onClick={() => setEditMetaOpen(true)}>编辑评测集</Button>
+            )}
+            {suite.permissions.canLaunch && suite.status === "active" && (
+              <Button
+                type="primary"
+                disabled={suite.caseCount === 0}
+                title={suite.caseCount === 0 ? "请先添加至少 1 条用例后再发起运行" : undefined}
+                onClick={() => onOpenLaunch(suite.suiteId)}
+              >
+                发起运行
+              </Button>
+            )}
+          </Space>
+        }
+      />
       {contextAgent && (
         <section className="eval-context-strip" aria-label="来源 Agent 上下文">
           <div className="eval-context-strip-copy">
@@ -241,60 +296,6 @@ function SessionSuiteDetail({
         </section>
       )}
 
-      <div className="eval-redesign-head">
-        <div>
-          <div className="eval-redesign-suite-title">
-            <Typography.Title level={1} style={{ margin: 0 }}>
-              {suite.name}
-            </Typography.Title>
-            <Tag className="eval-mono">v{suite.contentVersion}</Tag>
-            <Tag>{suite.status === "active" ? "活跃" : "已归档"}</Tag>
-            <Tag>{suite.caseCount} 条用例</Tag>
-            {sharedAgentIds.length > 0 && <Tag>{sharedAgentIds.length} 个 Agent 共用</Tag>}
-          </div>
-          {suite.description && (
-            <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-              {suite.description}
-            </Typography.Paragraph>
-          )}
-          {sharedAgentIds.length > 0 && (
-            <Space wrap size={6} style={{ marginTop: 8 }}>
-              <Typography.Text type="secondary">共用过的 Agent：</Typography.Text>
-              {sharedAgentIds.map((id) =>
-                onOpenAgent ? (
-                  <Button
-                    key={id}
-                    size="small"
-                    type="link"
-                    style={{ padding: 0, height: "auto" }}
-                    onClick={() => onOpenAgent(id)}
-                  >
-                    {agentNameById.get(id) ?? id}
-                  </Button>
-                ) : (
-                  <Tag key={id}>{agentNameById.get(id) ?? id}</Tag>
-                ),
-              )}
-            </Space>
-          )}
-        </div>
-        <Space wrap>
-          {suite.permissions.canWrite && suite.status === "active" && (
-            <Button onClick={() => setEditMetaOpen(true)}>编辑评测集与评审配置</Button>
-          )}
-          {suite.permissions.canLaunch && suite.status === "active" && (
-            <Button
-              type={activeTab === "runs" ? "primary" : "default"}
-              disabled={suite.caseCount === 0}
-              title={suite.caseCount === 0 ? "请先添加至少 1 条用例后再发起运行" : undefined}
-              onClick={() => onOpenLaunch(suite.suiteId)}
-            >
-              发起运行
-            </Button>
-          )}
-        </Space>
-      </div>
-
       {metaNotice && (
         <Alert
           type="success"
@@ -312,27 +313,6 @@ function SessionSuiteDetail({
           title="只读脱敏视图（无 run_content.read 权限）"
           description="可查看评测集结构、结果矩阵、断言判定状态与事件骨架；用例正文、导入来源、附件内容与模型评审理由已由服务端按角色脱敏。"
         />
-      )}
-
-      {suite.contentAccess && (
-        <section className="eval-redesign-config-strip" aria-label="默认评审配置">
-          <Space wrap size={16}>
-            <span>
-              <Typography.Text type="secondary">默认评审模型：</Typography.Text>
-              <strong className="eval-mono">
-                {suite.reviewer
-                  ? `${suite.reviewer.model.providerKey} · ${suite.reviewer.model.modelId} (rev ${suite.reviewer.model.providerRevision})`
-                  : "未配置（仅执行确定性断言）"}
-              </strong>
-            </span>
-            {suite.reviewer && (
-              <span>
-                <Typography.Text type="secondary">评分标准：</Typography.Text>
-                <span>{suite.reviewer.rubric}</span>
-              </span>
-            )}
-          </Space>
-        </section>
       )}
 
       <Tabs

@@ -43,40 +43,9 @@
   white-space: nowrap;
 }
 
-.run-table th,
-.run-table td {
-  border-bottom: 1px solid var(--border-hairline);
-  padding: 9px 10px;
-  text-align: left;
-  background: var(--surface-card);
-}
-
 .run-table td {
   height: 56px;
 }
-.run-table th {
-  font-size: 12px;
-  color: var(--ink-secondary);
-  font-weight: 600;
-  background: var(--surface-subtle);
-}
-
-.run-table th:last-child,
-.run-table td.run-table-actions {
-  position: sticky;
-  right: 0;
-  z-index: 3;
-  background: var(--surface-card);
-  background-clip: padding-box;
-  border-left: 1px solid var(--border-hairline);
-  box-shadow: var(--shadow-card);
-}
-
-.run-table th:last-child {
-  z-index: 4;
-  background: var(--surface-subtle);
-}
-
 .run-table code,
 .run-detail code {
   font-size: 12px;
@@ -394,7 +363,7 @@
 }
 
 .run-filters-card {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .run-filters-main {
@@ -402,7 +371,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 12px 0;
+  padding: 0;
 }
 
 .run-filters-main input,
@@ -547,18 +516,6 @@
 }
 .run-view-btn:hover {
   background: var(--surface-hover);
-}
-
-.run-table-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 0 26px 8px;
-  padding: 10px 4px 2px;
-  font-size: 12px;
-  color: var(--ink-subtle);
 }
 
 /* 运行详情页头、归属条、错误摘要卡、规整 6 卡 KPI */
@@ -941,4 +898,52 @@
 
 .run-detail .boundary-note {
   color: var(--ink-secondary);
+}
+
+.run-info {
+  padding: 0 2px;
+  border: 0;
+  color: var(--ink-secondary);
+  background: transparent;
+  cursor: help;
+}
+.run-detail .run-detail-subline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-right: 8px;
+}
+.run-detail-body > .run-identity-strip,
+.run-detail-body > .run-feedback-card {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.run-detail-body .run-detail-metrics,
+.run-detail-body .run-timeline,
+.run-detail-body .trajectory-debugger,
+.run-detail-body .boundary-note {
+  padding-inline: 0;
+  margin-inline: 0;
+}
+.run-detail-body .run-kpi-card {
+  padding: 0;
+  border: 0;
+  justify-items: start;
+}
+.run-detail-body .run-status {
+  width: fit-content;
+  justify-self: start;
+}
+.run-table-actions-inner .text-button {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  text-decoration: none;
+}
+.playground-trace .run-detail .workspace-page-head h1 {
+  font-size: var(--text-md);
 }

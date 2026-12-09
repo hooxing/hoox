@@ -6,7 +6,7 @@ import { act, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
-import { AgentDefinitionsPage } from "./agent-definitions.js";
+import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
@@ -639,7 +639,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("工具缺失预警");
     expect(root.textContent).toContain("refund");
     expect(root.textContent).toContain("暂无历史可比样本");
-    expect(root.textContent).toContain("隔离环境");
+    expect(root.textContent).toContain("评测会真的调用模型和工具，可能产生费用或改动外部数据。");
     expect(root.textContent).not.toContain("重复运行次数");
     expect(root.textContent).not.toContain("k = 1");
     expect(root.textContent).not.toContain("覆盖为：");
@@ -693,7 +693,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       try {
         const root = render(
           <QueryClientProvider client={client}>
-            <Route />
+            <AgentBreadcrumbTarget.Provider value={document.body}>
+              <Route />
+            </AgentBreadcrumbTarget.Provider>
           </QueryClientProvider>,
         );
         await settle();
@@ -728,7 +730,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           expect(root.textContent).toContain("会话失效或权限已变化");
           expect(root.textContent).not.toContain("工具缺失预警");
         } else {
-          act(() => button(root, "取消并返回").click());
+          act(() => button(document.body, "退款回归").click());
           expect(root.textContent).toContain("已离开发起页");
         }
 
@@ -1132,7 +1134,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    act(() => button(root, "编辑评测集与评审配置").click());
+    act(() => button(root, "编辑评测集").click());
     await settle();
     const nameInput = document.body.querySelector<HTMLInputElement>(
       '[aria-label="编辑评测集名称"]',

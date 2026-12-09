@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type {
   AdminExternalToolBatchDto,
   AdminMcpDraftDto,
@@ -69,21 +70,19 @@ export function ExternalToolsPage({
       />
     );
   return (
-    <div className="admin-page external-page">
-      <div className="admin-page-head">
-        <div>
-          <h1>外部工具</h1>
-          <Typography.Text type="secondary">
-            注册 MCP 服务并检查连接，发布后即可供 Agent 使用。
-          </Typography.Text>
-        </div>
-        <Space wrap>
-          <Link to="/external-tools/http-preview">HTTP 工具预览</Link>
-          <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
-            新建 MCP 草稿
-          </Button>
-        </Space>
-      </div>
+    <div className="admin-page agent-page-wide workspace-page external-page">
+      <WorkspacePageHead
+        title="外部工具"
+        description="注册 MCP 服务并检查连接，发布后即可供 Agent 使用。"
+        actions={
+          <>
+            <Link to="/external-tools/http-preview">HTTP 工具预览</Link>
+            <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
+              新建 MCP 草稿
+            </Button>
+          </>
+        }
+      />
       <Card title="MCP 草稿">
         {query.data.drafts.length === 0 ? (
           <Typography.Text type="secondary">尚未注册 MCP Server。</Typography.Text>
@@ -155,18 +154,33 @@ function DraftPanel({
     });
   }
   return (
-    <div className="admin-page external-page">
-      <div className="admin-page-head">
-        <div>
-          <h1>{draft.displayName}</h1>
-          <Typography.Text type="secondary">
-            {draft.serverName} · 草稿修订 {draft.generation}
-          </Typography.Text>
-        </div>
-        <Button onClick={back} disabled={action.pending}>
-          返回列表
-        </Button>
-      </div>
+    <div className="admin-page agent-page-wide workspace-page external-page">
+      <WorkspacePageHead
+        title={draft.displayName}
+        description={`${draft.serverName} · 草稿修订 ${draft.generation}`}
+        parent={{ label: "外部工具", onBack: back, disabled: action.pending }}
+        actions={
+          <Button
+            type="primary"
+            disabled={
+              action.pending ||
+              !!credentialEdit ||
+              !report?.publishable ||
+              report.draftId !== draft.draftId ||
+              report.generation !== draft.generation
+            }
+            onClick={() =>
+              void action.run(async () => {
+                await api.publishMcpDraft(draft.draftId, generation);
+                await refresh();
+                back();
+              })
+            }
+          >
+            发布整批工具
+          </Button>
+        }
+      />
       <Card
         title="连接设置"
         extra={
@@ -262,25 +276,6 @@ function DraftPanel({
               }}
             >
               探测草稿
-            </Button>
-            <Button
-              type="primary"
-              disabled={
-                action.pending ||
-                !!credentialEdit ||
-                !report?.publishable ||
-                report.draftId !== draft.draftId ||
-                report.generation !== draft.generation
-              }
-              onClick={() =>
-                void action.run(async () => {
-                  await api.publishMcpDraft(draft.draftId, generation);
-                  await refresh();
-                  back();
-                })
-              }
-            >
-              发布整批工具
             </Button>
           </Space>
           {report && (

@@ -718,7 +718,7 @@ export function EvaluationCasesPanel({
           title={`版本冲突：评测集已更新至 v${versionConflict.currentContentVersion}`}
           description="您未提交的表格编辑已保留，不会自动覆盖服务端新版本。请先拉取最新版本核对，再重新保存。"
           action={
-            <Button size="small" type="primary" onClick={() => void refreshLatestAfterConflict()}>
+            <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
               拉取最新版本并保留草稿
             </Button>
           }
@@ -741,7 +741,7 @@ export function EvaluationCasesPanel({
             {dirtyCount > 0 && (
               <>
                 <Tag color="warning">未保存变更 {dirtyCount} 项</Tag>
-                <Button type="primary" loading={saveMutation.isPending} onClick={submitChanges}>
+                <Button loading={saveMutation.isPending} onClick={submitChanges}>
                   保存变更
                 </Button>
                 <Button
@@ -770,6 +770,15 @@ export function EvaluationCasesPanel({
                   {canEdit && (
                     <>
                       <Button
+                        title={
+                          canImportFromThread
+                            ? undefined
+                            : importAccessQuery.isError
+                              ? "正文访问权限校验失败，已禁用从真实对话导入。"
+                              : importAccessQuery.isPending
+                                ? "正在确认真实对话导入权限…"
+                                : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"
+                        }
                         disabled={!canImportFromThread}
                         onClick={() => setThreadImportOpen(true)}
                       >
@@ -792,24 +801,12 @@ export function EvaluationCasesPanel({
               </details>
             )}
             {canEdit && (
-              <Button type={dirtyCount === 0 ? "primary" : "default"} onClick={addNewRow}>
+              <Button type="default" onClick={addNewRow}>
                 + 新增用例
               </Button>
             )}
           </Space>
         </div>
-
-        {canEdit && !canImportFromThread && (
-          <div className="eval-redesign-matrix-hint">
-            <span>
-              {importAccessQuery.isError
-                ? "正文访问权限校验失败，已禁用从真实对话导入。"
-                : importAccessQuery.isPending
-                  ? "正在确认真实对话导入权限…"
-                  : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"}
-            </span>
-          </div>
-        )}
 
         {casesQuery.isError && !authRejected ? (
           <div className="eval-redesign-state">
@@ -843,7 +840,7 @@ export function EvaluationCasesPanel({
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
-            <table className="eval-redesign-table">
+            <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
                   <th style={{ width: 220 }}>用例名称</th>

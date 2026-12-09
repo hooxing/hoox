@@ -11,28 +11,6 @@
   min-width: 0;
 }
 
-.start-hero {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.start-hero h1 {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: var(--weight-semibold);
-  line-height: 1.3;
-}
-
-.start-hero p {
-  margin: 6px 0 0;
-  color: var(--ink-secondary);
-  font-size: 14px;
-}
-
 .start-progress-pill {
   display: grid;
   gap: 8px;

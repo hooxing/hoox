@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   AppstoreAddOutlined,
   AuditOutlined,
@@ -241,12 +242,11 @@ function SubmissionList({
             >
               <span className="submission-title">{submission.displayName}</span>
               <span className="submission-key">
-                {submission.canonicalKey} · {resolveSkillSubmissionVersionLabel(submission)}
+                {resolveSkillSubmissionVersionLabel(submission)}
               </span>
               <span className={`status status-${submission.status}`}>
                 {statusLabels[submission.status]}
               </span>
-              <time>{formatDate(submission.updatedAt)}</time>
             </button>
           ))}
         </div>
@@ -387,15 +387,8 @@ function CreateSubmissionForm({
   };
 
   return (
-    <details className="create-panel" open={replacing === undefined ? undefined : true}>
-      <summary>
-        <span>
-          <strong>
-            {replacing === undefined ? "上传技能包" : `上传更新：${replacing.displayName}`}
-          </strong>
-        </span>
-        <span aria-hidden="true">＋</span>
-      </summary>
+    <section className="create-panel" aria-label="上传技能包">
+      <h2>{replacing ? `上传更新：${replacing.displayName}` : "技能包信息"}</h2>
       <form className="create-form" onSubmit={(event) => void submit(event)}>
         <div className="form-grid">
           <label>
@@ -517,7 +510,7 @@ function CreateSubmissionForm({
           )}
         </fieldset>
         <div className="form-actions">
-          <button type="submit" className="primary-button" disabled={submitting}>
+          <button type="submit" className="quiet-button" disabled={submitting}>
             {submitting ? "正在上传并校验…" : "上传并预览"}
           </button>
           {replacing !== undefined && (
@@ -532,7 +525,7 @@ function CreateSubmissionForm({
           )}
         </div>
       </form>
-    </details>
+    </section>
   );
 }
 
@@ -571,7 +564,7 @@ function StatusActions({
               ? "发布后，用户可以安装此包。"
               : "已发布内容和已有安装继续有效；发布后，新安装使用此包。"}
           </p>
-          <button type="button" className="primary-button" disabled={busy} onClick={onPublish}>
+          <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
             发布技能
           </button>
         </div>
@@ -754,7 +747,7 @@ function SubmissionDetail({
           <span>{submission.files.length} 项</span>
         </div>
         <div className="file-table-wrap">
-          <table>
+          <table className="admin-table">
             <thead>
               <tr>
                 <th>路径</th>
@@ -801,6 +794,7 @@ export function SkillConsole({
   const [detailLoading, setDetailLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<AdminApiError>();
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [replacing, setReplacing] = useState<SkillSubmissionViewDto>();
   const [publicationAccess, setPublicationAccess] =
     useState<Readonly<{ role: SkillPlatformRole; namespaces: readonly string[] }>>();
@@ -905,23 +899,122 @@ export function SkillConsole({
   const current = selected?.submissionId === selectedId ? selected : selectedSummary;
 
   return (
-    <main className="admin-page skill-page">
-      <header className="admin-page-head">
-        <div>
-          <h1>{publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}</h1>
-          {publicationAccess?.role === "publisher" && (
-            <p>可发布命名空间：{publicationAccess.namespaces.join("、") || "暂无授权"}</p>
-          )}
-        </div>
-        <button
-          type="button"
-          className="quiet-button refresh-button"
-          onClick={() => void loadFirstPage()}
-        >
-          刷新列表
-        </button>
-      </header>
+    <main className="admin-page agent-page-wide workspace-page skill-page">
+      <WorkspacePageHead
+        title={publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}
+        description={
+          publicationAccess?.role === "publisher"
+            ? `可发布命名空间：${publicationAccess.namespaces.join("、") || "暂无授权"}`
+            : "查看技能包、核对版本并管理发布。"
+        }
+        actions={
+          <>
+            <Button onClick={() => void loadFirstPage()}>刷新列表</Button>
+            <Button
+              type="primary"
+              aria-expanded={uploadOpen}
+              aria-controls="skill-upload-panel"
+              onClick={() => setUploadOpen(!uploadOpen)}
+            >
+              {uploadOpen ? "收起上传表单" : "上传技能包"}
+            </Button>
+          </>
+        }
+      />
+      {error !== undefined && <ErrorBanner error={error} onDismiss={() => setError(undefined)} />}
 
+      <div id="skill-upload-panel" hidden={!uploadOpen}>
+        <CreateSubmissionForm
+          key={replacing?.submissionId ?? "new-skill"}
+          api={apiClient}
+          namespaces={publicationAccess?.namespaces ?? []}
+          replacing={replacing}
+          onCancelReplacement={() => {
+            setReplacing(undefined);
+            setUploadOpen(false);
+          }}
+          onCreated={(submission) => {
+            updateSubmission(submission);
+            setSelectedId(submission.submissionId);
+            setReplacing(undefined);
+            setUploadOpen(false);
+          }}
+          onError={setError}
+        />
+      </div>
+
+      <div className="workspace-grid">
+        <SubmissionList
+          items={submissions}
+          selectedId={selectedId}
+          loading={loading}
+          hasMore={nextCursor !== undefined}
+          onSelect={setSelectedId}
+          onLoadMore={() => {
+            if (nextCursor === undefined || loading) return;
+            setLoading(true);
+            void apiClient
+              .listSubmissions(nextCursor)
+              .then((page) => {
+                setSubmissions((current) => {
+                  const byId = new Map(current.map((item) => [item.canonicalKey, item]));
+                  for (const item of page.items) byId.set(item.canonicalKey, item);
+                  return [...byId.values()];
+                });
+                setNextCursor(page.nextCursor);
+              })
+              .catch((reason: unknown) => setError(presentError(reason)))
+              .finally(() => setLoading(false));
+          }}
+        />
+        <section className="detail-region" aria-live="polite">
+          {detailLoading && current === undefined ? (
+            <p className="empty-state large">正在加载申请详情…</p>
+          ) : current === undefined ? (
+            <div className="empty-detail">
+              <span aria-hidden="true">◇</span>
+              <h2>选择一个技能</h2>
+              <p>上传技能包，检查预览后即可发布。</p>
+            </div>
+          ) : (
+            <SubmissionDetail
+              key={current.submissionId}
+              submission={current}
+              busy={actionLoading}
+              onPublish={() =>
+                void runTransition(() =>
+                  apiClient.publishSubmission(current.submissionId, {
+                    expectedVersionToken: current.versionToken,
+                    recommended: true,
+                  }),
+                )
+              }
+              onRevoke={(publication) =>
+                void runTransition(async () => {
+                  const revoked = await apiClient.revokeSubmission(publication.submissionId, {
+                    expectedVersionToken: publication.versionToken,
+                  });
+                  if (publication.submissionId === current.submissionId) return revoked;
+                  const { currentPublished: _previous, ...upload } = current;
+                  return {
+                    ...upload,
+                    ...(revoked.currentPublished === undefined
+                      ? {}
+                      : { currentPublished: revoked.currentPublished }),
+                  };
+                })
+              }
+              onReplace={() => {
+                setReplacing(current);
+                setUploadOpen(true);
+                document
+                  .getElementById("skill-upload-panel")
+                  ?.parentElement?.scrollIntoView?.({ block: "start" });
+              }}
+            />
+          )}
+        </section>
+      </div>
       {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
         <details className="skill-access admin-card" aria-label="Skill 命名空间与发布者授权">
           <summary>命名空间与发布者</summary>
@@ -996,89 +1089,6 @@ export function SkillConsole({
           ))}
         </details>
       )}
-
-      {error !== undefined && <ErrorBanner error={error} onDismiss={() => setError(undefined)} />}
-
-      <CreateSubmissionForm
-        key={replacing?.submissionId ?? "new-skill"}
-        api={apiClient}
-        namespaces={publicationAccess?.namespaces ?? []}
-        replacing={replacing}
-        onCancelReplacement={() => setReplacing(undefined)}
-        onCreated={(submission) => {
-          updateSubmission(submission);
-          setSelectedId(submission.submissionId);
-          setReplacing(undefined);
-        }}
-        onError={setError}
-      />
-
-      <div className="workspace-grid">
-        <SubmissionList
-          items={submissions}
-          selectedId={selectedId}
-          loading={loading}
-          hasMore={nextCursor !== undefined}
-          onSelect={setSelectedId}
-          onLoadMore={() => {
-            if (nextCursor === undefined || loading) return;
-            setLoading(true);
-            void apiClient
-              .listSubmissions(nextCursor)
-              .then((page) => {
-                setSubmissions((current) => {
-                  const byId = new Map(current.map((item) => [item.canonicalKey, item]));
-                  for (const item of page.items) byId.set(item.canonicalKey, item);
-                  return [...byId.values()];
-                });
-                setNextCursor(page.nextCursor);
-              })
-              .catch((reason: unknown) => setError(presentError(reason)))
-              .finally(() => setLoading(false));
-          }}
-        />
-        <section className="detail-region" aria-live="polite">
-          {detailLoading && current === undefined ? (
-            <p className="empty-state large">正在加载申请详情…</p>
-          ) : current === undefined ? (
-            <div className="empty-detail">
-              <span aria-hidden="true">◇</span>
-              <h2>选择一个技能</h2>
-              <p>上传技能包，检查预览后即可发布。</p>
-            </div>
-          ) : (
-            <SubmissionDetail
-              key={current.submissionId}
-              submission={current}
-              busy={actionLoading}
-              onPublish={() =>
-                void runTransition(() =>
-                  apiClient.publishSubmission(current.submissionId, {
-                    expectedVersionToken: current.versionToken,
-                    recommended: true,
-                  }),
-                )
-              }
-              onRevoke={(publication) =>
-                void runTransition(async () => {
-                  const revoked = await apiClient.revokeSubmission(publication.submissionId, {
-                    expectedVersionToken: publication.versionToken,
-                  });
-                  if (publication.submissionId === current.submissionId) return revoked;
-                  const { currentPublished: _previous, ...upload } = current;
-                  return {
-                    ...upload,
-                    ...(revoked.currentPublished === undefined
-                      ? {}
-                      : { currentPublished: revoked.currentPublished }),
-                  };
-                })
-              }
-              onReplace={() => setReplacing(current)}
-            />
-          )}
-        </section>
-      </div>
     </main>
   );
 }
@@ -1803,11 +1813,10 @@ function AdminPlatform({
               />
             </Tooltip>
             <div className="platform-page-context">
-              {agentDetail ? (
-                <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
-              ) : (
-                <strong>{pageTitle}</strong>
+              {!agentDetail && (
+                <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
               )}
+              <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
             </div>
           </div>
           <div className="platform-header-actions">

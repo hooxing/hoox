@@ -17,7 +17,6 @@ import {
   type ModelProviderConfiguration,
   ProviderProbeError,
   type ProviderProbePort,
-  redactProbeMessage,
   RunExplorerService,
 } from "@hoox/admin-control";
 import {
@@ -425,7 +424,6 @@ export function createProviderProbes(
           defaultModelId: model.defaultModelId,
           models: model.models,
           timeoutMs: modelProbeTimeoutMs,
-          redact: redactProbeMessage,
         });
       } catch (error) {
         if (error instanceof ModelProtocolProbeError) {
@@ -441,7 +439,6 @@ export function createProviderProbes(
         return await discoverProviderModels({
           ...input,
           timeoutMs: modelProbeTimeoutMs,
-          redact: redactProbeMessage,
         });
       } catch (error) {
         if (error instanceof ModelProtocolProbeError) {
@@ -468,13 +465,7 @@ export function createProviderProbes(
         });
       } catch (error) {
         throw new ProviderProbeError(
-          formatProtocolTransportError(
-            "记忆",
-            error,
-            memory.requestTimeoutMs,
-            apiKey,
-            redactProbeMessage,
-          ),
+          formatProtocolTransportError("记忆", error, memory.requestTimeoutMs, apiKey),
         );
       }
       if (!response.ok) {

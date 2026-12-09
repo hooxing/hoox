@@ -11,6 +11,7 @@
 import process from "node:process";
 import type { Tool } from "@earendil-works/pi-ai";
 import type { ModelProviderProtocol } from "@hoox/protocol";
+import { redactProbeMessage } from "@hoox/process-runtime";
 import { Type } from "typebox";
 import {
   createModelPiProvider,
@@ -184,7 +185,10 @@ for (const target of targets) {
     await runTarget(target);
   } catch (error) {
     failed += 1;
-    console.error(`[${target.label}] FAILED:`, error instanceof Error ? error.message : "unknown");
+    console.error(
+      `[${target.label}] FAILED:`,
+      error instanceof Error ? redactProbeMessage(error.message, target.apiKey, 320) : "unknown",
+    );
   }
 }
 if (failed > 0) process.exit(1);

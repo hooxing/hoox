@@ -662,7 +662,7 @@
   }
 
   .platform-page-context span,
-  .platform-workbench-link span,
+  .platform-workbench-link:not(.is-disabled) span,
   .platform-operator > span:last-child {
     display: none;
   }

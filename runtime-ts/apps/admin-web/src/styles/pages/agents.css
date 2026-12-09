@@ -55,11 +55,15 @@
 }
 
 .agent-page,
-.agent-form,
-.agent-fields,
 .agent-revision-content {
   display: grid;
   gap: 16px;
+  min-width: 0;
+}
+
+.agent-form,
+.agent-fields {
+  display: grid;
   min-width: 0;
 }
 
@@ -80,17 +84,18 @@
   margin: 0 0 4px;
 }
 
-.agent-field,
+.agent-field {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .agent-row-identity,
 .agent-content-field {
   display: grid;
   gap: 4px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.agent-field > span:first-child {
-  font-weight: 600;
 }
 
 .agent-row-list {

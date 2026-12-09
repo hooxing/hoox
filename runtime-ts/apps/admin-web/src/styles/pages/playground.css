@@ -13,17 +13,6 @@
   overflow-wrap: anywhere;
 }
 
-.playground-form header p,
-.playground-note {
-  margin: 0;
-  color: #4d5c54;
-  line-height: 1.5;
-}
-
-.playground-note {
-  font-size: 13px;
-}
-
 .playground-form button[type="submit"] {
   justify-self: start;
 }
@@ -60,22 +49,12 @@
 }
 
 /* 说明文字：12px、弱色、舒展行高，限制行宽便于阅读。 */
-.playground-form header p,
-.playground-note,
-.control-topbar > div > p,
-.boundary-note,
-.user-directory-note,
 .installation-note {
-  margin: 0;
   max-width: 68ch;
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.7;
 }
 
 .playground-form header p {
   margin-top: var(--space-1);
-  font-size: var(--text-sm);
 }
 
 .playground-workspace {

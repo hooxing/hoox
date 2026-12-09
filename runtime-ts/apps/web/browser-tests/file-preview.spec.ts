@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 test("DOCX 原生文字选择就近引用，取消选择隐藏浮层，引用进入输入框", async ({ page }, info) => {
-  expect("probe").toBe("expected failure");
   await page.goto("/browser-tests/file-preview.html");
   await page.getByRole("button", { name: "预览 sample.docx", exact: true }).click();
   const pane = page.locator(".file-preview-panel");

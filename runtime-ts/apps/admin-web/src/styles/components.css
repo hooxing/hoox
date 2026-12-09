@@ -623,6 +623,23 @@
   overflow-x: auto;
 }
 
+:where(table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+:where(th, td) {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+:where(th) {
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+}
+
 .admin-table {
   width: 100%;
   border-collapse: collapse;
@@ -848,7 +865,8 @@
 
 .agent-field select,
 .agent-field input:not([type="checkbox"], [type="radio"]),
-.control-form input,
+.control-form input:not([type="checkbox"], [type="radio"]),
+.revision-actions input,
 .control-form select,
 .form-grid input,
 .form-grid select,
@@ -898,8 +916,8 @@
 .form-grid input:focus-visible,
 .form-grid textarea:focus-visible {
   border-color: var(--ink-primary);
-  outline: 0;
-  box-shadow: 0 0 0 3px var(--focus-halo);
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .agent-field select:disabled,

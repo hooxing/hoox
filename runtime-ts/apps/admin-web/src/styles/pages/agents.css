@@ -1932,12 +1932,6 @@
   }
 }
 
-.platform-workbench-link:hover {
-  border-color: var(--admin-brand);
-  color: var(--admin-select-text);
-  background: var(--admin-select-bg);
-}
-
 /* 新建 Agent 分区跳转、内联 Skill 上传与发布闭环 */
 .agent-create-anchor-nav {
   display: flex;
@@ -2087,10 +2081,6 @@
   .start-step-actions {
     grid-column: 2;
     justify-content: flex-start;
-  }
-
-  .platform-workbench-link span {
-    display: none;
   }
 }
 

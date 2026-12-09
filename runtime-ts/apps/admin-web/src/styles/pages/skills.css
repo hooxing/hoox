@@ -629,11 +629,3 @@
     flex-direction: column;
   }
 }
-
-.admin-shell .file-table-wrap thead .eval-matrix-sticky-col {
-  z-index: 3;
-  background: var(--surface-sunken);
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-}

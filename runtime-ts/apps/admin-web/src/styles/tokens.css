@@ -108,6 +108,9 @@
      兼容语义别名：仅指向上述规范令牌，供未改版旧页面平滑继承统一色板。
      已改版页面与新代码请直接使用上方规范令牌。
      -------------------------------------------------------------------------- */
+  --neutral-200: var(--surface-hover);
+  --neutral-400: var(--border-control);
+  --neutral-900: var(--ink-body);
   --font-ui: var(--font-body);
   --text-base: var(--text-md);
   --radius-sm: 8px;
@@ -211,6 +214,8 @@
   --border-control: #363a43;
   --border-sidebar: #1e2025;
 
+  --status-success-text: var(--color-accent);
+  --success-800: var(--color-accent);
   --focus-outline: #dce66a;
   --focus-halo: rgba(220, 230, 106, 0.22);
   --switch-knob: #dce66a;

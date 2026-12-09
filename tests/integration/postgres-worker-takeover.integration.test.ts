@@ -1037,3 +1037,165 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect(shutdown.code).toBe(0);
   }, 60_000);
 });
+
+type RecoveryProbePoint = "IG03" | "IG04-local" | "IG04-queryable" | "IG04-opaque" | "IG05";
+
+async function probeToolRecovery(point: RecoveryProbePoint) {
+  const env = await createIsolatedWorkerDatabase();
+  const s3 = await startLoopbackS3Server();
+  let modelRequests = 0;
+  const remote = point === "IG04-queryable" || point === "IG04-opaque";
+  const allocations = new Map<string, number>();
+  let submissions = 0;
+  const sandbox = await listenLoopback(async (request, response) => {
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (request.method === "POST" && path === "/volumes") {
+      const { name } = JSON.parse((await readBody(request)).toString("utf8"));
+      submissions++;
+      allocations.set(name, point === "IG04-opaque" ? (allocations.get(name) ?? 0) + 1 : 1);
+      // 接收端已完成创建，故意扣住 HTTP 回包直到 Worker 被杀。
+      return;
+    }
+    if (path.startsWith("/volumes/")) {
+      const name = path.slice("/volumes/".length);
+      if (point === "IG04-queryable" && allocations.has(name)) {
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ name, volumeID: name }));
+      } else {
+        response.writeHead(404).end();
+      }
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end("[]");
+  });
+  const model = await listenLoopback(async (request, response) => {
+    const body = JSON.parse((await readBody(request)).toString("utf8"));
+    modelRequests++;
+    const calls = [
+      {
+        name: "todo_write",
+        args: { todos: [{ id: "check", content: "核对文件", status: "in_progress" }] },
+      },
+      { name: "read", args: { path: "/workspace/report.txt" } },
+    ];
+    const delta =
+      modelRequests === 1
+        ? {
+            role: "assistant",
+            tool_calls: calls.map(({ name, args }, index) => ({
+              index,
+              id: `probe_${index}`,
+              type: "function",
+              function: { name, arguments: JSON.stringify(args) },
+            })),
+          }
+        : { role: "assistant", content: "测试任务已完成" };
+    const chunk = (content: unknown, finish: string | null) =>
+      JSON.stringify({
+        id: "chatcmpl-probe",
+        object: "chat.completion.chunk",
+        created: 1_764_000_000,
+        model: body.model,
+        choices: [{ index: 0, delta: content, finish_reason: finish }],
+      });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(
+      `data: ${chunk(delta, null)}\n\ndata: ${chunk({}, modelRequests === 1 ? "tool_calls" : "stop")}\n\ndata: [DONE]\n\n`,
+    );
+  });
+
+  const job = await env.enqueueRun("tools", "生成测试清单后读取文件");
+  const worker = (workerId: string) =>
+    spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId,
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: `${model.origin}/v1`,
+        dispatchLeaseMs: 3_000,
+        runLeaseMs: 9_000,
+      }),
+    );
+  const barrier = await env.admin.connect();
+  const facts = async () =>
+    (
+      await env.admin.query<{
+        calls: number;
+        results: number;
+        edits: number;
+      }>(
+        `SELECT
+        (SELECT count(*)::int FROM runtime_rollout_entries WHERE run_id=$1 AND kind='tool_call' AND tool_call_id='probe_0') AS calls,
+        (SELECT count(*)::int FROM runtime_rollout_entries WHERE run_id=$1 AND kind='tool_result' AND tool_call_id='probe_0') AS results,
+        (SELECT count(*)::int FROM run_events e JOIN execution_attempts a USING(tenant_id,attempt_id)
+         WHERE a.run_id=$1 AND e.payload->>'type'='todo.updated') AS edits`,
+        [job.run.id],
+      )
+    ).rows[0];
+  try {
+    // 锁点分别位于第一次工具生效前、生效后但回执前、回执后第二次工具登记前。
+    if (!remote) {
+      const target = {
+        IG03: "run_events FOR EACH ROW WHEN (NEW.payload->>'type' = 'todo.updated')",
+        "IG04-local":
+          "runtime_rollout_entries FOR EACH ROW WHEN (NEW.kind = 'tool_result' AND NEW.tool_call_id = 'probe_0')",
+        IG05: "runtime_rollout_entries FOR EACH ROW WHEN (NEW.kind = 'tool_call' AND NEW.tool_call_id = 'probe_1')",
+      }[point];
+      await barrier.query("SELECT pg_advisory_lock(173201)");
+      await barrier.query(`CREATE FUNCTION probe_hold() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(173201); RETURN NEW; END $$;
+        CREATE TRIGGER probe BEFORE INSERT ON ${target} EXECUTE FUNCTION probe_hold()`);
+    }
+    const first = worker("probe-first");
+    await waitUntil(`抵达 ${point}`, async () => {
+      if (first.child.exitCode !== null) throw new FatalWaitError("执行进程提前退出");
+      if (remote) return submissions === 1 ? true : undefined;
+      const locks = await env.admin.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory'
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND objid=173201 AND NOT granted`);
+      return locks.rowCount === 1 ? true : undefined;
+    });
+    const before =
+      point === "IG03"
+        ? { calls: 1, results: 0, edits: 0 }
+        : { calls: 1, results: point === "IG04-local" ? 0 : 1, edits: 1 };
+    expect(await facts()).toEqual(before);
+    expect(modelRequests).toBe(1);
+    expect((await first.killHard()).signal).toBe("SIGKILL");
+    await barrier.query("SELECT pg_advisory_unlock_all()");
+    const second = worker("probe-second");
+    await waitUntil("接管进程明确持久化恢复状态", async () => {
+      const attempts = await env.admin.query(
+        "SELECT status FROM execution_attempts WHERE run_id=$1",
+        [job.run.id],
+      );
+      return attempts.rows.length === 1 && attempts.rows[0]?.status === "recovery_required"
+        ? true
+        : undefined;
+    });
+    await waitUntil("接管者停止调度该轮任务", async () => {
+      const dispatch = await env.admin.query(
+        "SELECT state FROM run_dispatch_outbox WHERE run_id=$1",
+        [job.run.id],
+      );
+      return dispatch.rows[0]?.state === "dispatched" ? true : undefined;
+    });
+    expect(await facts()).toEqual(before);
+    expect(submissions).toBe(remote ? 1 : 0);
+    expect([...allocations.values()]).toEqual(remote ? [1] : []);
+    expect(modelRequests).toBe(1);
+    expect((await second.stopGracefully()).code).toBe(0);
+  } finally {
+    await barrier.query("SELECT pg_advisory_unlock_all()");
+    barrier.release();
+  }
+}
+
+describe("工具断点的旧端接管基线", () => {
+  it.each(["IG03", "IG04-local", "IG05", "IG04-queryable", "IG04-opaque"] as const)(
+    "%s SIGKILL 后核对已生效动作",
+    probeToolRecovery,
+    45_000,
+  );
+});

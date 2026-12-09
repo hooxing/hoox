@@ -307,6 +307,7 @@ export interface ClaimedExecutionSnapshot {
   readonly attachments?: readonly UserInputAttachmentReference[];
   readonly answer?: string;
   readonly clientToolResume?: true;
+  readonly confirmedTodo?: { readonly prefix: string; readonly snapshot: TodoSnapshot };
   readonly rolloutProjection: ControlledRolloutProjection;
   /** 激活时冻结；当前 Run 自身输入不属于这段 predecessor history。 */
   readonly contextThroughSequence?: number;
@@ -766,7 +767,10 @@ export interface ExecutionPersistencePort {
     readonly leaseDurationMs: number;
   }): Promise<FenceInspectionResult>;
   /** Pi 自己的多轮调用也经过该栅栏；不代替外部副作用的一次性许可。 */
-  checkProviderFeaturePolicy?(input: { readonly fence: ExecutionFence }): Promise<{
+  checkProviderFeaturePolicy?(input: {
+    readonly fence: ExecutionFence;
+    readonly todoCursor?: number;
+  }): Promise<{
     readonly outcome:
       | "active"
       | "feature_disabled"
@@ -1209,6 +1213,7 @@ export interface AgentSessionFactoryPort {
     readonly onTurnSafePoint?: (
       event: Extract<RuntimeAgentEvent, { type: "turn.completed" }>,
       waitingForClient?: boolean,
+      todoPrefix?: string,
     ) => Promise<{
       /** 只覆盖已经完成的 assistant/tool turn；steer user fact 由 Pi 队列在其后按序注入。 */
       readonly throughSequence: number;
@@ -1218,7 +1223,8 @@ export interface AgentSessionFactoryPort {
         readonly attachments?: readonly UserInputAttachmentReference[];
       }[];
     }>;
-    readonly checkProviderFeaturePolicy?: () => Promise<void>;
+    readonly confirmedTodoPrefix?: string;
+    readonly checkProviderFeaturePolicy?: (todoCursor?: number) => Promise<void>;
     readonly onExternalToolSnapshotFailure?: (code: ExternalToolSnapshotError["code"]) => void;
     /** 根、子 Session 共用根 Attempt 的待对账边界；返回前必须停止后续副作用并持久化恢复事实。 */
     readonly onExternalToolResultUnknown?: () => Promise<void>;

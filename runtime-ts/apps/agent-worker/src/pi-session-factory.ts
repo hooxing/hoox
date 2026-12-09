@@ -54,10 +54,10 @@ import {
   digestRunSkillSnapshot,
   effectiveSkillSnapshotDigest,
   mergeAvailableSkillsWithBuiltins,
+  type RunSkillSnapshot,
   renderBuiltinSkillInstruction,
   resolveBuiltinSkillInvocation,
   resolveBuiltinSkillsForAgent,
-  type RunSkillSnapshot,
   type SkillExecutionBinding,
   SkillRuntimeError,
   type SkillRuntimeService,
@@ -959,6 +959,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       input.agent?.agentKind === "subagent"
         ? []
         : (await webToolRuntime.available()).filter((name) => selectedWebTools.includes(name));
+    let todoCursor: number | undefined;
     const sessionMaterial = {
       ...(webToolRuntime === undefined || enabledWebTools.length === 0
         ? {}
@@ -1174,7 +1175,13 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         : { withPersonalizationInvocation: input.withPersonalizationInvocation }),
       ...(input.checkProviderFeaturePolicy === undefined
         ? {}
-        : { checkProviderFeaturePolicy: input.checkProviderFeaturePolicy }),
+        : {
+            checkProviderFeaturePolicy: async () => {
+              const cursor = todoCursor;
+              await input.checkProviderFeaturePolicy?.(cursor);
+              todoCursor = undefined;
+            },
+          }),
       assertModelRequestAllowed: () => {
         if (observationRecoveryCode !== undefined) {
           throw new ModelContinuationRejectedError("tool_observation_incomplete");
@@ -1229,6 +1236,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 prepareThreadHistory(input, compatibility),
               )));
     const initialThreadHistory =
+      input.confirmedTodoPrefix !== undefined ||
       recoveredThreadHistory === undefined ||
       this.prepareRuntimeCompaction === undefined ||
       input.agent?.agentKind === "subagent"
@@ -1266,7 +1274,30 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               ) => {
                 if (externalSnapshots.length > 0) await readExternalSnapshots();
                 const waitingForClient = pendingClientTools.length > 0;
-                const persisted = await input.onTurnSafePoint?.(event, waitingForClient);
+                const calls = event.assistant.content.filter((item) => item.type === "toolCall");
+                const todoOnly =
+                  controller !== undefined &&
+                  input.origin === "normal" &&
+                  this.toolCallingMode === "native" &&
+                  input.agent?.agentKind !== "subagent" &&
+                  !waitingForClient &&
+                  this.prepareThreadHistory !== undefined &&
+                  event.assistant.stopReason === "toolUse" &&
+                  calls.length > 0 &&
+                  calls.length === event.toolResults.length &&
+                  calls.every(
+                    (call, index) =>
+                      call.name === "todo_write" &&
+                      event.toolResults[index]?.toolCallId === call.id &&
+                      event.toolResults[index]?.toolName === call.name &&
+                      !event.toolResults[index]?.isError,
+                  );
+                const prefix =
+                  todoOnly && controller
+                    ? digestCanonical([compatibility, controller.getDiagnostics().promptDigest])
+                    : undefined;
+                const persisted = await input.onTurnSafePoint?.(event, waitingForClient, prefix);
+                if (prefix && persisted) todoCursor = persisted.throughSequence;
                 if (waitingForClient) return undefined;
                 if (persisted === undefined) return undefined;
                 let replacement: ThreadActiveHistoryV1 | undefined;
@@ -1332,6 +1363,16 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       diagnostics: controller.getDiagnostics(),
       agent: input.agent ?? { agentKind: "root" },
     });
+    let resumeTodo = input.confirmedTodoPrefix !== undefined;
+    if (
+      resumeTodo &&
+      (input.confirmedTodoPrefix !==
+        digestCanonical([compatibility, controller.getDiagnostics().promptDigest]) ||
+        initialThreadHistory?.messages.at(-1)?.role !== "toolResult")
+    ) {
+      controller.dispose();
+      throw new Error("TODO_RECOVERY_CONTEXT_CHANGED");
+    }
     const modelUsageWrites = new Set<Promise<void>>();
     let modelUsageSequence = 0;
     let activeModelGeneration:
@@ -1462,7 +1503,10 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         input.startupTiming?.modelInvocationStarting();
         try {
           try {
-            await controller.prompt(prepared.text, prepared.images);
+            if (resumeTodo) {
+              resumeTodo = false;
+              await controller.continueConfirmedTodo();
+            } else await controller.prompt(prepared.text, prepared.images);
           } finally {
             // 即使 Provider 失败也只等待当前 Attempt 已创建的诊断任务，且不会改变原异常。
             await Promise.all([

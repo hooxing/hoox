@@ -74,6 +74,7 @@ sequenceDiagram
 ```
 
 - **租约与 fencing**：领取同时建立 ExecutionAttempt、Run 租约与 Workspace 租约（统一使用数据库时钟）；失去所有权的 Worker 不能继续提交，过期 Attempt 由恢复协调器收敛。
+- **清单工具的进程接管**：普通工作台 Run 的原生根会话完成纯 `todo_write` 轮次后，若完整对话、成功回执与清单变更均已提交，且下一次模型请求尚无派发记录，Worker 可在重新核验归属和配置后换代，从工具结果继续原 Run。模型已经派发、缺少完整记录或作用域不再匹配时停止续跑。子任务、客户端等待及涉及沙箱的执行沿用原有恢复路径。
 - **显式幂等与未知结果**：相同 `Idempotency-Key` 仅接受相同请求摘要，不同载荷返回 `409 CONFLICT`。数据库或外部工具提交结果未知时，API 返回不可重试的 `TRANSACTION_OUTCOME_UNKNOWN`（`retryable: false`），调用方须先查询结果而非盲目重放；Session 重建时仅恢复受控工具回执，外部副作用按 `callId` 与一次性 permit 防止重复执行。
 - **Prompt 字节稳定**：相同能力配置下，system prompt、developer/harness prompt 与工具 Schema 必须字节稳定，不得注入用户、Thread、Run、附件等请求级动态数据；请求级事实放入最新 user turn 的结构化内容或可按需读取的持久资源。
 

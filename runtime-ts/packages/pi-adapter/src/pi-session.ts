@@ -118,6 +118,7 @@ export interface PiSessionDiagnostics {
 
 export interface PiSessionController {
   prompt(text: string, images?: readonly ImageContent[]): Promise<void>;
+  continueConfirmedTodo(): Promise<void>;
   steer(text: string, images?: readonly ImageContent[]): Promise<void>;
   abort(): Promise<void>;
   dispose(): void;
@@ -246,6 +247,13 @@ class PiSessionControllerImpl implements PiSessionController {
     if (this.#activeGeneration !== undefined) throw new Error("PI_SESSION_TRANSACTION_ACTIVE");
     this.#admitInput(text);
     await this.#runTransactional(() => this.#agent.prompt(text, [...images]));
+  }
+
+  async continueConfirmedTodo(): Promise<void> {
+    const last = this.#agent.state.messages.at(-1);
+    if (last?.role !== "toolResult" || last.toolName !== "todo_write" || last.isError)
+      throw new Error("TODO_RECOVERY_HISTORY_INVALID");
+    await this.#runTransactional(() => this.#agent.continue());
   }
 
   async steer(text: string, images: readonly ImageContent[] = []): Promise<void> {

@@ -38,6 +38,7 @@ export interface ExecutionContext {
   readonly toolStartedGates: Map<string, ToolStartedGate>;
   readonly cleanupFacts: Map<string, CleanupReceiptFacts>;
   todo?: TodoSnapshot;
+  todoPrefix?: string;
   readonly sandboxIdleAction: "pause" | "kill";
   stopped?:
     | "feature_disabled"
@@ -97,6 +98,7 @@ export function createExecutionContext(
 ): ExecutionContext {
   return {
     scope,
+    ...(claim.snapshot.confirmedTodo ? { todo: claim.snapshot.confirmedTodo.snapshot } : {}),
     sandboxIdleAction:
       typeof claim.snapshot.agent === "string"
         ? "kill"

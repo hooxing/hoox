@@ -736,6 +736,13 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     // 核对模型恰好调用一次，且 Attempt 由 Worker 2 执行完成。
     expect(model.countMatching("TAKEOVER_COMPLETE_MARKER")).toBe(1);
     expect(sandbox.createCalls).toBe(0);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM external_effect_permits WHERE call_id LIKE '%/after-todo/%'",
+        )
+      ).rowCount,
+    ).toBe(0);
     const claims = await env.admin.query<{
       readonly worker_id: string;
       readonly released_at: Date | null;
@@ -1036,4 +1043,231 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     const shutdown = await worker2.stopGracefully();
     expect(shutdown.code).toBe(0);
   }, 60_000);
+});
+
+const todoStops = [
+  "before",
+  "sent",
+  "no_receipt",
+  "name_only",
+  "revoked",
+  "cancelled",
+  "member_revoked",
+  "unexecuted",
+  "unconfirmed",
+] as const;
+async function confirmedTodoTakeover(stop: (typeof todoStops)[number]) {
+  const env = await createIsolatedWorkerDatabase();
+  const s3 = await startLoopbackS3Server();
+  const sandbox = await startLoopbackSandboxServer();
+  let modelRequests = 0;
+  const prefixes: string[] = [];
+  let lastRoles: string[] = [];
+  const model = await listenLoopback(async (request, response) => {
+    const wire = (await readBody(request)).toString("utf8");
+    const body = JSON.parse(wire);
+    modelRequests++;
+    const trusted = body.messages.filter((m: { role: string }) =>
+      ["system", "developer"].includes(m.role),
+    );
+    const prefixParts = [...trusted, body.tools].map((value) => JSON.stringify(value));
+    for (const part of prefixParts) expect(wire).toContain(part);
+    prefixes.push(JSON.stringify(prefixParts));
+    if (modelRequests === 2 && stop === "sent") return;
+    if (modelRequests === 2) lastRoles = body.messages.map((m: { role: string }) => m.role);
+    const calls = [
+      {
+        name: "todo_write",
+        args: { todos: [{ id: "check", content: "核对文件", status: "in_progress" }] },
+      },
+    ];
+    const delta =
+      modelRequests === 1
+        ? {
+            role: "assistant",
+            tool_calls: calls.map(({ name, args }, index) => ({
+              index,
+              id: `probe_${index}`,
+              type: "function",
+              function: { name, arguments: JSON.stringify(args) },
+            })),
+          }
+        : { role: "assistant", content: "测试任务已完成" };
+    const chunk = (content: unknown, finish: string | null) =>
+      JSON.stringify({
+        id: "chatcmpl-probe",
+        object: "chat.completion.chunk",
+        created: 1_764_000_000,
+        model: body.model,
+        choices: [{ index: 0, delta: content, finish_reason: finish }],
+      });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(
+      `data: ${chunk(delta, null)}\n\ndata: ${chunk({}, modelRequests === 1 ? "tool_calls" : "stop")}\n\ndata: [DONE]\n\n`,
+    );
+  });
+
+  const job = await env.enqueueRun("tools", "记录一个任务然后给出结果");
+  const worker = (workerId: string) =>
+    spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId,
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: `${model.origin}/v1`,
+        dispatchLeaseMs: 3000,
+        runLeaseMs: 9000,
+      }),
+    );
+  const barrier = await env.admin.connect();
+  try {
+    if (stop !== "sent") {
+      await barrier.query("select pg_advisory_lock(173201)");
+      const target =
+        stop === "unexecuted"
+          ? "run_events FOR EACH ROW WHEN (NEW.payload->>'type'='todo.updated')"
+          : stop === "unconfirmed"
+            ? "runtime_rollout_entries FOR EACH ROW WHEN (NEW.kind='tool_result')"
+            : "thread_context_history_audits FOR EACH ROW WHEN (NEW.through_sequence >= 4)";
+      await barrier.query(`CREATE FUNCTION probe_hold() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(173201); RETURN NEW; END $$;
+        CREATE TRIGGER probe BEFORE INSERT ON ${target} EXECUTE FUNCTION probe_hold()`);
+    }
+    const w1 = worker("todo-old");
+    await waitUntil("真实模型派发边界", async () => {
+      if (w1.child.exitCode !== null) throw new FatalWaitError("首个 Worker 退出");
+      if (stop === "sent") return modelRequests === 2 ? true : undefined;
+      return (
+        await env.admin.query(
+          "select 1 from pg_locks where locktype='advisory' and objid=173201 and not granted and database=(select oid from pg_database where datname=current_database())",
+        )
+      ).rowCount === 1
+        ? true
+        : undefined;
+    });
+    const effects = () =>
+      env.admin.query("select 1 from run_events where payload->>'type'='todo.updated'");
+    expect((await effects()).rowCount).toBe(stop === "unexecuted" ? 0 : 1);
+    expect((await w1.killHard()).signal).toBe("SIGKILL");
+    await barrier.query("select pg_advisory_unlock_all()");
+    const previous = await env.admin.query(
+      `SELECT claim.attempt_id,claim.claim_token,claim.claim_epoch,claim.workspace_lease_epoch,
+      claim.expires_at,lease.expires_at AS lease_expires_at FROM run_claims claim JOIN workspace_write_leases lease
+        ON lease.tenant_id=claim.tenant_id AND lease.workspace_id=claim.workspace_id WHERE claim.run_id=$1`,
+      [job.run.id],
+    );
+    const saved = previous.rows[0];
+    const stale: ExecutionFence = {
+      scope: job.scope,
+      runClaim: {
+        token: saved.claim_token,
+        epoch: Number(saved.claim_epoch),
+        expiresAt: isoTimestamp(saved.expires_at.toISOString()),
+      },
+      workspaceLease: {
+        rootRunId: job.scope.rootRunId,
+        epoch: Number(saved.workspace_lease_epoch),
+        expiresAt: isoTimestamp(saved.lease_expires_at.toISOString()),
+      },
+    };
+    if (stop === "revoked")
+      await env.admin.query(
+        "INSERT INTO agent_revision_revocations(revision_id) SELECT revision_id FROM run_agent_snapshots WHERE run_id=$1",
+        [job.run.id],
+      );
+    if (stop === "cancelled")
+      await env.admin.query("UPDATE runs SET status='cancelled' WHERE id=$1", [job.run.id]);
+    if (stop === "member_revoked")
+      await env.admin.query("UPDATE memberships SET status='revoked' WHERE tenant_id=$1", [
+        job.scope.tenantId,
+      ]);
+    if (stop === "no_receipt")
+      await env.admin.query(
+        "DELETE FROM mutation_receipts WHERE attempt_id=$1 AND idempotency_key LIKE '%/todo/%'",
+        [saved.attempt_id],
+      );
+    if (stop === "name_only")
+      await env.admin.query(
+        "UPDATE thread_context_entries SET body_inline=body_inline-'arguments' WHERE attempt_id=$1 AND kind='tool_call'",
+        [saved.attempt_id],
+      );
+    if (stop !== "before") {
+      // 进程已退出；将测试租约到期点推进至当前时刻，避免为每个拒绝分支等待九秒。
+      for (const sql of [
+        "UPDATE run_claims SET expires_at=clock_timestamp() WHERE run_id=$1",
+        "UPDATE workspace_write_leases SET expires_at=clock_timestamp() WHERE root_run_id=$1",
+        "UPDATE thread_execution_heads SET writer_expires_at=clock_timestamp() WHERE active_run_id=$1",
+        "UPDATE thread_follow_up_queue SET claim_expires_at=clock_timestamp() WHERE run_id=$1",
+        "UPDATE run_dispatch_outbox SET lease_expires_at=clock_timestamp() WHERE run_id=$1",
+      ])
+        await env.admin.query(sql, [job.run.id]);
+    }
+    await env.admin.query("DROP TRIGGER IF EXISTS probe ON thread_context_history_audits");
+    const w2 = worker("todo-new");
+    await waitUntil(
+      "新 Worker 收敛",
+      async () => {
+        if (w2.child.exitCode !== null) throw new FatalWaitError("接手 Worker 退出");
+        if (stop === "cancelled" || stop === "member_revoked") {
+          const checked = await new PgExecutionPersistence(env.runtime).claim({
+            scope: job.scope,
+            workerId: "negative-probe",
+            leaseDurationMs: 9000,
+          });
+          expect(["terminal", "not_found"]).toContain(checked.outcome);
+          return true;
+        }
+        const q = await env.admin.query(
+          "select a.status from execution_attempts a where run_id=$1 order by a.created_at desc limit 1",
+          [job.run.id],
+        );
+        return q.rows[0]?.status === (stop === "before" ? "succeeded" : "recovery_required")
+          ? true
+          : undefined;
+      },
+      30000,
+    );
+    expect((await effects()).rowCount).toBe(stop === "unexecuted" ? 0 : 1);
+    expect(modelRequests).toBe(stop === "sent" || stop === "before" ? 2 : 1);
+    if (stop === "before") {
+      expect(
+        (
+          await new PgExecutionPersistence(env.runtime).inspectAndRenew({
+            fence: stale,
+            leaseDurationMs: 9000,
+          })
+        ).outcome,
+      ).toBe("fence_lost");
+      const late: Omit<RuntimeMutation, "commandDigest"> = {
+        schemaVersion: 1,
+        fence: stale,
+        idempotencyKey: "late-todo",
+        expectedAttemptVersion: 0,
+        events: [],
+        outbox: [],
+      };
+      expect(
+        (
+          await new PgExecutionPersistence(env.runtime).mutate({
+            ...late,
+            commandDigest: runtimeMutationDigest(late),
+          })
+        ).outcome,
+      ).toBe("fence_lost");
+      const claims = await env.admin.query(
+        "select worker_id from run_claims where run_id=$1 order by acquired_at",
+        [job.run.id],
+      );
+      expect(claims.rows.map((r) => r.worker_id)).toEqual(["todo-old", "todo-new"]);
+    }
+    expect(new Set(prefixes).size).toBe(1);
+    if (stop === "before") expect(lastRoles.at(-1)).toBe("tool");
+    await w2.stopGracefully();
+  } finally {
+    await barrier.query("select pg_advisory_unlock_all()");
+    barrier.release();
+  }
+}
+describe("todo_write 已确认轮接管", () => {
+  it.each(todoStops)("派发边界 %s", confirmedTodoTakeover, 60000);
 });

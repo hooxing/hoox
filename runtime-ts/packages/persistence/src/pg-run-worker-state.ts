@@ -44,6 +44,7 @@ import { parseWorkspaceManifest } from "@hoox/workspace";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { isPgErrorCode, isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
+import { findConfirmedTodo, releaseConfirmedTodo } from "./pg-confirmed-todo.js";
 import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
@@ -929,6 +930,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (nowRow === undefined) throw new Error("数据库时钟查询没有返回行");
           const databaseNow = dbTimestamp(nowRow.database_now);
           const expiresAt = dbTimestamp(nowRow.expires_at);
+          let todo: Awaited<ReturnType<typeof findConfirmedTodo>>;
           if (row.run_status === "running") {
             const active = await client.query<{ expires_at: Date }>(
               `SELECT claim.expires_at
@@ -947,7 +949,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ) {
               return { outcome: "busy" } as const;
             }
-            return { outcome: "recovery_required" } as const;
+            if (featureGate) todo = await findConfirmedTodo(client, input.scope, featureGate);
+            if (!todo) return { outcome: "recovery_required" } as const;
           }
           if (row.run_status === "waiting") {
             if (await abandonSupersededUserAppRuns(client, input.scope))
@@ -1003,6 +1006,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             return { outcome: "recovery_required" } as const;
           }
 
+          if (todo) await releaseConfirmedTodo(client, input.scope, todo, databaseNow);
           await client.query(
             `UPDATE runs SET status='running', version=version+1, updated_at=$3
               WHERE tenant_id=$1 AND id=$2`,
@@ -1129,7 +1133,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 [input.scope.tenantId, input.scope.runId],
               )
             ).rowCount === 1;
-          let contextThroughSequence = row.context_through_sequence;
+          let contextThroughSequence = todo?.last_sequence ?? row.context_through_sequence;
           if (clientResume)
             contextThroughSequence =
               (
@@ -1170,7 +1174,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                     size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
                   },
                 },
-                ...(featureResume
+                ...(featureResume || todo
                   ? []
                   : [
                       {
@@ -1262,6 +1266,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 ? {}
                 : { personalizationEnabled: featureGate.personalization }),
               ...(explicitSkillDisabled ? { explicitSkillDisabled: true as const } : {}),
+              ...(todo ? { confirmedTodo: { prefix: todo.prefix, snapshot: todo.snapshot } } : {}),
               ...(clientResume ? { clientToolResume: true as const } : {}),
               ...(contextThroughSequence === null
                 ? {}
@@ -1428,13 +1433,39 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
 
   async checkProviderFeaturePolicy(input: {
     readonly fence: ExecutionFence;
+    readonly todoCursor?: number;
   }): ReturnType<NonNullable<ExecutionPersistencePort["checkProviderFeaturePolicy"]>> {
     try {
       return await withRetriedSerializableTenantTransaction(
         this.pool,
         input.fence.scope,
         async (client) => {
-          return await this.inspectProviderFeaturePolicy(client, input.fence);
+          const gate = await this.inspectProviderFeaturePolicy(client, input.fence);
+          if (gate.outcome !== "active" || input.todoCursor === undefined) return gate;
+          const f = input.fence;
+          // 与既有栅栏检查共用事务。commit 未确认时不得发起模型请求。
+          const sent = await client.query(
+            `INSERT INTO external_effect_permits
+            (tenant_id,permit_id,attempt_id,effect,call_id,tool_name,args_digest,attempt_version,run_claim_token,
+             run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,issued_at,expires_at,consumed_at)
+            SELECT a.tenant_id,$2,a.attempt_id,'model_continue',a.attempt_id||'/after-todo/'||cmd.last_sequence,
+              'pi_model',cmd.command_digest,a.version,$3,$4,$5,$6,now(),c.expires_at,now()
+            FROM execution_attempts a JOIN run_claims c USING(tenant_id,attempt_id)
+            JOIN thread_context_append_commands cmd ON cmd.tenant_id=a.tenant_id AND cmd.thread_id=a.thread_id
+            WHERE a.tenant_id=$1 AND c.claim_token=$3 AND cmd.last_sequence=$7
+              AND starts_with(cmd.idempotency_key,a.attempt_id||'/todo-turn-v1/')
+            ON CONFLICT DO NOTHING`,
+            [
+              f.scope.tenantId,
+              `permit-${randomUUID()}`,
+              f.runClaim.token,
+              f.runClaim.epoch,
+              f.workspaceLease.rootRunId,
+              f.workspaceLease.epoch,
+              input.todoCursor,
+            ],
+          );
+          return sent.rowCount === 1 ? gate : ({ outcome: "fence_lost" } as const);
         },
       );
     } catch {

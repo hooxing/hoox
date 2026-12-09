@@ -68,8 +68,8 @@ import {
 import {
   closeEventAcceptance,
   refreshLocalStop,
-  stopReasonForPendingSteers,
   stopReasonForFailedMutation,
+  stopReasonForPendingSteers,
 } from "./run-worker-execution-state.js";
 import {
   acceptInspection,
@@ -571,8 +571,8 @@ export class RunWorker {
       (personalizationSnapshot?.user !== undefined || personalizationSnapshot?.team !== undefined)
         ? <T>(invoke: () => T) => personalizations.withRunPersonalizationFeature(invoke)
         : undefined;
-    const checkProviderFeaturePolicy = async () => {
-      await this.checkProviderFeaturePolicy(context, cancellation);
+    const checkProviderFeaturePolicy = async (todoCursor?: number) => {
+      await this.checkProviderFeaturePolicy(context, cancellation, todoCursor);
       await withPersonalizationInvocation?.(() => undefined);
     };
     const preSession = await run.timings.measureStartup("pre_session_stop_point", () =>
@@ -757,7 +757,7 @@ export class RunWorker {
       readonly ensureSandboxReady: EnsureSandboxReady;
       readonly initialInputText: string;
       readonly personalizationSnapshot: RunPersonalizationSnapshot | undefined;
-      readonly checkProviderFeaturePolicy: (() => Promise<void>) | undefined;
+      readonly checkProviderFeaturePolicy: ((todoCursor?: number) => Promise<void>) | undefined;
       readonly withPersonalizationInvocation: (<T>(invoke: () => T) => Promise<T>) | undefined;
       readonly agentSupervisor: AgentSupervisor | undefined;
     },
@@ -789,8 +789,12 @@ export class RunWorker {
       ...(snapshot.contextThroughSequence === undefined
         ? {}
         : { contextThroughSequence: snapshot.contextThroughSequence }),
-      onTurnSafePoint: (event, waitingForClient) =>
-        run.events.commitTurnSafePoint(event, waitingForClient),
+      ...(snapshot.confirmedTodo ? { confirmedTodoPrefix: snapshot.confirmedTodo.prefix } : {}),
+      onTurnSafePoint: (event, waitingForClient, todoPrefix) => {
+        if (todoPrefix) context.todoPrefix = todoPrefix;
+        else delete context.todoPrefix;
+        return run.events.commitTurnSafePoint(event, waitingForClient);
+      },
       startCompactionRequest: (digest, invoke) =>
         this.startCompactionRequest(context, cancellation, digest, invoke),
       onExternalToolSnapshotFailure: (code) => this.#stopForSnapshotFailure(run, code),
@@ -1443,6 +1447,7 @@ export class RunWorker {
   private async checkProviderFeaturePolicy(
     context: ExecutionContext,
     cancellation: AbortSignal,
+    todoCursor?: number,
   ): Promise<void> {
     await context.durableLane.run(async () => {
       refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
@@ -1450,6 +1455,7 @@ export class RunWorker {
         try {
           const result = await this.dependencies.persistence.checkProviderFeaturePolicy?.({
             fence: context.fence,
+            ...(todoCursor === undefined ? {} : { todoCursor }),
           });
           if (result !== undefined && result.outcome !== "active") context.stopped = result.outcome;
         } catch {
@@ -1852,7 +1858,10 @@ export class RunWorker {
         }),
       });
     }
-    return { schemaVersion: 1, idempotencyKey: key, entries };
+    const idempotencyKey = context.todoPrefix
+      ? `${context.attemptId}/todo-turn-v1/${ordinal}/${context.todoPrefix}`
+      : key;
+    return { schemaVersion: 1, idempotencyKey, entries };
   }
 
   private async settleSandbox(

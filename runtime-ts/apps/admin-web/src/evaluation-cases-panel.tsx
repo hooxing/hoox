@@ -19,6 +19,7 @@ import {
   Spin,
   Tag,
   Typography,
+  Tooltip,
 } from "antd";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -769,7 +770,8 @@ export function EvaluationCasesPanel({
                 <Space wrap>
                   {canEdit && (
                     <>
-                      <Button
+                      <Tooltip
+                        trigger={["hover", "focus"]}
                         title={
                           canImportFromThread
                             ? undefined
@@ -779,11 +781,20 @@ export function EvaluationCasesPanel({
                                 ? "正在确认真实对话导入权限…"
                                 : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"
                         }
-                        disabled={!canImportFromThread}
-                        onClick={() => setThreadImportOpen(true)}
                       >
-                        从真实对话导入
-                      </Button>
+                        <span
+                          role={canImportFromThread ? undefined : "group"}
+                          tabIndex={canImportFromThread ? undefined : 0}
+                          aria-label={canImportFromThread ? undefined : "真实对话导入权限说明"}
+                        >
+                          <Button
+                            disabled={!canImportFromThread}
+                            onClick={() => setThreadImportOpen(true)}
+                          >
+                            从真实对话导入
+                          </Button>
+                        </span>
+                      </Tooltip>
                       <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
                     </>
                   )}

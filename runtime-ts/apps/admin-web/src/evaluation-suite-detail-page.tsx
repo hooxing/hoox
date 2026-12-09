@@ -1,7 +1,7 @@
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
 import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
@@ -256,6 +256,11 @@ function SessionSuiteDetail({
         }
         actions={
           <Space wrap>
+            {!suite.contentAccess && (
+              <Tooltip title="可查看评测结果。当前账号无法查看用例正文、导入来源、附件或评审理由。">
+                <Button>只读脱敏视图</Button>
+              </Tooltip>
+            )}
             {suite.permissions.canWrite && suite.status === "active" && (
               <Button onClick={() => setEditMetaOpen(true)}>编辑评测集</Button>
             )}
@@ -303,15 +308,6 @@ function SessionSuiteDetail({
           closable
           onClose={() => setMetaNotice(undefined)}
           title={metaNotice}
-        />
-      )}
-
-      {!suite.contentAccess && (
-        <Alert
-          type="info"
-          showIcon
-          title="只读脱敏视图（无 run_content.read 权限）"
-          description="可查看评测集结构、结果矩阵、断言判定状态与事件骨架；用例正文、导入来源、附件内容与模型评审理由已由服务端按角色脱敏。"
         />
       )}
 

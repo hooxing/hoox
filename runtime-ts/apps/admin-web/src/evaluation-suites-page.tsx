@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Dropdown,
   Empty,
   Input,
   Modal,
@@ -189,14 +190,14 @@ function SessionSuitesPage({
     : undefined;
 
   return (
-    <div className="eval-redesign-page">
+    <div className="admin-page eval-redesign-page">
       <div className="eval-redesign-head">
         <div>
-          <Typography.Title level={2} style={{ margin: 0 }}>
+          <Typography.Title level={1} style={{ margin: 0 }}>
             评测集
           </Typography.Title>
           <Typography.Text type="secondary">
-            评测集独立于 Agent 维护，多个 Agent 可共用同一套评测集；运行结果归属各自 Agent 与版本。
+            多个 Agent 可共用一套用例，运行结果按版本保存。
           </Typography.Text>
         </div>
         <Space wrap>
@@ -229,11 +230,7 @@ function SessionSuitesPage({
           </div>
           <Space wrap size={8}>
             {onOpenAgent && (
-              <Button
-                size="small"
-                type="primary"
-                onClick={() => onOpenAgent(contextAgent.definitionId)}
-              >
+              <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
                 返回 Agent 去发布 →
               </Button>
             )}
@@ -262,16 +259,11 @@ function SessionSuitesPage({
       )}
 
       <section className="eval-redesign-stats" aria-label="评测集概览">
-        <div className="eval-redesign-stat-card">
-          <span className="eval-redesign-stat-label">本页评测集</span>
-          <strong className="eval-redesign-stat-value">{items.length}</strong>
-          <span className="eval-redesign-stat-sub">活跃 {activeCount} 个</span>
-        </div>
-        <div className="eval-redesign-stat-card">
-          <span className="eval-redesign-stat-label">可复用验证用例</span>
-          <strong className="eval-redesign-stat-value">{totalCaseCount}</strong>
-          <span className="eval-redesign-stat-sub">点击评测集进入多版本结果矩阵</span>
-        </div>
+        <span className="eval-redesign-stat-label">本页评测集</span>
+        <strong className="eval-redesign-stat-value">{items.length}</strong>
+        <span className="eval-redesign-stat-sub">
+          活跃 {activeCount} 个 · 共 {totalCaseCount} 条用例
+        </span>
       </section>
 
       <section className="eval-redesign-panel">
@@ -404,17 +396,7 @@ function SessionSuitesPage({
                         {recent ? (
                           <div className="eval-redesign-recent-batch">
                             <Space size={6} wrap>
-                              <Tag
-                                color={
-                                  recent.status === "completed"
-                                    ? "success"
-                                    : recent.status === "failed"
-                                      ? "error"
-                                      : recent.status === "running" || recent.status === "queued"
-                                        ? "processing"
-                                        : "default"
-                                }
-                              >
+                              <Tag color={recent.status === "failed" ? "error" : "default"}>
                                 {batchStatusLabels[recent.status]}
                               </Tag>
                               <strong className="eval-mono">
@@ -453,37 +435,41 @@ function SessionSuitesPage({
                           >
                             结果矩阵
                           </Button>
-                          <Button
-                            size="small"
-                            type="link"
-                            onClick={() => onOpenSuite(suite.suiteId, "cases", contextAgent)}
+                          <Dropdown
+                            trigger={["click"]}
+                            menu={{
+                              items: [
+                                {
+                                  key: "cases",
+                                  label: "用例",
+                                  onClick: () => onOpenSuite(suite.suiteId, "cases", contextAgent),
+                                },
+                                ...(canCreate && suite.status === "active"
+                                  ? [
+                                      {
+                                        key: "launch",
+                                        label: "发起运行",
+                                        disabled: suite.caseCount === 0,
+                                        onClick: () => onOpenLaunch(suite.suiteId, contextAgent),
+                                      },
+                                      {
+                                        key: "archive",
+                                        label: "归档",
+                                        danger: true,
+                                        onClick: () => {
+                                          setArchiveError(undefined);
+                                          setArchiveTarget(suite);
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ],
+                            }}
                           >
-                            用例
-                          </Button>
-                          {canCreate && suite.status === "active" && (
-                            <Button
-                              size="small"
-                              type="link"
-                              disabled={suite.caseCount === 0}
-                              title={suite.caseCount === 0 ? "请先添加用例后再发起运行" : undefined}
-                              onClick={() => onOpenLaunch(suite.suiteId, contextAgent)}
-                            >
-                              发起运行
+                            <Button size="small" aria-label={`更多操作：${suite.name}`}>
+                              更多
                             </Button>
-                          )}
-                          {canCreate && suite.status === "active" && (
-                            <Button
-                              size="small"
-                              type="text"
-                              danger
-                              onClick={() => {
-                                setArchiveError(undefined);
-                                setArchiveTarget(suite);
-                              }}
-                            >
-                              归档
-                            </Button>
-                          )}
+                          </Dropdown>
                         </Space>
                       </td>
                     </tr>

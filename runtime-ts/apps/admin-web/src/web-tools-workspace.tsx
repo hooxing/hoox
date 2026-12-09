@@ -728,25 +728,45 @@ export function WebToolsWorkspace({
     configQuery.error.status === 403;
 
   return (
-    <main className="admin-shell control-shell is-models-view">
-      <div className="models-stage wt-stage" ref={stageRef}>
-        <header className="mc-page-head">
+    <main className="wt-page">
+      <div className="admin-page wt-stage" ref={stageRef}>
+        <header className="admin-page-head">
           <div>
             <h1>网页工具</h1>
-            <p>
-              为 Agent 提供平台内置的公网搜索（<code>web_search</code>）与网页抓取（
-              <code>web_fetch</code>），无需启动沙箱，保存即生效。
-            </p>
+            <p className="admin-head-meta">配置 Agent 的网页搜索与正文抓取服务，保存后立即生效。</p>
           </div>
-          <button
-            type="button"
-            className="mc-btn mc-btn-sm"
-            disabled={refreshing || saving || !hasReadApi}
-            onClick={() => void handleRefresh()}
-          >
-            {refreshing ? <LoaderIcon /> : <RefreshIcon />}
-            <span>刷新</span>
-          </button>
+          <div className="admin-head-actions">
+            {" "}
+            <button
+              type="button"
+              className="admin-btn admin-btn-outline"
+              disabled={refreshing || saving || !hasReadApi}
+              onClick={() => void handleRefresh()}
+            >
+              {refreshing ? <LoaderIcon /> : <RefreshIcon />}
+              <span>刷新</span>
+            </button>
+            {isDirty && (
+              <button
+                type="button"
+                className="admin-btn admin-btn-outline"
+                disabled={saving}
+                onClick={handleReset}
+              >
+                还原更改
+              </button>
+            )}
+            {draft && serverConfig && hasReadApi && (
+              <button
+                type="submit"
+                form="web-tool-config"
+                className="admin-btn admin-btn-primary"
+                disabled={saving}
+              >
+                {saving ? "正在保存…" : "保存并生效"}
+              </button>
+            )}
+          </div>
         </header>
 
         {!hasReadApi || (configQuery.isError && serverConfig === undefined) ? (
@@ -788,7 +808,12 @@ export function WebToolsWorkspace({
             <span>正在读取网页工具配置…</span>
           </section>
         ) : (
-          <form noValidate onSubmit={(event) => void handleSave(event)} className="wt-form">
+          <form
+            id="web-tool-config"
+            noValidate
+            onSubmit={(event) => void handleSave(event)}
+            className="wt-form"
+          >
             {saveBanner !== undefined && (
               <div className="mc-inline-alert is-error" role="alert">
                 <div className="mc-inline-alert-lead">
@@ -819,9 +844,7 @@ export function WebToolsWorkspace({
                     <div className="wt-master-copy">
                       <div className="mc-provider-title-row">
                         <h2>平台网页工具</h2>
-                        <span
-                          className={`mc-tag ${draft.enabled ? "mc-tag-success" : "mc-tag-muted"}`}
-                        >
+                        <span className="admin-pill admin-pill-muted">
                           {draft.enabled ? "已启用" : "已关闭"}
                         </span>
                         {isDirty && <span className="mc-tag mc-tag-warning">未保存</span>}
@@ -1054,14 +1077,11 @@ export function WebToolsWorkspace({
               </div>
             </article>
 
-            {/* 区块标题：供应商密钥与连接测试 */}
+            {/* 区块标题：供应商连接 */}
             <div className="wt-section-heading">
               <div>
-                <h2>供应商密钥与连接测试</h2>
-                <p>
-                  各家 API Key
-                  经服务端加密保存，保存后不再回显明文；测试连接可直接验证输入框中的新密钥，不会自动保存。
-                </p>
+                <h2>供应商连接</h2>
+                <p>密钥加密保存。可先验证新密钥，再保存更改。</p>
               </div>
             </div>
 
@@ -1079,8 +1099,10 @@ export function WebToolsWorkspace({
                   const item = providerResults?.[op];
                   return item === undefined ? [] : [item];
                 });
-                const usedForSearch = draft.searchProvider === provider.id;
-                const usedForFetch = draft.fetchProvider === provider.id;
+                const usedForSearch =
+                  serverConfig.enabled && serverConfig.searchProvider === provider.id;
+                const usedForFetch =
+                  serverConfig.enabled && serverConfig.fetchProvider === provider.id;
                 const activeRoleTag =
                   usedForSearch && usedForFetch
                     ? "当前搜索与抓取"
@@ -1122,9 +1144,9 @@ export function WebToolsWorkspace({
                           <div className="mc-provider-identity">
                             <div className="mc-provider-title-row">
                               <strong>{provider.displayName}</strong>
-                              <span className="mc-provider-key-label">{provider.id}</span>
+
                               {activeRoleTag !== undefined && (
-                                <span className="mc-tag mc-tag-brand">{activeRoleTag}</span>
+                                <span className="admin-pill admin-pill-lime">{activeRoleTag}</span>
                               )}
                               <span className="mc-tag mc-tag-muted">
                                 {provider.supportsFetch ? "搜索 · 抓取" : "仅搜索"}
@@ -1428,38 +1450,6 @@ export function WebToolsWorkspace({
                 );
               })}
             </div>
-
-            {/* 底部保存操作栏 */}
-            <section className="mc-provider-card wt-save-card" aria-label="保存网页工具配置">
-              <div className="mc-editor-foot wt-save-foot">
-                <div className="mc-editor-foot-left">
-                  <span>
-                    {isDirty
-                      ? "有未保存更改，点击右侧按钮保存并立即对后续调用生效。"
-                      : "保存即生效，新会话按当前开关与供应商配置装配工具。"}
-                  </span>
-                </div>
-                <div className="mc-editor-foot-right">
-                  {isDirty && (
-                    <button
-                      type="button"
-                      className="mc-btn mc-btn-sm"
-                      disabled={saving}
-                      onClick={handleReset}
-                    >
-                      还原更改
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="mc-btn mc-btn-sm mc-btn-primary"
-                    disabled={saving}
-                  >
-                    {saving ? "正在保存…" : "保存并生效"}
-                  </button>
-                </div>
-              </div>
-            </section>
           </form>
         )}
 

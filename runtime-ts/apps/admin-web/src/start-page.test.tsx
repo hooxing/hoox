@@ -194,7 +194,7 @@ describe("AdminStartPage 开始使用引导页", () => {
     expect(container.textContent).toContain("推荐");
     expect(container.textContent).toContain("可跳过");
     expect(container.textContent).toContain("跳过本步不影响直接发布");
-    expect(container.textContent).toContain("评测是推荐步骤而非强制门槛");
+    expect(container.textContent).toContain("在 Playground 试聊");
 
     const publishButton = [...container.querySelectorAll("button")].find((node) =>
       node.textContent?.includes("前往发布"),

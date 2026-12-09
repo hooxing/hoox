@@ -70,7 +70,7 @@ function SessionLaunchPage(
   const guard = useEvaluationOperationGuard(session, props.sessionToken);
   if (guard.revoked || props.contentAccess === false) {
     return (
-      <div className="eval-redesign-page">
+      <div className="admin-page eval-redesign-page">
         <div>
           <Button onClick={props.onBack}>返回评测集列表</Button>
         </div>
@@ -328,7 +328,7 @@ function EvaluationLaunchForm({
   }, [preview]);
 
   return (
-    <div className="eval-redesign-page">
+    <div className="admin-page eval-redesign-page">
       <div className="eval-redesign-breadcrumb">
         <Button size="small" onClick={onBack}>
           ← 返回
@@ -338,11 +338,11 @@ function EvaluationLaunchForm({
 
       <div className="eval-redesign-head">
         <div>
-          <Typography.Title level={2} style={{ margin: 0 }}>
+          <Typography.Title level={1} style={{ margin: 0 }}>
             发起评测运行
           </Typography.Title>
           <Typography.Text type="secondary">
-            选择独立评测集并添加 1–6 个被测 Agent 与版本目标，发起后自动生成独立批次并跳转结果矩阵。
+            选择评测集，对比最多 6 个 Agent 版本的表现。
           </Typography.Text>
         </div>
       </div>
@@ -581,13 +581,8 @@ function EvaluationLaunchForm({
             </div>
           </section>
 
-          <section className="eval-redesign-panel eval-launch-card" aria-label="步骤 3：执行参数">
-            <div className="eval-launch-card-head">
-              <strong>3. 执行参数</strong>
-              <Typography.Text type="secondary">
-                沿用该评测集已配置的评审模型与断言规则
-              </Typography.Text>
-            </div>
+          <details className="eval-redesign-panel eval-launch-card">
+            <summary className="eval-launch-card-head">高级执行参数</summary>
             <div className="eval-launch-card-body eval-launch-params">
               <div className="eval-field">
                 <span>单批次最大并发（1–32）</span>
@@ -603,7 +598,7 @@ function EvaluationLaunchForm({
                 </Typography.Text>
               </div>
             </div>
-          </section>
+          </details>
         </div>
 
         <aside className="eval-redesign-panel eval-launch-summary" aria-label="运行预检与预估">

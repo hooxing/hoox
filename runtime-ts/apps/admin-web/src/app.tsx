@@ -218,7 +218,6 @@ function SubmissionList({
     <aside className="submission-list" aria-label="发布申请列表">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">Skill</span>
           <h2>Skill 列表</h2>
         </div>
         <span className="count">{items.length}</span>
@@ -236,6 +235,7 @@ function SubmissionList({
               className={
                 submission.submissionId === selectedId ? "submission selected" : "submission"
               }
+              aria-pressed={submission.submissionId === selectedId}
               onClick={() => onSelect(submission.submissionId)}
             >
               <span className="submission-title">{submission.displayName}</span>
@@ -389,7 +389,6 @@ function CreateSubmissionForm({
     <details className="create-panel" open={replacing === undefined ? undefined : true}>
       <summary>
         <span>
-          <span className="eyebrow">{replacing === undefined ? "添加技能" : "更新技能"}</span>
           <strong>
             {replacing === undefined ? "上传技能包" : `上传更新：${replacing.displayName}`}
           </strong>
@@ -682,8 +681,8 @@ function SubmissionDetail({
         </section>
       )}
 
-      <section className="metadata-card" aria-label="申请元数据">
-        <h3>元数据</h3>
+      <details className="metadata-card" aria-label="申请元数据">
+        <summary>版本与来源</summary>
         <dl className="metadata-grid">
           <div>
             <dt>格式兼容性</dt>
@@ -730,7 +729,7 @@ function SubmissionDetail({
             <dd>{formatDate(submission.updatedAt)}</dd>
           </div>
         </dl>
-      </section>
+      </details>
 
       <section className="entrypoint-card" aria-label="SKILL.md">
         <div className="section-heading">
@@ -793,7 +792,6 @@ export function SkillConsole({
 }: {
   readonly apiClient?: SkillAdminApiContract;
 }) {
-  const { configuration: branding } = useBranding();
   const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [selected, setSelected] = useState<SkillSubmissionViewDto>();
@@ -906,10 +904,9 @@ export function SkillConsole({
   const current = selected?.submissionId === selectedId ? selected : selectedSummary;
 
   return (
-    <main className="admin-shell">
-      <header className="topbar">
+    <main className="admin-page skill-page">
+      <header className="admin-page-head">
         <div>
-          <span className="eyebrow">{branding.productName}</span>
           <h1>{publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}</h1>
           {publicationAccess?.role === "publisher" && (
             <p>可发布命名空间：{publicationAccess.namespaces.join("、") || "暂无授权"}</p>
@@ -925,8 +922,8 @@ export function SkillConsole({
       </header>
 
       {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
-        <section className="create-panel" aria-label="Skill 命名空间与发布者授权">
-          <h2>命名空间与发布者</h2>
+        <details className="skill-access admin-card" aria-label="Skill 命名空间与发布者授权">
+          <summary>命名空间与发布者</summary>
           <form
             className="create-form"
             onSubmit={(event) => {
@@ -950,9 +947,7 @@ export function SkillConsole({
                 onChange={(event) => setNewNamespace(event.target.value)}
               />
             </label>
-            <Button htmlType="submit" type="primary">
-              创建命名空间
-            </Button>
+            <Button htmlType="submit">创建命名空间</Button>
           </form>
           {managedNamespaces.map((namespace) => (
             <section key={namespace.namespace} aria-label={`${namespace.namespace} 发布者`}>
@@ -998,7 +993,7 @@ export function SkillConsole({
               </form>
             </section>
           ))}
-        </section>
+        </details>
       )}
 
       {error !== undefined && <ErrorBanner error={error} onDismiss={() => setError(undefined)} />}

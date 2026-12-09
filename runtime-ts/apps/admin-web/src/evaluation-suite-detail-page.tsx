@@ -154,7 +154,7 @@ function SessionSuiteDetail({
 
   if (accessRevoked || rejected) {
     return (
-      <div className="eval-redesign-page">
+      <div className="admin-page eval-redesign-page">
         <div>
           <Button onClick={onBack}>返回评测集列表</Button>
         </div>
@@ -170,7 +170,7 @@ function SessionSuiteDetail({
 
   if (suiteQuery.isError) {
     return (
-      <div className="eval-redesign-page">
+      <div className="admin-page eval-redesign-page">
         <div>
           <Button onClick={onBack}>返回评测集列表</Button>
         </div>
@@ -186,7 +186,7 @@ function SessionSuiteDetail({
 
   if (!confirmed) {
     return (
-      <div className="eval-redesign-page">
+      <div className="admin-page eval-redesign-page">
         <div className="eval-redesign-state">
           <Spin aria-label="正在确认评测集权限与元数据" />
         </div>
@@ -207,7 +207,7 @@ function SessionSuiteDetail({
     : undefined;
 
   return (
-    <div className="eval-redesign-page">
+    <div className="admin-page eval-redesign-page">
       <div className="eval-redesign-breadcrumb">
         <Button size="small" onClick={onBack}>
           ← 返回评测集列表
@@ -234,11 +234,7 @@ function SessionSuiteDetail({
             </span>
           </div>
           {onOpenAgent && (
-            <Button
-              size="small"
-              type="primary"
-              onClick={() => onOpenAgent(contextAgent.definitionId)}
-            >
+            <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
               返回「{contextAgentName}」去发布 →
             </Button>
           )}
@@ -248,17 +244,13 @@ function SessionSuiteDetail({
       <div className="eval-redesign-head">
         <div>
           <div className="eval-redesign-suite-title">
-            <Typography.Title level={2} style={{ margin: 0 }}>
+            <Typography.Title level={1} style={{ margin: 0 }}>
               {suite.name}
             </Typography.Title>
             <Tag className="eval-mono">v{suite.contentVersion}</Tag>
-            <Tag color={suite.status === "active" ? "success" : "default"}>
-              {suite.status === "active" ? "活跃" : "已归档"}
-            </Tag>
+            <Tag>{suite.status === "active" ? "活跃" : "已归档"}</Tag>
             <Tag>{suite.caseCount} 条用例</Tag>
-            {sharedAgentIds.length > 0 && (
-              <Tag color="blue">{sharedAgentIds.length} 个 Agent 共用</Tag>
-            )}
+            {sharedAgentIds.length > 0 && <Tag>{sharedAgentIds.length} 个 Agent 共用</Tag>}
           </div>
           {suite.description && (
             <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>

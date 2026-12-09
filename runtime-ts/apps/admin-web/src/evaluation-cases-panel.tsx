@@ -863,9 +863,7 @@ export function EvaluationCasesPanel({
                               )
                             }
                           />
-                          <Tag color="blue" style={{ marginTop: 4 }}>
-                            待新增
-                          </Tag>
+                          <Tag style={{ marginTop: 4 }}>待新增</Tag>
                         </td>
                         <td>
                           <Input.TextArea
@@ -1028,7 +1026,7 @@ export function EvaluationCasesPanel({
                         <td>
                           <Space orientation="vertical" size={4}>
                             {item.content.source && (
-                              <Tag color="cyan">
+                              <Tag>
                                 来源 {item.content.source.origin} · {item.content.source.runId}
                               </Tag>
                             )}

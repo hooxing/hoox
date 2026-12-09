@@ -363,7 +363,8 @@ describe("技能发布管理界面", () => {
     expect(
       container.querySelector<HTMLImageElement>(".platform-logo-mark")?.getAttribute("src"),
     ).toBe("/brand/hoox-app-icon.png");
-    expect(container.querySelector(".eyebrow")?.textContent).toBe("Hoox");
+    expect(container.querySelector(".skill-page h1")?.textContent).toBe("Skill 管理");
+    expect(container.querySelector<HTMLDetailsElement>(".metadata-card")?.open).toBe(false);
     expect(api.listSubmissions).toHaveBeenCalledOnce();
     expect(api.getSubmission).toHaveBeenCalledWith(item.submissionId);
     expect(container.querySelector('[aria-label="发布申请列表"]')?.textContent).toContain(

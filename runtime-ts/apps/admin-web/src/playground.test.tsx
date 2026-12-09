@@ -87,7 +87,7 @@ async function chooseDraft(page: HTMLElement) {
   select(field<HTMLSelectElement>(page, "Agent"), input.definitionId);
   await settle();
   select(field<HTMLSelectElement>(page, "版本"), input.revisionId);
-  enter(field<HTMLTextAreaElement>(page, "测试消息"), input.message);
+  enter(field<HTMLTextAreaElement>(page, "用户消息"), input.message);
 }
 
 async function submit(page: HTMLElement) {
@@ -107,7 +107,8 @@ describe("后台 Playground", () => {
   it("在 Mock 配置旁提示 Sandbox 命令仍可联网并产生真实外部副作用", async () => {
     const { page } = mount();
     await settle();
-    const mocksField = field<HTMLTextAreaElement>(page, "工具 Mock（JSON 对象）");
+    const mocksField = field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）");
+    expect(mocksField.closest("details")?.open).toBe(false);
     const helpId = mocksField.getAttribute("aria-describedby");
     expect(helpId).toBe("playground-mocks-help");
     expect(page.querySelector(`#${helpId}`)?.textContent).toContain(
@@ -140,7 +141,7 @@ describe("后台 Playground", () => {
     const { page, fetcher } = mount();
     await chooseDraft(page);
     const mocks = { client_lookup: { answer: "simulated" } };
-    enter(field<HTMLTextAreaElement>(page, "工具 Mock（JSON 对象）"), JSON.stringify(mocks));
+    enter(field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）"), JSON.stringify(mocks));
     await submit(page);
     const req = fetcher.mock.calls.find(([path]) => path === endpoint)?.[1];
     expect(req).toMatchObject({ method: "POST", cache: "no-store", credentials: "same-origin" });
@@ -183,7 +184,7 @@ describe("后台 Playground", () => {
     ).toBe(true);
     expect(button(page, "发起运行").disabled).toBe(true);
     select(revision, "rev_second_published");
-    enter(field<HTMLTextAreaElement>(page, "测试消息"), "   ");
+    enter(field<HTMLTextAreaElement>(page, "用户消息"), "   ");
     expect(button(page, "发起运行").disabled).toBe(true);
     expect(fetcher.mock.calls.some(([path]) => path === endpoint)).toBe(false);
   });

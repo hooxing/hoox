@@ -406,7 +406,7 @@ export function EvaluationMatrixPanel({
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           {inMatrix ? (
-                            <Tag color="blue">已在矩阵中</Tag>
+                            <Tag>已在矩阵中</Tag>
                           ) : (
                             <Button
                               size="small"
@@ -478,9 +478,7 @@ export function EvaluationMatrixPanel({
           <div className="eval-redesign-state">
             <Empty description="该评测集尚无运行批次">
               {suite.permissions.canLaunch && suite.status === "active" && (
-                <Button type="primary" onClick={onOpenLaunch}>
-                  发起首次运行
-                </Button>
+                <Button onClick={onOpenLaunch}>发起首次运行</Button>
               )}
             </Empty>
           </div>
@@ -526,7 +524,7 @@ export function EvaluationMatrixPanel({
                           </div>
                           <Space size={4} wrap>
                             {isBaseline ? (
-                              <Tag color="green">基线</Tag>
+                              <Tag>基线</Tag>
                             ) : (
                               <Button
                                 size="small"
@@ -540,8 +538,7 @@ export function EvaluationMatrixPanel({
                             {col.target.revisionStatus === "draft" && onOpenAgent && (
                               <Button
                                 size="small"
-                                type="primary"
-                                ghost
+                                type="default"
                                 onClick={() => onOpenAgent(col.target.definitionId)}
                               >
                                 去发布 →
@@ -574,17 +571,7 @@ export function EvaluationMatrixPanel({
 
                         <div className="eval-col-badges">
                           <Tag className="eval-mono">v{col.suiteVersion}</Tag>
-                          <Tag
-                            color={
-                              col.status === "completed"
-                                ? "success"
-                                : col.status === "failed"
-                                  ? "error"
-                                  : isBatchActive(col.status)
-                                    ? "processing"
-                                    : "default"
-                            }
-                          >
+                          <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels[col.status]}
                           </Tag>
                           {col.canCancel && (
@@ -696,15 +683,11 @@ export function EvaluationMatrixPanel({
                                 ? "is-changed"
                                 : "";
                         const outcomeColor =
-                          cell.outcome === "passed"
-                            ? "success"
-                            : cell.outcome === "failed"
-                              ? "error"
-                              : cell.outcome === "unknown"
-                                ? "warning"
-                                : cell.outcome === "running" || cell.outcome === "queued"
-                                  ? "processing"
-                                  : "default";
+                          cell.outcome === "failed"
+                            ? "error"
+                            : cell.outcome === "unknown"
+                              ? "warning"
+                              : "default";
 
                         const cellRevisionLabel = formatRevisionLabel({
                           info: lookupRevisionLabel(

@@ -185,7 +185,7 @@ describe("后台外部工具", () => {
       ok(overview()),
       "/external-tools/http-preview",
     );
-    expect(root.textContent).toContain("发布即将支持");
+    expect(root.textContent).toContain("预览结果仅供核对，无法加入 Agent");
     fill("工具名称", "search");
     fill("HTTPS 端点", draft.endpoint);
     const preview = {

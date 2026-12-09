@@ -719,16 +719,14 @@ export function RunExplorerList({
   };
 
   return (
-    <section className="control-panel run-explorer" aria-label="运行记录">
-      <div className="user-management-heading">
+    <section className="admin-page run-explorer" aria-label="运行记录">
+      <div className="admin-page-head">
         <div>
-          <h2>运行记录</h2>
-          <p>
-            按 Agent、状态与时间排查执行异常、耗时与 Token 用量；点击整行或右侧「查看」进入详情。
-          </p>
+          <h1>运行记录</h1>
+          <p>查看用户问题、运行耗时及失败原因。</p>
         </div>
         <div className="run-header-meta">
-          <span className="count">共 {page?.items.length ?? 0} 条记录</span>
+          <span className="count">已显示 {page?.items.length ?? 0} 条</span>
           <button
             type="button"
             className="quiet-button"
@@ -740,235 +738,239 @@ export function RunExplorerList({
         </div>
       </div>
 
-      <form className="run-filters-card" onSubmit={submit}>
-        <div className="run-filters-main">
-          <input
-            aria-label="搜索用户问题"
-            className="run-filter-search"
-            placeholder="搜索用户问题、会话标题或错误码"
-            value={search}
-            maxLength={200}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+      <div className="admin-card run-list-card">
+        <form className="run-filters-card" onSubmit={submit}>
+          <div className="run-filters-main">
+            <input
+              aria-label="搜索用户问题"
+              className="run-filter-search"
+              placeholder="搜索用户问题、会话标题或错误码"
+              value={search}
+              maxLength={200}
+              onChange={(event) => setSearch(event.target.value)}
+            />
 
-          {agentOptions.length > 0 ? (
+            {agentOptions.length > 0 ? (
+              <select
+                aria-label="按 Agent 名称筛选"
+                value={agentDefinitionId}
+                onChange={(event) => {
+                  setAgentDefinitionId(event.target.value);
+                  setAgentRevisionId("");
+                }}
+              >
+                <option value="">全部 Agent</option>
+                {agentOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                aria-label="Agent ID"
+                placeholder="按 Agent 筛选"
+                value={agentDefinitionId}
+                onChange={(event) => setAgentDefinitionId(event.target.value)}
+              />
+            )}
+
             <select
-              aria-label="按 Agent 名称筛选"
-              value={agentDefinitionId}
-              onChange={(event) => {
-                setAgentDefinitionId(event.target.value);
-                setAgentRevisionId("");
-              }}
+              aria-label="状态"
+              value={status}
+              onChange={(event) => setStatus(event.target.value as RunStatus | "")}
             >
-              <option value="">全部 Agent</option>
-              {agentOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
+              <option value="">全部状态</option>
+              {runStatuses.map((value) => (
+                <option key={value} value={value}>
+                  {runStatusLabels[value]}
                 </option>
               ))}
             </select>
-          ) : (
-            <input
-              aria-label="Agent ID"
-              placeholder="按 Agent 筛选"
-              value={agentDefinitionId}
-              onChange={(event) => setAgentDefinitionId(event.target.value)}
-            />
-          )}
 
-          <select
-            aria-label="状态"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as RunStatus | "")}
-          >
-            <option value="">全部状态</option>
-            {runStatuses.map((value) => (
-              <option key={value} value={value}>
-                {runStatusLabels[value]}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="时间范围"
+              value={timePreset}
+              onChange={(event) => {
+                const next = event.target.value as TimePreset;
+                setTimePreset(next);
+                if (next === "custom") setMoreOpen(true);
+              }}
+            >
+              <option value="all">全部时间</option>
+              <option value="24h">最近 24 小时</option>
+              <option value="7d">最近 7 天</option>
+              <option value="30d">最近 30 天</option>
+              <option value="custom">自定义时间段…</option>
+            </select>
 
-          <select
-            aria-label="时间范围"
-            value={timePreset}
-            onChange={(event) => {
-              const next = event.target.value as TimePreset;
-              setTimePreset(next);
-              if (next === "custom") setMoreOpen(true);
-            }}
-          >
-            <option value="all">全部时间</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="7d">最近 7 天</option>
-            <option value="30d">最近 30 天</option>
-            <option value="custom">自定义时间段…</option>
-          </select>
+            <button
+              type="button"
+              className="text-button run-more-toggle"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((prev) => !prev)}
+            >
+              {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
+            </button>
 
-          <button
-            type="button"
-            className="text-button run-more-toggle"
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((prev) => !prev)}
-          >
-            {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
-          </button>
+            <button type="submit" className="primary-button" disabled={busy}>
+              查询
+            </button>
+            <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
+              重置
+            </button>
+          </div>
 
-          <button type="submit" className="quiet-button" disabled={busy}>
-            查询
-          </button>
-          <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
-            重置
-          </button>
-        </div>
-
-        {moreOpen && (
-          <div className="run-filters-extra">
-            <label>
-              运行来源
-              <select
-                aria-label="Run 来源"
-                value={origin}
-                onChange={(event) => setOrigin(event.target.value as RunListFilters["origin"] | "")}
-              >
-                <option value="">全部来源</option>
-                <option value="normal">工作台</option>
-                <option value="evaluation">评测</option>
-                <option value="playground">Playground</option>
-                <option value="api">API</option>
-              </select>
-            </label>
-
-            <label>
-              租户
-              <input
-                aria-label="Tenant"
-                value={tenantId}
-                maxLength={256}
-                placeholder="全部租户"
-                onChange={(event) => setTenantId(event.target.value)}
-              />
-            </label>
-
-            {revisionOptions.length > 0 ? (
+          {moreOpen && (
+            <div className="run-filters-extra">
               <label>
-                Agent 版本
+                运行来源
                 <select
-                  aria-label="Agent 版本"
-                  value={agentRevisionId}
-                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                  aria-label="Run 来源"
+                  value={origin}
+                  onChange={(event) =>
+                    setOrigin(event.target.value as RunListFilters["origin"] | "")
+                  }
                 >
-                  <option value="">全部版本</option>
-                  {revisionOptions.map((item) => {
-                    const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
-                    return (
-                      <option key={item.id} value={item.id}>
-                        {formatRevisionLabel({ info, fallbackStatus: item.status })}
-                      </option>
-                    );
-                  })}
+                  <option value="">全部来源</option>
+                  <option value="normal">工作台</option>
+                  <option value="evaluation">评测</option>
+                  <option value="playground">Playground</option>
+                  <option value="api">API</option>
                 </select>
               </label>
-            ) : (
+
               <label>
-                Agent 版本
+                租户
                 <input
-                  aria-label="Revision ID"
-                  placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
-                  disabled={agentOptions.length > 0 && !agentDefinitionId}
-                  value={agentRevisionId}
-                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                  aria-label="Tenant"
+                  value={tenantId}
+                  maxLength={256}
+                  placeholder="全部租户"
+                  onChange={(event) => setTenantId(event.target.value)}
                 />
               </label>
-            )}
 
-            {timePreset === "custom" && (
-              <>
+              {revisionOptions.length > 0 ? (
                 <label>
-                  创建不早于
+                  Agent 版本
+                  <select
+                    aria-label="Agent 版本"
+                    value={agentRevisionId}
+                    onChange={(event) => setAgentRevisionId(event.target.value)}
+                  >
+                    <option value="">全部版本</option>
+                    {revisionOptions.map((item) => {
+                      const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
+                      return (
+                        <option key={item.id} value={item.id}>
+                          {formatRevisionLabel({ info, fallbackStatus: item.status })}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              ) : (
+                <label>
+                  Agent 版本
                   <input
-                    aria-label="创建不早于"
-                    type="datetime-local"
-                    value={createdFrom}
-                    onChange={(event) => setCreatedFrom(event.target.value)}
+                    aria-label="Revision ID"
+                    placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
+                    disabled={agentOptions.length > 0 && !agentDefinitionId}
+                    value={agentRevisionId}
+                    onChange={(event) => setAgentRevisionId(event.target.value)}
                   />
                 </label>
-                <label>
-                  创建不晚于
-                  <input
-                    aria-label="创建不晚于"
-                    type="datetime-local"
-                    value={createdTo}
-                    onChange={(event) => setCreatedTo(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
+              )}
+
+              {timePreset === "custom" && (
+                <>
+                  <label>
+                    创建不早于
+                    <input
+                      aria-label="创建不早于"
+                      type="datetime-local"
+                      value={createdFrom}
+                      onChange={(event) => setCreatedFrom(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    创建不晚于
+                    <input
+                      aria-label="创建不晚于"
+                      type="datetime-local"
+                      value={createdTo}
+                      onChange={(event) => setCreatedTo(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          )}
+        </form>
+
+        {error !== undefined && (
+          <div className="error-banner" role="alert">
+            {error}
           </div>
         )}
-      </form>
 
-      {error !== undefined && (
-        <div className="error-banner" role="alert">
-          {error}
-        </div>
-      )}
-
-      {page === undefined ? (
-        <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
-      ) : page.items.length === 0 ? (
-        <p className="empty-state">没有符合条件的运行记录。</p>
-      ) : (
-        <>
-          <div className="run-table-wrap">
-            <table className="run-table">
-              <thead>
-                <tr>
-                  <th>Agent / 用户问题 / 发起人</th>
-                  <th>状态</th>
-                  <th>创建时间</th>
-                  <th>耗时</th>
-                  <th>调用统计</th>
-                  <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
-                    Token（总输入 / 输出）
-                  </th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.items.map((run) => (
-                  <RunRow
-                    key={`${run.tenantId}/${run.runId}`}
-                    run={run}
-                    agentNameById={agentNameById}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="run-table-foot">
-            <span>
-              口径说明：列表与详情页统一按运行账本统计，<strong>总输入 = 新输入 + 缓存命中</strong>
-              。
-            </span>
-            <span>点击任意行或右侧「查看」打开完整运行详情</span>
-          </div>
-        </>
-      )}
-      {page?.nextCursor !== undefined && (
-        <button
-          type="button"
-          className="quiet-button run-load-more"
-          disabled={busy}
-          onClick={() => {
-            if (page.nextCursor !== undefined)
-              void load({ ...filters, cursor: page.nextCursor }, true);
-          }}
-        >
-          加载更多
-        </button>
-      )}
+        {page === undefined ? (
+          <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
+        ) : page.items.length === 0 ? (
+          <p className="empty-state">没有符合条件的运行记录。</p>
+        ) : (
+          <>
+            <div className="run-table-wrap">
+              <table className="run-table">
+                <thead>
+                  <tr>
+                    <th>Agent / 用户问题 / 发起人</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th>耗时</th>
+                    <th>调用统计</th>
+                    <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
+                      Token（总输入 / 输出）
+                    </th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.items.map((run) => (
+                    <RunRow
+                      key={`${run.tenantId}/${run.runId}`}
+                      run={run}
+                      agentNameById={agentNameById}
+                      onOpen={onOpen}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="run-table-foot">
+              <span>
+                口径说明：列表与详情页统一按运行账本统计，
+                <strong>总输入 = 新输入 + 缓存命中</strong>。
+              </span>
+              <span>点击任意行或右侧「查看」打开完整运行详情</span>
+            </div>
+          </>
+        )}
+        {page?.nextCursor !== undefined && (
+          <button
+            type="button"
+            className="quiet-button run-load-more"
+            disabled={busy}
+            onClick={() => {
+              if (page.nextCursor !== undefined)
+                void load({ ...filters, cursor: page.nextCursor }, true);
+            }}
+          >
+            加载更多
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -1315,7 +1317,6 @@ export function RunExplorerDetail({
         </section>
       )}
 
-      {/* 3. 规整 6 卡 KPI（3 × 2，Token 与缓存口径与列表/底部 100% 一致） */}
       {run !== undefined && usageMetrics !== undefined && (
         <section className="run-detail-metrics" aria-label="运行关键指标">
           <span className="run-kpi-card">

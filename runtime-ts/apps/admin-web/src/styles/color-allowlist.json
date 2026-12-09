@@ -3,15 +3,9 @@
   "files": [
     "src/branding-settings.tsx",
     "src/styles/pages/agents.css",
-    "src/styles/pages/evaluations.css",
     "src/styles/pages/models.css",
     "src/styles/pages/platform-control.css",
-    "src/styles/pages/playground.css",
-    "src/styles/pages/runs.css",
-    "src/styles/pages/skills.css",
-    "src/styles/pages/start.css",
     "src/styles/pages/user-app.css",
-    "src/styles/pages/web-tools.css",
     "src/user-app-settings.tsx"
   ]
 }

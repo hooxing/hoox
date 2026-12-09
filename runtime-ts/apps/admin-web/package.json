@@ -6,15 +6,18 @@
   "scripts": {
     "build": "vite build",
     "build:demo": "vite build --base=/admin/",
+    "check:colors": "node scripts/check-design-colors.mjs",
     "clean": "tsc -b tsconfig.json --clean",
     "dev": "vite --host 127.0.0.1 --port 4174",
     "preview": "vite preview --host 127.0.0.1 --port 4174",
-    "test": "vitest run",
+    "test": "vitest run --root ../../.. runtime-ts/apps/admin-web",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:built": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@ant-design/icons": "6.3.2",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@hoox/protocol": "workspace:*",
     "@hoox/trajectory": "workspace:*",
     "@hoox/ui-theme": "workspace:*",

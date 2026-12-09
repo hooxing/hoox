@@ -1,0 +1,228 @@
+/* ==========================================================================
+   Hoox 管理后台设计令牌（唯一 CSS 色源）
+   - 亮色：浅栏克制 Crisp Ivory
+   - 暗色：中性石墨 Neutral Graphite
+   除本文件与 theme-tokens.ts 外，后台源码禁止写死颜色值。
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* 1. 品牌双主色 + 唯一警示色 */
+  --color-primary: #0b3d2e;
+  --color-primary-hover: #082e22;
+  --color-on-primary: #ffffff;
+  --color-brand-pine: #0b3d2e;
+  --color-accent: #dce66a;
+  --color-accent-soft: #f2f6c8;
+  --color-on-accent: #0b3d2e;
+  --color-alert: #f26b3a;
+  --color-alert-soft: #fef0eb;
+  --color-alert-text: #a63811;
+
+  /* 2. 表面层级（浅白侧栏 + 浅灰工作底 + 单层大圆角白卡） */
+  --surface-canvas: #f4f5f3;
+  --surface-sidebar: #ffffff;
+  --surface-card: #ffffff;
+  --surface-subtle: #f5f7f5;
+  --surface-hover: #eef1ee;
+  --surface-nav-active: #f1f4f1;
+
+  /* 3. 中性文字（全档满足 WCAG AA ≥ 4.5:1） */
+  --ink-primary: #0b3d2e;
+  --ink-body: #1e2e28;
+  --ink-secondary: #4e5e58;
+  --ink-subtle: #5d6c66;
+  --ink-sidebar: #4e5e58;
+  --ink-sidebar-active: #0b3d2e;
+  --ink-sidebar-muted: #6a7872;
+
+  /* 4. 细线与描边 */
+  --border-hairline: #e6eae7;
+  --border-control: #cfd7d3;
+  --border-sidebar: #e8ece9;
+
+  /* 5. 焦点与阴影 */
+  --focus-outline: #0b3d2e;
+  --focus-halo: rgba(11, 61, 46, 0.16);
+  --switch-knob: #ffffff;
+  --avatar-border: transparent;
+  --switch-active-border: transparent;
+  --shadow-card: 0 6px 24px rgba(11, 61, 46, 0.045), 0 1px 2px rgba(11, 61, 46, 0.03);
+  --shadow-popover: 0 14px 36px rgba(11, 61, 46, 0.12);
+  --shadow-tab-active: 0 2px 8px rgba(11, 61, 46, 0.05);
+  --overlay-scrim: rgba(11, 18, 16, 0.42);
+
+  /* 6. 开源字体（随应用本地打包，不访问外网） */
+  --font-display:
+    "Geist Variable", "Geist", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif,
+    system-ui, sans-serif;
+  --font-body:
+    "Geist Variable", "Geist", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif,
+    system-ui, sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+
+  /* 7. 字号与字重 */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --text-2xl: 40px;
+  --text-metric: 44px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* 8. 间距、圆角、动效与壳层尺寸 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  --radius-input: 12px;
+  --radius-card: 20px;
+  --radius-pill: 9999px;
+
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --opacity-disabled: 0.45;
+
+  --sidebar-w: 232px;
+  --sidebar-collapsed-w: 72px;
+  --topbar-h: 56px;
+  --content-max: 1160px;
+  --btn-h: 38px;
+  --btn-h-sm: 32px;
+  --control-h: 40px;
+
+  /* --------------------------------------------------------------------------
+     兼容语义别名：仅指向上述规范令牌，供未改版旧页面平滑继承统一色板。
+     已改版页面与新代码请直接使用上方规范令牌。
+     -------------------------------------------------------------------------- */
+  --neutral-200: var(--surface-hover);
+  --neutral-400: var(--border-control);
+  --neutral-900: var(--ink-body);
+  --font-ui: var(--font-body);
+  --text-base: var(--text-md);
+  --radius-sm: 8px;
+  --radius-md: var(--radius-input);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-card);
+  --radius-full: var(--radius-pill);
+  --shadow-control: var(--shadow-card);
+  --shadow-dialog: var(--shadow-popover);
+
+  --surface-page: var(--surface-canvas);
+  --surface-raised: var(--surface-card);
+  --surface-sunken: var(--surface-subtle);
+  --surface-overlay: var(--surface-card);
+
+  --text-primary: var(--ink-body);
+  --text-secondary: var(--ink-secondary);
+  --text-tertiary: var(--ink-subtle);
+  --text-disabled: var(--ink-subtle);
+
+  --border-subtle: var(--border-hairline);
+  --border-default: var(--border-control);
+  --border-strong: var(--ink-secondary);
+
+  --brand-green: var(--color-primary);
+  --action-primary: var(--color-primary);
+  --action-primary-hover: var(--color-primary-hover);
+  --action-primary-active: var(--color-primary-hover);
+  --action-primary-text: var(--color-on-primary);
+  --action-primary-link: var(--ink-primary);
+  --action-subtle: var(--surface-subtle);
+  --action-subtle-text: var(--ink-body);
+  --action-disabled: var(--surface-hover);
+  --action-disabled-text: var(--ink-subtle);
+
+  --focus-color: var(--focus-outline);
+  --focus-ring: var(--focus-halo);
+
+  --status-info-surface: var(--surface-subtle);
+  --status-info-text: var(--ink-primary);
+  --status-success-surface: var(--color-accent-soft);
+  --status-success-text: var(--color-on-accent);
+  --status-warning-surface: var(--color-alert-soft);
+  --status-warning-text: var(--color-alert-text);
+  --status-error-surface: var(--color-alert-soft);
+  --status-error-text: var(--color-alert-text);
+
+  --info-100: var(--surface-subtle);
+  --info-500: var(--ink-primary);
+  --info-800: var(--ink-primary);
+  --success-100: var(--color-accent-soft);
+  --success-500: var(--color-primary);
+  --success-800: var(--color-on-accent);
+  --warning-100: var(--color-alert-soft);
+  --warning-500: var(--color-alert);
+  --warning-800: var(--color-alert-text);
+  --error-100: var(--color-alert-soft);
+  --error-500: var(--color-alert);
+  --error-800: var(--color-alert-text);
+
+  --admin-brand: var(--color-primary);
+  --admin-select-bg: var(--surface-nav-active);
+  --admin-select-text: var(--ink-sidebar-active);
+  --admin-control-height: var(--control-h);
+}
+
+/* ==========================================================================
+   暗色模式 · 中性石墨 Neutral Graphite
+   零色偏中性石墨层级；亮黄绿极克制，深墨绿仅作微品牌触点。
+   ========================================================================== */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-primary: #dce66a;
+  --color-primary-hover: #e5ee82;
+  --color-on-primary: #0b3d2e;
+  --color-brand-pine: #0e4a38;
+  --color-accent: #dce66a;
+  --color-accent-soft: rgba(220, 230, 106, 0.065);
+  --color-on-accent: #0b3d2e;
+  --color-alert: #f26b3a;
+  --color-alert-soft: rgba(242, 107, 58, 0.16);
+  --color-alert-text: #ff9f7d;
+
+  --surface-canvas: #111214;
+  --surface-sidebar: #0c0d0f;
+  --surface-card: #181a1d;
+  --surface-subtle: #202328;
+  --surface-hover: #252930;
+  --surface-nav-active: #1f2227;
+
+  --ink-primary: #f5f6f7;
+  --ink-body: #e1e4e8;
+  --ink-secondary: #a5acb6;
+  --ink-subtle: #8e96a2;
+  --ink-sidebar: #b0b7c1;
+  --ink-sidebar-active: #f5f6f7;
+  --ink-sidebar-muted: #878f9b;
+
+  --border-hairline: #262930;
+  --border-control: #363a43;
+  --border-sidebar: #1e2025;
+
+  --status-success-text: var(--color-accent);
+  --success-800: var(--color-accent);
+  --focus-outline: #dce66a;
+  --focus-halo: rgba(220, 230, 106, 0.22);
+  --switch-knob: #dce66a;
+  --avatar-border: rgba(220, 230, 106, 0.28);
+  --switch-active-border: rgba(220, 230, 106, 0.35);
+  --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.32);
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.56);
+  --shadow-tab-active: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --overlay-scrim: rgba(0, 0, 0, 0.64);
+}

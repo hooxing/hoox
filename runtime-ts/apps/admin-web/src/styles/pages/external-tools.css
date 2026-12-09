@@ -1,0 +1,23 @@
+/* 外部工具（MCP / HTTP 预览）页面样式 */
+
+.tool-form-fields {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tool-batch {
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.tool-batch summary {
+  cursor: pointer;
+}
+
+.tool-batch[open] summary {
+  margin-bottom: 16px;
+}

@@ -251,9 +251,11 @@ describe("Sandbox 稳定适配契约", () => {
       },
       sdk,
     );
-    await expect(gateway.create({ templateId: "tpl", ttlSeconds: 7 })).rejects.toMatchObject({
+    const operation = gateway.create({ templateId: "tpl", ttlSeconds: 7 });
+    await expect(operation).rejects.toMatchObject({
       code: "UNKNOWN",
     });
+    await expect(operation).rejects.toMatchObject({ event: events[0] });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       stage: "create_response",

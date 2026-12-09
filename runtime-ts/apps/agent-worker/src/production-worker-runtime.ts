@@ -33,6 +33,7 @@ import {
   type OperationControl,
   type RuntimeSandboxGateway,
   type SandboxProviderKey,
+  SandboxCreateUnknownError,
   SandboxRuntimeError,
   type SandboxWorkspaceAdapterOptions,
   type SandboxWorkspacePort,
@@ -188,7 +189,6 @@ sudo install -d -o "$uid" -g "$gid" -m 0700 /workspace
 export class ProviderSandboxSessionRegistry
   implements SandboxSessionRegistryPort, OrphanSandboxCleanupPort, ThreadSandboxProviderPort
 {
-  private uncertainCreate: UncertainLifecycleEvent | undefined;
   /**
    * Workspace capability 不只绑定对象身份：必须绑定 acquire 时已经由 Run fence 审核过的完整
    * ExecutionScope。否则攻击者可把同一 SandboxSessionRef 重放到另一 tenant/thread/workspace。
@@ -202,7 +202,6 @@ export class ProviderSandboxSessionRegistry
     private readonly lifecycleTimeoutMs = 90_000,
     private readonly resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
     private readonly sandboxInitializer?: SandboxSessionInitializerPort,
-    private readonly uncertainEvents?: { current: UncertainLifecycleEvent | undefined },
     private readonly threadLifecycle: { onTimeout: "kill" | "pause"; autoResume: boolean } = {
       onTimeout: "pause",
       autoResume: true,
@@ -258,8 +257,6 @@ export class ProviderSandboxSessionRegistry
     readonly requiresBrowser?: boolean;
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
   }): Promise<SandboxAcquireResult> {
-    this.uncertainCreate = undefined;
-    if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
     const templateId = this.resolveTemplateId(input.requiresBrowser);
     if (templateId === undefined) {
       return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
@@ -287,28 +284,13 @@ export class ProviderSandboxSessionRegistry
       const session = this.bindSession(input.scope, `registry-${randomUUID()}`, sandbox, "created");
       return { outcome: "ready", session };
     } catch (error) {
-      if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") {
-        return {
-          outcome: "unknown",
-          event:
-            this.uncertainCreate ??
-            this.uncertainEvents?.current ??
-            fallbackUncertainEvent(
-              this.gateway.providerKey,
-              `create-${randomUUID()}`,
-              this.ttlSeconds,
-            ),
-        };
-      }
-      return { outcome: "failed", code: "SANDBOX_FAILED" };
+      return this.createFailure(error);
     }
   }
 
   async create(
     input: Parameters<ThreadSandboxProviderPort["create"]>[0],
   ): Promise<SandboxAcquireResult> {
-    this.uncertainCreate = undefined;
-    if (this.uncertainEvents !== undefined) this.uncertainEvents.current = undefined;
     const templateId = this.resolveTemplateId(input.requiresBrowser);
     if (templateId === undefined) {
       return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
@@ -339,21 +321,25 @@ export class ProviderSandboxSessionRegistry
         session: this.bindSession(input.scope, input.registryId, sandbox, "created"),
       };
     } catch (error) {
-      if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") {
-        return {
-          outcome: "unknown",
-          event:
-            this.uncertainCreate ??
-            this.uncertainEvents?.current ??
-            fallbackUncertainEvent(
-              this.gateway.providerKey,
-              `create-${randomUUID()}`,
-              this.ttlSeconds,
-            ),
-        };
-      }
-      return { outcome: "failed", code: "SANDBOX_FAILED" };
+      return this.createFailure(error);
     }
+  }
+
+  private createFailure(error: unknown): SandboxAcquireResult {
+    if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") {
+      return {
+        outcome: "unknown",
+        event:
+          error instanceof SandboxCreateUnknownError
+            ? error.event
+            : fallbackUncertainEvent(
+                this.gateway.providerKey,
+                `create-${randomUUID()}`,
+                this.ttlSeconds,
+              ),
+      };
+    }
+    return { outcome: "failed", code: "SANDBOX_FAILED" };
   }
 
   private async prepareResourceVolume(input: {
@@ -408,9 +394,11 @@ export class ProviderSandboxSessionRegistry
           this.ttlSeconds,
           sandbox.id,
         );
-        this.uncertainCreate = event;
-        if (this.uncertainEvents !== undefined) this.uncertainEvents.current = event;
-        throw new SandboxRuntimeError("UNKNOWN", "Sandbox 初始化失败且清理结果未知", cleanupError);
+        throw new SandboxCreateUnknownError(
+          "Sandbox 初始化失败且清理结果未知",
+          cleanupError,
+          event,
+        );
       }
       throw error;
     }
@@ -575,16 +563,10 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     scopedVolume?: ScopedCubeVolumePort,
     browserTemplateId?: string,
   ) {
-    const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
-      current: undefined,
-    };
     const gateway = new CubeSandboxGateway({
       ...options,
       maxCreateTtlSeconds: ttlSeconds,
       timeout: ttlSeconds,
-      onUncertainLifecycle: (event) => {
-        uncertainEvents.current = event;
-      },
     });
     super(
       gateway,
@@ -593,7 +575,6 @@ export class CubeSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       lifecycleTimeoutMs,
       resourceFilesystemMaterializer,
       undefined,
-      uncertainEvents,
       undefined,
       scopedVolume,
       browserTemplateId,
@@ -610,16 +591,10 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
     browserTemplateId?: string,
   ) {
-    const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
-      current: undefined,
-    };
     const gateway = new E2BSandboxGateway({
       ...options,
       maxCreateTtlSeconds: ttlSeconds,
       connectTtlSeconds: ttlSeconds,
-      onUncertainLifecycle: (event) => {
-        uncertainEvents.current = event;
-      },
     });
     // 受控快照只把 Tenant RLS 已授权的业务字节写入 E2B，不向 Sandbox 暴露数据库、S3 或签名凭据。
     super(
@@ -629,7 +604,6 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
       lifecycleTimeoutMs,
       resourceFilesystemMaterializer,
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
-      uncertainEvents,
       undefined,
       undefined,
       browserTemplateId,
@@ -645,16 +619,10 @@ export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegi
     resourceFilesystemMaterializer?: SandboxResourceFilesystemMaterializerPort,
     browserTemplateId?: string,
   ) {
-    const uncertainEvents: { current: UncertainLifecycleEvent | undefined } = {
-      current: undefined,
-    };
     const gateway = new TencentAgsSandboxGateway({
       ...options,
       maxCreateTtlSeconds: ttlSeconds,
       connectTtlSeconds: ttlSeconds,
-      onUncertainLifecycle: (event) => {
-        uncertainEvents.current = event;
-      },
     });
     // 受控快照只把 Tenant RLS 已授权的业务字节写入 AGS，不向 Sandbox 暴露数据库、S3 或签名凭据。
     super(
@@ -664,7 +632,6 @@ export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegi
       lifecycleTimeoutMs,
       resourceFilesystemMaterializer,
       new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
-      uncertainEvents,
       { onTimeout: "kill", autoResume: false },
       undefined,
       browserTemplateId,

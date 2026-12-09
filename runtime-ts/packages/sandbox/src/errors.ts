@@ -7,6 +7,8 @@ import {
   TemplateNotFoundError,
 } from "@cubesandbox/sdk";
 
+import type { UncertainLifecycleEvent } from "./lifecycle.js";
+
 export type SandboxErrorCode =
   | "CANCELLED"
   | "TIMEOUT"
@@ -28,6 +30,16 @@ export class SandboxRuntimeError extends Error {
   ) {
     super(message, { cause });
     this.name = "SandboxRuntimeError";
+  }
+}
+
+export class SandboxCreateUnknownError extends SandboxRuntimeError {
+  constructor(
+    message: string,
+    cause: unknown,
+    readonly event: UncertainLifecycleEvent,
+  ) {
+    super("UNKNOWN", message, cause);
   }
 }
 

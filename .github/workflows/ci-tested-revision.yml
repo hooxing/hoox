@@ -1,0 +1,20 @@
+name: PR 合成提交证明
+
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  revision:
+    name: 核对实测提交
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: 记录本次默认检出的提交和代码树
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD 'HEAD^{tree}' >> "$GITHUB_STEP_SUMMARY"

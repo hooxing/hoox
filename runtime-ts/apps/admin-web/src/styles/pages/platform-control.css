@@ -632,6 +632,7 @@
   font-weight: 400;
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -649,6 +650,7 @@
   cursor: pointer;
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -660,6 +662,7 @@
   display: none;
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -678,6 +681,7 @@
   transform: rotate(-45deg);
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -689,6 +693,7 @@
   transform: rotate(45deg);
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -700,6 +705,7 @@
   opacity: 1;
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -711,6 +717,7 @@
   -moz-appearance: textfield;
 }
 :where(
+    .workspace-page,
     .platform-workspace,
     .sandbox-configuration,
     .user-app-page,
@@ -720,8 +727,8 @@
   input[type="number"]::-webkit-inner-spin-button {
   appearance: none;
 }
-:is(.platform-workspace, .sandbox-configuration, .integration-page)
-  input[type="checkbox"]:not(.ant-checkbox-input) {
+:is(.workspace-page, .platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
   appearance: none;
   display: inline-grid;
   place-content: center;
@@ -734,13 +741,13 @@
   vertical-align: middle;
   cursor: pointer;
 }
-:is(.platform-workspace, .sandbox-configuration, .integration-page)
-  input[type="checkbox"]:checked:not(.ant-checkbox-input) {
+:is(.workspace-page, .platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:checked:not(.ant-checkbox-input):not([role="switch"]) {
   background: var(--ink-primary);
   border-color: var(--ink-primary);
 }
-:is(.platform-workspace, .sandbox-configuration, .integration-page)
-  input[type="checkbox"]:checked:not(.ant-checkbox-input)::before {
+:is(.workspace-page, .platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:checked:not(.ant-checkbox-input):not([role="switch"])::before {
   content: "";
   width: 5px;
   height: 9px;

@@ -1,3 +1,7 @@
+import { CopyOutlined, InfoCircleOutlined } from "@ant-design/icons";
+import { Button, Tooltip } from "antd";
+import { PlatformDate } from "./platform-page.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import { projectInternalTrajectory } from "@hoox/trajectory";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
@@ -215,14 +219,6 @@ function formatDate(value: string | undefined): string {
   return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
 }
 
-function formatCompactDate(value: string | undefined): string {
-  if (value === undefined) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return "—";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
 export function formatDuration(value: number | undefined): string {
   if (value === undefined) return "—";
   if (value < 1_000) return `${Math.round(value)} ms`;
@@ -421,7 +417,7 @@ function extractRunError(
         : parsedTimeline?.hasDetailedMessage
           ? parsedTimeline.message
           : parsedTraj.message,
-      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
       trajectoryRecordId: trajError.id,
     };
   }
@@ -430,7 +426,7 @@ function extractRunError(
     return {
       code: parsedTimeline.code,
       message: parsedTimeline.message,
-      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
     };
   }
 
@@ -438,7 +434,7 @@ function extractRunError(
     return {
       message:
         run.latestAttemptStatus === "recovery_required"
-          ? "当前 Attempt 已暂停，等待恢复处理。"
+          ? "本次执行已暂停，等待恢复。"
           : "本次运行未能成功完成，请展开下方轨迹排查异常步骤。",
     };
   }
@@ -487,19 +483,17 @@ function RunRow({
       <td>
         <span className={`run-status ${status}`}>{statusLabel(status)}</span>
         {run.latestAttemptStatus === "recovery_required" && (
-          <small className="run-recovery-hint">当前 Attempt 已暂停，等待恢复处理。</small>
+          <small className="run-recovery-hint">本次执行已暂停，等待恢复。</small>
         )}
       </td>
       <td>
-        <time title={formatDate(run.createdAt)} className="eval-mono">
-          {formatCompactDate(run.createdAt)}
-        </time>
+        <PlatformDate value={run.createdAt} />
       </td>
-      <td className="eval-mono">{formatDuration(run.durationMs)}</td>
+      <td className="tnum">{formatDuration(run.durationMs)}</td>
       <td>
         <div className="run-calls-main">
-          模型 <strong className="eval-mono">{formatCount(run.modelCalls)}</strong> · 工具{" "}
-          <strong className="eval-mono">{formatCount(run.toolCalls)}</strong>
+          模型 <strong className="tnum">{formatCount(run.modelCalls)}</strong> · 工具{" "}
+          <strong className="tnum">{formatCount(run.toolCalls)}</strong>
         </div>
         <div className="run-calls-sub">
           {run.failedToolCalls > 0 ? (
@@ -511,7 +505,7 @@ function RunRow({
         </div>
       </td>
       <td className="run-token-cell">
-        <div className="eval-mono">
+        <div className="tnum">
           <strong>{formatCount(metrics.totalInputTokens)}</strong> /{" "}
           {formatCount(run.usage.outputTokens)}
         </div>
@@ -530,9 +524,10 @@ function RunRow({
               event.stopPropagation();
               copyText(run.runId);
             }}
+            aria-label="复制运行 ID"
             title={run.runId}
           >
-            复制 ID
+            <CopyOutlined />
           </button>
           <button
             type="button"
@@ -719,256 +714,265 @@ export function RunExplorerList({
   };
 
   return (
-    <section className="control-panel run-explorer" aria-label="运行记录">
-      <div className="user-management-heading">
-        <div>
-          <h2>运行记录</h2>
-          <p>
-            按 Agent、状态与时间排查执行异常、耗时与 Token 用量；点击整行或右侧「查看」进入详情。
-          </p>
-        </div>
-        <div className="run-header-meta">
-          <span className="count">共 {page?.items.length ?? 0} 条记录</span>
-          <button
-            type="button"
-            className="quiet-button"
-            disabled={busy}
-            onClick={() => void load(filters, false)}
-          >
-            刷新
-          </button>
-        </div>
-      </div>
-
-      <form className="run-filters-card" onSubmit={submit}>
-        <div className="run-filters-main">
-          <input
-            aria-label="搜索用户问题"
-            className="run-filter-search"
-            placeholder="搜索用户问题、会话标题或错误码"
-            value={search}
-            maxLength={200}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-
-          {agentOptions.length > 0 ? (
-            <select
-              aria-label="按 Agent 名称筛选"
-              value={agentDefinitionId}
-              onChange={(event) => {
-                setAgentDefinitionId(event.target.value);
-                setAgentRevisionId("");
-              }}
+    <section
+      className="admin-page agent-page-wide workspace-page run-explorer"
+      aria-label="运行记录"
+    >
+      <WorkspacePageHead
+        title="运行记录"
+        description={`已显示 ${page?.items.length ?? 0} 条记录 · 查看用户问题、耗时及失败原因。`}
+        actions={
+          <>
+            <Button disabled={busy} onClick={() => void load(filters, false)}>
+              刷新
+            </Button>
+            <Button
+              autoInsertSpace={false}
+              htmlType="submit"
+              form="run-filters"
+              type="primary"
+              disabled={busy}
             >
-              <option value="">全部 Agent</option>
-              {agentOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
+              查询
+            </Button>
+          </>
+        }
+      />
+      <div className="admin-card run-list-card">
+        <form id="run-filters" className="run-filters-card" onSubmit={submit}>
+          <div className="run-filters-main">
+            <input
+              aria-label="搜索用户问题"
+              className="run-filter-search"
+              placeholder="搜索用户问题、会话标题或错误码"
+              value={search}
+              maxLength={200}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+
+            {agentOptions.length > 0 ? (
+              <select
+                aria-label="按 Agent 名称筛选"
+                value={agentDefinitionId}
+                onChange={(event) => {
+                  setAgentDefinitionId(event.target.value);
+                  setAgentRevisionId("");
+                }}
+              >
+                <option value="">全部 Agent</option>
+                {agentOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                aria-label="Agent ID"
+                placeholder="按 Agent 筛选"
+                value={agentDefinitionId}
+                onChange={(event) => setAgentDefinitionId(event.target.value)}
+              />
+            )}
+
+            <select
+              aria-label="状态"
+              value={status}
+              onChange={(event) => setStatus(event.target.value as RunStatus | "")}
+            >
+              <option value="">全部状态</option>
+              {runStatuses.map((value) => (
+                <option key={value} value={value}>
+                  {runStatusLabels[value]}
                 </option>
               ))}
             </select>
-          ) : (
-            <input
-              aria-label="Agent ID"
-              placeholder="按 Agent 筛选"
-              value={agentDefinitionId}
-              onChange={(event) => setAgentDefinitionId(event.target.value)}
-            />
-          )}
 
-          <select
-            aria-label="状态"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as RunStatus | "")}
-          >
-            <option value="">全部状态</option>
-            {runStatuses.map((value) => (
-              <option key={value} value={value}>
-                {runStatusLabels[value]}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="时间范围"
+              value={timePreset}
+              onChange={(event) => {
+                const next = event.target.value as TimePreset;
+                setTimePreset(next);
+                if (next === "custom") setMoreOpen(true);
+              }}
+            >
+              <option value="all">全部时间</option>
+              <option value="24h">最近 24 小时</option>
+              <option value="7d">最近 7 天</option>
+              <option value="30d">最近 30 天</option>
+              <option value="custom">自定义时间段…</option>
+            </select>
 
-          <select
-            aria-label="时间范围"
-            value={timePreset}
-            onChange={(event) => {
-              const next = event.target.value as TimePreset;
-              setTimePreset(next);
-              if (next === "custom") setMoreOpen(true);
-            }}
-          >
-            <option value="all">全部时间</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="7d">最近 7 天</option>
-            <option value="30d">最近 30 天</option>
-            <option value="custom">自定义时间段…</option>
-          </select>
+            <button
+              type="button"
+              className="text-button run-more-toggle"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((prev) => !prev)}
+            >
+              {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
+            </button>
 
-          <button
-            type="button"
-            className="text-button run-more-toggle"
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((prev) => !prev)}
-          >
-            {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
-          </button>
+            <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
+              重置
+            </button>
+          </div>
 
-          <button type="submit" className="quiet-button" disabled={busy}>
-            查询
-          </button>
-          <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
-            重置
-          </button>
-        </div>
-
-        {moreOpen && (
-          <div className="run-filters-extra">
-            <label>
-              运行来源
-              <select
-                aria-label="Run 来源"
-                value={origin}
-                onChange={(event) => setOrigin(event.target.value as RunListFilters["origin"] | "")}
-              >
-                <option value="">全部来源</option>
-                <option value="normal">工作台</option>
-                <option value="evaluation">评测</option>
-                <option value="playground">Playground</option>
-                <option value="api">API</option>
-              </select>
-            </label>
-
-            <label>
-              租户
-              <input
-                aria-label="Tenant"
-                value={tenantId}
-                maxLength={256}
-                placeholder="全部租户"
-                onChange={(event) => setTenantId(event.target.value)}
-              />
-            </label>
-
-            {revisionOptions.length > 0 ? (
+          {moreOpen && (
+            <div className="run-filters-extra">
               <label>
-                Agent 版本
+                运行来源
                 <select
-                  aria-label="Agent 版本"
-                  value={agentRevisionId}
-                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                  aria-label="运行来源"
+                  value={origin}
+                  onChange={(event) =>
+                    setOrigin(event.target.value as RunListFilters["origin"] | "")
+                  }
                 >
-                  <option value="">全部版本</option>
-                  {revisionOptions.map((item) => {
-                    const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
-                    return (
-                      <option key={item.id} value={item.id}>
-                        {formatRevisionLabel({ info, fallbackStatus: item.status })}
-                      </option>
-                    );
-                  })}
+                  <option value="">全部来源</option>
+                  <option value="normal">工作台</option>
+                  <option value="evaluation">评测</option>
+                  <option value="playground">Playground</option>
+                  <option value="api">API</option>
                 </select>
               </label>
-            ) : (
+
               <label>
-                Agent 版本
+                租户
                 <input
-                  aria-label="Revision ID"
-                  placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
-                  disabled={agentOptions.length > 0 && !agentDefinitionId}
-                  value={agentRevisionId}
-                  onChange={(event) => setAgentRevisionId(event.target.value)}
+                  aria-label="租户"
+                  value={tenantId}
+                  maxLength={256}
+                  placeholder="全部租户"
+                  onChange={(event) => setTenantId(event.target.value)}
                 />
               </label>
-            )}
 
-            {timePreset === "custom" && (
-              <>
+              {revisionOptions.length > 0 ? (
                 <label>
-                  创建不早于
+                  Agent 版本
+                  <select
+                    aria-label="Agent 版本"
+                    value={agentRevisionId}
+                    onChange={(event) => setAgentRevisionId(event.target.value)}
+                  >
+                    <option value="">全部版本</option>
+                    {revisionOptions.map((item) => {
+                      const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
+                      return (
+                        <option key={item.id} value={item.id}>
+                          {formatRevisionLabel({ info, fallbackStatus: item.status })}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              ) : (
+                <label>
+                  Agent 版本
                   <input
-                    aria-label="创建不早于"
-                    type="datetime-local"
-                    value={createdFrom}
-                    onChange={(event) => setCreatedFrom(event.target.value)}
+                    aria-label="Revision ID"
+                    placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
+                    disabled={agentOptions.length > 0 && !agentDefinitionId}
+                    value={agentRevisionId}
+                    onChange={(event) => setAgentRevisionId(event.target.value)}
                   />
                 </label>
-                <label>
-                  创建不晚于
-                  <input
-                    aria-label="创建不晚于"
-                    type="datetime-local"
-                    value={createdTo}
-                    onChange={(event) => setCreatedTo(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
+              )}
+
+              {timePreset === "custom" && (
+                <>
+                  <label>
+                    创建不早于
+                    <input
+                      aria-label="创建不早于"
+                      type="datetime-local"
+                      value={createdFrom}
+                      onChange={(event) => setCreatedFrom(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    创建不晚于
+                    <input
+                      aria-label="创建不晚于"
+                      type="datetime-local"
+                      value={createdTo}
+                      onChange={(event) => setCreatedTo(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          )}
+        </form>
+
+        {error !== undefined && (
+          <div className="error-banner" role="alert">
+            {error}
           </div>
         )}
-      </form>
 
-      {error !== undefined && (
-        <div className="error-banner" role="alert">
-          {error}
-        </div>
-      )}
-
-      {page === undefined ? (
-        <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
-      ) : page.items.length === 0 ? (
-        <p className="empty-state">没有符合条件的运行记录。</p>
-      ) : (
-        <>
-          <div className="run-table-wrap">
-            <table className="run-table">
-              <thead>
-                <tr>
-                  <th>Agent / 用户问题 / 发起人</th>
-                  <th>状态</th>
-                  <th>创建时间</th>
-                  <th>耗时</th>
-                  <th>调用统计</th>
-                  <th title="总输入（含缓存命中）/ 输出；与运行详情页口径完全一致">
-                    Token（总输入 / 输出）
-                  </th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.items.map((run) => (
-                  <RunRow
-                    key={`${run.tenantId}/${run.runId}`}
-                    run={run}
-                    agentNameById={agentNameById}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="run-table-foot">
-            <span>
-              口径说明：列表与详情页统一按运行账本统计，<strong>总输入 = 新输入 + 缓存命中</strong>
-              。
-            </span>
-            <span>点击任意行或右侧「查看」打开完整运行详情</span>
-          </div>
-        </>
-      )}
-      {page?.nextCursor !== undefined && (
-        <button
-          type="button"
-          className="quiet-button run-load-more"
-          disabled={busy}
-          onClick={() => {
-            if (page.nextCursor !== undefined)
-              void load({ ...filters, cursor: page.nextCursor }, true);
-          }}
-        >
-          加载更多
-        </button>
-      )}
+        {page === undefined ? (
+          <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
+        ) : page.items.length === 0 ? (
+          <p className="empty-state">没有符合条件的运行记录。</p>
+        ) : (
+          <>
+            <div className="run-table-wrap">
+              <table className="admin-table run-table">
+                <thead>
+                  <tr>
+                    <th>Agent / 用户问题 / 发起人</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th>耗时</th>
+                    <th>调用统计</th>
+                    <th>
+                      Token（总输入 / 输出）{" "}
+                      <Tooltip title="总输入 = 新输入 + 缓存命中，与运行详情一致。">
+                        <button type="button" className="run-info" aria-label="Token 统计说明">
+                          <InfoCircleOutlined />
+                        </button>
+                      </Tooltip>
+                    </th>
+                    <th>
+                      操作{" "}
+                      <Tooltip title="点击行或查看按钮可打开运行详情。">
+                        <button type="button" className="run-info" aria-label="如何查看详情">
+                          <InfoCircleOutlined />
+                        </button>
+                      </Tooltip>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.items.map((run) => (
+                    <RunRow
+                      key={`${run.tenantId}/${run.runId}`}
+                      run={run}
+                      agentNameById={agentNameById}
+                      onOpen={onOpen}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {page?.nextCursor !== undefined && (
+          <button
+            type="button"
+            className="quiet-button run-load-more"
+            disabled={busy}
+            onClick={() => {
+              if (page.nextCursor !== undefined)
+                void load({ ...filters, cursor: page.nextCursor }, true);
+            }}
+          >
+            加载更多
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -1131,47 +1135,50 @@ export function RunExplorerDetail({
       : (run?.agentRevisionId ?? "未记录");
 
   return (
-    <section className="control-panel run-detail" aria-label="Run 详情">
-      <div className="user-management-heading run-detail-heading">
-        <div className="run-detail-heading-copy">
-          <div className="run-detail-title-row">
-            <h2>{run?.userInput || run?.threadTitle || runId}</h2>
-            {run !== undefined && (
+    <section className="admin-page agent-page-wide workspace-page run-detail" aria-label="Run 详情">
+      <WorkspacePageHead
+        title={run?.userInput || run?.threadTitle || runId}
+        description={
+          <>
+            {" "}
+            <span className="run-detail-subline">
+              <span>
+                运行 ID：<code className="mono">{runId}</code>
+              </span>
+              <button type="button" className="text-button" onClick={() => copyText(runId)}>
+                复制
+              </button>
+              <span>·</span>
+              <span>
+                租户 <code className="mono">{tenantId}</code>
+              </span>
+              {run !== undefined && (
+                <>
+                  <span>·</span>
+                  <span>创建于 {formatDate(run.createdAt)}</span>
+                  <span>·</span>
+                  <span>
+                    会话：{run.threadTitle || run.threadId} ·{" "}
+                    {run.userEmail ?? run.userDisplayName ?? "未知用户"}
+                  </span>
+                </>
+              )}
+            </span>
+            {run && (
               <span className={`run-status ${displayedRunStatus(run)}`}>
                 {statusLabel(displayedRunStatus(run))}
               </span>
             )}
-          </div>
-          <p className="run-detail-subline">
-            <span>
-              运行 ID：<code className="eval-mono">{runId}</code>
-            </span>
-            <button type="button" className="text-button" onClick={() => copyText(runId)}>
-              复制
-            </button>
-            <span>·</span>
-            <span>
-              租户 <code className="eval-mono">{tenantId}</code>
-            </span>
-            {run !== undefined && (
-              <>
-                <span>·</span>
-                <span>创建于 {formatDate(run.createdAt)}</span>
-                <span>·</span>
-                <span>
-                  会话：{run.threadTitle || run.threadId} ·{" "}
-                  {run.userEmail ?? run.userDisplayName ?? "未知用户"}
-                </span>
-              </>
-            )}
-          </p>
-        </div>
-        <div className="run-detail-heading-actions">
-          {run !== undefined && run.attempts.length > 0 && (
+          </>
+        }
+        parent={onBack ? { label: "运行记录", onBack } : undefined}
+        actions={
+          run !== undefined &&
+          run.attempts.length > 0 && (
             <label className="run-attempt-inline">
-              <span>Attempt</span>
+              <span>执行次数</span>
               <select
-                aria-label="Attempt"
+                aria-label="选择执行记录"
                 value={detail?.attemptId ?? ""}
                 onChange={(event) => setAttemptId(event.target.value)}
               >
@@ -1182,243 +1189,242 @@ export function RunExplorerDetail({
                 ))}
               </select>
             </label>
-          )}
-          {onBack && (
-            <button type="button" className="text-button run-back-btn" onClick={onBack}>
-              返回列表
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 1. Agent 归属与版本回链条 */}
-      {run !== undefined && (
-        <section className="run-identity-strip" aria-label="执行归属与上下文">
-          <div className="run-id-cell">
-            <span className="run-id-label">所属 Agent</span>
-            <div className="run-id-val">
-              {run.agentDefinitionId && onOpenAgent ? (
-                <button
-                  type="button"
-                  className="text-button run-agent-link"
-                  title={run.agentDefinitionId}
-                  onClick={() => onOpenAgent(run.agentDefinitionId ?? "")}
-                >
-                  {agentName} ↗
-                </button>
-              ) : (
-                <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
-              )}
-            </div>
-          </div>
-          <div className="run-id-cell">
-            <span className="run-id-label">执行版本</span>
-            <div className="run-id-val">
-              {run.agentDefinitionId && run.agentRevisionId && onOpenAgent ? (
-                <button
-                  type="button"
-                  className="text-button run-agent-link"
-                  title={run.agentRevisionId}
-                  onClick={() =>
-                    onOpenAgent(run.agentDefinitionId ?? "", run.agentRevisionId ?? undefined)
-                  }
-                >
-                  {revisionLabel}
-                </button>
-              ) : (
-                <span title={run.agentRevisionId ?? undefined}>{revisionLabel}</span>
-              )}
-              {revisionStatus && (
-                <span className="run-inline-pill">
-                  {revisionStatus === "published"
-                    ? "已发布"
-                    : revisionStatus === "draft"
-                      ? "草稿"
-                      : revisionStatus === "revoked"
-                        ? "已撤销"
-                        : revisionStatus}
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="run-id-cell">
-            <span className="run-id-label">发起用户与租户</span>
-            <div className="run-id-val" title={`租户 ID：${tenantId}`}>
-              <span>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</span>
-            </div>
-          </div>
-          <div className="run-id-cell">
-            <span className="run-id-label">运行来源</span>
-            <div className="run-id-val">
-              <span className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}>
-                {originLabel(run.origin)}
-              </span>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {error !== undefined && (
-        <div className="error-banner" role="alert">
-          {error}
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => setReload((value) => value + 1)}
-          >
-            重新读取轨迹
-          </button>
-        </div>
-      )}
-
-      {/* 2. 置顶完整错误摘要卡（仅展示现有错误码与信息） */}
-      {extractedError && (
-        <section className="run-error-summary-card" role="alert" aria-label="错误摘要">
-          <div className="run-error-summary-copy">
-            <div className="run-error-summary-head">
-              <strong>
-                {run?.latestAttemptStatus === "recovery_required" ? "运行异常中断" : "运行执行失败"}
-              </strong>
-              {extractedError.code && (
-                <>
-                  <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
+          )
+        }
+      />
+      <div className="admin-card run-detail-body">
+        {/* 1. Agent 归属与版本回链条 */}
+        {run !== undefined && (
+          <section className="run-identity-strip" aria-label="执行归属与上下文">
+            <div className="run-id-cell">
+              <span className="run-id-label">所属 Agent</span>
+              <div className="run-id-val">
+                {run.agentDefinitionId && onOpenAgent ? (
                   <button
                     type="button"
-                    className="text-button"
-                    onClick={() => copyText(extractedError.code ?? "")}
+                    className="text-button run-agent-link"
+                    title={run.agentDefinitionId}
+                    onClick={() => onOpenAgent(run.agentDefinitionId ?? "")}
                   >
-                    复制错误码
+                    {agentName} ↗
                   </button>
-                </>
-              )}
+                ) : (
+                  <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
+                )}
+              </div>
             </div>
-            <div className="run-error-summary-message">{extractedError.message}</div>
-            {extractedError.location && (
-              <div className="run-error-summary-loc">{extractedError.location}</div>
-            )}
-          </div>
-          {extractedError.trajectoryRecordId && (
+            <div className="run-id-cell">
+              <span className="run-id-label">执行版本</span>
+              <div className="run-id-val">
+                {run.agentDefinitionId && run.agentRevisionId && onOpenAgent ? (
+                  <button
+                    type="button"
+                    className="text-button run-agent-link"
+                    title={run.agentRevisionId}
+                    onClick={() =>
+                      onOpenAgent(run.agentDefinitionId ?? "", run.agentRevisionId ?? undefined)
+                    }
+                  >
+                    {revisionLabel}
+                  </button>
+                ) : (
+                  <span title={run.agentRevisionId ?? undefined}>{revisionLabel}</span>
+                )}
+                {revisionStatus && (
+                  <span className="run-inline-pill">
+                    {revisionStatus === "published"
+                      ? "已发布"
+                      : revisionStatus === "draft"
+                        ? "草稿"
+                        : revisionStatus === "revoked"
+                          ? "已撤销"
+                          : revisionStatus}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="run-id-cell">
+              <span className="run-id-label">发起用户与租户</span>
+              <div className="run-id-val" title={`租户 ID：${tenantId}`}>
+                <span>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</span>
+              </div>
+            </div>
+            <div className="run-id-cell">
+              <span className="run-id-label">运行来源</span>
+              <div className="run-id-val">
+                <span className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}>
+                  {originLabel(run.origin)}
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {error !== undefined && (
+          <div className="error-banner" role="alert">
+            {error}
             <button
               type="button"
-              className="quiet-button run-jump-error-btn"
-              onClick={() => {
-                focusSeqRef.current += 1;
-                setFocusRecordRequest({
-                  recordId: extractedError.trajectoryRecordId ?? "",
-                  seq: focusSeqRef.current,
-                });
-              }}
+              className="text-button"
+              onClick={() => setReload((value) => value + 1)}
             >
-              定位到轨迹错误行 ↓
+              重新读取轨迹
             </button>
-          )}
-        </section>
-      )}
+          </div>
+        )}
 
-      {/* 3. 规整 6 卡 KPI（3 × 2，Token 与缓存口径与列表/底部 100% 一致） */}
-      {run !== undefined && usageMetrics !== undefined && (
-        <section className="run-detail-metrics" aria-label="运行关键指标">
-          <span className="run-kpi-card">
-            <small>端到端耗时（含排队）</small>
-            <strong className="eval-mono">{formatDuration(run.durationMs)}</strong>
-            <small>
-              模型生成时长 {formatDuration(run.usage.generationDurationMs)} ·{" "}
-              {usageMetrics.outputTokensPerSecond === null
-                ? "—"
-                : `${usageMetrics.outputTokensPerSecond.toFixed(1)} tok/s`}
-            </small>
-          </span>
-          <span className="run-kpi-card">
-            <small>模型与工具调用</small>
-            <strong className="eval-mono">
-              模型 {formatCount(run.modelCalls)} · 工具 {formatCount(run.toolCalls)}
-            </strong>
-            <small>
-              {run.failedToolCalls > 0 ? (
-                <em className="run-failure-note">失败工具 {formatCount(run.failedToolCalls)} 次</em>
-              ) : (
-                "工具调用失败 0 次"
-              )}{" "}
-              · 共 {formatCount(run.attemptCount)} 次尝试
-            </small>
-          </span>
-          <span className="run-kpi-card">
-            <small>总 Token（运行账本）</small>
-            <strong className="eval-mono">{formatCount(usageMetrics.totalTokens)}</strong>
-            <small className="eval-mono">
-              总输入 {formatCount(usageMetrics.totalInputTokens)} + 输出{" "}
-              {formatCount(run.usage.outputTokens)}
-            </small>
-          </span>
-          <span className="run-kpi-card">
-            <small>总输入拆解（新输入 + 缓存命中）</small>
-            <strong className="eval-mono">{formatCount(usageMetrics.totalInputTokens)}</strong>
-            <small className="eval-mono">
-              新输入 {formatCount(run.usage.inputTokens)} + 缓存命中{" "}
-              {formatCount(run.usage.cacheReadTokens)}
-            </small>
-          </span>
-          <span className="run-kpi-card">
-            <small>缓存命中率</small>
-            <strong className="eval-mono">{formatCacheHitRate(usageMetrics.cacheHitRate)}</strong>
-            <small className="eval-mono">
-              {formatCount(run.usage.cacheReadTokens)} ÷{" "}
-              {formatCount(usageMetrics.totalInputTokens)}
-              （缓存命中 ÷ 总输入）
-            </small>
-          </span>
-          <span className="run-kpi-card">
-            <small>运行状态与输出 Token</small>
-            <strong className={`run-status ${displayedRunStatus(run)}`}>
-              {statusLabel(displayedRunStatus(run))}
-            </strong>
-            <small className="eval-mono">
-              输出 {formatCount(run.usage.outputTokens)} Token
-              {run.latestAttemptStatus === "recovery_required"
-                ? " · 当前 Attempt 已暂停，等待恢复处理。"
-                : ""}
-            </small>
-          </span>
-        </section>
-      )}
+        {/* 2. 置顶完整错误摘要卡（仅展示现有错误码与信息） */}
+        {extractedError && (
+          <section className="run-error-summary-card" role="alert" aria-label="错误摘要">
+            <div className="run-error-summary-copy">
+              <div className="run-error-summary-head">
+                <strong>
+                  {run?.latestAttemptStatus === "recovery_required"
+                    ? "运行异常中断"
+                    : "运行执行失败"}
+                </strong>
+                {extractedError.code && (
+                  <>
+                    <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => copyText(extractedError.code ?? "")}
+                    >
+                      复制错误码
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="run-error-summary-message">{extractedError.message}</div>
+              {extractedError.location && (
+                <div className="run-error-summary-loc">{extractedError.location}</div>
+              )}
+            </div>
+            {extractedError.trajectoryRecordId && (
+              <button
+                type="button"
+                className="quiet-button run-jump-error-btn"
+                onClick={() => {
+                  focusSeqRef.current += 1;
+                  setFocusRecordRequest({
+                    recordId: extractedError.trajectoryRecordId ?? "",
+                    seq: focusSeqRef.current,
+                  });
+                }}
+              >
+                定位到轨迹错误行 ↓
+              </button>
+            )}
+          </section>
+        )}
 
-      {detail?.contentAccess && run?.feedback !== undefined && (
-        <section className="run-feedback-card" aria-label="终端用户反馈">
-          <h3>终端用户反馈</h3>
-          {run.feedback.length === 0 ? (
-            <p className="run-feedback-empty">暂无反馈</p>
-          ) : (
-            run.feedback.map((feedback) => (
-              <article key={feedback.userId} className="run-feedback-item">
-                <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
-                <small>
-                  {" "}
-                  · {feedback.userId} · {formatDate(feedback.updatedAt)}
-                </small>
-                {feedback.comment !== undefined && <p>{feedback.comment}</p>}
-              </article>
-            ))
-          )}
-        </section>
-      )}
+        {run !== undefined && usageMetrics !== undefined && (
+          <section className="run-detail-metrics" aria-label="运行关键指标">
+            <span className="run-kpi-card">
+              <small>端到端耗时（含排队）</small>
+              <strong className="tnum">{formatDuration(run.durationMs)}</strong>
+              <small>
+                模型生成时长 {formatDuration(run.usage.generationDurationMs)} ·{" "}
+                {usageMetrics.outputTokensPerSecond === null
+                  ? "—"
+                  : `${usageMetrics.outputTokensPerSecond.toFixed(1)} tok/s`}
+              </small>
+            </span>
+            <span className="run-kpi-card">
+              <small>模型与工具调用</small>
+              <strong className="tnum">
+                模型 {formatCount(run.modelCalls)} · 工具 {formatCount(run.toolCalls)}
+              </strong>
+              <small>
+                {run.failedToolCalls > 0 ? (
+                  <em className="run-failure-note">
+                    失败工具 {formatCount(run.failedToolCalls)} 次
+                  </em>
+                ) : (
+                  "工具调用失败 0 次"
+                )}{" "}
+                · 共 {formatCount(run.attemptCount)} 次尝试
+              </small>
+            </span>
+            <span className="run-kpi-card">
+              <small>总 Token 用量</small>
+              <strong className="tnum">{formatCount(usageMetrics.totalTokens)}</strong>
+              <small className="tnum">
+                总输入 {formatCount(usageMetrics.totalInputTokens)} + 输出{" "}
+                {formatCount(run.usage.outputTokens)}
+              </small>
+            </span>
+            <span className="run-kpi-card">
+              <small>总输入拆解（新输入 + 缓存命中）</small>
+              <strong className="tnum">{formatCount(usageMetrics.totalInputTokens)}</strong>
+              <small className="tnum">
+                新输入 {formatCount(run.usage.inputTokens)} + 缓存命中{" "}
+                {formatCount(run.usage.cacheReadTokens)}
+              </small>
+            </span>
+            <span className="run-kpi-card">
+              <small>缓存命中率</small>
+              <strong className="tnum">{formatCacheHitRate(usageMetrics.cacheHitRate)}</strong>
+              <small className="tnum">
+                {formatCount(run.usage.cacheReadTokens)} ÷{" "}
+                {formatCount(usageMetrics.totalInputTokens)}
+                （缓存命中 ÷ 总输入）
+              </small>
+            </span>
+            <span className="run-kpi-card">
+              <small>运行状态与输出 Token</small>
+              <strong className={`run-status ${displayedRunStatus(run)}`}>
+                {statusLabel(displayedRunStatus(run))}
+              </strong>
+              <small className="tnum">
+                输出 {formatCount(run.usage.outputTokens)} Token
+                {run.latestAttemptStatus === "recovery_required"
+                  ? " · 本次执行已暂停，等待恢复。"
+                  : ""}
+              </small>
+            </span>
+          </section>
+        )}
 
-      {detail !== undefined ? (
-        <RunAttemptTimeline
-          key={`${detail.attemptId}/${detail.contentAccess}`}
-          api={api}
-          tenantId={tenantId}
-          runId={runId}
-          detail={detail}
-          focusRecordRequest={focusRecordRequest}
-          onTrajectoryLoaded={setTrajectorySnapshot}
-        />
-      ) : (
-        !error && (
-          <p className="empty-state" role="status">
-            正在读取 Run…
-          </p>
-        )
-      )}
+        {detail?.contentAccess && run?.feedback !== undefined && (
+          <section className="run-feedback-card" aria-label="终端用户反馈">
+            <h3>终端用户反馈</h3>
+            {run.feedback.length === 0 ? (
+              <p className="run-feedback-empty">暂无反馈</p>
+            ) : (
+              run.feedback.map((feedback) => (
+                <article key={feedback.userId} className="run-feedback-item">
+                  <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
+                  <small>
+                    {" "}
+                    · {feedback.userId} · {formatDate(feedback.updatedAt)}
+                  </small>
+                  {feedback.comment !== undefined && <p>{feedback.comment}</p>}
+                </article>
+              ))
+            )}
+          </section>
+        )}
+
+        {detail !== undefined ? (
+          <RunAttemptTimeline
+            key={`${detail.attemptId}/${detail.contentAccess}`}
+            api={api}
+            tenantId={tenantId}
+            runId={runId}
+            detail={detail}
+            focusRecordRequest={focusRecordRequest}
+            onTrajectoryLoaded={setTrajectorySnapshot}
+          />
+        ) : (
+          !error && (
+            <p className="empty-state" role="status">
+              正在读取 Run…
+            </p>
+          )
+        )}
+      </div>
     </section>
   );
 }

@@ -25,7 +25,7 @@ import {
   ToolOutlined,
 } from "@ant-design/icons";
 import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
-import { BrandLogo, brandForeground, brandingTokens, useBranding } from "@hoox/ui-theme/branding";
+import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
@@ -44,6 +44,13 @@ import {
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
 import { ADMIN_OPERATION_FAILED_MESSAGE } from "./admin-error-message.js";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
+import {
+  type AdminThemeMode,
+  applyAdminThemeMode,
+  buildAntdThemeConfig,
+  readAdminThemeMode,
+  writeAdminThemeMode,
+} from "./admin-theme.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import {
@@ -1631,6 +1638,8 @@ function AdminPlatform({
   runApi,
   agentApi,
   evaluationRedesignApi,
+  themeMode,
+  onToggleTheme,
   onLogout,
 }: {
   readonly apiClient: SkillAdminApiContract;
@@ -1638,6 +1647,8 @@ function AdminPlatform({
   readonly runApi: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
+  readonly themeMode: AdminThemeMode;
+  readonly onToggleTheme: () => void;
   /** 仅真实管理台提供；注入客户端的测试与嵌入场景不渲染退出入口。 */
   readonly onLogout?: () => void;
 }) {
@@ -1771,8 +1782,8 @@ function AdminPlatform({
     <Layout className="platform-admin-shell">
       <Sider
         className="platform-sider"
-        width={248}
-        collapsedWidth={76}
+        width={232}
+        collapsedWidth={72}
         collapsed={collapsed}
         breakpoint="lg"
         trigger={null}
@@ -1835,6 +1846,15 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
+            <button
+              type="button"
+              className="platform-theme-toggle"
+              aria-label={themeMode === "dark" ? "切换至浅色模式" : "切换至深色模式"}
+              aria-pressed={themeMode === "dark"}
+              onClick={onToggleTheme}
+            >
+              {themeMode === "dark" ? "浅色" : "深色"}
+            </button>
             {userAppEnabled ? (
               <a className="platform-workbench-link" href="/app" title="前往自带用户端（/app）">
                 <span>打开用户端</span>
@@ -2101,6 +2121,19 @@ export function App({
   readonly initialPath?: string;
 }) {
   const { configuration: branding } = useBranding();
+  const [themeMode, setThemeMode] = useState<AdminThemeMode>(() => readAdminThemeMode());
+  useEffect(() => {
+    applyAdminThemeMode(themeMode);
+  }, [themeMode]);
+  const toggleThemeMode = useCallback(() => {
+    setThemeMode((current) => {
+      const next: AdminThemeMode = current === "dark" ? "light" : "dark";
+      writeAdminThemeMode(next);
+      applyAdminThemeMode(next);
+      return next;
+    });
+  }, []);
+  const antdTheme = useMemo(() => buildAntdThemeConfig(themeMode), [themeMode]);
   const queryClient = useMemo(
     () =>
       new QueryClient({
@@ -2133,57 +2166,7 @@ export function App({
     })();
   };
   const platform = (
-    <ConfigProvider
-      theme={{
-        token: {
-          // 取值与 @hoox/ui-theme 的语义令牌保持一致，antd 组件才能与自写样式同色。
-          colorPrimary: "#176b4d",
-          ...(branding.primaryColor === null
-            ? {}
-            : {
-                colorPrimary: branding.primaryColor,
-                colorTextLightSolid: brandForeground(branding.primaryColor),
-                colorPrimaryHover: brandingTokens(branding.primaryColor)["--action-primary-hover"],
-                colorPrimaryActive: brandingTokens(branding.primaryColor)[
-                  "--action-primary-active"
-                ],
-              }),
-          colorInfo: "#2d5fc4",
-          colorSuccess: "#21875f",
-          colorWarning: "#b57a1a",
-          colorError: "#b3261e",
-          colorText: "#19191b",
-          colorTextSecondary: "#524f4d",
-          colorTextTertiary: "#6d6a68",
-          colorBgLayout: "#faf9f7",
-          colorBorder: "#c4bfb9",
-          colorBorderSecondary: "#e1ddd8",
-          borderRadius: 8,
-          borderRadiusLG: 12,
-          fontSize: 14,
-          fontWeightStrong: 600,
-          controlHeight: 36,
-          fontFamily:
-            'Inter, "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif',
-        },
-        components: {
-          Menu: {
-            itemBorderRadius: 8,
-            itemHeight: 36,
-            itemMarginInline: 0,
-            groupTitleFontSize: 12,
-            itemSelectedBg: "#e8f1ed",
-            itemSelectedColor: "#12563e",
-          },
-          Button: {
-            controlHeight: 36,
-            fontWeight: 400,
-            primaryShadow: "none",
-            defaultShadow: "none",
-          },
-        },
-      }}
-    >
+    <ConfigProvider theme={antdTheme} button={{ autoInsertSpace: false }}>
       <AntApp>
         <QueryClientProvider client={queryClient}>
           {typeof window !== "undefined" &&
@@ -2196,6 +2179,8 @@ export function App({
             runApi={runApi ?? defaultRunApi}
             agentApi={agentApi ?? defaultManagementApi}
             evaluationRedesignApi={evaluationRedesignApi ?? defaultEvaluationRedesignApi}
+            themeMode={themeMode}
+            onToggleTheme={toggleThemeMode}
             {...(apiClient === undefined && controlApi === undefined ? { onLogout: logout } : {})}
           />
         </QueryClientProvider>

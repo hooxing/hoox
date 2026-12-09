@@ -166,6 +166,26 @@ describe("技能发布管理界面", () => {
     expect(host.querySelector(".platform-logo")?.textContent).toContain("定制后台");
     expect(document.documentElement.style.getPropertyValue("--action-primary")).toBe("#336699");
   });
+  it("顶栏主题切换按钮可在亮色（Crisp Ivory）与暗色（Neutral Graphite）之间切换并持久化", async () => {
+    localStorage.removeItem("hoox.admin-theme.v1");
+    document.documentElement.dataset.theme = "light";
+    const container = mount(apiFixture(submission()));
+    await settle();
+
+    const toggle = container.querySelector<HTMLButtonElement>(".platform-theme-toggle");
+    expect(toggle?.textContent?.trim()).toBe("深色");
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    await act(async () => toggle?.click());
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("hoox.admin-theme.v1")).toBe("dark");
+    expect(toggle?.textContent?.trim()).toBe("浅色");
+
+    await act(async () => toggle?.click());
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(localStorage.getItem("hoox.admin-theme.v1")).toBe("light");
+  });
+
   it("真实后台缺少 Hoox 会话时展示管理员登录入口（不指向已可能 404 的根路径）", () => {
     localStorage.clear();
     const container = document.createElement("div");

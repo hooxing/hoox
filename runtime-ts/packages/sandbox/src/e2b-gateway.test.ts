@@ -156,6 +156,7 @@ describe("E2B Sandbox Provider 适配", () => {
     const operation = gateway.create({ templateId: "agent-template", ttlSeconds: 9 });
     await expect(operation).rejects.toMatchObject({ code: "UNKNOWN" });
     await expect(operation).rejects.not.toThrow(API_KEY);
+    await expect(operation).rejects.toMatchObject({ event: events[0] });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       kind: "sandbox_create_outcome_unknown",

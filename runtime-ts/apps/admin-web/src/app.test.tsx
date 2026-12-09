@@ -339,7 +339,7 @@ describe("技能发布管理界面", () => {
     );
     if (nameInput === undefined) throw new Error("未找到命名空间名称输入框");
     act(() => changeControl(nameInput, "new-team"));
-    const forms = container.querySelectorAll<HTMLFormElement>(".create-form");
+    const forms = container.querySelectorAll<HTMLFormElement>(".skill-access .create-form");
     await act(async () =>
       forms[0]?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
@@ -351,7 +351,7 @@ describe("技能发布管理界面", () => {
     );
     if (publisherInput === undefined) throw new Error("未找到发布者用户 ID 输入框");
     act(() => changeControl(publisherInput, "user_new_publisher"));
-    const grantForm = container.querySelectorAll<HTMLFormElement>(".create-form")[1];
+    const grantForm = container.querySelectorAll<HTMLFormElement>(".skill-access .create-form")[1];
     await act(async () =>
       grantForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
@@ -370,7 +370,15 @@ describe("技能发布管理界面", () => {
     expect(
       container.querySelector<HTMLImageElement>(".platform-wordmark")?.getAttribute("src"),
     ).toBe("/brand/hoox-horizontal.svg");
-    expect(container.querySelector(".eyebrow")?.textContent).toBe("Hoox");
+    expect(container.querySelector(".skill-page h1")?.textContent).toBe("Skill 管理");
+    expect(container.querySelector<HTMLDetailsElement>(".metadata-card")?.open).toBe(false);
+    const upload = container.querySelector<HTMLButtonElement>(
+      '.workspace-page-head [aria-controls="skill-upload-panel"]',
+    );
+    expect(upload?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => upload?.click());
+    expect(upload?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector<HTMLElement>("#skill-upload-panel")?.hidden).toBe(false);
     expect(api.listSubmissions).toHaveBeenCalledOnce();
     expect(api.getSubmission).toHaveBeenCalledWith(item.submissionId);
     expect(container.querySelector('[aria-label="发布申请列表"]')?.textContent).toContain(
@@ -535,7 +543,7 @@ describe("技能发布管理界面", () => {
       await act(async () => button(container, "上传更新").click());
       const form = container.querySelector<HTMLFormElement>(".create-form");
       if (form === null) throw new Error("未找到上传表单");
-      expect(container.querySelector<HTMLDetailsElement>(".create-panel")?.open).toBe(true);
+      expect(container.querySelector<HTMLElement>("#skill-upload-panel")?.hidden).toBe(false);
       const canonicalKey = form.querySelector<HTMLInputElement>(
         'input[pattern="[a-z0-9][a-z0-9._-]{0,127}"]',
       );

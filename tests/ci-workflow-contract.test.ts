@@ -45,17 +45,35 @@ describe("CI 工作流效率契约", () => {
     expect(ciJob("m4-development-blackbox")).toContain("pnpm test:integration:m4:clean");
   });
 
-  it("M4 门禁先执行 Runtime 模型与模式快照，再运行完整黑盒", () => {
-    const gate = ciJob("m4-development-blackbox");
-    expect(
-      gate.indexOf("integration-suites.mjs run postgres-runtime-model-snapshot"),
-    ).toBeGreaterThan(-1);
-    expect(gate.indexOf("integration-suites.mjs run postgres-runtime-model-snapshot")).toBeLessThan(
-      gate.indexOf("integration-suites.mjs run postgres-agent-platform"),
-    );
-    expect(gate.indexOf("integration-suites.mjs run postgres-agent-platform")).toBeLessThan(
-      gate.indexOf("pnpm test:integration:m4:clean"),
-    );
+  it("每个 M4 套件仅归属一个实际运行的分片，原必需门禁汇总全部结果", () => {
+    const job = ciJob("m4-development-blackbox");
+    expect(job).toContain("shard: [agent, platform, worker]");
+    expect(job).toContain("fail-fast: false");
+    const manifest = JSON.parse(source("tests/integration/suites.json")) as {
+      suites: { id: string; job: string }[];
+    };
+    const steps = job.split(/^      - name: /mu);
+    for (const suite of manifest.suites.filter(
+      (suite) => suite.job === "m4-development-blackbox",
+    )) {
+      const command =
+        suite.id === "postgres-run-worker"
+          ? "run: pnpm test:integration:m4:clean"
+          : `run: node scripts/integration-suites.mjs run ${suite.id}`;
+      const owners = steps.filter((step) =>
+        step.split(/\r?\n/u).some((line) => line.trim() === command),
+      );
+      expect(owners, suite.id).toHaveLength(1);
+      expect(owners[0]).toMatch(
+        /^        if: \$\{\{ matrix\.shard == '(agent|platform|worker)' \}\}$/mu,
+      );
+    }
+    const gate = ciJob("m4-required");
+    expect(gate).toContain("name: M4 开发黑盒（Linux PostgreSQL）");
+    expect(gate).toContain("needs: [m4-development-blackbox]");
+    expect(gate).toContain("if: $" + "{{ always() }}");
+    expect(gate).toContain("M4_RESULT: $" + "{{ needs.m4-development-blackbox.result }}");
+    expect(gate).toContain('run: test "$M4_RESULT" = success');
     expect(gate).not.toContain("continue-on-error:");
   });
 

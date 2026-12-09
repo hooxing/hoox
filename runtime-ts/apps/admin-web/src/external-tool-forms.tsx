@@ -1,7 +1,8 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { AdminHttpToolPreview, AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
 import type { ExternalToolApiContract } from "./control-api.js";
@@ -64,102 +65,119 @@ export function McpSettingsForm({
     );
   }
   return (
-    <Card title={draft ? "编辑 MCP 草稿" : "新建 MCP 草稿"}>
-      <form onSubmit={submit}>
-        <fieldset className="tool-form-fields" disabled={action.pending}>
-          <label htmlFor={`${formId}-displayName`} className="agent-field">
-            <span>显示名称</span>
-            <Input
-              id={`${formId}-displayName`}
-              name="displayName"
-              required
-              maxLength={200}
-              defaultValue={draft?.displayName}
-            />
-          </label>
-          <label htmlFor={`${formId}-serverName`} className="agent-field">
-            <span>Server 名称</span>
-            <Input
-              id={`${formId}-serverName`}
-              name="serverName"
-              required
-              pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}"
-              defaultValue={draft?.serverName}
-            />
-            <small>用于生成模型可见的工具名，例如 mcp__docs__search。</small>
-          </label>
-          <label htmlFor={`${formId}-endpoint`} className="agent-field">
-            <span>HTTPS 端点</span>
-            <Input
-              id={`${formId}-endpoint`}
-              name="endpoint"
-              type="url"
-              required
-              pattern="https://.+"
-              maxLength={2048}
-              readOnly={draft?.credentialConfigured}
-              defaultValue={draft?.endpoint}
-              placeholder="https://mcp.example.invalid/tools"
-            />
-            {draft?.credentialConfigured && (
-              <small>此端点已绑定凭据。请先清除草稿凭据，再修改端点。</small>
+    <section className="admin-page agent-page-wide workspace-page external-page external-form-page">
+      <WorkspacePageHead
+        title={draft ? "编辑 MCP 草稿" : "新建 MCP 草稿"}
+        description="填写服务地址和工具的访问范围，保存后可验证连接。"
+        parent={{
+          label: draft?.displayName ?? "外部工具",
+          onBack: onCancel,
+          disabled: action.pending,
+        }}
+        actions={
+          <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
+            保存草稿
+          </Button>
+        }
+      />{" "}
+      <Card title="连接设置">
+        <form id={formId} onSubmit={submit}>
+          <fieldset className="tool-form-fields" disabled={action.pending}>
+            <label htmlFor={`${formId}-displayName`} className="agent-field">
+              <span>显示名称</span>
+              <Input
+                id={`${formId}-displayName`}
+                name="displayName"
+                required
+                maxLength={200}
+                defaultValue={draft?.displayName}
+              />
+            </label>
+            <label htmlFor={`${formId}-serverName`} className="agent-field">
+              <span>服务标识</span>
+              <Input
+                id={`${formId}-serverName`}
+                name="serverName"
+                required
+                pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}"
+                defaultValue={draft?.serverName}
+              />
+              <small>用英文标记服务来源，例如 docs。工具名称会带上这个标识。</small>
+            </label>
+            <label htmlFor={`${formId}-endpoint`} className="agent-field">
+              <span>HTTPS 端点</span>
+              <Input
+                id={`${formId}-endpoint`}
+                name="endpoint"
+                type="url"
+                required
+                pattern="https://.+"
+                maxLength={2048}
+                readOnly={draft?.credentialConfigured}
+                defaultValue={draft?.endpoint}
+                placeholder="https://mcp.example.invalid/tools"
+              />
+              {draft?.credentialConfigured && (
+                <small>此端点已绑定凭据。请先清除草稿凭据，再修改端点。</small>
+              )}
+            </label>
+            <details className="tool-advanced">
+              <summary>高级连接设置</summary>
+              <Space wrap>
+                <label htmlFor={`${formId}-timeoutMs`} className="agent-field">
+                  <span>超时（毫秒）</span>
+                  <Input
+                    type="number"
+                    id={`${formId}-timeoutMs`}
+                    name="timeoutMs"
+                    required
+                    min={100}
+                    max={120000}
+                    defaultValue={draft?.timeoutMs ?? 10000}
+                  />
+                </label>
+                <label htmlFor={`${formId}-maxResponseBytes`} className="agent-field">
+                  <span>响应上限（字节）</span>
+                  <Input
+                    type="number"
+                    id={`${formId}-maxResponseBytes`}
+                    name="maxResponseBytes"
+                    required
+                    min={1}
+                    max={1048576}
+                    defaultValue={draft?.maxResponseBytes ?? 65536}
+                  />
+                </label>
+              </Space>
+            </details>
+            <label className="agent-field">
+              <span>工具可以执行的操作</span>
+              <select name="sideEffect" defaultValue={draft?.sideEffect ?? "write"}>
+                <option value="read_only">只读</option>
+                <option value="write">写入或更新数据</option>
+                <option value="destructive">删除或覆盖数据</option>
+              </select>
+              <small>按工具实际能做的操作选择，供调用方判断风险。</small>
+            </label>
+            <label>
+              <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />{" "}
+              重复提交不会重复执行。仅当服务能保证这一点时勾选。
+            </label>
+            {!draft && (
+              <Typography.Text type="secondary">保存草稿后可单独写入凭据。</Typography.Text>
             )}
-          </label>
-          <Space wrap>
-            <label htmlFor={`${formId}-timeoutMs`} className="agent-field">
-              <span>超时（毫秒）</span>
-              <Input
-                type="number"
-                id={`${formId}-timeoutMs`}
-                name="timeoutMs"
-                required
-                min={100}
-                max={120000}
-                defaultValue={draft?.timeoutMs ?? 10000}
-              />
-            </label>
-            <label htmlFor={`${formId}-maxResponseBytes`} className="agent-field">
-              <span>响应上限（字节）</span>
-              <Input
-                type="number"
-                id={`${formId}-maxResponseBytes`}
-                name="maxResponseBytes"
-                required
-                min={1}
-                max={1048576}
-                defaultValue={draft?.maxResponseBytes ?? 65536}
-              />
-            </label>
-          </Space>
-          <label className="agent-field">
-            <span>副作用</span>
-            <select name="sideEffect" defaultValue={draft?.sideEffect ?? "write"}>
-              <option value="read_only">只读</option>
-              <option value="write">写入</option>
-              <option value="destructive">破坏性操作</option>
-            </select>
-          </label>
-          <label>
-            <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />{" "}
-            工具支持幂等调用
-          </label>
-          {!draft && <Typography.Text type="secondary">保存草稿后可单独写入凭据。</Typography.Text>}
-          {action.error && <Alert type="error" title={action.error} />}
-          <Space>
-            <Button type="primary" htmlType="submit" loading={action.pending}>
-              保存草稿
-            </Button>
-            <Button onClick={onCancel}>取消</Button>
-          </Space>
-        </fieldset>
-      </form>
-    </Card>
+            {action.error && <Alert type="error" title={action.error} />}
+          </fieldset>
+        </form>
+      </Card>
+    </section>
   );
 }
 
 export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
   const [mode, setMode] = useState<"endpoint" | "openapi">("endpoint");
   const [preview, setPreview] = useState<AdminHttpToolPreview>();
+  const navigate = useNavigate();
   const formId = useId();
   const action = useToolAction();
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -195,10 +213,20 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
     );
   }
   return (
-    <div className="agent-page">
-      <Link to="/external-tools">返回外部工具</Link>
-      <Card title="HTTP 工具预览">
+    <div className="admin-page agent-page-wide workspace-page external-page external-form-page">
+      <WorkspacePageHead
+        title="HTTP 工具预览"
+        description="检查工具声明与参数格式。预览结果仅供核对，无法加入 Agent。"
+        parent={{ label: "外部工具", onBack: () => navigate("/external-tools") }}
+        actions={
+          <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
+            生成预览
+          </Button>
+        }
+      />{" "}
+      <Card title="工具声明">
         <form
+          id={formId}
           onSubmit={submit}
           onChange={() => {
             setPreview(undefined);
@@ -206,9 +234,6 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
           }}
         >
           <fieldset className="tool-form-fields" disabled={action.pending}>
-            <Typography.Text type="secondary">
-              预览不会发布版本，不能在 Agent 中选择。HTTP 工具发布即将支持。
-            </Typography.Text>
             <label className="agent-field">
               <span>声明方式</span>
               <select
@@ -264,11 +289,6 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               />
             </label>
             {action.error && <Alert type="error" title={action.error} />}
-            <div>
-              <Button type="primary" htmlType="submit" loading={action.pending}>
-                生成预览
-              </Button>
-            </div>
           </fieldset>
         </form>
       </Card>

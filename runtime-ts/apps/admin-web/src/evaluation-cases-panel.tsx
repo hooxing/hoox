@@ -19,6 +19,7 @@ import {
   Spin,
   Tag,
   Typography,
+  Tooltip,
 } from "antd";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -718,7 +719,7 @@ export function EvaluationCasesPanel({
           title={`版本冲突：评测集已更新至 v${versionConflict.currentContentVersion}`}
           description="您未提交的表格编辑已保留，不会自动覆盖服务端新版本。请先拉取最新版本核对，再重新保存。"
           action={
-            <Button size="small" type="primary" onClick={() => void refreshLatestAfterConflict()}>
+            <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
               拉取最新版本并保留草稿
             </Button>
           }
@@ -741,7 +742,7 @@ export function EvaluationCasesPanel({
             {dirtyCount > 0 && (
               <>
                 <Tag color="warning">未保存变更 {dirtyCount} 项</Tag>
-                <Button type="primary" loading={saveMutation.isPending} onClick={submitChanges}>
+                <Button loading={saveMutation.isPending} onClick={submitChanges}>
                   保存变更
                 </Button>
                 <Button
@@ -763,43 +764,56 @@ export function EvaluationCasesPanel({
           </Space>
 
           <Space wrap>
-            {canEdit && (
-              <>
-                <Button disabled={!canImportFromThread} onClick={() => setThreadImportOpen(true)}>
-                  从真实对话导入
-                </Button>
-                <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
-              </>
+            {(canEdit || canExport) && (
+              <details className="eval-case-transfers">
+                <summary>导入与导出</summary>
+                <Space wrap>
+                  {canEdit && (
+                    <>
+                      <Tooltip
+                        trigger={["hover", "focus"]}
+                        title={
+                          canImportFromThread
+                            ? undefined
+                            : importAccessQuery.isError
+                              ? "正文访问权限校验失败，已禁用从真实对话导入。"
+                              : importAccessQuery.isPending
+                                ? "正在确认真实对话导入权限…"
+                                : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"
+                        }
+                      >
+                        <span tabIndex={canImportFromThread ? undefined : 0}>
+                          <Button
+                            disabled={!canImportFromThread}
+                            onClick={() => setThreadImportOpen(true)}
+                          >
+                            从真实对话导入
+                          </Button>
+                        </span>
+                      </Tooltip>
+                      <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
+                    </>
+                  )}
+                  {canExport && (
+                    <>
+                      <Button loading={exporting} onClick={() => void handleExport("jsonl")}>
+                        导出 JSONL
+                      </Button>
+                      <Button loading={exporting} onClick={() => void handleExport("csv")}>
+                        导出 CSV
+                      </Button>
+                    </>
+                  )}
+                </Space>
+              </details>
             )}
-            {canExport && (
-              <>
-                <Button loading={exporting} onClick={() => void handleExport("jsonl")}>
-                  导出 JSONL
-                </Button>
-                <Button loading={exporting} onClick={() => void handleExport("csv")}>
-                  导出 CSV
-                </Button>
-              </>
-            )}
             {canEdit && (
-              <Button type="primary" onClick={addNewRow}>
+              <Button type="default" onClick={addNewRow}>
                 + 新增用例
               </Button>
             )}
           </Space>
         </div>
-
-        {canEdit && !canImportFromThread && (
-          <div className="eval-redesign-matrix-hint">
-            <span>
-              {importAccessQuery.isError
-                ? "正文访问权限校验失败，已禁用从真实对话导入。"
-                : importAccessQuery.isPending
-                  ? "正在确认真实对话导入权限…"
-                  : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"}
-            </span>
-          </div>
-        )}
 
         {casesQuery.isError && !authRejected ? (
           <div className="eval-redesign-state">
@@ -833,7 +847,7 @@ export function EvaluationCasesPanel({
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
-            <table className="eval-redesign-table">
+            <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
                   <th style={{ width: 220 }}>用例名称</th>
@@ -863,9 +877,7 @@ export function EvaluationCasesPanel({
                               )
                             }
                           />
-                          <Tag color="blue" style={{ marginTop: 4 }}>
-                            待新增
-                          </Tag>
+                          <Tag style={{ marginTop: 4 }}>待新增</Tag>
                         </td>
                         <td>
                           <Input.TextArea
@@ -1028,7 +1040,7 @@ export function EvaluationCasesPanel({
                         <td>
                           <Space orientation="vertical" size={4}>
                             {item.content.source && (
-                              <Tag color="cyan">
+                              <Tag>
                                 来源 {item.content.source.origin} · {item.content.source.runId}
                               </Tag>
                             )}

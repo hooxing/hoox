@@ -1,11 +1,4 @@
 {
   "description": "尚未按 DESIGN.md 完成改版的旧页面样式/组件临时豁免清单。每完成一页改版，请立即删除对应条目；自动检查会在条目不再含硬编码颜色时报错提醒清理。",
-  "files": [
-    "src/styles/pages/evaluations.css",
-    "src/styles/pages/playground.css",
-    "src/styles/pages/runs.css",
-    "src/styles/pages/skills.css",
-    "src/styles/pages/start.css",
-    "src/styles/pages/web-tools.css"
-  ]
+  "files": []
 }

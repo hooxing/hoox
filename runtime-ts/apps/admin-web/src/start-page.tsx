@@ -1,3 +1,4 @@
+import { WorkspacePageHead } from "./workspace-page-head.js";
 import { ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
@@ -8,12 +9,13 @@ import { Button, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
-import { formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
 
 const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
 
 interface StartPageData {
+  readonly attempt: number;
   readonly overview?: AdminControlOverviewDto | undefined;
   readonly agents?: AdminAgentDefinitionList | undefined;
   readonly suites?: readonly EvaluationSuiteSummary[] | undefined;
@@ -35,12 +37,12 @@ export function AdminStartPage({
   readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onNavigate: (path: string) => void;
 }) {
-  const [data, setData] = useState<StartPageData>({});
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<StartPageData>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    setData(undefined);
     const overviewTask =
       typeof controlApi.overview === "function"
         ? controlApi.overview().catch(() => undefined)
@@ -66,14 +68,21 @@ export function AdminStartPage({
     void Promise.all([overviewTask, agentsTask, suitesTask, userAppTask]).then(
       ([overview, agents, suites, userApp]) => {
         if (!active) return;
-        setData({ overview, agents, suites, userApp });
-        setLoading(false);
+        setData({ attempt: loadAttempt, overview, agents, suites, userApp });
       },
     );
     return () => {
       active = false;
     };
-  }, [agentApi, controlApi, evaluationApi, userAppSettings]);
+  }, [agentApi, controlApi, evaluationApi, userAppSettings, loadAttempt]);
+
+  if (data?.attempt !== loadAttempt) {
+    return (
+      <div className="start-page-loading">
+        <Spin aria-label="正在加载开始使用清单" />
+      </div>
+    );
+  }
 
   const overview = data.overview;
   const agentItems = data.agents?.items ?? [];
@@ -126,39 +135,65 @@ export function AdminStartPage({
   const activeMemoryEnabled = overview?.activeMemory?.configuration.enabled === true;
   const stats = overview?.statistics;
 
-  if (loading) {
-    return (
-      <div className="start-page-loading">
-        <Spin aria-label="正在加载开始使用清单" />
-      </div>
-    );
-  }
-
   return (
-    <div className="start-page">
-      <section className="start-hero">
-        <div>
-          <h1>将你的第一个业务 Agent 上线</h1>
-          <p>
-            按步骤完成模型配置与 Agent 创建后即可发布上线，通过自带用户端（/app）或公开 API
-            交付使用；验证与评测为推荐步骤，可按需跳过。
-          </p>
+    <div className="admin-page agent-page-wide workspace-page start-page">
+      <WorkspacePageHead
+        title="将你的第一个业务 Agent 上线"
+        description="配置模型、创建 Agent，并将已发布版本接入用户端或 API。"
+        actions={
+          !step1Done ? (
+            <Button type="primary" onClick={() => onNavigate("/models")}>
+              前往配置模型
+            </Button>
+          ) : !step2Done && canManageAgents ? (
+            <Button type="primary" onClick={() => onNavigate("/agent-definitions/draft/new")}>
+              新建 Agent
+            </Button>
+          ) : latestPublishedCustomAgent && userAppEnabled ? (
+            <Button type="primary" href="/app">
+              打开用户端 <ExportOutlined />
+            </Button>
+          ) : unpublishedCustomDraft ? (
+            <Button
+              type="primary"
+              onClick={() =>
+                onNavigate(
+                  `/agent-definitions/${encodeURIComponent(unpublishedCustomDraft.definition.id)}`,
+                )
+              }
+            >
+              前往发布
+            </Button>
+          ) : (
+            <Button type="primary" onClick={() => onNavigate("/user-app")}>
+              前往用户端设置
+            </Button>
+          )
+        }
+      />
+      {(data.overview === undefined || data.agents === undefined || data.suites === undefined) && (
+        <div className="start-data-error" role="alert">
+          <span>部分上线状态暂时无法读取。</span>
+          <Button size="small" onClick={() => setLoadAttempt((count) => count + 1)}>
+            重新读取
+          </Button>
         </div>
-        <div className="start-progress-pill" role="status" aria-label="核心上线进度">
-          <span>
-            核心步骤 <strong>{coreDoneCount} / 3</strong>
-            {step3Done ? " · 已完成推荐评测" : coreDoneCount === 3 ? " · 已上线（评测可选）" : ""}
-          </span>
-          <div className="start-progress-bar" aria-hidden="true">
-            <div className="start-progress-bar-fill" style={{ width: `${coreProgressPercent}%` }} />
-          </div>
-        </div>
-      </section>
-
+      )}
       <section className="start-card start-steps-card" aria-label="开始使用步骤">
         <div className="start-card-head">
-          <h2>上线检查清单</h2>
-          <span className="start-muted">每步状态自动读取当前配置、Agent 与评测记录</span>
+          <h2>上线检查清单</h2>{" "}
+          <div className="start-progress-pill" role="status" aria-label="核心上线进度">
+            <span>
+              核心步骤 <strong>{coreDoneCount} / 3</strong>
+              {step3Done ? " · 已完成推荐评测" : coreDoneCount === 3 ? " · 已上线（评测可选）" : ""}
+            </span>
+            <div className="start-progress-bar" aria-hidden="true">
+              <div
+                className="start-progress-bar-fill"
+                style={{ width: `${coreProgressPercent}%` }}
+              />
+            </div>
+          </div>
         </div>
         <ol className="start-steps-list">
           <li className={`start-step-row ${step1State}`}>
@@ -168,24 +203,16 @@ export function AdminStartPage({
             <div className="start-step-body">
               <div className="start-step-title-line">
                 <strong>1. 配置模型服务</strong>
-                <Tag color={step1Done ? "success" : "processing"}>
-                  {step1Done ? "已就绪" : "待配置"}
-                </Tag>
+                <Tag>{step1Done ? "已就绪" : "待配置"}</Tag>
               </div>
-              <p className="start-step-desc">
-                接入至少一个可用模型供应商并指定平台默认模型，供所有 Agent 复用或按需固定版本。
-              </p>
+              <p className="start-step-desc">接入模型供应商，选择平台默认模型。</p>
               <div className="start-step-fact">
                 <span>当前默认模型：</span>
                 <code>{activeModelSummary}</code>
               </div>
             </div>
             <div className="start-step-actions">
-              <Button
-                size="small"
-                type={step1Done ? "default" : "primary"}
-                onClick={() => onNavigate("/models")}
-              >
+              <Button size="small" type="default" onClick={() => onNavigate("/models")}>
                 {step1Done ? "管理模型" : "前往配置模型"}
               </Button>
             </div>
@@ -198,14 +225,9 @@ export function AdminStartPage({
             <div className="start-step-body">
               <div className="start-step-title-line">
                 <strong>2. 新建并配置 Agent</strong>
-                <Tag color={step2Done ? "success" : step1Done ? "processing" : "default"}>
-                  {step2Done ? `已创建 ${customAgents.length} 个` : "待创建"}
-                </Tag>
+                <Tag>{step2Done ? `已创建 ${customAgents.length} 个` : "待创建"}</Tag>
               </div>
-              <p className="start-step-desc">
-                在创建页一次性配好名称、Agent 指令、模型、内置/外部工具与自带 Skill，保存后即生成第
-                1 版草稿。
-              </p>
+              <p className="start-step-desc">设置名称、指令和工具，保存为草稿。</p>
               <div className="start-step-fact">
                 {latestCustomAgent ? (
                   <span>
@@ -228,7 +250,7 @@ export function AdminStartPage({
               {canManageAgents && (
                 <Button
                   size="small"
-                  type={!step2Done && step1Done ? "primary" : "default"}
+                  type="default"
                   onClick={() => onNavigate("/agent-definitions/draft/new")}
                 >
                   新建 Agent
@@ -256,14 +278,11 @@ export function AdminStartPage({
             <div className="start-step-body">
               <div className="start-step-title-line">
                 <strong>3. 验证与评测</strong>
-                <Tag color="blue">推荐</Tag>
-                <Tag color={step3Done ? "success" : "default"}>
-                  {step3Done ? "已完成验证" : "可跳过"}
-                </Tag>
+                <Tag>推荐</Tag>
+                <Tag>{step3Done ? "已完成验证" : "可跳过"}</Tag>
               </div>
               <p className="start-step-desc">
-                推荐先在 Playground 试聊确认效果，或在 Agent
-                详情页内直接选评测集验证关键场景与边界；评测是推荐步骤而非强制门槛，跳过本步不影响直接发布。
+                在 Playground 试聊，或用评测集验证关键场景。跳过本步不影响直接发布。
               </p>
               <div className="start-step-fact">
                 {step3Done ? (
@@ -295,16 +314,10 @@ export function AdminStartPage({
             <div className="start-step-body">
               <div className="start-step-title-line">
                 <strong>4. 发布并配置用户端或 API</strong>
-                <Tag
-                  color={step4Done ? "success" : step1Done && step2Done ? "processing" : "default"}
-                >
-                  {step4Done ? `已上线 ${publishedCustomAgents.length} 个` : "待发布"}
-                </Tag>
+                <Tag>{step4Done ? `已上线 ${publishedCustomAgents.length} 个` : "待发布"}</Tag>
               </div>
               <p className="start-step-desc">
-                发布版本后，所有有效 API Key
-                均可直接调用；如需提供开箱即用的网页对话入口，可在「用户端设置」绑定唯一
-                Agent、配置登录方式与品牌外观。
+                发布后即可通过 API 调用；要提供网页对话，请在用户端设置中绑定 Agent。
               </p>
               <div className="start-step-fact">
                 {userAppEnabled ? (
@@ -334,15 +347,11 @@ export function AdminStartPage({
               {latestPublishedCustomAgent ? (
                 <>
                   {userAppEnabled && (
-                    <Button size="small" type="primary" href="/app">
+                    <Button size="small" type="default" href="/app">
                       打开用户端 <ExportOutlined />
                     </Button>
                   )}
-                  <Button
-                    size="small"
-                    type={userAppEnabled ? "default" : "primary"}
-                    onClick={() => onNavigate("/user-app")}
-                  >
+                  <Button size="small" type="default" onClick={() => onNavigate("/user-app")}>
                     前往用户端设置
                   </Button>
                   <Button size="small" onClick={() => onNavigate("/integration-api-keys")}>
@@ -353,7 +362,7 @@ export function AdminStartPage({
                 <>
                   <Button
                     size="small"
-                    type="primary"
+                    type="default"
                     onClick={() =>
                       onNavigate(
                         `/agent-definitions/${encodeURIComponent(unpublishedCustomDraft.definition.id)}`,
@@ -392,11 +401,7 @@ export function AdminStartPage({
                 全部 →
               </Button>
               {canManageAgents && (
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() => onNavigate("/agent-definitions/draft/new")}
-                >
+                <Button size="small" onClick={() => onNavigate("/agent-definitions/draft/new")}>
                   + 新建 Agent
                 </Button>
               )}
@@ -425,14 +430,16 @@ export function AdminStartPage({
                       <div className="start-agent-info">
                         <div className="start-agent-name">
                           <strong>{displayName}</strong>
-                          <Tag color={isPublished ? "success" : "warning"}>
+                          <Tag>
                             {isPublished ? "已发布" : "草稿"}
                             {revision ? ` · 第 ${revision.revision} 版` : ""}
                           </Tag>
                           {isBuiltin && <Tag>平台内置</Tag>}
-                          {isLiveInUserApp && <Tag color="success">用户端使用中</Tag>}
+                          {isLiveInUserApp && (
+                            <span className="admin-pill admin-pill-lime">用户端使用中</span>
+                          )}
                           {isBound && !userAppEnabled && isPublished && (
-                            <Tag color="warning">已绑定·用户端关闭</Tag>
+                            <Tag>已绑定·用户端关闭</Tag>
                           )}
                         </div>
                         <div className="start-agent-meta">
@@ -441,7 +448,7 @@ export function AdminStartPage({
                             : isPublished
                               ? "可通过 API Key 调用"
                               : "发布后可绑定用户端或供 API 调用"}{" "}
-                          · 更新于 {formatTimestamp(definition.updatedAt)}
+                          · 更新于 <PlatformDate value={definition.updatedAt} />
                         </div>
                       </div>
                     </div>
@@ -486,9 +493,7 @@ export function AdminStartPage({
                   <span>{activeModelSummary}</span>
                 </span>
                 <span className="start-infra-right">
-                  <Tag color={step1Done ? "success" : "default"}>
-                    {step1Done ? "已配置" : "待配置"}
-                  </Tag>
+                  <Tag>{step1Done ? "已配置" : "待配置"}</Tag>
                   <span aria-hidden="true">→</span>
                 </span>
               </button>
@@ -546,9 +551,7 @@ export function AdminStartPage({
                   </span>
                 </span>
                 <span className="start-infra-right">
-                  <Tag color={activeMemoryEnabled ? "success" : "default"}>
-                    {activeMemoryEnabled ? "已启用" : "未启用"}
-                  </Tag>
+                  <Tag>{activeMemoryEnabled ? "已启用" : "未启用"}</Tag>
                   <span aria-hidden="true">→</span>
                 </span>
               </button>

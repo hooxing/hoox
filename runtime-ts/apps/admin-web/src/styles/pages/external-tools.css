@@ -21,3 +21,57 @@
 .tool-batch[open] summary {
   margin-bottom: 16px;
 }
+.external-page {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.external-page .admin-page-head {
+  margin: 0;
+}
+.external-page .ant-card {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.external-page .ant-card-head {
+  padding-inline: 24px;
+  min-height: 58px;
+}
+.external-page .agent-row {
+  min-height: 56px;
+  flex-wrap: wrap;
+}
+.external-page .agent-row-identity {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.external-page .ant-space {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.external-page .admin-page-head a {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tool-advanced summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.tool-advanced[open] summary {
+  margin-bottom: 16px;
+}
+
+.external-form-page .tool-form-fields {
+  max-width: 640px;
+}
+.external-form-page .tool-form-fields small {
+  color: var(--ink-secondary);
+}
+
+.external-form-page > .ant-card {
+  width: min(690px, 100%);
+}

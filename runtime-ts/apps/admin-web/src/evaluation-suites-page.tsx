@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -92,6 +92,19 @@ function SessionSuitesPage({
   const [archiveTarget, setArchiveTarget] = useState<EvaluationSuiteSummary>();
   const [archiveError, setArchiveError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+
+  const archiveTrigger = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (archiveTarget) {
+      archiveTrigger.current = `eval-suite-more-${archiveTarget.suiteId}`;
+    } else if (archiveTrigger.current) {
+      const target =
+        document.getElementById(archiveTrigger.current) ??
+        document.getElementById("eval-suites-title");
+      target?.focus();
+      archiveTrigger.current = undefined;
+    }
+  }, [archiveTarget]);
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
 
@@ -193,7 +206,7 @@ function SessionSuitesPage({
     <div className="admin-page eval-redesign-page">
       <div className="eval-redesign-head">
         <div>
-          <Typography.Title level={1} style={{ margin: 0 }}>
+          <Typography.Title level={1} id="eval-suites-title" tabIndex={-1} style={{ margin: 0 }}>
             评测集
           </Typography.Title>
           <Typography.Text type="secondary">
@@ -466,7 +479,11 @@ function SessionSuitesPage({
                               ],
                             }}
                           >
-                            <Button size="small" aria-label={`更多操作：${suite.name}`}>
+                            <Button
+                              id={`eval-suite-more-${suite.suiteId}`}
+                              size="small"
+                              aria-label={`更多操作：${suite.name}`}
+                            >
                               更多
                             </Button>
                           </Dropdown>
@@ -522,6 +539,7 @@ function SessionSuitesPage({
       {archiveTarget && (
         <Modal
           open
+          focusable={{ focusTriggerAfterClose: false }}
           title={`归档评测集：${archiveTarget.name}`}
           okText="确认归档"
           cancelText="取消"

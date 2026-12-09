@@ -1,6 +1,7 @@
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Select, Space, Typography } from "antd";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PageActionTarget } from "./platform-page.js";
 import { AdminApiError } from "./api.js";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
 
@@ -22,6 +23,7 @@ export function IntegrationTenant({
   readonly children: (tenant: string, toolbar: ReactNode, creating: boolean) => ReactNode;
 }) {
   const selectId = useId();
+  const [headerAction, setHeaderAction] = useState<HTMLDivElement | null>(null);
   const [creating, setCreating] = useState(false);
   const [tenant, setTenant] = useState("");
   const [tenants, setTenants] = useState<Awaited<ReturnType<IntegrationApi["listTenants"]>>>([]);
@@ -122,7 +124,7 @@ export function IntegrationTenant({
           </>
         ) : (
           <Typography.Paragraph>
-            Webhook 在 Run
+            Webhook 在 运行
             等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
             <a
               href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
@@ -156,18 +158,23 @@ export function IntegrationTenant({
               : "在运行状态变化时通知你的系统。"}
           </p>
         </div>
-        <Button
-          type={creating ? "default" : "primary"}
-          disabled={!tenant}
-          aria-expanded={creating}
-          onClick={() => setCreating(!creating)}
-        >
-          {creating ? "收起表单" : title === "API Key" ? "新建 API Key" : "添加 Webhook"}
-        </Button>
+        <div className="admin-head-actions">
+          <div ref={setHeaderAction} />
+          <Button
+            type={creating ? "default" : "primary"}
+            disabled={!tenant}
+            aria-expanded={creating}
+            onClick={() => setCreating(!creating)}
+          >
+            {creating ? "收起表单" : title === "API Key" ? "新建 API Key" : "添加 Webhook"}
+          </Button>
+        </div>
       </header>
       {tenant ? (
-        <section key={tenant} aria-label={`租户 ${tenant}`}>
-          {children(tenant, toolbar, creating)}
+        <section key={tenant} aria-label={`空间 ${tenant}`}>
+          <PageActionTarget.Provider value={headerAction}>
+            {children(tenant, toolbar, creating)}
+          </PageActionTarget.Provider>
         </section>
       ) : (
         <section className="admin-card">{toolbar}</section>

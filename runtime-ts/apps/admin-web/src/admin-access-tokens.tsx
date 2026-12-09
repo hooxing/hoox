@@ -271,6 +271,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               },
               {
                 title: "操作",
+                align: "right",
                 render: (_, token) => (
                   <Button
                     type="link"

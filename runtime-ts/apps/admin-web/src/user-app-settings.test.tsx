@@ -339,6 +339,14 @@ describe("P3 后台用户端设置与导航收敛", () => {
       'button[role="switch"][aria-label="开启自定义 OIDC / OAuth 2.0 登录"]',
     );
     expect(enableToggle).not.toBeNull();
+    expect(container.querySelector('input[placeholder="填写身份源 Client ID"]')).toBeNull();
+    const showSettings = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "查看或编辑连接设置",
+    );
+    expect(showSettings).toBeDefined();
+    act(() => showSettings?.click());
+    expect(container.querySelector('input[placeholder="填写身份源 Client ID"]')).not.toBeNull();
+    act(() => showSettings?.click());
     act(() => enableToggle?.click());
 
     const issuerInput = container.querySelector<HTMLInputElement>(
@@ -652,7 +660,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await settle();
 
     // 发信未配置提示与五项开关默认全开
-    expect(container.textContent).toContain("5 / 5 已开启");
+    expect(container.textContent).not.toContain("5 / 5 已开启");
     expect(container.textContent).toContain("按邮箱邀请需要先配置发信服务才能使用");
 
     // 切换到「只有指定用户能创建」并通过 team-creators 接口选人，不调用 /users

@@ -38,7 +38,6 @@
   color: var(--ink-body);
   background: var(--surface-subtle);
   font-size: 12px;
-  font-weight: 600;
 }
 .platform-workspace .control-data-unavailable {
   border-inline-start: 3px solid var(--color-alert);
@@ -131,8 +130,6 @@
 }
 .audit-change,
 .user-identity,
-.user-usage,
-.user-activity,
 .sandbox-browser-cell {
   display: grid;
   gap: 4px;
@@ -140,8 +137,6 @@
 .audit-list time,
 .audit-change small,
 .user-identity :is(small, code),
-.user-usage small,
-.user-activity,
 .sandbox-browser-sub {
   font-size: 12px;
   color: var(--ink-secondary);
@@ -255,8 +250,7 @@
   width: min(380px, 100%);
 }
 
-.user-avatar,
-.mem0-mark {
+.user-avatar {
   display: grid;
   place-items: center;
   width: 36px;
@@ -300,10 +294,6 @@
 .memory-provider-hero .memory-active-state {
   margin-inline-start: auto;
 }
-.memory-provider-hero .mem0-mark {
-  width: 42px;
-  height: 42px;
-}
 .memory-configuration-fields {
   max-width: 700px;
 }
@@ -328,9 +318,6 @@
 }
 .sandbox-configuration .table-scroll label {
   display: inline-flex;
-}
-.sandbox-configuration table {
-  min-width: 730px;
 }
 .sandbox-configuration td input[type="number"] {
   width: 74px;
@@ -500,9 +487,6 @@
 }
 
 @media (max-width: 900px) {
-  .user-activity {
-    grid-column: span 2;
-  }
   .platform-statistics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -515,9 +499,6 @@
   .sandbox-configuration .control-panel,
   .platform-workspace .metric-section {
     padding: 18px 16px;
-  }
-  .audit-list article {
-    grid-template-columns: minmax(0, 1fr);
   }
   .overview-stack-chip {
     grid-template-columns: auto 1fr auto;
@@ -838,4 +819,8 @@
   margin: 4px 0 0;
   line-height: 22px;
   color: var(--ink-secondary);
+}
+
+.sandbox-configuration .admin-table :is(th, td):last-child {
+  text-align: right;
 }

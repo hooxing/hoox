@@ -135,11 +135,12 @@
 }
 
 .wt-switch input:checked + .wt-switch-track {
-  background: var(--color-primary);
+  background: var(--color-brand-pine);
 }
 
 .wt-switch input:checked + .wt-switch-track::after {
   transform: translateX(18px);
+  background: var(--switch-knob);
 }
 
 .wt-switch input:focus-visible + .wt-switch-track {
@@ -359,14 +360,7 @@
 .wt-stage .mc-editor-body {
   padding: 24px;
 }
-.wt-stage .mc-tag-success {
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  border-color: var(--border-hairline);
-}
-.wt-stage .wt-switch input:checked + .wt-switch-track::after {
-  background: var(--color-on-primary);
-}
+
 @media (max-width: 720px) {
   .wt-stage .mc-editor-body,
   .wt-stage .wt-provider-card-body {

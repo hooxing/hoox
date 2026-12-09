@@ -1,4 +1,4 @@
-import { PlatformDate } from "./platform-page.js";
+import { PageAction, PlatformDate } from "./platform-page.js";
 import type { ReactNode } from "react";
 import type { CreateApiKeyRequest } from "@hoox/protocol";
 import { Alert, Button, Dropdown, Checkbox, Input, Tag } from "antd";
@@ -13,7 +13,7 @@ const scopeOptions: readonly {
   { scope: "threads:read", description: "查看已发布 Agent 列表与对话（Thread）" },
   { scope: "threads:create", description: "创建新对话（Thread）" },
   { scope: "runs:read", description: "读取运行状态、流式事件与交付物（Artifact）" },
-  { scope: "runs:create", description: "发起或取消运行（Run）、上传附件与提交反馈" },
+  { scope: "runs:create", description: "发起或取消运行、上传附件与提交反馈" },
   { scope: "end-users:represent", description: "允许通过 Hoox-End-User 代表终端用户调用" },
   { scope: "tool-results:submit", description: "提交客户端工具调用结果（requires_action）" },
 ];
@@ -150,9 +150,11 @@ function KeyEditor({
       <section className="admin-card credential-list">
         <div className="credential-toolbar">
           {toolbar}
-          <Button onClick={() => void state.refresh()} disabled={state.busy}>
-            刷新列表
-          </Button>
+          <PageAction>
+            <Button onClick={() => void state.refresh()} disabled={state.busy}>
+              刷新
+            </Button>
+          </PageAction>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">

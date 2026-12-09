@@ -10,8 +10,7 @@
   padding: 0 26px;
 }
 
-.run-filters label,
-.run-attempt-select {
+.run-filters label {
   display: grid;
   gap: 4px;
   color: var(--ink-secondary);
@@ -19,8 +18,7 @@
 }
 
 .run-filters input,
-.run-filters select,
-.run-attempt-select select {
+.run-filters select {
   min-width: 180px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-input);
@@ -101,23 +99,6 @@
 
 .run-detail-metrics small {
   color: var(--ink-secondary);
-}
-
-.run-attempt-select {
-  padding: 0 26px 12px;
-}
-
-.run-content-boundary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  margin: 0 26px 8px;
-  border-radius: var(--radius-input);
-  padding: 10px 12px;
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font-size: 13px;
 }
 
 .run-timeline {
@@ -296,7 +277,6 @@
 .trajectory-entry-toggle {
   display: grid;
   width: 100%;
-  grid-template-columns: 88px minmax(0, 1fr) 80px;
   gap: 10px;
   align-items: center;
   border: 0;
@@ -345,22 +325,12 @@
     padding-left: 16px;
   }
 
-  .trajectory-entry-toggle {
-    grid-template-columns: 72px minmax(0, 1fr);
-  }
-
   .trajectory-duration {
     display: none;
   }
 }
 
 /* 运行记录列表 7 列精简 + 固定右侧操作列 */
-.run-header-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
 
 .run-filters-card {
   margin-bottom: 16px;
@@ -519,40 +489,6 @@
 }
 
 /* 运行详情页头、归属条、错误摘要卡、规整 6 卡 KPI */
-.run-detail-heading {
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.run-detail-heading-copy {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.run-detail-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.run-detail .run-detail-heading .run-detail-subline {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  color: var(--ink-subtle);
-}
-
-.run-detail-heading-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  flex-shrink: 0;
-}
 
 .run-attempt-inline {
   display: inline-flex;
@@ -571,11 +507,6 @@
   background: var(--surface-card);
   color: var(--ink-body);
   font-size: 12.5px;
-}
-
-.run-back-btn {
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .run-identity-strip {
@@ -676,8 +607,6 @@
 .run-detail .run-detail-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding: 0 26px 16px;
 }
 
 .run-kpi-card {
@@ -855,9 +784,6 @@
     width: 100%;
     min-width: 0;
   }
-  .run-header-meta {
-    flex-wrap: wrap;
-  }
 }
 
 .run-detail .run-detail-metrics {
@@ -875,17 +801,8 @@
   font-size: var(--text-metric);
   line-height: 1.1;
 }
-.run-detail .run-detail-title-row h2 {
-  font-size: var(--text-xl);
-  overflow-wrap: anywhere;
-}
 
 @media (max-width: 720px) {
-  .run-detail .run-detail-heading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .run-detail-heading-actions,
   .run-attempt-inline,
   .run-attempt-inline select {
     min-width: 0;

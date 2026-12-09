@@ -1056,7 +1056,7 @@
   background: var(--color-brand-pine);
 }
 
-.ant-switch.ant-switch-checked .ant-switch-handle::before {
+.ant-switch[role="switch"].ant-switch-checked .ant-switch-handle::before {
   background: var(--switch-knob);
 }
 
@@ -1091,4 +1091,40 @@
   background: var(--surface-subtle);
   color: var(--ink-secondary);
   border-color: var(--border-hairline);
+}
+
+.ant-tabs .ant-tabs-nav::before,
+.ant-tabs .ant-tabs-ink-bar {
+  display: none;
+}
+.ant-tabs .ant-tabs-nav .ant-tabs-tab {
+  margin: 0 6px 0 0;
+  padding: 6px 14px;
+  min-height: 34px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--ink-secondary);
+}
+.ant-tabs .ant-tabs-nav .ant-tabs-tab-active {
+  background: var(--surface-card);
+  border-color: var(--border-hairline);
+  box-shadow: var(--shadow-tab-active);
+}
+.ant-tabs .ant-tabs-nav .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--ink-primary);
+  font-weight: 600;
+  text-shadow: none;
+}
+
+.admin-section-title,
+.platform-workspace h2.admin-section-title {
+  font-size: var(--text-md);
+  margin: 0;
+}
+.admin-section-title + p,
+.platform-workspace .admin-section-title + p {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  margin: 8px 0 0;
+  line-height: 1.55;
 }

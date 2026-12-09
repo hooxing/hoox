@@ -40,10 +40,8 @@
 .mc-page-head h1 {
   margin: 0;
   font-size: var(--text-xl);
-  font-weight: var(--weight-semibold);
   line-height: 1.3;
   letter-spacing: -0.03em;
-  color: var(--text-primary);
 }
 
 .mc-page-head p {
@@ -209,16 +207,6 @@
   white-space: nowrap;
   background: var(--surface-sunken);
   color: var(--text-secondary);
-}
-
-.mc-tag-brand {
-  background: var(--admin-select-bg);
-  color: var(--admin-select-text);
-}
-
-.mc-tag-success {
-  background: var(--success-100);
-  color: var(--success-800);
 }
 
 .mc-tag-warning {
@@ -526,14 +514,6 @@
   width: 13px;
   height: 13px;
   flex: 0 0 auto;
-}
-
-.mc-probe-inline.is-healthy {
-  color: var(--success-800);
-}
-
-.mc-probe-inline.is-healthy svg {
-  color: var(--success-500);
 }
 
 .mc-probe-inline.is-untested {
@@ -1522,13 +1502,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.mc-modal-copy {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.55;
 }
 
 .mc-modal-foot {

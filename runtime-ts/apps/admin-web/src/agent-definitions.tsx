@@ -2853,7 +2853,7 @@ function AgentHistory({
                       <>
                         <p>
                           调用方在创建会话时传入 <code>agentDefinitionId: &quot;{id}&quot;</code>{" "}
-                          即可调用，不再受租户可用范围限制。
+                          即可调用，不再受空间可用范围限制。
                         </p>
                         <div>
                           <Button
@@ -3350,7 +3350,7 @@ function AgentHistory({
                 api.deactivateAgentDefinition(id, {
                   expectedGeneration: definition.generation,
                 }),
-              "已停用。正在执行的 Run 不受停用影响。",
+              "已停用。正在执行的运行不受停用影响。",
             )
           }
         >
@@ -3377,8 +3377,8 @@ function AgentHistory({
               />
             )}
             <p>
-              停用后，公开 API 将无法再以此 Agent 发起新 Run。正在执行的 Run
-              不受停用影响；如需立即终止在途 Run，请前往「版本与发布」执行紧急撤销。
+              停用后，公开 API 将无法再以此 Agent 发起新运行。正在执行的运行
+              不受停用影响；如需立即终止在途运行，请前往「版本与发布」执行紧急撤销。
             </p>
             {mutation.error && (
               <Alert
@@ -3456,8 +3456,8 @@ function AgentHistory({
                 }
               />
             )}
-            <p>撤销不可恢复。使用此版本的在途 Run 将在下一个安全点失败关闭，不会自动切换版本。</p>
-            {revokeWork.current && <p>这是当前版本，撤销后该 Agent 将不再接受新 Run。</p>}
+            <p>撤销不可恢复。使用此版本的在途运行将在下一个安全点失败关闭，不会自动切换版本。</p>
+            {revokeWork.current && <p>这是当前版本，撤销后该 Agent 将不再接受新运行。</p>}
             <label className="agent-field" htmlFor={reasonId}>
               <span>撤销原因（最多 500 字节）</span>
               <Input.TextArea
@@ -3813,7 +3813,7 @@ const contentLabels: Record<keyof AgentRevisionContentDto, string> = {
   model: "模型",
   tools: "工具",
   skillVersions: "自带 Skill",
-  includeTenantSkills: "叠加租户 Skill",
+  includeTenantSkills: "叠加空间 Skill",
   sandboxTemplateId: "沙箱模板",
   sandboxIdleAction: "沙箱空闲策略",
   browserEnabled: "沙箱浏览器",

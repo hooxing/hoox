@@ -414,7 +414,7 @@
 }
 
 .summary-grid {
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -465,9 +465,9 @@
   overflow: auto;
   margin: 0;
   border-radius: 9px;
-  padding: 16px;
+  padding: 12px 0;
   color: var(--ink-secondary);
-  background: var(--surface-subtle);
+  background: transparent;
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 12px;
   line-height: 1.7;
@@ -513,7 +513,7 @@
   display: grid;
   gap: 14px;
   border-color: var(--border-hairline);
-  background: var(--surface-subtle);
+  background: transparent;
 }
 
 .action-panel h3 {
@@ -529,21 +529,6 @@
 
 .review-actions label {
   width: min(100%, 640px);
-}
-
-.checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ink-body);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.checkbox-label input {
-  width: 17px;
-  height: 17px;
 }
 
 .working-note,

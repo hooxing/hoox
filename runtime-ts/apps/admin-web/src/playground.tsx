@@ -95,17 +95,6 @@ function PlaygroundWorkspace({
       <WorkspacePageHead
         title="Playground"
         description="选择 Agent 版本，在个人空间试聊并查看执行轨迹。"
-        actions={
-          <Button
-            type="primary"
-            htmlType="submit"
-            form="playground-run"
-            loading={busy}
-            disabled={!ready}
-          >
-            发起运行
-          </Button>
-        }
       />
       <div className="playground-workspace">
         <form
@@ -205,6 +194,10 @@ function PlaygroundWorkspace({
             <Alert type="error" showIcon title="Mock 配置必须是有效的 JSON 对象。" />
           )}
           {error && <Alert type="error" showIcon title={error} />}
+
+          <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
+            发起运行
+          </Button>
         </form>
         <aside className="playground-trace" aria-label="执行轨迹">
           {accepted ? (

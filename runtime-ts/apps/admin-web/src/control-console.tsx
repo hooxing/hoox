@@ -217,7 +217,7 @@ function MemoryProviderWorkspace({
     <div className="memory-provider-workspace">
       <section className="memory-provider-hero">
         <div>
-          <h2>长期记忆</h2>
+          <h2 className="admin-section-title">长期记忆</h2>
           <p>让后续对话记住用户的长期偏好。保存后对新任务生效。</p>
         </div>
         <span className={`memory-active-state ${enabled ? "active" : "inactive"}`}>
@@ -358,9 +358,9 @@ function RuntimeToolSelection({
         </div>
       </div>
       <p id="runtime-tools-description" className="runtime-tool-description">
-        正常模式与 PTC 模式共用此工具名单。名单在 Worker 首次建立 Run 配置快照时固定；已有快照的 Run
-        执行和恢复均保持原名单。run_code 与 collapse_process_for_final_answer
-        属于框架机制，不参与勾选。
+        正常模式与 PTC
+        模式共用此工具名单。每个任务在首次执行时确定可用工具，后续执行或恢复时沿用同一名单。run_code
+        与 collapse_process_for_final_answer 属于框架机制，不参与勾选。
       </p>
       <p className="runtime-tool-description">
         工具选择不能替代沙箱隔离：exec_command 仍可操作文件，关闭 read 不代表禁止读取文件系统。
@@ -433,7 +433,7 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2>任务执行</h2>
+      <h2 className="admin-section-title">任务执行</h2>
       <p>
         保存后无需重启。并发上限影响新任务领取，上下文压缩设置对新任务生效，正在执行的任务继续完成。
       </p>

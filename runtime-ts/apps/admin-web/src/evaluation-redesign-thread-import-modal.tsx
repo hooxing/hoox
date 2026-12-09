@@ -456,7 +456,7 @@ export function EvaluationRedesignThreadImportModal({
               <Descriptions.Item label="来源 Tenant">{preview.tenantId}</Descriptions.Item>
               <Descriptions.Item label="来源渠道">{preview.origin}</Descriptions.Item>
               <Descriptions.Item label="Thread ID">{preview.threadId}</Descriptions.Item>
-              <Descriptions.Item label="Run ID">{preview.runId}</Descriptions.Item>
+              <Descriptions.Item label="运行 ID">{preview.runId}</Descriptions.Item>
             </Descriptions>
 
             <div>

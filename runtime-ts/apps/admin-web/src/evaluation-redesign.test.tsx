@@ -449,7 +449,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     expect(document.body.textContent).toContain("历史批次未记录原始取证");
     expect(document.body.textContent).toContain("不伪造轨迹");
-    expect(document.body.textContent).toContain("当前 Attempt 无可展示的轨迹事件");
+    expect(document.body.textContent).toContain("当前执行记录无可展示的轨迹事件");
     expect(document.body.textContent).toContain("通过");
   });
 

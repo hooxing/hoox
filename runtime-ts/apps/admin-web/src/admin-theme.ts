@@ -153,6 +153,7 @@ export function buildAntdThemeConfig(
         hoverBorderColor: palette.inkSecondary,
       },
       Switch: {
+        handleBg: palette.surfaceCard,
         colorPrimary: palette.colorBrandPine,
         colorPrimaryHover: palette.colorBrandPine,
       },

@@ -270,23 +270,17 @@ export function UserAppFeaturesPanel({
         />
       )}
 
-      <div className="admin-card user-app-feature-summary">
-        <div>
-          <h2>{Object.values(features).filter(Boolean).length} / 5 已开启</h2>
-          <p>关闭功能会隐藏入口并暂停使用，重新开启后可继续使用历史数据。</p>
-        </div>
-        <PageAction>
-          <Button
-            form={formId}
-            type="primary"
-            htmlType="submit"
-            loading={saving}
-            disabled={isDegraded}
-          >
-            保存功能设置
-          </Button>
-        </PageAction>
-      </div>
+      <PageAction>
+        <Button
+          form={formId}
+          type="primary"
+          htmlType="submit"
+          loading={saving}
+          disabled={isDegraded}
+        >
+          保存功能设置
+        </Button>
+      </PageAction>
 
       {saveNotice && <Alert type="success" showIcon title={saveNotice} />}
       {validationError && <Alert type="error" showIcon title={validationError} />}

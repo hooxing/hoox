@@ -139,7 +139,7 @@ function FailedAssertionComparison({
         </div>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>实际比对文本（评分所用 Attempt 的最终回复）：</strong>
+            <strong>实际比对文本（评分所用执行记录的最终回复）：</strong>
             {finalReply && (
               <Button size="small" type="link" onClick={() => copyToClipboard(finalReply)}>
                 复制实际内容
@@ -576,7 +576,7 @@ export function EvaluationResultDrawer({
             </span>
             {detail.run && (
               <span>
-                底层 Run：<code className="eval-mono">{detail.run.runId}</code>
+                关联运行：<code className="eval-mono">{detail.run.runId}</code>
               </span>
             )}
           </div>
@@ -596,7 +596,7 @@ export function EvaluationResultDrawer({
               </strong>
             </div>
             <div className="eval-kv-item">
-              <small>Run Token</small>
+              <small>运行 Token</small>
               <strong className="eval-mono">{formatUsageTokens(detail.metrics.runUsage)}</strong>
               <span>{formatUsageCosts(detail.metrics.runUsage)}</span>
             </div>
@@ -732,8 +732,8 @@ export function EvaluationResultDrawer({
               <Space orientation="vertical" style={{ width: "100%" }} size={10}>
                 {detail.content.source && (
                   <Tag>
-                    导入来源：{detail.content.source.origin} · 租户 {detail.content.source.tenantId}{" "}
-                    · 会话 {detail.content.source.threadId} · Run {detail.content.source.runId}
+                    导入来源：{detail.content.source.origin} · 空间 {detail.content.source.tenantId}{" "}
+                    · 会话 {detail.content.source.threadId} · 运行 {detail.content.source.runId}
                   </Tag>
                 )}
                 <div className="eval-io-block">
@@ -801,8 +801,7 @@ export function EvaluationResultDrawer({
                   </div>
                   {detail.content.replyBasis === "historical" && (
                     <div className="eval-io-body" role="note">
-                      历史结果，证据可能不一致：该结果写入于记录评分 Attempt 之前，回复取自最新
-                      Attempt。
+                      这条历史结果未记录评分时采用的回复。此处显示最后一次执行的回复，可能与评分依据不同。
                     </div>
                   )}
                 </div>
@@ -845,7 +844,7 @@ export function EvaluationResultDrawer({
                 )}
                 {detail.run && detail.run.attempts.length > 1 && (
                   <Select
-                    aria-label="选择执行 Attempt"
+                    aria-label="选择执行记录"
                     size="small"
                     style={{ minWidth: 220 }}
                     value={
@@ -855,7 +854,7 @@ export function EvaluationResultDrawer({
                     }
                     options={detail.run.attempts.map((attempt, index) => ({
                       value: attempt.attemptId,
-                      label: `Attempt #${index + 1} · ${evidenceStatusInfo[attempt.evidenceStatus].label}`,
+                      label: `执行记录 #${index + 1} · ${evidenceStatusInfo[attempt.evidenceStatus].label}`,
                     }))}
                     onChange={(value) => {
                       setSelectedAttemptId(value);
@@ -891,7 +890,7 @@ export function EvaluationResultDrawer({
 
                 {allEvents.length === 0 ? (
                   <Typography.Text type="secondary">
-                    当前 Attempt 无可展示的轨迹事件。
+                    当前执行记录无可展示的轨迹事件。
                   </Typography.Text>
                 ) : (
                   <>

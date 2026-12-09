@@ -157,7 +157,7 @@ describe("后台接入页面", () => {
     });
     expect(Date.parse(payload.expiresAt)).toBeGreaterThan(Date.now());
     await click(root, "已保存，关闭");
-    await click(root, "刷新列表");
+    await click(root, "刷新");
     expect(root.textContent?.includes(token)).toBe(false);
     await rowAction(root, "轮换");
     expect(root.textContent?.includes(rotated)).toBe(true);
@@ -213,7 +213,7 @@ describe("后台接入页面", () => {
       eventTypes: ["run.succeeded", "run.failed"],
     });
     await click(root, "已保存，关闭");
-    await click(root, "刷新列表");
+    await click(root, "刷新");
     expect(root.textContent?.includes(secret)).toBe(false);
     await rowAction(root, "轮换密钥");
     expect(root.textContent).toContain("webhook-rotated-placeholder");
@@ -317,7 +317,7 @@ describe("后台接入页面", () => {
       "查看已发布 Agent 列表与对话（Thread）",
       "创建新对话（Thread）",
       "读取运行状态、流式事件与交付物（Artifact）",
-      "发起或取消运行（Run）、上传附件与提交反馈",
+      "发起或取消运行、上传附件与提交反馈",
       "允许通过 Hoox-End-User 代表终端用户调用",
       "提交客户端工具调用结果（requires_action）",
     ]) {

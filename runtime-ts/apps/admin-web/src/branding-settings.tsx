@@ -116,7 +116,7 @@ export function BrandingSettings({
   };
   return (
     <section className="branding-settings admin-card" aria-label="品牌设置">
-      <h2>品牌设置</h2>
+      <h2 className="admin-section-title">品牌设置</h2>
       <p>产品名称、标志和主色适用于所有空间。</p>
       {message && <p role="status">{message}</p>}
       <form id="brand-settings-form" onSubmit={(event) => void save(event)}>

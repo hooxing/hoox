@@ -726,15 +726,6 @@ export function RunExplorerList({
             <Button disabled={busy} onClick={() => void load(filters, false)}>
               刷新
             </Button>
-            <Button
-              autoInsertSpace={false}
-              htmlType="submit"
-              form="run-filters"
-              type="primary"
-              disabled={busy}
-            >
-              查询
-            </Button>
           </>
         }
       />
@@ -813,6 +804,9 @@ export function RunExplorerList({
               {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
             </button>
 
+            <Button autoInsertSpace={false} htmlType="submit" disabled={busy}>
+              查询
+            </Button>
             <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
               重置
             </button>
@@ -838,12 +832,12 @@ export function RunExplorerList({
               </label>
 
               <label>
-                租户
+                空间
                 <input
-                  aria-label="租户"
+                  aria-label="空间"
                   value={tenantId}
                   maxLength={256}
-                  placeholder="全部租户"
+                  placeholder="全部空间"
                   onChange={(event) => setTenantId(event.target.value)}
                 />
               </label>
@@ -1135,7 +1129,7 @@ export function RunExplorerDetail({
       : (run?.agentRevisionId ?? "未记录");
 
   return (
-    <section className="admin-page agent-page-wide workspace-page run-detail" aria-label="Run 详情">
+    <section className="admin-page agent-page-wide workspace-page run-detail" aria-label="运行详情">
       <WorkspacePageHead
         title={run?.userInput || run?.threadTitle || runId}
         description={
@@ -1150,7 +1144,7 @@ export function RunExplorerDetail({
               </button>
               <span>·</span>
               <span>
-                租户 <code className="mono">{tenantId}</code>
+                空间 <code className="mono">{tenantId}</code>
               </span>
               {run !== undefined && (
                 <>
@@ -1244,8 +1238,8 @@ export function RunExplorerDetail({
               </div>
             </div>
             <div className="run-id-cell">
-              <span className="run-id-label">发起用户与租户</span>
-              <div className="run-id-val" title={`租户 ID：${tenantId}`}>
+              <span className="run-id-label">发起用户与空间</span>
+              <div className="run-id-val" title={`空间 ID：${tenantId}`}>
                 <span>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</span>
               </div>
             </div>
@@ -1420,7 +1414,7 @@ export function RunExplorerDetail({
         ) : (
           !error && (
             <p className="empty-state" role="status">
-              正在读取 Run…
+              正在读取运行…
             </p>
           )
         )}
@@ -1522,10 +1516,10 @@ function RunAttemptTimeline({
         </p>
       )}
       {trajectory !== undefined && trajectory.records.length === 0 && (
-        <p className="boundary-note">该 Run 早于完整轨迹记录，以下显示现有持久事件时间线。</p>
+        <p className="boundary-note">该运行早于完整轨迹记录，以下显示现有持久事件时间线。</p>
       )}
       {timeline.records.length === 0 ? (
-        <p className="empty-state">该 Run 早于完整轨迹记录；该 Attempt 尚无持久事件。</p>
+        <p className="empty-state">该运行早于完整轨迹记录；该执行记录尚无持久事件。</p>
       ) : (
         <>
           <p className="boundary-note">
@@ -1865,7 +1859,7 @@ export function DeepSeekTrajectoryDebugger({
         <p className="empty-state">
           {trajectory.partial
             ? "已加载部分暂无可投影记录。"
-            : "该 Run 早于完整轨迹记录，以下可查看现有事件时间线。"}
+            : "该运行早于完整轨迹记录，以下可查看现有事件时间线。"}
         </p>
       )}
     </section>

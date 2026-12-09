@@ -1,4 +1,4 @@
-import { PlatformDate } from "./platform-page.js";
+import { PageAction, PlatformDate } from "./platform-page.js";
 import type { ReactNode } from "react";
 import type { WebhookEventType } from "@hoox/protocol";
 import { Alert, Button, Dropdown, Input } from "antd";
@@ -117,9 +117,11 @@ function WebhookEditor({
       <section className="admin-card credential-list">
         <div className="credential-toolbar">
           {toolbar}
-          <Button onClick={() => void state.refresh()} disabled={state.busy}>
-            刷新列表
-          </Button>
+          <PageAction>
+            <Button onClick={() => void state.refresh()} disabled={state.busy}>
+              刷新
+            </Button>
+          </PageAction>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">

@@ -74,6 +74,7 @@ function CustomOidcSettingsPanel({
   const formId = useId();
   const existing = useMemo(() => readCustomOidcConfiguration(identity), [identity]);
   const [enabled, setEnabled] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [displayName, setDisplayName] = useState("企业统一账号登录");
   const [protocol, setProtocol] = useState<CustomOidcProtocol>("oidc");
   const [issuerUrl, setIssuerUrl] = useState("");
@@ -231,187 +232,207 @@ function CustomOidcSettingsPanel({
             </button>
           </div>
 
-          <div className="user-app-field-grid-2">
-            <label className="user-app-field" htmlFor={`${formId}-display-name`}>
-              <span>登录按钮名称</span>
-              <Input
-                id={`${formId}-display-name`}
-                value={displayName}
-                maxLength={60}
-                placeholder="例如：青禾统一账号登录"
-                onChange={(event) => setDisplayName(event.target.value)}
-              />
-              <small>展示在用户端登录页按钮上。</small>
-            </label>
-            <label className="user-app-field" htmlFor={`${formId}-protocol`}>
-              <span>协议方式</span>
-              <select
-                id={`${formId}-protocol`}
-                className="user-app-select"
-                aria-label="协议方式"
-                value={protocol}
-                onChange={(event) =>
-                  setProtocol(event.target.value === "oauth2" ? "oauth2" : "oidc")
-                }
-              >
-                <option value="oidc">OIDC 自动发现（推荐，填 Issuer URL）</option>
-                <option value="oauth2">
-                  标准 OAuth 2.0（手动填写授权 / Token / UserInfo 地址）
-                </option>
-              </select>
-            </label>
-          </div>
-
-          {protocol === "oidc" ? (
-            <label className="user-app-field" htmlFor={`${formId}-issuer-url`}>
-              <span>Issuer / Discovery URL（仅 HTTPS）</span>
-              <Input
-                id={`${formId}-issuer-url`}
-                type="url"
-                value={issuerUrl}
-                placeholder="https://sso.company.cn"
-                onChange={(event) => setIssuerUrl(event.target.value)}
-              />
-              <small>
-                服务端自动读取 <code>/.well-known/openid-configuration</code>，无需手动拼接端点。
-              </small>
-            </label>
-          ) : (
-            <div className="user-app-field-grid-3">
-              <label className="user-app-field" htmlFor={`${formId}-auth-url`}>
-                <span>Authorization URL（仅 HTTPS）</span>
-                <Input
-                  id={`${formId}-auth-url`}
-                  type="url"
-                  value={authorizationUrl}
-                  placeholder="https://sso.company.cn/oauth/authorize"
-                  onChange={(event) => setAuthorizationUrl(event.target.value)}
-                />
-              </label>
-              <label className="user-app-field" htmlFor={`${formId}-token-url`}>
-                <span>Token URL（仅 HTTPS）</span>
-                <Input
-                  id={`${formId}-token-url`}
-                  type="url"
-                  value={tokenUrl}
-                  placeholder="https://sso.company.cn/oauth/token"
-                  onChange={(event) => setTokenUrl(event.target.value)}
-                />
-              </label>
-              <label className="user-app-field" htmlFor={`${formId}-userinfo-url`}>
-                <span>UserInfo URL（仅 HTTPS）</span>
-                <Input
-                  id={`${formId}-userinfo-url`}
-                  type="url"
-                  value={userInfoUrl}
-                  placeholder="https://sso.company.cn/oauth/userinfo"
-                  onChange={(event) => setUserInfoUrl(event.target.value)}
-                />
-              </label>
-            </div>
-          )}
-
-          <div className="user-app-field-grid-3">
-            <label className="user-app-field" htmlFor={`${formId}-client-id`}>
-              <span>Client ID</span>
-              <Input
-                id={`${formId}-client-id`}
-                value={clientId}
-                placeholder="填写身份源 Client ID"
-                onChange={(event) => setClientId(event.target.value)}
-              />
-            </label>
-            <label className="user-app-field" htmlFor={`${formId}-client-secret`}>
-              <span>Client Secret</span>
-              <span className="identity-secret-field">
-                <LockOutlined />
-                <input
-                  id={`${formId}-client-secret`}
-                  type="password"
-                  value={clientSecret}
-                  placeholder={secretConfigured ? "已配置 · 留空保持不变" : "输入 Client Secret"}
-                  onChange={(event) => setClientSecret(event.target.value)}
-                />
-              </span>
-              <small>使用服务端身份根密钥加密保存，不回显。</small>
-            </label>
-            <label className="user-app-field" htmlFor={`${formId}-scopes`}>
-              <span>Scopes</span>
-              <Input
-                id={`${formId}-scopes`}
-                value={scopes}
-                placeholder="openid profile email"
-                onChange={(event) => setScopes(event.target.value)}
-              />
-            </label>
-          </div>
-
-          <label className="user-app-field" htmlFor={`${formId}-token-auth`}>
-            <span>Token 端点鉴权方式（可选）</span>
-            <select
-              id={`${formId}-token-auth`}
-              className="user-app-select"
-              value={tokenEndpointAuth}
-              onChange={(event) => {
-                const nextValue = event.target.value;
-                setTokenEndpointAuth(
-                  nextValue === "client_secret_basic" || nextValue === "client_secret_post"
-                    ? nextValue
-                    : "",
-                );
-              }}
-            >
-              <option value="">默认（由服务端自动选择）</option>
-              <option value="client_secret_basic">client_secret_basic（HTTP Basic 请求头）</option>
-              <option value="client_secret_post">client_secret_post（表单字段提交）</option>
-            </select>
-          </label>
-
-          <label className="user-app-field" htmlFor={`${formId}-callback-uri`}>
-            <span>回调地址（Redirect URI · 请复制到你的身份源白名单）</span>
-            <div className="user-app-copy-row">
-              <Input
-                id={`${formId}-callback-uri`}
-                readOnly
-                value={callbackUri}
-                aria-label="回调地址"
-              />
-              <Button
-                icon={copiedCallback ? <CheckOutlined /> : <CopyOutlined />}
-                onClick={() => {
-                  void copyText(callbackUri).then((ok) => {
-                    if (ok) {
-                      setCopiedCallback(true);
-                      window.setTimeout(() => setCopiedCallback(false), 2000);
-                    }
-                  });
-                }}
-              >
-                {copiedCallback ? "已复制" : "复制回调地址"}
-              </Button>
-            </div>
-          </label>
-
-          <div className={`user-app-switch-row${disableBuiltinLogin ? " is-enabled" : ""}`}>
-            <div className="user-app-switch-copy">
-              <strong>仅允许通过开发者登录进入（推荐）</strong>
-              <p>
-                开启后，用户端登录页隐藏自带邮箱/手机登录与注册入口，直接引导跳转你的统一登录系统；后台管理员仍通过{" "}
-                <code>/admin</code> 独立登录。
-              </p>
-            </div>
+          {!enabled && (
             <button
               type="button"
-              className={`identity-toggle${disableBuiltinLogin ? " checked" : ""}`}
-              role="switch"
-              aria-checked={disableBuiltinLogin}
-              aria-label={disableBuiltinLogin ? "取消仅允许开发者登录" : "仅允许通过开发者登录进入"}
-              onClick={() => setDisableBuiltinLogin((current) => !current)}
+              className="text-button"
+              aria-expanded={showSettings}
+              onClick={() => setShowSettings(!showSettings)}
             >
-              <span aria-hidden="true" />
+              {showSettings ? "收起连接设置" : "查看或编辑连接设置"}
             </button>
-          </div>
+          )}
+          {(enabled || showSettings) && (
+            <>
+              <div className="user-app-field-grid-2">
+                <label className="user-app-field" htmlFor={`${formId}-display-name`}>
+                  <span>登录按钮名称</span>
+                  <Input
+                    id={`${formId}-display-name`}
+                    value={displayName}
+                    maxLength={60}
+                    placeholder="例如：青禾统一账号登录"
+                    onChange={(event) => setDisplayName(event.target.value)}
+                  />
+                  <small>展示在用户端登录页按钮上。</small>
+                </label>
+                <label className="user-app-field" htmlFor={`${formId}-protocol`}>
+                  <span>协议方式</span>
+                  <select
+                    id={`${formId}-protocol`}
+                    className="user-app-select"
+                    aria-label="协议方式"
+                    value={protocol}
+                    onChange={(event) =>
+                      setProtocol(event.target.value === "oauth2" ? "oauth2" : "oidc")
+                    }
+                  >
+                    <option value="oidc">OIDC 自动发现（推荐，填 Issuer URL）</option>
+                    <option value="oauth2">
+                      标准 OAuth 2.0（手动填写授权 / Token / UserInfo 地址）
+                    </option>
+                  </select>
+                </label>
+              </div>
 
+              {protocol === "oidc" ? (
+                <label className="user-app-field" htmlFor={`${formId}-issuer-url`}>
+                  <span>Issuer / Discovery URL（仅 HTTPS）</span>
+                  <Input
+                    id={`${formId}-issuer-url`}
+                    type="url"
+                    value={issuerUrl}
+                    placeholder="https://sso.company.cn"
+                    onChange={(event) => setIssuerUrl(event.target.value)}
+                  />
+                  <small>
+                    服务端自动读取 <code>/.well-known/openid-configuration</code>
+                    ，无需手动拼接端点。
+                  </small>
+                </label>
+              ) : (
+                <div className="user-app-field-grid-3">
+                  <label className="user-app-field" htmlFor={`${formId}-auth-url`}>
+                    <span>Authorization URL（仅 HTTPS）</span>
+                    <Input
+                      id={`${formId}-auth-url`}
+                      type="url"
+                      value={authorizationUrl}
+                      placeholder="https://sso.company.cn/oauth/authorize"
+                      onChange={(event) => setAuthorizationUrl(event.target.value)}
+                    />
+                  </label>
+                  <label className="user-app-field" htmlFor={`${formId}-token-url`}>
+                    <span>Token URL（仅 HTTPS）</span>
+                    <Input
+                      id={`${formId}-token-url`}
+                      type="url"
+                      value={tokenUrl}
+                      placeholder="https://sso.company.cn/oauth/token"
+                      onChange={(event) => setTokenUrl(event.target.value)}
+                    />
+                  </label>
+                  <label className="user-app-field" htmlFor={`${formId}-userinfo-url`}>
+                    <span>UserInfo URL（仅 HTTPS）</span>
+                    <Input
+                      id={`${formId}-userinfo-url`}
+                      type="url"
+                      value={userInfoUrl}
+                      placeholder="https://sso.company.cn/oauth/userinfo"
+                      onChange={(event) => setUserInfoUrl(event.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="user-app-field-grid-3">
+                <label className="user-app-field" htmlFor={`${formId}-client-id`}>
+                  <span>Client ID</span>
+                  <Input
+                    id={`${formId}-client-id`}
+                    value={clientId}
+                    placeholder="填写身份源 Client ID"
+                    onChange={(event) => setClientId(event.target.value)}
+                  />
+                </label>
+                <label className="user-app-field" htmlFor={`${formId}-client-secret`}>
+                  <span>Client Secret</span>
+                  <span className="identity-secret-field">
+                    <LockOutlined />
+                    <input
+                      id={`${formId}-client-secret`}
+                      type="password"
+                      value={clientSecret}
+                      placeholder={
+                        secretConfigured ? "已配置 · 留空保持不变" : "输入 Client Secret"
+                      }
+                      onChange={(event) => setClientSecret(event.target.value)}
+                    />
+                  </span>
+                  <small>使用服务端身份根密钥加密保存，不回显。</small>
+                </label>
+                <label className="user-app-field" htmlFor={`${formId}-scopes`}>
+                  <span>Scopes</span>
+                  <Input
+                    id={`${formId}-scopes`}
+                    value={scopes}
+                    placeholder="openid profile email"
+                    onChange={(event) => setScopes(event.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="user-app-field" htmlFor={`${formId}-token-auth`}>
+                <span>Token 端点鉴权方式（可选）</span>
+                <select
+                  id={`${formId}-token-auth`}
+                  className="user-app-select"
+                  value={tokenEndpointAuth}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    setTokenEndpointAuth(
+                      nextValue === "client_secret_basic" || nextValue === "client_secret_post"
+                        ? nextValue
+                        : "",
+                    );
+                  }}
+                >
+                  <option value="">默认（由服务端自动选择）</option>
+                  <option value="client_secret_basic">
+                    client_secret_basic（HTTP Basic 请求头）
+                  </option>
+                  <option value="client_secret_post">client_secret_post（表单字段提交）</option>
+                </select>
+              </label>
+
+              <label className="user-app-field" htmlFor={`${formId}-callback-uri`}>
+                <span>回调地址（Redirect URI · 请复制到你的身份源白名单）</span>
+                <div className="user-app-copy-row">
+                  <Input
+                    id={`${formId}-callback-uri`}
+                    readOnly
+                    value={callbackUri}
+                    aria-label="回调地址"
+                  />
+                  <Button
+                    icon={copiedCallback ? <CheckOutlined /> : <CopyOutlined />}
+                    onClick={() => {
+                      void copyText(callbackUri).then((ok) => {
+                        if (ok) {
+                          setCopiedCallback(true);
+                          window.setTimeout(() => setCopiedCallback(false), 2000);
+                        }
+                      });
+                    }}
+                  >
+                    {copiedCallback ? "已复制" : "复制回调地址"}
+                  </Button>
+                </div>
+              </label>
+
+              <div className={`user-app-switch-row${disableBuiltinLogin ? " is-enabled" : ""}`}>
+                <div className="user-app-switch-copy">
+                  <strong>仅允许通过开发者登录进入（推荐）</strong>
+                  <p>
+                    开启后，用户端登录页隐藏自带邮箱/手机登录与注册入口，直接引导跳转你的统一登录系统；后台管理员仍通过{" "}
+                    <code>/admin</code> 独立登录。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={`identity-toggle${disableBuiltinLogin ? " checked" : ""}`}
+                  role="switch"
+                  aria-checked={disableBuiltinLogin}
+                  aria-label={
+                    disableBuiltinLogin ? "取消仅允许开发者登录" : "仅允许通过开发者登录进入"
+                  }
+                  onClick={() => setDisableBuiltinLogin((current) => !current)}
+                >
+                  <span aria-hidden="true" />
+                </button>
+              </div>
+            </>
+          )}
           {validationError && <Alert type="error" showIcon title={validationError} />}
         </div>
       </Card>
@@ -895,11 +916,7 @@ export function UserAppSettingsPage({
                                   查看详情
                                 </Button>
                               )}
-                              {isBound ? (
-                                <Button size="small" disabled>
-                                  当前已绑定
-                                </Button>
-                              ) : (
+                              {!isBound && (
                                 <Button
                                   size="small"
                                   type="link"

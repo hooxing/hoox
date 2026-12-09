@@ -1,4 +1,4 @@
-import { PageAction, PlatformDate } from "./platform-page.js";
+import { PlatformDate } from "./platform-page.js";
 import type {
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
@@ -410,7 +410,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           />
         </label>
         <label>
-          租户 ID
+          空间 ID
           <input
             value={filters.tenantId}
             onChange={(event) => setFilters({ ...filters, tenantId: event.target.value })}
@@ -431,16 +431,9 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <option value="evaluation">评测</option>
           </select>
         </label>
-        <PageAction>
-          <button
-            className="primary-button"
-            form="platform-metric-filters"
-            type="submit"
-            disabled={busy}
-          >
-            {busy ? "读取中…" : "应用筛选"}
-          </button>
-        </PageAction>
+        <button className="quiet-button" type="submit" disabled={busy}>
+          {busy ? "读取中…" : "应用筛选"}
+        </button>
       </form>
       {hasUnappliedFilters && (
         <p role="status" className="muted-note">
@@ -484,7 +477,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               <tr>
                 <th>时间</th>
                 <th>Agent / 版本</th>
-                <th>租户 / 来源</th>
+                <th>空间 / 来源</th>
                 <th>运行</th>
                 <th>成功 / 失败 / 未知</th>
                 <th>工具失败率</th>
@@ -681,16 +674,9 @@ export function UserManagementWorkspace({
           placeholder="搜索用户"
           onChange={(event) => setDraftQuery(event.target.value)}
         />
-        <PageAction>
-          <button
-            form="user-directory-search"
-            type="submit"
-            className="primary-button"
-            disabled={busy}
-          >
-            查询
-          </button>
-        </PageAction>
+        <button type="submit" className="quiet-button" disabled={busy}>
+          查询
+        </button>
         {query.length > 0 && (
           <button
             type="button"

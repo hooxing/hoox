@@ -1795,13 +1795,13 @@ export function AgentDefinitionEditor({
                   </div>
                   <div className="agent-toggle-line">
                     <div>
-                      <strong>叠加租户已安装 Skill</strong>
+                      <strong>使用空间已安装 Skill</strong>
                       <div className="agent-muted-text">
-                        开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                        开启后合并空间已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
                       </div>
                     </div>
                     <Switch
-                      aria-label="叠加租户已安装 Skill"
+                      aria-label="使用空间已安装 Skill"
                       checked={content.includeTenantSkills}
                       onChange={(checked) => change("includeTenantSkills", checked)}
                     />
@@ -2735,13 +2735,13 @@ export function AgentDefinitionEditor({
           <div className="agent-fields">
             <div className="agent-toggle-line">
               <div>
-                <strong>叠加租户已安装 Skill</strong>
+                <strong>使用空间已安装 Skill</strong>
                 <div className="agent-muted-text">
-                  开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                  开启后合并空间已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
                 </div>
               </div>
               <Switch
-                aria-label="叠加租户已安装 Skill"
+                aria-label="使用空间已安装 Skill"
                 checked={content.includeTenantSkills}
                 disabled={readOnly}
                 onChange={(checked) => change("includeTenantSkills", checked)}
@@ -3204,7 +3204,7 @@ export function AgentDefinitionEditor({
               disabled={readOnly}
               onChange={(event) => change("includeTenantSkills", event.target.checked)}
             />{" "}
-            叠加租户已安装 Skill
+            使用空间已安装 Skill
           </label>
         </div>
       </Card>

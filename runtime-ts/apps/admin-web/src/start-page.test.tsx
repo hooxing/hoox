@@ -244,6 +244,7 @@ describe("AdminStartPage 开始使用引导页", () => {
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
 
     const openUserAppLink = container.querySelector('a[href="/app"]') as HTMLAnchorElement | null;
+    expect(container.querySelector('header a[href="/app"]')).toBeNull();
     expect(openUserAppLink).not.toBeNull();
     expect(openUserAppLink?.textContent).toContain("打开用户端");
 

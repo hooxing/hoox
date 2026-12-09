@@ -1308,7 +1308,7 @@ describe("后台 Agent 管理", () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!dialog) throw new Error("未打开撤销确认");
     expect(dialog.textContent).toContain("将在下一个安全点失败关闭");
-    expect(dialog.textContent).toContain("不再接受新 Run");
+    expect(dialog.textContent).toContain("不再接受新运行");
     expect(button(dialog, "确认撤销").disabled).toBe(true);
     expect(api.revokeAgentRevision).not.toHaveBeenCalled();
     enter(field<HTMLTextAreaElement>(dialog, "撤销原因"), "  配置已过时  ");
@@ -2776,7 +2776,7 @@ describe("后台 Agent 管理", () => {
       await advanceAgentTimers(AGENT_REQUIRED_READ_TIMEOUT_MS);
       expect(signal.aborted).toBe(true);
       expect(view.textContent).toContain("版本历史刷新暂时失败");
-      expect(view.textContent).toContain("已停用。正在执行的 Run 不受停用影响。");
+      expect(view.textContent).toContain("已停用。正在执行的运行不受停用影响。");
       expect(revoke.disabled).toBe(true);
       expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, previous.id);
       await act(async () => lateHistory.resolve(Response.json({ data: baseline })));

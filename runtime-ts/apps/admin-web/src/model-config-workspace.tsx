@@ -3203,6 +3203,26 @@ export function ModelConfigWorkspace({
             </button>
           </div>
         </div>
+        {isDefaultProvider && !sensitive && (
+          <div className="mc-current-config">
+            <div className="mc-current-field">
+              <strong>API Key</strong>
+              <span>{config.credentialConfigured ? "已配置，密钥不会回显" : "未配置"}</span>
+            </div>
+            <div className="mc-current-field">
+              <strong>模型列表</strong>
+              <span>{modelCountLabel}</span>
+            </div>
+            <ul className="mc-current-models">
+              {config.models.map((model) => (
+                <li key={model.id}>
+                  <code>{model.id}</code>
+                  <span>{model.enabled ? "已启用" : "已停用"}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </article>
     );
   };
@@ -3598,7 +3618,11 @@ export function ModelConfigWorkspace({
             <span>刷新</span>
           </button>
           {!adding && (
-            <button type="button" className="mc-btn mc-btn-primary" onClick={handleStartAdd}>
+            <button
+              type="button"
+              className={editingKey || isEmpty ? "mc-btn" : "mc-btn mc-btn-primary"}
+              onClick={handleStartAdd}
+            >
               <PlusIcon />
               <span>添加模型供应商</span>
             </button>

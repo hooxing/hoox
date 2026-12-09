@@ -314,6 +314,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(page.getByRole("heading", { name: "Agent 列表" })).toBeVisible();
   await expect(page.getByText("客服工单助手")).toBeVisible();
   await expect(page.getByText("已撤销，不可调用")).toBeVisible();
+  await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
   await saveScreenshot(page, info, "01-list-revoked.png");
 
   // 2. 点击「查看详情」切到「版本与发布」，验证禁用发布按钮与提示条
@@ -322,6 +323,18 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(
     page.getByText("该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。"),
   ).toBeVisible();
+  const selectedTab = page.getByRole("tab", { selected: true });
+  await selectedTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(selectedTab).toBeFocused();
+  await expect(selectedTab).toContainText("配置");
+  await page.keyboard.press("Home");
+  await expect(selectedTab).toContainText("概览");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: /版本与发布/ }).click();
   await expect(page.getByText("撤销前当前版本")).toBeVisible();
   await saveScreenshot(page, info, "02-detail-revoked.png");

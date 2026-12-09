@@ -102,19 +102,19 @@
 }
 
 .mc-btn-primary {
-  background: var(--action-primary);
-  border-color: var(--action-primary);
-  color: var(--action-primary-text);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
   font-weight: var(--weight-semibold);
 }
 
 .mc-btn-primary:hover:not(:disabled) {
-  background: var(--action-primary-hover);
-  border-color: var(--action-primary-hover);
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 
 .mc-btn-primary:active:not(:disabled) {
-  background: var(--action-primary-active);
+  background: var(--color-primary-hover);
 }
 
 .mc-btn-ghost {
@@ -670,9 +670,9 @@
 .mc-input,
 .mc-select {
   width: 100%;
-  height: 38px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
+  height: var(--control-h);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-input);
   background: var(--surface-raised);
   color: var(--text-primary);
   padding: 0 12px;
@@ -695,9 +695,8 @@
 
 .mc-input:focus,
 .mc-select:focus {
-  outline: none;
-  border-color: var(--brand-green);
-  box-shadow: var(--shadow-card);
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .mc-input:read-only {
@@ -1074,15 +1073,17 @@
 }
 
 .mc-mini-switch input:checked + .mc-mini-switch-track {
-  background: var(--brand-green);
+  background: var(--color-brand-pine);
 }
 
 .mc-mini-switch input:checked + .mc-mini-switch-track::after {
+  background: var(--switch-knob);
   transform: translateX(12px);
 }
 
 .mc-mini-switch input:focus-visible + .mc-mini-switch-track {
-  box-shadow: var(--shadow-card);
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
 }
 
 /* 模型展开编辑体 */
@@ -1139,7 +1140,7 @@
 
 .mc-cap-chip:hover,
 .mc-cap-chip.is-active {
-  border-color: var(--brand-green);
+  border-color: var(--ink-primary);
   background: var(--admin-select-bg);
   color: var(--admin-select-text);
 }
@@ -1188,7 +1189,7 @@
 .mc-check-label input[type="checkbox"] {
   width: 15px;
   height: 15px;
-  accent-color: var(--brand-green);
+  accent-color: var(--ink-primary);
   margin: 0;
   cursor: pointer;
 }
@@ -1371,7 +1372,7 @@
 }
 
 .mc-catalog-item:hover:not(:disabled) {
-  border-color: var(--brand-green);
+  border-color: var(--ink-primary);
   background: var(--surface-subtle);
 }
 
@@ -1611,7 +1612,7 @@
 .mc-picker-row-left input[type="checkbox"] {
   width: 15px;
   height: 15px;
-  accent-color: var(--brand-green);
+  accent-color: var(--ink-primary);
   flex: 0 0 auto;
   margin: 0;
 }
@@ -1798,4 +1799,34 @@
 .mc-tag-brand {
   color: var(--ink-secondary);
   background: var(--surface-subtle);
+}
+
+.mc-current-config {
+  padding: 0 24px 20px;
+}
+.mc-current-field,
+.mc-current-models li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  border-top: 1px solid var(--border-hairline);
+  padding: 12px 0;
+  color: var(--ink-body);
+}
+.mc-current-config span {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+.mc-current-models {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 20rem;
+  overflow: auto;
+}
+.mc-current-models code {
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
 }

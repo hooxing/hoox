@@ -708,7 +708,6 @@ function SessionAgentDefinitionsPage({
                     const isPublished = definition.status === "published";
                     const isRevoked = definition.status === "revoked";
                     const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
-                    const avatarText = Array.from(name)[0] ?? "A";
                     const versionLabel = revision
                       ? formatRevisionLabel({
                           info: {
@@ -726,22 +725,10 @@ function SessionAgentDefinitionsPage({
                     return (
                       <tr
                         key={definition.id}
-                        className={
-                          isLiveInUserApp
-                            ? "is-active-row"
-                            : isRevoked
-                              ? "agent-row-revoked"
-                              : undefined
-                        }
+                        className={isLiveInUserApp ? "is-active-row" : undefined}
                       >
                         <td>
                           <div className="agent-list-cell">
-                            <div
-                              className={`agent-avatar-box${isBuiltin ? " is-builtin" : ""}`}
-                              aria-hidden="true"
-                            >
-                              {avatarText}
-                            </div>
                             <div className="agent-list-identity">
                               <div className="agent-list-name-row">
                                 <Tooltip title={`ID: ${definition.id}`}>
@@ -790,12 +777,6 @@ function SessionAgentDefinitionsPage({
                                   </button>
                                 </Tooltip>
                               </div>
-                              <div
-                                className="agent-list-note"
-                                title={revision?.versionNotes ?? undefined}
-                              >
-                                {notesSummary(revision?.versionNotes)}
-                              </div>
                             </div>
                           </div>
                         </td>
@@ -806,6 +787,12 @@ function SessionAgentDefinitionsPage({
                           <span className="agent-ver-cell" title={versionLabel}>
                             {versionLabel}
                           </span>
+                          <div
+                            className="agent-list-note"
+                            title={revision?.versionNotes ?? undefined}
+                          >
+                            {notesSummary(revision?.versionNotes)}
+                          </div>
                         </td>
                         <td>
                           {isLiveInUserApp ? (
@@ -2142,14 +2129,6 @@ function AgentHistory({
                 {displayedName}
               </Typography.Title>
               <RevisionStatus status={definition.status} />
-              {currentSummary && definition.currentRevisionId && (
-                <RevisionLabel
-                  revisionId={definition.currentRevisionId}
-                  info={currentInfo}
-                  fallbackStatus={currentSummary.status}
-                  showCopy={false}
-                />
-              )}
               {isLiveInUserApp && (
                 <Tag color="success">
                   <span className="user-app-live-dot" /> 用户端使用中
@@ -2163,6 +2142,14 @@ function AgentHistory({
                   <span>{resolvedOverviewRevision.content.description}</span>
                   <span>·</span>
                 </>
+              )}
+              {currentSummary && definition.currentRevisionId && (
+                <RevisionLabel
+                  revisionId={definition.currentRevisionId}
+                  info={currentInfo}
+                  fallbackStatus={currentSummary.status}
+                  showCopy={false}
+                />
               )}
               <Tooltip
                 title={
@@ -2188,36 +2175,10 @@ function AgentHistory({
           {!isEditing && isBoundButClosed && onOpenUserAppSettings && (
             <Button onClick={() => guardNavigation(onOpenUserAppSettings)}>去开启用户端</Button>
           )}
-          {!isEditing &&
-            definition.status === "published" &&
-            !isBoundToUserApp &&
-            canManage &&
-            onUpdateUserApp && (
-              <Button
-                disabled={baselineLocked}
-                onClick={() => {
-                  setRebindError(undefined);
-                  setRebindOpen(true);
-                }}
-              >
-                设为用户端 Agent
-              </Button>
-            )}
           {canManage && (
             <>
               {onOpenPlayground && (
                 <Button onClick={() => guardNavigation(onOpenPlayground)}>Playground 试跑</Button>
-              )}
-              {onOpenEvaluations && (
-                <Button
-                  onClick={() =>
-                    guardNavigation(() =>
-                      onOpenEvaluations(id, latestDraft?.id ?? activeRevisionId),
-                    )
-                  }
-                >
-                  前往评测中心 ↗
-                </Button>
               )}
               {!isRevoked && !isEditing && (
                 <Button
@@ -2248,16 +2209,71 @@ function AgentHistory({
                   发布第 {latestDraft.revision} 版
                 </Button>
               )}
-              {definition.status === "published" && !isEditing && (
-                <Button
-                  disabled={baselineLocked}
-                  onClick={() => {
-                    mutation.reset();
-                    setDeactivateOpen(true);
+              {(onOpenEvaluations || (definition.status === "published" && !isEditing)) && (
+                <details
+                  className="agent-more-actions"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget))
+                      event.currentTarget.open = false;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape") return;
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector("summary")?.focus();
                   }}
                 >
-                  停用 Agent
-                </Button>
+                  <summary aria-label="更多 Agent 操作">···</summary>
+                  <div
+                    className="agent-more-panel"
+                    onClick={(event) => {
+                      const details = event.currentTarget.closest("details");
+                      if (
+                        details &&
+                        (event.target as HTMLElement).closest("button:not(:disabled)")
+                      ) {
+                        details.open = false;
+                        details.querySelector("summary")?.focus();
+                      }
+                    }}
+                  >
+                    {onOpenEvaluations && (
+                      <Button
+                        onClick={() =>
+                          guardNavigation(() =>
+                            onOpenEvaluations(id, latestDraft?.id ?? activeRevisionId),
+                          )
+                        }
+                      >
+                        前往评测中心 ↗
+                      </Button>
+                    )}
+                    {!isEditing &&
+                      definition.status === "published" &&
+                      !isBoundToUserApp &&
+                      onUpdateUserApp && (
+                        <Button
+                          disabled={baselineLocked}
+                          onClick={() => {
+                            setRebindError(undefined);
+                            setRebindOpen(true);
+                          }}
+                        >
+                          设为用户端 Agent
+                        </Button>
+                      )}
+                    {definition.status === "published" && !isEditing && (
+                      <Button
+                        disabled={baselineLocked}
+                        onClick={() => {
+                          mutation.reset();
+                          setDeactivateOpen(true);
+                        }}
+                      >
+                        停用 Agent
+                      </Button>
+                    )}
+                  </div>
+                </details>
               )}
             </>
           )}
@@ -2272,6 +2288,24 @@ function AgentHistory({
             type="button"
             role="tab"
             aria-selected={activeTab === tab.key}
+            tabIndex={activeTab === tab.key ? 0 : -1}
+            onKeyDown={(event) => {
+              const index = tabs.indexOf(tab);
+              const nextIndex = {
+                ArrowRight: (index + 1) % tabs.length,
+                ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                Home: 0,
+                End: tabs.length - 1,
+              }[event.key];
+              if (nextIndex === undefined) return;
+              const next = tabs[nextIndex];
+              if (!next) return;
+              event.preventDefault();
+              event.currentTarget.parentElement
+                ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                [nextIndex]?.focus();
+              setActiveTab(next.key);
+            }}
             className={`admin-tab${activeTab === tab.key ? " is-active" : ""}`}
             onClick={() => setActiveTab(tab.key)}
           >

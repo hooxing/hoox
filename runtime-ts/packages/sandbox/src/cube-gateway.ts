@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Config, type ConfigOptions, type CreateOptions, Sandbox } from "@cubesandbox/sdk";
-import { mapSandboxError, SandboxRuntimeError, settledOperation } from "./errors.js";
+import {
+  mapSandboxError,
+  SandboxCreateUnknownError,
+  SandboxRuntimeError,
+  settledOperation,
+} from "./errors.js";
 import type { UncertainLifecycleEvent } from "./lifecycle.js";
 import type {
   CodeOutput,
@@ -152,15 +157,14 @@ export class CubeSandboxGateway implements SandboxGateway {
       // CubeMaster 已明确报告 Volume attach 失败；对账未发现 Sandbox 后可按
       // failed_not_applied 收敛。网络失败及普通 5xx 仍可能丢失成功响应，必须保留 UNKNOWN。
       if (mapped.code === "RESOURCE_VOLUME_FAILED") throw mapped;
-      await this.recordUnknownCreate({
-        stage: "create_response",
-        requestId,
-        actualTtlSeconds: ttlSeconds,
-      });
-      throw new SandboxRuntimeError(
-        "UNKNOWN",
+      throw new SandboxCreateUnknownError(
         `创建 Sandbox 的结果未知；已登记泄漏指标，最长 TTL 为 ${ttlSeconds} 秒`,
         mapped,
+        await this.recordUnknownCreate({
+          stage: "create_response",
+          requestId,
+          actualTtlSeconds: ttlSeconds,
+        }),
       );
     } finally {
       effectiveControl.signal?.removeEventListener("abort", onAbort);
@@ -272,13 +276,16 @@ export class CubeSandboxGateway implements SandboxGateway {
         await sandbox.kill();
         return true;
       } catch (error) {
-        await this.recordUnknownCreate({
-          stage: "cleanup_after_reconcile",
-          requestId,
-          sandboxId: id,
-          actualTtlSeconds,
-        });
-        throw new SandboxRuntimeError("UNKNOWN", "对账找到 Sandbox，但清理结果未知", error);
+        throw new SandboxCreateUnknownError(
+          "对账找到 Sandbox，但清理结果未知",
+          error,
+          await this.recordUnknownCreate({
+            stage: "cleanup_after_reconcile",
+            requestId,
+            sandboxId: id,
+            actualTtlSeconds,
+          }),
+        );
       }
     }
     return false;
@@ -292,29 +299,34 @@ export class CubeSandboxGateway implements SandboxGateway {
     try {
       await sandbox.kill();
     } catch (error) {
-      await this.recordUnknownCreate({
-        stage: "cleanup_after_create",
-        requestId,
-        sandboxId: sandbox.sandboxId,
-        actualTtlSeconds,
-      });
-      throw new SandboxRuntimeError("UNKNOWN", "Sandbox 创建后清理失败，资源状态未知", error);
+      throw new SandboxCreateUnknownError(
+        "Sandbox 创建后清理失败，资源状态未知",
+        error,
+        await this.recordUnknownCreate({
+          stage: "cleanup_after_create",
+          requestId,
+          sandboxId: sandbox.sandboxId,
+          actualTtlSeconds,
+        }),
+      );
     }
   }
 
   private async recordUnknownCreate(
     event: Omit<UncertainLifecycleEvent, "providerKey" | "kind" | "occurredAt">,
-  ): Promise<void> {
+  ): Promise<UncertainLifecycleEvent> {
+    const result: UncertainLifecycleEvent = Object.freeze({
+      providerKey: "cube",
+      kind: "sandbox_create_outcome_unknown",
+      ...event,
+      occurredAt: new Date().toISOString(),
+    });
     try {
-      await this.onUncertainLifecycle?.({
-        providerKey: "cube",
-        kind: "sandbox_create_outcome_unknown",
-        ...event,
-        occurredAt: new Date().toISOString(),
-      });
+      await this.onUncertainLifecycle?.(result);
     } catch {
       // 指标回调不能覆盖主要 UNKNOWN 错误；生产实现还应由统一日志兜底。
     }
+    return result;
   }
 
   private config(requestTimeoutMs = this.defaultOperationTimeoutMs): Config {

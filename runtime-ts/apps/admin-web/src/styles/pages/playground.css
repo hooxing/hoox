@@ -1,0 +1,97 @@
+/* Playground 试跑页面样式 */
+
+.playground-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 384px) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.playground-workspace h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.playground-form header p,
+.playground-note {
+  margin: 0;
+  color: #4d5c54;
+  line-height: 1.5;
+}
+
+.playground-note {
+  font-size: 13px;
+}
+
+.playground-form button[type="submit"] {
+  justify-self: start;
+}
+
+.playground-trace {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.playground-trace .run-detail {
+  padding: 0;
+}
+
+@media (max-width: 1080px) {
+  .playground-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .playground-workspace .control-panel {
+    margin-bottom: 0;
+  }
+}
+
+.playground-trace-caption {
+  margin: 0 0 8px;
+  color: #415b4c;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-page-heading h2,
+.playground-workspace h2 {
+  font-size: var(--text-xl);
+}
+
+/* 说明文字：12px、弱色、舒展行高，限制行宽便于阅读。 */
+.playground-form header p,
+.playground-note,
+.control-topbar > div > p,
+.boundary-note,
+.user-directory-note,
+.installation-note {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+}
+
+.playground-form header p {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.playground-workspace {
+  gap: var(--space-5);
+}
+
+.playground-workspace h2 {
+  margin: 0;
+}
+
+.playground-form {
+  gap: var(--space-4);
+}
+
+.playground-trace-caption {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}

@@ -1,0 +1,130 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error 纯 Node 校验脚本，无额外类型声明。
+import { checkAdminDesignColors, findHardcodedColors } from "../../scripts/check-design-colors.mjs";
+import { ADMIN_PALETTES, type AdminColorPalette } from "./theme-tokens.js";
+
+const adminWebRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+
+function parseThemeTokens(css: string): Record<"light" | "dark", Record<string, string>> {
+  const lightMatch = /:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/u.exec(css);
+  const darkMatch = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/u.exec(css);
+  const extract = (block: string | undefined): Record<string, string> => {
+    if (!block) return {};
+    const out: Record<string, string> = {};
+    for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gu)) {
+      const key = match[1];
+      const value = match[2];
+      if (key !== undefined && value !== undefined) {
+        out[key] = value.trim().toLowerCase();
+      }
+    }
+    return out;
+  };
+  return {
+    light: extract(lightMatch?.[1]),
+    dark: extract(darkMatch?.[1]),
+  };
+}
+
+function relativeLuminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5]
+    .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fg: string, bg: string): number {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+describe("管理后台设计规范与颜色守卫", () => {
+  it("规范文件以外不出现未豁免的硬编码颜色，且无陈旧豁免条目与外网字体", () => {
+    expect(checkAdminDesignColors(adminWebRoot)).toEqual([]);
+  });
+
+  it("颜色扫描器能拦截 CSS 与 TSX 硬编码色值并放行 CSS 变量与 ID 选择器", () => {
+    expect(findHardcodedColors("#root { color: var(--ink-body); }", ".css")).toEqual([]);
+    expect(
+      findHardcodedColors(".x { color: #176b4d; background: rgba(0, 0, 0, 0.2); }", ".css"),
+    ).toEqual([
+      { line: 1, literal: "#176b4d" },
+      { line: 1, literal: "rgba(" },
+    ]);
+    expect(findHardcodedColors('const c = "#ff00aa";', ".tsx")).toEqual([
+      { line: 1, literal: "#ff00aa" },
+    ]);
+  });
+
+  it("tokens.css 与 theme-tokens.ts 的亮/暗核心色号逐项一致", () => {
+    const css = readFileSync(resolve(adminWebRoot, "src/styles/tokens.css"), "utf8");
+    const parsed = parseThemeTokens(css);
+
+    const mapping: readonly (readonly [keyof AdminColorPalette, string])[] = [
+      ["colorPrimary", "--color-primary"],
+      ["colorPrimaryHover", "--color-primary-hover"],
+      ["colorOnPrimary", "--color-on-primary"],
+      ["colorBrandPine", "--color-brand-pine"],
+      ["colorAccent", "--color-accent"],
+      ["colorAccentSoft", "--color-accent-soft"],
+      ["colorOnAccent", "--color-on-accent"],
+      ["colorAlert", "--color-alert"],
+      ["colorAlertSoft", "--color-alert-soft"],
+      ["colorAlertText", "--color-alert-text"],
+      ["surfaceCanvas", "--surface-canvas"],
+      ["surfaceSidebar", "--surface-sidebar"],
+      ["surfaceCard", "--surface-card"],
+      ["surfaceSubtle", "--surface-subtle"],
+      ["surfaceHover", "--surface-hover"],
+      ["surfaceNavActive", "--surface-nav-active"],
+      ["inkPrimary", "--ink-primary"],
+      ["inkBody", "--ink-body"],
+      ["inkSecondary", "--ink-secondary"],
+      ["inkSubtle", "--ink-subtle"],
+      ["inkSidebar", "--ink-sidebar"],
+      ["inkSidebarActive", "--ink-sidebar-active"],
+      ["inkSidebarMuted", "--ink-sidebar-muted"],
+      ["borderHairline", "--border-hairline"],
+      ["borderControl", "--border-control"],
+      ["borderSidebar", "--border-sidebar"],
+      ["focusOutline", "--focus-outline"],
+    ];
+
+    for (const mode of ["light", "dark"] as const) {
+      for (const [tsKey, cssVar] of mapping) {
+        expect(parsed[mode][cssVar], `${mode}:${cssVar}`).toBe(
+          ADMIN_PALETTES[mode][tsKey].toLowerCase(),
+        );
+      }
+    }
+  });
+
+  it("亮色 Crisp Ivory 与暗色 Neutral Graphite 正文及次级文字对比度全部满足 WCAG AA (≥ 4.5:1)", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const p = ADMIN_PALETTES[mode];
+      const checks: readonly (readonly [string, string, string])[] = [
+        ["inkPrimary on surfaceCard", p.inkPrimary, p.surfaceCard],
+        ["inkBody on surfaceCard", p.inkBody, p.surfaceCard],
+        ["inkBody on surfaceCanvas", p.inkBody, p.surfaceCanvas],
+        ["inkSecondary on surfaceCard", p.inkSecondary, p.surfaceCard],
+        ["inkSecondary on surfaceCanvas", p.inkSecondary, p.surfaceCanvas],
+        ["inkSubtle on surfaceCard", p.inkSubtle, p.surfaceCard],
+        ["inkSubtle on surfaceCanvas", p.inkSubtle, p.surfaceCanvas],
+        ["inkSidebar on surfaceSidebar", p.inkSidebar, p.surfaceSidebar],
+        ["inkSidebarMuted on surfaceSidebar", p.inkSidebarMuted, p.surfaceSidebar],
+        ["colorOnPrimary on colorPrimary", p.colorOnPrimary, p.colorPrimary],
+        ["colorOnAccent on colorAccent", p.colorOnAccent, p.colorAccent],
+        ["colorAlertText on surfaceCard", p.colorAlertText, p.surfaceCard],
+      ];
+      for (const [label, fg, bg] of checks) {
+        expect(contrastRatio(fg, bg), `${mode} ${label} (${fg} on ${bg})`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
+  });
+});

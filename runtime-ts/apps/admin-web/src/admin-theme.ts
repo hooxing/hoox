@@ -1,0 +1,148 @@
+import { theme as antdTheme, type ThemeConfig } from "antd";
+import {
+  ADMIN_FONT_BODY,
+  ADMIN_FONT_MONO,
+  ADMIN_PALETTES,
+  type AdminThemeMode,
+} from "./styles/theme-tokens.js";
+
+const ADMIN_THEME_STORAGE_KEY = "hoox.admin-theme.v1";
+
+export type { AdminThemeMode };
+
+export function readAdminThemeMode(): AdminThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const stored = window.localStorage.getItem(ADMIN_THEME_STORAGE_KEY);
+    return stored === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+export function writeAdminThemeMode(mode: AdminThemeMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ADMIN_THEME_STORAGE_KEY, mode);
+  } catch {
+    // 浏览器禁用本地存储时降级为当前会话内切换。
+  }
+}
+
+export function applyAdminThemeMode(mode: AdminThemeMode): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode;
+}
+
+export function buildAntdThemeConfig(mode: AdminThemeMode): ThemeConfig {
+  const palette = ADMIN_PALETTES[mode];
+  return {
+    algorithm: mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+    token: {
+      colorPrimary: palette.colorPrimary,
+      colorPrimaryHover: palette.colorPrimaryHover,
+      colorPrimaryActive: palette.colorPrimaryHover,
+      colorTextLightSolid: palette.colorOnPrimary,
+      colorInfo: palette.colorPrimary,
+      colorSuccess: palette.colorPrimary,
+      colorWarning: palette.colorAlert,
+      colorError: palette.colorAlert,
+      colorText: palette.inkBody,
+      colorTextHeading: palette.inkPrimary,
+      colorTextSecondary: palette.inkSecondary,
+      colorTextTertiary: palette.inkSubtle,
+      colorBgBase: palette.surfaceCanvas,
+      colorBgLayout: palette.surfaceCanvas,
+      colorBgContainer: palette.surfaceCard,
+      colorBgElevated: palette.surfaceCard,
+      colorFillAlter: palette.surfaceSubtle,
+      colorFillSecondary: palette.surfaceSubtle,
+      colorFillTertiary: palette.surfaceHover,
+      colorBorder: palette.borderControl,
+      colorBorderSecondary: palette.borderHairline,
+      borderRadius: 12,
+      borderRadiusLG: 20,
+      borderRadiusSM: 8,
+      fontSize: 14,
+      fontWeightStrong: 600,
+      controlHeight: 40,
+      fontFamily: ADMIN_FONT_BODY,
+      fontFamilyCode: ADMIN_FONT_MONO,
+    },
+    components: {
+      Menu: {
+        itemBorderRadius: 9999,
+        subMenuItemBorderRadius: 9999,
+        itemHeight: 36,
+        itemMarginInline: 0,
+        groupTitleFontSize: 12,
+        itemColor: palette.inkSidebar,
+        itemHoverColor: palette.inkSidebarActive,
+        itemHoverBg: palette.surfaceHover,
+        itemSelectedBg: palette.surfaceNavActive,
+        itemSelectedColor: palette.inkSidebarActive,
+        groupTitleColor: palette.inkSidebarMuted,
+        subMenuItemBg: "transparent",
+      },
+      Button: {
+        controlHeight: 38,
+        controlHeightSM: 32,
+        borderRadius: 9999,
+        borderRadiusSM: 9999,
+        borderRadiusLG: 9999,
+        fontWeight: 600,
+        primaryColor: palette.colorOnPrimary,
+        primaryShadow: "none",
+        defaultShadow: "none",
+        defaultBg: palette.surfaceCard,
+        defaultColor: palette.inkPrimary,
+        defaultBorderColor: palette.borderControl,
+        defaultHoverBorderColor: palette.inkPrimary,
+        defaultHoverColor: palette.inkPrimary,
+        defaultHoverBg: palette.surfaceCard,
+      },
+      Modal: {
+        borderRadiusLG: 20,
+        contentBg: palette.surfaceCard,
+        headerBg: palette.surfaceCard,
+        titleColor: palette.inkPrimary,
+      },
+      Drawer: {
+        colorBgElevated: palette.surfaceCard,
+      },
+      Popover: {
+        colorBgElevated: palette.surfaceCard,
+      },
+      Tooltip: {
+        colorBgSpotlight: palette.colorBrandPine,
+        colorTextLightSolid: palette.colorAccent,
+      },
+      Table: {
+        headerBg: "transparent",
+        headerColor: palette.inkSubtle,
+        borderColor: palette.borderHairline,
+        rowHoverBg: palette.surfaceSubtle,
+      },
+      Input: {
+        controlHeight: 40,
+        borderRadius: 12,
+        activeBorderColor: palette.inkPrimary,
+        hoverBorderColor: palette.inkSecondary,
+      },
+      Select: {
+        controlHeight: 40,
+        borderRadius: 12,
+        activeBorderColor: palette.inkPrimary,
+        hoverBorderColor: palette.inkSecondary,
+      },
+      Switch: {
+        colorPrimary: palette.colorBrandPine,
+        colorPrimaryHover: palette.colorBrandPine,
+      },
+      Tag: {
+        borderRadiusSM: 9999,
+      },
+    },
+  };
+}

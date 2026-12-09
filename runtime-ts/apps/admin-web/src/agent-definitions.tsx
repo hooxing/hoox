@@ -2223,19 +2223,7 @@ function AgentHistory({
                   }}
                 >
                   <summary aria-label="更多 Agent 操作">···</summary>
-                  <div
-                    className="agent-more-panel"
-                    onClick={(event) => {
-                      const details = event.currentTarget.closest("details");
-                      if (
-                        details &&
-                        (event.target as HTMLElement).closest("button:not(:disabled)")
-                      ) {
-                        details.open = false;
-                        details.querySelector("summary")?.focus();
-                      }
-                    }}
-                  >
+                  <div className="agent-more-panel">
                     {onOpenEvaluations && (
                       <Button
                         onClick={() =>

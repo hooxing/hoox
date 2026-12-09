@@ -240,9 +240,12 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await settle();
 
     expect(container.textContent).toContain("法务合规顾问");
-    expect(container.textContent).toContain("当前用户端使用中");
+    expect(container.textContent).toContain("用户端使用中");
     expect(container.textContent).toContain("第 3 版");
-    expect(container.textContent).toContain("所有对话（含历史老对话）都会跟随新 Agent");
+    expect(container.textContent).toContain("换绑后所有对话将由新 Agent 继续，聊天记录保留。");
+    expect(
+      container.querySelector('p[title*="所有对话（含历史老对话）都会跟随新 Agent"]'),
+    ).not.toBeNull();
 
     // 点击切换为「客户支持工程师」并确认改绑弹窗
     act(() => findButton(container, "切换为此 Agent").click());

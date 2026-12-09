@@ -232,15 +232,44 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
       <header className="admin-page-head">
         <div>
           <h1>沙箱服务</h1>
-          <p>切换供应商、分配新实例并设置各供应商的默认模板与浏览器版模板策略。</p>
+          <p className="admin-head-meta">设置新实例的供应商、分配方式与模板。</p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void perform(async () => "配置已刷新。")}
-        >
-          刷新
-        </button>
+        <div className="admin-head-actions">
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => void perform(async () => "配置已刷新。")}
+          >
+            刷新
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={
+              !data ||
+              busy ||
+              targets.length === 0 ||
+              !targets.every(targetHealthy) ||
+              targets.some(
+                (target) =>
+                  !Number.isInteger(target.weight) || target.weight < 1 || target.weight > 1000,
+              )
+            }
+            onClick={() => {
+              if (!data) return;
+              void perform(async () => {
+                await api.publishSandboxRouting({
+                  expectedGeneration: data.generation,
+                  configuration: { mode, targets },
+                });
+                return "分配配置已生效，新建实例开始使用。";
+              });
+            }}
+          >
+            应用分配
+          </button>
+        </div>
       </header>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -320,7 +349,12 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                               }}
                             />
                           </td>
-                          <td>{provider.label}</td>
+                          <td>
+                            <strong>{provider.label}</strong>
+                            <small className="sandbox-browser-sub">
+                              {selected?.configuration.policy.templateId}
+                            </small>
+                          </td>
                           <td>
                             {selected ? (
                               <select
@@ -339,8 +373,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                               >
                                 {versions.map((version) => (
                                   <option key={version.revision} value={version.revision}>
-                                    版本 {version.revision} ·{" "}
-                                    {version.configuration.policy.templateId}
+                                    版本 {version.revision}
                                     {version.configuration.policy.browserTemplateId
                                       ? "（含浏览器）"
                                       : ""}
@@ -374,12 +407,14 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           <td>
                             {selected && (
                               <>
-                                <span>
+                                <span
+                                  className={`sandbox-browser-badge ${selected.probeStatus === "failed" ? "is-error" : "is-muted"}`}
+                                >
                                   {selected.probeStatus === "healthy"
                                     ? "通过"
                                     : selected.probeStatus === "failed"
                                       ? "失败"
-                                      : "未测试"}
+                                      : "待验证"}
                                 </span>
                                 <button
                                   type="button"
@@ -427,34 +462,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   </tbody>
                 </table>
               </div>
-              <p>
-                权重决定新实例的分配比例。例如 1:3 约为
-                25%:75%；运行中的会话不会迁移。连接验证会创建并释放临时实例；若配置了浏览器版模板，会同时校验内存
-                ≥ 2 GiB 与无界面 Chromium 可用性。
-              </p>
-              <button
-                type="button"
-                className="primary-button"
-                disabled={
-                  targets.length === 0 ||
-                  !targets.every(targetHealthy) ||
-                  targets.some(
-                    (target) =>
-                      !Number.isInteger(target.weight) || target.weight < 1 || target.weight > 1000,
-                  )
-                }
-                onClick={() =>
-                  void perform(async () => {
-                    await api.publishSandboxRouting({
-                      expectedGeneration: data.generation,
-                      configuration: { mode, targets },
-                    });
-                    return "分配配置已生效，新建实例开始使用。";
-                  })
-                }
-              >
-                应用分配
-              </button>
+              <p>分配只影响新实例；验证连接会创建并释放临时实例，同时检查浏览器模板。</p>
             </fieldset>
           </section>
           <section className="control-panel" aria-label="供应商运行策略">

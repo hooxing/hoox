@@ -1,10 +1,11 @@
+import { SafetyCertificateOutlined } from "@ant-design/icons";
+import { PageAction } from "./platform-page.js";
 import {
   CheckCircleFilled,
   KeyOutlined,
   LockOutlined,
   MailOutlined,
   MobileOutlined,
-  SafetyCertificateOutlined,
   UserAddOutlined,
 } from "@ant-design/icons";
 import type {
@@ -181,7 +182,6 @@ export function IdentityConfigurationPanel({
     );
   };
   const enabledProviders = providers.filter((provider) => provider.enabled).length;
-  const enabledMethods = Number(emailPasswordEnabled) + Number(phoneEnabled) + enabledProviders;
   const invalidEnabledProvider = providers.some(
     (provider) =>
       provider.enabled &&
@@ -233,38 +233,22 @@ export function IdentityConfigurationPanel({
   };
 
   return (
-    <form className="identity-console" onSubmit={submit}>
-      <section className="identity-hero">
-        <div className="identity-hero-heading">
-          <span className="identity-hero-icon" aria-hidden="true">
-            <SafetyCertificateOutlined />
-          </span>
-          <div>
-            <h2>登录入口控制</h2>
-            <p>集中管理用户如何进入 Hoox。保存后立即生效，密钥只保存在服务端。</p>
-          </div>
-        </div>
-        <fieldset className="identity-hero-status">
-          <legend className="visually-hidden">当前身份配置摘要</legend>
-          <span>
-            <strong>{enabledMethods}</strong>
-            <small>已启用方式</small>
-          </span>
-          <span>
-            <strong>{registrationEnabled ? "开放" : "关闭"}</strong>
-            <small>新用户注册</small>
-          </span>
-        </fieldset>{" "}
-        <button type="submit" className="primary-button" disabled={saveDisabled}>
+    <form id="identity-settings-form" className="identity-console" onSubmit={submit}>
+      <PageAction>
+        <button
+          form="identity-settings-form"
+          type="submit"
+          className="primary-button"
+          disabled={saveDisabled}
+        >
           {busy ? "正在保存…" : "保存并立即生效"}
         </button>
-      </section>
-
+      </PageAction>
       <section className="identity-section" aria-labelledby="identity-basic-title">
         <div className="identity-section-heading">
           <div>
             <h3 id="identity-basic-title">登录与注册</h3>
-            <p>选择用户可用的登录方式。</p>
+            <p>设置用户登录与注册方式。密钥只保存在服务端。</p>
           </div>
         </div>
         <div className="identity-method-grid">

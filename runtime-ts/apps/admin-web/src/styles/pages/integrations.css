@@ -135,105 +135,106 @@
 .access-token-page .admin-page-head {
   margin: 0;
 }
-.integration-space {
+
+.credential-toolbar,
+.integration-toolbar,
+.integration-tenant-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.credential-toolbar {
+  justify-content: space-between;
+  padding-bottom: 18px;
+}
+.integration-tenant-select {
+  width: min(280px, 100%);
+}
+.credential-form-fields label {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 16px;
+  gap: 6px;
 }
-.integration-space h2 {
-  margin: 0;
-  font-size: var(--text-md);
+.credential-create[hidden] {
+  display: none;
 }
-.integration-reference {
-  text-align: end;
+.credential-create form {
+  display: grid;
+  gap: 20px;
+}
+.credential-create .credential-submit,
+.credential-create form > button {
+  justify-self: start;
+}
+.credential-list {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.credential-list .admin-table {
+  min-width: 660px;
+}
+.credential-list td small {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.credential-list td time {
+  white-space: nowrap;
+  font-family: inherit;
+}
+.credential-list td code {
+  white-space: nowrap;
+}
+.credential-list-note {
+  margin: 12px 0 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
 }
 .integration-reference[open] {
-  grid-column: 1 / -1;
-  text-align: start;
-}
-.integration-reference > summary,
-.credential-row-actions > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--ink-primary);
+  width: 100%;
 }
 .integration-reference[open] summary {
   margin-bottom: 12px;
 }
-.integration-tenant-field,
-.integration-space .ant-alert {
-  grid-column: 1 / -1;
-}
-.integration-tenant-field label {
-  color: var(--ink-secondary);
+.integration-reference summary {
   font-size: 13px;
+  color: var(--ink-secondary);
 }
-.credential-create {
-  display: block;
-}
-.credential-create > summary {
-  width: fit-content;
-  cursor: pointer;
-}
-.credential-create > .admin-card {
-  margin-top: 16px;
-}
-.integration-editor .ant-card,
-.access-token-page .ant-card {
-  border-radius: var(--radius-card);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-card);
-  min-width: 0;
-}
-.integration-editor form,
-.access-token-page form {
-  display: grid;
-  gap: 20px;
-}
-.integration-editor .agent-row-list {
-  padding: 0;
-  list-style: none;
-}
-.integration-editor .agent-row {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+.credential-scope-card,
+.credential-scope-card.is-selected {
+  padding-inline: 0;
   border: 0;
-  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
   border-radius: 0;
   background: transparent;
-  padding: 16px 0;
 }
-.integration-editor .agent-row-identity {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--ink-secondary);
-}
-.integration-editor .agent-row-identity strong {
-  font-size: 15px;
-  color: var(--ink-primary);
-}
-.credential-row-actions .ant-space {
-  margin-top: 8px;
-}
-@media (max-width: 640px) {
-  .credential-create .admin-card,
-  .integration-page .ant-card-body,
-  .access-token-page .ant-card-body {
-    padding: 16px;
-  }
-}
-.credential-create[open] > summary {
-  background: var(--surface-card);
-  color: var(--ink-primary);
-  border-color: var(--border-control);
-}
-
 .access-token-page .ant-btn.ant-btn-link.ant-btn-dangerous:not(:disabled) {
   color: var(--color-alert-text);
+}
+.access-token-page .ant-table-wrapper .ant-table-thead > tr > th {
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.access-token-page .ant-table-thead > tr > th::before {
+  display: none;
+}
+.access-token-page .ant-table-cell {
+  vertical-align: middle;
+  font-family: inherit;
+}
+.access-token-page .ant-tag {
+  width: fit-content;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .integration-toolbar,
+  .integration-tenant-field {
+    width: 100%;
+  }
+  .integration-tenant-select {
+    width: 100%;
+  }
+  .credential-list {
+    padding: 18px 16px;
+  }
 }

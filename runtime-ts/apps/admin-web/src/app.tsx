@@ -1810,6 +1810,14 @@ function AdminPlatform({
             <div className="platform-page-context">
               {agentDetail ? (
                 <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
+              ) : location.pathname === "/overview" ? (
+                <nav className="platform-breadcrumb" aria-label="面包屑">
+                  <button type="button" onClick={() => navigate("/start")}>
+                    开始使用
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <strong>{pageTitle}</strong>
+                </nav>
               ) : (
                 <strong>{pageTitle}</strong>
               )}

@@ -43,30 +43,29 @@
 .platform-workspace .control-data-unavailable {
   border-inline-start: 3px solid var(--color-alert);
 }
+
 .platform-workspace .overview-ops-stack {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 .overview-stack-chip {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(85px, 0.6fr) minmax(0, 2fr) auto;
+  gap: 16px;
   align-items: center;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-input);
-  background: var(--surface-subtle);
+  min-height: 56px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  background: transparent;
   color: var(--ink-body);
-  text-align: left;
+  text-align: start;
 }
 .overview-stack-chip:hover {
-  border-color: var(--ink-secondary);
+  background: var(--surface-subtle);
 }
-.overview-stack-chip > span:first-child {
-  grid-column: 1 / -1;
-  font-size: 12px;
+.overview-stack-chip > span {
+  font-size: 13px;
   color: var(--ink-secondary);
 }
 .platform-statistics {
@@ -89,9 +88,7 @@
   border-radius: 0;
   box-shadow: none;
 }
-.platform-statistics article:nth-child(n + 5) {
-  border-top: 1px solid var(--border-hairline);
-}
+
 .platform-statistics article:first-child strong,
 .model-usage-grid .operation-metric:first-child strong {
   font-size: var(--text-metric);
@@ -122,7 +119,7 @@
 }
 .audit-list article {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 0.3fr) auto auto;
   align-items: center;
   gap: 16px;
   border-top: 1px solid var(--border-hairline);
@@ -132,7 +129,7 @@
 .user-list {
   margin-top: 16px;
 }
-.audit-list article > div,
+.audit-change,
 .user-identity,
 .user-usage,
 .user-activity,
@@ -141,7 +138,7 @@
   gap: 4px;
 }
 .audit-list time,
-.audit-list article > div > span,
+.audit-change small,
 .user-identity :is(small, code),
 .user-usage small,
 .user-activity,
@@ -185,6 +182,7 @@
   font-size: 12px;
 }
 .operation-metric-grid {
+  border-top: 1px solid var(--border-hairline);
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   column-gap: 24px;
@@ -194,7 +192,6 @@
   align-content: start;
   gap: 6px;
   padding: 18px 0 4px;
-  border-top: 1px solid var(--border-hairline);
 }
 .operation-metric > strong {
   align-self: end;
@@ -257,17 +254,7 @@
 .user-search input {
   width: min(380px, 100%);
 }
-.user-row {
-  display: grid;
-  grid-template-columns: auto minmax(140px, 1.1fr) repeat(2, minmax(48px, 0.35fr)) minmax(
-      125px,
-      1fr
-    ) auto auto;
-  gap: 16px;
-  align-items: center;
-  border-top: 1px solid var(--border-hairline);
-  padding: 16px 0;
-}
+
 .user-avatar,
 .mem0-mark {
   display: grid;
@@ -513,9 +500,6 @@
 }
 
 @media (max-width: 900px) {
-  .user-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
   .user-activity {
     grid-column: span 2;
   }
@@ -532,7 +516,6 @@
   .platform-workspace .metric-section {
     padding: 18px 16px;
   }
-  .platform-workspace .overview-ops-stack,
   .audit-list article {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -593,4 +576,259 @@
   .sandbox-configuration .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.platform-content:has(
+  .platform-workspace,
+  .integration-page,
+  .access-token-page,
+  .sandbox-configuration,
+  .user-app-page
+) {
+  width: 100%;
+  max-width: var(--content-max);
+}
+.platform-workspace,
+.sandbox-configuration {
+  padding: 0;
+  margin: 0;
+}
+.platform-workspace .platform-audit .admin-card-head {
+  align-items: center;
+  margin-bottom: 0;
+}
+.platform-audit .audit-list {
+  margin: 0;
+}
+.audit-list article:first-child {
+  border-top: 0;
+}
+.audit-list article:last-child {
+  padding-bottom: 0;
+}
+.platform-statistics .tnum,
+.platform-workspace :is(time, .count),
+.platform-workspace .statistics-grid strong {
+  font-family: inherit;
+}
+.platform-workspace .admin-head-actions > div:empty {
+  display: none;
+}
+.sandbox-configuration td:last-child button {
+  margin-inline-start: 10px;
+}
+.sandbox-configuration td > small {
+  display: block;
+  margin-top: 4px;
+}
+.platform-workspace .count,
+.metric-window,
+.memory-active-state,
+.audit-outcome,
+.user-status,
+.sandbox-browser-badge,
+.sandbox-browser-requirement-pill {
+  justify-self: start;
+  font-weight: 400;
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  details
+  > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  list-style: none;
+  width: 100%;
+  cursor: pointer;
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  details
+  > summary::-webkit-details-marker {
+  display: none;
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  details
+  > summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border: solid var(--ink-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  details[open]
+  > summary::after {
+  transform: rotate(45deg);
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  input::placeholder {
+  color: var(--ink-subtle);
+  opacity: 1;
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+:where(
+    .platform-workspace,
+    .sandbox-configuration,
+    .user-app-page,
+    .integration-page,
+    .access-token-page
+  )
+  input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+:is(.platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:not(.ant-checkbox-input) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--border-control);
+  border-radius: 5px;
+  background: var(--surface-card);
+  vertical-align: middle;
+  cursor: pointer;
+}
+:is(.platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:checked:not(.ant-checkbox-input) {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+}
+:is(.platform-workspace, .sandbox-configuration, .integration-page)
+  input[type="checkbox"]:checked:not(.ant-checkbox-input)::before {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--surface-card);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.sandbox-configuration td input[type="number"] {
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-input);
+  background: var(--surface-card);
+  color: var(--ink-body);
+}
+.sandbox-configuration td input:disabled {
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+}
+@media (max-width: 640px) {
+  .audit-list article {
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+  }
+  .audit-list .audit-change {
+    grid-column: 1 / -1;
+  }
+  .audit-list time {
+    grid-column: 1 / -1;
+  }
+  .sandbox-configuration .admin-page-head p {
+    margin-bottom: 0;
+  }
+}
+
+.platform-user-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.user-list .admin-table {
+  min-width: 680px;
+}
+.user-list td small {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.user-list time {
+  white-space: nowrap;
+}
+.platform-workspace .user-status-confirm {
+  padding: 8px 0;
+  background: transparent;
+}
+
+:is(
+    .platform-workspace,
+    .integration-page,
+    .access-token-page,
+    .sandbox-configuration,
+    .user-app-page
+  )
+  .admin-page-head {
+  align-items: center;
+}
+:is(
+    .platform-workspace,
+    .integration-page,
+    .access-token-page,
+    .sandbox-configuration,
+    .user-app-page
+  )
+  .admin-page-head
+  h1 {
+  line-height: 1.21;
+}
+:is(
+    .platform-workspace,
+    .integration-page,
+    .access-token-page,
+    .sandbox-configuration,
+    .user-app-page
+  )
+  .admin-page-head
+  p {
+  font-size: 14px;
+  margin: 4px 0 0;
+  line-height: 22px;
+  color: var(--ink-secondary);
 }

@@ -19,9 +19,10 @@ export function IntegrationTenant({
 }: {
   readonly title: string;
   readonly api?: IntegrationApi;
-  readonly children: (tenant: string) => ReactNode;
+  readonly children: (tenant: string, toolbar: ReactNode, creating: boolean) => ReactNode;
 }) {
   const selectId = useId();
+  const [creating, setCreating] = useState(false);
   const [tenant, setTenant] = useState("");
   const [tenants, setTenants] = useState<Awaited<ReturnType<IntegrationApi["listTenants"]>>>([]);
   const [tenantError, setTenantError] = useState(false);
@@ -63,6 +64,87 @@ export function IntegrationTenant({
     };
   }, [api]);
   const selected = tenants.find((item) => item.tenantId === tenant);
+  const toolbar = (
+    <div className="integration-toolbar">
+      {tenantError && <Alert type="error" title="无法读取空间列表，请确认平台管理员身份后重试。" />}
+      <div className="agent-field integration-tenant-field">
+        <label htmlFor={selectId}>空间</label>
+        <Select
+          id={selectId}
+          aria-label="选择空间"
+          showSearch={{ optionFilterProp: "label" }}
+          value={tenant || null}
+          loading={tenantLoading}
+          disabled={tenantLoading || tenants.length === 0}
+          placeholder={
+            tenantLoading ? "正在读取空间…" : tenants.length ? "请选择空间" : "暂无可管理的空间"
+          }
+          options={tenants.map((item) => ({
+            value: item.tenantId,
+            label: `${item.displayName} (${item.tenantId})${item.isDefault ? "（初始化管理员的个人空间）" : item.kind === "personal" ? "（个人空间）" : "（团队空间）"}`,
+          }))}
+          onChange={(space) => {
+            setTenant(space);
+            setCreating(false);
+          }}
+          className="integration-tenant-select"
+        />
+      </div>
+      {!tenantError && !tenant && tenants.length > 0 && (
+        <Alert type="info" title="此实例未标记默认接入空间，请选择要管理的空间。" />
+      )}
+      <details className="integration-reference">
+        <summary>接入说明</summary>
+        {title === "API Key" ? (
+          <>
+            <Typography.Paragraph>
+              API Key 供部署方自己的后端或脚本调用 Hoox API。当前部署 API 根地址：
+              <code>{apiOrigin}</code>，详见{" "}
+              <a
+                href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                API 参考
+              </a>
+              。
+            </Typography.Paragraph>
+            <div className="integration-curl-box">
+              <code className="integration-curl-code">{exampleCurl}</code>
+              <Button
+                size="small"
+                icon={copyStatus === "已复制" ? <CheckOutlined /> : <CopyOutlined />}
+                onClick={copyExampleCurl}
+              >
+                {copyStatus}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <Typography.Paragraph>
+            Webhook 在 Run
+            等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
+            <a
+              href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Webhook 参考
+            </a>
+            。
+          </Typography.Paragraph>
+        )}
+        <Typography.Paragraph type="secondary">
+          通常使用初始化管理员的个人空间；仅在为特定用户或团队空间单独接入时选择其他空间。
+        </Typography.Paragraph>
+        {tenant && (
+          <Typography.Paragraph>
+            当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
+          </Typography.Paragraph>
+        )}
+      </details>
+    </div>
+  );
   return (
     <div className="admin-page integration-page">
       <header className="admin-page-head">
@@ -74,90 +156,21 @@ export function IntegrationTenant({
               : "在运行状态变化时通知你的系统。"}
           </p>
         </div>
+        <Button
+          type={creating ? "default" : "primary"}
+          disabled={!tenant}
+          aria-expanded={creating}
+          onClick={() => setCreating(!creating)}
+        >
+          {creating ? "收起表单" : title === "API Key" ? "新建 API Key" : "添加 Webhook"}
+        </Button>
       </header>
-      <section className="admin-card integration-space">
-        <h2>接入空间</h2>
-        <details className="integration-reference">
-          <summary>接入说明</summary>
-          {title === "API Key" ? (
-            <>
-              <Typography.Paragraph>
-                API Key 供部署方自己的后端或脚本调用 Hoox API。当前部署 API 根地址：
-                <code>{apiOrigin}</code>，详见{" "}
-                <a
-                  href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  API 参考
-                </a>
-                。
-              </Typography.Paragraph>
-              <div className="integration-curl-box">
-                <code className="integration-curl-code">{exampleCurl}</code>
-                <Button
-                  size="small"
-                  icon={copyStatus === "已复制" ? <CheckOutlined /> : <CopyOutlined />}
-                  onClick={copyExampleCurl}
-                >
-                  {copyStatus}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <Typography.Paragraph>
-              Webhook 在 Run
-              等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
-              <a
-                href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Webhook 参考
-              </a>
-              。
-            </Typography.Paragraph>
-          )}
-          <Typography.Paragraph type="secondary">
-            通常使用初始化管理员的个人空间；仅在为特定用户或团队空间单独接入时选择其他空间。
-          </Typography.Paragraph>
-          {tenant && (
-            <Typography.Paragraph>
-              当前空间：{selected?.displayName ?? "未知空间"} <code>{tenant}</code>
-            </Typography.Paragraph>
-          )}
-        </details>
-        {tenantError && (
-          <Alert type="error" title="无法读取空间列表，请确认平台管理员身份后重试。" />
-        )}
-        <div className="agent-field integration-tenant-field">
-          <label htmlFor={selectId}>空间</label>
-          <Select
-            id={selectId}
-            aria-label="选择空间"
-            showSearch={{ optionFilterProp: "label" }}
-            value={tenant || null}
-            loading={tenantLoading}
-            disabled={tenantLoading || tenants.length === 0}
-            placeholder={
-              tenantLoading ? "正在读取空间…" : tenants.length ? "请选择空间" : "暂无可管理的空间"
-            }
-            options={tenants.map((item) => ({
-              value: item.tenantId,
-              label: `${item.displayName} (${item.tenantId})${item.isDefault ? "（初始化管理员的个人空间）" : item.kind === "personal" ? "（个人空间）" : "（团队空间）"}`,
-            }))}
-            onChange={setTenant}
-            className="integration-tenant-select"
-          />
-        </div>
-        {!tenantError && !tenant && tenants.length > 0 && (
-          <Alert type="info" title="此实例未标记默认接入空间，请选择要管理的空间。" />
-        )}
-      </section>
-      {tenant && (
+      {tenant ? (
         <section key={tenant} aria-label={`租户 ${tenant}`}>
-          {children(tenant)}
+          {children(tenant, toolbar, creating)}
         </section>
+      ) : (
+        <section className="admin-card">{toolbar}</section>
       )}
     </div>
   );

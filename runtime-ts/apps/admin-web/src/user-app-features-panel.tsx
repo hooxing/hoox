@@ -1,3 +1,4 @@
+import { PageAction } from "./platform-page.js";
 import {
   AppstoreOutlined,
   ArrowRightOutlined,
@@ -259,7 +260,7 @@ export function UserAppFeaturesPanel({
   };
 
   return (
-    <form className="user-app-stack" onSubmit={(event) => void handleSubmit(event)}>
+    <form id={formId} className="user-app-stack" onSubmit={(event) => void handleSubmit(event)}>
       {isDegraded && (
         <Alert
           type="info"
@@ -274,9 +275,17 @@ export function UserAppFeaturesPanel({
           <h2>{Object.values(features).filter(Boolean).length} / 5 已开启</h2>
           <p>关闭功能会隐藏入口并暂停使用，重新开启后可继续使用历史数据。</p>
         </div>
-        <Button type="primary" htmlType="submit" loading={saving} disabled={isDegraded}>
-          保存功能设置
-        </Button>
+        <PageAction>
+          <Button
+            form={formId}
+            type="primary"
+            htmlType="submit"
+            loading={saving}
+            disabled={isDegraded}
+          >
+            保存功能设置
+          </Button>
+        </PageAction>
       </div>
 
       {saveNotice && <Alert type="success" showIcon title={saveNotice} />}
@@ -337,10 +346,6 @@ export function UserAppFeaturesPanel({
                     <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
                       <strong>按邮箱邀请需要先配置发信服务才能使用</strong>
-                      <p>
-                        当前未配置发信邮箱与
-                        SMTP，用户端的「邮箱邀请」入口将不可用并说明原因；「邀请链接」可正常使用。
-                      </p>
                     </div>
                     <Button size="small" onClick={onGoToMailSettings}>
                       前往配置发信服务 <ArrowRightOutlined />
@@ -351,7 +356,6 @@ export function UserAppFeaturesPanel({
                     <CheckCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
                       <strong>发信服务已就绪</strong>
-                      <p>已配置发信服务，用户端可正常使用邀请链接与按邮箱邀请。</p>
                     </div>
                   </div>
                 ))}

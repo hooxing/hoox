@@ -1,3 +1,4 @@
+import { PageAction } from "./platform-page.js";
 import {
   DEFAULT_BRANDING,
   MAX_BRAND_LOGO_BYTES,
@@ -28,6 +29,7 @@ export function BrandingSettings({
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<BrandConfiguration>();
   const pending = useRef<SaveBrandingRequest | undefined>(undefined);
+  const logoInput = useRef<HTMLInputElement>(null);
   const linkIds = useRef<string[]>([]);
   useEffect(() => {
     let active = true;
@@ -117,7 +119,7 @@ export function BrandingSettings({
       <h2>品牌设置</h2>
       <p>产品名称、标志和主色适用于所有空间。</p>
       {message && <p role="status">{message}</p>}
-      <form onSubmit={(event) => void save(event)}>
+      <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
           <label>
             产品名
@@ -128,17 +130,31 @@ export function BrandingSettings({
               onChange={(event) => setDraft({ ...draft, productName: event.target.value })}
             />
           </label>
-          <label>
-            Logo（PNG / JPEG / WebP，最大 48 KiB）
+          <div className="brand-logo-setting">
+            <strong>产品标志</strong>
+            <div className="branding-actions">
+              <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt="当前 Logo" />
+              <button type="button" onClick={() => logoInput.current?.click()}>
+                更换 Logo
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setDraft({ ...draft, logoDataUrl: null })}
+              >
+                使用默认 Logo
+              </button>
+            </div>
             <input
+              hidden
               type="file"
+              aria-label="更换 Logo"
+              ref={logoInput}
               accept="image/png,image/jpeg,image/webp"
               onChange={(event) => void upload(event.target.files?.[0])}
             />
-          </label>
-          <button type="button" onClick={() => setDraft({ ...draft, logoDataUrl: null })}>
-            使用默认 Logo
-          </button>
+            <small>PNG、JPEG 或 WebP，最大 48 KiB。</small>
+          </div>
           <label>
             主题主色
             <input
@@ -148,8 +164,8 @@ export function BrandingSettings({
               maxLength={7}
               onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
             />
+            <small>使用六位十六进制色值；留空使用默认主色。</small>
           </label>
-          <p>仅接受 #RRGGBB；按钮前景色自动选择黑或白，保证可读对比度。</p>
           <details>
             <summary>页脚链接（最多 5 个，仅 HTTPS / mailto）</summary>
             {draft.footerLinks
@@ -228,9 +244,16 @@ export function BrandingSettings({
             >
               恢复默认
             </button>
-            <button className="primary-button" type="submit">
-              {busy ? "正在保存…" : "保存品牌设置"}
-            </button>
+            <PageAction>
+              <button
+                form="brand-settings-form"
+                disabled={busy || generation === undefined}
+                className="primary-button"
+                type="submit"
+              >
+                {busy ? "正在保存…" : "保存品牌设置"}
+              </button>
+            </PageAction>
           </div>
         </fieldset>
       </form>

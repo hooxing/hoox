@@ -1,3 +1,4 @@
+import { PageAction, PlatformDate } from "./platform-page.js";
 import type {
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
@@ -81,7 +82,9 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <p>查看账号、对话和任务的使用情况。</p>
         </div>
         <div className="operations-summary-actions">
-          <time>数据生成于 {formatDate(stats.generatedAt)}</time>
+          <span>
+            更新于 <PlatformDate value={stats.generatedAt} />
+          </span>
         </div>
       </section>
 
@@ -99,7 +102,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <MetricCard
             label="Tokens/s"
             value={formatThroughput(usage.outputTokensPerSecond)}
-            note="输出 Token ÷ Assistant 生成时长"
+            note="输出 Token ÷ 模型 生成时长"
             tone="positive"
           />
           <MetricCard
@@ -143,12 +146,11 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 id="conversation-metrics-title">对话使用情况</h3>
-              <p>一个 Thread 计为一条对话；Run 是对话内的一次执行。</p>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid">
-          <MetricCard label="累计对话" value={stats.conversations.total} note="全部 Thread" />
+          <MetricCard label="累计对话" value={stats.conversations.total} note="所有对话" />
           <MetricCard
             label="24h 新对话"
             value={stats.conversations.created24h}
@@ -168,7 +170,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <MetricCard
             label="已归档对话"
             value={stats.conversations.archived}
-            note="用户主动归档的 Thread"
+            note="用户主动归档的对话"
           />
         </div>
       </section>
@@ -178,12 +180,11 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 id="reliability-metrics-title">运行可靠性</h3>
-              <p>Run、派发、沙箱和异步记忆链路的实时状态。</p>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid dense">
-          <MetricCard label="累计 Run" value={stats.runs.total} note="所有执行记录" />
+          <MetricCard label="累计运行" value={stats.runs.total} note="所有执行记录" />
           <MetricCard
             label="排队 / 执行"
             value={stats.runs.queued + stats.runs.running}
@@ -223,6 +224,16 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
             note="需要检查 Mem0 或重试队列"
             tone={stats.memory.failed > 0 ? "warning" : "default"}
           />
+          <MetricCard
+            label="活跃定时任务"
+            value={stats.automations.active}
+            note={`过去 24 小时失败 ${stats.automations.failedOccurrences24h} 次`}
+          />
+          <MetricCard
+            label="已发布技能"
+            value={stats.skills.published}
+            note={`累计安装 ${stats.skills.installed} 次`}
+          />
         </div>
       </section>
 
@@ -237,7 +248,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           </div>
           <div>
             <dt>活跃对话</dt>
-            <dd>Thread.updated_at 落在最近 24 小时，不推断正文消息数量。</dd>
+            <dd>最近 24 小时更新过的对话，按对话计数。</dd>
           </div>
           <div>
             <dt>记忆积压</dt>
@@ -252,7 +263,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <dt>Tokens/s 与缓存率</dt>
             <dd>
-              Tokens/s 使用聚合输出量除以聚合 Assistant
+              Tokens/s 使用聚合输出量除以聚合 模型
               生成时长；缓存率使用缓存读取除以未缓存输入与缓存读取之和。
             </dd>
           </div>
@@ -360,10 +371,14 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="operations-summary">
         <div>
           <h2>Agent 运营指标</h2>
-          <p>按小时聚合 Run 结果、延迟、轮次、Token 与成本；不读取 Prompt 或正文。</p>
+          <p>按小时查看运行结果、延迟、轮次和成本。</p>
         </div>
       </section>
-      <form className="control-form platform-metric-filters" onSubmit={submit}>
+      <form
+        id="platform-metric-filters"
+        className="control-form platform-metric-filters"
+        onSubmit={submit}
+      >
         <label>
           开始时间
           <input
@@ -416,9 +431,16 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <option value="evaluation">评测</option>
           </select>
         </label>
-        <button className="quiet-button" type="submit" disabled={busy}>
-          {busy ? "读取中…" : "应用筛选"}
-        </button>
+        <PageAction>
+          <button
+            className="primary-button"
+            form="platform-metric-filters"
+            type="submit"
+            disabled={busy}
+          >
+            {busy ? "读取中…" : "应用筛选"}
+          </button>
+        </PageAction>
       </form>
       {hasUnappliedFilters && (
         <p role="status" className="muted-note">
@@ -433,15 +455,14 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3>Run 趋势</h3>
-            <p>每根柱表示一个小时窗口内的 Run 总量。</p>
+            <h3>运行趋势</h3>
           </div>
         </div>
-        <div className="platform-metric-trend" role="img" aria-label="每小时 Run 数趋势">
+        <div className="platform-metric-trend" role="img" aria-label="每小时运行数趋势">
           {trend.map((point) => (
             <span
               key={point.date}
-              title={`${formatDate(point.date)} · ${point.count} Run`}
+              title={`${formatDate(point.date)} · ${point.count} 次运行`}
               style={{ height: `${point.height}%` }}
             />
           ))}
@@ -464,7 +485,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                 <th>时间</th>
                 <th>Agent / 版本</th>
                 <th>租户 / 来源</th>
-                <th>Run</th>
+                <th>运行</th>
                 <th>成功 / 失败 / 未知</th>
                 <th>工具失败率</th>
                 <th>点赞率 / 点踩率</th>
@@ -472,7 +493,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                 <th>平均轮次</th>
                 <th>Token（输入/输出/缓存）</th>
                 <th>成本</th>
-                <th>Run 浏览器</th>
+                <th>运行记录</th>
               </tr>
             </thead>
             <tbody>
@@ -480,7 +501,9 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                 <tr
                   key={`${item.windowStart}:${item.agentDefinitionId}:${item.agentRevisionId}:${item.tenantId}:${item.origin}:${item.currency}`}
                 >
-                  <td>{formatDate(item.windowStart)}</td>
+                  <td>
+                    <PlatformDate value={item.windowStart} />
+                  </td>
                   <td>
                     {item.agentDefinitionId ?? "—"}
                     <br />
@@ -519,7 +542,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                       : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
                   </td>
                   <td>
-                    <a href={runLink(item)}>查看 Run</a>
+                    <a href={runLink(item)}>查看运行</a>
                   </td>
                 </tr>
               ))}
@@ -546,68 +569,77 @@ function UserRow({
 }) {
   const nextStatus = user.status === "active" ? "disabled" : "active";
   return (
-    <article className={`user-row ${user.status}`}>
-      <span className="user-avatar">{user.displayName.slice(0, 1).toUpperCase()}</span>
-      <span className="user-identity">
-        <strong>{user.displayName}</strong>
-        <small>{user.source === "api_mapping" ? "API 映射 · 无工作台登录身份" : user.email}</small>
-        <code>{user.userId}</code>
-      </span>
-      <span className="user-usage">
-        <strong>{user.conversationCount.toLocaleString("zh-CN")}</strong>
-        <small>对话</small>
-      </span>
-      <span className="user-usage">
-        <strong>{user.runCount.toLocaleString("zh-CN")}</strong>
-        <small>Run</small>
-      </span>
-      <span className="user-activity">
-        <small>最近活动</small>
-        <time>{formatDate(user.lastActiveAt)}</time>
-        <small>{user.activeSessions} 个有效登录会话</small>
-      </span>
-      <span className={`user-status ${user.status}`}>
-        {user.status === "active" ? "正常" : "已停用"}
-      </span>
-      <button
-        type="button"
-        className="text-button"
-        disabled={busy}
-        onClick={() => {
-          if (user.status === "active") onSelect();
-          else void onSubmit();
-        }}
-      >
-        {selected ? "取消" : user.status === "active" ? "停用" : "恢复"}
-      </button>
-      {selected && user.status === "active" && (
-        <form
-          className="user-status-confirm"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void onSubmit();
-          }}
-        >
-          <span>
-            <strong>{nextStatus === "disabled" ? "停用该用户" : "恢复该用户"}</strong>
-            <small>
-              {user.source === "api_mapping"
-                ? "提交后将拒绝该终端用户的后续 API 请求；已接受的 Run 不会取消。"
-                : nextStatus === "disabled"
-                  ? "提交后将立即拒绝登录并撤销现有会话。"
-                  : "提交后允许用户重新登录；旧会话不会恢复。"}
-            </small>
+    <>
+      <tr className={`user-row ${user.status}`}>
+        <td>
+          <div className="platform-user-identity">
+            <span className="user-avatar">{user.displayName.slice(0, 1).toUpperCase()}</span>
+            <span className="user-identity">
+              <strong>{user.displayName}</strong>
+              <small>
+                {user.source === "api_mapping" ? "API 映射 · 无工作台登录身份" : user.email}
+              </small>
+              <code>{user.userId}</code>
+            </span>
+          </div>
+        </td>
+        <td>{user.conversationCount.toLocaleString("zh-CN")}</td>
+        <td>{user.runCount.toLocaleString("zh-CN")}</td>
+        <td>
+          <PlatformDate value={user.lastActiveAt} empty="尚无活动" />
+          <small>{user.activeSessions} 个有效登录会话</small>
+        </td>
+        <td>
+          <span className={`user-status ${user.status}`}>
+            {user.status === "active" ? "正常" : "已停用"}
           </span>
+        </td>
+        <td>
           <button
-            type="submit"
-            className={nextStatus === "disabled" ? "danger-button" : "primary-button"}
+            type="button"
+            className="admin-btn admin-btn-outline admin-btn-sm"
             disabled={busy}
+            onClick={() => {
+              if (user.status === "active") onSelect();
+              else void onSubmit();
+            }}
           >
-            确认{nextStatus === "disabled" ? "停用" : "恢复"}
+            {selected ? "取消" : user.status === "active" ? "停用" : "恢复"}
           </button>
-        </form>
+        </td>
+      </tr>
+      {selected && user.status === "active" && (
+        <tr>
+          <td colSpan={6}>
+            <form
+              className="user-status-confirm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onSubmit();
+              }}
+            >
+              <span>
+                <strong>{nextStatus === "disabled" ? "停用该用户" : "恢复该用户"}</strong>
+                <small>
+                  {user.source === "api_mapping"
+                    ? "提交后将拒绝该终端用户的后续 API 请求；已接受的任务 不会取消。"
+                    : nextStatus === "disabled"
+                      ? "提交后将立即拒绝登录并撤销现有会话。"
+                      : "提交后允许用户重新登录；旧会话不会恢复。"}
+                </small>
+              </span>
+              <button
+                type="submit"
+                className={nextStatus === "disabled" ? "danger-button" : "primary-button"}
+                disabled={busy}
+              >
+                确认{nextStatus === "disabled" ? "停用" : "恢复"}
+              </button>
+            </form>
+          </td>
+        </tr>
       )}
-    </article>
+    </>
   );
 }
 
@@ -637,11 +669,10 @@ export function UserManagementWorkspace({
       <div className="user-management-heading">
         <div>
           <h2>用户目录</h2>
-          <p>按姓名、邮箱或用户 ID 查找账号。</p>
         </div>
         <span className="count">{value?.total ?? "—"}</span>
       </div>
-      <form className="user-search" onSubmit={submitSearch}>
+      <form id="user-directory-search" className="user-search" onSubmit={submitSearch}>
         <input
           className="admin-input"
           aria-label="搜索用户"
@@ -650,9 +681,16 @@ export function UserManagementWorkspace({
           placeholder="搜索用户"
           onChange={(event) => setDraftQuery(event.target.value)}
         />
-        <button type="submit" className="primary-button" disabled={busy}>
-          查询
-        </button>
+        <PageAction>
+          <button
+            form="user-directory-search"
+            type="submit"
+            className="primary-button"
+            disabled={busy}
+          >
+            查询
+          </button>
+        </PageAction>
         {query.length > 0 && (
           <button
             type="button"
@@ -673,25 +711,41 @@ export function UserManagementWorkspace({
       ) : value.items.length === 0 ? (
         <p className="empty-state">没有找到符合条件的用户。</p>
       ) : (
-        <div className="user-list">
-          {value.items.map((user) => (
-            <UserRow
-              key={user.userId}
-              user={user}
-              busy={busy}
-              selected={selectedUserId === user.userId}
-              onSelect={() =>
-                setSelectedUserId((current) => (current === user.userId ? undefined : user.userId))
-              }
-              onSubmit={async () => {
-                const saved = await onStatusChange(
-                  user.userId,
-                  user.status === "active" ? "disabled" : "active",
-                );
-                if (saved) setSelectedUserId(undefined);
-              }}
-            />
-          ))}
+        <div className="user-list admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>用户</th>
+                <th>对话</th>
+                <th>运行</th>
+                <th>最近活动</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {value.items.map((user) => (
+                <UserRow
+                  key={user.userId}
+                  user={user}
+                  busy={busy}
+                  selected={selectedUserId === user.userId}
+                  onSelect={() =>
+                    setSelectedUserId((current) =>
+                      current === user.userId ? undefined : user.userId,
+                    )
+                  }
+                  onSubmit={async () => {
+                    const saved = await onStatusChange(
+                      user.userId,
+                      user.status === "active" ? "disabled" : "active",
+                    );
+                    if (saved) setSelectedUserId(undefined);
+                  }}
+                />
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
       {value !== undefined && value.total > value.items.length && (

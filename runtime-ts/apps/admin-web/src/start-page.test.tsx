@@ -145,6 +145,7 @@ function makeSuite(completed: boolean): EvaluationSuiteSummary {
 
 function renderStart(options: {
   overview: AdminControlOverviewDto;
+  readOverview?: () => Promise<AdminControlOverviewDto>;
   agents: AdminAgentDefinitionList;
   suites: readonly EvaluationSuiteSummary[];
   onNavigate?: (path: string) => void;
@@ -154,7 +155,7 @@ function renderStart(options: {
   const root = createRoot(container);
   mounted.push(root);
   const controlApi = {
-    overview: vi.fn(async () => options.overview),
+    overview: options.readOverview ?? vi.fn(async () => options.overview),
   } as unknown as AdminControlApiContract;
   const agentApi = {
     listAgentDefinitions: vi.fn(async () => options.agents),
@@ -179,6 +180,29 @@ function renderStart(options: {
 }
 
 describe("AdminStartPage 开始使用引导页", () => {
+  it("概览读取失败时可重新读取，其余入口仍可用", async () => {
+    const overview = makeOverview(true);
+    const readOverview = vi
+      .fn(async () => overview)
+      .mockRejectedValueOnce(new Error("暂时无法读取"));
+    const { container } = renderStart({
+      overview,
+      readOverview,
+      agents: makeAgentList("published"),
+      suites: [],
+    });
+    await waitForAssertion(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        "部分上线状态暂时无法读取",
+      ),
+    );
+    expect(container.querySelector('a[href="/app"]')).not.toBeNull();
+    const retry = container.querySelector<HTMLButtonElement>('[role="alert"] button');
+    await act(async () => retry?.click());
+    await waitForAssertion(() => expect(container.textContent).toContain("核心步骤 3 / 3"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("第三步「验证与评测」标为推荐且可跳过，跳过后不阻断第四步直接发布", async () => {
     const onNavigate = vi.fn();
     const { container } = renderStart({

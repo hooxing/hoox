@@ -421,7 +421,7 @@ function extractRunError(
         : parsedTimeline?.hasDetailedMessage
           ? parsedTimeline.message
           : parsedTraj.message,
-      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
       trajectoryRecordId: trajError.id,
     };
   }
@@ -430,7 +430,7 @@ function extractRunError(
     return {
       code: parsedTimeline.code,
       message: parsedTimeline.message,
-      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 当前 Attempt 已暂停，等待恢复处理。" : ""}`,
+      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
     };
   }
 
@@ -438,7 +438,7 @@ function extractRunError(
     return {
       message:
         run.latestAttemptStatus === "recovery_required"
-          ? "当前 Attempt 已暂停，等待恢复处理。"
+          ? "本次执行已暂停，等待恢复。"
           : "本次运行未能成功完成，请展开下方轨迹排查异常步骤。",
     };
   }
@@ -487,7 +487,7 @@ function RunRow({
       <td>
         <span className={`run-status ${status}`}>{statusLabel(status)}</span>
         {run.latestAttemptStatus === "recovery_required" && (
-          <small className="run-recovery-hint">当前 Attempt 已暂停，等待恢复处理。</small>
+          <small className="run-recovery-hint">本次执行已暂停，等待恢复。</small>
         )}
       </td>
       <td>
@@ -826,7 +826,7 @@ export function RunExplorerList({
               <label>
                 运行来源
                 <select
-                  aria-label="Run 来源"
+                  aria-label="运行来源"
                   value={origin}
                   onChange={(event) =>
                     setOrigin(event.target.value as RunListFilters["origin"] | "")
@@ -843,7 +843,7 @@ export function RunExplorerList({
               <label>
                 租户
                 <input
-                  aria-label="Tenant"
+                  aria-label="租户"
                   value={tenantId}
                   maxLength={256}
                   placeholder="全部租户"
@@ -1171,9 +1171,9 @@ export function RunExplorerDetail({
         <div className="run-detail-heading-actions">
           {run !== undefined && run.attempts.length > 0 && (
             <label className="run-attempt-inline">
-              <span>Attempt</span>
+              <span>执行次数</span>
               <select
-                aria-label="Attempt"
+                aria-label="选择执行记录"
                 value={detail?.attemptId ?? ""}
                 onChange={(event) => setAttemptId(event.target.value)}
               >
@@ -1344,7 +1344,7 @@ export function RunExplorerDetail({
             </small>
           </span>
           <span className="run-kpi-card">
-            <small>总 Token（运行账本）</small>
+            <small>总 Token 用量</small>
             <strong className="eval-mono">{formatCount(usageMetrics.totalTokens)}</strong>
             <small className="eval-mono">
               总输入 {formatCount(usageMetrics.totalInputTokens)} + 输出{" "}
@@ -1376,7 +1376,7 @@ export function RunExplorerDetail({
             <small className="eval-mono">
               输出 {formatCount(run.usage.outputTokens)} Token
               {run.latestAttemptStatus === "recovery_required"
-                ? " · 当前 Attempt 已暂停，等待恢复处理。"
+                ? " · 本次执行已暂停，等待恢复。"
                 : ""}
             </small>
           </span>

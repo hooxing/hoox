@@ -284,7 +284,7 @@ function SessionSuiteDetail({
           )}
           {suite.permissions.canLaunch && suite.status === "active" && (
             <Button
-              type="primary"
+              type={activeTab === "runs" ? "primary" : "default"}
               disabled={suite.caseCount === 0}
               title={suite.caseCount === 0 ? "请先添加至少 1 条用例后再发起运行" : undefined}
               onClick={() => onOpenLaunch(suite.suiteId)}

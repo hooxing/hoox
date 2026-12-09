@@ -763,26 +763,36 @@ export function EvaluationCasesPanel({
           </Space>
 
           <Space wrap>
-            {canEdit && (
-              <>
-                <Button disabled={!canImportFromThread} onClick={() => setThreadImportOpen(true)}>
-                  从真实对话导入
-                </Button>
-                <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
-              </>
+            {(canEdit || canExport) && (
+              <details className="eval-case-transfers">
+                <summary>导入与导出</summary>
+                <Space wrap>
+                  {canEdit && (
+                    <>
+                      <Button
+                        disabled={!canImportFromThread}
+                        onClick={() => setThreadImportOpen(true)}
+                      >
+                        从真实对话导入
+                      </Button>
+                      <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
+                    </>
+                  )}
+                  {canExport && (
+                    <>
+                      <Button loading={exporting} onClick={() => void handleExport("jsonl")}>
+                        导出 JSONL
+                      </Button>
+                      <Button loading={exporting} onClick={() => void handleExport("csv")}>
+                        导出 CSV
+                      </Button>
+                    </>
+                  )}
+                </Space>
+              </details>
             )}
-            {canExport && (
-              <>
-                <Button loading={exporting} onClick={() => void handleExport("jsonl")}>
-                  导出 JSONL
-                </Button>
-                <Button loading={exporting} onClick={() => void handleExport("csv")}>
-                  导出 CSV
-                </Button>
-              </>
-            )}
             {canEdit && (
-              <Button type="primary" onClick={addNewRow}>
+              <Button type={dirtyCount === 0 ? "primary" : "default"} onClick={addNewRow}>
                 + 新增用例
               </Button>
             )}

@@ -398,3 +398,7 @@
 .wt-stage .mc-provider-stack {
   gap: 20px;
 }
+
+.wt-stage .mc-btn-danger-ghost {
+  color: var(--color-alert-text);
+}

@@ -1093,3 +1093,20 @@ details.eval-launch-card > summary {
     max-width: 100%;
   }
 }
+
+.eval-case-transfers summary {
+  cursor: pointer;
+  padding: 8px 14px;
+  color: var(--ink-body);
+  font-weight: 600;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-pill);
+  width: fit-content;
+}
+.eval-case-transfers[open] summary {
+  margin-bottom: 10px;
+}
+
+.eval-redesign-page .ant-btn-dangerous:not(:disabled) {
+  color: var(--color-alert-text);
+}

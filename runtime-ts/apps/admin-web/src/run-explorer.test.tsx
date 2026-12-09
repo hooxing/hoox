@@ -175,7 +175,7 @@ describe("运行记录列表", () => {
     await settle();
     const row = container.querySelector("tbody tr");
     expect(row?.textContent).toContain("需要恢复");
-    expect(row?.textContent).toContain("当前 Attempt 已暂停，等待恢复处理。");
+    expect(row?.textContent).toContain("本次执行已暂停，等待恢复。");
     expect(row?.textContent).not.toContain("运行中");
   });
 
@@ -243,7 +243,7 @@ describe("运行详情", () => {
     await settle();
     expect(container.querySelector(".run-detail-metrics")?.textContent).toContain("需要恢复");
     expect(container.querySelector(".run-detail-metrics")?.textContent).toContain(
-      "当前 Attempt 已暂停，等待恢复处理。",
+      "本次执行已暂停，等待恢复。",
     );
     expect(container.querySelector(".run-detail-metrics")?.textContent).not.toContain("运行中");
   });

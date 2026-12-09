@@ -579,7 +579,7 @@
   gap: 10px;
 }
 
-.run-detail-subline {
+.run-detail .run-detail-heading .run-detail-subline {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -937,4 +937,8 @@
   .run-attempt-inline {
     flex-wrap: wrap;
   }
+}
+
+.run-detail .boundary-note {
+  color: var(--ink-secondary);
 }

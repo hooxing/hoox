@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SHARED_INFRA_FILES = new Set([
+  ".github/workflows/ci-tested-revision.yml",
+  "scripts/ci-pr-proof.mjs",
   ".github/workflows/ci.yml",
   ".node-version",
   "package.json",

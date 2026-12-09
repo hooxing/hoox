@@ -1454,6 +1454,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
   });
 
   it("评测迁移核对 0048 列授权与 0050 升级、重复部署、锁超时和回退", async () => {
+    expect("probe").toBe("expected failure");
     const target = await createIsolatedMigrationTarget("creator_name_acl", { throughVersion: 78 });
     const legacyDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-before-0048-"));
     const cutoverDirectory = await mkdtemp(join(tmpdir(), "hoox-migrations-through-0050-"));

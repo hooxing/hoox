@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error 纯 Node 校验脚本，无额外类型声明。
 import { checkAdminDesignColors, findHardcodedColors } from "../../scripts/check-design-colors.mjs";
+import { adminBrandColors, buildAntdThemeConfig } from "../admin-theme.js";
 import { ADMIN_PALETTES, type AdminColorPalette } from "./theme-tokens.js";
 
 const adminWebRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -60,6 +61,22 @@ describe("管理后台设计规范与颜色守卫", () => {
     }
   });
 
+  it("部署品牌色在两套主题的普通与悬停按钮上均保持正文对比度", () => {
+    for (const color of ["#111111", "#f5f438", "#777777", "#006ed1"]) {
+      const colors = adminBrandColors(color);
+      for (const mode of ["light", "dark"] as const) {
+        const config = buildAntdThemeConfig(mode, color);
+        expect(config.token?.colorPrimary).toBe(color);
+        expect(config.components?.Button?.primaryColor).toBe(colors.colorOnPrimary);
+        for (const background of [color, colors.colorPrimaryHover]) {
+          expect(contrastRatio(colors.colorOnPrimary, background)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(buildAntdThemeConfig(mode).token?.colorPrimary).toBe(
+          ADMIN_PALETTES[mode].colorPrimary,
+        );
+      }
+    }
+  });
   it("颜色扫描器能拦截 CSS 与 TSX 硬编码色值并放行 CSS 变量与 ID 选择器", () => {
     expect(findHardcodedColors("#root { color: var(--ink-body); }", ".css")).toEqual([]);
     expect(

@@ -1078,3 +1078,14 @@
     gap: 4px;
   }
 }
+
+.ant-btn.ant-btn-sm:not(.ant-btn-icon-only) {
+  padding-inline: 12px;
+  min-height: 30px;
+}
+.ant-tag.ant-tag-filled:is(.ant-tag-processing, .ant-tag-blue, .ant-tag-geekblue, .ant-tag-cyan),
+.ant-tag:is(.ant-tag-blue, .ant-tag-cyan, .ant-tag-geekblue) {
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  border-color: var(--border-hairline);
+}

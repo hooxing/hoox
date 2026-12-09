@@ -315,10 +315,16 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
 
   // 1. Agent 列表页（已撤销态 + 恢复快捷按钮）
   await page.goto("/admin/agent-definitions");
-  await expect(page.getByRole("heading", { name: "Agent 列表" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent 管理" })).toBeVisible();
   await expect(page.getByText("客服工单助手")).toBeVisible();
   await expect(page.getByText("已撤销，不可调用")).toBeVisible();
   await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
+  const create = page.getByRole("button", { name: "新建 Agent" });
+  for (const theme of ["深色", "浅色"]) {
+    await page.getByRole("button", { name: `切换至${theme}模式` }).click();
+    await expect(create).toHaveCSS("background-color", "rgb(23, 107, 77)");
+    await expect(create).toHaveCSS("color", "rgb(255, 255, 255)");
+  }
   await saveScreenshot(page, info, "01-list-revoked.png");
 
   // 2. 点击「查看详情」切到「版本与发布」，验证禁用发布按钮与提示条
@@ -327,6 +333,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(
     page.getByText("该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。"),
   ).toBeVisible();
+  await expect(page.locator(".platform-breadcrumb")).toContainText("客服工单助手");
   const selectedTab = page.getByRole("tab", { selected: true });
   await selectedTab.focus();
   await page.keyboard.press("ArrowRight");

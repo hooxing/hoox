@@ -509,7 +509,9 @@
 }
 
 .mc-provider-probe-row {
-  margin-top: 2px;
+  color: var(--color-alert-text);
+  font-size: var(--text-xs);
+  margin-top: 4px;
 }
 
 .mc-probe-inline {
@@ -539,6 +541,9 @@
 }
 
 .mc-probe-inline.is-failed {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-alert-soft);
   color: var(--color-alert-text);
 }
 
@@ -1829,4 +1834,20 @@
 .mc-current-models code {
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
+}
+
+.mc-other-providers {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.mc-other-providers > .mc-provider-card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.mc-other-providers > .mc-provider-card + .mc-provider-card {
+  border-top: 1px solid var(--border-hairline);
 }

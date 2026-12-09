@@ -74,8 +74,7 @@
   font-weight: var(--weight-bold);
   letter-spacing: -0.03em;
   line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .platform-logo-copy small {
@@ -87,7 +86,8 @@
   white-space: nowrap;
 }
 
-.platform-menu.ant-menu {
+.platform-sider .platform-menu.ant-menu-root.ant-menu-inline,
+.platform-sider .platform-menu.ant-menu-root.ant-menu-vertical {
   flex: 1;
   overflow-y: auto;
   border-inline-end: 0;
@@ -171,7 +171,8 @@
   border-color: var(--color-accent);
 }
 
-.platform-menu .ant-menu-submenu {
+.platform-menu .ant-menu-submenu.ant-menu-submenu-inline {
+  border-radius: 0;
   margin-top: 8px;
   border-top: 1px solid var(--border-hairline);
   padding-top: 8px;
@@ -382,14 +383,6 @@
   color: var(--ink-primary);
   font-size: 13.5px;
   font-weight: var(--weight-semibold);
-}
-
-.platform-page-context span {
-  overflow: hidden;
-  color: var(--ink-subtle);
-  font-size: var(--text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .platform-header-actions {
@@ -661,7 +654,6 @@
     padding-inline: var(--space-5);
   }
 
-  .platform-page-context span,
   .platform-workbench-link:not(.is-disabled) span,
   .platform-operator > span:last-child {
     display: none;
@@ -692,4 +684,28 @@
   .platform-content {
     padding: var(--space-4) var(--space-3) 40px;
   }
+}
+
+.platform-wordmark {
+  height: 28px;
+  width: auto;
+  flex: none;
+}
+.platform-breadcrumb {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.platform-breadcrumb button {
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--ink-secondary);
+}
+.platform-breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

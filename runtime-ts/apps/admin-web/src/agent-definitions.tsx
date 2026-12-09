@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
@@ -26,6 +27,8 @@ import {
   Typography,
 } from "antd";
 import {
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useId,
@@ -135,12 +138,14 @@ export function useAgentHistory(api: AgentDefinitionApiContract, id: string, ses
   });
 }
 
+export const AgentBreadcrumbTarget = createContext<HTMLElement | null>(null);
+
 function RevisionStatus({ status }: { readonly status: keyof typeof agentStatusLabels }) {
   return (
     <Tag
       color={
         status === "published"
-          ? "success"
+          ? "default"
           : status === "revoked"
             ? "error"
             : status === "draft"
@@ -600,9 +605,25 @@ function SessionAgentDefinitionsPage({
       {reconnectingBanner}
       <div className="agent-page-heading">
         <div>
-          <Typography.Title level={1}>Agent 列表</Typography.Title>
+          <Typography.Title level={1}>Agent 管理</Typography.Title>
           <Typography.Text type="secondary">
-            管理平台内所有 Agent 的发布状态、当前版本与用户端绑定关系。
+            共 {items.length} 个 Agent ·{" "}
+            {effectiveUserApp.enabled ? "用户端当前绑定" : "用户端已关闭，原绑定"} {boundAgentName}
+            {boundAgentRevision !== undefined && `（第 ${boundAgentRevision} 版）`}
+            {effectiveUserApp.enabled && (
+              <a className="agent-summary-link" href="/app">
+                打开用户端
+              </a>
+            )}
+            {onOpenUserAppSettings && (
+              <button
+                type="button"
+                className="agent-inline-link agent-summary-link"
+                onClick={onOpenUserAppSettings}
+              >
+                用户端设置
+              </button>
+            )}
           </Typography.Text>
         </div>
         {canManage && (
@@ -741,14 +762,6 @@ function SessionAgentDefinitionsPage({
                                   </button>
                                 </Tooltip>
                                 {isBuiltin && <Tag>默认内置</Tag>}
-                                {isLiveInUserApp && (
-                                  <Tag color="success">
-                                    <span className="user-app-live-dot" /> 用户端使用中
-                                  </Tag>
-                                )}
-                                {isBound && !effectiveUserApp.enabled && isPublished && (
-                                  <Tag color="warning">已绑定·用户端关闭</Tag>
-                                )}
                               </div>
                               <div className="agent-list-id-row">
                                 <Tooltip
@@ -785,7 +798,7 @@ function SessionAgentDefinitionsPage({
                         </td>
                         <td>
                           <span className="agent-ver-cell" title={versionLabel}>
-                            {versionLabel}
+                            {revision ? `第 ${revision.revision} 版` : versionLabel}
                           </span>
                           <div
                             className="agent-list-note"
@@ -797,7 +810,7 @@ function SessionAgentDefinitionsPage({
                         <td>
                           {isLiveInUserApp ? (
                             <div className="user-app-usage-cell">
-                              <strong className="user-app-usage-active">当前用户端 Agent</strong>
+                              <span className="admin-pill admin-pill-lime">用户端使用中</span>
                               <span className="agent-muted-text agent-sub-meta">入口：/app</span>
                             </div>
                           ) : isBound && isPublished ? (
@@ -819,22 +832,24 @@ function SessionAgentDefinitionsPage({
                           )}
                         </td>
                         <td>
-                          <div>{formatTimestamp(definition.updatedAt)}</div>
-                          {revision && (
-                            <div className="agent-muted-text agent-sub-meta">
-                              {formatAgentCreator(revision)}
-                            </div>
-                          )}
+                          <span
+                            className="agent-update-meta"
+                            title={formatTimestamp(definition.updatedAt)}
+                          >
+                            {new Date(definition.updatedAt).toLocaleDateString("zh-CN")}{" "}
+                            {revision && `· ${formatAgentCreator(revision)}`}
+                          </span>
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <Space size={4}>
                             {isLiveInUserApp ? (
-                              <Button size="small" href="/app">
+                              <Button size="small" type="link" href="/app">
                                 打开用户端 <ExportOutlined />
                               </Button>
                             ) : isPublished && !isBound && canManage && onUpdateUserApp ? (
                               <Button
                                 size="small"
+                                type="link"
                                 disabled={writeLocked}
                                 onClick={() => {
                                   setRebindError(undefined);
@@ -848,6 +863,7 @@ function SessionAgentDefinitionsPage({
                               canManage && (
                                 <Button
                                   size="small"
+                                  type="link"
                                   disabled={writeLocked}
                                   onClick={() =>
                                     onOpen(definition.id, { tab: "versions", action: "restore" })
@@ -871,30 +887,6 @@ function SessionAgentDefinitionsPage({
           </div>
         </section>
       )}
-      <div
-        className={`user-app-binding-banner ${effectiveUserApp.enabled ? "is-enabled" : "is-disabled"}`}
-      >
-        <div className="user-app-binding-banner-copy">
-          <strong>
-            {effectiveUserApp.enabled
-              ? `自带用户端（/app）当前使用：${boundAgentName}${boundAgentRevision !== undefined ? `（第 ${boundAgentRevision} 版）` : ""}`
-              : `自带用户端已关闭（访问 /app 返回 404），原绑定：${boundAgentName}`}
-          </strong>
-          <span>所有已发布 Agent 均可通过 API Key 调用。</span>
-        </div>
-        <Space wrap size={8}>
-          {effectiveUserApp.enabled && (
-            <Button size="small" href="/app">
-              打开用户端 <ExportOutlined />
-            </Button>
-          )}
-          {onOpenUserAppSettings && (
-            <Button size="small" onClick={onOpenUserAppSettings}>
-              用户端设置 →
-            </Button>
-          )}
-        </Space>
-      </div>
       {onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindTargetId !== undefined}
@@ -1445,6 +1437,7 @@ function AgentHistory({
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
+  const breadcrumbTarget = useContext(AgentBreadcrumbTarget);
   const client = useQueryClient();
   const accessState = useSyncExternalStore(access.subscribe, access.getSnapshot);
   const { checkingDraft: hideDraftForRevalidation, draftDirty: isDraftDirty } = accessState;
@@ -2112,14 +2105,17 @@ function AgentHistory({
 
   return (
     <div className="agent-page agent-page-wide">
-      <div className="agent-breadcrumb-row">
-        <Button size="small" onClick={() => guardNavigation(onBack)}>
-          返回列表
-        </Button>
-        <span className="agent-muted-text">/</span>
-        <strong>{displayedName}</strong>
-      </div>
-
+      {breadcrumbTarget &&
+        createPortal(
+          <>
+            <button type="button" onClick={() => guardNavigation(onBack)}>
+              Agent 管理
+            </button>
+            <span aria-hidden="true">/</span>
+            <strong>{displayedName}</strong>
+          </>,
+          breadcrumbTarget,
+        )}
       {/* 统一 Agent 详情页头 */}
       <div className="agent-detail-head">
         <div className="agent-detail-identity">
@@ -2473,11 +2469,15 @@ function AgentHistory({
             <div className="agent-kpi-card">
               <div className="agent-kpi-label">近 7 日正式运行</div>
               <div className={metricsSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
-                {metricsQuery.isLoading
-                  ? "读取中…"
-                  : metricsSummary
-                    ? `${metricsSummary.totalRuns.toLocaleString()} 次`
-                    : "暂无运行数据"}
+                {metricsQuery.isLoading ? (
+                  "读取中…"
+                ) : metricsSummary ? (
+                  <>
+                    {metricsSummary.totalRuns.toLocaleString()} <small>次</small>
+                  </>
+                ) : (
+                  "暂无运行数据"
+                )}
               </div>
               <div className="agent-kpi-meta">
                 {metricsSummary
@@ -2545,11 +2545,21 @@ function AgentHistory({
                 {resolvedOverviewRevision ? `（第 ${resolvedOverviewRevision.revision} 版）` : ""}
               </div>
               <div className="agent-kpi-val">
-                {resolvedOverviewRevision
-                  ? overviewToolsSummary?.total !== undefined
-                    ? `${overviewToolsSummary.total} 工具 · ${resolvedOverviewRevision.content.skillVersions.length} Skill`
-                    : `平台默认工具 · ${resolvedOverviewRevision.content.skillVersions.length} Skill`
-                  : "读取中…"}
+                {resolvedOverviewRevision ? (
+                  overviewToolsSummary?.total !== undefined ? (
+                    <>
+                      {overviewToolsSummary.total} <small>工具 · </small>
+                      {resolvedOverviewRevision.content.skillVersions.length} <small>Skill</small>
+                    </>
+                  ) : (
+                    <>
+                      平台默认工具 · {resolvedOverviewRevision.content.skillVersions.length}{" "}
+                      <small>Skill</small>
+                    </>
+                  )
+                ) : (
+                  "读取中…"
+                )}
               </div>
               <div className="agent-kpi-meta">
                 {resolvedOverviewRevision

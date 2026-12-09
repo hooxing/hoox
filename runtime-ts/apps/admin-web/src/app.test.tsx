@@ -164,6 +164,13 @@ describe("技能发布管理界面", () => {
       ),
     );
     expect(host.querySelector(".platform-logo")?.textContent).toContain("定制后台");
+    for (let i = 0; i < 2; i++) {
+      expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#336699");
+      expect(document.documentElement.style.getPropertyValue("--color-on-primary")).toBe("#ffffff");
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>(".platform-theme-toggle")?.click(),
+      );
+    }
     expect(document.documentElement.style.getPropertyValue("--action-primary")).toBe("#336699");
   });
   it("顶栏主题切换按钮可在亮色（Crisp Ivory）与暗色（Neutral Graphite）之间切换并持久化", async () => {
@@ -361,8 +368,8 @@ describe("技能发布管理界面", () => {
     await settle();
 
     expect(
-      container.querySelector<HTMLImageElement>(".platform-logo-mark")?.getAttribute("src"),
-    ).toBe("/brand/hoox-app-icon.png");
+      container.querySelector<HTMLImageElement>(".platform-wordmark")?.getAttribute("src"),
+    ).toBe("/brand/hoox-horizontal.svg");
     expect(container.querySelector(".eyebrow")?.textContent).toBe("Hoox");
     expect(api.listSubmissions).toHaveBeenCalledOnce();
     expect(api.getSubmission).toHaveBeenCalledWith(item.submissionId);

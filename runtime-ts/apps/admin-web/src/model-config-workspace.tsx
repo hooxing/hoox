@@ -3129,9 +3129,9 @@ export function ModelConfigWorkspace({
         <span>{hasFreshLocalSuccess ? localSuccess.detail : "测试通过"}</span>
       </span>
     ) : effectiveProbeStatus === "failed" ? (
-      <span className="mc-probe-inline is-failed" role="alert">
+      <span className="mc-probe-inline is-failed" role={failedDetail ? undefined : "alert"}>
         <AlertCircleIcon />
-        <span>{failedDetail ? `测试失败 · ${failedDetail}` : "上次测试失败"}</span>
+        <span>{failedDetail ? "测试失败" : "上次测试失败"}</span>
       </span>
     ) : (
       <span className="mc-probe-inline is-untested">未测试</span>
@@ -3143,10 +3143,7 @@ export function ModelConfigWorkspace({
         : `${enabledCount}/${config.models.length} 个已启用`;
 
     return (
-      <article
-        key={providerKey}
-        className={`mc-provider-card is-collapsed${isFailed ? " has-card-error" : ""}`}
-      >
+      <article key={providerKey} className="mc-provider-card is-collapsed">
         <div className="mc-provider-summary">
           <button
             type="button"
@@ -3174,17 +3171,16 @@ export function ModelConfigWorkspace({
                   />
                   {config.credentialConfigured ? "已配置 Key" : "未配置 Key"} · {modelCountLabel}
                 </span>
-                {!isFailed && (
-                  <>
-                    <span className="mc-sep">·</span>
-                    {probeNode}
-                  </>
-                )}
               </span>
-              {isFailed && <span className="mc-provider-probe-row">{probeNode}</span>}
+              {isFailed && failedDetail && (
+                <span className="mc-provider-probe-row" role="alert">
+                  {failedDetail}
+                </span>
+              )}
             </span>
           </button>
           <div className="mc-provider-summary-actions">
+            {probeNode}
             <button
               type="button"
               className="mc-btn mc-btn-sm mc-btn-ghost"
@@ -3596,6 +3592,23 @@ export function ModelConfigWorkspace({
     );
   };
 
+  const renderProvider = (revision: ModelProviderRevisionDto) => {
+    if (editingKey === revision.configuration.providerKey && editDraft !== undefined) {
+      return (
+        <article
+          key={revision.configuration.providerKey}
+          className={`mc-provider-card is-expanded${Object.keys(editDraft.errors).length > 0 ? " has-card-error" : ""}`}
+        >
+          {renderEditorForm(editDraft, "edit", { savedRevision: revision })}
+        </article>
+      );
+    }
+    return renderCollapsedProvider(revision);
+  };
+  const defaultProvider = providers.find(
+    (item) => item.configuration.providerKey === activeModel?.configuration.providerKey,
+  );
+  const otherProviders = providers.filter((item) => item !== defaultProvider);
   return (
     <div className="models-stage" ref={stageRef}>
       <header className="mc-page-head">
@@ -3663,7 +3676,7 @@ export function ModelConfigWorkspace({
           <div className="mc-default-model-meta">
             <strong>
               <span>平台默认模型</span>
-              <span className="mc-tag mc-tag-success">即选即生效</span>
+              <span className="mc-tag mc-tag-muted">即选即生效</span>
             </strong>
             <small className="mc-tnum">
               新任务生效，进行中任务保持原模型 · 共 {providers.length} 个供应商、
@@ -3756,19 +3769,14 @@ export function ModelConfigWorkspace({
             {renderEditorForm(firstRunDraft, "edit", { firstRun: true })}
           </article>
         ) : (
-          providers.map((revision) => {
-            if (editingKey === revision.configuration.providerKey && editDraft !== undefined) {
-              return (
-                <article
-                  key={revision.configuration.providerKey}
-                  className={`mc-provider-card is-expanded${Object.keys(editDraft.errors).length > 0 ? " has-card-error" : ""}`}
-                >
-                  {renderEditorForm(editDraft, "edit", { savedRevision: revision })}
-                </article>
-              );
-            }
-            return renderCollapsedProvider(revision);
-          })
+          <>
+            {defaultProvider && renderProvider(defaultProvider)}
+            {otherProviders.length > 0 && (
+              <section className="mc-other-providers" aria-label="其他供应商">
+                {otherProviders.map(renderProvider)}
+              </section>
+            )}
+          </>
         )}
 
         {adding && renderAddCard()}

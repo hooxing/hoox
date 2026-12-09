@@ -11,6 +11,7 @@ import {
   type ProviderStreams,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { redactProbeMessage } from "@hoox/process-runtime";
 import type { ModelProviderProtocol } from "@hoox/protocol";
 import {
   isOfficialDeepSeekV4FlashModel,
@@ -23,12 +24,6 @@ const ANTHROPIC_API_VERSION = "2023-06-01";
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 const DISCOVER_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
-
-export type ProbeMessageRedactor = (
-  text: string,
-  secret?: string,
-  maxCodePoints?: number,
-) => string;
 
 /** 仅承载已脱敏、可安全返回给管理员或日志的协议探测错误。 */
 export class ModelProtocolProbeError extends Error {
@@ -144,7 +139,6 @@ export interface ProbeModelProviderInput {
   }[];
   readonly timeoutMs?: number;
   readonly fetcher?: typeof fetch;
-  readonly redact?: ProbeMessageRedactor;
 }
 
 export interface DiscoverProviderModelsInput {
@@ -154,7 +148,6 @@ export interface DiscoverProviderModelsInput {
   readonly providerKey?: string;
   readonly timeoutMs?: number;
   readonly fetcher?: typeof fetch;
-  readonly redact?: ProbeMessageRedactor;
 }
 
 interface BuiltinModelMetadataIndex {
@@ -1004,7 +997,6 @@ export async function probeModelProvider(input: ProbeModelProviderInput): Promis
   }
   const protocol = configuredModel.protocol ?? input.protocol;
   const timeoutMs = input.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const redact = input.redact ?? fallbackRedact;
   const result = await invokeProtocolSingleTurn({
     protocol,
     baseUrl: input.baseUrl,
@@ -1025,13 +1017,13 @@ export async function probeModelProvider(input: ProbeModelProviderInput): Promis
       return;
     case "transport_error":
       throw new ModelProtocolProbeError(
-        formatProtocolTransportError("模型", result.error, timeoutMs, input.apiKey, redact),
+        formatProtocolTransportError("模型", result.error, timeoutMs, input.apiKey),
       );
     case "http_error": {
-      const snippet = extractSanitizedErrorSnippet(result.rawBody, input.apiKey, redact);
+      const snippet = extractSanitizedErrorSnippet(result.rawBody, input.apiKey);
       const summary = formatProtocolHttpStatus(result.status, input.defaultModelId);
       throw new ModelProtocolProbeError(
-        redact(
+        redactProbeMessage(
           snippet === undefined
             ? `模型连接测试失败：${summary}`
             : `模型连接测试失败：${summary}：${snippet}`,
@@ -1056,7 +1048,6 @@ export async function discoverProviderModels(
   input: DiscoverProviderModelsInput,
 ): Promise<readonly DiscoveredProtocolModel[]> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const redact = input.redact ?? fallbackRedact;
   const fetcher = input.fetcher ?? fetch;
   const normalizedBase = resolveProtocolBaseUrl(input.protocol, input.baseUrl);
   const builtinHeaders = lookupBuiltinHeaders(input.providerKey, undefined, input.protocol);
@@ -1091,16 +1082,16 @@ export async function discoverProviderModels(
     });
   } catch (error) {
     throw new ModelProtocolProbeError(
-      formatProtocolTransportError("获取可用模型", error, timeoutMs, input.apiKey, redact),
+      formatProtocolTransportError("获取可用模型", error, timeoutMs, input.apiKey),
     );
   }
 
   if (!response.ok) {
     const rawError = await readTruncatedText(response, 8 * 1024, true);
-    const snippet = extractSanitizedErrorSnippet(rawError, input.apiKey, redact);
+    const snippet = extractSanitizedErrorSnippet(rawError, input.apiKey);
     const summary = formatProtocolHttpStatus(response.status);
     throw new ModelProtocolProbeError(
-      redact(
+      redactProbeMessage(
         snippet === undefined
           ? `获取可用模型失败：${summary}`
           : `获取可用模型失败：${summary}：${snippet}`,
@@ -1318,7 +1309,6 @@ export function formatProtocolTransportError(
   error: unknown,
   timeoutMs: number,
   apiKey: string,
-  redact: ProbeMessageRedactor = fallbackRedact,
 ): string {
   const prefix = label === "获取可用模型" ? "获取可用模型失败" : `${label}连接测试失败`;
   const err = error instanceof Error ? error : undefined;
@@ -1360,7 +1350,7 @@ export function formatProtocolTransportError(
   ) {
     return `${prefix}：TLS 证书校验失败（${code}）`;
   }
-  const safeCode = code === undefined ? "" : redact(code, apiKey, 48);
+  const safeCode = code === undefined ? "" : redactProbeMessage(code, apiKey, 48);
   return safeCode === ""
     ? `${prefix}：无法连接目标服务`
     : `${prefix}：无法连接目标服务（${safeCode}）`;
@@ -1436,11 +1426,7 @@ export function ambiguousJsonFields(source: string): Set<string> {
   return ambiguous;
 }
 
-function extractSanitizedErrorSnippet(
-  raw: string,
-  apiKey: string,
-  redact: ProbeMessageRedactor,
-): string | undefined {
+function extractSanitizedErrorSnippet(raw: string, apiKey: string): string | undefined {
   const trimmed = raw.trim();
   if (trimmed === "") return undefined;
   let extracted: string | undefined;
@@ -1452,7 +1438,7 @@ function extractSanitizedErrorSnippet(
     }
   }
   if (extracted === undefined) return undefined;
-  const sanitized = redact(extracted, apiKey, 160);
+  const sanitized = redactProbeMessage(extracted, apiKey, 160);
   return sanitized === "" ? undefined : sanitized;
 }
 
@@ -1552,25 +1538,6 @@ function boundedPositiveInt(value: unknown, maximum: number): number | undefined
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= maximum
     ? value
     : undefined;
-}
-
-function fallbackRedact(text: string, secret?: string, maxCodePoints = 240): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: 剥离上游返回的不可见控制字符。
-  let cleaned = text.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
-  if (cleaned === "") return "";
-  if (secret !== undefined && secret.trim().length >= 4) {
-    cleaned = cleaned.replaceAll(secret, "[已隐藏]").replaceAll(secret.trim(), "[已隐藏]");
-  }
-  cleaned = cleaned
-    .replace(/\b(Bearer|Token)\s+\S+/giu, "$1 [已隐藏]")
-    .replace(/\b(?:sk|rk|pk)[._-][A-Za-z0-9.*_-]{6,}\b/giu, "[已隐藏]")
-    .replace(/\bAIza[A-Za-z0-9_-]{16,}\b/gu, "[已隐藏]")
-    .replace(/\s+/gu, " ")
-    .trim();
-  const points = Array.from(cleaned);
-  return points.length <= maxCodePoints
-    ? cleaned
-    : `${points.slice(0, Math.max(1, maxCodePoints - 1)).join("")}…`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

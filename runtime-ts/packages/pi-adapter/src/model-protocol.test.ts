@@ -1018,12 +1018,13 @@ describe("多协议 Pi Provider 与流式/工具/推理/图片回归", () => {
 
 describe("统一单轮探活、模型发现、标题调用器与 wire trace 端点匹配", () => {
   it("probeModelProvider / discoverProviderModels / titleInvoker 覆盖四种协议与错误脱敏", async () => {
-    const secret = "sk-live-secret-canary-987654";
+    const secret = "placeholder-model-probe-key";
+    const encoded = Buffer.from(secret).toString("base64");
     await withMockServer(
       (request, _raw, response) => {
         if (request.path === "/err/v1/messages") {
           response.writeHead(401, { "content-type": "application/json" });
-          response.end(JSON.stringify({ error: { message: `bad key ${secret}` } }));
+          response.end(JSON.stringify({ error: { message: `bad key ${secret} ${encoded}` } }));
           return;
         }
         if (request.path === "/big/v1/chat/completions") {
@@ -1171,7 +1172,8 @@ describe("统一单轮探活、模型发现、标题调用器与 wire trace 端�
           return (
             error instanceof ModelProtocolProbeError &&
             error.message.includes("HTTP 401") &&
-            !error.message.includes(secret)
+            !error.message.includes(secret) &&
+            !error.message.includes(encoded)
           );
         });
 

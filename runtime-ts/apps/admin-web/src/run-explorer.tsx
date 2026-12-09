@@ -1,6 +1,6 @@
 import { CopyOutlined, InfoCircleOutlined } from "@ant-design/icons";
 import { Button, Tooltip } from "antd";
-import { formatCalendarDate } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { projectInternalTrajectory } from "@hoox/trajectory";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -487,9 +487,7 @@ function RunRow({
         )}
       </td>
       <td>
-        <time title={formatDate(run.createdAt)} className="tnum">
-          {formatCalendarDate(run.createdAt)}
-        </time>
+        <PlatformDate value={run.createdAt} />
       </td>
       <td className="tnum">{formatDuration(run.durationMs)}</td>
       <td>

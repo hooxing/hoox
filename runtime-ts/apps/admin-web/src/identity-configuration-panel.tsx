@@ -1,10 +1,11 @@
+import { SafetyCertificateOutlined } from "@ant-design/icons";
+import { PageAction } from "./platform-page.js";
 import {
   CheckCircleFilled,
   KeyOutlined,
   LockOutlined,
   MailOutlined,
   MobileOutlined,
-  SafetyCertificateOutlined,
   UserAddOutlined,
 } from "@ant-design/icons";
 import type {
@@ -82,14 +83,12 @@ function MethodCard({
   title,
   description,
   checked,
-  badge,
   onChange,
 }: {
   readonly icon: ReactNode;
   readonly title: string;
   readonly description: string;
   readonly checked: boolean;
-  readonly badge: string;
   readonly onChange: (checked: boolean) => void;
 }) {
   return (
@@ -98,7 +97,6 @@ function MethodCard({
       <span className="identity-method-copy">
         <span>
           <strong>{title}</strong>
-          <small>{badge}</small>
         </span>
         <p>{description}</p>
       </span>
@@ -184,7 +182,6 @@ export function IdentityConfigurationPanel({
     );
   };
   const enabledProviders = providers.filter((provider) => provider.enabled).length;
-  const enabledMethods = Number(emailPasswordEnabled) + Number(phoneEnabled) + enabledProviders;
   const invalidEnabledProvider = providers.some(
     (provider) =>
       provider.enabled &&
@@ -236,37 +233,22 @@ export function IdentityConfigurationPanel({
   };
 
   return (
-    <form className="identity-console" onSubmit={submit}>
-      <section className="identity-hero">
-        <div className="identity-hero-heading">
-          <span className="identity-hero-icon" aria-hidden="true">
-            <SafetyCertificateOutlined />
-          </span>
-          <div>
-            <span className="eyebrow">Identity access</span>
-            <h2>登录入口控制</h2>
-            <p>集中管理用户如何进入 Hoox。保存后立即生效，密钥只保存在服务端。</p>
-          </div>
-        </div>
-        <fieldset className="identity-hero-status">
-          <legend className="visually-hidden">当前身份配置摘要</legend>
-          <span>
-            <strong>{enabledMethods}</strong>
-            <small>已启用方式</small>
-          </span>
-          <span>
-            <strong>{registrationEnabled ? "开放" : "关闭"}</strong>
-            <small>新用户注册</small>
-          </span>
-        </fieldset>
-      </section>
-
+    <form id="identity-settings-form" className="identity-console" onSubmit={submit}>
+      <PageAction>
+        <button
+          form="identity-settings-form"
+          type="submit"
+          className="primary-button"
+          disabled={saveDisabled}
+        >
+          {busy ? "正在保存…" : "保存并立即生效"}
+        </button>
+      </PageAction>
       <section className="identity-section" aria-labelledby="identity-basic-title">
         <div className="identity-section-heading">
-          <span className="identity-section-index">01</span>
           <div>
-            <h3 id="identity-basic-title">基础访问策略</h3>
-            <p>控制第一方登录入口和新账号创建范围。</p>
+            <h3 id="identity-basic-title">登录与注册</h3>
+            <p>设置用户登录与注册方式。密钥只保存在服务端。</p>
           </div>
         </div>
         <div className="identity-method-grid">
@@ -275,7 +257,6 @@ export function IdentityConfigurationPanel({
             title="邮箱密码"
             description="允许用户使用已验证邮箱和密码完成登录。"
             checked={emailPasswordEnabled}
-            badge="第一方认证"
             onChange={setEmailPasswordEnabled}
           />
           <MethodCard
@@ -283,7 +264,6 @@ export function IdentityConfigurationPanel({
             title="邮箱验证码"
             description="注册及未验证账号登录时，必须通过发信邮箱发送的一次性验证码。"
             checked={emailVerificationEnabled}
-            badge="账号所有权"
             onChange={setEmailVerificationEnabled}
           />
           <MethodCard
@@ -291,7 +271,6 @@ export function IdentityConfigurationPanel({
             title="开放注册"
             description="关闭后仅允许已有账号登录，不再创建新用户。"
             checked={registrationEnabled}
-            badge="全局策略"
             onChange={setRegistrationEnabled}
           />
           <MethodCard
@@ -299,7 +278,6 @@ export function IdentityConfigurationPanel({
             title="手机验证码"
             description="通过受控短信 Webhook 发送一次性验证码。"
             checked={phoneEnabled}
-            badge="短信通道"
             onChange={setPhoneEnabled}
           />
         </div>
@@ -334,76 +312,79 @@ export function IdentityConfigurationPanel({
               {value.emailVerificationEnabled ? "已开启" : "已关闭"}
             </span>
           </div>
-          <div className="identity-field-grid identity-mail-field-grid">
-            <label>
-              <span>发件人名称</span>
-              <input
-                value={emailFromName}
-                placeholder="Hoox"
-                onChange={(event) => setEmailFromName(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>发件人邮箱</span>
-              <input
-                type="email"
-                value={emailFromAddress}
-                placeholder="no-reply@example.com"
-                onChange={(event) => setEmailFromAddress(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>SMTP 主机</span>
-              <input
-                value={smtpHost}
-                placeholder="smtp.example.com"
-                onChange={(event) => setSmtpHost(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>SMTP 端口</span>
-              <input
-                type="number"
-                min="1"
-                max="65535"
-                value={smtpPort}
-                onChange={(event) => setSmtpPort(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>SMTP 安全模式</span>
-              <select
-                value={smtpSecure ? "tls" : "starttls"}
-                onChange={(event) => setSmtpSecure(event.target.value === "tls")}
-              >
-                <option value="tls">隐式 TLS（常用端口 465）</option>
-                <option value="starttls">STARTTLS（常用端口 587）</option>
-              </select>
-            </label>
-            <label>
-              <span>SMTP 用户名</span>
-              <input
-                value={smtpUsername}
-                placeholder="no-reply@example.com"
-                onChange={(event) => setSmtpUsername(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>SMTP 密码或授权码</span>
-              <span className="identity-secret-field">
-                <LockOutlined />
+          <details open={highlightMailSettings || undefined}>
+            <summary>配置发信邮箱</summary>
+            <div className="identity-field-grid identity-mail-field-grid">
+              <label>
+                <span>发件人名称</span>
                 <input
-                  type="password"
-                  value={smtpPassword}
-                  placeholder={
-                    value.smtpPasswordConfigured ? "已配置 · 留空保持不变" : "输入密码或授权码"
-                  }
-                  onChange={(event) => setSmtpPassword(event.target.value)}
+                  value={emailFromName}
+                  placeholder="Hoox"
+                  onChange={(event) => setEmailFromName(event.target.value)}
                 />
-              </span>
-              <small>密码使用现有身份根密钥加密保存，不会在页面回显。</small>
-            </label>
-          </div>
+              </label>
+              <label>
+                <span>发件人邮箱</span>
+                <input
+                  type="email"
+                  value={emailFromAddress}
+                  placeholder="no-reply@example.com"
+                  onChange={(event) => setEmailFromAddress(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>SMTP 主机</span>
+                <input
+                  value={smtpHost}
+                  placeholder="smtp.example.com"
+                  onChange={(event) => setSmtpHost(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>SMTP 端口</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="65535"
+                  value={smtpPort}
+                  onChange={(event) => setSmtpPort(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>SMTP 安全模式</span>
+                <select
+                  value={smtpSecure ? "tls" : "starttls"}
+                  onChange={(event) => setSmtpSecure(event.target.value === "tls")}
+                >
+                  <option value="tls">隐式 TLS（常用端口 465）</option>
+                  <option value="starttls">STARTTLS（常用端口 587）</option>
+                </select>
+              </label>
+              <label>
+                <span>SMTP 用户名</span>
+                <input
+                  value={smtpUsername}
+                  placeholder="no-reply@example.com"
+                  onChange={(event) => setSmtpUsername(event.target.value)}
+                />
+              </label>
+              <label>
+                <span>SMTP 密码或授权码</span>
+                <span className="identity-secret-field">
+                  <LockOutlined />
+                  <input
+                    type="password"
+                    value={smtpPassword}
+                    placeholder={
+                      value.smtpPasswordConfigured ? "已配置 · 留空保持不变" : "输入密码或授权码"
+                    }
+                    onChange={(event) => setSmtpPassword(event.target.value)}
+                  />
+                </span>
+                <small>密码使用现有身份根密钥加密保存，不会在页面回显。</small>
+              </label>
+            </div>
+          </details>
         </div>
         <div className={`identity-sms-settings${phoneEnabled ? " active" : ""}`}>
           <div className="identity-inline-heading">
@@ -422,122 +403,114 @@ export function IdentityConfigurationPanel({
               {value.phoneEnabled ? "已开启" : "已关闭"}
             </span>
           </div>
-          <div className="identity-field-grid">
-            <label>
-              <span>Webhook URL</span>
-              <input
-                type="url"
-                value={smsWebhookUrl}
-                placeholder="https://sms.example.com/otp"
-                onChange={(event) => setSmsWebhookUrl(event.target.value)}
-              />
-              <small>仅允许 HTTPS 服务地址。</small>
-            </label>
-            <label>
-              <span>Webhook 密钥</span>
-              <span className="identity-secret-field">
-                <LockOutlined />
+          <details>
+            <summary>配置短信服务</summary>
+            <div className="identity-field-grid">
+              <label>
+                <span>Webhook URL</span>
                 <input
-                  type="password"
-                  value={smsWebhookSecret}
-                  placeholder={
-                    value.smsWebhookSecretConfigured ? "已配置 · 留空保持不变" : "输入服务密钥"
-                  }
-                  onChange={(event) => setSmsWebhookSecret(event.target.value)}
+                  type="url"
+                  value={smsWebhookUrl}
+                  placeholder="https://sms.example.com/otp"
+                  onChange={(event) => setSmsWebhookUrl(event.target.value)}
                 />
-              </span>
-              <small>保存后加密写入，页面不会再次回显。</small>
-            </label>
-          </div>
+                <small>仅允许 HTTPS 服务地址。</small>
+              </label>
+              <label>
+                <span>Webhook 密钥</span>
+                <span className="identity-secret-field">
+                  <LockOutlined />
+                  <input
+                    type="password"
+                    value={smsWebhookSecret}
+                    placeholder={
+                      value.smsWebhookSecretConfigured ? "已配置 · 留空保持不变" : "输入服务密钥"
+                    }
+                    onChange={(event) => setSmsWebhookSecret(event.target.value)}
+                  />
+                </span>
+                <small>保存后加密写入，页面不会再次回显。</small>
+              </label>
+            </div>
+          </details>
         </div>
       </section>
 
       <section className="identity-section" aria-labelledby="identity-provider-title">
         <div className="identity-section-heading">
-          <span className="identity-section-index">02</span>
           <div>
-            <h3 id="identity-provider-title">第三方身份源</h3>
+            <h3 id="identity-provider-title">第三方登录</h3>
             <p>为不同用户群配置 OAuth 登录；启用项必须具备 Client ID 和 Secret。</p>
           </div>
           <span className="identity-provider-count">{enabledProviders} / 4 已启用</span>
         </div>
-        <div className="identity-provider-grid">
-          {providers.map((provider) => {
-            const metadata = providerMetadata[provider.key];
-            const ready =
-              provider.clientId.trim() !== "" &&
-              (provider.secretConfigured || provider.clientSecret.trim() !== "");
-            return (
-              <article
-                key={provider.key}
-                className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
-                data-provider={provider.key}
-              >
-                <div className="identity-provider-heading">
-                  <span className={`identity-provider-glyph ${metadata.tone}`}>
-                    {metadata.glyph}
-                  </span>
-                  <span>
-                    <strong>{metadata.name}</strong>
-                    <small>{metadata.description}</small>
-                  </span>
-                  <Toggle
-                    checked={provider.enabled}
-                    label={`${provider.enabled ? "关闭" : "开启"}${metadata.name} 登录`}
-                    onChange={(enabled) => updateProvider(provider.key, { enabled })}
-                  />
-                </div>
-                <div className="identity-provider-fields">
-                  <label>
-                    <span>Client ID</span>
-                    <input
-                      value={provider.clientId}
-                      placeholder={`${metadata.name} Client ID`}
-                      onChange={(event) =>
-                        updateProvider(provider.key, { clientId: event.target.value })
-                      }
+        <details>
+          <summary>配置登录服务商</summary>
+          <div className="identity-provider-grid">
+            {providers.map((provider) => {
+              const metadata = providerMetadata[provider.key];
+              const ready =
+                provider.clientId.trim() !== "" &&
+                (provider.secretConfigured || provider.clientSecret.trim() !== "");
+              return (
+                <article
+                  key={provider.key}
+                  className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
+                  data-provider={provider.key}
+                >
+                  <div className="identity-provider-heading">
+                    <span className={`identity-provider-glyph ${metadata.tone}`}>
+                      {metadata.glyph}
+                    </span>
+                    <span>
+                      <strong>{metadata.name}</strong>
+                      <small>{metadata.description}</small>
+                    </span>
+                    <Toggle
+                      checked={provider.enabled}
+                      label={`${provider.enabled ? "关闭" : "开启"}${metadata.name} 登录`}
+                      onChange={(enabled) => updateProvider(provider.key, { enabled })}
                     />
-                  </label>
-                  <label>
-                    <span>Client Secret</span>
-                    <span className="identity-secret-field">
-                      <KeyOutlined />
+                  </div>
+                  <div className="identity-provider-fields">
+                    <label>
+                      <span>Client ID</span>
                       <input
-                        type="password"
-                        value={provider.clientSecret}
-                        placeholder={
-                          provider.secretConfigured ? "已配置 · 留空保持不变" : "输入 Client Secret"
-                        }
+                        value={provider.clientId}
+                        placeholder={`${metadata.name} Client ID`}
                         onChange={(event) =>
-                          updateProvider(provider.key, { clientSecret: event.target.value })
+                          updateProvider(provider.key, { clientId: event.target.value })
                         }
                       />
-                    </span>
-                  </label>
-                </div>
-                <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
-                  {ready && <CheckCircleFilled />}
-                  {ready ? "凭据完整，可以启用" : "填写 Client ID 和 Secret 后方可启用"}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="identity-publish-bar" aria-labelledby="identity-publish-title">
-        <div>
-          <span className="identity-publish-icon">
-            <SafetyCertificateOutlined />
-          </span>
-          <span>
-            <strong id="identity-publish-title">保存登录设置</strong>
-            <small>保存后立即生效，操作记录会自动保存。</small>
-          </span>
-        </div>
-        <button type="submit" className="identity-publish-button" disabled={saveDisabled}>
-          {busy ? "正在保存…" : "保存并立即生效"}
-        </button>
+                    </label>
+                    <label>
+                      <span>Client Secret</span>
+                      <span className="identity-secret-field">
+                        <KeyOutlined />
+                        <input
+                          type="password"
+                          value={provider.clientSecret}
+                          placeholder={
+                            provider.secretConfigured
+                              ? "已配置 · 留空保持不变"
+                              : "输入 Client Secret"
+                          }
+                          onChange={(event) =>
+                            updateProvider(provider.key, { clientSecret: event.target.value })
+                          }
+                        />
+                      </span>
+                    </label>
+                  </div>
+                  <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
+                    {ready && <CheckCircleFilled />}
+                    {ready ? "凭据完整，可以启用" : "填写 Client ID 和 Secret 后方可启用"}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </details>
       </section>
     </form>
   );

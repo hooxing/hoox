@@ -29,6 +29,15 @@ async function click(root: ParentNode, name: string) {
   act(() => button(root, name).click());
   await settle();
 }
+async function rowAction(root: ParentNode, label: string) {
+  await click(root, "⋯");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (el) => el.textContent === label,
+  );
+  if (!item) throw new Error(`未找到行操作：${label}`);
+  act(() => item.click());
+  await settle();
+}
 const tenantItems = [
   { tenantId: "tenant_b", displayName: "团队空间", kind: "team", isDefault: false },
   { tenantId: "tenant_a", displayName: "admin@example.invalid", kind: "personal", isDefault: true },
@@ -36,6 +45,7 @@ const tenantItems = [
   { tenantId: "tenant_second", displayName: "第二空间", kind: "team", isDefault: false },
 ];
 async function tenant(root: ParentNode, id: string) {
+  await settle();
   const combo = root.querySelector<HTMLInputElement>('[role="combobox"]');
   if (!combo) throw new Error("缺少空间选择器");
   act(() => {
@@ -49,6 +59,11 @@ async function tenant(root: ParentNode, id: string) {
   if (!option) throw new Error(`未找到空间：${id}`);
   act(() => option.click());
   await settle();
+  const createButton = root.querySelector<HTMLButtonElement>(".admin-page-head button");
+  if (createButton?.getAttribute("aria-expanded") === "false") {
+    act(() => createButton.click());
+    await settle();
+  }
 }
 
 describe("后台接入页面", () => {
@@ -144,9 +159,9 @@ describe("后台接入页面", () => {
     await click(root, "已保存，关闭");
     await click(root, "刷新列表");
     expect(root.textContent?.includes(token)).toBe(false);
-    await click(root, "轮换");
+    await rowAction(root, "轮换");
     expect(root.textContent?.includes(rotated)).toBe(true);
-    await click(root, "吊销");
+    await rowAction(root, "吊销");
     expect(root.textContent).toContain("已吊销");
     expect(root.textContent?.includes(rotated)).toBe(false);
     expect(
@@ -200,11 +215,11 @@ describe("后台接入页面", () => {
     await click(root, "已保存，关闭");
     await click(root, "刷新列表");
     expect(root.textContent?.includes(secret)).toBe(false);
-    await click(root, "轮换密钥");
+    await rowAction(root, "轮换密钥");
     expect(root.textContent).toContain("webhook-rotated-placeholder");
-    await click(root, "停用");
+    await rowAction(root, "停用");
     expect(root.textContent).toContain("disabled_by_owner");
-    await click(root, "删除");
+    await rowAction(root, "删除");
     expect(root.textContent).toContain("暂无 Webhook");
     expect(
       fetcher.mock.calls.every(

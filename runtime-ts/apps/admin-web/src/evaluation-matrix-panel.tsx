@@ -28,7 +28,7 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
-import { formatCalendarDate, formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 
 const MAX_MATRIX_COLUMNS = 6;
 
@@ -402,8 +402,8 @@ export function EvaluationMatrixPanel({
                           </span>
                         </Space>
                       </td>
-                      <td title={formatTimestamp(batch.createdAt)}>
-                        {formatCalendarDate(batch.createdAt)}
+                      <td>
+                        <PlatformDate value={batch.createdAt} />
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
@@ -633,9 +633,7 @@ export function EvaluationMatrixPanel({
                           </dl>
                           <div className="eval-col-phase2-slot">
                             <span>执行时间</span>
-                            <span title={formatTimestamp(col.createdAt)}>
-                              {formatCalendarDate(col.createdAt)}
-                            </span>
+                            <PlatformDate value={col.createdAt} />
                           </div>
                         </details>
                       </th>

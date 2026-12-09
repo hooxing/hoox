@@ -9,7 +9,7 @@ import { Button, Spin, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
-import { formatCalendarDate, formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
 
 const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
@@ -448,10 +448,7 @@ export function AdminStartPage({
                             : isPublished
                               ? "可通过 API Key 调用"
                               : "发布后可绑定用户端或供 API 调用"}{" "}
-                          · 更新于{" "}
-                          <time title={formatTimestamp(definition.updatedAt)}>
-                            {formatCalendarDate(definition.updatedAt)}
-                          </time>
+                          · 更新于 <PlatformDate value={definition.updatedAt} />
                         </div>
                       </div>
                     </div>

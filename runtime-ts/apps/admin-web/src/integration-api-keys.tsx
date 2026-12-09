@@ -1,5 +1,7 @@
+import { PlatformDate } from "./platform-page.js";
+import type { ReactNode } from "react";
 import type { CreateApiKeyRequest } from "@hoox/protocol";
-import { Alert, Button, Card, Checkbox, Input, Space, Tag } from "antd";
+import { Alert, Button, Dropdown, Checkbox, Input, Tag } from "antd";
 import { useCallback, useId, useState } from "react";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
 import { IntegrationSecret, IntegrationTenant, useIntegrationItems } from "./integration-shared.js";
@@ -23,12 +25,24 @@ export function IntegrationApiKeysPage({
 }) {
   return (
     <IntegrationTenant title="API Key" api={api}>
-      {(tenant) => <KeyEditor api={api} tenant={tenant} />}
+      {(tenant, toolbar, creating) => (
+        <KeyEditor api={api} tenant={tenant} toolbar={toolbar} creating={creating} />
+      )}
     </IntegrationTenant>
   );
 }
 
-function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly tenant: string }) {
+function KeyEditor({
+  api,
+  tenant,
+  toolbar,
+  creating,
+}: {
+  readonly api: IntegrationApi;
+  readonly tenant: string;
+  readonly toolbar: ReactNode;
+  readonly creating: boolean;
+}) {
   const load = useCallback(() => api.listKeys(tenant), [api, tenant]);
   const formId = useId();
   const state = useIntegrationItems(load);
@@ -40,10 +54,10 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
     "runs:read",
   ]);
   return (
-    <div className="agent-page">
+    <div className="integration-editor">
       {state.error && <Alert type="error" title={state.error} />}
       {state.secret && <IntegrationSecret value={state.secret} dismiss={state.dismissSecret} />}
-      <Card title="创建 API Key">
+      <section hidden={!creating} className="admin-card credential-create">
         <form
           className="agent-fields"
           onSubmit={(event) => {
@@ -132,65 +146,98 @@ function KeyEditor({ api, tenant }: { readonly api: IntegrationApi; readonly ten
             创建 API Key
           </Button>
         </form>
-      </Card>
-      <Card
-        title="API Key 列表"
-        extra={
-          <Button disabled={state.busy} onClick={() => void state.refresh()}>
+      </section>
+      <section className="admin-card credential-list">
+        <div className="credential-toolbar">
+          {toolbar}
+          <Button onClick={() => void state.refresh()} disabled={state.busy}>
             刷新列表
           </Button>
-        }
-      >
-        <p>
-          轮换立即使旧 Key 失效，保留集成身份、作用域与到期时间；吊销同时撤销集成身份的 Membership。
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>前缀</th>
+                <th>权限范围</th>
+                <th>最近使用</th>
+                <th>有效期至</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.items.map((key) => (
+                <tr key={key.id}>
+                  <td>
+                    <strong>{key.name}</strong>
+                    {key.note && <small>{key.note}</small>}
+                    <small>
+                      创建于 <PlatformDate value={key.createdAt} />
+                    </small>
+                  </td>
+                  <td>
+                    <code>{key.prefix}…</code>
+                  </td>
+                  <td>{key.scopes.join("、")}</td>
+                  <td>
+                    <PlatformDate value={key.lastUsedAt} empty="尚未使用" />
+                  </td>
+                  <td>
+                    <PlatformDate value={key.expiresAt} empty="永不过期" />
+                  </td>
+                  <td>
+                    {key.revokedAt ? (
+                      <Tag>
+                        已吊销 · <PlatformDate value={key.revokedAt} />
+                      </Tag>
+                    ) : (
+                      <Dropdown
+                        trigger={["click"]}
+                        menu={{
+                          items: [
+                            {
+                              key: "rotate",
+                              label: "轮换",
+                              disabled:
+                                state.busy ||
+                                (key.expiresAt !== undefined &&
+                                  Date.parse(key.expiresAt) <= Date.now()),
+                              onClick: () =>
+                                void state.run(
+                                  async () => (await api.rotateKey(tenant, key.id)).token,
+                                ),
+                            },
+                            {
+                              key: "revoke",
+                              label: "吊销",
+                              danger: true,
+                              disabled: state.busy,
+                              onClick: () =>
+                                void state.run(async () => {
+                                  await api.revokeKey(tenant, key.id);
+                                  return undefined;
+                                }),
+                            },
+                          ],
+                        }}
+                      >
+                        <Button size="small" aria-label={key.name + "的更多操作"}>
+                          ⋯
+                        </Button>
+                      </Dropdown>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="credential-list-note">
+          轮换后旧密钥立即失效；吊销会同时撤销该身份的空间成员资格。
         </p>
-        {!state.items.length && <p>{state.busy ? "正在读取…" : "暂无 API Key。"}</p>}
-        <ul className="agent-row-list">
-          {state.items.map((key) => (
-            <li className="agent-row" key={key.id}>
-              <div className="agent-row-identity">
-                <strong>{key.name}</strong>
-                <code>{key.prefix}…</code>
-                <span>{key.note}</span>
-                <span>{key.scopes.join("、")}</span>
-                <span>
-                  创建：{key.createdAt} · 到期：{key.expiresAt ?? "永不过期"} · 最近使用：
-                  {key.lastUsedAt ?? "尚未使用"}
-                </span>
-              </div>
-              {key.revokedAt ? (
-                <Tag>已吊销：{key.revokedAt}</Tag>
-              ) : (
-                <Space>
-                  <Button
-                    disabled={
-                      state.busy ||
-                      (key.expiresAt !== undefined && Date.parse(key.expiresAt) <= Date.now())
-                    }
-                    onClick={() =>
-                      void state.run(async () => (await api.rotateKey(tenant, key.id)).token)
-                    }
-                  >
-                    轮换
-                  </Button>
-                  <Button
-                    danger
-                    disabled={state.busy}
-                    onClick={() =>
-                      void state.run(async () => {
-                        await api.revokeKey(tenant, key.id);
-                        return undefined;
-                      })
-                    }
-                  >
-                    吊销
-                  </Button>
-                </Space>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Card>
+        {!state.items.length && <p role="status">{state.busy ? "正在读取…" : "暂无 API Key。"}</p>}
+      </section>
     </div>
   );
 }

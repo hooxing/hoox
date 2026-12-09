@@ -92,7 +92,7 @@ describe("后台沙箱配置界面", () => {
     });
     act(() => element<HTMLInputElement>(container, 'input[aria-label="启用 CubeSandbox"]').click());
     const probe = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "测试连接",
+      (button) => button.textContent === "验证连接",
     );
     if (!probe) throw new Error("测试按钮缺失");
     await act(async () => probe.click());
@@ -207,7 +207,7 @@ describe("后台沙箱配置界面", () => {
       },
     });
     const probe = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent === "测试连接",
+      (button) => button.textContent === "验证连接",
     );
     if (!probe) throw new Error("测试按钮缺失");
     await act(async () => probe.click());

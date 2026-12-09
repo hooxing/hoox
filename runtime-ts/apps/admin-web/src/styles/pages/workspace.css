@@ -36,71 +36,12 @@
   width: fit-content;
   font-weight: 400;
 }
-.workspace-page :is(input, textarea)::placeholder {
+.workspace-page textarea::placeholder {
   color: var(--ink-subtle);
   opacity: 1;
 }
 .workspace-page :is(.ant-select-selection-placeholder, .ant-select-placeholder) {
   color: var(--ink-subtle);
-}
-.workspace-page details > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  cursor: pointer;
-  list-style: none;
-}
-.workspace-page details > summary::-webkit-details-marker {
-  display: none;
-}
-.workspace-page details > summary::after {
-  content: "";
-  display: inline-block;
-  flex: 0 0 auto;
-  margin-inline-start: auto;
-  margin-inline-end: 4px;
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg);
-}
-.workspace-page details[open] > summary::after {
-  transform: rotate(225deg);
-}
-.workspace-page input[type="number"] {
-  appearance: textfield;
-}
-.workspace-page input[type="number"]::-webkit-inner-spin-button {
-  appearance: none;
-}
-.workspace-page input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
-  appearance: none;
-  display: inline-grid;
-  place-content: center;
-  width: 16px;
-  height: 16px;
-  margin: 0 6px 0 0;
-  padding: 0;
-  vertical-align: middle;
-  border: 1px solid var(--border-control);
-  border-radius: 4px;
-  background: var(--surface-card);
-}
-.workspace-page input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-.workspace-page
-  input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked::after {
-  content: "";
-  width: 8px;
-  height: 4px;
-  border-left: 2px solid var(--color-on-primary);
-  border-bottom: 2px solid var(--color-on-primary);
-  transform: translateY(-1px) rotate(-45deg);
 }
 .workspace-page input[type="file"]::file-selector-button {
   border: 1px solid var(--border-control);

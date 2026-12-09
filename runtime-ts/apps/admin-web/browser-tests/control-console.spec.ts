@@ -35,7 +35,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
     {
       key: SESSION_KEY,
       value: JSON.stringify({
-        accessToken: "hoox_session_admin_demo",
+        accessToken: "hoox_session_local-placeholder",
         expiresAt: "2099-12-31T23:59:59.000Z",
       }),
     },
@@ -422,7 +422,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
 
   // 5. 运行设置（复用 fresh overview 与 modelProviders 缓存）
   await openPlatformMenu(page, "运行设置");
-  await expect(page.getByRole("heading", { name: "运行设置", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "运行设置", level: 1 })).toBeVisible();
   expect(counts.overview).toBe(4);
   expect(counts.modelProviders).toBe(2);
   await saveScreenshot(page, info, "06-settings.png");
@@ -434,7 +434,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
 
   // 6. 操作审计（验证上述模型测试后的新审计事件可见，且不触发 overview 请求）
   await openPlatformMenu(page, "操作审计");
-  await expect(page.getByRole("heading", { name: "控制面操作记录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "配置变更记录" })).toBeVisible();
   await expect(page.getByText("测试连接成功")).toBeVisible();
   expect(counts.audits).toBe(2);
   expect(counts.overview).toBe(5);
@@ -442,7 +442,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
 
   // 7. 数据运营（复用 fresh overview 缓存）
   await openPlatformMenu(page, "数据运营");
-  await expect(page.getByRole("heading", { name: "数据运营", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "数据运营", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "模型用量与吞吐" })).toBeVisible();
   expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "08-analytics.png");
@@ -456,7 +456,7 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
     {
       key: SESSION_KEY,
       value: JSON.stringify({
-        accessToken: "hoox_session_admin_demo",
+        accessToken: "hoox_session_local-placeholder",
         expiresAt: "2099-12-31T23:59:59.000Z",
       }),
     },

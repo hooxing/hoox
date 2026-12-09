@@ -1,3 +1,4 @@
+import { PageAction } from "./platform-page.js";
 import {
   DEFAULT_BRANDING,
   MAX_BRAND_LOGO_BYTES,
@@ -28,6 +29,7 @@ export function BrandingSettings({
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<BrandConfiguration>();
   const pending = useRef<SaveBrandingRequest | undefined>(undefined);
+  const logoInput = useRef<HTMLInputElement>(null);
   const linkIds = useRef<string[]>([]);
   useEffect(() => {
     let active = true;
@@ -113,11 +115,11 @@ export function BrandingSettings({
     }
   };
   return (
-    <section className="branding-settings" aria-label="品牌设置">
-      <h1>品牌设置</h1>
-      <p>整个平台共用一份品牌设置，不按空间区分。功能入口开关已统一收口至「功能」标签页。</p>
+    <section className="branding-settings admin-card" aria-label="品牌设置">
+      <h2>品牌设置</h2>
+      <p>产品名称、标志和主色适用于所有空间。</p>
       {message && <p role="status">{message}</p>}
-      <form onSubmit={(event) => void save(event)}>
+      <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
           <label>
             产品名
@@ -128,87 +130,105 @@ export function BrandingSettings({
               onChange={(event) => setDraft({ ...draft, productName: event.target.value })}
             />
           </label>
-          <label>
-            Logo（PNG / JPEG / WebP，最大 48 KiB）
+          <div className="brand-logo-setting">
+            <strong>产品标志</strong>
+            <div className="branding-actions">
+              <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt="当前 Logo" />
+              <button type="button" onClick={() => logoInput.current?.click()}>
+                更换 Logo
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setDraft({ ...draft, logoDataUrl: null })}
+              >
+                使用默认 Logo
+              </button>
+            </div>
             <input
+              hidden
               type="file"
+              aria-label="更换 Logo"
+              ref={logoInput}
               accept="image/png,image/jpeg,image/webp"
               onChange={(event) => void upload(event.target.files?.[0])}
             />
-          </label>
-          <button type="button" onClick={() => setDraft({ ...draft, logoDataUrl: null })}>
-            使用默认 Logo
-          </button>
+            <small>PNG、JPEG 或 WebP，最大 48 KiB。</small>
+          </div>
           <label>
             主题主色
             <input
               aria-label="主题主色"
-              placeholder="留空使用默认主色，如 #176b4d"
+              placeholder="留空使用默认主色"
               value={draft.primaryColor ?? ""}
               maxLength={7}
               onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
             />
+            <small>使用六位十六进制色值；留空使用默认主色。</small>
           </label>
-          <p>仅接受 #RRGGBB；按钮前景色自动选择黑或白，保证可读对比度。</p>
-          <h2>页脚链接（最多 5 个，仅 HTTPS / mailto）</h2>
-          {draft.footerLinks
-            .map((link, index) => ({ link, index, key: linkIds.current[index] }))
-            .map(({ link, index, key }) => (
-              <div className="branding-link-row" key={key}>
-                <label>
-                  链接文字 {index + 1}
-                  <input
-                    maxLength={60}
-                    value={link.text}
-                    onChange={(event) =>
+          <details>
+            <summary>页脚链接（最多 5 个，仅 HTTPS / mailto）</summary>
+            {draft.footerLinks
+              .map((link, index) => ({ link, index, key: linkIds.current[index] }))
+              .map(({ link, index, key }) => (
+                <div className="branding-link-row" key={key}>
+                  <label>
+                    链接文字 {index + 1}
+                    <input
+                      maxLength={60}
+                      value={link.text}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                            ordinal === index ? { ...entry, text: event.target.value } : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    链接地址 {index + 1}
+                    <input
+                      maxLength={2048}
+                      value={link.url}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                            ordinal === index ? { ...entry, url: event.target.value } : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      linkIds.current.splice(index, 1);
                       setDraft({
                         ...draft,
-                        footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                          ordinal === index ? { ...entry, text: event.target.value } : entry,
+                        footerLinks: draft.footerLinks.filter(
+                          (_entry, ordinal) => ordinal !== index,
                         ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  链接地址 {index + 1}
-                  <input
-                    maxLength={2048}
-                    value={link.url}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                          ordinal === index ? { ...entry, url: event.target.value } : entry,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    linkIds.current.splice(index, 1);
-                    setDraft({
-                      ...draft,
-                      footerLinks: draft.footerLinks.filter((_entry, ordinal) => ordinal !== index),
-                    });
-                  }}
-                >
-                  删除链接 {index + 1}
-                </button>
-              </div>
-            ))}
-          <button
-            type="button"
-            disabled={draft.footerLinks.length >= 5}
-            onClick={() => {
-              linkIds.current.push(crypto.randomUUID());
-              setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
-            }}
-          >
-            添加页脚链接
-          </button>
+                      });
+                    }}
+                  >
+                    删除链接 {index + 1}
+                  </button>
+                </div>
+              ))}
+            <button
+              type="button"
+              disabled={draft.footerLinks.length >= 5}
+              onClick={() => {
+                linkIds.current.push(crypto.randomUUID());
+                setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
+              }}
+            >
+              添加页脚链接
+            </button>
+          </details>
           <div className="branding-actions">
             <button type="button" onClick={validate}>
               预览
@@ -224,7 +244,16 @@ export function BrandingSettings({
             >
               恢复默认
             </button>
-            <button type="submit">{busy ? "正在保存…" : "保存品牌设置"}</button>
+            <PageAction>
+              <button
+                form="brand-settings-form"
+                disabled={busy || generation === undefined}
+                className="primary-button"
+                type="submit"
+              >
+                {busy ? "正在保存…" : "保存品牌设置"}
+              </button>
+            </PageAction>
           </div>
         </fieldset>
       </form>

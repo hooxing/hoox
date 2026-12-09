@@ -1813,8 +1813,18 @@ function AdminPlatform({
               />
             </Tooltip>
             <div className="platform-page-context">
-              {!agentDetail && (
-                <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
+              {location.pathname === "/overview" ? (
+                <nav className="platform-breadcrumb" aria-label="面包屑">
+                  <button type="button" onClick={() => navigate("/start")}>
+                    开始使用
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <strong>{pageTitle}</strong>
+                </nav>
+              ) : (
+                !agentDetail && (
+                  <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
+                )
               )}
               <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
             </div>

@@ -228,19 +228,48 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
         item.probeStatus === "healthy",
     ) === true;
   return (
-    <div className="sandbox-configuration">
-      <header className="control-page-header">
+    <div className="admin-page sandbox-configuration">
+      <header className="admin-page-head">
         <div>
           <h1>沙箱服务</h1>
-          <p>切换供应商、分配新实例并设置各供应商的默认模板与浏览器版模板策略。</p>
+          <p className="admin-head-meta">设置新实例的供应商、分配方式与模板。</p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void perform(async () => "配置已刷新。")}
-        >
-          刷新
-        </button>
+        <div className="admin-head-actions">
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => void perform(async () => "配置已刷新。")}
+          >
+            刷新
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={
+              !data ||
+              busy ||
+              targets.length === 0 ||
+              !targets.every(targetHealthy) ||
+              targets.some(
+                (target) =>
+                  !Number.isInteger(target.weight) || target.weight < 1 || target.weight > 1000,
+              )
+            }
+            onClick={() => {
+              if (!data) return;
+              void perform(async () => {
+                await api.publishSandboxRouting({
+                  expectedGeneration: data.generation,
+                  configuration: { mode, targets },
+                });
+                return "分配配置已生效，新建实例开始使用。";
+              });
+            }}
+          >
+            应用分配
+          </button>
+        </div>
       </header>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -272,7 +301,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                 </select>
               </label>
               <div className="table-scroll">
-                <table>
+                <table className="admin-table">
                   <thead>
                     <tr>
                       <th>参与分配</th>
@@ -320,7 +349,12 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                               }}
                             />
                           </td>
-                          <td>{provider.label}</td>
+                          <td>
+                            <strong>{provider.label}</strong>
+                            <small className="sandbox-browser-sub">
+                              {selected?.configuration.policy.templateId}
+                            </small>
+                          </td>
                           <td>
                             {selected ? (
                               <select
@@ -339,8 +373,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                               >
                                 {versions.map((version) => (
                                   <option key={version.revision} value={version.revision}>
-                                    版本 {version.revision} ·{" "}
-                                    {version.configuration.policy.templateId}
+                                    版本 {version.revision}
                                     {version.configuration.policy.browserTemplateId
                                       ? "（含浏览器）"
                                       : ""}
@@ -374,12 +407,14 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           <td>
                             {selected && (
                               <>
-                                <span>
+                                <span
+                                  className={`sandbox-browser-badge ${selected.probeStatus === "failed" ? "is-error" : "is-muted"}`}
+                                >
                                   {selected.probeStatus === "healthy"
                                     ? "通过"
                                     : selected.probeStatus === "failed"
                                       ? "失败"
-                                      : "未测试"}
+                                      : "待验证"}
                                 </span>
                                 <button
                                   type="button"
@@ -416,7 +451,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                     }, true)
                                   }
                                 >
-                                  测试连接
+                                  验证连接
                                 </button>
                               </>
                             )}
@@ -427,214 +462,189 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   </tbody>
                 </table>
               </div>
-              <p>
-                权重决定新实例的分配比例。例如 1:3 约为
-                25%:75%；运行中的会话不会迁移。测试会创建并释放临时实例；若配置了浏览器版模板，会同时校验内存
-                ≥ 2 GiB 与无界面 Chromium 可用性。
-              </p>
-              <button
-                type="button"
-                className="primary-button"
-                disabled={
-                  targets.length === 0 ||
-                  !targets.every(targetHealthy) ||
-                  targets.some(
-                    (target) =>
-                      !Number.isInteger(target.weight) || target.weight < 1 || target.weight > 1000,
-                  )
-                }
-                onClick={() =>
-                  void perform(async () => {
-                    await api.publishSandboxRouting({
-                      expectedGeneration: data.generation,
-                      configuration: { mode, targets },
-                    });
-                    return "分配配置已生效，新建实例开始使用。";
-                  })
-                }
-              >
-                应用分配
-              </button>
+              <p>分配只影响新实例；验证连接会创建并释放临时实例，同时检查浏览器模板。</p>
             </fieldset>
           </section>
           <section className="control-panel" aria-label="供应商运行策略">
-            <h2>供应商配置</h2>
-            <label>
-              供应商
-              <select
-                aria-label="编辑供应商"
-                value={providerKey}
-                disabled={busy}
-                onChange={(event) => setProviderKey(event.target.value as ProviderKey)}
-              >
-                {providers.map((provider) => (
-                  <option key={provider.key} value={provider.key}>
-                    {provider.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <form ref={formRef} key={profileFormKey} onSubmit={save}>
-              <fieldset disabled={busy}>
-                <div className="form-grid">
-                  <label>
-                    名称
-                    <input
-                      name="displayName"
-                      required
-                      maxLength={120}
-                      defaultValue={
-                        configured?.displayName ??
-                        providers.find((provider) => provider.key === providerKey)?.label
-                      }
-                    />
-                  </label>
-                  <label>
-                    {providerKey === "cube" ? "服务地址" : "服务域名"}
-                    <input
-                      name="endpoint"
-                      required
-                      maxLength={2048}
-                      defaultValue={configured?.endpoint ?? ""}
-                      placeholder={
-                        providerKey === "cube"
-                          ? "https://sandbox.example.test"
-                          : "sandbox.example.test"
-                      }
-                    />
-                  </label>
-                  <label>
-                    API Key
-                    <input
-                      name="apiKey"
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder={
-                        configured?.credentialConfigured ? "已配置，留空保留" : "输入供应商密钥"
-                      }
-                      required={providerKey !== "cube" && !configured?.credentialConfigured}
-                    />
-                  </label>
-                  <label>
-                    模板
-                    <input
-                      name="templateId"
-                      required
-                      maxLength={255}
-                      defaultValue={configured?.policy.templateId ?? ""}
-                      placeholder="例如 hoox-office-base"
-                    />
-                  </label>
-                  {fields.map(([name, label, min, max, fallback]) => (
-                    <label key={name}>
-                      {label}
-                      <input
-                        name={name}
-                        type="number"
-                        min={min}
-                        max={max}
-                        required
-                        defaultValue={configured?.policy[name] ?? fallback}
-                      />
-                    </label>
+            <details>
+              <summary>供应商配置</summary>
+              <label>
+                供应商
+                <select
+                  aria-label="编辑供应商"
+                  value={providerKey}
+                  disabled={busy}
+                  onChange={(event) => setProviderKey(event.target.value as ProviderKey)}
+                >
+                  {providers.map((provider) => (
+                    <option key={provider.key} value={provider.key}>
+                      {provider.label}
+                    </option>
                   ))}
-                  {providerKey === "cube" && (
-                    <>
-                      <label>
-                        代理主机（可选）
-                        <input
-                          name="proxyHost"
-                          maxLength={253}
-                          defaultValue={configured?.cubeProxy?.host ?? ""}
-                          placeholder="proxy.example.test"
-                        />
-                      </label>
-                      <label>
-                        代理端口
-                        <input
-                          name="proxyPort"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          defaultValue={configured?.cubeProxy?.port ?? 80}
-                        />
-                      </label>
-                      <label>
-                        代理协议
-                        <select
-                          name="proxyScheme"
-                          defaultValue={configured?.cubeProxy?.scheme ?? "http"}
-                        >
-                          <option value="http">HTTP</option>
-                          <option value="https">HTTPS</option>
-                        </select>
-                      </label>
-                    </>
-                  )}
-                  <label>
-                    任务结束后的空闲策略
-                    <select
-                      name="idleAction"
-                      defaultValue={configured?.policy.idleAction ?? "pause"}
-                    >
-                      <option value="pause">暂停，后续任务恢复</option>
-                      <option value="kill">销毁，后续任务重新创建</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="sandbox-browser-section">
-                  <div className="sandbox-browser-section-head">
-                    <div>
-                      <strong>浏览器版模板（可选）</strong>
-                      <p>
-                        启用浏览器能力的 Agent 将使用此模板运行 <code>agent-browser</code> 与无界面
-                        Chromium；若默认模板已自带浏览器，可直接复用默认模板 ID。
-                      </p>
-                    </div>
-                    <span className="sandbox-browser-requirement-pill">最低内存 ≥ 2 GiB</span>
-                  </div>
-                  <div className="sandbox-browser-input-row">
+                </select>
+              </label>
+              <form ref={formRef} key={profileFormKey} onSubmit={save}>
+                <fieldset disabled={busy}>
+                  <div className="form-grid">
                     <label>
-                      浏览器模板 ID
+                      名称
                       <input
-                        name="browserTemplateId"
-                        maxLength={255}
-                        defaultValue={configured?.policy.browserTemplateId ?? ""}
-                        onChange={(event) => setBrowserTemplateDraft(event.target.value)}
-                        placeholder="留空表示仅支持文档版；推荐填写 hoox-office-browser（≥ 2 GiB）"
+                        name="displayName"
+                        required
+                        maxLength={120}
+                        defaultValue={
+                          configured?.displayName ??
+                          providers.find((provider) => provider.key === providerKey)?.label
+                        }
                       />
                     </label>
-                    <div className="sandbox-browser-quick-actions">
-                      <button type="button" onClick={copyDefaultTemplateToBrowser}>
-                        复用默认模板
-                      </button>
-                      <button type="button" onClick={clearBrowserTemplate}>
-                        清空
-                      </button>
-                    </div>
+                    <label>
+                      {providerKey === "cube" ? "服务地址" : "服务域名"}
+                      <input
+                        name="endpoint"
+                        required
+                        maxLength={2048}
+                        defaultValue={configured?.endpoint ?? ""}
+                        placeholder={
+                          providerKey === "cube"
+                            ? "https://sandbox.example.test"
+                            : "sandbox.example.test"
+                        }
+                      />
+                    </label>
+                    <label>
+                      API Key
+                      <input
+                        name="apiKey"
+                        type="password"
+                        autoComplete="new-password"
+                        placeholder={
+                          configured?.credentialConfigured ? "已配置，留空保留" : "输入供应商密钥"
+                        }
+                        required={providerKey !== "cube" && !configured?.credentialConfigured}
+                      />
+                    </label>
+                    <label>
+                      模板
+                      <input
+                        name="templateId"
+                        required
+                        maxLength={255}
+                        defaultValue={configured?.policy.templateId ?? ""}
+                        placeholder="例如 hoox-office-base"
+                      />
+                    </label>
+                    {fields.map(([name, label, min, max, fallback]) => (
+                      <label key={name}>
+                        {label}
+                        <input
+                          name={name}
+                          type="number"
+                          min={min}
+                          max={max}
+                          required
+                          defaultValue={configured?.policy[name] ?? fallback}
+                        />
+                      </label>
+                    ))}
+                    {providerKey === "cube" && (
+                      <>
+                        <label>
+                          代理主机（可选）
+                          <input
+                            name="proxyHost"
+                            maxLength={253}
+                            defaultValue={configured?.cubeProxy?.host ?? ""}
+                            placeholder="proxy.example.test"
+                          />
+                        </label>
+                        <label>
+                          代理端口
+                          <input
+                            name="proxyPort"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            defaultValue={configured?.cubeProxy?.port ?? 80}
+                          />
+                        </label>
+                        <label>
+                          代理协议
+                          <select
+                            name="proxyScheme"
+                            defaultValue={configured?.cubeProxy?.scheme ?? "http"}
+                          >
+                            <option value="http">HTTP</option>
+                            <option value="https">HTTPS</option>
+                          </select>
+                        </label>
+                      </>
+                    )}
+                    <label>
+                      任务结束后的空闲策略
+                      <select
+                        name="idleAction"
+                        defaultValue={configured?.policy.idleAction ?? "pause"}
+                      >
+                        <option value="pause">暂停，后续任务恢复</option>
+                        <option value="kill">销毁，后续任务重新创建</option>
+                      </select>
+                    </label>
                   </div>
-                  {browserTemplateLooksDocOnly && (
-                    <p className="sandbox-browser-template-warning" role="note">
-                      当前填写的模板名「{browserTemplateDraft.trim()}」疑似文档版（
-                      <code>hoox-office-base</code>），不含浏览器；建议改为{" "}
-                      <code>hoox-office-browser</code> 或其他预装 <code>agent-browser</code>{" "}
-                      的浏览器版模板。
-                    </p>
-                  )}
-                  <ul className="sandbox-browser-checklist">
-                    <li>内存规格至少 2048 MiB（2 GiB），避免 Chromium 渲染 OOM</li>
-                    <li>镜像预装 agent-browser 与无界面 Chromium</li>
-                    <li>点击「测试连接」时会自动验证内存与真实浏览器启动</li>
-                  </ul>
-                </div>
-                <p>
-                  保存会生成新版本。已创建实例仍按原版本恢复和清理；修改后需重新测试并应用分配。
-                </p>
-                <button className="primary-button" type="submit">
-                  保存配置
-                </button>
-              </fieldset>
-            </form>
+                  <div className="sandbox-browser-section">
+                    <div className="sandbox-browser-section-head">
+                      <div>
+                        <strong>浏览器版模板（可选）</strong>
+                        <p>
+                          启用浏览器能力的 Agent 将使用此模板运行 <code>agent-browser</code>{" "}
+                          与无界面 Chromium；若默认模板已自带浏览器，可直接复用默认模板 ID。
+                        </p>
+                      </div>
+                      <span className="sandbox-browser-requirement-pill">最低内存 ≥ 2 GiB</span>
+                    </div>
+                    <div className="sandbox-browser-input-row">
+                      <label>
+                        浏览器模板 ID
+                        <input
+                          name="browserTemplateId"
+                          maxLength={255}
+                          defaultValue={configured?.policy.browserTemplateId ?? ""}
+                          onChange={(event) => setBrowserTemplateDraft(event.target.value)}
+                          placeholder="留空表示仅支持文档版；推荐填写 hoox-office-browser（≥ 2 GiB）"
+                        />
+                      </label>
+                      <div className="sandbox-browser-quick-actions">
+                        <button type="button" onClick={copyDefaultTemplateToBrowser}>
+                          复用默认模板
+                        </button>
+                        <button type="button" onClick={clearBrowserTemplate}>
+                          清空
+                        </button>
+                      </div>
+                    </div>
+                    {browserTemplateLooksDocOnly && (
+                      <p className="sandbox-browser-template-warning" role="note">
+                        当前填写的模板名「{browserTemplateDraft.trim()}」疑似文档版（
+                        <code>hoox-office-base</code>），不含浏览器；建议改为{" "}
+                        <code>hoox-office-browser</code> 或其他预装 <code>agent-browser</code>{" "}
+                        的浏览器版模板。
+                      </p>
+                    )}
+                    <ul className="sandbox-browser-checklist">
+                      <li>内存规格至少 2048 MiB（2 GiB），避免 Chromium 渲染 OOM</li>
+                      <li>镜像预装 agent-browser 与无界面 Chromium</li>
+                      <li>点击「验证连接」时会自动验证内存与真实浏览器启动</li>
+                    </ul>
+                  </div>
+                  <p>
+                    保存会生成新版本。已创建实例仍按原版本恢复和清理；修改后需重新验证并应用分配。
+                  </p>
+                  <button className="quiet-button" type="submit">
+                    保存配置
+                  </button>
+                </fieldset>
+              </form>
+            </details>
           </section>
         </>
       )}

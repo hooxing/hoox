@@ -36,7 +36,7 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
-import { formatCalendarDate, formatTimestamp } from "./format-time.js";
+import { PlatformDate } from "./platform-page.js";
 
 export interface EvaluationAgentContext {
   readonly definitionId: string;
@@ -431,8 +431,8 @@ function SessionSuitesPage({
                           <Typography.Text type="secondary">尚无运行记录</Typography.Text>
                         )}
                       </td>
-                      <td title={formatTimestamp(suite.updatedAt)}>
-                        {formatCalendarDate(suite.updatedAt)}
+                      <td>
+                        <PlatformDate value={suite.updatedAt} />
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>

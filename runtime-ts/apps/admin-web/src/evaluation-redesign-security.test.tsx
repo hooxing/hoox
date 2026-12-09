@@ -230,9 +230,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       );
       await settle();
       expect(button(host, "从真实对话导入").disabled).toBe(true);
-      expect(button(host, "从真实对话导入").parentElement?.getAttribute("aria-label")).toBe(
-        "真实对话导入权限说明",
-      );
+      expect(button(host, "从真实对话导入").parentElement?.tabIndex).toBe(0);
 
       resolveAccess({ contentAccess: false });
       await settle();

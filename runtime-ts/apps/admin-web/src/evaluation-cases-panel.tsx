@@ -782,11 +782,7 @@ export function EvaluationCasesPanel({
                                 : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"
                         }
                       >
-                        <span
-                          role={canImportFromThread ? undefined : "group"}
-                          tabIndex={canImportFromThread ? undefined : 0}
-                          aria-label={canImportFromThread ? undefined : "真实对话导入权限说明"}
-                        >
+                        <span tabIndex={canImportFromThread ? undefined : 0}>
                           <Button
                             disabled={!canImportFromThread}
                             onClick={() => setThreadImportOpen(true)}

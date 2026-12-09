@@ -17,14 +17,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  tested-revision:
+    name: PR 实测版本
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/ci-tested-revision.yml
+
   path-gates:
     name: 变更路径分类
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      quickstart: ${{ steps.classify.outputs.quickstart }}
-      macos_process: ${{ steps.classify.outputs.macos_process }}
-      browser: ${{ steps.classify.outputs.browser }}
+      reuse: ${{ steps.proof.outputs.reuse }}
+      quickstart: ${{ steps.proof.outputs.quickstart || steps.classify.outputs.quickstart }}
+      macos_process: ${{ steps.proof.outputs.macos_process || steps.classify.outputs.macos_process }}
+      browser: ${{ steps.proof.outputs.browser || steps.classify.outputs.browser }}
     steps:
       - name: 检出代码（含 PR 合并双亲）
         # actions/checkout v4.2.2
@@ -35,6 +41,13 @@ jobs:
       - name: 分类可选与路径门禁范围
         id: classify
         run: node scripts/ci-path-gate.mjs
+
+      - name: 核对 main 合并提交的 PR 检查证据
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: proof
+        env:
+          CI_PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-pr-proof.mjs
 
   verify:
     name: 工程基线校验
@@ -47,6 +60,7 @@ jobs:
         env:
           PATH_GATES_RESULT: ${{ needs.path-gates.result }}
           ENGINEERING_RESULT: ${{ needs.engineering-checks.result }}
+          REUSE: ${{ needs.path-gates.outputs.reuse }}
           POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
           BROWSER_SHOULD_RUN: ${{ needs.path-gates.outputs.browser }}
           BROWSER_RESULT: ${{ needs.browser-file-preview.result }}
@@ -54,7 +68,11 @@ jobs:
         run: |
           test "$PATH_GATES_RESULT" = success
           test "$ENGINEERING_RESULT" = success
-          test "$POSTGRES_INTEGRATION_RESULT" = success
+          if [ "$REUSE" = true ]; then
+            test "$POSTGRES_INTEGRATION_RESULT" = skipped
+          else
+            test "$POSTGRES_INTEGRATION_RESULT" = success
+          fi
           if [ "$BROWSER_SHOULD_RUN" = "false" ]; then
             test "$BROWSER_RESULT" = skipped || test "$BROWSER_RESULT" = success
           else
@@ -65,6 +83,7 @@ jobs:
     name: 工程构建与测试
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    needs: [path-gates]
     steps:
       - name: 检出代码
         # actions/checkout v4.2.2
@@ -98,6 +117,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 从无工作区 dist 状态执行完整检查
+        if: needs.path-gates.outputs.reuse != 'true'
         # 回归脚本清除所有 workspace 生成物；typecheck 必须按依赖拓扑自行构建，不能依赖缓存或前序任务残留。
         # pnpm check 已统一包含 OpenAPI 产物、集成测试套件清单及开发/生产配置契约校验。
         run: pnpm check:clean-workspace
@@ -156,6 +176,7 @@ jobs:
 
   process-portability:
     name: 进程骨架（${{ matrix.os }}）
+    needs: [path-gates]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -184,6 +205,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 运行进程生命周期与入口测试
+        if: needs.path-gates.outputs.reuse != 'true'
         # 先删除全部工作区构建产物，防止专项测试被前序或缓存中的 dist 偶然托底。
         run: pnpm test:process-runtime:clean
 
@@ -223,6 +245,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: [agent, platform, worker]
+    needs: [path-gates]
+    if: needs.path-gates.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -402,18 +426,28 @@ jobs:
 
   m4-required:
     name: M4 开发黑盒（Linux PostgreSQL）
-    needs: [m4-development-blackbox]
+    needs: [path-gates, m4-development-blackbox]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: 确认全部 M4 分片成功
         env:
+          PATH_GATES_RESULT: ${{ needs.path-gates.result }}
+          REUSE: ${{ needs.path-gates.outputs.reuse }}
           M4_RESULT: ${{ needs.m4-development-blackbox.result }}
-        run: test "$M4_RESULT" = success
+        run: |
+          test "$PATH_GATES_RESULT" = success
+          if [ "$REUSE" = true ]; then
+            test "$M4_RESULT" = skipped
+          else
+            test "$M4_RESULT" = success
+          fi
 
   postgres-integration:
     name: PostgreSQL 集成套件（${{ matrix.shard }}）
+    needs: [path-gates]
+    if: needs.path-gates.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:

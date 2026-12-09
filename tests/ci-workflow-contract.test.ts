@@ -25,7 +25,7 @@ function workspaceManifestPaths(): readonly string[] {
 }
 
 describe("CI 工作流效率契约", () => {
-  it("工程、进程与 M4 Job 独立运行，工程 Job 复用单一 clean 检查入口并追加生产依赖漏洞审计", () => {
+  it("工程、进程与 M4 Job 只依赖路径与复用判定，工程 Job 复用单一 clean 检查入口并追加生产依赖漏洞审计", () => {
     const engineering = ciJob("engineering-checks");
     expect(engineering).toContain("run: pnpm check:clean-workspace");
     expect(engineering).toContain("run: pnpm security:audit:production");
@@ -38,7 +38,7 @@ describe("CI 工作流效率契约", () => {
       "process-portability",
       "m4-development-blackbox",
     ]) {
-      expect(ciJob(jobName)).not.toMatch(/^ {4}needs:/mu);
+      expect(ciJob(jobName)).toContain("needs: [path-gates]");
       expect(ciJob(jobName)).not.toContain("continue-on-error:");
     }
     expect(ciJob("process-portability")).toContain("pnpm test:process-runtime:clean");
@@ -70,10 +70,10 @@ describe("CI 工作流效率契约", () => {
     }
     const gate = ciJob("m4-required");
     expect(gate).toContain("name: M4 开发黑盒（Linux PostgreSQL）");
-    expect(gate).toContain("needs: [m4-development-blackbox]");
+    expect(gate).toContain("needs: [path-gates, m4-development-blackbox]");
     expect(gate).toContain("if: $" + "{{ always() }}");
     expect(gate).toContain("M4_RESULT: $" + "{{ needs.m4-development-blackbox.result }}");
-    expect(gate).toContain('run: test "$M4_RESULT" = success');
+    expect(gate).toContain('test "$M4_RESULT" = success');
     expect(gate).not.toContain("continue-on-error:");
   });
 

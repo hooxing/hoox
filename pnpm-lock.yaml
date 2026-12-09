@@ -431,6 +431,9 @@ importers:
 
   runtime-ts/packages/admin-control:
     dependencies:
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -616,6 +619,9 @@ importers:
       '@hoox/domain':
         specifier: workspace:*
         version: link:../domain
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/prompt-builder':
         specifier: workspace:*
         version: link:../prompt-builder

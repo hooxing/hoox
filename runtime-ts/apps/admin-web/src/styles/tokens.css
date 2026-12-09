@@ -183,6 +183,7 @@
    ========================================================================== */
 [data-theme="dark"] {
   color-scheme: dark;
+  --checkbox-mark: var(--color-accent);
 
   --color-primary: #dce66a;
   --color-primary-hover: #e5ee82;

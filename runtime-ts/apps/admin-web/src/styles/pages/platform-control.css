@@ -116,9 +116,16 @@
 .metric-section-heading {
   justify-content: space-between;
 }
-.audit-list article {
+.audit-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(80px, 0.3fr) auto auto;
+  column-gap: 16px;
+  overflow-wrap: anywhere;
+}
+.audit-list article {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: 16px;
   border-top: 1px solid var(--border-hairline);
@@ -371,7 +378,8 @@
 .installation-card label small {
   margin: 0;
 }
-.runtime-settings-form {
+.platform-workspace .runtime-settings-form {
+  margin-top: var(--space-4);
   grid-template-columns: minmax(0, 1fr);
   max-width: 960px;
 }
@@ -724,15 +732,15 @@
 }
 :is(.workspace-page, .platform-workspace, .sandbox-configuration, .integration-page)
   input[type="checkbox"]:checked:not(.ant-checkbox-input):not([role="switch"]) {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
+  background: var(--color-brand-pine);
+  border-color: var(--color-brand-pine);
 }
 :is(.workspace-page, .platform-workspace, .sandbox-configuration, .integration-page)
   input[type="checkbox"]:checked:not(.ant-checkbox-input):not([role="switch"])::before {
   content: "";
   width: 5px;
   height: 9px;
-  border: solid var(--surface-card);
+  border: solid var(--checkbox-mark, var(--surface-card));
   border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(45deg);
 }
@@ -749,8 +757,11 @@
   color: var(--ink-secondary);
 }
 @media (max-width: 640px) {
+  .audit-list {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
   .audit-list article {
-    grid-template-columns: 1fr auto;
     gap: 6px 12px;
   }
   .audit-list .audit-change {

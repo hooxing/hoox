@@ -991,26 +991,7 @@ thead .eval-matrix-sticky-col {
   color: var(--ink-subtle);
 }
 details.eval-launch-card > summary {
-  cursor: pointer;
   font-weight: 600;
-  display: flex;
-  justify-content: flex-start;
-  list-style: none;
-}
-details.eval-launch-card > summary::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-}
-details.eval-launch-card[open] > summary::before {
-  transform: rotate(45deg);
-}
-details.eval-launch-card > summary::-webkit-details-marker {
-  display: none;
 }
 
 .eval-redesign-page {

@@ -124,8 +124,8 @@ export function IntegrationTenant({
           </>
         ) : (
           <Typography.Paragraph>
-            Webhook 在 运行
-            等事件发生时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
+            Webhook
+            会在运行状态变化或产物发布时通知你的系统。事件：run.waiting、run.requires_action、run.succeeded、run.failed、run.cancelled、artifact.published。接收端须验证签名，详见{" "}
             <a
               href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
               target="_blank"

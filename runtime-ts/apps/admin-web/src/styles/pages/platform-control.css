@@ -37,8 +37,6 @@
 
 .control-topbar > div > p {
   margin-top: 5px;
-  color: #718078;
-  font-size: 13px;
 }
 
 .control-hero {
@@ -55,7 +53,6 @@
 
 .control-hero h2 {
   margin-bottom: 8px;
-  font-size: 30px;
 }
 
 .active-stack {
@@ -143,7 +140,6 @@
 
 .operations-summary h2 {
   margin: 4px 0 6px;
-  font-size: 26px;
 }
 
 .operations-summary-actions {
@@ -336,12 +332,9 @@
 .user-directory-note {
   display: flex;
   gap: 8px;
-  margin: 16px 26px 6px;
   border-radius: 9px;
   padding: 10px 12px;
-  color: #5f7067;
   background: #eef4f1;
-  font-size: 12px;
 }
 
 .user-list {
@@ -674,11 +667,6 @@
   font-style: normal;
 }
 
-.control-panel {
-  margin-bottom: 18px;
-  padding: 24px;
-}
-
 .control-form {
   display: grid;
   grid-template-columns: repeat(3, minmax(180px, 1fr));
@@ -689,10 +677,6 @@
 .control-form label {
   display: grid;
   align-content: start;
-  gap: 7px;
-  color: #4c5a52;
-  font-size: 13px;
-  font-weight: 650;
 }
 
 .control-form .wide {
@@ -729,10 +713,6 @@
 .memory-control-form .primary-button {
   justify-self: start;
   min-width: 160px;
-}
-
-.control-form select {
-  min-height: 40px;
 }
 
 .control-form textarea {
@@ -1434,8 +1414,7 @@
   font-size: 12px;
 }
 
-.revision-meta,
-.boundary-note {
+.revision-meta {
   color: #718078;
   font-size: 12px;
 }

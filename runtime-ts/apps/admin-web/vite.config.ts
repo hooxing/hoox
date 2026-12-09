@@ -1,4 +1,6 @@
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { defineConfig } from "vite";
@@ -28,7 +30,22 @@ function bypassInternalApi(request: IncomingMessage): false | undefined {
 export default defineConfig(() => {
   return {
     base: "/admin/",
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        name: "admin-font-licenses",
+        generateBundle() {
+          const require = createRequire(import.meta.url);
+          for (const family of ["geist", "jetbrains-mono"]) {
+            this.emitFile({
+              type: "asset",
+              fileName: `licenses/${family}.txt`,
+              source: readFileSync(require.resolve(`@fontsource-variable/${family}/LICENSE`)),
+            });
+          }
+        },
+      },
+    ],
     define: { __HOOX_BUILD_INFO__: JSON.stringify(resolveBuildInfo(process.env)) },
     publicDir: resolve(import.meta.dirname, "../../public"),
     server: {

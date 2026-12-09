@@ -604,6 +604,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/models");
   await expect(page.getByText("平台默认模型")).toBeVisible();
+  await expect(page.locator(".mc-current-models")).toContainText("deepseek-v4-flash");
   await expect(page.locator(".mc-probe-inline.is-healthy", { hasText: "测试通过" })).toBeVisible();
   await page.getByRole("button", { name: "重新测试" }).click();
   await expect(page.getByText("HTTP 401（API Key 无效或已过期）").first()).toBeVisible();

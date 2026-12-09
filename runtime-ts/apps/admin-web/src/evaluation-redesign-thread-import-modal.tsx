@@ -168,7 +168,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(caught instanceof Error ? caught.message : "读取 Thread 轮次失败");
+      setError(caught instanceof Error ? caught.message : "无法读取对话轮次");
     } finally {
       setLoading(false);
     }
@@ -258,11 +258,7 @@ export function EvaluationRedesignThreadImportModal({
         <Steps
           current={step}
           size="small"
-          items={[
-            { title: "搜索并选择 Thread" },
-            { title: "选择对话轮次" },
-            { title: "预览并导入" },
-          ]}
+          items={[{ title: "搜索并选择会话" }, { title: "选择对话轮次" }, { title: "预览并导入" }]}
         />
         {conflictVersion !== undefined && (
           <Alert
@@ -308,15 +304,15 @@ export function EvaluationRedesignThreadImportModal({
                 style={{ width: 220 }}
               />
               <Input
-                placeholder="Tenant ID"
-                aria-label="来源 Tenant ID"
+                placeholder="空间 ID"
+                aria-label="来源空间 ID"
                 value={filters.tenantId}
                 onChange={(e) => setFilters({ ...filters, tenantId: e.target.value })}
                 style={{ width: 150 }}
               />
               <Input
-                placeholder="Thread ID"
-                aria-label="来源 Thread ID"
+                placeholder="会话 ID"
+                aria-label="来源 会话 ID"
                 value={filters.threadId}
                 onChange={(e) => setFilters({ ...filters, threadId: e.target.value })}
                 style={{ width: 160 }}
@@ -380,7 +376,7 @@ export function EvaluationRedesignThreadImportModal({
                     </Space>
                     <Space>
                       <Button size="small" onClick={() => void selectThread(run)}>
-                        选择 Thread
+                        选择会话
                       </Button>
                       <Button
                         size="small"
@@ -408,7 +404,7 @@ export function EvaluationRedesignThreadImportModal({
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
               <Typography.Text strong>
-                Thread：{selectedThread.threadTitle || selectedThread.threadId}（
+                会话：{selectedThread.threadTitle || selectedThread.threadId}（
                 {selectedThread.tenantId} / {selectedThread.threadId}）
               </Typography.Text>
               <Button size="small" onClick={() => setStep(0)}>
@@ -453,10 +449,10 @@ export function EvaluationRedesignThreadImportModal({
               </Button>
             </Space>
             <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="来源 Tenant">{preview.tenantId}</Descriptions.Item>
+              <Descriptions.Item label="来源空间">{preview.tenantId}</Descriptions.Item>
               <Descriptions.Item label="来源渠道">{preview.origin}</Descriptions.Item>
-              <Descriptions.Item label="Thread ID">{preview.threadId}</Descriptions.Item>
-              <Descriptions.Item label="Run ID">{preview.runId}</Descriptions.Item>
+              <Descriptions.Item label="会话 ID">{preview.threadId}</Descriptions.Item>
+              <Descriptions.Item label="运行 ID">{preview.runId}</Descriptions.Item>
             </Descriptions>
 
             <div>

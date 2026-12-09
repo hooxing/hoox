@@ -146,20 +146,3 @@ dd {
   letter-spacing: 0.02em;
   line-height: 1.4;
 }
-
-.admin-hl {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-weight: var(--weight-semibold);
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}

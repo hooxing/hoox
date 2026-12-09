@@ -1,3 +1,4 @@
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
   AdminControlOverviewDto,
@@ -6,7 +7,6 @@ import type {
   RuntimeSettingsConfigurationDto,
   RuntimeToolName,
 } from "@hoox/protocol";
-import { RUNTIME_TOOL_CATALOG } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
@@ -217,7 +217,7 @@ function MemoryProviderWorkspace({
     <div className="memory-provider-workspace">
       <section className="memory-provider-hero">
         <div>
-          <h2>长期记忆</h2>
+          <h2 className="admin-section-title">长期记忆</h2>
           <p>让后续对话记住用户的长期偏好。保存后对新任务生效。</p>
         </div>
         <span className={`memory-active-state ${enabled ? "active" : "inactive"}`}>
@@ -329,7 +329,7 @@ const runtimeSettingFields = [
   ["compactionTimeoutMs", "压缩请求超时（毫秒）", 1000, 600000, 60000],
 ] as const;
 
-const runtimeToolGroups = [...new Set(RUNTIME_TOOL_CATALOG.map((tool) => tool.group))];
+const runtimeToolGroups = [...new Set(adminRuntimeTools.map((tool) => tool.group))];
 
 function RuntimeToolSelection({
   enabledTools,
@@ -338,7 +338,7 @@ function RuntimeToolSelection({
 }) {
   // 表单按配置 revision 重挂载；保存失败不会重置尚未保存的勾选。
   const [selected, setSelected] = useState(
-    () => new Set(enabledTools ?? RUNTIME_TOOL_CATALOG.map((tool) => tool.name)),
+    () => new Set(enabledTools ?? adminRuntimeTools.map((tool) => tool.name)),
   );
   return (
     <section className="runtime-tool-selection" aria-labelledby="runtime-tools-heading">
@@ -348,7 +348,7 @@ function RuntimeToolSelection({
           <button
             type="button"
             className="quiet-button"
-            onClick={() => setSelected(new Set(RUNTIME_TOOL_CATALOG.map((tool) => tool.name)))}
+            onClick={() => setSelected(new Set(adminRuntimeTools.map((tool) => tool.name)))}
           >
             全选
           </button>
@@ -358,9 +358,9 @@ function RuntimeToolSelection({
         </div>
       </div>
       <p id="runtime-tools-description" className="runtime-tool-description">
-        正常模式与 PTC 模式共用此工具名单。名单在 Worker 首次建立 Run 配置快照时固定；已有快照的 Run
-        执行和恢复均保持原名单。run_code 与 collapse_process_for_final_answer
-        属于框架机制，不参与勾选。
+        正常模式与 PTC
+        模式共用此工具名单。每个任务在首次执行时确定可用工具，后续执行或恢复时沿用同一名单。run_code
+        与 collapse_process_for_final_answer 属于框架机制，不参与勾选。
       </p>
       <p className="runtime-tool-description">
         工具选择不能替代沙箱隔离：exec_command 仍可操作文件，关闭 read 不代表禁止读取文件系统。
@@ -370,33 +370,35 @@ function RuntimeToolSelection({
           <fieldset key={group} className="runtime-tool-group">
             <legend>{group}</legend>
             <div className="runtime-tool-options">
-              {RUNTIME_TOOL_CATALOG.filter((tool) => tool.group === group).map((tool) => (
-                <label key={tool.name} className="runtime-tool-option">
-                  <input
-                    type="checkbox"
-                    name="enabledTools"
-                    value={tool.name}
-                    checked={selected.has(tool.name)}
-                    aria-describedby={`runtime-tool-description-${tool.name}`}
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked;
-                      setSelected((previous) => {
-                        const next = new Set(previous);
-                        if (checked) next.add(tool.name);
-                        else next.delete(tool.name);
-                        return next;
-                      });
-                    }}
-                  />
-                  <span className="runtime-tool-content">
-                    <span className="runtime-tool-name">
-                      <strong>{tool.label}</strong>
-                      <code>{tool.name}</code>
+              {adminRuntimeTools
+                .filter((tool) => tool.group === group)
+                .map((tool) => (
+                  <label key={tool.name} className="runtime-tool-option">
+                    <input
+                      type="checkbox"
+                      name="enabledTools"
+                      value={tool.name}
+                      checked={selected.has(tool.name)}
+                      aria-describedby={`runtime-tool-description-${tool.name}`}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setSelected((previous) => {
+                          const next = new Set(previous);
+                          if (checked) next.add(tool.name);
+                          else next.delete(tool.name);
+                          return next;
+                        });
+                      }}
+                    />
+                    <span className="runtime-tool-content">
+                      <span className="runtime-tool-name">
+                        <strong>{tool.label}</strong>
+                        <code>{tool.name}</code>
+                      </span>
+                      <small id={`runtime-tool-description-${tool.name}`}>{tool.description}</small>
                     </span>
-                    <small id={`runtime-tool-description-${tool.name}`}>{tool.description}</small>
-                  </span>
-                </label>
-              ))}
+                  </label>
+                ))}
             </div>
           </fieldset>
         ))}
@@ -433,7 +435,7 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2>任务执行</h2>
+      <h2 className="admin-section-title">任务执行</h2>
       <p>
         保存后无需重启。并发上限影响新任务领取，上下文压缩设置对新任务生效，正在执行的任务继续完成。
       </p>

@@ -149,11 +149,7 @@ export function AdminStartPage({
             <Button type="primary" onClick={() => onNavigate("/agent-definitions/draft/new")}>
               新建 Agent
             </Button>
-          ) : latestPublishedCustomAgent && userAppEnabled ? (
-            <Button type="primary" href="/app">
-              打开用户端 <ExportOutlined />
-            </Button>
-          ) : unpublishedCustomDraft ? (
+          ) : latestPublishedCustomAgent && userAppEnabled ? null : unpublishedCustomDraft ? (
             <Button
               type="primary"
               onClick={() =>

@@ -278,7 +278,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
       ) : (
         <>
           <section className="control-panel" aria-label="沙箱分配">
-            <h2>新实例分配</h2>
+            <h2 className="admin-section-title">新实例分配</h2>
             <p>
               {data.routing
                 ? "已有会话继续使用创建时的供应商和策略。"

@@ -173,14 +173,7 @@
   gap: 14px;
   flex-wrap: wrap;
   padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-page);
-}
-
-.user-app-agent-option.is-bound {
-  background: var(--surface-subtle);
-  border-color: var(--border-hairline);
+  background: transparent;
 }
 
 .user-app-agent-option-main {
@@ -375,7 +368,6 @@
   display: grid;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
   background: var(--surface-raised);
 }
 
@@ -444,11 +436,6 @@
 .user-app-team-subpanel {
   display: grid;
   gap: 16px;
-  margin: 0 18px 18px 64px;
-  padding: 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 11px;
-  background: var(--surface-page);
 }
 
 .user-app-mail-callout {
@@ -461,15 +448,11 @@
 }
 
 .user-app-mail-callout.is-warning {
-  border: 1px solid var(--border-hairline);
   color: var(--ink-secondary);
-  background: var(--surface-subtle);
 }
 
 .user-app-mail-callout.is-ready {
-  border: 1px solid var(--border-hairline);
   color: var(--ink-secondary);
-  background: var(--surface-subtle);
 }
 
 .user-app-mail-callout-icon {
@@ -723,7 +706,6 @@
   border-color: var(--border-hairline);
 }
 .user-app-page .user-app-mode-card.is-selected {
-  border-color: var(--ink-primary);
   background: var(--surface-card);
 }
 .user-app-page h2,
@@ -778,15 +760,10 @@
 .identity-provider-card,
 .identity-sms-settings,
 .identity-mail-settings {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-input);
   padding: 16px;
 }
 .identity-method-card {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: start;
-  gap: 8px;
 }
 .identity-mail-settings,
 .identity-sms-settings {
@@ -838,7 +815,13 @@
   color: var(--ink-secondary);
 }
 .identity-secret-field input:not([type="checkbox"]) {
-  padding-left: 32px;
+  width: 100%;
+  min-height: var(--control-h);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-input);
+  color: var(--ink-body);
+  background: var(--surface-card);
+  padding: 0 12px 0 32px;
 }
 .identity-provider-readiness {
   margin-top: 12px;
@@ -865,11 +848,11 @@
   background: var(--surface-card);
 }
 .identity-toggle.checked {
-  background: var(--ink-primary);
+  background: var(--color-brand-pine);
 }
 .identity-toggle.checked > span {
   transform: translateX(16px);
-  background: var(--surface-card);
+  background: var(--switch-knob);
 }
 .identity-loading {
   padding: 32px;
@@ -895,17 +878,6 @@
   }
 }
 
-.user-app-feature-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-}
-.user-app-feature-summary p {
-  margin: 4px 0;
-  color: var(--ink-secondary);
-}
 .user-app-team-subpanel details > summary,
 .identity-console details > summary {
   padding: 12px 0;
@@ -985,8 +957,7 @@
 }
 .identity-mail-settings,
 .identity-sms-settings,
-.identity-provider-card,
-.user-app-page .user-app-mode-card {
+.identity-provider-card {
   background: transparent;
   border: 0;
   border-top: 1px solid var(--border-hairline);

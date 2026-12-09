@@ -442,7 +442,7 @@ export const assertionReasonCodeLabels: Readonly<
   review_deadline: "评审超过时限",
   review_evidence_too_large: "评审证据超过预算",
   review_unavailable: "评审模型不可用",
-  run_not_succeeded: "底层 Run 未成功结束",
+  run_not_succeeded: "关联运行 未成功结束",
 };
 
 export const evidenceStatusInfo: Readonly<
@@ -476,7 +476,7 @@ export const evidenceStatusInfo: Readonly<
     detail: "底层运行轨迹日志已过留存期，仅展示已持久化的判定汇总。",
   },
   not_started: {
-    label: "Run 尚未启动",
+    label: "运行 尚未启动",
     tone: "default",
     detail: "该用例尚未实际启动执行，暂无轨迹事件。",
   },

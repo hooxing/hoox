@@ -1,10 +1,5 @@
 /* API Key、Webhook 与后台访问令牌页面样式 */
 
-.integration-page,
-.access-token-page {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .integration-page > section {
   min-width: 0;
 }
@@ -14,13 +9,8 @@
 }
 
 .integration-tenant-field {
-  display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-}
-
-.integration-tenant-select {
-  width: min(100%, 36rem);
 }
 
 .integration-curl-box {
@@ -87,9 +77,6 @@
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
   transition:
     border-color var(--motion-fast) ease,
     background-color var(--motion-fast) ease;
@@ -101,7 +88,6 @@
 
 .credential-scope-card.is-selected {
   border-color: var(--ink-secondary);
-  background: var(--surface-subtle);
 }
 
 .credential-scope-card .ant-checkbox-wrapper {
@@ -237,4 +223,8 @@
   .credential-list {
     padding: 18px 16px;
   }
+}
+
+.credential-list .admin-table :is(th, td):last-child {
+  text-align: right;
 }

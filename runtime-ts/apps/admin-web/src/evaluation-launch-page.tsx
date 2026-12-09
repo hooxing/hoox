@@ -460,7 +460,7 @@ function EvaluationLaunchForm({
                     <Alert
                       type="warning"
                       showIcon
-                      title="当前账号没有发起该评测集运行的权限（需具备正文访问权限的管理员账号与个人租户）。"
+                      title="当前账号没有发起该评测集运行的权限（需具备正文访问权限的管理员账号与个人空间）。"
                     />
                   )}
                 </div>
@@ -637,7 +637,7 @@ function EvaluationLaunchForm({
                 <dd className="eval-mono">{preview.totalCases}</dd>
               </div>
               <div>
-                <dt>计划创建总 Run 数</dt>
+                <dt>计划运行次数</dt>
                 <dd className="eval-mono">{preview.totalRuns}</dd>
               </div>
               <div>
@@ -645,7 +645,7 @@ function EvaluationLaunchForm({
                 <dd>{preview.missingTools.length} 项</dd>
               </div>
               <div>
-                <dt>参考 Run 用量与费用</dt>
+                <dt>参考运行用量与费用</dt>
                 <dd className="eval-mono">
                   {preview.estimate
                     ? `${formatUsageTokens(preview.estimate.runUsage)} · ${formatUsageCosts(preview.estimate.runUsage)}`

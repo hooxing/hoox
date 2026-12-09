@@ -23,21 +23,6 @@
   min-width: 0;
 }
 
-.eval-redesign-breadcrumb {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.eval-redesign-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
 .eval-redesign-suite-title {
   display: flex;
   flex-wrap: wrap;
@@ -73,18 +58,12 @@
   min-width: 0;
 }
 
-.eval-redesign-matrix-hint,
-.eval-redesign-config-strip {
+.eval-redesign-matrix-hint {
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--border-hairline);
   background: var(--surface-subtle);
   color: var(--ink-secondary);
   font-size: var(--text-xs);
-}
-
-.eval-redesign-config-strip {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-input);
 }
 
 .eval-redesign-state {
@@ -757,7 +736,7 @@ thead .eval-matrix-sticky-col {
   gap: var(--space-2);
   padding: var(--space-5) var(--space-6);
   border-bottom: 1px solid var(--border-hairline);
-  background: var(--surface-subtle);
+  background: var(--surface-card);
 }
 
 .eval-launch-card-body {
@@ -807,15 +786,6 @@ thead .eval-matrix-sticky-col {
 
 .eval-launch-params {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-}
-
-.eval-phase2-placeholder {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px dashed var(--border-control);
-  border-radius: var(--radius-input);
-  background: var(--surface-subtle);
 }
 
 .eval-launch-summary {
@@ -1020,18 +990,29 @@ thead .eval-matrix-sticky-col {
   text-align: center;
   color: var(--ink-subtle);
 }
-
-.eval-redesign-head h1.ant-typography {
-  font-size: var(--text-xl);
-  color: var(--ink-primary);
-  line-height: 1.25;
-  letter-spacing: -0.03em;
-}
 details.eval-launch-card > summary {
   cursor: pointer;
   font-weight: 600;
-  display: list-item;
+  display: flex;
+  justify-content: flex-start;
+  list-style: none;
 }
+details.eval-launch-card > summary::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details.eval-launch-card[open] > summary::before {
+  transform: rotate(45deg);
+}
+details.eval-launch-card > summary::-webkit-details-marker {
+  display: none;
+}
+
 .eval-redesign-page {
   overflow-wrap: anywhere;
 }

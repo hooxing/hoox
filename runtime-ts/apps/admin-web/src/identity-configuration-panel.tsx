@@ -247,7 +247,9 @@ export function IdentityConfigurationPanel({
       <section className="identity-section" aria-labelledby="identity-basic-title">
         <div className="identity-section-heading">
           <div>
-            <h3 id="identity-basic-title">登录与注册</h3>
+            <h3 className="admin-section-title" id="identity-basic-title">
+              登录与注册
+            </h3>
             <p>设置用户登录与注册方式。密钥只保存在服务端。</p>
           </div>
         </div>
@@ -439,7 +441,9 @@ export function IdentityConfigurationPanel({
       <section className="identity-section" aria-labelledby="identity-provider-title">
         <div className="identity-section-heading">
           <div>
-            <h3 id="identity-provider-title">第三方登录</h3>
+            <h3 className="admin-section-title" id="identity-provider-title">
+              第三方登录
+            </h3>
             <p>为不同用户群配置 OAuth 登录；启用项必须具备 Client ID 和 Secret。</p>
           </div>
           <span className="identity-provider-count">{enabledProviders} / 4 已启用</span>

@@ -3388,7 +3388,7 @@ export function ModelConfigWorkspace({
         <div className="mc-modal-panel">
           <div className="mc-modal-head">
             <div>
-              <h3 id="mc-modal-title">
+              <h3 className="admin-section-title" id="mc-modal-title">
                 {isDiscover
                   ? `选择可用模型（接口返回 ${modal.items.length} 个）`
                   : `从 ${modal.displayName} 目录勾选模型（共 ${modal.totalCount} 个）`}

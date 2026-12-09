@@ -489,7 +489,7 @@ export function EvaluationMatrixPanel({
             <table className="eval-matrix-table">
               <thead>
                 <tr>
-                  <th className="eval-matrix-sticky-col">用例（按快照并集）</th>
+                  <th className="eval-matrix-sticky-col">各次评测包含的用例</th>
                   {columns.map((col) => {
                     const isBaseline = col.batchId === effectiveBaselineId;
                     const agentName =
@@ -612,13 +612,13 @@ export function EvaluationMatrixPanel({
                               </dd>
                             </div>
                             <div>
-                              <dt>Run 用量（输入 / 输出 Token）</dt>
+                              <dt>运行 用量（输入 / 输出 Token）</dt>
                               <dd className="eval-mono">
                                 {formatUsageTokens(col.metrics.runUsage)}
                               </dd>
                             </div>
                             <div>
-                              <dt>Run 费用</dt>
+                              <dt>运行 费用</dt>
                               <dd className="eval-mono">
                                 {formatUsageCosts(col.metrics.runUsage)}
                               </dd>

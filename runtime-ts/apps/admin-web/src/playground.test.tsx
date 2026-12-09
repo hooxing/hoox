@@ -91,7 +91,9 @@ async function chooseDraft(page: HTMLElement) {
 }
 
 async function submit(page: HTMLElement) {
-  await act(async () => button(page, "发起运行").click());
+  const start = button(page, "发起运行");
+  expect(start.closest("form")?.id).toBe("playground-run");
+  await act(async () => start.click());
   await settle();
 }
 

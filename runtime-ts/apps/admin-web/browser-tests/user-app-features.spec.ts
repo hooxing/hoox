@@ -192,7 +192,7 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
   });
 
   await page.goto("/admin/user-app?tab=features");
-  await expect(page.getByText("5 / 5 已开启")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存功能设置" })).toBeVisible();
   await expect(page.getByText("按邮箱邀请需要先配置发信服务才能使用")).toBeVisible();
   await saveScreenshot(page, info, "11-admin-features-default-no-smtp.png");
 

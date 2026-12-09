@@ -911,8 +911,8 @@ export function EvaluationCasesPanel({
                             )}
                           </Space>
                         </td>
-                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <Space size={4}>
+                        <td style={{ textAlign: "right", verticalAlign: "middle" }}>
+                          <Space wrap size={8}>
                             <Button
                               size="small"
                               onClick={() =>
@@ -1115,9 +1115,9 @@ export function EvaluationCasesPanel({
                             )}
                           </Space>
                         </td>
-                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <td style={{ textAlign: "right", verticalAlign: "middle" }}>
                           {canEdit && (
-                            <Space size={4}>
+                            <Space wrap size={8}>
                               {!isRetired && (
                                 <Button
                                   size="small"

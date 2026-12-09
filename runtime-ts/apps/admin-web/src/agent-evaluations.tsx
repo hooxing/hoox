@@ -700,7 +700,7 @@ function AgentInlineEvaluationForm({
 
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
-                  真实执行提示：评测会在你的个人租户中真实调用模型与工具（不读取 Playground
+                  真实执行提示：评测会在你的个人空间中真实调用模型与工具（不读取 Playground
                   Mock），请确认外部工具对接安全环境。
                 </Typography.Text>
                 <Space size={8} wrap>
@@ -823,7 +823,7 @@ function AgentInlineEvaluationForm({
                   type="warning"
                   showIcon
                   title="当前账号无发起评测权限"
-                  description="需要具备正文读取权限的管理员账号与个人租户方可发起运行。"
+                  description="需要具备正文读取权限的管理员账号与个人空间方可发起运行。"
                 />
               ) : suiteDetail && suiteDetail.caseCount === 0 ? (
                 <Alert

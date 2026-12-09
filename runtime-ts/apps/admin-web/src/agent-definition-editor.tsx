@@ -1,10 +1,10 @@
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 import {
   type AdminAgentDefinitionList,
   AGENT_HARNESS_PROMPT_MAX_BYTES,
   AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES,
   type AgentPinnedModelReferenceDto,
   type AgentRevisionContentDto,
-  RUNTIME_TOOL_CATALOG,
   type WebToolsConfiguration,
 } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Switch, Tag, Typography } from "antd";
@@ -750,7 +750,7 @@ export function AgentDefinitionEditor({
     const selectedSet = new Set(configured?.builtinTools ?? []);
     return TOOL_GROUP_ORDER.map((group) => ({
       group,
-      items: RUNTIME_TOOL_CATALOG.filter(
+      items: adminRuntimeTools.filter(
         (tool) => tool.group === group && (allowedSet.has(tool.name) || selectedSet.has(tool.name)),
       ),
     })).filter((entry) => entry.items.length > 0);
@@ -1795,13 +1795,13 @@ export function AgentDefinitionEditor({
                   </div>
                   <div className="agent-toggle-line">
                     <div>
-                      <strong>叠加租户已安装 Skill</strong>
+                      <strong>使用空间已安装 Skill</strong>
                       <div className="agent-muted-text">
-                        开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                        开启后合并空间已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
                       </div>
                     </div>
                     <Switch
-                      aria-label="叠加租户已安装 Skill"
+                      aria-label="使用空间已安装 Skill"
                       checked={content.includeTenantSkills}
                       onChange={(checked) => change("includeTenantSkills", checked)}
                     />
@@ -2735,13 +2735,13 @@ export function AgentDefinitionEditor({
           <div className="agent-fields">
             <div className="agent-toggle-line">
               <div>
-                <strong>叠加租户已安装 Skill</strong>
+                <strong>使用空间已安装 Skill</strong>
                 <div className="agent-muted-text">
-                  开启后合并租户已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
+                  开启后合并空间已安装的 Skill；同名冲突时以本 Agent 自带版本优先。
                 </div>
               </div>
               <Switch
-                aria-label="叠加租户已安装 Skill"
+                aria-label="使用空间已安装 Skill"
                 checked={content.includeTenantSkills}
                 disabled={readOnly}
                 onChange={(checked) => change("includeTenantSkills", checked)}
@@ -2983,7 +2983,7 @@ export function AgentDefinitionEditor({
                 )}
                 {[
                   ...visibleWebTools,
-                  ...RUNTIME_TOOL_CATALOG.filter(
+                  ...adminRuntimeTools.filter(
                     (tool) =>
                       builtinToolLimit.includes(tool.name) ||
                       configured.builtinTools.includes(tool.name),
@@ -3204,7 +3204,7 @@ export function AgentDefinitionEditor({
               disabled={readOnly}
               onChange={(event) => change("includeTenantSkills", event.target.checked)}
             />{" "}
-            叠加租户已安装 Skill
+            使用空间已安装 Skill
           </label>
         </div>
       </Card>

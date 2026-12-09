@@ -562,14 +562,14 @@ describe("统一平台管理导航", () => {
       expect(checkbox.closest("label")?.textContent).toContain(tool.name);
       expect(
         document.getElementById(checkbox.getAttribute("aria-describedby") ?? "")?.textContent,
-      ).toBe(tool.description);
+      ).toBe(tool.name === "list_agents" ? "查看本次运行的子任务。" : tool.description);
     }
     expect(container.querySelector('input[value="run_code"]')).toBeNull();
     expect(container.querySelector('input[value="collapse_process_for_final_answer"]')).toBeNull();
     const description = container.querySelector(".runtime-tool-selection")?.textContent ?? "";
     expect(description).toContain("正常模式与 PTC 模式共用此工具名单");
-    expect(description).toContain("首次建立 Run 配置快照时固定");
-    expect(description).toContain("已有快照的 Run 执行和恢复均保持原名单");
+    expect(description).toContain("首次执行时确定可用工具");
+    expect(description).toContain("后续执行或恢复时沿用同一名单");
     expect(description).toContain("不能替代沙箱隔离");
     expect(description).toContain("exec_command 仍可操作文件");
     expect(description).toContain("关闭 read 不代表禁止读取文件系统");
@@ -1295,6 +1295,7 @@ describe("统一平台管理导航", () => {
     expect(container.textContent).toContain("结果未知率");
     expect(api.agentMetrics).toHaveBeenCalled();
     const metricForm = container.querySelector<HTMLFormElement>(".platform-metric-filters");
+    expect(metricForm?.querySelector('button[type="submit"]')?.textContent).toContain("应用筛选");
     if (metricForm === null) throw new Error("Agent 指标筛选表单缺失");
     const metricInputs = metricForm.querySelectorAll<HTMLInputElement>("input");
     vi.mocked(api.agentMetrics).mockResolvedValue([

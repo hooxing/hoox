@@ -39,7 +39,11 @@ function data() {
     head_repository: repo,
     updated_at: "2026-01-01T00:00:00Z",
     referenced_workflows: [
-      { path: `${repository}/.github/workflows/ci-tested-revision.yml@${ref}`, ref, sha: tested },
+      {
+        path: `${repository}/.github/workflows/ci-tested-revision.yml@${tested}`,
+        ref,
+        sha: tested,
+      },
     ],
   };
   const jobs = [
@@ -53,6 +57,8 @@ function data() {
     "PostgreSQL 集成套件（core-remaining）",
     "PR 实测版本 / 核对实测提交",
     "开发者快速上手（Compose E2E）",
+    "M4 PostgreSQL（agent）",
+    "M4 PostgreSQL（platform）",
     "M4 PostgreSQL（worker）",
   ].map((name) => ({ name, status: "completed", conclusion: "success" }));
   const actual = { sha: tested, tree: { sha: tree }, parents: [{ sha: before }, { sha: head }] };

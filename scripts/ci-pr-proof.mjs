@@ -13,6 +13,9 @@ const mandatory = [
   "工程构建与测试",
   "工程基线校验",
   "M4 开发黑盒（Linux PostgreSQL）",
+  "M4 PostgreSQL（worker）",
+  "M4 PostgreSQL（agent）",
+  "M4 PostgreSQL（platform）",
   "进程骨架（ubuntu-latest）",
   "进程骨架（windows-latest）",
   "PostgreSQL 集成套件（foundation）",
@@ -76,7 +79,7 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
   const ref = `refs/pull/${pr.number}/merge`;
   const used = run.referenced_workflows?.filter(
     (workflow) =>
-      workflow.path === `${repository}/.github/workflows/ci-tested-revision.yml@${ref}` &&
+      workflow.path === `${repository}/.github/workflows/ci-tested-revision.yml@${workflow.sha}` &&
       workflow.ref === ref,
   );
   if (used?.length !== 1 || byName.get("PR 实测版本 / 核对实测提交")?.conclusion !== "success")

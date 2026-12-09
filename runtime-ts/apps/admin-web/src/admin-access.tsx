@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { useBranding, BrandLogo } from "@hoox/ui-theme/branding";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 
@@ -131,10 +132,11 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
               : "/admin/"
           }
         >
-          {branding.logoDataUrl ? <BrandLogo /> : branding.productName}
+          <BrandLogo src={HOOX_APP_ICON_PATH} showName={false} alt="" />
+          <span>{branding.productName}</span>
         </a>
         <p className="installation-eyebrow">
-          {status.initialized ? "管理控制台" : "首次运行 · 1 / 3"}
+          {status.initialized ? "管理控制台" : "首次初始化 · 1 / 3"}
         </p>
         <h1 id="installation-title">
           {status.initialized ? "管理员登录" : `欢迎使用 ${branding.productName}`}

@@ -11,7 +11,7 @@
 
 ## 颜色与排版
 
-- 画布、卡片、分隔线分别用 `--surface-canvas`、`--surface-card`、`--border-hairline`。主按钮使用 `--color-primary` 和 `--color-on-primary`，两者随主题一起切换。
+- 画布、卡片、分隔线分别用 `--surface-canvas`、`--surface-card`、`--border-hairline`。主按钮使用 `--color-primary` 和 `--color-on-primary`，未设置品牌主色时随主题一起切换。部署者指定主色后，亮暗主题均采用该颜色，普通态与悬停态均使用满足 4.5∶1 的前景色。
 - 黄绿 `--color-accent` 用于侧栏选中圆点和生效状态标签，文字取 `--color-on-accent`。当前绑定行用 `--color-accent-soft`。异常用 `--color-alert-soft` 配 `--color-alert-text`，同时写明状态。
 - 标题、正文、说明、时间与 ID 分别取 `--ink-primary`、`--ink-body`、`--ink-secondary`、`--ink-subtle`。正文及辅助文字对实际背景的对比度至少 4.5∶1。
 - Geist 与 JetBrains Mono 随应用分发，中文回退系统黑体。正文 14px，卡标题 16px，二级指标 20px。ID 用 `.mono`，统计、价格和时间用 `.tnum`。

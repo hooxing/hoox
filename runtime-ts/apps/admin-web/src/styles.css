@@ -1,0 +1,22 @@
+/* ==========================================================================
+   Hoox 管理后台样式唯一入口（公共基础层 → 壳层 → 公共组件 → 按页面样式）
+   ========================================================================== */
+
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/shell.css";
+@import "./styles/components.css";
+
+/* 按页面拆分，便于多个开发任务并行改版而不互相冲突 */
+@import "./styles/pages/platform-control.css";
+@import "./styles/pages/skills.css";
+@import "./styles/pages/user-app.css";
+@import "./styles/pages/runs.css";
+@import "./styles/pages/integrations.css";
+@import "./styles/pages/external-tools.css";
+@import "./styles/pages/playground.css";
+@import "./styles/pages/evaluations.css";
+@import "./styles/pages/start.css";
+@import "./styles/pages/agents.css";
+@import "./styles/pages/models.css";
+@import "./styles/pages/web-tools.css";

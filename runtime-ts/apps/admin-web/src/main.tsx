@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import { AdminAccessGate } from "./admin-access.js";
 import { applyAdminThemeMode, readAdminThemeMode } from "./admin-theme.js";
 import { App } from "./app.js";
-import "./styles/index.css";
+import "./styles.css";
 
 showHooxAttribution();
 applyAdminThemeMode(readAdminThemeMode());

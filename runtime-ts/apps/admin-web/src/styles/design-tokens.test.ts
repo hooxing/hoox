@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -45,6 +45,19 @@ function contrastRatio(fg: string, bg: string): number {
 describe("管理后台设计规范与颜色守卫", () => {
   it("规范文件以外不出现未豁免的硬编码颜色，且无陈旧豁免条目与外网字体", () => {
     expect(checkAdminDesignColors(adminWebRoot)).toEqual([]);
+  });
+
+  it("所有拆分样式中以旧品牌主色作底的规则都保留配套文字色", () => {
+    const root = resolve(adminWebRoot, "src/styles");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+    for (const file of files.filter((entry) => entry.endsWith(".css"))) {
+      const css = readFileSync(resolve(root, file), "utf8");
+      for (const [, body] of css.matchAll(/\{([^{}]*)\}/gu)) {
+        if (!body || !/background(?:-color)?\s*:\s*var\(--action-primary\)/u.test(body)) continue;
+        const color = /(?:^|[;\s])color\s*:\s*([^;]+);/u.exec(body)?.[1]?.trim();
+        if (color) expect(color, file).toBe("var(--action-primary-text)");
+      }
+    }
   });
 
   it("颜色扫描器能拦截 CSS 与 TSX 硬编码色值并放行 CSS 变量与 ID 选择器", () => {

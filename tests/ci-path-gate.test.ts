@@ -134,6 +134,8 @@ describe("CI 路径门禁分类器", () => {
 
   it("工具链、锁文件与 ci.yml 变更始终全量触发", () => {
     for (const file of [
+      ".github/workflows/ci-tested-revision.yml",
+      "scripts/ci-pr-proof.mjs",
       ".github/workflows/ci.yml",
       ".node-version",
       "package.json",

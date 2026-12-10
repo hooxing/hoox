@@ -30,6 +30,7 @@ import type {
   SandboxAcquireResult,
   SandboxSessionRegistryPort,
   SandboxSettlementResult,
+  StableWorkerErrorCode,
   UserInputAttachmentReference,
 } from "@hoox/run-contracts";
 import {
@@ -1160,6 +1161,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               )
             ).rowCount === 1;
           let contextThroughSequence = row.context_through_sequence;
+          let finalReplyCode: StableWorkerErrorCode | undefined;
           let recovery: ClaimedExecutionSnapshot["recovery"];
           let inputSnapshot: ClaimedExecutionSnapshot["inputSnapshot"];
           if (previousProjection.rows[0]?.interruption_retry) {
@@ -1168,6 +1170,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               tools: string[];
               external_calls: string[];
               completed_round: boolean;
+              final_code: StableWorkerErrorCode | null;
               model_was_started: boolean;
               user_attempt: string | null;
               compatibility:
@@ -1185,6 +1188,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               } | null;
             }>(
               `SELECT
+                (SELECT body_inline->>'code' FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND entry_id=$2||'/final-reply' AND thread_id=$4) AS final_code,
                 (SELECT max(sequence)::text FROM thread_context_entries
                    WHERE tenant_id=$1 AND run_id=$2 AND (kind IN ('assistant_message','tool_result') OR entry_id=attempt_id||'/recovery-notice')) AS cursor,
                 EXISTS(SELECT 1 FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND kind='assistant_message') AS completed_round,
@@ -1212,10 +1216,16 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 (SELECT body_inline FROM thread_context_entries
                   WHERE tenant_id=$1 AND run_id=$2 AND kind='run_started'
                     AND entry_id=(SELECT latest.attempt_id||'/input-snapshot' FROM thread_context_entries latest WHERE latest.tenant_id=$1 AND latest.run_id=$2 AND latest.entry_id=latest.attempt_id||'/user-message' ORDER BY latest.sequence DESC LIMIT 1)) AS snapshot`,
-              [input.scope.tenantId, input.scope.runId, previousProjection.rows[0].attempt_id],
+              [
+                input.scope.tenantId,
+                input.scope.runId,
+                previousProjection.rows[0].attempt_id,
+                input.scope.threadId,
+              ],
             );
             const fact = facts.rows[0];
             if (!fact) throw new Error("缺少接手事实");
+            finalReplyCode = fact.final_code ?? undefined;
             if (fact.snapshot) {
               if (typeof fact.snapshot.memoryPrefix !== "string")
                 throw new TypeError("接手输入快照无效");
@@ -1261,7 +1271,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 databaseNow,
               );
               contextThroughSequence = appended.lastSequence;
-            } else if (fact.cursor !== null)
+            } else if (fact.cursor !== null || finalReplyCode)
               contextThroughSequence = threadHead.context_through_sequence;
             recovery = {
               continueHistory: fact.cursor !== null || notice.length > 0,
@@ -1398,6 +1408,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               input: String(row.input_text),
               ...(attachments.length === 0 ? {} : { attachments }),
               ...(row.answer_text === null ? {} : { answer: String(row.answer_text) }),
+              ...(finalReplyCode ? { finalReplyCode } : {}),
               ...(recovery ? { recovery } : {}),
               ...(inputSnapshot ? { inputSnapshot } : {}),
               rolloutProjection: projection,

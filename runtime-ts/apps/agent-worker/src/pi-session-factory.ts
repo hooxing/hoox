@@ -1264,6 +1264,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     controller = await measureStartup("pi_session_create", () =>
       createSafePiSession({
         ...sessionMaterial,
+        ...(input.finalReplyOnly ? { finalReplyOnly: true } : {}),
         ...(input.restoreCommittedRound ? { restoreCommittedRound: true } : {}),
         rolloutProjection: activeRolloutProjection,
         ...(initialThreadHistory === undefined

@@ -454,18 +454,21 @@ export class RunWorker {
     if (cancellation.aborted) onCancel();
     shutdown?.addEventListener("abort", onShutdown, { once: true });
     if (shutdown?.aborted) onShutdown();
-    const timeout = this.dependencies.clock.schedule(this.#runTimeoutMs, () => {
-      if (
-        context.stopped === "shutdown" ||
-        context.stopped === "agent_revision_revoked" ||
-        context.stopped === "external_tool_revoked" ||
-        context.stopped === "external_tool_snapshot_invalid"
-      )
-        return;
-      context.stopped = "timeout";
-      executionAbort.abort("run_timeout");
-      void requestAbort();
-    });
+    const timeout = this.dependencies.clock.schedule(
+      context.finalReplyCode ? Math.min(45_000, this.#runTimeoutMs) : this.#runTimeoutMs,
+      () => {
+        if (
+          context.stopped === "shutdown" ||
+          context.stopped === "agent_revision_revoked" ||
+          context.stopped === "external_tool_revoked" ||
+          context.stopped === "external_tool_snapshot_invalid"
+        )
+          return;
+        context.stopped = "timeout";
+        executionAbort.abort("run_timeout");
+        void requestAbort();
+      },
+    );
     let heartbeatInFlight: Promise<void> | undefined;
     const heartbeat = this.dependencies.clock.startHeartbeat(this.#heartbeatMs, () => {
       if (heartbeatInFlight) return heartbeatInFlight;
@@ -504,14 +507,15 @@ export class RunWorker {
     await this.checkProviderFeaturePolicy(context, cancellation);
     if (typeof snapshot.agent === "string")
       return await this.finalizeWithoutRevision(context, "failed", snapshot.agent);
-    if (snapshot.explicitSkillDisabled)
+    if (snapshot.explicitSkillDisabled && !snapshot.finalReplyCode)
       return await this.finalizeWithoutRevision(context, "failed", "EXPLICIT_SKILL_DISABLED");
     const { content } = snapshot.agent;
     if (
-      content.sandboxTemplateId !== undefined ||
-      (content.tools.mode === "configured" &&
-        content.tools.toolCallingMode === "ptc" &&
-        content.tools.clientTools.length > 0)
+      !snapshot.finalReplyCode &&
+      (content.sandboxTemplateId !== undefined ||
+        (content.tools.mode === "configured" &&
+          content.tools.toolCallingMode === "ptc" &&
+          content.tools.clientTools.length > 0))
     ) {
       return await this.finalizeWithoutRevision(
         context,
@@ -661,7 +665,7 @@ export class RunWorker {
     );
     if (postSession) return await this.finishStopped(context, postSession, sandboxes.current);
 
-    run.unsubscribe = run.events.subscribe(session);
+    if (!snapshot.finalReplyCode) run.unsubscribe = run.events.subscribe(session);
 
     const memoryPrefix = memoryText.slice(0, memoryText.length - initialUserText.length);
     const freezeInput =
@@ -713,6 +717,8 @@ export class RunWorker {
     );
     if (!isApplied(modelCheckpoint)) return await this.handleMutationFailure(modelCheckpoint);
 
+    if (snapshot.finalReplyCode)
+      return this.#finishWithModelReply(run, session, snapshot.finalReplyCode);
     const settled = await this.#runModelLoop(
       run,
       session,
@@ -722,6 +728,53 @@ export class RunWorker {
     );
     if (settled.kind === "result") return settled.result;
     return await this.#finishSucceeded(run, settled.workspaceChange);
+  }
+
+  async #finishWithModelReply(
+    run: ActiveRun,
+    session: WorkerAgentSessionPort,
+    originalCode: StableWorkerErrorCode,
+  ): Promise<RunWorkerResult> {
+    const { context, cancellation } = run;
+    let reply: Extract<RuntimeAgentEvent, { type: "turn.completed" }> | undefined;
+    run.unsubscribe = session.subscribe((event) => {
+      if (
+        event.type === "turn.completed" &&
+        event.assistant.stopReason === "stop" &&
+        event.assistant.content.some((item) => item.type === "text" && item.text.trim()) &&
+        !event.assistant.content.some((item) => item.type === "toolCall")
+      )
+        reply = event;
+    });
+    const fact = terminalFailureMessage("failed", originalCode);
+    const prompt = {
+      text: `[运行时收尾事实] 原任务未能全部完成。${fact} 只依据已确认的回复、工具结果、文件与清单，用简短的自然语言回答用户：做到哪里，什么仍未完成，下一步怎么办。不得推测未确认的结果，不要透露内部错误码。这是最后的收尾回复，不要调用工具。`,
+      attachments: [],
+    };
+    try {
+      const prepared = await session.prepareInput(prompt);
+      const permit = await this.authorizeEffect(context, cancellation, "model_start", {
+        callId: `${context.attemptId}/model/start`,
+        toolName: "pi_model",
+        argsDigest: digestCanonical({ prompt: prompt.text, attachments: [] }),
+      });
+      const result = await session.runPrompt(prepared, permit);
+      if (result.kind !== "completed") reply = undefined;
+    } catch {
+      reply = undefined;
+    }
+    const stopped = await this.stopPoint(context, cancellation);
+    if (stopped && stopped !== "timeout") return this.finishStopped(context, stopped);
+    if (stopped === "timeout") reply = undefined;
+    return this.finalizeWithoutRevision(
+      context,
+      "failed",
+      originalCode,
+      undefined,
+      false,
+      [],
+      reply,
+    );
   }
 
   #stopForSnapshotFailure(run: ActiveRun, code: ExternalToolSnapshotError["code"]): void {
@@ -871,7 +924,10 @@ export class RunWorker {
       ...(run.warnInterruptedExternalCall
         ? { warnInterruptedExternalCall: run.warnInterruptedExternalCall }
         : {}),
-      ...(snapshot.recovery?.continueHistory ? { continueCommittedHistory: true } : {}),
+      ...(snapshot.finalReplyCode ? { finalReplyOnly: true } : {}),
+      ...(snapshot.recovery?.continueHistory && !snapshot.finalReplyCode
+        ? { continueCommittedHistory: true }
+        : {}),
       agentSnapshot: snapshot.agent,
       origin: snapshot.origin,
       playgroundMocks: snapshot.playgroundMocks,
@@ -2171,20 +2227,86 @@ export class RunWorker {
     retainedSandbox?: SandboxSessionRef,
     responseAlreadyProvided = false,
     deferredCleanupOutbox: readonly RuntimeOutboxV1[] = [],
+    reply?: Extract<RuntimeAgentEvent, { type: "turn.completed" }>,
   ): Promise<RunWorkerResult> {
+    if (
+      runStatus === "failed" &&
+      !context.finalReplyCode &&
+      ![
+        "PROVIDER",
+        "CONTEXT_TOO_LARGE",
+        "PROTOCOL",
+        "AGENT_REVISION_REVOKED",
+        "AGENT_SNAPSHOT_INVALID",
+        "EXTERNAL_TOOL_REVOKED",
+        "EXTERNAL_TOOL_SNAPSHOT_INVALID",
+        "FEATURE_POLICY_CHANGED",
+      ].includes(code)
+    ) {
+      return this.requireRecovery(context, code, deferredCleanupOutbox, true);
+    }
+    code = context.finalReplyCode && runStatus === "failed" ? context.finalReplyCode : code;
+    let append = terminalContextAppend(context, runStatus, undefined, code);
+    let events = terminalFailureEvents(
+      context,
+      runStatus,
+      "finished",
+      code,
+      responseAlreadyProvided,
+    );
+    if (runStatus === "failed" && reply) {
+      const text = reply.assistant.content
+        .flatMap((item) => (item.type === "text" ? [item.text] : []))
+        .join("\n");
+      if (text.trim()) {
+        const key = `${context.scope.runId}/closing-answer`;
+        const value = {
+          role: "assistant",
+          text,
+          api: reply.assistant.api,
+          provider: reply.assistant.provider,
+          model: reply.assistant.model,
+          stopReason: "stop",
+          timestamp: reply.assistant.timestamp,
+          phase: "final_answer",
+        };
+        const body = await this.dependencies.threadContextBodies.persist({
+          tenantId: context.scope.tenantId,
+          idempotencyKey: key,
+          value,
+        });
+        const seq = context.nextEventSequence;
+        const pieces = text.match(/[\s\S]{1,2048}/gu) ?? [];
+        events = [
+          agentEventAt(seq, { type: "finalization.started", callId: key }),
+          ...pieces.map((delta, index) =>
+            agentEventAt(seq + index + 1, { type: "message.delta", delta }),
+          ),
+          agentEventAt(seq + pieces.length + 1, { type: "final_answer.committed", callId: key }),
+          rawAttemptEvent(seq + pieces.length + 2, "failed", "finished", code),
+        ];
+        append = {
+          ...append,
+          entries: [
+            { entryId: key, kind: "assistant_message", body },
+            ...terminalContextAppend(context, runStatus, undefined, code, true).entries,
+          ],
+        };
+      }
+    }
     if (context.abortPromise) await context.abortPromise;
     const final = await this.applyMutation(context, {
       idempotencyKey: `${context.attemptId}/final/${runStatus}`,
       nextAttemptStatus: runStatus,
       nextStage: "finished",
-      events: terminalFailureEvents(context, runStatus, "finished", code, responseAlreadyProvided),
+      events,
       outbox: deferredCleanupOutbox,
       nextRunStatus: runStatus,
       releaseFences: true,
       ...(retainedSandbox === undefined || context.threadSandboxLease === undefined
         ? {}
         : { threadSandboxTerminal: terminalSandboxCommand(context.threadSandboxLease) }),
-      threadContextAppend: terminalContextAppend(context, runStatus, undefined, code),
+      threadContextAppend: append,
     });
     if (!isApplied(final)) return await this.handleMutationFailure(final);
     if (retainedSandbox !== undefined) {
@@ -2292,11 +2414,14 @@ export class RunWorker {
     context: ExecutionContext,
     code: StableWorkerErrorCode,
     outbox: readonly RuntimeOutboxV1[],
+    requestFinalReply = false,
   ): Promise<RunWorkerResult> {
     closeEventAcceptance(context);
     if (context.abortPromise) await context.abortPromise;
     const mutation = await this.applyMutation(context, {
-      idempotencyKey: `${context.attemptId}/recovery/${code}`,
+      idempotencyKey: requestFinalReply
+        ? `${context.attemptId}/request-final-reply`
+        : `${context.attemptId}/recovery/${code}`,
       nextAttemptStatus: "recovery_required",
       events: terminalFailureEvents(
         context,

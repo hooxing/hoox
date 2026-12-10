@@ -1,6 +1,7 @@
 import { digestCanonical } from "@hoox/domain";
 // Run 事件与终态 Thread Context 构造；所有事件在写入前经协议体积校验。
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
+import { MODEL_FAILURE_REPLY } from "@hoox/run-contracts";
 
 import type {
   ExecutionAttemptStatus,
@@ -26,7 +27,7 @@ export function terminalFailureEvents(
       type: "runtime.notice",
       level: "error",
       code,
-      message: terminalFailureMessage(status, code),
+      message: status === "failed" ? MODEL_FAILURE_REPLY : terminalFailureMessage(status, code),
       source: "terminal_fallback",
     }),
     rawAttemptEvent(context.nextEventSequence + 1, status, stage, code),
@@ -120,6 +121,7 @@ export function terminalContextAppend(
   status: "waiting" | "succeeded" | "failed" | "cancelled",
   workspaceChange?: ValidatedWorkspaceChange,
   code?: StableWorkerErrorCode,
+  hasFinalReply = false,
 ): ThreadContextAppendCommandV1 {
   const key = `${context.attemptId}/context/final/${status}`;
   const entries: ThreadContextAppendCommandV1["entries"][number][] = [];
@@ -136,9 +138,18 @@ export function terminalContextAppend(
   }
   const terminalBody = {
     status,
+    ...(hasFinalReply ? { hasFinalReply: true } : {}),
     ...(code === undefined
       ? {}
-      : { code, userFacingMessage: terminalFailureMessage(status, code) }),
+      : {
+          code,
+          ...(hasFinalReply
+            ? {}
+            : {
+                userFacingMessage:
+                  status === "failed" ? MODEL_FAILURE_REPLY : terminalFailureMessage(status, code),
+              }),
+        }),
   };
   entries.push({
     entryId: `${key}/terminal`,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { digestCanonical } from "@hoox/domain";
-import type { ExecutionScope } from "@hoox/run-contracts";
+import { type ExecutionScope, MODEL_FAILURE_REPLY } from "@hoox/run-contracts";
 import type { PoolClient } from "pg";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { settleActiveThreadRun } from "./pg-thread-run-queue.js";
@@ -14,7 +14,7 @@ export async function failInterruptedRun(
   code: string,
   attemptId?: string,
 ): Promise<void> {
-  const value = { status: "failed", code };
+  const value = { status: "failed", code, userFacingMessage: MODEL_FAILURE_REPLY };
   const key = `${scope.runId}/interruption/failed`;
   await appendThreadContext(
     client,
@@ -72,6 +72,9 @@ export async function reconcileInterruptedRunHeads(
   const heads = await client.query<
     ExecutionScope & {
       attempt_id: string;
+      final_code: string | null;
+      finishing_attempts: number;
+      terminal_requested: boolean;
       can_resume: boolean;
       failures: number;
       crashes: number;
@@ -88,10 +91,14 @@ export async function reconcileInterruptedRunHeads(
             EXISTS (SELECT 1 FROM run_skill_snapshots snap JOIN memberships m
                 ON m.tenant_id=snap.tenant_id AND m.user_id=snap.user_id AND m.status='active'
                 WHERE snap.tenant_id=a.tenant_id AND snap.run_id=a.run_id) AS can_resume,
+            closing.body_inline->>'code' AS final_code,
+            (SELECT count(*)::integer FROM execution_attempts newer WHERE newer.tenant_id=a.tenant_id AND newer.run_id=a.run_id AND newer.created_at>=closing.occurred_at) AS finishing_attempts,
+            EXISTS (SELECT 1 FROM mutation_receipts receipt WHERE receipt.tenant_id=a.tenant_id AND receipt.attempt_id=a.attempt_id AND receipt.idempotency_key=a.attempt_id||'/request-final-reply') AS terminal_requested,
             streak.failures,streak.crashes,COALESCE(streak.first_failure,a.finished_at) AS first_failure,streak.total_attempts
        FROM execution_attempts a JOIN runs r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
        JOIN run_claims c ON c.tenant_id=a.tenant_id AND c.attempt_id=a.attempt_id
        JOIN thread_execution_heads h ON h.tenant_id=a.tenant_id AND h.thread_id=a.thread_id AND h.active_run_id=a.run_id
+       LEFT JOIN thread_context_entries closing ON closing.tenant_id=a.tenant_id AND closing.thread_id=a.thread_id AND closing.run_id=a.run_id AND closing.entry_id=a.run_id||'/final-reply'
        LEFT JOIN LATERAL (SELECT payload FROM run_events WHERE tenant_id=a.tenant_id AND attempt_id=a.attempt_id
          AND kind='attempt_state_changed' AND payload->>'status'='recovery_required' ORDER BY sequence DESC LIMIT 1) e ON true
        LEFT JOIN LATERAL (
@@ -141,21 +148,51 @@ export async function reconcileInterruptedRunHeads(
       : provider
         ? elapsedMs < 45 * 60_000
         : row.code === "WORKER_SHUTDOWN" || row.failures < 3;
-    if (
+    const permitted =
       row.can_resume &&
-      retry &&
-      row.total_attempts < 128 &&
       ![
         "EXTERNAL_TOOL_REVOKED",
         "EXTERNAL_TOOL_SNAPSHOT_INVALID",
         "AGENT_REVISION_REVOKED",
         "FEATURE_POLICY_CHANGED",
         "CANCELLED",
-        "TIMEOUT",
-      ].includes(row.code)
-    ) {
+      ].includes(row.code);
+    const normalRetry =
+      !row.final_code &&
+      !row.terminal_requested &&
+      retry &&
+      row.total_attempts < 128 &&
+      row.code !== "TIMEOUT";
+    const terminalCode = row.final_code ?? (lost ? "WORKER_SHUTDOWN" : row.code);
+    const closingRetry = permitted && !normalRetry && !provider && row.finishing_attempts < 2;
+    if (permitted && (normalRetry || closingRetry)) {
+      if (closingRetry && !row.final_code) {
+        const key = `${row.runId}/final-reply`;
+        const value = { code: terminalCode };
+        await appendThreadContext(
+          client,
+          { scope: row, attemptId: row.attempt_id },
+          {
+            schemaVersion: 1,
+            idempotencyKey: key,
+            entries: [
+              {
+                entryId: key,
+                kind: "run_started",
+                body: {
+                  storage: "inline",
+                  value,
+                  sha256: digestCanonical(value),
+                  size: Buffer.byteLength(JSON.stringify(value)),
+                },
+              },
+            ],
+          },
+          now,
+        );
+      }
       const delayMs =
-        lost && row.crashes >= 3
+        !closingRetry && lost && row.crashes >= 3
           ? Math.min(180_000, 10_000 * 2 ** (row.crashes - 3))
           : provider
             ? Math.min(
@@ -191,7 +228,7 @@ export async function reconcileInterruptedRunHeads(
       );
       continue;
     }
-    const terminalCode = lost ? "WORKER_SHUTDOWN" : row.code;
+
     await client.query(
       `WITH stopped AS (
          UPDATE execution_attempts SET status='failed', stage='finished',version=version+1,

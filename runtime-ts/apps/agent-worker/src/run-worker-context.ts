@@ -21,6 +21,7 @@ import type {
 } from "./ports.js";
 
 export interface ExecutionContext {
+  readonly finalReplyCode?: StableWorkerErrorCode;
   phaseTiming?: ExecutionPhaseTimingObserver;
   readonly scope: ExecutionScope;
   fence: ExecutionFence;
@@ -97,6 +98,7 @@ export function createExecutionContext(
 ): ExecutionContext {
   return {
     scope,
+    ...(claim.snapshot.finalReplyCode ? { finalReplyCode: claim.snapshot.finalReplyCode } : {}),
     sandboxIdleAction:
       typeof claim.snapshot.agent === "string"
         ? "kill"

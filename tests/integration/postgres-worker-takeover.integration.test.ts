@@ -205,7 +205,11 @@ interface RecordedModelCall {
 }
 
 /** 可控 OpenAI Chat Completions 回环代理：支持挂起指定请求的响应，用于确定性触发进程中断。 */
-async function startLoopbackModelServer(unavailableMs = 0, errorStatus = 503) {
+async function startLoopbackModelServer(
+  unavailableMs = 0,
+  errorStatus = 503,
+  closingToolCalls = 0,
+) {
   let firstRequestAt: number | undefined;
   const calls: RecordedModelCall[] = [];
   const heldResponses: ServerResponse[] = [];
@@ -216,20 +220,43 @@ async function startLoopbackModelServer(unavailableMs = 0, errorStatus = 503) {
   });
   const replyByMarker = new Map<string, string>();
 
-  const writeSseReply = (response: ServerResponse, model: string, text: string) => {
+  const writeSseReply = (
+    response: ServerResponse,
+    model: string,
+    text: string,
+    toolCall = false,
+  ) => {
+    const delta = toolCall
+      ? {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: `finish_${calls.length}`,
+              type: "function",
+              function: {
+                name: "todo_write",
+                arguments: JSON.stringify({
+                  todos: [{ id: "wrong", content: "不允许修改", status: "pending" }],
+                }),
+              },
+            },
+          ],
+        }
+      : { role: "assistant", content: text };
     const chunk1 = JSON.stringify({
       id: "chatcmpl-takeover",
       object: "chat.completion.chunk",
       created: 1_764_000_000,
       model,
-      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
+      choices: [{ index: 0, delta, finish_reason: null }],
     });
     const chunk2 = JSON.stringify({
       id: "chatcmpl-takeover",
       object: "chat.completion.chunk",
       created: 1_764_000_000,
       model,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      choices: [{ index: 0, delta: {}, finish_reason: toolCall ? "tool_calls" : "stop" }],
       usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
     });
     response.writeHead(200, {
@@ -279,7 +306,9 @@ async function startLoopbackModelServer(unavailableMs = 0, errorStatus = 503) {
     }
 
     if (stream) {
-      writeSseReply(response, model, replyText);
+      const toolCall = rawBody.includes("运行时收尾事实") && closingToolCalls > 0;
+      if (toolCall) closingToolCalls--;
+      writeSseReply(response, model, replyText, toolCall);
       return;
     }
     response.writeHead(200, { "content-type": "application/json" }).end(
@@ -1091,7 +1120,80 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect(shutdown.code).toBe(0);
   }, 150_000);
 
-  it("同一断点失联第三次起退避、第八次终结，主动交接不计数", async () => {
+  it("连续三次内部 PROTOCOL 由模型给出收尾并保留真实错误码", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const run = await env.enqueueRun("protocol", "检查工作区");
+    const store = new PgExecutionPersistence(env.runtime);
+    for (let i = 0; i < 3; i++) {
+      const claim = await store.claim({
+        scope: run.scope,
+        workerId: "protocol",
+        leaseDurationMs: 30_000,
+      });
+      if (claim.outcome !== "claimed") throw new Error("未领取协议故障测试任务");
+      const stop: Omit<RuntimeMutation, "commandDigest"> = {
+        schemaVersion: 1,
+        idempotencyKey: `${claim.snapshot.attempt.attemptId}/recovery/PROTOCOL`,
+        fence: claim.fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "recovery_required",
+        releaseFences: true,
+        events: [
+          {
+            schemaVersion: 1,
+            sequence: 0,
+            kind: "attempt_state_changed",
+            payload: { status: "recovery_required", stage: "claimed", code: "PROTOCOL" },
+          },
+        ],
+        outbox: [],
+      };
+      expect(
+        (await store.mutate({ ...stop, commandDigest: runtimeMutationDigest(stop) })).outcome,
+      ).toBe("applied");
+      await withTenantTransaction(env.runtime, { tenantId: env.tenantId }, (client) =>
+        reconcileInterruptedRunHeads(client, env.tenantId, 32),
+      );
+    }
+    const model = await startLoopbackModelServer(),
+      s3 = await startLoopbackS3Server(),
+      sandbox = await startLoopbackSandboxServer();
+    const answer = "工作区检查未能完成，已保存的内容仍可查看。";
+    model.setReply("运行时收尾事实", answer);
+    const worker = spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId: "closer",
+        modelBaseUrl: model.baseUrl,
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+      }),
+    );
+    await waitUntil(
+      "协议故障收尾",
+      async () =>
+        (await env.admin.query("SELECT 1 FROM runs WHERE id=$1 AND status='failed'", [run.run.id]))
+          .rowCount === 1 || undefined,
+    );
+    expect(model.calls).toHaveLength(1);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT body_inline->>'text' AS text FROM thread_context_entries WHERE run_id=$1 AND kind='assistant_message'",
+          [run.run.id],
+        )
+      ).rows,
+    ).toEqual([{ text: answer }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT body_inline->>'code' AS code FROM thread_context_entries WHERE run_id=$1 AND kind='run_terminal'",
+          [run.run.id],
+        )
+      ).rows,
+    ).toEqual([{ code: "PROTOCOL" }]);
+    expect((await worker.stopGracefully()).code).toBe(0);
+  });
+  it.each([0, 1, 2])("同一断点第八次终止并收尾，模型请求工具 %i 次", async (toolCalls) => {
     const env = await createIsolatedWorkerDatabase();
     const job = await env.enqueueRun("crash_budget", "连续失联");
     const next = await env.enqueueRun("after_budget", "后继", "crash_budget");
@@ -1152,21 +1254,77 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           [job.run.id],
         )
       ).rows[0];
-      if (crashes === 8) expect(saved.status).toBe("failed");
+      if (crashes === 8) expect(saved).toEqual({ status: "queued", delay: 0 });
       else
         expect(saved).toEqual({
           status: "queued",
           delay: graceful || crashes < 3 ? 0 : Math.min(180, 10 * 2 ** (crashes - 3)),
         });
     }
+    const s3 = await startLoopbackS3Server(),
+      sandbox = await startLoopbackSandboxServer(),
+      model = await startLoopbackModelServer(0, 503, toolCalls);
+    model.setReply("运行时收尾事实", "已尝试执行，尚未产生可核实的结果。");
+    const arrived = toolCalls === 0 ? model.holdWhenMatching("运行时收尾事实") : undefined;
+    const launch = () =>
+      spawnWorkerProcess(
+        env.buildWorkerEnv({
+          workerId: "closing",
+          s3Origin: s3.origin,
+          sandboxOrigin: sandbox.origin,
+          modelBaseUrl: model.baseUrl,
+        }),
+      );
+    let worker = launch();
+    if (arrived) {
+      await Promise.race([
+        arrived,
+        waitUntil(
+          "首个收尾请求",
+          async () => (worker.child.exitCode !== null ? true : undefined),
+          20_000,
+        ),
+      ]);
+      expect((await worker.killHard()).signal).toBe("SIGKILL");
+      model.releaseHeldConnections();
+      worker = launch();
+    }
+    await waitUntil(
+      "保留真实失败并激活后继",
+      async () =>
+        (
+          await env.admin.query("SELECT 1 FROM runs WHERE id=$1 AND status='succeeded'", [
+            next.run.id,
+          ])
+        ).rowCount === 1 || undefined,
+    );
+    expect(
+      (await env.admin.query("SELECT status FROM runs WHERE id=$1", [job.run.id])).rows,
+    ).toEqual([{ status: "failed" }]);
     expect(
       (
         await env.admin.query(
-          "SELECT active_run_id FROM thread_execution_heads WHERE thread_id=$1",
-          [job.scope.threadId],
+          "SELECT body_inline->>'text' AS text FROM thread_context_entries WHERE run_id=$1 AND kind='assistant_message'",
+          [job.run.id],
         )
       ).rows,
-    ).toEqual([{ active_run_id: next.run.id }]);
+    ).toEqual(toolCalls < 2 ? [{ text: "已尝试执行，尚未产生可核实的结果。" }] : []);
+    const terminal = await env.admin.query(
+      "SELECT body_inline FROM thread_context_entries WHERE run_id=$1 AND kind='run_terminal'",
+      [job.run.id],
+    );
+    expect(terminal.rows).toHaveLength(1);
+    if (toolCalls === 2)
+      expect(terminal.rows[0]?.body_inline.userFacingMessage).toBe("模型出错，请联系开发者");
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM run_events e JOIN execution_attempts a USING(tenant_id,attempt_id) WHERE a.run_id=$1 AND e.payload->>'type'='todo.updated'",
+          [job.run.id],
+        )
+      ).rowCount,
+    ).toBe(0);
+    expect((await worker.stopGracefully()).code).toBe(0);
   });
   it("巡检可从闲置租户的旧 dispatched 队首恢复模型启动前的 Attempt，保留一次用户输入", async () => {
     const env = await createIsolatedWorkerDatabase();

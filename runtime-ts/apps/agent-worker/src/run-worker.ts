@@ -630,8 +630,24 @@ export class RunWorker {
       !snapshot.recovery?.modelWasStarted && session.personalizationAlreadyVisible
         ? undefined
         : personalizationSnapshot;
-    if (injectedPreference !== personalizationSnapshot)
-      promptInput = { ...promptInput, text: memoryText };
+    const preferenceCleared = snapshot.recovery?.modelWasStarted
+      ? snapshot.inputSnapshot?.preferenceCleared
+      : session.preferenceWasCleared;
+    const explicitSkillText =
+      session.explicitSkillText === undefined
+        ? undefined
+        : (snapshot.inputSnapshot?.explicitSkillText ?? session.explicitSkillText);
+    const userText = [
+      preferenceCleared ? "用户已清除此前的个性化偏好，不再适用" : undefined,
+      explicitSkillText,
+      memoryText,
+    ]
+      .filter((text) => text !== undefined)
+      .join("\n");
+    promptInput = {
+      ...promptInput,
+      text: renderPersonalizedUserTurn(userText, injectedPreference),
+    };
     run.session = session;
     context.abortSession = async () => {
       await session.drainRejectedToolReceipts?.();
@@ -650,7 +666,9 @@ export class RunWorker {
     const memoryPrefix = memoryText.slice(0, memoryText.length - initialUserText.length);
     const freezeInput =
       !snapshot.recovery?.modelWasStarted &&
-      (memoryPrefix.length > 0 ||
+      (explicitSkillText !== undefined ||
+        preferenceCleared ||
+        memoryPrefix.length > 0 ||
         injectedPreference?.user !== undefined ||
         injectedPreference?.team !== undefined);
     const modelCheckpoint = await run.timings.measureStartup("model_checkpoint", () =>
@@ -670,6 +688,19 @@ export class RunWorker {
                     kind: "run_started" as const,
                     body: inlineContextBody({
                       memoryPrefix,
+                      ...(explicitSkillText
+                        ? {
+                            explicitSkillText,
+                            tenantSkill:
+                              snapshot.skills?.items.some(
+                                (item) =>
+                                  item.source === "tenant" &&
+                                  item.invocationName ===
+                                    snapshot.skills?.explicitInvocation?.invocationName,
+                              ) === true,
+                          }
+                        : {}),
+                      ...(preferenceCleared ? { preferenceCleared: true } : {}),
                       personalization: injectedPreference ?? {},
                     }),
                   },

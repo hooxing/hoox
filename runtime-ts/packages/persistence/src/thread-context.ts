@@ -795,6 +795,8 @@ interface ContextRow {
   readonly occurred_at: Date | string;
   readonly derived_input?: {
     memoryPrefix: string;
+    explicitSkillText?: string;
+    preferenceCleared?: true;
     personalization?: RunPersonalizationSnapshot;
   } | null;
 }
@@ -835,7 +837,8 @@ async function readCheckpointAwareHistory(
             JOIN execution_attempts writer ON writer.tenant_id=fact.tenant_id AND writer.attempt_id=fact.attempt_id
             CROSS JOIN public_user_app_features features
             WHERE fact.tenant_id=cp.tenant_id AND fact.thread_id=cp.thread_id AND fact.sequence=cp.checkpoint_fact_sequence
-              AND coalesce(writer.feature_personalization,true)=features.personalization))
+              AND coalesce(writer.feature_personalization,true)=features.personalization
+              AND (features.skill_center OR NOT EXISTS (SELECT 1 FROM thread_context_entries prior WHERE prior.tenant_id=cp.tenant_id AND prior.thread_id=cp.thread_id AND prior.sequence<=cp.through_sequence AND prior.body_inline->>'tenantSkill'='true'))))
       ORDER BY cp.window_number DESC LIMIT 1`,
     [tenantId, threadId, compatibilityDigest, throughSequence, runId],
   );
@@ -970,7 +973,7 @@ async function readCheckpointAwareHistory(
             entry.body_incarnation_id::text,entry.body_physical_object_key,entry.occurred_at,
             CASE WHEN reader.user_id=author.user_id AND m.status='active' AND snapshot.sequence<=$4 AND
                   (last_foreign.sequence IS NULL OR entry.sequence>last_foreign.sequence) THEN
-                  CASE WHEN features.personalization THEN snapshot.body_inline ELSE snapshot.body_inline-'personalization' END
+                  snapshot.body_inline - (CASE WHEN features.personalization THEN ARRAY[]::text[] ELSE ARRAY['personalization','preferenceCleared'] END) - (CASE WHEN features.skill_center OR snapshot.body_inline->>'tenantSkill' IS DISTINCT FROM 'true' THEN ARRAY[]::text[] ELSE ARRAY['explicitSkillText'] END)
                   END AS derived_input,
             COALESCE(entry.sequence<=last_foreign.sequence OR source_run.status='cancelled',false) AS handoff
        FROM thread_context_entries entry CROSS JOIN last_foreign
@@ -1148,7 +1151,14 @@ async function projectRows(
       messages.push({
         sequence,
         role: "user",
-        text: (row.derived_input?.memoryPrefix ?? "") + requiredString(body.text),
+        text: [
+          row.derived_input?.preferenceCleared ? "用户已清除此前的个性化偏好，不再适用" : undefined,
+          row.derived_input?.explicitSkillText,
+          (row.derived_input?.memoryPrefix ?? "") + requiredString(body.text),
+        ]
+          .filter((text) => text !== undefined)
+          .join("\n"),
+        ...(row.derived_input?.preferenceCleared ? { preferenceCleared: true as const } : {}),
         ...(row.derived_input?.personalization
           ? { personalization: assertRunPersonalizationSnapshot(row.derived_input.personalization) }
           : {}),

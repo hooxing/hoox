@@ -1177,6 +1177,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               lost: boolean;
               snapshot: {
                 memoryPrefix: string;
+                explicitSkillText?: string;
+                preferenceCleared?: true;
                 personalization: NonNullable<
                   ClaimedExecutionSnapshot["inputSnapshot"]
                 >["personalization"];
@@ -1219,6 +1221,10 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 throw new TypeError("接手输入快照无效");
               inputSnapshot = {
                 memoryPrefix: fact.snapshot.memoryPrefix,
+                ...(typeof fact.snapshot.explicitSkillText === "string"
+                  ? { explicitSkillText: fact.snapshot.explicitSkillText }
+                  : {}),
+                ...(fact.snapshot.preferenceCleared === true ? { preferenceCleared: true } : {}),
                 personalization: assertRunPersonalizationSnapshot(fact.snapshot.personalization),
               };
             }

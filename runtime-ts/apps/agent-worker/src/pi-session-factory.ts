@@ -1162,7 +1162,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
             modelText: instruction.modelText,
           }))
         : [],
-      ...(!skillEnabled || explicitSkillInstruction === undefined
+      ...(!skillEnabled || explicitSkillInstruction === undefined || input.personalizationInUserTurn
         ? {}
         : {
             explicitSkillInstruction: {
@@ -1454,7 +1454,10 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     });
     const lastPreference = initialThreadHistory?.messages.findLast(
       (message) =>
-        message.role === "user" && (message.personalization?.team || message.personalization?.user),
+        message.role === "user" &&
+        (message.preferenceCleared ||
+          message.personalization?.team ||
+          message.personalization?.user),
     );
     const samePreference =
       personalizationSnapshot !== undefined &&
@@ -1463,6 +1466,15 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     let continueHistory = input.continueCommittedHistory === true;
     return {
       personalizationAlreadyVisible: samePreference,
+      preferenceWasCleared:
+        personalizationSnapshot !== undefined &&
+        !personalizationSnapshot.user &&
+        !personalizationSnapshot.team &&
+        lastPreference?.role === "user" &&
+        !lastPreference.preferenceCleared,
+      ...(input.personalizationInUserTurn && explicitSkillInstruction
+        ? { explicitSkillText: explicitSkillInstruction.modelText }
+        : {}),
       prepareInput,
       runPrompt: async (prepared, authorization): Promise<AgentTurnOutcome> => {
         const { permit } = authorization;

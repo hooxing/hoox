@@ -469,16 +469,11 @@ function RunRow({
         <div className="run-agent-row">
           <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
           {revisionText && <span className="run-inline-pill">{revisionText}</span>}
-          {run.origin && (
-            <span className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}>
-              {originLabel(run.origin)}
-            </span>
-          )}
         </div>
         <div className="run-meta-line">
           <span>{userLabel}</span>
           <span aria-hidden="true">·</span>
-          <span title={run.threadTitle}>{run.threadTitle || "未命名会话"}</span>
+          <span>{originLabel(run.origin)}</span>
         </div>
       </td>
       <td>
@@ -985,12 +980,14 @@ function TimelineRecord({
         <strong>{record.summary}</strong>
         {record.step !== undefined && <small>第 {record.step} 步</small>}
         {text !== undefined && <div className="run-reply">{text}</div>}
-        {parameters !== undefined && parameters !== "{}" && (
-          <details>
-            <summary>执行明细</summary>
-            <pre className="run-timeline-content">{parameters}</pre>
-          </details>
-        )}
+        {parameters !== undefined &&
+          parameters !== "{}" &&
+          (!text || Object.keys(record.detail ?? {}).length > 1) && (
+            <details>
+              <summary>执行明细</summary>
+              <pre className="run-timeline-content">{parameters}</pre>
+            </details>
+          )}
       </span>
       <span className="run-timeline-duration">{formatDuration(record.durationMs)}</span>
     </li>
@@ -1256,15 +1253,18 @@ export function RunExplorerDetail({
           </section>
         )}
         {detail !== undefined ? (
-          <RunAttemptTimeline
-            key={`${detail.attemptId}/${detail.contentAccess}`}
-            api={api}
-            tenantId={tenantId}
-            runId={runId}
-            detail={detail}
-            focusRecordRequest={focusRecordRequest}
-            onTrajectoryLoaded={setTrajectorySnapshot}
-          />
+          <section aria-label="执行过程" className="run-process">
+            <h3>执行过程</h3>
+            <RunAttemptTimeline
+              key={`${detail.attemptId}/${detail.contentAccess}`}
+              api={api}
+              tenantId={tenantId}
+              runId={runId}
+              detail={detail}
+              focusRecordRequest={focusRecordRequest}
+              onTrajectoryLoaded={setTrajectorySnapshot}
+            />
+          </section>
         ) : (
           !error && (
             <p className="empty-state" role="status">

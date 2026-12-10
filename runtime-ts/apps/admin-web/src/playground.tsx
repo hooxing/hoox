@@ -87,6 +87,7 @@ function PlaygroundWorkspace({
         receipt: result,
         version: `${revision.displayName} · 版本 ${revision.revision}`,
       });
+      setMessage("");
       key.current = undefined;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "无法发起运行，请重试。");
@@ -106,6 +107,7 @@ function PlaygroundWorkspace({
           <label className="agent-field">
             <span>Agent</span>
             <select
+              aria-label="Agent"
               value={definitionId}
               disabled={busy}
               onChange={(event) => {
@@ -124,6 +126,7 @@ function PlaygroundWorkspace({
           <label className="agent-field">
             <span>版本</span>
             <select
+              aria-label="版本"
               value={revisionId}
               disabled={busy || !history.data || history.isError}
               onChange={(event) => setRevisionId(event.target.value)}

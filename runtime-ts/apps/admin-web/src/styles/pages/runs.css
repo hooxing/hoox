@@ -931,3 +931,30 @@
 .playground-trace .run-detail .workspace-page-head h1 {
   font-size: var(--text-md);
 }
+
+.run-timeline-record .run-timeline-summary {
+  display: contents;
+}
+.run-timeline-record .run-timeline-summary > :is(small, details, .run-reply) {
+  grid-column: 3 / -1;
+  min-width: 0;
+}
+.run-timeline-record .run-timeline-duration {
+  grid-column: 4;
+  grid-row: 1;
+}
+.run-timeline-record .run-reply {
+  padding: 6px 0;
+}
+.run-detail .run-process {
+  min-width: 0;
+}
+.run-meta-line span:first-child {
+  flex-shrink: 0;
+  max-width: 75%;
+}
+@media (max-width: 720px) {
+  .run-timeline-record .run-timeline-summary > :is(small, details, .run-reply) {
+    grid-column: 2;
+  }
+}

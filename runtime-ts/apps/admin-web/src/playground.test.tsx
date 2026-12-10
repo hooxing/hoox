@@ -213,6 +213,8 @@ describe("后台 Playground", () => {
     expect(page.textContent).toContain("未能确认运行是否已受理");
     expect(page.querySelector(".run-detail")).toBeNull();
     await submit(page);
+    expect(field<HTMLTextAreaElement>(page, "用户消息").value).toBe("");
+    enter(field<HTMLTextAreaElement>(page, "用户消息"), input.message);
     await submit(page);
     const keys = fetcher.mock.calls
       .filter(([path]) => path === endpoint)

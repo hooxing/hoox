@@ -20,7 +20,6 @@ import {
 } from "@hoox/domain";
 import type { ExecutionFence, ExecutionScope, RuntimeMutation } from "@hoox/run-contracts";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
-import { digestRunSkillSnapshot } from "@hoox/skill";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   bootstrapEvaluationRole,
@@ -42,6 +41,7 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { digestRunSkillSnapshot } from "../../runtime-ts/packages/skill/src/runtime.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const workerEntryPath = fileURLToPath(

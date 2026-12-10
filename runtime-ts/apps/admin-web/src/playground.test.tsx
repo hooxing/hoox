@@ -29,9 +29,11 @@ function response(data: unknown) {
 
 function mount({
   canManage = true,
+  contentAccess = false,
   accept = () => Promise.resolve(response(receipt)),
 }: {
   canManage?: boolean;
+  contentAccess?: boolean;
   accept?: () => Promise<Response>;
 } = {}) {
   const fetcher = vi.fn<typeof fetch>(async (path) => {
@@ -67,8 +69,12 @@ function mount({
           attempts: [],
           usage: { inputTokens: 15, cacheReadTokens: 2, outputTokens: 7 },
         },
-        contentAccess: false,
+        contentAccess,
         timeline: { records: [], stats: {} },
+      });
+    if (path === `/api/v1/threads/${receipt.threadId}/runs/${receipt.runId}/artifacts`)
+      return response({
+        items: [{ id: "published_report", name: "季度报告.pdf", sizeBytes: 2048 }],
       });
     throw Error("意外请求");
   });
@@ -163,14 +169,19 @@ describe("后台 Playground", () => {
       endpoint,
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
-    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
-      "新输入 15 + 缓存命中 2",
+    expect(page.querySelector(".playground-run-meta")?.textContent).toContain("24 Token");
+    expect(page.querySelector(".playground-run-meta a")?.getAttribute("href")).toContain(
+      `runs/${receipt.tenantId}/${receipt.runId}`,
     );
-    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
-      "总输入 17 + 输出 7",
-    );
-    expect(page.querySelector(".run-detail")?.textContent).toContain(receipt.threadId);
     expect(page.querySelector(".run-detail")?.textContent).not.toContain("查看正文");
+  });
+
+  it("显示已受理运行的产物名称和大小", async () => {
+    const { page } = mount({ contentAccess: true });
+    await chooseDraft(page);
+    await submit(page);
+    expect(page.querySelector(".playground-artifacts")?.textContent).toContain("季度报告.pdf");
+    expect(page.querySelector(".playground-artifacts")?.textContent).toContain("2,048 字节");
   });
 
   it("切换 Agent 时清空旧版本，空白消息和撤销版本不能发起运行", async () => {

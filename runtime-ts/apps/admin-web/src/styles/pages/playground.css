@@ -1,7 +1,9 @@
 .playground-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
+  grid-template-rows: auto minmax(240px, 1fr) auto;
+  min-height: calc(100dvh - 200px);
   gap: 20px;
 }
 .playground-workspace h2 {
@@ -12,7 +14,8 @@
 .playground-form {
   min-width: 0;
   display: grid;
-  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 .playground-form header p,
 .playground-form .playground-note,
@@ -48,6 +51,36 @@
 }
 @media (max-width: 950px) {
   .playground-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.playground-form .playground-advanced,
+.playground-form .ant-alert {
+  grid-column: 1 / -1;
+}
+.playground-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  box-shadow: var(--shadow-card);
+}
+.playground-composer .ant-alert {
+  grid-column: 1 / -1;
+}
+.playground-trace .run-detail {
+  padding: 0;
+}
+.playground-form .agent-field {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .playground-composer,
+  .playground-form {
     grid-template-columns: minmax(0, 1fr);
   }
 }

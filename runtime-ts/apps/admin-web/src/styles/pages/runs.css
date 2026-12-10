@@ -797,9 +797,76 @@
   background: transparent;
   padding: 0 12px;
 }
-.run-kpi-card:first-child strong {
-  font-size: var(--text-metric);
-  line-height: 1.1;
+.run-detail .run-detail-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.run-detail .workspace-page-head h1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.run-detail-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-detail-body h3 {
+  font-size: var(--text-md);
+  margin: 0 0 8px;
+}
+.run-more,
+.run-question-full,
+.playground-run-meta {
+  margin-block: 14px;
+}
+.run-more summary,
+.trajectory-summary-stats summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  padding-block: 8px;
+}
+.playground-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.run-reply,
+.run-question-full p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 8px 0;
+}
+.run-reply {
+  padding: 14px 20px;
+}
+.run-question-full {
+  background: var(--surface-subtle);
+  border-radius: var(--radius-input);
+  padding: 16px 20px;
+}
+.run-question {
+  font-weight: 600;
+}
+.run-agent-row strong,
+.run-meta-line span {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.run-more .run-identity-strip {
+  margin: 10px 0;
+}
+@media (max-width: 640px) {
+  .run-detail .run-detail-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 720px) {

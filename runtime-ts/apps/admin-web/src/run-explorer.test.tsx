@@ -195,7 +195,7 @@ describe("运行记录列表", () => {
     expect(row?.textContent).toContain("运行后无法导出报告");
     expect(row?.textContent).toContain("报表助手");
     expect(row?.querySelector('[title="agent_reporter"]')).not.toBeNull();
-    expect(container.querySelectorAll("thead th")).toHaveLength(7);
+    expect(container.querySelectorAll("thead th")).toHaveLength(6);
 
     const search = container.querySelector<HTMLInputElement>('[aria-label="搜索用户问题"]');
     if (!search) throw new Error("缺少用户问题搜索字段");
@@ -270,7 +270,7 @@ describe("运行详情", () => {
     );
     await settle();
     expect(container.textContent).toContain(secret);
-    expect(container.querySelector(".run-timeline-content")?.textContent).toBe(secret);
+    expect(container.querySelector(".run-reply")?.textContent).toBe(secret);
     expect(container.textContent).not.toContain("查看正文");
   });
 
@@ -522,8 +522,8 @@ describe("运行详情", () => {
       <DeepSeekTrajectoryDebugger trajectory={capped} usage={summary.usage} />,
     );
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
-    expect(partialView.textContent).toContain("总 Token 2,300");
-    expect(partialView.textContent).toContain("缓存命中率 40%");
+    expect(partialView.textContent).toContain("更多轨迹统计");
+    expect(partialView.textContent).not.toContain("缓存命中率");
   });
 
   it("主 Agent 与子 Agent 按独立 Session 投影并以统一时间排序", async () => {
@@ -988,8 +988,8 @@ describe("运行详情", () => {
     const trajSummary = container.querySelector<HTMLElement>(".trajectory-summary-stats");
     expect(kpiSection?.textContent).toContain("40%");
     expect(kpiSection?.textContent).toContain("2,300");
-    expect(trajSummary?.textContent).toContain("缓存命中率 40%");
-    expect(trajSummary?.textContent).toContain("2,300");
+    expect(kpiSection?.querySelectorAll(".run-kpi-card")).toHaveLength(4);
+    expect(trajSummary?.textContent).not.toContain("2,300");
 
     // 点击 Agent 名称与执行版本均能回链到 Agent 详情页（版本按钮携带 revisionId）
     act(() => button(container, "退款处理助手 ↗").click());

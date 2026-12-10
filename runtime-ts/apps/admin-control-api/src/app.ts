@@ -117,7 +117,7 @@ import {
 import { type WebProviderClient, WebToolError } from "@hoox/tool-router";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest, LogController } from "fastify";
 import { AdminControlApiFailure, type FailureKind } from "./admin-control-api-failure.js";
 import { registerAgentDefinitionRoutes } from "./agent-definition-routes.js";
 import {
@@ -235,6 +235,7 @@ export function createAdminControlApiApp(
             },
           }
         : false,
+    logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 128 * 1024,
     requestTimeout: 60_000,
     handlerTimeout: 60_000,
@@ -270,9 +271,19 @@ export function createAdminControlApiApp(
     if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
     tokenPrincipals.set(request, principal);
   });
+  app.addHook("onTimeout", async (request, reply) => {
+    if (reply.raw.writableFinished) return;
+    request.log.warn(
+      { requestId: request.id, route: request.routeOptions.url },
+      "后台控制面连接超时",
+    );
+  });
   app.setErrorHandler(async (error, request, reply) => {
     const failure = failureKind(error, request);
-    request.log.warn({ failure, requestId: request.id }, "后台控制面请求失败");
+    request.log.warn(
+      { failure, requestId: request.id, route: request.routeOptions.url },
+      "后台控制面请求失败",
+    );
     const response = failureResponse(
       String(request.id),
       failure,

@@ -124,7 +124,7 @@ const developmentAssembler: ServiceAssemblyFactory<AdminControlApiProcessConfigu
         configuration.identityApiUrl ?? "http://127.0.0.1:3001",
         configuration.developmentAuth === undefined ? undefined : developmentAuth(configuration),
       ),
-      appOptions: { logger: false, trustProxy: false },
+      appOptions: { logger: true, trustProxy: false },
       ...(configuration.databaseAdminControlRole === undefined
         ? {}
         : { expectedRole: configuration.databaseAdminControlRole }),

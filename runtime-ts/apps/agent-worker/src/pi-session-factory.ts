@@ -54,10 +54,10 @@ import {
   digestRunSkillSnapshot,
   effectiveSkillSnapshotDigest,
   mergeAvailableSkillsWithBuiltins,
+  type RunSkillSnapshot,
   renderBuiltinSkillInstruction,
   resolveBuiltinSkillInvocation,
   resolveBuiltinSkillsForAgent,
-  type RunSkillSnapshot,
   type SkillExecutionBinding,
   SkillRuntimeError,
   type SkillRuntimeService,
@@ -898,6 +898,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               ? {}
               : { allowPrivateAddresses: this.externalToolConfiguration.allowPrivateAddresses }),
             transport: externalTransport,
+            ...(input.warnInterruptedExternalCall
+              ? { warnInterruptedExternalCall: input.warnInterruptedExternalCall }
+              : {}),
             runOrigin: input.origin,
             playgroundMocks: input.origin === "playground" ? input.playgroundMocks : {},
             getCallContext: () => ({
@@ -1092,7 +1095,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         : { harnessPrompt: input.agentSnapshot.content.harnessPrompt }),
       agentRevisionDigest: input.agentSnapshot.revisionDigest,
       availableSkills: mergeAvailableSkillsWithBuiltins(skillSnapshot, builtinSkills),
-      ...(personalizationSnapshot === undefined
+      ...(input.personalizationInUserTurn || personalizationSnapshot === undefined
         ? {}
         : {
             personalizationPromptContent: {
@@ -1198,6 +1201,15 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         record: async () => ({ outcome: "unknown" as const }),
       }),
     });
+    const prior = input.previousCompatibility;
+    if (
+      prior &&
+      (prior.modelId !== compatibility.modelId ||
+        prior.modelCompatibilityHash !== compatibility.modelCompatibilityHash ||
+        prior.promptPolicyHash !== compatibility.promptPolicyHash ||
+        prior.toolSchemaHash !== compatibility.toolSchemaHash)
+    )
+      console.info("运行接手时模型能力指纹已变化，使用当前已授权能力继续");
     const prepareObservationSession = this.prepareObservationSession;
     const recoveredProjection =
       prepareObservationSession === undefined
@@ -1229,6 +1241,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 prepareThreadHistory(input, compatibility),
               )));
     const initialThreadHistory =
+      input.continueCommittedHistory ||
       recoveredThreadHistory === undefined ||
       this.prepareRuntimeCompaction === undefined ||
       input.agent?.agentKind === "subagent"
@@ -1251,6 +1264,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     controller = await measureStartup("pi_session_create", () =>
       createSafePiSession({
         ...sessionMaterial,
+        ...(input.restoreCommittedRound ? { restoreCommittedRound: true } : {}),
         rolloutProjection: activeRolloutProjection,
         ...(initialThreadHistory === undefined
           ? {}
@@ -1428,7 +1442,27 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       }
       startedToolCalls.set(event.callId, event.name);
     });
+    let providerUnavailable = false;
+    const unsubscribeProvider = controller.subscribeInternal((event) => {
+      if (event.type !== "message_end" || event.message.role !== "assistant") return;
+      const message = event.message;
+      providerUnavailable =
+        message.stopReason === "error" &&
+        !/(?:^|\b)(?:(?:400|401|402|403|404)\b|invalid_api_key|insufficient_quota|insufficient[_ ]balance|content_filter|content_policy_violation|CONTEXT_TOO_LARGE|MODEL_CONTINUATION_REJECTED|PROVIDER_BINDING_DRIFT|THREAD_CONTEXT_)/iu.test(
+          message.errorMessage ?? "",
+        );
+    });
+    const lastPreference = initialThreadHistory?.messages.findLast(
+      (message) =>
+        message.role === "user" && (message.personalization?.team || message.personalization?.user),
+    );
+    const samePreference =
+      personalizationSnapshot !== undefined &&
+      lastPreference?.role === "user" &&
+      digestCanonical(lastPreference.personalization) === digestCanonical(personalizationSnapshot);
+    let continueHistory = input.continueCommittedHistory === true;
     return {
+      personalizationAlreadyVisible: samePreference,
       prepareInput,
       runPrompt: async (prepared, authorization): Promise<AgentTurnOutcome> => {
         const { permit } = authorization;
@@ -1462,7 +1496,16 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         input.startupTiming?.modelInvocationStarting();
         try {
           try {
-            await controller.prompt(prepared.text, prepared.images);
+            if (continueHistory) {
+              continueHistory = false;
+              const last = initialThreadHistory?.messages.at(-1);
+              if (
+                last?.role === "assistant" &&
+                (last.stopReason === "stop" || last.stopReason === "length")
+              )
+                return { kind: "completed", committedStopReason: last.stopReason };
+              await controller.continueCommittedHistory();
+            } else await controller.prompt(prepared.text, prepared.images);
           } finally {
             // 即使 Provider 失败也只等待当前 Attempt 已创建的诊断任务，且不会改变原异常。
             await Promise.all([
@@ -1476,6 +1519,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           if (observationRecoveryCode !== undefined) {
             return { kind: "recovery_required", code: observationRecoveryCode };
           }
+          if (providerUnavailable) return { kind: "recovery_required", code: "PROVIDER" };
           if (error instanceof ContextBudgetAdmissionError)
             return { kind: "context_too_large", action: "rebuild_context" };
           throw error;
@@ -1484,6 +1528,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         if (observationRecoveryCode !== undefined) {
           return { kind: "recovery_required", code: observationRecoveryCode };
         }
+        if (providerUnavailable) return { kind: "recovery_required", code: "PROVIDER" };
         if (pendingClientTools.length > 0) {
           // 未启用 Thread 历史的 Run 也要带走本 Attempt 最新的 durable 回执，不能只存 Session 启动前的投影。
           const tail =
@@ -1556,6 +1601,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         unsubscribeModelUsage?.();
         unsubscribeToolContent?.();
         unsubscribeTrajectory?.();
+        unsubscribeProvider();
         unsubscribeToolGate();
         startedToolCalls.clear();
         ptcParents.clear();

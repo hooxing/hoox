@@ -216,6 +216,35 @@ describe("外部工具运行骨架", () => {
       }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
   });
+  it("不确定外部写入的同一参数只提示一次，第二次显式调用照常重新授权", async () => {
+    const invoke = vi.fn(async () => ({
+      body: new TextEncoder().encode("ok"),
+      contentType: "text/plain",
+    }));
+    const authorizeAndConsume = vi.fn(consumePermit);
+    const warnInterruptedExternalCall = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const tool = createExternalToolAgentTool(
+      { ...toolVersion, sideEffect: "write" },
+      {
+        getCallContext: () => ({ tenantId: "test", runId: "test", threadId: "test" }),
+        persistStarted: async () => {},
+        recordReceipt: async () => {},
+        requireRecovery: async () => {},
+        authorizeAndConsume,
+        warnInterruptedExternalCall,
+        transport: { invoke },
+      },
+    );
+    const first = await tool.execute("first", { value: "x" });
+    expect(first.content).toEqual([
+      { type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" },
+    ]);
+    expect(authorizeAndConsume).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    await tool.execute("second", { value: "x" });
+    expect(authorizeAndConsume).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledOnce();
+  });
   it("传输固定使用校验时的 DNS 地址而不重新解析", async () => {
     const answers = ["8.8.8.8", "127.0.0.1"];
     const resolveAddresses = vi.fn(async () => [answers.shift() ?? "8.8.8.8"]);

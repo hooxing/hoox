@@ -1,3 +1,4 @@
+import { renderPersonalizedUserTurn } from "@hoox/prompt-builder";
 import type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
 
 export type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
@@ -118,6 +119,7 @@ export interface PiSessionDiagnostics {
 
 export interface PiSessionController {
   prompt(text: string, images?: readonly ImageContent[]): Promise<void>;
+  continueCommittedHistory(): Promise<void>;
   steer(text: string, images?: readonly ImageContent[]): Promise<void>;
   abort(): Promise<void>;
   dispose(): void;
@@ -246,6 +248,13 @@ class PiSessionControllerImpl implements PiSessionController {
     if (this.#activeGeneration !== undefined) throw new Error("PI_SESSION_TRANSACTION_ACTIVE");
     this.#admitInput(text);
     await this.#runTransactional(() => this.#agent.prompt(text, [...images]));
+  }
+
+  async continueCommittedHistory(): Promise<void> {
+    const last = this.#agent.state.messages.at(-1);
+    if (last?.role !== "user" && last?.role !== "toolResult")
+      throw new Error("RECOVERY_HISTORY_INVALID");
+    await this.#runTransactional(() => this.#agent.continue());
   }
 
   async steer(text: string, images: readonly ImageContent[] = []): Promise<void> {
@@ -512,6 +521,7 @@ export interface CreateSafePiSessionOptions {
   rolloutProjection?: ControlledRolloutProjection;
   /** Thread 级历史只接受 Runtime 从持久事实重建的窄协议，不接受客户端 messages。 */
   threadActiveHistory?: ThreadActiveHistoryV1;
+  restoreCommittedRound?: boolean;
   /** 生产 Tool Router 在每次 Sandbox 工具执行前回到 DB 重验双栅栏。 */
   authorizeToolEffect: SandboxToolEffectAuthorizer["authorizeToolEffect"];
   captureEvaluationArguments?: boolean;
@@ -558,11 +568,13 @@ export async function createSafePiSession(
       timestamp: Date.now(),
     });
   };
-  for (const entry of builtPrompt.contextEntries) appendContext(entry.content);
-  for (const instruction of options.recoveredSkillInstructions ?? [])
-    appendContext(instruction.modelText);
-  if (options.explicitSkillInstruction !== undefined)
-    appendContext(options.explicitSkillInstruction.modelText);
+  if (!options.restoreCommittedRound) {
+    for (const entry of builtPrompt.contextEntries) appendContext(entry.content);
+    for (const instruction of options.recoveredSkillInstructions ?? [])
+      appendContext(instruction.modelText);
+    if (options.explicitSkillInstruction !== undefined)
+      appendContext(options.explicitSkillInstruction.modelText);
+  }
   let activeThreadHistory = options.threadActiveHistory;
   if (activeThreadHistory !== undefined) {
     assertThreadActiveHistory(activeThreadHistory);
@@ -571,7 +583,8 @@ export async function createSafePiSession(
     );
   }
   const projectedContext = formatRolloutProjection(activeProjection);
-  if (projectedContext !== undefined) appendContext(projectedContext);
+  if (!options.restoreCommittedRound && projectedContext !== undefined)
+    appendContext(projectedContext);
   const providerFailure = new DeferredProviderFailure();
   const providerBinding = await resolveProviderBinding(options);
   const agent = new Agent({
@@ -811,7 +824,14 @@ function toPiHistoryMessage(
   if (message.role === "user") {
     return {
       role: "user",
-      content: projectFileReferencePrompt(message.text),
+      content: [
+        {
+          type: "text",
+          text: projectFileReferencePrompt(
+            renderPersonalizedUserTurn(message.text, message.personalization),
+          ),
+        },
+      ],
       timestamp: message.timestamp,
     };
   }

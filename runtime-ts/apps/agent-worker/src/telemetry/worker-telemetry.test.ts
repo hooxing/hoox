@@ -28,8 +28,8 @@ import {
   FakeRevisionVerifier,
   FakeSandboxRegistry,
   type FakeSeed,
-  fakeSeed,
   FakeThreadContextBodies,
+  fakeSeed,
 } from "../testing/fakes.js";
 import { assembleWorkerTelemetry, type TelemetryConfiguration } from "./configuration.js";
 import { createWorkerTelemetry, type WorkerTelemetry } from "./runtime.js";
@@ -81,7 +81,7 @@ async function workerRun(
       ? [
           fauxAssistantMessage("", {
             stopReason: "error",
-            errorMessage: "opaque-provider-error-placeholder",
+            errorMessage: "401 invalid_api_key",
           }),
         ]
       : [

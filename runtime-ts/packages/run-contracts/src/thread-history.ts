@@ -1,4 +1,4 @@
-import { digestCanonical } from "@hoox/domain";
+import { digestCanonical, type RunPersonalizationSnapshot } from "@hoox/domain";
 
 export interface ThreadActiveHistoryV1 {
   readonly schemaVersion: 1;
@@ -13,6 +13,7 @@ export type ThreadHistoryMessageV1 =
   | {
       readonly sequence: number;
       readonly role: "user";
+      readonly personalization?: RunPersonalizationSnapshot;
       readonly text: string;
       readonly timestamp: number;
     }
@@ -53,7 +54,12 @@ export type ThreadHistoryMessageV1 =
   | {
       readonly sequence: number;
       readonly role: "runtimeNotice";
-      readonly code: "run_failed" | "run_cancelled" | "workspace_unchanged" | "legacy_history_gap";
+      readonly code:
+        | "run_failed"
+        | "run_cancelled"
+        | "workspace_unchanged"
+        | "legacy_history_gap"
+        | "attempt_interrupted";
       readonly text: string;
       readonly timestamp: number;
     }

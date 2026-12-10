@@ -1,5 +1,5 @@
 import type { TokenizerPort } from "@hoox/context-policy";
-import { projectFileReferencePrompt } from "./file-reference-prompt.js";
+import { renderPersonalizedUserTurn } from "@hoox/prompt-builder";
 import {
   assertThreadActiveHistory,
   providerVisibleThreadHistoryMessages,
@@ -7,6 +7,7 @@ import {
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
 } from "@hoox/run-contracts/thread-history";
+import { projectFileReferencePrompt } from "./file-reference-prompt.js";
 
 export interface RuntimeCompactionPolicyV1 {
   readonly schemaVersion: 1;
@@ -228,7 +229,12 @@ export function serializeRuntimeCompactionSource(source: RuntimeCompactionSource
     retainedUserSequences: source.retainedPrefix.map((message) => message.sequence),
     messages: providerVisibleThreadHistoryMessages(source.prefix).map((message) =>
       message.role === "user"
-        ? { ...message, text: projectFileReferencePrompt(message.text) }
+        ? {
+            ...message,
+            text: projectFileReferencePrompt(
+              renderPersonalizedUserTurn(message.text, message.personalization),
+            ),
+          }
         : message,
     ),
   });
@@ -236,7 +242,17 @@ export function serializeRuntimeCompactionSource(source: RuntimeCompactionSource
 
 function providerVisibleHistoryMessage(message: ThreadHistoryMessageV1): unknown {
   if (message.role === "user")
-    return { role: "user", content: projectFileReferencePrompt(message.text) };
+    return {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: projectFileReferencePrompt(
+            renderPersonalizedUserTurn(message.text, message.personalization),
+          ),
+        },
+      ],
+    };
   if (message.role === "runtimeNotice") {
     return {
       role: "user",

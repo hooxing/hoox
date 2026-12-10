@@ -117,17 +117,7 @@ export class PgWorkerTenantAssignments {
       );
       for (const { tenant_id: tenantId } of page.rows) {
         try {
-          await withTenantTransaction(this.pools.runtime, { tenantId }, async (client) => {
-            const locked = await client.query<{ acquired: boolean }>(
-              "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired",
-              [`${tenantId}\u001frun-dispatch-scheduling`],
-            );
-            if (
-              locked.rows[0]?.acquired &&
-              (await reconcileInterruptedRunHeads(client, tenantId, 32))
-            )
-              await wakeWorkerTenant(client, tenantId);
-          });
+          await this.reconcileInterruptedTenant(tenantId);
         } catch {
           console.warn("租户中断任务巡检失败，下一轮重试");
         }
@@ -135,6 +125,17 @@ export class PgWorkerTenantAssignments {
       }
       if (page.rows.length < 128) return;
     }
+  }
+
+  async reconcileInterruptedTenant(tenantId: string): Promise<void> {
+    await withTenantTransaction(this.pools.runtime, { tenantId }, async (client) => {
+      const locked = await client.query<{ acquired: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired",
+        [`${tenantId}\u001frun-dispatch-scheduling`],
+      );
+      if (locked.rows[0]?.acquired && (await reconcileInterruptedRunHeads(client, tenantId, 32)))
+        await wakeWorkerTenant(client, tenantId);
+    });
   }
 
   async claim(input: {

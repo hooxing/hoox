@@ -305,6 +305,7 @@ export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TS
 }
 
 export interface ExternalToolExecutionPorts {
+  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
   readonly allowPrivateAddresses?: boolean;
   readonly runOrigin?: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks?: Readonly<Record<string, unknown>>;
@@ -392,6 +393,16 @@ export function createExternalToolAgentTool(
       let invocation: Parameters<ExternalToolTransport["invoke"]>[0];
       try {
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
+        if (
+          tool.sideEffect !== "read_only" &&
+          ports.warnInterruptedExternalCall?.(tool.toolVersionId, argsDigest)
+        ) {
+          await ports.recordReceipt({ callId, receipt: receipt("failed") });
+          return {
+            content: [{ type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" }],
+            details: { error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" },
+          };
+        }
         // 总超时从 DNS 预检开始计算，Transport 共用同一绝对截止时间。
         const deadlineAt = Date.now() + tool.timeoutMs;
         const target = await withDeadline(

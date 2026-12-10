@@ -1230,6 +1230,54 @@ describe("后台控制 API", () => {
     await app.close();
   });
 
+  it("用户目录查询超过连接超时时只记录路由模板和请求标识", async () => {
+    const { app, control } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    control.listUsers.mockImplementationOnce(async () => {
+      await pending;
+      return { items: [], total: 0 };
+    });
+    const warn = vi.fn();
+    app.addHook("onRequest", async (request) => {
+      request.log.warn = warn;
+    });
+    try {
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      app.server.setTimeout(50);
+      await expect(
+        fetch(`${address}/v1/admin/control/users?query=private-search`, {
+          headers: { authorization: "Bearer admin" },
+          signal: AbortSignal.timeout(3000),
+        }),
+      ).rejects.toThrow();
+      expect(warn.mock.calls).toEqual([
+        [
+          {
+            requestId: expect.any(String),
+            route: "/v1/admin/control/users",
+          },
+          "后台控制面连接超时",
+        ],
+      ]);
+    } finally {
+      release();
+      await app.close();
+    }
+  });
+
   it("回环 HTTP 探测慢于 socket 超时时仍返回成功，任何失败路径都关闭监听", async () => {
     const sandbox = {
       overview: vi.fn(async () => ({ generation: 1, routing: undefined, profiles: [] })),

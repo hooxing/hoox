@@ -1189,6 +1189,15 @@ async function seedWebhookRun(
 }
 
 describe("PostgreSQL 迁移与强权限边界", () => {
+  it("共享连接池在默认和隔离 schema 下都关闭 JIT", async () => {
+    for (const pool of [administrativePool, adminControlPool, runtimePool]) {
+      expect((await pool.query("SHOW jit")).rows).toEqual([{ jit: "off" }]);
+    }
+    expect((await adminControlPool.query("SHOW search_path")).rows).toEqual([
+      { search_path: schema },
+    ]);
+  });
+
   it("追加迁移删除退役连续性表，保留回填明细与指标权限", async () => {
     const target = await createIsolatedMigrationTarget("thread_continuity_schema_retirement");
     const previous = await mkdtemp(join(tmpdir(), "hoox-thread-continuity-retirement-"));

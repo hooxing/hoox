@@ -926,7 +926,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (nowRow === undefined) throw new Error("数据库时钟查询没有返回行");
           const databaseNow = dbTimestamp(nowRow.database_now);
           const expiresAt = dbTimestamp(nowRow.expires_at);
-          // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
+          // 队首激活事务锁 Workspace 并同时绑定 input.base_revision_id、投递和队首。
+          // 较早投递的 scope 在上方 scopeMatches 被拒；在此处仍不匹配表示已绑定基线与工作区冲突。
           if (
             row.run_status === "queued" &&
             (row.current_revision_id ?? undefined) !== input.scope.baseRevisionId

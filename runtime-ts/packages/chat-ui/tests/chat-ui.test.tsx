@@ -339,16 +339,26 @@ describe("ChatWidget 客户端工具", () => {
       listArtifacts: async () => ({ items: [] }),
       streamRunEvents: async function* () {
         const first = calls++ === 0;
-        const event = runEvent(first ? "running" : "succeeded", [
-          {
-            sequence: 0,
-            eventId: first ? "old-0" : "fresh-0",
-            type: "message.delta",
-            kind: "agent_event",
-            payload: { delta: first ? "先前草稿" : "接手续写" },
+        const event = runEvent(
+          first ? "running" : "succeeded",
+          (first
+            ? [
+                ["message.delta", "已确认结论"],
+                ["message.completed", ""],
+                ["tool.started", ""],
+                ["tool.completed", ""],
+                ["message.delta", "先前草稿"],
+              ]
+            : [["message.delta", "接手续写"]]
+          ).map(([type, delta], sequence) => ({
+            sequence,
+            eventId: (first ? "old" : "fresh") + sequence,
+            type: type ?? "",
+            kind: "agent_event" as const,
+            payload: { delta },
             occurredAt: "",
-          },
-        ]);
+          })),
+        );
         if (event.event !== "run-events") throw new Error("测试事件无效");
         yield {
           ...event,
@@ -370,8 +380,42 @@ describe("ChatWidget 客户端工具", () => {
       await new Promise((resolve) => setTimeout(resolve, 1150));
     });
     expect(calls).toBe(2);
-    expect(host.textContent).toContain("先前草稿");
+    expect(host.textContent).toContain("已确认结论");
+    expect(host.textContent).not.toContain("先前草稿");
     expect(host.textContent).toContain("接手续写");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+  it("已创建的任务在流重试用尽后带原游标继续订阅", async () => {
+    let calls = 0;
+    const client = {
+      createThread: async () => ({ id: "thread_embed" }),
+      createRun: async () => ({ id: "run_embed" }),
+      listArtifacts: async () => ({ items: [] }),
+      streamRunEvents: async function* (_t: string, _r: string, options: { lastEventId?: string }) {
+        if (calls++ === 0) {
+          yield runEvent("running");
+          throw new HooxError("暂时断线", "RECONNECT_LIMIT");
+        }
+        expect(options.lastEventId).toBe("attempt-0");
+        yield runEvent("succeeded", [
+          {
+            eventId: "attempt-1",
+            sequence: 1,
+            type: "message.delta",
+            kind: "agent_event",
+            payload: { delta: "续订后的结果" },
+            occurredAt: "",
+          },
+        ]);
+      },
+    } as unknown as HooxClient;
+    const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
+    await submitMessage(host, "长任务");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1150));
+    });
+    expect(calls).toBe(2);
+    expect(host.textContent).toContain("续订后的结果");
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
   it("失败 Run 的模型收尾回复保持为普通正文", async () => {

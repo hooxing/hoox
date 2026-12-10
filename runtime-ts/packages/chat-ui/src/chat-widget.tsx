@@ -1,11 +1,11 @@
 import {
+  ClientTools,
+  HooxError,
   type ArtifactDto,
   type ClientToolHandler,
-  ClientTools,
   type HooxClient,
-  HooxError,
 } from "@hoox/sdk";
-import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { AssistantMarkdown } from "./markdown-view.js";
 
 export type ChatLocale = "zh-CN" | "en";
@@ -351,81 +351,127 @@ export function ChatWidget({
       ]);
       let assistantContent = "";
       let needsParagraphBreak = false;
+      let committedLength = 0;
+      let previousEnded = false;
+      let replacing = false;
       let cursor: string | undefined;
       let attempt: string | undefined;
       let closingAnswer = false;
       let recovering = false;
+      let backoff = 1000;
       do {
-        for await (const event of clientTools.stream(client, activeThreadId, run.id, {
-          signal: runController.signal,
-          ...(cursor ? { lastEventId: cursor } : {}),
-          retry: { initialDelayMs: 100, maxDelayMs: 1_000, maxRetries: 8 },
-        })) {
-          if (event.event !== "run-events") continue;
-          cursor = event.id ?? cursor;
-          recovering = event.data.run.executionStatus === "recovery_required";
-          if (attempt !== event.data.page.attemptId) {
-            needsParagraphBreak = assistantContent.length > 0;
-            attempt = event.data.page.attemptId;
-          }
-          let changed = false;
-          for (const item of event.data.page.items) {
-            const payload = item.payload;
-            if (
-              item.type === "final_answer.committed" &&
-              payload.callId === `${run.id}/closing-answer`
-            )
-              closingAnswer = true;
-            if (
-              item.type === "message.delta" &&
-              typeof payload.delta === "string" &&
-              payload.delta.length > 0
-            ) {
-              if (needsParagraphBreak && assistantContent.length > 0) {
-                if (!assistantContent.endsWith("\n\n") && !payload.delta.startsWith("\n\n")) {
-                  assistantContent +=
-                    assistantContent.endsWith("\n") || payload.delta.startsWith("\n")
-                      ? "\n"
-                      : "\n\n";
-                }
-                needsParagraphBreak = false;
+        try {
+          for await (const event of clientTools.stream(client, activeThreadId, run.id, {
+            signal: runController.signal,
+            ...(cursor ? { lastEventId: cursor } : {}),
+            retry: { initialDelayMs: 100, maxDelayMs: 1_000, maxRetries: 8 },
+          })) {
+            if (event.event !== "run-events") continue;
+            if (event.data.page.items.length && event.id !== cursor) backoff = 1000;
+            cursor = event.id ?? cursor;
+            recovering = event.data.run.executionStatus === "recovery_required";
+            if (attempt !== event.data.page.attemptId) {
+              replacing = attempt !== undefined;
+              previousEnded = false;
+              needsParagraphBreak = assistantContent.length > 0;
+              attempt = event.data.page.attemptId;
+            }
+            let changed = false;
+            for (const item of event.data.page.items) {
+              const payload = item.payload;
+              const modelOutput =
+                item.type === "message.delta" ||
+                item.type === "message.completed" ||
+                item.type === "thinking.started" ||
+                item.type === "thinking.delta";
+              if (replacing && (modelOutput || item.type.startsWith("tool."))) {
+                assistantContent = assistantContent.slice(0, committedLength);
+                needsParagraphBreak = assistantContent.length > 0;
+                replacing = false;
+                changed = true;
               }
-              assistantContent += payload.delta;
+              if (previousEnded && modelOutput) {
+                committedLength = assistantContent.length;
+                previousEnded = false;
+              }
+              if (item.type === "message.completed") previousEnded = true;
+
+              if (
+                item.type === "final_answer.committed" &&
+                payload.callId === `${run.id}/closing-answer`
+              )
+                closingAnswer = true;
+              if (
+                item.type === "message.delta" &&
+                typeof payload.delta === "string" &&
+                payload.delta.length > 0
+              ) {
+                if (needsParagraphBreak && assistantContent.length > 0) {
+                  if (!assistantContent.endsWith("\n\n") && !payload.delta.startsWith("\n\n")) {
+                    assistantContent +=
+                      assistantContent.endsWith("\n") || payload.delta.startsWith("\n")
+                        ? "\n"
+                        : "\n\n";
+                  }
+                  needsParagraphBreak = false;
+                }
+                assistantContent += payload.delta;
+                changed = true;
+              } else if (item.type === "message.completed" && assistantContent.length > 0) {
+                needsParagraphBreak = true;
+              }
+            }
+            if (
+              !event.data.page.hasMore &&
+              (event.data.run.status === "cancelled" ||
+                (event.data.run.status === "failed" && !closingAnswer))
+            ) {
+              assistantContent +=
+                (assistantContent ? "\n\n" : "") +
+                (event.data.run.status === "cancelled" ? labels.cancelled : labels.modelError);
               changed = true;
-            } else if (item.type === "message.completed" && assistantContent.length > 0) {
-              needsParagraphBreak = true;
+            }
+            if (changed) {
+              const nextContent = assistantContent;
+              setMessages((current) => {
+                const last = current.at(-1);
+                if (last?.role !== "assistant") return current;
+                return [...current.slice(0, -1), { ...last, content: nextContent }];
+              });
+            }
+            if (
+              !event.data.page.hasMore &&
+              ["succeeded", "failed", "cancelled"].includes(event.data.run.status)
+            ) {
+              const result = await client.listArtifacts(activeThreadId, run.id, {
+                signal: runController.signal,
+              });
+              setArtifacts(result.items);
             }
           }
+        } catch (error) {
           if (
-            !event.data.page.hasMore &&
-            (event.data.run.status === "cancelled" ||
-              (event.data.run.status === "failed" && !closingAnswer))
-          ) {
-            assistantContent +=
-              (assistantContent ? "\n\n" : "") +
-              (event.data.run.status === "cancelled" ? labels.cancelled : labels.modelError);
-            changed = true;
-          }
-          if (changed) {
-            const nextContent = assistantContent;
-            setMessages((current) => {
-              const last = current.at(-1);
-              if (last?.role !== "assistant") return current;
-              return [...current.slice(0, -1), { ...last, content: nextContent }];
-            });
-          }
-          if (
-            !event.data.page.hasMore &&
-            ["succeeded", "failed", "cancelled"].includes(event.data.run.status)
-          ) {
-            const result = await client.listArtifacts(activeThreadId, run.id, {
-              signal: runController.signal,
-            });
-            setArtifacts(result.items);
-          }
+            !(error instanceof HooxError) ||
+            [401, 403, 404].includes(error.status ?? 0) ||
+            (!error.retryable && error.code !== "RECONNECT_LIMIT")
+          )
+            throw error;
+          recovering = true;
         }
-        if (recovering && !runController.signal.aborted)
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (recovering && !runController.signal.aborted) {
+          await new Promise<void>((resolve) => {
+            const signal = runController.signal;
+            const timer = setTimeout(done, backoff);
+            function done() {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", done);
+              resolve();
+            }
+            signal.addEventListener("abort", done, { once: true });
+            if (signal.aborted) done();
+          });
+          backoff = Math.min(15_000, backoff * 2);
+        }
       } while (recovering && !runController.signal.aborted);
     } catch (reason) {
       if (!runController.signal.aborted) setErrorKind(classifyError(reason, "chat"));

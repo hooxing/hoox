@@ -2170,7 +2170,11 @@ function AuthenticatedWorkspace({
                       : { loadAttachmentUrl: attachmentPreviewLoader })}
                     {...(state.run === undefined
                       ? {}
-                      : { currentRun: state.run, currentRunEvents: state.events })}
+                      : {
+                          currentRun: state.run,
+                          currentRunEvents: state.events,
+                          eventsComplete: state.eventsComplete ?? false,
+                        })}
                   />
                   {!state.run && currentRecovery?.status === "loading" ? (
                     <RunRecoveryLoading />

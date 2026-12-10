@@ -593,6 +593,29 @@ describe("工作台展示组件", () => {
     expect(html).toContain("模型出错，请联系开发者");
   });
 
+  it("失败快照等最后一页到达才显示兜底；已有持久化收尾直接显示", () => {
+    const run = { ...running, status: "failed" as const };
+    const stored = {
+      sequence: 2,
+      runId: run.id,
+      role: "assistant" as const,
+      text: "已核对原始凭证，剩余附件未保存。",
+      phase: "final_answer" as const,
+      createdAt: run.createdAt,
+    };
+    for (const eventsComplete of [false, true]) {
+      const loading = renderToStaticMarkup(
+        <ThreadTranscript currentRun={run} messages={[]} eventsComplete={eventsComplete} />,
+      );
+      expect(loading.includes("模型出错，请联系开发者")).toBe(eventsComplete);
+      const withReply = renderToStaticMarkup(
+        <ThreadTranscript currentRun={run} messages={[stored]} eventsComplete={eventsComplete} />,
+      );
+      expect(withReply).toContain(stored.text);
+      expect(withReply).not.toContain("模型出错");
+    }
+    expect(renderToStaticMarkup(<ThreadTranscript messages={[stored]} />)).toContain(stored.text);
+  });
   it("已有 Runtime 兜底回复时不再追加第二条页面兜底", () => {
     const failed: Run = { ...running, status: "failed" };
     const message = "模型服务调用失败，本次任务未能完成，请稍后重试。";

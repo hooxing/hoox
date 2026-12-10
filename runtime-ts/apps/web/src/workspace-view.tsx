@@ -1,6 +1,5 @@
 import { AssistantMessage } from "@hoox/chat-ui/assistant-message";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
-import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   Archive,
   Check,
@@ -48,6 +47,7 @@ import {
   type ThreadContinuityStatus,
 } from "./api.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
+import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   buildConversationBlocks,
   buildConversationSections,
@@ -92,6 +92,7 @@ function CurrentAgentTurn({
   run,
   events,
   messages = [],
+  eventsComplete,
   feedbackApi,
   artifacts = [],
   onPreviewArtifact,
@@ -100,6 +101,7 @@ function CurrentAgentTurn({
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly messages?: readonly ThreadContextMessage[];
+  readonly eventsComplete: boolean;
   readonly feedbackApi?: Pick<
     RuntimeApi,
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
@@ -109,21 +111,39 @@ function CurrentAgentTurn({
   readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
   const projected = useConversationBlocks(events);
-  const fallback = terminalFallbackAnswer(run, projected);
-  const persistedText = messages.map((message) => message.text).join("\n\n");
+  const storedFinal = messages.some((m) => m.role === "assistant" && m.phase === "final_answer");
+  const fallback =
+    eventsComplete && !storedFinal ? terminalFallbackAnswer(run, projected) : undefined;
+  const stored = messages.filter((m) => m.role === "assistant");
+  const projectedAnswers = projected.filter((block) => block.type === "answer");
+  const committedBlocks = stored.map((m) => ({
+    id: `persisted-${m.sequence}`,
+    type: "answer" as const,
+    text: m.text,
+    status: "completed" as const,
+  }));
+  const firstEvent = events[0]?.occurredAt;
+  const prefix = stored
+    .filter(
+      (m) =>
+        firstEvent && m.createdAt < firstEvent && !projectedAnswers.some((b) => b.text === m.text),
+    )
+    .map((m) => ({
+      id: `persisted-${m.sequence}`,
+      type: "answer" as const,
+      text: m.text,
+      status: "completed" as const,
+    }));
   const blocks =
-    projected.some((block) => block.type === "answer") || persistedText.length === 0
-      ? fallback === undefined
-        ? projected
-        : [...projected, fallback]
+    storedFinal && run.status === "failed"
+      ? committedBlocks
       : [
+          ...prefix,
           ...projected,
-          {
-            id: `persisted-${run.id}`,
-            type: "answer" as const,
-            text: persistedText,
-            status: "completed" as const,
-          },
+          ...(!projectedAnswers.length
+            ? committedBlocks.filter((b) => !prefix.some((prior) => prior.id === b.id))
+            : []),
+          ...(fallback ? [fallback] : []),
         ];
   const question = buildRunProgress(events).waitingQuestion;
   const feedbackControl =
@@ -1095,6 +1115,7 @@ export function ThreadTranscript({
   pendingInputs = [],
   currentRun,
   currentRunEvents = [],
+  eventsComplete = false,
   loadRunEvents,
   loadAttachmentUrl,
   feedbackApi,
@@ -1107,6 +1128,7 @@ export function ThreadTranscript({
   readonly pendingInputs?: readonly PendingThreadInputView[];
   readonly currentRun?: Run;
   readonly currentRunEvents?: readonly RunEvent[];
+  readonly eventsComplete?: boolean;
   readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
   readonly feedbackApi?: Pick<
@@ -1157,6 +1179,7 @@ export function ThreadTranscript({
             : currentRunEvents;
           return (
             <CurrentAgentTurn
+              eventsComplete={eventsComplete}
               key={
                 segmented
                   ? `current-${currentRun.id}:${firstMessage.sequence}`
@@ -1231,6 +1254,7 @@ export function ThreadTranscript({
   if (currentRun !== undefined && hasCurrentRunTail) {
     content.push(
       <CurrentAgentTurn
+        eventsComplete={eventsComplete}
         key={`current-run-tail-${currentRun.id}-${currentRunTail?.sequence ?? "unknown"}`}
         run={currentRun}
         events={tailEvents}
@@ -1246,6 +1270,7 @@ export function ThreadTranscript({
   ) {
     content.push(
       <CurrentAgentTurn
+        eventsComplete={eventsComplete}
         key={`current-${currentRun.id}`}
         run={currentRun}
         events={currentRunEvents}

@@ -338,6 +338,15 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
     await expect(create).toHaveCSS("background-color", "rgb(23, 107, 77)");
     await expect(create).toHaveCSS("color", "rgb(255, 255, 255)");
   }
+  const appearance = page.getByRole("combobox", { name: "外观" });
+  await appearance.selectOption("system");
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+  }
+  await appearance.selectOption("light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await saveScreenshot(page, info, "01-list-revoked.png");
 
   // 2. 点击「查看详情」切到「版本与发布」，验证禁用发布按钮与提示条

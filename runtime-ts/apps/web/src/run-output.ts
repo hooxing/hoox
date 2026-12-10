@@ -10,6 +10,7 @@ export class RunOutputBuffer {
   constructor(private readonly publish: (page: RunEventPage) => void) {}
 
   push(page: RunEventPage): void {
+    if (this.pending && this.pending.attemptId !== page.attemptId) this.flush();
     const previous = this.pending;
     this.pending =
       previous !== undefined && previous.attemptId === page.attemptId
@@ -80,6 +81,7 @@ export async function followRunOutput(options: {
   let after = -1;
   let attemptId: string | undefined;
   let failures = 0;
+  let recovering = false;
   const buffer = new RunOutputBuffer(options.onPage);
   const receive = (page: RunEventPage, run: Run) => {
     if (signal.aborted) return;
@@ -92,6 +94,7 @@ export async function followRunOutput(options: {
     // 整页验证成功才能推进游标，避免错误帧中的前半页在重连时被跳过。
     attemptId = page.attemptId;
     after = nextAfter;
+    recovering = run.executionStatus === "recovery_required";
     options.onRun(run);
     buffer.push({ ...page, items: fresh });
   };
@@ -108,6 +111,10 @@ export async function followRunOutput(options: {
         );
         if (signal.aborted) return;
         buffer.flush();
+        if (reason === "settled" && recovering) {
+          await pause(1000, signal);
+          continue;
+        }
         if (reason === "settled") {
           options.onSettled();
           return;

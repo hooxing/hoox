@@ -7,6 +7,9 @@ export type WorkspaceState = {
   readonly selectionGeneration: number;
   readonly run: Run | undefined;
   readonly eventAttemptId: string | undefined;
+  readonly priorEventCount?: number;
+  readonly verifiedEventCount?: number;
+  readonly eventsComplete?: boolean;
   readonly events: readonly RunEvent[];
   readonly threadContext: readonly ThreadContextMessage[] | undefined;
   readonly artifacts: readonly Artifact[];
@@ -19,6 +22,9 @@ export const initialWorkspaceState: WorkspaceState = {
   selectionGeneration: 0,
   run: undefined,
   eventAttemptId: undefined,
+  priorEventCount: 0,
+  verifiedEventCount: 0,
+  eventsComplete: false,
   events: [],
   threadContext: undefined,
   artifacts: [],
@@ -96,6 +102,9 @@ export function workspaceReducer(
         selectionGeneration: state.selectionGeneration + 1,
         run: undefined,
         eventAttemptId: undefined,
+        priorEventCount: 0,
+        verifiedEventCount: 0,
+        eventsComplete: false,
         events: [],
         threadContext: undefined,
         artifacts: [],
@@ -113,6 +122,9 @@ export function workspaceReducer(
         ...state,
         run: action.run,
         eventAttemptId: undefined,
+        priorEventCount: 0,
+        verifiedEventCount: 0,
+        eventsComplete: false,
         events: [],
         artifacts: [],
         artifactsByRun: {},
@@ -130,15 +142,62 @@ export function workspaceReducer(
         ...state,
         run: action.run,
         eventAttemptId: undefined,
+        priorEventCount: 0,
+        verifiedEventCount: 0,
+        eventsComplete: false,
         events: [],
         artifacts: [],
       };
-    case "events":
-      if (action.page.attemptId === state.eventAttemptId && action.page.items.length === 0)
-        return state;
-      return action.page.attemptId !== state.eventAttemptId
-        ? { ...state, eventAttemptId: action.page.attemptId, events: action.page.items }
-        : { ...state, events: mergeEvents(state.events, action.page.items) };
+    case "events": {
+      const changed = action.page.attemptId !== state.eventAttemptId;
+      let priorEventCount = changed ? state.events.length : (state.priorEventCount ?? 0);
+      let verifiedEventCount = state.verifiedEventCount ?? 0;
+      let previous = state.events;
+      const items = action.page.items;
+      const complete = action.page.hasMore === false;
+      if (!changed && !items.length && state.eventsComplete === complete) return state;
+      if (changed && state.eventAttemptId) {
+        let ended = false;
+        for (let i = state.priorEventCount ?? 0; i < previous.length; i++) {
+          const type = previous[i]?.type;
+          if (
+            ended &&
+            (type === "message.delta" ||
+              type === "thinking.started" ||
+              type === "thinking.delta" ||
+              type === "message.completed")
+          ) {
+            verifiedEventCount = i;
+            ended = false;
+          }
+          if (type === "message.completed") ended = true;
+        }
+      }
+      if (
+        priorEventCount &&
+        items.some(
+          (item) =>
+            item.type === "message.delta" ||
+            item.type.startsWith("thinking.") ||
+            item.type.startsWith("tool."),
+        )
+      ) {
+        previous = [...previous.slice(0, verifiedEventCount), ...previous.slice(priorEventCount)];
+        priorEventCount = verifiedEventCount;
+      }
+      const events = [
+        ...previous.slice(0, priorEventCount),
+        ...mergeEvents(previous.slice(priorEventCount), items),
+      ];
+      return {
+        ...state,
+        events,
+        eventAttemptId: action.page.attemptId,
+        priorEventCount,
+        verifiedEventCount,
+        eventsComplete: complete,
+      };
+    }
     case "threadContext":
       return { ...state, threadContext: action.items };
     case "artifacts":

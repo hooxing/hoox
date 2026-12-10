@@ -32,7 +32,7 @@ describe("mergeEvents", () => {
     ).toEqual([1, 2, 3]);
   });
 
-  it("Attempt 变化时替换同 sequence 的旧事件", () => {
+  it("Attempt 开始产出时舍弃未确认草稿", () => {
     const oldEvent = {
       eventId: "event-1",
       sequence: 1,
@@ -41,7 +41,7 @@ describe("mergeEvents", () => {
       type: "message.delta",
       payload: { delta: "旧" },
     };
-    const newEvent = { ...oldEvent, payload: { delta: "新" } };
+    const newEvent = { ...oldEvent, eventId: "attempt_2-1", payload: { delta: "新" } };
     const afterFirst = workspaceReducer(initialWorkspaceState, {
       type: "events",
       page: { attemptId: "attempt_1", items: [oldEvent] },
@@ -50,9 +50,54 @@ describe("mergeEvents", () => {
       type: "events",
       page: { attemptId: "attempt_2", items: [newEvent] },
     });
-    expect(afterRecovery).toMatchObject({ eventAttemptId: "attempt_2", events: [newEvent] });
+    expect(afterRecovery).toMatchObject({
+      eventAttemptId: "attempt_2",
+      events: [newEvent],
+    });
   });
 
+  it("新 Attempt 首次产出前保留草稿，产出后仅保留已进入下一模型轮的前缀", () => {
+    const page = (attemptId: string, types: string[]) => ({
+      attemptId,
+      items: types.map((type, sequence) => ({
+        type,
+        sequence,
+        eventId: attemptId + sequence,
+        kind: "agent_event",
+        occurredAt: "",
+        payload: {},
+      })),
+    });
+    const old = workspaceReducer(initialWorkspaceState, {
+      type: "events",
+      page: page("old", [
+        "message.delta",
+        "message.completed",
+        "tool.started",
+        "tool.completed",
+        "thinking.started",
+        "message.delta",
+        "message.completed",
+      ]),
+    });
+    const waiting = workspaceReducer(old, { type: "events", page: page("new", ["agent.started"]) });
+    expect(waiting.events).toHaveLength(8);
+    const next = workspaceReducer(waiting, {
+      type: "events",
+      page: {
+        attemptId: "new",
+        items: [{ ...page("new", ["message.delta"]).items[0]!, sequence: 1, eventId: "new1" }],
+      },
+    });
+    expect(next.events.map((e) => e.eventId)).toEqual([
+      "old0",
+      "old1",
+      "old2",
+      "old3",
+      "new0",
+      "new1",
+    ]);
+  });
   it("startRun 清空当前 Run 投影但保留前序 Run 的交付物", () => {
     const run = {
       id: "run_2",

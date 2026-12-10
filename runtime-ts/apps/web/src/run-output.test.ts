@@ -98,6 +98,7 @@ describe("实时正文消费", () => {
       ]),
     ).toEqual([
       ["attempt_1", [0, 1]],
+      ["attempt_1", [2]],
       ["attempt_2", [0]],
     ]);
     expect(result.onError).not.toHaveBeenCalled();

@@ -352,17 +352,11 @@ describe("工作台展示组件", () => {
       );
       act(() => root.render(<RunTranscript run={running} events={completed} />));
       const tools = container.querySelectorAll(".tool-activity");
-      expect(tools).toHaveLength(4);
+      expect(tools).toHaveLength(2);
       expect(tools[0]?.textContent).toBe("已完成· 编排工具调用");
       expect(tools[1]?.textContent).toBe("已读取· 需求说明.md");
-      expect(tools[2]?.textContent).toContain("命令步骤未完成· 检查运行环境");
-      expect(tools[2]?.classList.contains("is-failed")).toBe(true);
-      const failure = tools[2]?.querySelector(".tool-failure-detail");
-      expect(failure?.textContent).toBe(message);
+      expect(container.querySelector(".tool-failure-detail")).toBeNull();
       expect(container.textContent).not.toContain("EXEC_UNAVAILABLE");
-      expect(failure?.querySelector("img, strong, script")).toBeNull();
-      expect(tools[3]?.textContent).toBe("读取步骤未完成");
-      expect(tools[3]?.querySelector(".tool-failure-detail")).toBeNull();
       expect(container.querySelector(".assistant-markdown")?.textContent).toBe("独立模型正文。");
       expect(container.querySelector(".assistant-markdown .tool-failure-detail")).toBeNull();
       expect(container.textContent).not.toContain("原始参数不可展示");
@@ -521,19 +515,18 @@ describe("工作台展示组件", () => {
     const timeline = renderToStaticMarkup(<RunTimeline run={interrupted} events={events} />);
     const transcript = renderToStaticMarkup(<RunTranscript run={interrupted} events={events} />);
 
-    expect(badge).toContain("执行已中断");
-    expect(badge).toContain("is-recovery-required");
-    expect(timeline).toContain("执行已中断");
+    expect(badge).toContain("正在恢复");
+    expect(badge).toContain("is-running");
+    expect(timeline).toContain("正在恢复");
     expect(timeline).not.toContain("中断前的思考。");
     expect(timeline).not.toContain("spin");
     expect(timeline).not.toContain("已运行");
-    expect(transcript).toContain("思考已中断");
+    expect(transcript).toContain("正在恢复");
     expect(transcript).toContain("中断前的思考。");
   });
 
-  it("恢复确认状态以错误卡显示，并通过结束运行回调提供安全收口", () => {
+  it("恢复期间不提示人工结束运行", () => {
     const interrupted: Run = { ...running, executionStatus: "recovery_required" };
-    const onEndRun = vi.fn();
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
@@ -549,19 +542,12 @@ describe("工作台展示组件", () => {
                 message: "运行状态暂时无法可靠保存，本次任务已中断。",
               }),
             ]}
-            onEndRun={onEndRun}
           />,
         ),
       );
-      expect(container.querySelector(".run-failure-notice")?.textContent).toContain(
-        "结果未能确认，需要结束本次运行后才能继续。",
-      );
-      const endButton = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(".run-failure-notice button"),
-      ).find((candidate) => candidate.textContent?.includes("结束本次运行"));
-      expect(endButton).toBeDefined();
-      act(() => endButton?.click());
-      expect(onEndRun).toHaveBeenCalledOnce();
+      expect(container.querySelector(".run-failure-notice")).toBeNull();
+      expect(container.textContent).not.toContain("结束本次运行");
+      expect(container.textContent).not.toContain("PERSISTENCE_UNAVAILABLE");
     } finally {
       act(() => root.unmount());
     }
@@ -582,7 +568,7 @@ describe("工作台展示组件", () => {
         ]}
       />,
     );
-    expect(html).toContain("等上一轮结束 · 已排入下一任务");
+    expect(html).toContain("正在恢复上一轮 · 已排队");
     expect(html).not.toContain("第 2 位");
   });
 
@@ -604,9 +590,32 @@ describe("工作台展示组件", () => {
       />,
     );
 
-    expect(html).toContain("Sandbox 连续调用失败，本次任务未能完成。");
+    expect(html).toContain("模型出错，请联系开发者");
   });
 
+  it("失败快照等最后一页到达才显示兜底；已有持久化收尾直接显示", () => {
+    const run = { ...running, status: "failed" as const };
+    const stored = {
+      sequence: 2,
+      runId: run.id,
+      role: "assistant" as const,
+      text: "已核对原始凭证，剩余附件未保存。",
+      phase: "final_answer" as const,
+      createdAt: run.createdAt,
+    };
+    for (const eventsComplete of [false, true]) {
+      const loading = renderToStaticMarkup(
+        <ThreadTranscript currentRun={run} messages={[]} eventsComplete={eventsComplete} />,
+      );
+      expect(loading.includes("模型出错，请联系开发者")).toBe(eventsComplete);
+      const withReply = renderToStaticMarkup(
+        <ThreadTranscript currentRun={run} messages={[stored]} eventsComplete={eventsComplete} />,
+      );
+      expect(withReply).toContain(stored.text);
+      expect(withReply).not.toContain("模型出错");
+    }
+    expect(renderToStaticMarkup(<ThreadTranscript messages={[stored]} />)).toContain(stored.text);
+  });
   it("已有 Runtime 兜底回复时不再追加第二条页面兜底", () => {
     const failed: Run = { ...running, status: "failed" };
     const message = "模型服务调用失败，本次任务未能完成，请稍后重试。";
@@ -631,7 +640,7 @@ describe("工作台展示组件", () => {
       />,
     );
 
-    expect(html.match(new RegExp(message, "gu"))).toHaveLength(1);
+    expect(html.match(/模型出错，请联系开发者/gu)).toHaveLength(1);
   });
 
   it("最终答复提交后默认折叠过程，并保持最终消息为普通正文", () => {
@@ -945,7 +954,7 @@ describe("工作台展示组件", () => {
 
     expect(html).not.toContain("运行已完成。");
     expect(html).not.toContain("本次运行未产生 Workspace revision。");
-    expect(html).toContain("运行失败；未提交工作不视为成功。");
+    expect(html).not.toContain("运行失败；未提交工作不视为成功。");
   });
 
   it("交付物同时内联在 Agent 正文之后，抽屉不取代阅读路径", () => {
@@ -2004,9 +2013,7 @@ describe("工作台展示组件", () => {
     );
     const failedRoot = document.createElement("div");
     failedRoot.innerHTML = failedFetchHtml;
-    expect(failedRoot.querySelector(".activity-group > summary")?.textContent).toBe(
-      "读取网页未完成",
-    );
+    expect(failedRoot.querySelector(".tool-activity.is-failed")).toBeNull();
     expect(failedRoot.textContent).not.toContain("搜索步骤未完成");
     expect(failedRoot.textContent).not.toContain("搜索网页未完成");
 
@@ -2109,6 +2116,7 @@ describe("工作台展示组件", () => {
     );
     const f404Root = document.createElement("div");
     f404Root.innerHTML = failedThenThinkHtml;
-    expect(f404Root.querySelector(".activity-group > summary")?.textContent).toBe("思考完成");
+    expect(f404Root.textContent).toContain("思考完成");
+    expect(f404Root.querySelector(".tool-activity")).toBeNull();
   });
 });

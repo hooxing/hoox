@@ -264,6 +264,11 @@ export function createConversationProjector() {
             blocks[activeAnswer] = { ...block, text: `${block.text}${delta}` };
           continue;
         }
+        if (event.type === "agent.started") {
+          completeActiveThinking();
+          activeAnswer = undefined;
+          continue;
+        }
         if (event.type === "runtime.notice") {
           completeActiveThinking();
           activeAnswer = undefined;

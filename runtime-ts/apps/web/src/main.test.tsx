@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 
+import { type BrandConfiguration, DEFAULT_BRANDING } from "@hoox/protocol";
+import { appendFileReferences, type FileReference } from "@hoox/protocol/file-references";
+import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFileReferences, type FileReference } from "@hoox/protocol/file-references";
-import { DEFAULT_BRANDING, type BrandConfiguration } from "@hoox/protocol";
-import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { developmentSession, persistAccountSession, readAccountSession } from "./account-access.js";
 import {
   ApiError,
-  RuntimeApi,
   type Artifact,
   type HistoryFile,
   type Run,
+  RuntimeApi,
   type TeamSummary,
   type Thread,
   type ThreadInputReceipt,
@@ -166,7 +166,8 @@ afterEach(() => {
 });
 
 describe("Agent 工作台恢复接入", () => {
-  it("结束 recovery_required Run 后立即恢复对后续队列 Run 的发现", async () => {
+  it("无需点击即可发现中断自动收口后激活的后续队列 Run", async () => {
+    vi.useFakeTimers();
     const activeThread = thread("thread_recovery_queue");
     const interrupted: Run = {
       ...run("run_recovery", activeThread.id),
@@ -206,11 +207,11 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container } = mount(api);
     await settle();
-    const endButton = container.querySelector<HTMLButtonElement>(".run-failure-notice button");
-    expect(endButton).not.toBeNull();
-    act(() => endButton?.click());
+    expect(container.querySelector(".run-failure-notice button")).toBeNull();
+    ended = true;
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
     await settle();
-    expect(api.cancelRun).toHaveBeenCalledWith(activeThread.id, interrupted.id);
+    expect(api.cancelRun).not.toHaveBeenCalled();
     expect(container.querySelector('[data-run-id="run_queued"]')).not.toBeNull();
   });
   it("品牌隐藏交付物面板不改变数据权限或团队入口", async () => {
@@ -1238,10 +1239,10 @@ describe("Agent 工作台恢复接入", () => {
     expect(shouldContinueRunPolling(false, "waiting")).toBe(false);
     expect(shouldContinueRunPolling(true, "waiting")).toBe(true);
     expect(shouldContinueRunPolling(false, "running")).toBe(true);
-    expect(shouldContinueRunPolling(true, "running", "resuming", "recovery_required")).toBe(false);
+    expect(shouldContinueRunPolling(true, "running", "resuming", "recovery_required")).toBe(true);
   });
 
-  it("recovery_required 首次读取投影后停止所有短轮询来源", async () => {
+  it("恢复期间继续轮询直到任务终态", async () => {
     vi.useFakeTimers();
     const selectedThread = thread("thread_recovery_required");
     const interruptedRun: Run = {
@@ -1259,10 +1260,10 @@ describe("Agent 工作台恢复接入", () => {
     await settle();
 
     expect(getRun).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("执行已中断");
+    expect(container.textContent).toContain("正在恢复");
     await act(async () => vi.advanceTimersByTimeAsync(12_000));
     await settle();
-    expect(getRun).toHaveBeenCalledTimes(1);
+    expect(getRun.mock.calls.length).toBeGreaterThan(1);
   });
 
   it("停留在终态任务页面时自动发现定时任务创建的新 Run", async () => {

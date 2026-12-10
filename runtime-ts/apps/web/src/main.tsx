@@ -394,8 +394,7 @@ export function shouldContinueRunPolling(
   sandboxState?: "running" | "pausing" | "paused" | "resuming" | "terminated" | "unknown",
   executionStatus?: Run["executionStatus"],
 ): boolean {
-  // durable recovery_required 已证明没有 Worker 继续执行；事件、诊断或 Sandbox 瞬时态都不能重启无界轮询。
-  if (executionStatus === "recovery_required") return false;
+  if (executionStatus === "recovery_required") return true;
   return (
     hasMoreEvents ||
     pollingRunStatuses.has(status) ||
@@ -514,7 +513,6 @@ function AuthenticatedWorkspace({
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
   const runReconcileRef = useRef<(() => void) | undefined>(undefined);
-  const runExecutionStatusRef = useRef<Run["executionStatus"]>(undefined);
   const navigationRef = useRef(new WorkspaceNavigation());
   const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
   const runAreaRef = useRef<HTMLElement>(null);
@@ -524,7 +522,6 @@ function AuthenticatedWorkspace({
   const sendInFlightRef = useRef(false);
   const uploadIdempotencyKeysRef = useRef(new WeakMap<File, string>());
   const initialSelectionAppliedRef = useRef(false);
-  runExecutionStatusRef.current = state.run?.executionStatus;
   const skillCenterApi = useMemo(() => resolveSkillCenterApi(apiClient), [apiClient]);
   const automationCenterApi = useMemo(() => resolveAutomationCenterApi(apiClient), [apiClient]);
   const cloudDriveApi = useMemo(() => resolveCloudDriveApi(apiClient), [apiClient]);
@@ -887,9 +884,12 @@ function AuthenticatedWorkspace({
   }, [apiClient]);
 
   useEffect(() => {
-    eventAfterRef.current = state.events.at(-1)?.sequence ?? -1;
+    eventAfterRef.current =
+      state.events.length > (state.priorEventCount ?? 0)
+        ? (state.events.at(-1)?.sequence ?? -1)
+        : -1;
     eventAttemptRef.current = state.eventAttemptId;
-  }, [state.eventAttemptId, state.events]);
+  }, [state.eventAttemptId, state.priorEventCount, state.events]);
 
   const refreshThreads = useCallback(async () => {
     const requestedTeamId = activeTeamId;
@@ -1140,12 +1140,12 @@ function AuthenticatedWorkspace({
         return;
       }
       polling = true;
-      let recoveryRequired = runExecutionStatusRef.current === "recovery_required";
+
       try {
         const requestedRunVersion = observedRunVersion;
         const latest = await apiClient.getRun(threadId, runId);
         if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
-        recoveryRequired = latest.executionStatus === "recovery_required";
+
         const [eventPage, artifacts, threadContext, continuityStatus, threadSnapshot] =
           await Promise.all([
             apiClient.streamEvents === undefined
@@ -1207,7 +1207,6 @@ function AuthenticatedWorkspace({
             }
           }
           if (
-            !recoveryRequired &&
             shouldContinueRunPolling(
               eventPage?.hasMore ?? false,
               latest.status,
@@ -1222,7 +1221,7 @@ function AuthenticatedWorkspace({
         if (!stopped && currentRunPollRef.current.isCurrent(pollGeneration)) {
           pollError = workspaceError(reason, "轮询运行状态失败");
           setError(pollError);
-          pollingStopped = recoveryRequired || !pollError.retryable;
+          pollingStopped = !pollError.retryable;
           if (pollingStopped) outputController.abort();
           else {
             failures += 1;
@@ -2161,7 +2160,6 @@ function AuthenticatedWorkspace({
                     {...(runFeedbackApi === undefined ? {} : { feedbackApi: runFeedbackApi })}
                     threadId={selected.id}
                     pendingInputs={queuedInputsWaitingForRecovery}
-                    onEndRun={() => void cancel()}
                     loadRunEvents={(runId) =>
                       loadAllRunEvents((after, limit) =>
                         apiClient.listEvents(selected.id, runId, after, limit),
@@ -2172,7 +2170,11 @@ function AuthenticatedWorkspace({
                       : { loadAttachmentUrl: attachmentPreviewLoader })}
                     {...(state.run === undefined
                       ? {}
-                      : { currentRun: state.run, currentRunEvents: state.events })}
+                      : {
+                          currentRun: state.run,
+                          currentRunEvents: state.events,
+                          eventsComplete: state.eventsComplete ?? false,
+                        })}
                   />
                   {!state.run && currentRecovery?.status === "loading" ? (
                     <RunRecoveryLoading />
@@ -2229,9 +2231,7 @@ function AuthenticatedWorkspace({
               event.preventDefault();
               void send();
             }}
-            showQueueAction={
-              state.run?.status === "running" && state.run.executionStatus !== "recovery_required"
-            }
+            showQueueAction={state.run?.status === "running"}
             onQueue={() => void send("follow_up")}
           />
         </section>

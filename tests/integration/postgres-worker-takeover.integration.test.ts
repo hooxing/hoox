@@ -630,7 +630,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           s3Origin: s3.origin,
           sandboxOrigin: sandbox.origin,
           modelBaseUrl: model.baseUrl,
-          dispatchLeaseMs: 1_000,
+          dispatchLeaseMs: 300_000,
         }),
       );
       worker1Pid = worker1.pid;
@@ -685,8 +685,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       barrier.release();
     }
 
-    // 启动全新的独立 Worker 进程 2，等待 Worker 1 的 1s 真实数据库 dispatch 租约过期并接管完成同一 Run；
-    // Worker 2 使用 10s dispatchLeaseMs，确保在 Run 完成后仍在自身租约内完成 terminal ack。
+    // 旧 dispatch 租约为生产默认的五分钟；真实时钟下必须在两分钟内发现无 Attempt 的死队首。
     const worker2 = spawnWorkerProcess(
       env.buildWorkerEnv({
         workerId: "worker-proc-2",
@@ -713,7 +712,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         );
         return res.rows[0]?.status === "succeeded" ? true : undefined;
       },
-      25_000,
+      120_000,
     );
 
     // 等待 outbox 确认终结。
@@ -776,7 +775,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
 
     const shutdown = await worker2.stopGracefully();
     expect(shutdown.code).toBe(0);
-  }, 45_000);
+  }, 150_000);
 
   it("巡检可从闲置租户的旧 dispatched 队首恢复模型启动前的 Attempt，保留一次用户输入", async () => {
     const env = await createIsolatedWorkerDatabase();

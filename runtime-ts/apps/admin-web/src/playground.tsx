@@ -65,6 +65,11 @@ function PlaygroundWorkspace({
     message.trim() !== "" &&
     mocks !== undefined;
 
+  function resetSubmission() {
+    key.current = undefined;
+    setError(undefined);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready) return;
@@ -82,6 +87,7 @@ function PlaygroundWorkspace({
         receipt: result,
         version: `${revision.displayName} · 版本 ${revision.revision}`,
       });
+      setMessage("");
       key.current = undefined;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "无法发起运行，请重试。");
@@ -94,25 +100,14 @@ function PlaygroundWorkspace({
     <div className="admin-page agent-page-wide workspace-page playground-page">
       <WorkspacePageHead
         title="Playground"
-        description="选择 Agent 版本，在个人空间试聊并查看执行轨迹。"
+        description="选择 Agent 版本，每次提问会在个人空间创建一段新对话。"
       />
       <div className="playground-workspace">
-        <form
-          id="playground-run"
-          className="admin-card playground-form"
-          onSubmit={(event) => void submit(event)}
-          onChange={() => {
-            key.current = undefined;
-            setError(undefined);
-          }}
-        >
-          <header>
-            <h2 className="admin-section-title">新建对话</h2>
-            <p>每次运行创建独立对话，所选版本保持原发布状态。</p>
-          </header>
+        <div className="admin-card playground-form" onChange={resetSubmission}>
           <label className="agent-field">
             <span>Agent</span>
             <select
+              aria-label="Agent"
               value={definitionId}
               disabled={busy}
               onChange={(event) => {
@@ -123,7 +118,7 @@ function PlaygroundWorkspace({
               <option value="">选择 Agent</option>
               {items.map(({ definition, revision }) => (
                 <option key={definition.id} value={definition.id}>
-                  {revision?.displayName ?? definition.id} · {definition.id}
+                  {revision?.displayName ?? definition.id}
                 </option>
               ))}
             </select>
@@ -131,6 +126,7 @@ function PlaygroundWorkspace({
           <label className="agent-field">
             <span>版本</span>
             <select
+              aria-label="版本"
               value={revisionId}
               disabled={busy || !history.data || history.isError}
               onChange={(event) => setRevisionId(event.target.value)}
@@ -158,17 +154,6 @@ function PlaygroundWorkspace({
               action={<Button onClick={() => void history.refetch()}>重试</Button>}
             />
           )}
-          <label className="agent-field" htmlFor={messageId}>
-            <span>用户消息</span>
-            <Input.TextArea
-              id={messageId}
-              rows={5}
-              placeholder="输入要让这个版本回答的问题"
-              value={message}
-              disabled={busy}
-              onChange={(event) => setMessage(event.target.value)}
-            />
-          </label>
           <details className="playground-advanced">
             <summary>高级设置</summary>
             <label className="agent-field" htmlFor="playground-mocks">
@@ -193,17 +178,12 @@ function PlaygroundWorkspace({
           {mocks === undefined && (
             <Alert type="error" showIcon title="Mock 配置必须是有效的 JSON 对象。" />
           )}
-          {error && <Alert type="error" showIcon title={error} />}
-
-          <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
-            发起运行
-          </Button>
-        </form>
+        </div>
         <aside className="playground-trace" aria-label="执行轨迹">
           {accepted ? (
             <>
               <p className="playground-trace-caption" role="status">
-                最近受理：{accepted.version}
+                {accepted.version}
               </p>
               <RunExplorerDetail
                 key={`${accepted.receipt.tenantId}/${accepted.receipt.runId}`}
@@ -213,13 +193,30 @@ function PlaygroundWorkspace({
                 live
               />
             </>
-          ) : (
-            <section className="admin-card playground-trace-empty">
-              <h2>执行轨迹</h2>
-              <Empty description="发起运行后，这里会自动更新模型调用、工具调用、耗时和 Token。" />
-            </section>
-          )}
+          ) : null}
         </aside>
+        <form
+          id="playground-run"
+          className="admin-card playground-composer"
+          onSubmit={(event) => void submit(event)}
+          onChange={resetSubmission}
+        >
+          <label className="agent-field" htmlFor={messageId}>
+            <Input.TextArea
+              id={messageId}
+              aria-label="用户消息"
+              rows={2}
+              placeholder="输入要让这个版本回答的问题"
+              value={message}
+              disabled={busy}
+              onChange={(event) => setMessage(event.target.value)}
+            />
+          </label>
+          {error && <Alert type="error" showIcon title={error} />}
+          <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
+            发起运行
+          </Button>
+        </form>
       </div>
     </div>
   );

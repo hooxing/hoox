@@ -18,6 +18,7 @@
     "@ant-design/icons": "6.3.2",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@hoox/chat-ui": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/trajectory": "workspace:*",
     "@hoox/ui-theme": "workspace:*",

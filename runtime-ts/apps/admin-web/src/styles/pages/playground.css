@@ -1,7 +1,9 @@
 .playground-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
+  grid-template-rows: auto minmax(240px, 1fr) auto;
+  min-height: calc(100dvh - 200px);
   gap: 20px;
 }
 .playground-workspace h2 {
@@ -12,7 +14,8 @@
 .playground-form {
   min-width: 0;
   display: grid;
-  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 .playground-form header p,
 .playground-form .playground-note,
@@ -50,4 +53,84 @@
   .playground-workspace {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.playground-form .playground-advanced,
+.playground-form .ant-alert {
+  grid-column: 1 / -1;
+}
+.playground-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  box-shadow: var(--shadow-card);
+}
+.playground-composer .ant-alert {
+  grid-column: 1 / -1;
+}
+.playground-trace .run-detail {
+  padding: 0;
+}
+.playground-form .agent-field {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .playground-composer,
+  .playground-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.playground-page .playground-workspace {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  gap: 12px;
+  align-items: stretch;
+}
+.playground-form {
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.playground-form .playground-advanced {
+  grid-column: auto;
+  border: 0;
+  padding: 10px 0;
+}
+.playground-form .playground-advanced[open] {
+  grid-column: 1 / -1;
+}
+.playground-trace {
+  overflow: auto;
+  min-height: 0;
+}
+.playground-composer {
+  align-self: end;
+}
+@media (max-width: 720px) {
+  .playground-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .playground-form .playground-advanced {
+    grid-column: 1 / -1;
+  }
+}
+
+.platform-content:has(> .playground-page) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(100dvh - var(--topbar-h));
+  flex: none;
+  padding-bottom: 0;
+}
+.platform-content .playground-page:has(> .workspace-page-head) {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+}
+.playground-composer {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }

@@ -14,6 +14,7 @@ export type ThreadHistoryMessageV1 =
       readonly sequence: number;
       readonly role: "user";
       readonly personalization?: RunPersonalizationSnapshot;
+      readonly preferenceCleared?: true;
       readonly text: string;
       readonly timestamp: number;
     }

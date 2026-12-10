@@ -8,6 +8,7 @@ import {
   createThread,
   createUser,
   createWorkspace,
+  digestCanonical,
   isoTimestamp,
   membershipId,
   runId,
@@ -40,6 +41,7 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { digestRunSkillSnapshot } from "../../runtime-ts/packages/skill/src/runtime.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const workerEntryPath = fileURLToPath(
@@ -709,6 +711,21 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     const c = JSON.parse(thirdCall.rawBody);
     expect(c.messages.slice(0, b.messages.length)).toEqual(b.messages);
     expect(JSON.stringify(c.messages.at(-1))).not.toContain("使用偏好乙");
+    await env.admin.query(
+      "UPDATE user_personalization_settings SET content='',version=version+1 WHERE user_id=(SELECT owner_user_id FROM tenants WHERE id=$1)",
+      [env.tenantId],
+    );
+    for (const label of ["clear", "after_clear"]) {
+      const follow = await env.enqueueRun(label, label, "prefs");
+      await complete(follow.run.id);
+      const request = JSON.parse(model.calls.at(-1)?.rawBody ?? "null");
+      expect(
+        request.messages.filter((m: { content: unknown }) =>
+          JSON.stringify(m.content).includes("用户已清除此前的个性化偏好，不再适用"),
+        ),
+      ).toHaveLength(1);
+      expect(JSON.stringify(request.messages.at(-1))).toContain(label);
+    }
     expect((await worker.stopGracefully()).code).toBe(0);
   }, 45_000);
   it.runIf(process.env.RUN_WORKER_KILL_SOAK === "true")(
@@ -1624,6 +1641,28 @@ async function confirmedTodoTakeover(
   });
 
   const job = await env.enqueueRun("tools", "记录一个任务然后给出结果");
+  if (stop === "sent") {
+    const { rows } = await env.admin.query(
+      "SELECT content FROM run_agent_snapshots WHERE tenant_id=$1 AND run_id=$2",
+      [env.tenantId, job.run.id],
+    );
+    const content = { ...rows[0].content, browserEnabled: true };
+    const explicitInvocation = { invocationName: "browser", args: "使用指定技巧" };
+    await env.admin.query(
+      "UPDATE run_agent_snapshots SET content=$3,revision_digest=$4 WHERE tenant_id=$1 AND run_id=$2",
+      [env.tenantId, job.run.id, content, digestCanonical(content)],
+    );
+    await env.admin.query(
+      "UPDATE run_skill_snapshots SET explicit_invocation_name=$3,explicit_args=$4,snapshot_digest=$5 WHERE tenant_id=$1 AND run_id=$2",
+      [
+        env.tenantId,
+        job.run.id,
+        explicitInvocation.invocationName,
+        explicitInvocation.args,
+        digestRunSkillSnapshot({ items: [], explicitInvocation }),
+      ],
+    );
+  }
   const worker = (workerId: string) =>
     spawnWorkerProcess(
       env.buildWorkerEnv({
@@ -1700,6 +1739,30 @@ async function confirmedTodoTakeover(
     } else {
       expect(last.at(-1)?.role).toBe("tool");
       if (stop === "sent") expect(last).toEqual(requests[1]?.messages);
+    }
+    if (stop === "sent") {
+      const first = requests[0]?.messages ?? [];
+      const skill = first.find(
+        (m) => m.role === "user" && JSON.stringify(m.content).includes("RUNTIME_SKILL_INSTRUCTION"),
+      );
+      if (!skill) throw new Error("首轮未收到显式技能说明");
+      for (const phase of [requests[1], requests[2]])
+        expect(JSON.stringify(phase?.messages.filter((m) => m.role === "user")[0])).toBe(
+          JSON.stringify(skill),
+        );
+      const follow = await env.enqueueRun("skill_follow", "下一条提问", "tools");
+      await waitUntil(
+        "下一问保留之前用户指定的技能",
+        async () =>
+          (
+            await env.admin.query("SELECT 1 FROM runs WHERE id=$1 AND status='succeeded'", [
+              follow.run.id,
+            ])
+          ).rowCount === 1 || undefined,
+      );
+      expect(JSON.stringify(requests.at(-1)?.messages.filter((m) => m.role === "user")[0])).toBe(
+        JSON.stringify(skill),
+      );
     }
     expect((await w2.stopGracefully()).code).toBe(0);
   } finally {

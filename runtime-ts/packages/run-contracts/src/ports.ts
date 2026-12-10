@@ -291,7 +291,10 @@ export interface ExecutionAttemptSnapshot {
   readonly currentRevisionId?: WorkspaceRevisionId;
 }
 
+export const MODEL_FAILURE_REPLY = "模型出错，请联系开发者";
+
 export interface ClaimedExecutionSnapshot {
+  readonly finalReplyCode?: StableWorkerErrorCode;
   readonly agent: RunAgentSnapshot | RunAgentStopCode;
   readonly run: Run;
   readonly origin: "normal" | "playground" | "evaluation" | "api";
@@ -1215,6 +1218,7 @@ export interface AgentSessionFactoryPort {
     readonly initialInputText?: string;
     readonly continueCommittedHistory?: boolean;
     readonly restoreCommittedRound?: boolean;
+    readonly finalReplyOnly?: boolean;
     readonly previousCompatibility?: NonNullable<
       ClaimedExecutionSnapshot["recovery"]
     >["compatibility"];

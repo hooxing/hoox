@@ -179,7 +179,10 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         : result;
     });
 
-    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "failed" });
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({
+      outcome: "recovery_required",
+      code: "EXPLICIT_SKILL_DISABLED",
+    });
     expect(h.factory.createCount).toBe(0);
     expect(h.persistence.permits).toEqual([]);
     expect(h.persistence.mutationCommands.flatMap(({ events }) => events)).toContainEqual(
@@ -780,7 +783,10 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       ...fakeSeed("agent-sandbox-template-unavailable"),
       agent: fakeAgentSnapshot({ sandboxTemplateId: "sandbox-template-test" }),
     });
-    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "failed" });
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({
+      outcome: "recovery_required",
+      code: "AGENT_CONFIGURATION_UNSUPPORTED",
+    });
     expect(h.factory.createCount).toBe(0);
     expect(h.persistence.record(h.scope).events).toContainEqual(
       expect.objectContaining({
@@ -2719,8 +2725,8 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     },
     {
       race: "timeout" as const,
-      expectedResult: { outcome: "failed" } as const,
-      expectedRun: "failed" as const,
+      expectedResult: { outcome: "recovery_required", code: "TIMEOUT" } as const,
+      expectedRun: "running" as const,
     },
   ])(
     "acquire UNKNOWN 返回前发生 $race 时，先持久化恢复事实再写业务终态",
@@ -2750,7 +2756,9 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       const mutations = [...record.mutations.keys()];
       expect(mutations[0]).toBe("attempt-1/stage/model-execution-started");
       expect(mutations[1]).toBe("attempt-1/sandbox/acquire-unknown/request-test");
-      expect(mutations.at(-1)).toBe(`attempt-1/final/${expectedRun}`);
+      expect(mutations.at(-1)).toBe(
+        race === "timeout" ? "attempt-1/request-final-reply" : `attempt-1/final/${expectedRun}`,
+      );
       expect(h.factory.createCount).toBe(1);
     },
   );
@@ -3080,7 +3088,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         payload: expect.objectContaining({
           type: "runtime.notice",
           code: "PROVIDER",
-          message: "模型服务调用失败，本次任务未能完成，请稍后重试。",
+          message: "模型出错，请联系开发者",
         }),
       }),
     );
@@ -3551,12 +3559,16 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
 
   it("Sandbox 与 Workspace 异常分别映射稳定错误码", async () => {
     const acquire = sandboxHarness([new ScriptedAgentSession(successfulEvents)]);
-    acquire.sandboxes.nextAcquire = { outcome: "failed", code: "SANDBOX_FAILED" };
-    await expect(acquire.worker.execute(acquire.scope)).resolves.toEqual({
+    acquire.sandboxes.nextAcquire = {
       outcome: "failed",
+      code: "SANDBOX_FAILED",
+    };
+    await expect(acquire.worker.execute(acquire.scope)).resolves.toEqual({
+      outcome: "recovery_required",
+      code: "SANDBOX_FAILED",
     });
-    expect(acquire.persistence.record(acquire.scope).run.status).toBe("failed");
-    expect(acquire.persistence.record(acquire.scope).attempt?.status).toBe("failed");
+    expect(acquire.persistence.record(acquire.scope).run.status).toBe("running");
+    expect(acquire.persistence.record(acquire.scope).attempt?.status).toBe("recovery_required");
     expect(acquire.persistence.record(acquire.scope).fence).toBeUndefined();
 
     const workspace = sandboxHarness([new ScriptedAgentSession(successfulEvents)]);
@@ -3573,14 +3585,20 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const h = sandboxHarness([new ScriptedAgentSession(successfulEvents)], fakeSeed(), {
       threadSandboxSessionReuseEnabled: true,
     });
-    h.threadSandboxes.nextAcquire = { outcome: "failed", code: "SANDBOX_FAILED" };
+    h.threadSandboxes.nextAcquire = {
+      outcome: "failed",
+      code: "SANDBOX_FAILED",
+    };
 
-    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "failed" });
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({
+      outcome: "recovery_required",
+      code: "SANDBOX_FAILED",
+    });
 
     const record = h.persistence.record(h.scope);
-    expect(record.run.status).toBe("failed");
-    expect(record.attempt?.status).toBe("failed");
-    expect(record.attempt?.stage).toBe("finished");
+    expect(record.run.status).toBe("running");
+    expect(record.attempt?.status).toBe("recovery_required");
+    expect(h.persistence.mutationCommands.at(-1)?.idempotencyKey).toMatch(/request-final-reply$/u);
     expect(record.fence).toBeUndefined();
     expect(record.outbox.some((item) => item.kind === "sandbox_lifecycle_unknown")).toBe(false);
   });
@@ -3859,11 +3877,11 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     await eventually(() => h.factory.createCount === 1);
     h.clock.fireTimeout();
 
-    await expect(execution).resolves.toEqual({ outcome: "failed" });
+    await expect(execution).resolves.toEqual({ outcome: "recovery_required", code: "TIMEOUT" });
 
     const record = h.persistence.record(h.scope);
-    expect(record.run.status).toBe("failed");
-    expect(record.attempt?.status).toBe("failed");
+    expect(record.run.status).toBe("running");
+    expect(record.attempt?.status).toBe("recovery_required");
     expect(record.outbox).toContainEqual(
       expect.objectContaining({ kind: "sandbox_cleanup", state: "completed" }),
     );

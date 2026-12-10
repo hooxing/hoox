@@ -16,6 +16,7 @@ import type {
 } from "@hoox/run-contracts";
 import {
   assertThreadActiveHistory,
+  MODEL_FAILURE_REPLY,
   type ThreadActiveHistoryV1,
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
@@ -755,12 +756,15 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
             });
           } else {
             const status = requiredString(body.status);
+            if (status === "failed" && body.hasFinalReply === true) continue;
             items.push({
               ...common,
               role: "runtime",
               text:
                 status === "failed"
-                  ? "运行失败；未提交工作不视为成功。"
+                  ? body.userFacingMessage === MODEL_FAILURE_REPLY
+                    ? MODEL_FAILURE_REPLY
+                    : "运行失败；未提交工作不视为成功。"
                   : status === "cancelled"
                     ? "运行已取消。"
                     : status === "waiting"

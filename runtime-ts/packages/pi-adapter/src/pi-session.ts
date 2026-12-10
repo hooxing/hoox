@@ -522,6 +522,7 @@ export interface CreateSafePiSessionOptions {
   /** Thread 级历史只接受 Runtime 从持久事实重建的窄协议，不接受客户端 messages。 */
   threadActiveHistory?: ThreadActiveHistoryV1;
   restoreCommittedRound?: boolean;
+  finalReplyOnly?: boolean;
   /** 生产 Tool Router 在每次 Sandbox 工具执行前回到 DB 重验双栅栏。 */
   authorizeToolEffect: SandboxToolEffectAuthorizer["authorizeToolEffect"];
   captureEvaluationArguments?: boolean;
@@ -600,6 +601,16 @@ export async function createSafePiSession(
       // Schema 在工具循环的参数验证后才调用 execute；异构工具只在注册边界擦除泛型。
       tools: customTools.map((tool) => ({
         ...tool,
+        ...(options.finalReplyOnly
+          ? {
+              execute: async () => ({
+                content: [
+                  { type: "text" as const, text: "收尾阶段不能使用工具，请直接用文字回复用户。" },
+                ],
+                details: {},
+              }),
+            }
+          : {}),
         parameters: runtimeToolParameters(tool.parameters),
       })) as AgentTool[],
     },
@@ -625,6 +636,7 @@ export async function createSafePiSession(
     dispose: () => agent.abort(),
   });
   let suspended = false;
+  let rejectedToolRound = false;
   if (options.prepareNextTurnHistory !== undefined || options.suspendAfterTurn !== undefined) {
     agent.prepareNextTurnWithContext = async (turn) => {
       const mapped = mapPiEvent({
@@ -633,6 +645,13 @@ export async function createSafePiSession(
         toolResults: turn.toolResults,
       });
       if (mapped?.type !== "turn.completed") throw new TypeError("Pi turn 安全点事件无效");
+      if (options.finalReplyOnly) {
+        if (mapped.assistant.content.some((item) => item.type === "toolCall")) {
+          if (rejectedToolRound) throw new Error("FINAL_REPLY_TOOL_LIMIT");
+          rejectedToolRound = true;
+        }
+        return undefined;
+      }
       const replacement = await options.prepareNextTurnHistory?.(mapped);
       if (options.suspendAfterTurn?.()) {
         // 同一 assistant turn 可混合多个工具；完整 turn 已提交后、下一次 Provider 请求前退出。

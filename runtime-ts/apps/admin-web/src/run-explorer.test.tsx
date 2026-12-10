@@ -274,6 +274,24 @@ describe("运行详情", () => {
     expect(container.textContent).not.toContain("查看正文");
   });
 
+  it("回复直接渲染 Markdown 表格与代码块", async () => {
+    const api = apiFixture(true);
+    const base = detail(true);
+    api.getRun.mockResolvedValue({
+      ...base,
+      timeline: {
+        ...base.timeline,
+        records: base.timeline.records.map((record) => ({
+          ...record,
+          detail: { text: "## 核对结果\n\n|项目|数量|\n|---|---|\n|订单|23|\n\n```json\n{}\n```" },
+        })),
+      },
+    });
+    const view = render(<RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" />);
+    await settle();
+    expect(view.querySelector(".run-reply table td")?.textContent).toBe("订单");
+    expect(view.querySelector(".run-reply pre code")?.textContent?.trim()).toBe("{}");
+  });
   it("显示按轮分组的轨迹并联动搜索、展开、复制与汇总", async () => {
     const rawEvents = [
       {
@@ -387,11 +405,13 @@ describe("运行详情", () => {
     const bar = container.querySelector<HTMLButtonElement>('[aria-label*="bash"]');
     if (bar === null) throw new Error("缺少轨迹泳道记录");
     act(() => bar.click());
-    expect(container.querySelector(".trajectory-entry.selected")?.textContent).toContain("bash");
+    expect(container.querySelector(".trajectory-entry.selected")?.textContent).toContain(
+      "执行命令",
+    );
 
     const toggle = [
       ...container.querySelectorAll<HTMLButtonElement>(".trajectory-entry-toggle"),
-    ].find((candidate) => candidate.textContent?.includes("bash"));
+    ].find((candidate) => candidate.textContent?.includes("执行命令"));
     if (toggle === undefined) throw new Error("缺少轨迹账本行");
     act(() => toggle.click());
     expect(container.textContent).toContain('"command": "pwd"');
@@ -522,7 +542,7 @@ describe("运行详情", () => {
       <DeepSeekTrajectoryDebugger trajectory={capped} usage={summary.usage} />,
     );
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
-    expect(partialView.textContent).toContain("更多轨迹统计");
+    expect(partialView.textContent).toContain("更多");
     expect(partialView.textContent).not.toContain("缓存命中率");
   });
 
@@ -573,9 +593,7 @@ describe("运行详情", () => {
     expect(new Set(trajectory.records.map((record) => record.id)).size).toBe(
       trajectory.records.length,
     );
-    expect(trajectory.records.map((record) => record.sessionLabel)).toContain(
-      "子 Agent child-a · turn-a",
-    );
+    expect(trajectory.records.map((record) => record.sessionLabel)).toContain("子任务：child-a");
     expect(trajectory.records.map((record) => record.monotonicOffsetMs)).toEqual(
       [...trajectory.records.map((record) => record.monotonicOffsetMs)].sort((a, b) => a - b),
     );

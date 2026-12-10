@@ -1,10 +1,27 @@
+import { createPortal } from "react-dom";
+import {
+  ApartmentOutlined,
+  ToolOutlined,
+  MessageOutlined,
+  LoadingOutlined,
+} from "@ant-design/icons";
+import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import { CopyOutlined, InfoCircleOutlined } from "@ant-design/icons";
 import { Button, Tooltip } from "antd";
 import { PlatformDate } from "./platform-page.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
@@ -79,10 +96,9 @@ export async function loadTrajectoryPages(
     const projection = projectInternalTrajectory(
       sessionEvents.map(({ agentThreadId: _thread, agentTurnId: _turn, ...event }) => event),
     );
-    const main = sessionEvents[0]?.agentThreadId === "";
-    const sessionLabel = main
-      ? "主 Agent"
-      : `子 Agent ${sessionEvents[0]?.agentThreadId} · ${sessionEvents[0]?.agentTurnId}`;
+    const thread = sessionEvents[0]?.agentThreadId;
+    const main = !thread || thread === "main";
+    const sessionLabel = main ? "" : `子任务：${thread}`;
     const sessionTimestamps = sessionEvents
       .map((event) => Date.parse(event.occurredAt))
       .filter(Number.isFinite);
@@ -957,39 +973,74 @@ function detailText(record: RunTimelineRecordDto): string | undefined {
   return typeof text === "string" && text.length > 0 ? text : undefined;
 }
 
+const RunMoreTarget = createContext<HTMLElement | null>(null);
+
+function toolAction(name: unknown, fallback: string) {
+  const labels: Record<string, string> = {
+    web_fetch: "读取网页",
+    web_search: "搜索网页",
+    read: "读取文件",
+    write: "写入文件",
+    edit: "编辑文件",
+    bash: "执行命令",
+    run_code: "运行代码",
+    list_agents: "查看子任务",
+    spawn_agent: "创建子任务",
+    publish_artifact: "发布文件",
+  };
+  if (typeof name === "string" && labels[name]) return labels[name];
+  return /[一-龥]/u.test(fallback) && !/[a-z_]{2,}/i.test(fallback) ? fallback : "调用工具";
+}
+
 function TimelineRecord({
   record,
-  origin,
   showContent,
 }: {
   readonly record: RunTimelineRecordDto;
-  readonly origin: number | undefined;
   readonly showContent: boolean;
 }) {
-  const started = Date.parse(record.startedAt);
-  const offset =
-    origin === undefined || !Number.isFinite(started) ? undefined : Math.max(0, started - origin);
   const text = showContent ? detailText(record) : undefined;
-  const parameters =
-    showContent && record.detail !== undefined ? JSON.stringify(record.detail, null, 2) : undefined;
-  return (
-    <li className={`run-timeline-record ${record.kind} ${record.status}`}>
-      <span className="run-timeline-offset">+{formatDuration(offset)}</span>
-      <span className="run-timeline-kind">{recordKindLabels[record.kind] ?? record.kind}</span>
-      <span className="run-timeline-summary">
-        <strong>{record.summary}</strong>
-        {record.step !== undefined && <small>第 {record.step} 步</small>}
-        {text !== undefined && <div className="run-reply">{text}</div>}
-        {parameters !== undefined &&
-          parameters !== "{}" &&
-          (!text || Object.keys(record.detail ?? {}).length > 1) && (
-            <details>
-              <summary>执行明细</summary>
-              <pre className="run-timeline-content">{parameters}</pre>
-            </details>
-          )}
+  const tool = record.kind === "tool";
+  const label = tool
+    ? toolAction(record.detail?.name ?? record.detail?.toolName, record.summary)
+    : record.kind === "assistant"
+      ? "回复"
+      : record.kind === "reasoning"
+        ? "思考"
+        : (recordKindLabels[record.kind] ?? "执行");
+  const info = showContent ? record.detail : undefined;
+  const line = (
+    <>
+      <span aria-hidden="true">
+        {tool ? (
+          <ToolOutlined />
+        ) : record.kind === "reasoning" ? (
+          <LoadingOutlined />
+        ) : (
+          <MessageOutlined />
+        )}
       </span>
-      <span className="run-timeline-duration">{formatDuration(record.durationMs)}</span>
+      <strong>{label}</strong>
+      {record.durationMs != null && <small>{formatDuration(record.durationMs)}</small>}
+    </>
+  );
+  return (
+    <li className={`conversation-action ${record.status === "failed" ? "is-error" : ""}`}>
+      {info && record.kind !== "assistant" ? (
+        <details>
+          <summary>{line}</summary>
+          <pre className="run-timeline-content">{JSON.stringify(info, null, 2)}</pre>
+        </details>
+      ) : (
+        <div className="conversation-line">{line}</div>
+      )}
+      {record.kind === "assistant" && (text || record.summary) ? (
+        <div className="run-reply">
+          <AssistantMarkdown text={text ?? record.summary} />
+        </div>
+      ) : (
+        !tool && record.summary !== label && <p>{record.summary}</p>
+      )}
     </li>
   );
 }
@@ -1014,6 +1065,7 @@ export function RunExplorerDetail({
   readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly live?: boolean;
 }) {
+  const [moreTarget, setMoreTarget] = useState<HTMLElement | null>(null);
   const [attemptId, setAttemptId] = useState<string>();
   const [detail, setDetail] = useState<RunDetailDto>();
   const [error, setError] = useState<string>();
@@ -1255,15 +1307,17 @@ export function RunExplorerDetail({
         {detail !== undefined ? (
           <section aria-label="执行过程" className="run-process">
             <h3>执行过程</h3>
-            <RunAttemptTimeline
-              key={`${detail.attemptId}/${detail.contentAccess}`}
-              api={api}
-              tenantId={tenantId}
-              runId={runId}
-              detail={detail}
-              focusRecordRequest={focusRecordRequest}
-              onTrajectoryLoaded={setTrajectorySnapshot}
-            />
+            <RunMoreTarget.Provider value={moreTarget}>
+              <RunAttemptTimeline
+                key={`${detail.attemptId}/${detail.contentAccess}`}
+                api={api}
+                tenantId={tenantId}
+                runId={runId}
+                detail={detail}
+                focusRecordRequest={focusRecordRequest}
+                onTrajectoryLoaded={setTrajectorySnapshot}
+              />
+            </RunMoreTarget.Provider>
           </section>
         ) : (
           !error && (
@@ -1278,9 +1332,29 @@ export function RunExplorerDetail({
           ["succeeded", "failed", "cancelled"].includes(run.status) && (
             <PlaygroundArtifacts threadId={run.threadId} runId={runId} />
           )}
-        {!live && run && (
+        {!live && detail?.contentAccess && run?.feedback !== undefined && (
+          <section className="run-feedback-card" aria-label="终端用户反馈">
+            <h3>终端用户反馈</h3>
+            {run.feedback.length === 0 ? (
+              <p className="run-feedback-empty">暂无反馈</p>
+            ) : (
+              run.feedback.map((feedback) => (
+                <article key={feedback.userId} className="run-feedback-item">
+                  <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
+                  <small>
+                    {" "}
+                    · {feedback.userId} · {formatDate(feedback.updatedAt)}
+                  </small>
+                  {feedback.comment !== undefined && <p>{feedback.comment}</p>}
+                </article>
+              ))
+            )}
+          </section>
+        )}
+        {run && (
           <details className="run-more">
-            <summary>更多运行信息</summary>
+            <summary>更多</summary>
+            <div ref={setMoreTarget} />
             {run !== undefined && (
               <section className="run-identity-strip" aria-label="执行归属与上下文">
                 <div className="run-id-cell">
@@ -1360,25 +1434,6 @@ export function RunExplorerDetail({
             </p>
           </details>
         )}
-        {!live && detail?.contentAccess && run?.feedback !== undefined && (
-          <section className="run-feedback-card" aria-label="终端用户反馈">
-            <h3>终端用户反馈</h3>
-            {run.feedback.length === 0 ? (
-              <p className="run-feedback-empty">暂无反馈</p>
-            ) : (
-              run.feedback.map((feedback) => (
-                <article key={feedback.userId} className="run-feedback-item">
-                  <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
-                  <small>
-                    {" "}
-                    · {feedback.userId} · {formatDate(feedback.updatedAt)}
-                  </small>
-                  {feedback.comment !== undefined && <p>{feedback.comment}</p>}
-                </article>
-              ))
-            )}
-          </section>
-        )}
       </div>
     </section>
   );
@@ -1453,6 +1508,7 @@ function RunAttemptTimeline({
     return (
       <DeepSeekTrajectoryDebugger
         trajectory={trajectory}
+        questionShown={Boolean(detail.contentAccess && detail.run.userInput)}
         usage={detail.run.usage}
         focusRecordRequest={focusRecordRequest}
       />
@@ -1467,8 +1523,6 @@ function RunAttemptTimeline({
     );
   }
   const timeline = detail.timeline;
-  const firstRecord = timeline.records[0];
-  const origin = firstRecord === undefined ? undefined : Date.parse(firstRecord.startedAt);
   return (
     <>
       {trajectoryError && (
@@ -1483,19 +1537,9 @@ function RunAttemptTimeline({
         <p className="empty-state">该运行早于完整轨迹记录；该执行记录尚无持久事件。</p>
       ) : (
         <>
-          <p className="boundary-note">
-            {timeline.stats.recordCount} 条记录 · {timeline.stats.modelSteps} 个近似模型步骤 ·{" "}
-            {timeline.stats.toolCalls} 次工具调用 · {timeline.stats.errors} 个错误 · 事件跨度{" "}
-            {formatDuration(timeline.stats.durationMs)}
-          </p>
           <ol className="run-timeline">
             {timeline.records.map((record) => (
-              <TimelineRecord
-                key={record.id}
-                record={record}
-                origin={origin}
-                showContent={detail.contentAccess}
-              />
+              <TimelineRecord key={record.id} record={record} showContent={detail.contentAccess} />
             ))}
           </ol>
         </>
@@ -1547,10 +1591,12 @@ function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
 
 export function DeepSeekTrajectoryDebugger({
   trajectory,
+  questionShown = false,
   usage: runUsage,
   focusRecordRequest,
 }: {
   readonly trajectory: RunTrajectoryDto;
+  readonly questionShown?: boolean;
   readonly usage: RunSummaryDto["usage"];
   readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
 }) {
@@ -1574,14 +1620,18 @@ export function DeepSeekTrajectoryDebugger({
       return terms.join(" ").toLocaleLowerCase();
     });
   }, [searching, trajectory.records]);
+  const firstQuestion = questionShown
+    ? trajectory.records.find((item) => item.kind === "user" && !item.sessionLabel)
+    : undefined;
   const records = useMemo(
     () =>
       trajectory.records.filter((record, index) => {
+        if (record === firstQuestion) return false;
         if (!showCalls && (record.kind === "tool" || record.kind === "subtool")) return false;
         if (!showSubcalls && record.kind === "subtool") return false;
         return searchIndex === undefined || searchIndex[index]?.includes(needle);
       }),
-    [trajectory.records, needle, searchIndex, showCalls, showSubcalls],
+    [trajectory.records, firstQuestion, needle, searchIndex, showCalls, showSubcalls],
   );
 
   useEffect(() => {
@@ -1629,6 +1679,145 @@ export function DeepSeekTrajectoryDebugger({
   const allVisibleExpanded =
     visibleRecords.length > 0 && visibleRecords.every((record) => expanded.has(record.id));
 
+  const moreTarget = useContext(RunMoreTarget);
+  const controls = (
+    <>
+      <div className="trajectory-toolbar" role="toolbar" aria-label="轨迹视图控制">
+        <div className="trajectory-toolbar-checks">
+          <label>
+            <input
+              type="checkbox"
+              checked={showDuration}
+              onChange={(event) => setShowDuration(event.target.checked)}
+            />
+            <span>时长</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showTurns}
+              onChange={(event) => setShowTurns(event.target.checked)}
+            />
+            <span>轮次</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showCalls}
+              onChange={(event) => {
+                setShowCalls(event.target.checked);
+                setPage(0);
+              }}
+            />
+            <span>调用</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showSubcalls}
+              onChange={(event) => {
+                setShowSubcalls(event.target.checked);
+                setPage(0);
+              }}
+            />
+            <span>子调用</span>
+          </label>
+        </div>
+        <div className="trajectory-toolbar-right">
+          <input
+            aria-label="搜索轨迹"
+            placeholder="搜索轨迹步骤、工具名或错误码"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(0);
+            }}
+          />
+          {visibleRecords.length > 0 && (
+            <button
+              type="button"
+              className="quiet-button"
+              onClick={() => {
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (allVisibleExpanded) {
+                    for (const record of visibleRecords) next.delete(record.id);
+                  } else {
+                    for (const record of visibleRecords) next.add(record.id);
+                  }
+                  return next;
+                });
+              }}
+            >
+              {allVisibleExpanded ? "全部收起" : "全部展开"}
+            </button>
+          )}
+        </div>
+      </div>
+      {lastPage > 0 && (
+        <nav className="trajectory-toolbar" aria-label="轨迹显示窗口">
+          <button
+            type="button"
+            disabled={start === 0}
+            onClick={() => setPage(start / trajectoryWindowSize - 1)}
+          >
+            上一组
+          </button>
+          <span aria-live="polite">
+            显示 {start + 1}–{start + visibleRecords.length} / {records.length} 条记录
+          </span>
+          <button
+            type="button"
+            disabled={page >= lastPage}
+            onClick={() => setPage(start / trajectoryWindowSize + 1)}
+          >
+            下一组
+          </button>
+        </nav>
+      )}
+      <section className="trajectory-timeline" aria-label="轨迹时间轴">
+        {(["input", "model", "tools"] as const).map((lane) => (
+          <div className="trajectory-lane" key={lane}>
+            <strong>{lane === "input" ? "输入" : lane === "model" ? "模型" : "工具"}</strong>
+            <div className="trajectory-lane-track">
+              {visibleRecords
+                .filter((record) => record.lane === lane)
+                .map((record) => (
+                  <button
+                    type="button"
+                    key={record.id}
+                    aria-label={`${record.sessionLabel} ${record.label} ${record.summary}`}
+                    title={`${record.sessionLabel} · ${record.label}: ${record.summary}`}
+                    aria-pressed={selectedId === record.id}
+                    className={`trajectory-bar ${record.kind}${record.isError ? " is-error" : ""} ${selectedId === record.id ? "selected" : ""}`}
+                    style={{
+                      left: `${Math.max(0, ((record.monotonicOffsetMs - origin) / maxOffset) * 100)}%`,
+                      width: `${Math.max(1.5, ((showDuration ? (record.durationMs ?? 0) : 1) / maxOffset) * 100)}%`,
+                    }}
+                    onClick={() => select(record)}
+                  />
+                ))}
+            </div>
+          </div>
+        ))}
+      </section>
+      <section className="trajectory-summary-stats">
+        <div className="trajectory-summary-items">
+          <span>轮次 {usage.turns}</span>
+          <span>
+            调用 {usage.calls}（失败 {usage.failedCalls}）
+          </span>
+          <span>
+            生成速度{" "}
+            {ledger.outputTokensPerSecond === null
+              ? "—"
+              : `${ledger.outputTokensPerSecond.toFixed(1)} tok/s`}
+          </span>
+          <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
+        </div>
+      </section>
+    </>
+  );
   return (
     <section className="trajectory-debugger" aria-label="完整运行轨迹">
       {trajectory.partial && (
@@ -1640,139 +1829,30 @@ export function DeepSeekTrajectoryDebugger({
           {(trajectory.loadedBytes / (1024 * 1024)).toFixed(1)} MB）。
         </p>
       )}
-      <details className="run-more">
-        <summary>筛选执行过程</summary>
-        <div className="trajectory-toolbar" role="toolbar" aria-label="轨迹视图控制">
-          <div className="trajectory-toolbar-checks">
-            <label>
-              <input
-                type="checkbox"
-                checked={showDuration}
-                onChange={(event) => setShowDuration(event.target.checked)}
-              />
-              <span>时长</span>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={showTurns}
-                onChange={(event) => setShowTurns(event.target.checked)}
-              />
-              <span>轮次</span>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={showCalls}
-                onChange={(event) => {
-                  setShowCalls(event.target.checked);
-                  setPage(0);
-                }}
-              />
-              <span>调用</span>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={showSubcalls}
-                onChange={(event) => {
-                  setShowSubcalls(event.target.checked);
-                  setPage(0);
-                }}
-              />
-              <span>子调用</span>
-            </label>
-          </div>
-          <div className="trajectory-toolbar-right">
-            <input
-              aria-label="搜索轨迹"
-              placeholder="搜索轨迹步骤、工具名或错误码"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(0);
-              }}
-            />
-            {visibleRecords.length > 0 && (
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => {
-                  setExpanded((current) => {
-                    const next = new Set(current);
-                    if (allVisibleExpanded) {
-                      for (const record of visibleRecords) next.delete(record.id);
-                    } else {
-                      for (const record of visibleRecords) next.add(record.id);
-                    }
-                    return next;
-                  });
-                }}
-              >
-                {allVisibleExpanded ? "全部收起" : "全部展开"}
-              </button>
-            )}
-          </div>
-        </div>
-        {lastPage > 0 && (
-          <nav className="trajectory-toolbar" aria-label="轨迹显示窗口">
-            <button
-              type="button"
-              disabled={start === 0}
-              onClick={() => setPage(start / trajectoryWindowSize - 1)}
-            >
-              上一组
-            </button>
-            <span aria-live="polite">
-              显示 {start + 1}–{start + visibleRecords.length} / {records.length} 条记录
-            </span>
-            <button
-              type="button"
-              disabled={page >= lastPage}
-              onClick={() => setPage(start / trajectoryWindowSize + 1)}
-            >
-              下一组
-            </button>
-          </nav>
-        )}
-        <section className="trajectory-timeline" aria-label="轨迹时间轴">
-          {(["input", "model", "tools"] as const).map((lane) => (
-            <div className="trajectory-lane" key={lane}>
-              <strong>{lane === "input" ? "输入" : lane === "model" ? "模型" : "工具"}</strong>
-              <div className="trajectory-lane-track">
-                {visibleRecords
-                  .filter((record) => record.lane === lane)
-                  .map((record) => (
-                    <button
-                      type="button"
-                      key={record.id}
-                      aria-label={`${record.sessionLabel} ${record.label} ${record.summary}`}
-                      title={`${record.sessionLabel} · ${record.label}: ${record.summary}`}
-                      aria-pressed={selectedId === record.id}
-                      className={`trajectory-bar ${record.kind}${record.isError ? " is-error" : ""} ${selectedId === record.id ? "selected" : ""}`}
-                      style={{
-                        left: `${Math.max(0, ((record.monotonicOffsetMs - origin) / maxOffset) * 100)}%`,
-                        width: `${Math.max(1.5, ((showDuration ? (record.durationMs ?? 0) : 1) / maxOffset) * 100)}%`,
-                      }}
-                      onClick={() => select(record)}
-                    />
-                  ))}
-              </div>
-            </div>
-          ))}
-        </section>
-      </details>
       <div className="trajectory-ledger">
         {[...groups].map(([groupKey, turnRecords]) => (
           <section className="trajectory-turn" key={groupKey}>
             {showTurns && (
               <h3>
-                {turnRecords[0]?.sessionLabel} · 第 {turnRecords[0]?.turn} 轮
+                {turnRecords[0]?.sessionLabel ? turnRecords[0].sessionLabel + " · " : ""}第{" "}
+                {turnRecords[0]?.turn} 轮
               </h3>
             )}
             {turnRecords.map((record) => {
               const isExpanded = expanded.has(record.id);
               const reply = assistantReply(record);
+              const isTool = record.kind === "tool" || record.kind === "subtool";
+              const label = isTool
+                ? toolAction(record.label, record.summary)
+                : record.kind === "assistant"
+                  ? reply
+                    ? "回复"
+                    : "思考"
+                  : record.kind === "user"
+                    ? "提问"
+                    : record.kind === "reasoning"
+                      ? "思考"
+                      : "执行记录";
               return (
                 <article
                   className={`trajectory-entry${record.isError ? " is-error" : ""}${selectedId === record.id ? " selected" : ""}`}
@@ -1793,22 +1873,26 @@ export function DeepSeekTrajectoryDebugger({
                       });
                     }}
                   >
-                    <span className="trajectory-caret" aria-hidden="true">
+                    <span aria-hidden="true">
+                      {isTool ? (
+                        <ToolOutlined />
+                      ) : record.kind === "assistant" || record.kind === "user" ? (
+                        <MessageOutlined />
+                      ) : (
+                        <ApartmentOutlined />
+                      )}
+                    </span>
+                    <span className="trajectory-summary">{label}</span>
+                    <span className="trajectory-duration eval-mono">
+                      {record.durationMs == null ? "" : formatDuration(record.durationMs)}{" "}
                       {isExpanded ? "▾" : "▸"}
                     </span>
-                    <span
-                      className={`trajectory-kind ${record.kind}${record.isError ? " is-error" : ""}`}
-                    >
-                      {record.sessionLabel} · {record.label}
-                    </span>
-                    <span className="trajectory-summary">
-                      {record.kind === "assistant" ? "模型生成" : record.summary}
-                    </span>
-                    <span className="trajectory-duration eval-mono">
-                      {record.durationMs === null ? "—" : formatDuration(record.durationMs)}
-                    </span>
                   </button>
-                  {reply && <div className="run-reply">{reply}</div>}
+                  {reply && (
+                    <div className="run-reply">
+                      <AssistantMarkdown text={reply} />
+                    </div>
+                  )}
                   {isExpanded && <TrajectoryDetail detail={record.detail} />}
                 </article>
               );
@@ -1816,22 +1900,15 @@ export function DeepSeekTrajectoryDebugger({
           </section>
         ))}
       </div>
-      <details className="trajectory-summary-stats">
-        <summary>更多轨迹统计</summary>
-        <div className="trajectory-summary-items">
-          <span>轮次 {usage.turns}</span>
-          <span>
-            调用 {usage.calls}（失败 {usage.failedCalls}）
-          </span>
-          <span>
-            生成速度{" "}
-            {ledger.outputTokensPerSecond === null
-              ? "—"
-              : `${ledger.outputTokensPerSecond.toFixed(1)} tok/s`}
-          </span>
-          <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
-        </div>
-      </details>
+      {moreTarget ? (
+        createPortal(controls, moreTarget)
+      ) : (
+        <details>
+          <summary>更多</summary>
+          {controls}
+        </details>
+      )}
+
       {trajectory.records.length === 0 && (
         <p className="empty-state">
           {trajectory.partial

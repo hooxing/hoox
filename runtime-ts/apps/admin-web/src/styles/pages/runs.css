@@ -958,3 +958,92 @@
     grid-column: 2;
   }
 }
+
+.run-reply .assistant-markdown {
+  min-width: 0;
+  white-space: normal;
+}
+.run-reply .assistant-markdown > :first-child {
+  margin-top: 0;
+}
+.run-reply .assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+.run-reply .assistant-markdown :is(p, ul, ol, pre, table) {
+  margin-block: 0.75em;
+}
+.run-reply .assistant-markdown :is(h1, h2, h3, h4) {
+  font-size: 1.12em;
+  margin-block: 1.25em 0.6em;
+  line-height: 1.5;
+}
+.run-reply .assistant-markdown pre,
+.run-reply .assistant-markdown table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.run-reply .assistant-markdown pre {
+  padding: 12px;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-input);
+  white-space: pre;
+}
+.run-reply .assistant-markdown table {
+  display: block;
+  border-collapse: collapse;
+}
+.run-reply .assistant-markdown :is(th, td) {
+  padding: 6px 12px;
+  border: 1px solid var(--border-hairline);
+  text-align: start;
+}
+
+.run-process .trajectory-turn h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  margin: 14px 0 4px;
+}
+.run-process .trajectory-entry-toggle,
+.conversation-action summary,
+.conversation-line {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 0;
+  color: var(--ink-body);
+  font: inherit;
+}
+.conversation-action summary {
+  cursor: pointer;
+}
+.conversation-action summary small,
+.conversation-line small,
+.trajectory-duration {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.conversation-action,
+.trajectory-entry {
+  min-width: 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.conversation-action p {
+  margin: 0 0 8px 28px;
+}
+.conversation-action.is-error strong,
+.trajectory-entry.is-error .trajectory-summary {
+  color: var(--color-alert-text);
+}
+.run-process .run-reply {
+  padding: 6px 0 12px;
+  max-width: none;
+  width: 100%;
+}
+.run-process .run-timeline {
+  display: block;
+  list-style: none;
+}

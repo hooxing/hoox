@@ -193,12 +193,7 @@ function PlaygroundWorkspace({
                 live
               />
             </>
-          ) : (
-            <section className="admin-card playground-trace-empty">
-              <h2>对话</h2>
-              <Empty description="发起运行后，这里会自动更新模型调用、工具调用、耗时和 Token。" />
-            </section>
-          )}
+          ) : null}
         </aside>
         <form
           id="playground-run"
@@ -207,10 +202,10 @@ function PlaygroundWorkspace({
           onChange={resetSubmission}
         >
           <label className="agent-field" htmlFor={messageId}>
-            <span>用户消息</span>
             <Input.TextArea
               id={messageId}
-              autoSize={{ minRows: 2, maxRows: 6 }}
+              aria-label="用户消息"
+              rows={2}
               placeholder="输入要让这个版本回答的问题"
               value={message}
               disabled={busy}

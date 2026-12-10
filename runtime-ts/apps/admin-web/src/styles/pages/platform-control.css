@@ -227,9 +227,12 @@
   overflow-x: auto;
   max-width: 100%;
 }
-.platform-workspace .platform-metric-filters {
+.platform-agent-metrics .control-form.platform-metric-filters {
+  display: grid;
+  gap: 14px;
+  align-items: end;
   padding: 24px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr));
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
@@ -237,18 +240,94 @@
 .platform-workspace :is(.metric-section, .operations-dashboard > *) {
   min-width: 0;
 }
+.platform-metric-filters label {
+  min-width: 0;
+}
+.platform-metric-filters :is(select, input, button) {
+  height: var(--control-h);
+  min-width: 0;
+}
+.platform-metric-filters button {
+  justify-self: start;
+}
+.metric-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 20px 0 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.metric-axis,
+.metric-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+}
+.metric-axis {
+  flex-direction: column;
+}
+.metric-chart figcaption {
+  grid-column: 2;
+}
 .platform-metric-trend {
   display: flex;
   align-items: end;
-  gap: 3px;
-  height: 180px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--border-hairline);
+  justify-content: space-around;
+  gap: 1px;
+  height: 144px;
+  overflow: hidden;
+  border-block: 1px solid var(--border-hairline);
 }
 .platform-metric-trend span {
-  flex: 1 0 8px;
-  border-radius: 4px 4px 0 0;
+  flex: 1;
+  max-width: 18px;
   background: var(--ink-secondary);
+  border-radius: 3px 3px 0 0;
+}
+.platform-agent-metrics .table-scroll {
+  overflow: auto;
+}
+.platform-agent-metrics table {
+  min-width: 560px;
+}
+.platform-agent-metrics :is(td, th) {
+  white-space: nowrap;
+}
+.metric-row-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+  background: none;
+  border: 0;
+  color: var(--ink-primary);
+  cursor: pointer;
+  max-width: min(30vw, 380px);
+  padding: 6px 0;
+}
+.metric-row-toggle > span {
+  min-width: 0;
+}
+.metric-row-toggle :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.metric-row-toggle small,
+.metric-row-details dt {
+  color: var(--ink-secondary);
+}
+.metric-row-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+  margin: 6px 0 14px;
+}
+.metric-row-details dd {
+  margin: 4px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .user-search {
   margin-top: 20px;

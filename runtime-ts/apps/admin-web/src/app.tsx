@@ -30,7 +30,15 @@ import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   BrowserRouter,
   MemoryRouter,
@@ -50,7 +58,8 @@ import {
   applyAdminThemeMode,
   adminBrandColors,
   buildAntdThemeConfig,
-  readAdminThemeMode,
+  readThemePreference,
+  type ThemePreference,
   writeAdminThemeMode,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
@@ -1599,7 +1608,8 @@ function AdminPlatform({
   agentApi,
   evaluationRedesignApi,
   themeMode,
-  onToggleTheme,
+  themePreference,
+  onChooseTheme,
   onLogout,
 }: {
   readonly apiClient: SkillAdminApiContract;
@@ -1608,7 +1618,8 @@ function AdminPlatform({
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly themeMode: AdminThemeMode;
-  readonly onToggleTheme: () => void;
+  readonly themePreference: ThemePreference;
+  readonly onChooseTheme: (choice: ThemePreference) => void;
   /** 仅真实管理台提供；注入客户端的测试与嵌入场景不渲染退出入口。 */
   readonly onLogout?: () => void;
 }) {
@@ -1830,15 +1841,16 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <button
-              type="button"
+            <select
               className="platform-theme-toggle"
-              aria-label={themeMode === "dark" ? "切换至浅色模式" : "切换至深色模式"}
-              aria-pressed={themeMode === "dark"}
-              onClick={onToggleTheme}
+              aria-label="外观"
+              value={themePreference}
+              onChange={(event) => onChooseTheme(event.target.value as ThemePreference)}
             >
-              {themeMode === "dark" ? "浅色" : "深色"}
-            </button>
+              <option value="system">跟随系统</option>
+              <option value="light">日间</option>
+              <option value="dark">夜间</option>
+            </select>
             {userAppEnabled ? (
               <a className="platform-workbench-link" href="/app" title="前往自带用户端（/app）">
                 <span>打开用户端</span>
@@ -2111,18 +2123,25 @@ export function App({
   readonly initialPath?: string;
 }) {
   const { configuration: branding } = useBranding();
-  const [themeMode, setThemeMode] = useState<AdminThemeMode>(() => readAdminThemeMode());
+  const [themePreference, setThemePreference] = useState(readThemePreference);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false,
+  );
   useEffect(() => {
-    applyAdminThemeMode(themeMode);
-  }, [themeMode]);
-  const toggleThemeMode = useCallback(() => {
-    setThemeMode((current) => {
-      const next: AdminThemeMode = current === "dark" ? "light" : "dark";
-      writeAdminThemeMode(next);
-      applyAdminThemeMode(next);
-      return next;
-    });
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const update = () => setSystemDark(media.matches);
+    media.addEventListener?.("change", update);
+    update();
+    return () => media.removeEventListener?.("change", update);
   }, []);
+  const themeMode =
+    themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
+  useLayoutEffect(() => applyAdminThemeMode(themeMode), [themeMode]);
+  function chooseTheme(choice: ThemePreference) {
+    writeAdminThemeMode(choice);
+    setThemePreference(choice);
+  }
   useEffect(() => {
     if (!branding.primaryColor) return;
     const colors = adminBrandColors(branding.primaryColor);
@@ -2187,7 +2206,8 @@ export function App({
             agentApi={agentApi ?? defaultManagementApi}
             evaluationRedesignApi={evaluationRedesignApi ?? defaultEvaluationRedesignApi}
             themeMode={themeMode}
-            onToggleTheme={toggleThemeMode}
+            onChooseTheme={chooseTheme}
+            themePreference={themePreference}
             {...(apiClient === undefined && controlApi === undefined ? { onLogout: logout } : {})}
           />
         </QueryClientProvider>

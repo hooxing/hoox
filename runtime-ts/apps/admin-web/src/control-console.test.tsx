@@ -1335,21 +1335,25 @@ describe("统一平台管理导航", () => {
         cost: 0,
       },
     ]);
+    act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await settle();
     act(() => {
+      for (const [label, id] of [
+        ["Agent", "agent_alpha"],
+        ["空间", "tenant_alpha"],
+      ] as const) {
+        const select = metricForm.querySelector<HTMLSelectElement>(
+          `select[aria-label="${label}"]`,
+        )!;
+        select.value = id;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setValue?.call(metricInputs[2], "agent_alpha");
-      const agentInput = metricInputs[2];
-      if (agentInput === undefined) throw new Error("Agent 筛选输入框缺失");
-      agentInput.dispatchEvent(new Event("input", { bubbles: true }));
-      setValue?.call(metricInputs[4], "tenant_alpha");
-      const tenantInput = metricInputs[4];
-      if (tenantInput === undefined) throw new Error("Tenant 筛选输入框缺失");
-      tenantInput.dispatchEvent(new Event("input", { bubbles: true }));
       const fromInput = metricInputs[0];
       if (fromInput === undefined) throw new Error("开始时间输入框缺失");
       setValue?.call(fromInput, "2026-11-19T00:30");
       fromInput.dispatchEvent(new Event("change", { bubbles: true }));
-      const source = metricForm.querySelector("select");
+      const source = metricForm.querySelector<HTMLSelectElement>('select[aria-label="来源"]');
       if (source === null) throw new Error("来源筛选缺失");
       source.value = "evaluation";
       source.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1364,8 +1368,11 @@ describe("统一平台管理导航", () => {
         origin: "evaluation",
       }),
     );
+    const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle")!;
+    act(() => rowToggle.click());
+    expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
-      '.platform-agent-metrics a[href^="/runs?"]',
+      '.platform-agent-metrics a[href*="/runs?"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
     const runBrowserQuery = new URLSearchParams(runBrowserLink.search);

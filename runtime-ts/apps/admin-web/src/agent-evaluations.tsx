@@ -668,7 +668,7 @@ function AgentInlineEvaluationForm({
                       return {
                         value: item.id,
                         label: `${formatRevisionLabel({ info, fallbackStatus: item.status })}${isCurrent ? "（当前线上）" : ""}`,
-                        title: formatRevisionTooltip({ revisionId: item.id, info }),
+                        title: formatRevisionTooltip(info),
                       };
                     })}
                     onChange={(value) => setSelectedRevisionId(value ?? "")}

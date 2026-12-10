@@ -133,27 +133,9 @@ export function formatRevisionLabel({
   return parts.join(" · ");
 }
 
-export function formatRevisionTooltip({
-  revisionId,
-  info,
-  batchId,
-}: {
-  readonly revisionId?: string | undefined;
-  readonly info?: RevisionLabelEntry | undefined;
-  readonly batchId?: string | undefined;
-}): string {
-  const lines: string[] = [];
-  const fullNotes = normalizeVersionNotes(info?.versionNotes);
-  if (fullNotes !== undefined) {
-    lines.push(`版本说明：${fullNotes}`);
-  }
-  if (revisionId) {
-    lines.push(`Revision ID：${revisionId}`);
-  }
-  if (batchId) {
-    lines.push(`批次 ID：${batchId}`);
-  }
-  return lines.join("\n");
+export function formatRevisionTooltip(info?: RevisionLabelEntry): string {
+  const notes = normalizeVersionNotes(info?.versionNotes);
+  return notes ? `版本说明：${notes}` : "";
 }
 
 /**
@@ -211,53 +193,56 @@ export function RevisionLabel({
   readonly revisionId: string;
   readonly info?: RevisionLabelEntry | undefined;
   readonly fallbackStatus?: RevisionStatus | undefined;
-  readonly batchId?: string | undefined;
+
+  readonly batchId?: string;
   readonly copyValue?: string | undefined;
   readonly copyLabel?: string | undefined;
   readonly maxNotesLength?: number | undefined;
   readonly showCopy?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
+  const label = formatRevisionLabel({ info, fallbackStatus, maxNotesLength });
+  const tooltipText = formatRevisionTooltip(info);
+  const copyTarget = copyValue ?? revisionId;
+
+  return (
+    <span className={className ? `eval-revision-label ${className}` : "eval-revision-label"}>
+      <Tooltip title={tooltipText}>
+        <span className="eval-revision-label-text">{label}</span>
+      </Tooltip>
+      {showCopy && copyTarget && <CopyIdentifier value={copyTarget} label={copyLabel} />}
+      {showCopy && batchId && <CopyIdentifier value={batchId} label="复制批次 ID" />}
+    </span>
+  );
+}
+
+function CopyIdentifier({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
-  const label = formatRevisionLabel({ info, fallbackStatus, maxNotesLength });
-  const tooltipText = formatRevisionTooltip({ revisionId, info, batchId });
-  const copyTarget = copyValue ?? revisionId;
-
   return (
-    <span className={className ? `eval-revision-label ${className}` : "eval-revision-label"}>
-      <Tooltip title={<span style={{ whiteSpace: "pre-line" }}>{tooltipText}</span>}>
-        <span className="eval-revision-label-text" title={tooltipText}>
-          {label}
-        </span>
-      </Tooltip>
-      {showCopy && copyTarget && (
-        <Tooltip title={copied ? "已复制" : `${copyLabel}（${copyTarget}）`}>
-          <button
-            type="button"
-            className="eval-revision-copy-btn"
-            aria-label={copyLabel}
-            title={`${copyLabel}（${copyTarget}）`}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-              void navigator.clipboard
-                .writeText(copyTarget)
-                .then(() => {
-                  setCopied(true);
-                  window.clearTimeout(timerRef.current);
-                  timerRef.current = window.setTimeout(() => setCopied(false), 1500);
-                })
-                .catch(() => {});
-            }}
-          >
-            {copied ? <CheckOutlined /> : <CopyOutlined />}
-          </button>
-        </Tooltip>
-      )}
-    </span>
+    <Tooltip title={copied ? "已复制" : label}>
+      <button
+        type="button"
+        className="eval-revision-copy-btn"
+        aria-label={label}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+          void navigator.clipboard
+            .writeText(value)
+            .then(() => {
+              setCopied(true);
+              window.clearTimeout(timerRef.current);
+              timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+            })
+            .catch(() => {});
+        }}
+      >
+        {copied ? <CheckOutlined /> : <CopyOutlined />}
+      </button>
+    </Tooltip>
   );
 }

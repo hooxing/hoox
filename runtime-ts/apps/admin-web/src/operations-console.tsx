@@ -1,3 +1,4 @@
+import { Select } from "antd";
 import { PlatformDate } from "./platform-page.js";
 import type {
   AgentMetricsQueryDto,
@@ -280,6 +281,7 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
 type MetricRow = AgentMetricsRowDto & {
   agentName?: string | null;
   revisionNumber?: number | null;
+  revisionLabel?: string;
   versionNotes?: string | null;
   tenantName?: string | null;
   originLabel?: string;
@@ -292,11 +294,30 @@ const metricFilters = [
 ] as const;
 
 function metricLabel(row: MetricRow, key: (typeof metricFilters)[number][0]) {
-  if (key === "agentDefinitionId") return row.agentName || row.agentDefinitionId || "未记录 Agent";
-  if (key === "tenantId") return row.tenantName || row.tenantId;
-  return row.revisionNumber != null
-    ? `第 ${row.revisionNumber} 版`
-    : row.agentRevisionId || "未记录版本";
+  if (key === "agentDefinitionId") return row.agentName || "未记录 Agent 名称";
+  if (key === "tenantId") return row.tenantName || "未记录空间名称";
+  if (row.revisionLabel) return row.revisionLabel;
+  return row.revisionNumber != null ? `第 ${row.revisionNumber} 版` : "未记录版本";
+}
+
+function metricOptions(
+  rows: readonly MetricRow[],
+  key: (typeof metricFilters)[number][0],
+  agentId: string,
+) {
+  const choices = new Map<string, { value: string; label: string; title: string }>();
+  for (const row of rows) {
+    const id = row[key];
+    if (!id || choices.has(id)) continue;
+    if (key === "agentRevisionId" && agentId && row.agentDefinitionId !== agentId) continue;
+    const name = metricLabel(row, key);
+    const label =
+      key === "agentRevisionId" && !agentId
+        ? `${metricLabel(row, "agentDefinitionId")} · ${name}`
+        : name;
+    choices.set(id, { value: id, label, title: id });
+  }
+  return [...choices.values()];
 }
 
 function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
@@ -313,8 +334,10 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
           >
             <span aria-hidden="true">{open ? "▾" : "▸"}</span>
             <span>
-              <strong>{metricLabel(item, "agentDefinitionId")}</strong>
-              <small>
+              <strong title={item.agentDefinitionId ?? undefined}>
+                {metricLabel(item, "agentDefinitionId")}
+              </strong>
+              <small title={item.agentRevisionId ?? undefined}>
                 {metricLabel(item, "agentRevisionId")} ·{" "}
                 <time dateTime={item.windowStart}>
                   {new Date(item.windowStart).toLocaleString("zh-CN", {
@@ -351,7 +374,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
                     ] ??
                     item.origin,
                 ],
-                ["版本说明", item.versionNotes ?? "—"],
+
                 [
                   "失败率 / 结果未知率",
                   [item.failureRate, item.resultUnknownRate].map(formatRate).join(" / "),
@@ -377,7 +400,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd>{value}</dd>
+                  <dd title={label === "空间" ? item.tenantId : undefined}>{value}</dd>
                 </div>
               ))}
             </dl>
@@ -517,38 +540,24 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           />
         </label>
         {metricFilters.map(([key, label]) => (
-          <label key={key}>
+          <label key={key} htmlFor={`metrics-${key}`}>
             {label}
-            <select
+            <Select
+              id={`metrics-${key}`}
               aria-label={label}
-              value={filters[key]}
-              onChange={(event) =>
+              allowClear
+              showSearch={{ optionFilterProp: "label" }}
+              placeholder={`全部${label}`}
+              value={filters[key] || null}
+              onChange={(id: string | undefined) =>
                 setFilters({
                   ...filters,
-                  [key]: event.target.value,
+                  [key]: id ?? "",
                   ...(key === "agentDefinitionId" ? { agentRevisionId: "" } : {}),
                 })
               }
-            >
-              <option value="">全部{label}</option>
-              {[
-                ...new Map(
-                  options
-                    .filter(
-                      (row) =>
-                        row[key] &&
-                        (key !== "agentRevisionId" ||
-                          !filters.agentDefinitionId ||
-                          row.agentDefinitionId === filters.agentDefinitionId),
-                    )
-                    .map((row) => [row[key]!, metricLabel(row, key)]),
-                ).entries(),
-              ].map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              options={metricOptions(options, key, filters.agentDefinitionId)}
+            />
           </label>
         ))}
         <label>
@@ -561,7 +570,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             }
           >
             <option value="">业务来源（默认排除 Playground、评测）</option>
-            <option value="normal">正常</option>
+            <option value="normal">工作台</option>
             <option value="api">API</option>
             <option value="playground">Playground</option>
             <option value="evaluation">评测</option>

@@ -318,6 +318,19 @@
 .metric-row-details dt {
   color: var(--ink-secondary);
 }
+.metric-row-toggle small {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.metric-row-toggle small > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.metric-row-toggle time {
+  flex: none;
+}
 .metric-row-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));

@@ -1,6 +1,10 @@
-import { digestCanonical, validateAgentHarnessPrompt } from "@hoox/domain";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
+import {
+  digestCanonical,
+  type RunPersonalizationSnapshot,
+  validateAgentHarnessPrompt,
+} from "@hoox/domain";
 
 export const RUNTIME_PROMPT_SCHEMA_VERSION = 1 as const;
 export const RUNTIME_PROMPT_VERSION = "runtime-system-prompt.v18" as const;
@@ -298,6 +302,32 @@ function decodePersonalization(
     ...(team === undefined ? {} : { team }),
     ...(user === undefined ? {} : { user }),
   });
+}
+
+export function renderPersonalizedUserTurn(
+  text: string,
+  snapshot?: RunPersonalizationSnapshot,
+): string {
+  if (!snapshot?.team && !snapshot?.user) return text;
+  const entries = renderPersonalizationContextEntries({
+    ...(snapshot.team
+      ? {
+          team: {
+            id: `team-personalization.v${snapshot.team.version}`,
+            content: snapshot.team.content,
+          },
+        }
+      : {}),
+    ...(snapshot.user
+      ? {
+          user: {
+            id: `user-personalization.v${snapshot.user.version}`,
+            content: snapshot.user.content,
+          },
+        }
+      : {}),
+  });
+  return [...entries.map((entry) => entry.content), text].join("\n");
 }
 
 function renderPersonalizationContextEntries(

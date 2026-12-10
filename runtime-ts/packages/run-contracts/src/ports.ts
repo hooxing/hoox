@@ -4,6 +4,7 @@ import type {
   IsoTimestamp,
   ResourceId,
   ResourceVersionId,
+  RolloutCompatibilityIdentity,
   Run,
   RunId,
   RunPersonalizationSnapshot,
@@ -307,6 +308,19 @@ export interface ClaimedExecutionSnapshot {
   readonly attachments?: readonly UserInputAttachmentReference[];
   readonly answer?: string;
   readonly clientToolResume?: true;
+  readonly inputSnapshot?: {
+    readonly memoryPrefix: string;
+    readonly personalization: RunPersonalizationSnapshot;
+  };
+  readonly recovery?: {
+    readonly continueHistory: boolean;
+    readonly completedRound: boolean;
+    readonly externalCalls: readonly string[];
+    readonly compatibility?: Pick<
+      RolloutCompatibilityIdentity,
+      "modelId" | "modelCompatibilityHash" | "promptPolicyHash" | "toolSchemaHash"
+    >;
+  };
   readonly rolloutProjection: ControlledRolloutProjection;
   /** 激活时冻结；当前 Run 自身输入不属于这段 predecessor history。 */
   readonly contextThroughSequence?: number;
@@ -1094,12 +1108,13 @@ export interface OrphanSandboxCleanupPort {
 }
 
 export type AgentTurnOutcome =
-  | { readonly kind: "completed" }
+  | { readonly kind: "completed"; readonly committedStopReason?: "stop" | "length" }
   | { readonly kind: "context_too_large"; readonly action: "rebuild_context" }
   | {
       /** Tool Observation 未形成可恢复的 durable 事实；本 Attempt 不能继续成功。 */
       readonly kind: "recovery_required";
       readonly code:
+        | "PROVIDER"
         | "PERSISTENCE_UNAVAILABLE"
         | "IDEMPOTENCY_CONFLICT"
         | "SANDBOX_FAILED"
@@ -1191,6 +1206,13 @@ export interface AgentSessionFactoryPort {
     readonly rolloutProjection: ControlledRolloutProjection;
     /** Session 创建前已知的首轮文本，只用于把即将追加的 user turn 计入自动压缩触发。 */
     readonly initialInputText?: string;
+    readonly continueCommittedHistory?: boolean;
+    readonly restoreCommittedRound?: boolean;
+    readonly previousCompatibility?: NonNullable<
+      ClaimedExecutionSnapshot["recovery"]
+    >["compatibility"];
+    readonly personalizationInUserTurn?: true;
+    readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
     readonly skillSnapshot?: RunSkillSnapshot;
     readonly agentSnapshot: RunAgentSnapshot;
     /** 仅由已持久化领取快照提供；子工具适配器不得从请求正文推导来源。 */

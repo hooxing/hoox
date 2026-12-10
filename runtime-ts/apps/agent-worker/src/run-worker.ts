@@ -10,7 +10,7 @@ import {
   userId,
 } from "@hoox/domain";
 import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
-import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
+import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-adapter";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
 import { assertControlledRolloutProjection, runtimeMutationDigest } from "./mutation-protocol.js";
@@ -59,6 +59,7 @@ import {
   agentEvent,
   agentEventAt,
   attemptEvent,
+  inlineContextBody,
   rawAttemptEvent,
   terminalContextAppend,
   terminalFailureEvents,
@@ -68,8 +69,8 @@ import {
 import {
   closeEventAcceptance,
   refreshLocalStop,
-  stopReasonForPendingSteers,
   stopReasonForFailedMutation,
+  stopReasonForPendingSteers,
 } from "./run-worker-execution-state.js";
 import {
   acceptInspection,
@@ -125,6 +126,7 @@ type WorkerMutationInput = Omit<
 
 /** 单次 execute 的阶段间共享状态；只活在本次 Attempt 内，不是恢复事实源。 */
 interface ActiveRun {
+  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
   readonly scope: ExecutionScope;
   readonly snapshot: ClaimedExecution["snapshot"];
   readonly context: ExecutionContext;
@@ -287,7 +289,14 @@ export class RunWorker {
     const cancellation = this.dependencies.cancellation.signalFor(scope);
     const executionAbort = new AbortController();
     const stopSignals = this.#installStopSignals(context, cancellation, executionAbort);
+    const interruptedCalls = new Set(claim.snapshot.recovery?.externalCalls);
     const run: ActiveRun = {
+      ...(interruptedCalls.size
+        ? {
+            warnInterruptedExternalCall: (version: string, digest: string) =>
+              interruptedCalls.delete(`${version}:${digest}`),
+          }
+        : {}),
       scope,
       snapshot: claim.snapshot,
       context,
@@ -561,11 +570,14 @@ export class RunWorker {
     const personalizationSnapshot =
       snapshot.personalizationEnabled === false || personalizations === undefined
         ? undefined
-        : await run.timings.measureStartup("personalization_resolve", () =>
-            personalizations.resolveForRun({
-              scope: { tenantId: scope.tenantId, userId: userId(snapshot.requestedByUserId) },
-            }),
-          );
+        : (snapshot.inputSnapshot?.personalization ??
+          (snapshot.recovery
+            ? undefined
+            : await run.timings.measureStartup("personalization_resolve", () =>
+                personalizations.resolveForRun({
+                  scope: { tenantId: scope.tenantId, userId: userId(snapshot.requestedByUserId) },
+                }),
+              )));
     const withPersonalizationInvocation =
       personalizations !== undefined &&
       (personalizationSnapshot?.user !== undefined || personalizationSnapshot?.team !== undefined)
@@ -579,13 +591,18 @@ export class RunWorker {
       this.stopPoint(context, cancellation),
     );
     if (preSession) return await this.finishStopped(context, preSession);
+    const recovery = snapshot.recovery;
+    const memoryText = await run.timings.measureStartup("memory_retrieve", () =>
+      snapshot.inputSnapshot || snapshot.recovery || snapshot.clientToolResume
+        ? Promise.resolve((snapshot.inputSnapshot?.memoryPrefix ?? "") + initialUserText)
+        : this.withRetrievedMemory(snapshot, scope, initialUserText),
+    );
     const promptInput: AgentUserInput = {
-      text: await run.timings.measureStartup("memory_retrieve", () =>
-        snapshot.clientToolResume
-          ? Promise.resolve(initialUserText)
-          : this.withRetrievedMemory(snapshot, scope, initialUserText),
-      ),
-      attachments: snapshot.answer === undefined ? (snapshot.attachments ?? []) : [],
+      text: renderPersonalizedUserTurn(memoryText, personalizationSnapshot),
+      attachments:
+        !recovery?.continueHistory && snapshot.answer === undefined
+          ? (snapshot.attachments ?? [])
+          : [],
     };
     const agentSupervisor = this.#createAgentSupervisor(
       run,
@@ -624,12 +641,36 @@ export class RunWorker {
 
     run.unsubscribe = run.events.subscribe(session);
 
+    const memoryPrefix = memoryText.slice(0, memoryText.length - initialUserText.length);
+    const freezeInput =
+      snapshot.recovery === undefined &&
+      (memoryPrefix.length > 0 ||
+        personalizationSnapshot?.user !== undefined ||
+        personalizationSnapshot?.team !== undefined);
     const modelCheckpoint = await run.timings.measureStartup("model_checkpoint", () =>
       this.applyMutation(context, {
         idempotencyKey: `${context.attemptId}/stage/model-execution-started`,
         nextAttemptStatus: "running",
         nextStage: "model_execution_started",
         events: [attemptEvent(context, "running", "model_execution_started")],
+        ...(freezeInput
+          ? {
+              threadContextAppend: {
+                schemaVersion: 1 as const,
+                idempotencyKey: `${context.attemptId}/input-snapshot`,
+                entries: [
+                  {
+                    entryId: `${context.attemptId}/input-snapshot`,
+                    kind: "run_started" as const,
+                    body: inlineContextBody({
+                      memoryPrefix,
+                      personalization: personalizationSnapshot ?? {},
+                    }),
+                  },
+                ],
+              },
+            }
+          : {}),
         outbox: [],
       }),
     );
@@ -711,11 +752,19 @@ export class RunWorker {
           : [],
       ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
       onExternalToolResultUnknown: () => this.#requireExternalToolReconciliation(run),
+      onTransientProviderFailure: () => {
+        context.agentFailure = "PROVIDER";
+        context.adapterRejected = true;
+        void run.requestAbort().catch(() => undefined);
+      },
       createSession: async (child) =>
         await this.dependencies.sessions.create({
           scope,
           attemptId: context.attemptId,
           fence: context.fence,
+          ...(run.warnInterruptedExternalCall
+            ? { warnInterruptedExternalCall: run.warnInterruptedExternalCall }
+            : {}),
           agent: child.identity,
           enabledToolNames: child.tools,
           enabledExternalToolVersionIds: child.externalToolVersionIds,
@@ -777,6 +826,15 @@ export class RunWorker {
       ensureSandboxReady: input.ensureSandboxReady,
       rolloutProjection: snapshot.rolloutProjection,
       initialInputText: input.initialInputText,
+      personalizationInUserTurn: true,
+      ...(snapshot.recovery?.completedRound ? { restoreCommittedRound: true } : {}),
+      ...(snapshot.recovery?.compatibility
+        ? { previousCompatibility: snapshot.recovery.compatibility }
+        : {}),
+      ...(run.warnInterruptedExternalCall
+        ? { warnInterruptedExternalCall: run.warnInterruptedExternalCall }
+        : {}),
+      ...(snapshot.recovery?.continueHistory ? { continueCommittedHistory: true } : {}),
       agentSnapshot: snapshot.agent,
       origin: snapshot.origin,
       playgroundMocks: snapshot.playgroundMocks,
@@ -854,6 +912,10 @@ export class RunWorker {
       context.modelCompleted = false;
       delete context.modelStopReason;
       const turn = await session.runPrompt(preparedInput, modelAuthorization);
+      if (turn.kind === "completed" && turn.committedStopReason) {
+        context.modelStopReason = turn.committedStopReason;
+        context.modelCompleted = turn.committedStopReason === "stop";
+      }
       if (turn.kind === "recovery_required" && turn.code === "EXTERNAL_TOOL_RESULT_UNKNOWN")
         await this.#requireExternalToolReconciliation(run);
       await run.events.drained;

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  assertRunPersonalizationSnapshot,
   digestCanonical,
   isoTimestamp,
   type Run,
@@ -11,6 +12,7 @@ import {
 } from "@hoox/domain";
 import type {
   ClaimExecutionResult,
+  ClaimedExecutionSnapshot,
   ControlledRolloutProjection,
   ExecutionAttemptSnapshot,
   ExecutionFence,
@@ -988,16 +990,17 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             projection: ControlledRolloutProjection;
             digest: string;
             feature_pause_reason: string | null;
-            startup_retry: boolean;
+            interruption_retry: boolean;
+            attempt_id: string;
           }>(
-            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason,
-                    (prior.status='abandoned' AND prior.stage='claimed' AND NOT prior.model_execution_started) AS startup_retry
+            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason,prior.attempt_id,
+                    (prior.status='abandoned' AND prior.feature_pause_reason IS NULL) AS interruption_retry
                FROM rollout_projections projection
                JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
               WHERE projection.tenant_id=$1 AND projection.run_id=$2 FOR UPDATE OF projection`,
             [input.scope.tenantId, input.scope.runId],
           );
-          if (previousProjection.rows[0]?.startup_retry) {
+          if (previousProjection.rows[0]?.interruption_retry) {
             const member = await client.query(
               `SELECT 1 FROM run_skill_snapshots snap JOIN memberships m
                  ON m.tenant_id=snap.tenant_id AND m.user_id=snap.user_id AND m.status='active'
@@ -1011,7 +1014,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           }
           const resumedInput =
             previousProjection.rows[0]?.feature_pause_reason != null ||
-            previousProjection.rows[0]?.startup_retry === true;
+            previousProjection.rows[0]?.interruption_retry === true;
           const projectionVersion = Number(previousProjection.rows[0]?.version ?? 0);
           const projection =
             previousProjection.rows[0]?.projection ??
@@ -1147,15 +1150,116 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             throw new TypeError("Thread writer claim 冲突");
           }
           const clientResume =
-            row.run_status === "waiting" &&
+            (row.run_status === "waiting" ||
+              (previousProjection.rows[0]?.interruption_retry && row.answer_text !== null)) &&
             (
               await client.query(
-                `SELECT 1 FROM client_tool_calls JOIN rollout_projections USING(tenant_id,run_id,attempt_id)
+                `SELECT 1 FROM client_tool_calls
                       WHERE tenant_id=$1 AND run_id=$2 LIMIT 1`,
                 [input.scope.tenantId, input.scope.runId],
               )
             ).rowCount === 1;
           let contextThroughSequence = row.context_through_sequence;
+          let recovery: ClaimedExecutionSnapshot["recovery"];
+          let inputSnapshot: ClaimedExecutionSnapshot["inputSnapshot"];
+          if (previousProjection.rows[0]?.interruption_retry) {
+            const facts = await client.query<{
+              cursor: string | null;
+              tools: string[];
+              external_calls: string[];
+              completed_round: boolean;
+              compatibility:
+                | NonNullable<ClaimedExecutionSnapshot["recovery"]>["compatibility"]
+                | null;
+              child_lost: boolean;
+              lost: boolean;
+              snapshot: {
+                memoryPrefix: string;
+                personalization: NonNullable<
+                  ClaimedExecutionSnapshot["inputSnapshot"]
+                >["personalization"];
+              } | null;
+            }>(
+              `SELECT
+                (SELECT max(sequence)::text FROM thread_context_entries
+                   WHERE tenant_id=$1 AND run_id=$2 AND (kind IN ('assistant_message','tool_result') OR entry_id=attempt_id||'/recovery-notice')) AS cursor,
+                EXISTS(SELECT 1 FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND kind='assistant_message') AS completed_round,
+                ARRAY(SELECT DISTINCT i.tool_name FROM effect_invocations i
+                  JOIN execution_attempts a USING(tenant_id,attempt_id)
+                  WHERE i.tenant_id=$1 AND a.run_id=$2 AND i.attempt_id=$3 AND NOT EXISTS (
+                    SELECT 1 FROM thread_context_entries e WHERE e.tenant_id=i.tenant_id
+                      AND e.attempt_id=i.attempt_id AND e.kind='tool_result' AND e.tool_call_id=i.call_id)
+                  ORDER BY i.tool_name) AS tools,
+                EXISTS(SELECT 1 FROM thread_sandbox_leases WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+                       UNION ALL SELECT 1 FROM sandbox_registry WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3) AS lost,
+                (SELECT jsonb_build_object('modelId',stream.model_id,'modelCompatibilityHash',stream.model_compatibility_hash,
+                     'promptPolicyHash',stream.prompt_policy_hash,'toolSchemaHash',stream.tool_schema_hash)
+                   FROM runtime_rollout_streams stream JOIN execution_attempts owner USING(tenant_id,attempt_id)
+                  WHERE stream.tenant_id=$1 AND stream.run_id=$2 AND stream.agent_kind='root' AND owner.model_execution_started
+                  ORDER BY stream.created_at LIMIT 1) AS compatibility,
+                EXISTS(SELECT 1 FROM runtime_agent_turns WHERE tenant_id=$1 AND attempt_id=$3 AND (status IN ('queued','running') OR error_code='WORKER_SHUTDOWN')) AS child_lost,
+                ARRAY(SELECT DISTINCT p.tool_version_id||':'||p.args_digest FROM external_effect_permits p
+                  JOIN execution_attempts a USING(tenant_id,attempt_id)
+                  WHERE p.tenant_id=$1 AND a.run_id=$2 AND p.tool_version_id IS NOT NULL
+                    AND p.consumed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM thread_context_entries e
+                      WHERE e.tenant_id=p.tenant_id AND e.attempt_id=p.attempt_id AND e.kind='tool_result' AND e.tool_call_id=p.call_id)) AS external_calls,
+                (SELECT body_inline FROM thread_context_entries
+                  WHERE tenant_id=$1 AND run_id=$2 AND kind='run_started'
+                    AND entry_id=(SELECT latest.attempt_id||'/input-snapshot' FROM thread_context_entries latest WHERE latest.tenant_id=$1 AND latest.run_id=$2 AND latest.entry_id=latest.attempt_id||'/user-message' ORDER BY latest.sequence DESC LIMIT 1)) AS snapshot`,
+              [input.scope.tenantId, input.scope.runId, previousProjection.rows[0].attempt_id],
+            );
+            const fact = facts.rows[0];
+            if (!fact) throw new Error("缺少接手事实");
+            if (fact.snapshot) {
+              if (typeof fact.snapshot.memoryPrefix !== "string")
+                throw new TypeError("接手输入快照无效");
+              inputSnapshot = {
+                memoryPrefix: fact.snapshot.memoryPrefix,
+                personalization: assertRunPersonalizationSnapshot(fact.snapshot.personalization),
+              };
+            }
+            const notice = [
+              ...fact.tools.map(
+                (name) =>
+                  `上一步执行 ${name} 时被中断，结果未知。请先检查实际状态再继续，不要直接重做。`,
+              ),
+              ...(fact.child_lost ? ["子任务执行已中断；请检查已保存的子任务进度后继续。"] : []),
+              ...(fact.lost ? ["工作区将从最近保存的版本恢复，未保存的修改已丢失。"] : []),
+            ].join("\n");
+            if (notice) {
+              const key = `${attemptId}/recovery-notice`;
+              const value = { recoveryNotice: notice };
+              const appended = await appendThreadContext(
+                client,
+                { scope: input.scope, attemptId },
+                {
+                  schemaVersion: 1,
+                  idempotencyKey: key,
+                  entries: [
+                    {
+                      entryId: key,
+                      kind: "run_started",
+                      body: {
+                        storage: "inline",
+                        value,
+                        sha256: digestCanonical(value),
+                        size: Buffer.byteLength(JSON.stringify(value), "utf8"),
+                      },
+                    },
+                  ],
+                },
+                databaseNow,
+              );
+              contextThroughSequence = appended.lastSequence;
+            } else if (fact.cursor !== null)
+              contextThroughSequence = threadHead.context_through_sequence;
+            recovery = {
+              continueHistory: fact.cursor !== null || notice.length > 0,
+              externalCalls: fact.external_calls,
+              completedRound: fact.completed_round,
+              ...(fact.compatibility ? { compatibility: fact.compatibility } : {}),
+            };
+          }
           if (clientResume)
             contextThroughSequence =
               (
@@ -1282,6 +1386,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               input: String(row.input_text),
               ...(attachments.length === 0 ? {} : { attachments }),
               ...(row.answer_text === null ? {} : { answer: String(row.answer_text) }),
+              ...(recovery ? { recovery } : {}),
+              ...(inputSnapshot ? { inputSnapshot } : {}),
               rolloutProjection: projection,
               skills,
               ...(featureGate === undefined

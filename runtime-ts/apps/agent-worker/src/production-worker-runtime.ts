@@ -901,6 +901,7 @@ interface DispatchQueue {
 }
 
 interface TenantAssignmentQueue {
+  reconcileInterruptedTenant?(tenantId: string): Promise<void>;
   claim(input: {
     readonly workerId: string;
     readonly leaseMilliseconds: number;
@@ -1163,6 +1164,8 @@ export class AgentWorkerPollingLoop {
       const result = await this.executeSafely(claim.scope);
       try {
         await this.queue.acknowledge({ claim, ...acknowledgement(result) });
+        if (result.outcome === "recovery_required")
+          await this.tenantAssignments.reconcileInterruptedTenant?.(claim.scope.tenantId);
       } catch {
         // claim lease 会过期并由后续 tick 重领；RunWorker 的 Attempt claim 保证执行幂等。
       }

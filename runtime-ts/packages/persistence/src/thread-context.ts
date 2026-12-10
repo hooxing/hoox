@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
-import { digestCanonical, sha256Digest } from "@hoox/domain";
+import {
+  assertRunPersonalizationSnapshot,
+  digestCanonical,
+  type RunPersonalizationSnapshot,
+  sha256Digest,
+} from "@hoox/domain";
 import type {
   ExecutionScope,
   ThreadContextAppendCommandV1,
@@ -788,6 +793,10 @@ interface ContextRow {
   readonly body_incarnation_id: string | null;
   readonly body_physical_object_key: string | null;
   readonly occurred_at: Date | string;
+  readonly derived_input?: {
+    memoryPrefix: string;
+    personalization?: RunPersonalizationSnapshot;
+  } | null;
 }
 
 interface CompactionCheckpointRow {
@@ -813,11 +822,22 @@ async function readCheckpointAwareHistory(
   const selected = await client.query<CompactionCheckpointRow>(
     `SELECT checkpoint_id,window_number::text,previous_checkpoint_id,through_sequence::text,
             replacement_history_digest
-       FROM thread_context_compaction_checkpoints
+       FROM thread_context_compaction_checkpoints cp
       WHERE tenant_id=$1 AND thread_id=$2 AND compatibility_digest=$3
         AND through_sequence <= $4
-      ORDER BY thread_context_compaction_checkpoints.window_number DESC LIMIT 1`,
-    [tenantId, threadId, compatibilityDigest, throughSequence],
+      AND (NOT EXISTS (SELECT 1 FROM thread_context_entries snap
+          WHERE snap.tenant_id=cp.tenant_id AND snap.thread_id=cp.thread_id AND snap.sequence<=cp.through_sequence
+            AND snap.kind='run_started' AND snap.entry_id=snap.attempt_id||'/input-snapshot')
+          OR EXISTS (SELECT 1 FROM thread_context_entries fact
+            JOIN run_skill_snapshots author ON author.tenant_id=fact.tenant_id AND author.run_id=fact.run_id
+            JOIN run_skill_snapshots reader ON reader.tenant_id=author.tenant_id AND reader.run_id=$5 AND author.user_id=reader.user_id
+            JOIN memberships m ON m.tenant_id=reader.tenant_id AND m.user_id=reader.user_id AND m.status='active'
+            JOIN execution_attempts writer ON writer.tenant_id=fact.tenant_id AND writer.attempt_id=fact.attempt_id
+            CROSS JOIN public_user_app_features features
+            WHERE fact.tenant_id=cp.tenant_id AND fact.thread_id=cp.thread_id AND fact.sequence=cp.checkpoint_fact_sequence
+              AND coalesce(writer.feature_personalization,true)=features.personalization))
+      ORDER BY cp.window_number DESC LIMIT 1`,
+    [tenantId, threadId, compatibilityDigest, throughSequence, runId],
   );
   let baseThrough = 0;
   let baseMessages: readonly ThreadHistoryMessageV1[] = [];
@@ -948,8 +968,19 @@ async function readCheckpointAwareHistory(
      SELECT entry.sequence::text,entry.kind,entry.tool_call_id,entry.tool_name,
             entry.body_inline,entry.body_reference_id,entry.body_sha256,entry.body_size::text,
             entry.body_incarnation_id::text,entry.body_physical_object_key,entry.occurred_at,
+            CASE WHEN reader.user_id=author.user_id AND m.status='active' AND snapshot.sequence<=$4 AND
+                  (last_foreign.sequence IS NULL OR entry.sequence>last_foreign.sequence) THEN
+                  CASE WHEN features.personalization THEN snapshot.body_inline ELSE snapshot.body_inline-'personalization' END
+                  END AS derived_input,
             COALESCE(entry.sequence<=last_foreign.sequence OR source_run.status='cancelled',false) AS handoff
        FROM thread_context_entries entry CROSS JOIN last_foreign
+       LEFT JOIN thread_context_entries snapshot ON entry.kind='user_message' AND entry.entry_id=entry.attempt_id||'/user-message'
+         AND snapshot.tenant_id=entry.tenant_id AND snapshot.thread_id=entry.thread_id AND snapshot.run_id=entry.run_id
+         AND snapshot.entry_id=entry.attempt_id||'/input-snapshot'
+       LEFT JOIN run_skill_snapshots author ON author.tenant_id=snapshot.tenant_id AND author.run_id=snapshot.run_id
+       LEFT JOIN run_skill_snapshots reader ON reader.tenant_id=entry.tenant_id AND reader.run_id=$5
+       LEFT JOIN memberships m ON m.tenant_id=reader.tenant_id AND m.user_id=reader.user_id
+       CROSS JOIN public_user_app_features features
        LEFT JOIN runs source_run ON source_run.tenant_id=entry.tenant_id
          AND source_run.thread_id=entry.thread_id AND source_run.id=entry.run_id
       WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.sequence<=$4
@@ -1104,11 +1135,23 @@ async function projectRows(
     const sequence = safeSequence(row.sequence);
     const body = await loadBody(tenantId, row, blobs);
     const occurred = new Date(row.occurred_at).getTime();
-    if (row.kind === "user_message") {
+    if (row.kind === "run_started" && typeof body.recoveryNotice === "string") {
+      messages.push({
+        role: "runtimeNotice",
+        sequence,
+        timestamp: occurred,
+        code: "attempt_interrupted",
+        text: body.recoveryNotice,
+      });
+      activeAssistant = undefined;
+    } else if (row.kind === "user_message") {
       messages.push({
         sequence,
         role: "user",
-        text: requiredString(body.text),
+        text: (row.derived_input?.memoryPrefix ?? "") + requiredString(body.text),
+        ...(row.derived_input?.personalization
+          ? { personalization: assertRunPersonalizationSnapshot(row.derived_input.personalization) }
+          : {}),
         timestamp: occurred,
       });
       activeAssistant = undefined;

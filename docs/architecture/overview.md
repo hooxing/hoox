@@ -73,7 +73,7 @@ sequenceDiagram
     A-->>U: 读取事件（分页 / SSE）与交付物
 ```
 
-- **租约与 fencing**：领取同时建立 ExecutionAttempt、Run 租约与 Workspace 租约（统一使用数据库时钟）；失去所有权的 Worker 不能继续提交，Worker 启动后每 15 秒按租户巡检失联队首；生产 Run 和租户调度租约的有效时长均不超过 60 秒。已释放租约且停在模型启动前、无外部许可的启动异常可重新领取，最多连续三次；无法安全重投时保留已提交成果并在同一事务中终结 Run、推进后继。
+- **租约与 fencing**：领取同时建立 ExecutionAttempt、Run 租约与 Workspace 租约（统一使用数据库时钟）；失去所有权的 Worker 不能继续提交，Worker 启动后每 15 秒按租户巡检失联队首；生产 Run 和租户调度租约的有效时长均不超过 60 秒。接手者重新校验发起者、固定版本和模型能力，从最后一个完整的 Thread Context 轮次继续。未配对的工具调用只追加结果未知的说明；持久化的外部写入许可可用于识别恢复后首次相同参数的调用。模型暂态故障在 45 分钟内后台退避，等待期间释放并发槽。相同断点的确定性同错达到三次时保留成果并终结 Run、激活后继。
 - **显式幂等与未知结果**：相同 `Idempotency-Key` 仅接受相同请求摘要，不同载荷返回 `409 CONFLICT`。数据库或外部工具提交结果未知时，API 返回不可重试的 `TRANSACTION_OUTCOME_UNKNOWN`（`retryable: false`），调用方须先查询结果而非盲目重放；Session 重建时仅恢复受控工具回执，外部副作用按 `callId` 与一次性 permit 防止重复执行。
 - **Prompt 字节稳定**：相同能力配置下，system prompt、developer/harness prompt 与工具 Schema 必须字节稳定，不得注入用户、Thread、Run、附件等请求级动态数据；请求级事实放入最新 user turn 的结构化内容或可按需读取的持久资源。
 

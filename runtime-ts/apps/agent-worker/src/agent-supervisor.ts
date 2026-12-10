@@ -51,6 +51,7 @@ interface AgentSupervisorDependencies {
   readonly allowedExternalToolVersionIds?: readonly string[];
   readonly checkProviderFeaturePolicy?: () => Promise<void>;
   readonly onExternalToolResultUnknown?: () => Promise<void>;
+  readonly onTransientProviderFailure?: () => void;
   readonly now?: () => number;
   readonly createSession: (input: {
     readonly identity: AgentExecutionIdentity;
@@ -548,6 +549,8 @@ export class AgentSupervisor implements AgentControlPort {
           await this.dependencies.onExternalToolResultUnknown?.();
           return;
         }
+        if (outcome.kind === "recovery_required" && outcome.code === "PROVIDER")
+          this.dependencies.onTransientProviderFailure?.();
         while (pendingToolEvents.size > 0) await Promise.all([...pendingToolEvents]);
         if (toolFailure !== undefined) throw toolFailure;
         // Pi 在工具取消后仍可能以 completed 收敛；主动中断优先于模型流终态，禁止发布部分答案。

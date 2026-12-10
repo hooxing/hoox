@@ -45,6 +45,10 @@ import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { isPgErrorCode, isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { persistClientAction, scheduleClientWait } from "./pg-client-tool-calls.js";
 import { appendEvaluationArguments } from "./pg-evaluation-argument-evidence.js";
+import {
+  failInterruptedRun,
+  prepareExpiredThreadSandboxTermination,
+} from "./pg-interrupted-run.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
@@ -913,13 +917,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (queueRow === undefined || threadHead === undefined) {
             return { outcome: "busy" } as const;
           }
-          // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
-          if (
-            row.run_status === "queued" &&
-            (row.current_revision_id ?? undefined) !== input.scope.baseRevisionId
-          ) {
-            return { outcome: "scope_mismatch" } as const;
-          }
           const nowResult = await client.query<{ database_now: Date; expires_at: Date }>(
             `SELECT clock_timestamp() AS database_now,
                     clock_timestamp() + ($1::bigint * interval '1 millisecond') AS expires_at`,
@@ -929,20 +926,32 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           if (nowRow === undefined) throw new Error("数据库时钟查询没有返回行");
           const databaseNow = dbTimestamp(nowRow.database_now);
           const expiresAt = dbTimestamp(nowRow.expires_at);
+          // queued Run 必须从提交时绑定的 base head 开始；waiting 恢复则沿用已持久化的新 head。
+          if (
+            row.run_status === "queued" &&
+            (row.current_revision_id ?? undefined) !== input.scope.baseRevisionId
+          ) {
+            await failInterruptedRun(client, input.scope, databaseNow, "WORKSPACE_CONFLICT");
+            return { outcome: "terminal" } as const;
+          }
           if (row.run_status === "running") {
-            const active = await client.query<{ expires_at: Date }>(
-              `SELECT claim.expires_at
+            const active = await client.query<{ expires_at: Date | null; status: string }>(
+              `SELECT claim.expires_at, attempt.status
                  FROM execution_attempts attempt
                  LEFT JOIN run_claims claim
                    ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
                 WHERE attempt.tenant_id=$1 AND attempt.run_id=$2
-                  AND attempt.status IN ('claimed','running','finalizing')
-                ORDER BY attempt.created_at DESC LIMIT 1`,
+                ORDER BY attempt.created_at DESC,attempt.attempt_id DESC LIMIT 1`,
               [input.scope.tenantId, input.scope.runId],
             );
             const activeClaim = active.rows[0];
+            if (activeClaim === undefined) {
+              await failInterruptedRun(client, input.scope, databaseNow, "INTERNAL");
+              return { outcome: "terminal" } as const;
+            }
             if (
-              activeClaim !== undefined &&
+              activeClaim.expires_at !== null &&
+              ["claimed", "running", "finalizing"].includes(activeClaim.status) &&
               Date.parse(dbTimestamp(activeClaim.expires_at)) > Date.parse(databaseNow)
             ) {
               return { outcome: "busy" } as const;
@@ -978,14 +987,30 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             projection: ControlledRolloutProjection;
             digest: string;
             feature_pause_reason: string | null;
+            startup_retry: boolean;
           }>(
-            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason
+            `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason,
+                    (prior.status='abandoned' AND prior.stage='claimed' AND NOT prior.model_execution_started) AS startup_retry
                FROM rollout_projections projection
                JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
               WHERE projection.tenant_id=$1 AND projection.run_id=$2 FOR UPDATE OF projection`,
             [input.scope.tenantId, input.scope.runId],
           );
-          const featureResume = previousProjection.rows[0]?.feature_pause_reason != null;
+          if (previousProjection.rows[0]?.startup_retry) {
+            const member = await client.query(
+              `SELECT 1 FROM run_skill_snapshots snap JOIN memberships m
+                 ON m.tenant_id=snap.tenant_id AND m.user_id=snap.user_id AND m.status='active'
+                WHERE snap.tenant_id=$1 AND snap.run_id=$2 FOR SHARE OF m`,
+              [input.scope.tenantId, input.scope.runId],
+            );
+            if (!member.rowCount) {
+              await failInterruptedRun(client, input.scope, databaseNow, "AGENT_SNAPSHOT_INVALID");
+              return { outcome: "terminal" } as const;
+            }
+          }
+          const resumedInput =
+            previousProjection.rows[0]?.feature_pause_reason != null ||
+            previousProjection.rows[0]?.startup_retry === true;
           const projectionVersion = Number(previousProjection.rows[0]?.version ?? 0);
           const projection =
             previousProjection.rows[0]?.projection ??
@@ -996,11 +1021,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           // 领取前验证值与摘要；数据库可被受限 SQL 写入，不能只相信 API 的初始化路径。
           try {
             assertControlledRolloutProjection(projection);
-            if (rolloutProjectionDigest(projection) !== projectionDigest) {
-              return { outcome: "recovery_required" } as const;
-            }
+            if (rolloutProjectionDigest(projection) !== projectionDigest)
+              throw new Error("PROTOCOL");
           } catch {
-            return { outcome: "recovery_required" } as const;
+            await failInterruptedRun(client, input.scope, databaseNow, "PROTOCOL");
+            return { outcome: "terminal" } as const;
           }
 
           await client.query(
@@ -1140,7 +1165,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               ).rows[0]?.cursor ?? contextThroughSequence;
           if (
             contextThroughSequence === null &&
-            (threadHead.context_through_sequence === null || featureResume)
+            (threadHead.context_through_sequence === null || resumedInput)
           ) {
             contextThroughSequence =
               (await recordLegacyThreadContextGap(client, input.scope, databaseNow)) ??
@@ -1170,7 +1195,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                     size: Buffer.byteLength(JSON.stringify(startedBody), "utf8"),
                   },
                 },
-                ...(featureResume
+                ...(resumedInput
                   ? []
                   : [
                       {
@@ -3349,84 +3374,6 @@ async function inspectExpiredAttemptRecovery(
   const row = result.rows[0];
   if (row === undefined || row.status !== "recovery_required") return "not_found";
   return scopeMatches(row, scope) ? "recovered" : "scope_mismatch";
-}
-
-/**
- * 过期 Attempt 已经失去调用 Provider 的资格；恢复事务只登记一次 terminate effect，立即隔离
- * 可变 Session 并释放旧 lease。真正的远端关闭仍由 Scheduler 的 durable consumer 执行。
- */
-async function prepareExpiredThreadSandboxTermination(
-  client: PoolClient,
-  input: {
-    readonly scope: ExecutionScope;
-    readonly attemptId: string;
-    readonly databaseNow: string;
-  },
-): Promise<void> {
-  const active = await client.query<{
-    readonly session_id: string;
-    readonly generation: string;
-    readonly provider_sandbox_id: string;
-    readonly state: string;
-  }>(
-    `SELECT session.session_id,session.generation::text,session.provider_sandbox_id,session.state
-       FROM thread_sandbox_leases sandbox_lease
-       JOIN thread_sandbox_sessions session
-         ON session.tenant_id=sandbox_lease.tenant_id AND session.session_id=sandbox_lease.session_id
-      WHERE sandbox_lease.tenant_id=$1 AND sandbox_lease.run_id=$2
-        AND sandbox_lease.attempt_id=$3 AND sandbox_lease.released_at IS NULL
-      ORDER BY sandbox_lease.lease_epoch DESC LIMIT 1
-      FOR UPDATE OF sandbox_lease,session`,
-    [input.scope.tenantId, input.scope.runId, input.attemptId],
-  );
-  const session = active.rows[0];
-  if (session === undefined) return;
-  if (session.state !== "terminated") {
-    const effectId = `sandbox-effect-${randomUUID()}`;
-    const operationId = `${input.attemptId}/sandbox/expired-recovery-terminate`;
-    const effect = await client.query<{ readonly effect_id: string }>(
-      `INSERT INTO sandbox_lifecycle_effects(
-         tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,state,
-         run_id,attempt_id,provider_sandbox_id,expected_session_state,created_at,updated_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,'terminate','pending',$7,$8,$9,$10,$11,$11)
-       ON CONFLICT (tenant_id,operation_id) DO UPDATE
-         SET updated_at=sandbox_lifecycle_effects.updated_at
-       RETURNING effect_id`,
-      [
-        input.scope.tenantId,
-        effectId,
-        operationId,
-        digestCanonical({ operationId, reason: "expired_attempt_recovery" }),
-        session.session_id,
-        Number(session.generation),
-        input.scope.runId,
-        input.attemptId,
-        session.provider_sandbox_id,
-        session.state,
-        input.databaseNow,
-      ],
-    );
-    const durableEffectId = effect.rows[0]?.effect_id;
-    if (durableEffectId === undefined) throw new Error("过期 Sandbox terminate effect 缺失");
-    await client.query(
-      `UPDATE thread_sandbox_sessions
-          SET state='unknown',current_effect_id=$4,paused_at=NULL,retention_expires_at=NULL,
-              updated_at=$5
-        WHERE tenant_id=$1 AND session_id=$2 AND generation=$3 AND state<>'terminated'`,
-      [
-        input.scope.tenantId,
-        session.session_id,
-        Number(session.generation),
-        durableEffectId,
-        input.databaseNow,
-      ],
-    );
-  }
-  await client.query(
-    `UPDATE thread_sandbox_leases SET released_at=$4,updated_at=$4
-      WHERE tenant_id=$1 AND session_id=$2 AND run_id=$3 AND released_at IS NULL`,
-    [input.scope.tenantId, session.session_id, input.scope.runId, input.databaseNow],
-  );
 }
 
 async function releasePreparedWorkspaceCandidates(

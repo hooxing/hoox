@@ -26,14 +26,14 @@ import type {
 } from "@hoox/run-contracts";
 import {
   type CubeGatewayOptions,
-  type CubeVolumeMount,
   CubeSandboxGateway,
+  type CubeVolumeMount,
   type E2BGatewayOptions,
   E2BSandboxGateway,
   type OperationControl,
   type RuntimeSandboxGateway,
-  type SandboxProviderKey,
   SandboxCreateUnknownError,
+  type SandboxProviderKey,
   SandboxRuntimeError,
   type SandboxWorkspaceAdapterOptions,
   type SandboxWorkspacePort,
@@ -42,8 +42,8 @@ import {
   type TrustedSandboxSessionCapability,
   type UncertainLifecycleEvent,
 } from "@hoox/sandbox";
-import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
 import type { RunWorker, RunWorkerResult } from "./run-worker.js";
+import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
 
 export interface ScopedCubeVolumePort {
@@ -920,6 +920,8 @@ export class AgentWorkerPollingLoop {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pollInFlight: Promise<void> = Promise.resolve();
   private pollActive = false;
+  private recoveryTimer: ReturnType<typeof setInterval> | undefined;
+  private recoveryInFlight: Promise<void> | undefined;
   private wakeRequested = false;
   private readonly executions = new Set<Promise<void>>();
   private readonly maintenances = new Map<
@@ -939,6 +941,7 @@ export class AgentWorkerPollingLoop {
       readonly dispatchLeaseMs: number;
       readonly concurrencySettings?: WorkerRunConcurrencySettings;
       readonly canClaim?: () => Promise<boolean>;
+      readonly reconcileInterruptedRuns?: () => Promise<void>;
       readonly resolveConcurrencySettings?: () => Promise<WorkerRunConcurrencySettings | undefined>;
       /** 有界后台维护成功后释放 Tenant 租约；失败或容量不足时保留租约，过期后重试。 */
       readonly maintenance?: (tenantId: string) => Promise<unknown>;
@@ -964,6 +967,22 @@ export class AgentWorkerPollingLoop {
   start(): void {
     if (this.closed || this.started) throw new Error("Agent Worker polling loop 状态无效");
     this.started = true;
+    const reconcile = this.options.reconcileInterruptedRuns;
+    if (reconcile) {
+      const poll = () => {
+        if (this.recoveryInFlight || this.closed) return;
+        this.recoveryInFlight = reconcile()
+          .catch(() => {
+            console.warn("中断任务巡检未能读取租户目录，下一轮重试");
+          })
+          .finally(() => {
+            this.recoveryInFlight = undefined;
+          });
+      };
+      poll();
+      this.recoveryTimer = setInterval(poll, 15_000);
+      this.recoveryTimer.unref();
+    }
     this.schedule(0);
   }
 
@@ -974,12 +993,13 @@ export class AgentWorkerPollingLoop {
 
   stopAccepting(): void {
     this.closed = true;
+    if (this.recoveryTimer !== undefined) clearInterval(this.recoveryTimer);
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
 
   async drain(): Promise<void> {
-    await this.pollInFlight;
+    await Promise.all([this.pollInFlight, this.recoveryInFlight]);
     await Promise.all([
       ...this.executions,
       ...[...this.maintenances.values()].map((entry) => entry.promise),
@@ -1019,7 +1039,9 @@ export class AgentWorkerPollingLoop {
           const hasCapacity =
             this.executions.size < this.concurrencySettings.workerMaxConcurrentRuns;
           this.schedule(
-            wakeRequested || (claimed && hasCapacity) ? 0 : this.options.pollIntervalMs,
+            wakeRequested || (claimed && hasCapacity)
+              ? 0
+              : Math.min(this.options.pollIntervalMs, 15_000),
           );
         });
     }, delay);
@@ -1060,7 +1082,7 @@ export class AgentWorkerPollingLoop {
     try {
       assignment = await this.tenantAssignments.claim({
         workerId: this.options.workerId,
-        leaseMilliseconds: this.options.tenantAssignmentLeaseMs,
+        leaseMilliseconds: Math.min(this.options.tenantAssignmentLeaseMs, 60_000),
       });
     } catch {
       return false;
@@ -1193,6 +1215,7 @@ function acknowledgement(result: RunWorkerResult): {
   }
   if (result.outcome === "feature_paused")
     return { outcome: "defer", retryAfterMilliseconds: 1_000 };
-  if (result.outcome === "recovery_required") return { outcome: "dispatched" };
+  if (result.outcome === "recovery_required")
+    return { outcome: "defer", retryAfterMilliseconds: 1_000 };
   return { outcome: "defer", retryAfterMilliseconds: 5_000 };
 }

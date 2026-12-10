@@ -730,7 +730,10 @@ export function parseWorkerProcessEnvironment(
         DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
       pollIntervalMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_POLL_INTERVAL_MS"),
       dispatchLeaseMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_DISPATCH_LEASE_MS"),
-      runLeaseMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_RUN_LEASE_MS"),
+      runLeaseMs: Math.min(
+        readRequiredEnvironmentValue(parsed, "AGENT_WORKER_RUN_LEASE_MS"),
+        60_000,
+      ),
       runTimeoutMs,
     }),
     threadContext: Object.freeze({
@@ -1635,6 +1638,7 @@ async function assembleWorkerRuntime(
           userMaxConcurrentRunsPerTenant: configuration.worker.userMaxConcurrentRunsPerTenant,
         },
         resolveConcurrencySettings: () => runtimeConfigurations.resolveActiveRuntimeSettings(),
+        reconcileInterruptedRuns: () => tenantAssignments.reconcileInterruptedRuns(),
         canClaim: async () =>
           (await upstreamSandboxes.isConfigured()) &&
           ((await runtimeConfigurations.resolveActiveModelConfiguration()) !== undefined ||

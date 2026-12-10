@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { message } from "antd";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +13,7 @@ import {
   truncateVersionNotes,
 } from "./evaluation-revision-labels.js";
 import { render, settle } from "./testing/admin-component.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 function makeRevision(
   overrides: Partial<AgentRevisionSummaryItem> &
@@ -201,8 +203,15 @@ describe("评测页面 Agent Revision 可读标签", () => {
       (item) => item.textContent === "复制 Revision ID",
     );
     expect(option).toBeDefined();
-    act(() => option?.click());
-    await settle();
-    expect(writeText).toHaveBeenCalledExactlyOnceWith("agent_revision_import_dad00a751a9f");
+    try {
+      await act(async () => option?.click());
+      await waitForAssertion(() => {
+        expect(document.querySelector(".ant-message")?.textContent).toContain("已复制");
+      });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("agent_revision_import_dad00a751a9f");
+    } finally {
+      await act(async () => message.destroy());
+      await waitForAssertion(() => expect(document.querySelector(".ant-message")).toBeNull());
+    }
   });
 });

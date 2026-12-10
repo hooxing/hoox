@@ -1382,6 +1382,7 @@ describe("统一平台管理导航", () => {
       expect.objectContaining({
         from: new Date("2026-11-19T00:30").toISOString(),
         agentDefinitionId: "agent_alpha",
+        agentRevisionId: "revision_alpha",
         tenantId: "tenant_alpha",
         origin: "evaluation",
       }),
@@ -1389,6 +1390,13 @@ describe("统一平台管理导航", () => {
     const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle")!;
     act(() => rowToggle.click());
     expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(rowToggle.querySelector('[title="agent_alpha"]')?.textContent).toBe("出行助手");
+    expect(rowToggle.querySelector('[title="revision_alpha"]')?.textContent).toBe(
+      "第 3 版 · 增加预报",
+    );
+    expect(container.querySelector('.metric-row-details [title="tenant_alpha"]')?.textContent).toBe(
+      "林晓的个人空间",
+    );
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
       '.platform-agent-metrics a[href*="/runs?"]',
     );

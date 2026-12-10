@@ -93,7 +93,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 | 变量 | 用途与回退 |
 | --- | --- |
-| `HOOX_BUILD_VERSION` | 不带 `v` 的版本号，如 `0.1.2`。未提供或无效时读取仓库根 `package.json` 的版本；仍不可用则显示 `dev`。 |
+| `HOOX_BUILD_VERSION` | 不带 `v` 的版本号，如 `0.1.3`。未提供或无效时读取仓库根 `package.json` 的版本；仍不可用则显示 `dev`。 |
 | `HOOX_BUILD_SHA` | 40 或 64 位十六进制完整 Git 提交 SHA。未提供或无效时尝试读取本地 Git 的 `HEAD`；无 Git 或读取失败时显示 `unknown`。 |
 | `HOOX_BUILD_TIME` | 带时区的 ISO 8601 时间戳，后台统一显示 UTC。未传入时记录构建或开发服务器启动的时间；显式传空或无效时显示「未知」。 |
 

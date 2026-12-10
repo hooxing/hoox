@@ -12,7 +12,7 @@ corepack pnpm --filter @hoox/cli... build
 node runtime-ts/packages/cli/dist/hoox.js --help
 ```
 
-CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构建将同一份 protocol 校验器和 CLI 专用 Tool Router 文件边界打包为独立 ESM 可执行文件；发布目录为 `runtime-ts/packages/cli/dist`，发布包不依赖未发布的私有 workspace 包。可在 CLI 包目录执行 `corepack pnpm pack` 生成安装包，再通过 `npm install -g /path/to/hoox-cli-0.1.2.tgz` 安装；以下示例使用安装后的 `hoox`。
+CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构建将同一份 protocol 校验器和 CLI 专用 Tool Router 文件边界打包为独立 ESM 可执行文件；发布目录为 `runtime-ts/packages/cli/dist`，发布包不依赖未发布的私有 workspace 包。可在 CLI 包目录执行 `corepack pnpm pack` 生成安装包，再通过 `npm install -g /path/to/hoox-cli-0.1.3.tgz` 安装；以下示例使用安装后的 `hoox`。
 
 ## 后台凭据与连接
 

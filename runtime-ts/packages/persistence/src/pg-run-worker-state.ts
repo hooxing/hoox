@@ -995,7 +995,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             attempt_id: string;
           }>(
             `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason,prior.attempt_id,
-                    (prior.status='abandoned' AND prior.feature_pause_reason IS NULL) AS interruption_retry
+                    (prior.status IN ('abandoned','recovery_required') AND prior.feature_pause_reason IS NULL) AS interruption_retry
                FROM rollout_projections projection
                JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
               WHERE projection.tenant_id=$1 AND projection.run_id=$2 FOR UPDATE OF projection`,

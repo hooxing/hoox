@@ -133,6 +133,8 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/resources/uploads" \
 
 同一 Run 在自动恢复后再次用 `deliver_file` 交付名称和内容摘要都相同的文件时，返回已发布的交付，不增加列表项；同名文件内容改变时仍生成新的交付。
 
+Run 快照只用 `status` 表示任务状态。旧版 `attempt_state_changed` 的 `recovery_required` 以 `abandoned` 返回：它只表示该次执行中断，不等于 Run 已到终态。
+
 ## SSE 事件续连
 
 流响应使用 `text/event-stream`。每个 `run-events` 批次都有 SSE `id`，有事件时格式为 `{attemptId}-{sequence}`，序号取自最后一条事件。连接建立或 Run 快照变化时也可能收到 `items: []`；它复用当前游标，若尚无事件则使用 `{attemptId}-start`（未分配 Attempt 时为 `pending-start`）。`-start` 表示从序号 0 开始读取，不计为已消费的事件。空闲时服务端发送注释心跳，不改变游标。

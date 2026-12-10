@@ -100,7 +100,7 @@ export async function reconcileInterruptedRunHeads(
        JOIN thread_execution_heads h ON h.tenant_id=a.tenant_id AND h.thread_id=a.thread_id AND h.active_run_id=a.run_id
        LEFT JOIN thread_context_entries closing ON closing.tenant_id=a.tenant_id AND closing.thread_id=a.thread_id AND closing.run_id=a.run_id AND closing.entry_id=a.run_id||'/final-reply'
        LEFT JOIN LATERAL (SELECT payload FROM run_events WHERE tenant_id=a.tenant_id AND attempt_id=a.attempt_id
-         AND kind='attempt_state_changed' AND payload->>'status'='abandoned' ORDER BY sequence DESC LIMIT 1) e ON true
+         AND kind='attempt_state_changed' AND payload->>'status' IN ('abandoned','recovery_required') ORDER BY sequence DESC LIMIT 1) e ON true
        LEFT JOIN LATERAL (
          SELECT last_turn.attempt_id,last_turn.occurred_at
            FROM thread_context_entries last_turn WHERE last_turn.tenant_id=a.tenant_id
@@ -111,11 +111,11 @@ export async function reconcileInterruptedRunHeads(
            SELECT previous.finished_at, COALESCE((
              SELECT payload->>'code' FROM run_events
              WHERE tenant_id=previous.tenant_id AND attempt_id=previous.attempt_id
-               AND kind='attempt_state_changed' AND payload->>'status'='abandoned'
+               AND kind='attempt_state_changed' AND payload->>'status' IN ('abandoned','recovery_required')
              ORDER BY sequence DESC LIMIT 1),'WORKER_LOST') AS code
            FROM execution_attempts previous
            WHERE previous.tenant_id=a.tenant_id AND previous.run_id=a.run_id
-             AND previous.status='abandoned' AND previous.feature_pause_reason IS NULL
+             AND previous.status IN ('abandoned','recovery_required') AND previous.feature_pause_reason IS NULL
          ), boundary AS (
            SELECT greatest(COALESCE(progress.occurred_at,'-infinity'),
              COALESCE(max(finished_at) FILTER (WHERE code<>COALESCE(e.payload->>'code','WORKER_LOST')),'-infinity')) AS cutoff
@@ -126,7 +126,7 @@ export async function reconcileInterruptedRunHeads(
            count(*) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_LOST'))::integer AS failures,
            min(finished_at) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_LOST')) AS first_failure
          FROM failures CROSS JOIN boundary) streak
-      WHERE a.tenant_id=$1 AND a.status='abandoned' AND a.feature_pause_reason IS NULL AND r.status='running'
+      WHERE a.tenant_id=$1 AND a.status IN ('abandoned','recovery_required') AND a.feature_pause_reason IS NULL AND r.status='running'
         AND c.released_at IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM execution_attempts newer WHERE newer.tenant_id=a.tenant_id AND newer.run_id=a.run_id
             AND (newer.created_at,newer.attempt_id)>(a.created_at,a.attempt_id))

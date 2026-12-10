@@ -1283,7 +1283,10 @@ export function RunExplorerDetail({
           ) : (
             <section className="run-detail-metrics" aria-label="运行关键指标">
               {[
-                ["状态", statusLabel(displayedRunStatus(run))],
+                [
+                  "调用次数（模型 / 工具）",
+                  `${formatCount(run.modelCalls)} / ${formatCount(run.toolCalls)}`,
+                ],
                 ["耗时", formatDuration(run.durationMs)],
                 ["Token", formatCount(usageMetrics.totalTokens)],
                 ["缓存命中率", formatCacheHitRate(usageMetrics.cacheHitRate)],
@@ -1423,10 +1426,7 @@ export function RunExplorerDetail({
               </section>
             )}
 
-            <p>
-              模型 {formatCount(run.modelCalls)} 次 · 工具 {formatCount(run.toolCalls)} 次 ·
-              失败工具 {formatCount(run.failedToolCalls)} 次
-            </p>
+            <p>失败工具 {formatCount(run.failedToolCalls)} 次</p>
             <p>
               新输入 {formatCount(run.usage.inputTokens)} · 缓存读取{" "}
               {formatCount(run.usage.cacheReadTokens)} · 输出 {formatCount(run.usage.outputTokens)}{" "}
@@ -1657,6 +1657,14 @@ export function DeepSeekTrajectoryDebugger({
   const lastPage = Math.max(0, Math.ceil(records.length / trajectoryWindowSize) - 1);
   const start = Math.min(page, lastPage) * trajectoryWindowSize;
   const visibleRecords = records.slice(start, start + trajectoryWindowSize);
+  const turnNumbers = useMemo(() => {
+    const numbers = new Map<string, number>();
+    for (const record of trajectory.records) {
+      const key = `${record.sessionId}:${record.turn}`;
+      if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
+    }
+    return numbers;
+  }, [trajectory.records]);
   const groups = new Map<string, RunTrajectoryRecordDto[]>();
   for (const record of visibleRecords) {
     const groupKey = `${record.sessionId}:${record.turn}`;
@@ -1835,7 +1843,7 @@ export function DeepSeekTrajectoryDebugger({
             {showTurns && (
               <h3>
                 {turnRecords[0]?.sessionLabel ? turnRecords[0].sessionLabel + " · " : ""}第{" "}
-                {turnRecords[0]?.turn} 轮
+                {turnNumbers.get(groupKey)} 轮
               </h3>
             )}
             {turnRecords.map((record) => {

@@ -243,7 +243,10 @@ describe("运行详情", () => {
     });
     const container = render(<RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" />);
     await settle();
-    expect(container.querySelector(".run-detail-metrics")?.textContent).toContain("需要恢复");
+    expect(container.querySelector(".workspace-page-meta")?.textContent).toContain("需要恢复");
+    expect(container.querySelector(".run-detail-metrics")?.textContent).toContain(
+      "调用次数（模型 / 工具）",
+    );
     expect(container.querySelector(".run-detail-metrics")?.textContent).toContain(
       "本次执行已暂停，等待恢复。",
     );

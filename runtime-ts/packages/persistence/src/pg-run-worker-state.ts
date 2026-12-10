@@ -960,7 +960,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ) {
               return { outcome: "busy" } as const;
             }
-            return { outcome: "recovery_required" } as const;
+            return { outcome: "expired" } as const;
           }
           if (row.run_status === "waiting") {
             if (await abandonSupersededUserAppRuns(client, input.scope))
@@ -2152,7 +2152,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
 
   async recoverExpiredAttempt(input: {
     readonly scope: ExecutionScope;
-    readonly decision: "safe_fail" | "require_manual_recovery" | "abandon";
+    readonly decision: "safe_fail" | "abandon";
   }): Promise<"recovered" | "not_expired" | "not_found" | "scope_mismatch" | "unavailable"> {
     try {
       return await withTenantTransaction(
@@ -2182,13 +2182,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           ) {
             return "not_expired" as const;
           }
-          const forceManual =
-            input.decision === "require_manual_recovery" || row.model_execution_started;
-          const attemptStatus = forceManual
-            ? "recovery_required"
-            : input.decision === "safe_fail"
-              ? "failed"
-              : "abandoned";
+          const attemptStatus =
+            input.decision === "safe_fail" && !row.model_execution_started ? "failed" : "abandoned";
           await prepareExpiredThreadSandboxTermination(client, {
             scope: input.scope,
             attemptId: String(row.attempt_id),
@@ -2200,11 +2195,19 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             reason: "expired_recovery",
           });
           await client.query(
-            `UPDATE execution_attempts
-                SET status=$3, version=version+1, updated_at=$4, finished_at=$4
-              WHERE tenant_id=$1 AND attempt_id=$2`,
+            `WITH stopped AS (
+               UPDATE execution_attempts SET status=$3,version=version+1,
+                 next_event_sequence=next_event_sequence+1,updated_at=$4,finished_at=$4
+                WHERE tenant_id=$1 AND attempt_id=$2 RETURNING stage,next_event_sequence-1 AS sequence)
+             INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at)
+             SELECT $1,$2,sequence,1,'attempt_state_changed',
+               jsonb_build_object('status',$3::text,'stage',stage,'code','WORKER_LOST'),$4 FROM stopped`,
             [input.scope.tenantId, row.attempt_id, attemptStatus, databaseNow],
           );
+          await client.query("SELECT pg_notify($1,$2)", [
+            RUN_EVENT_WAKE_CHANNEL,
+            runEventWakeKey(input.scope.tenantId, input.scope.runId),
+          ]);
           if (attemptStatus === "failed") {
             const failed = await client.query<{ readonly version: string }>(
               `UPDATE runs SET status='failed', version=version+1, updated_at=$3
@@ -2261,7 +2264,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               [input.scope.tenantId, input.scope.threadId, input.scope.runId],
             );
           }
-          if (attemptStatus === "recovery_required")
+          if (attemptStatus === "abandoned")
             await abandonSupersededUserAppRuns(client, input.scope, "queued_input");
           return "recovered" as const;
         },
@@ -2980,14 +2983,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
 
     const nextStatus = command.nextAttemptStatus ?? row.attempt_status;
     const nextStage = command.nextStage ?? row.attempt_stage;
-    const finished = [
-      "waiting",
-      "succeeded",
-      "failed",
-      "cancelled",
-      "recovery_required",
-      "abandoned",
-    ].includes(nextStatus);
+    const finished = ["waiting", "succeeded", "failed", "cancelled", "abandoned"].includes(
+      nextStatus,
+    );
     const updatedAttempt = await client.query(
       `UPDATE execution_attempts SET
          current_revision_id=COALESCE($3,current_revision_id), status=$4, stage=$5,
@@ -3148,7 +3146,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             ),
           });
 
-    if (nextStatus === "recovery_required" && command.releaseFences === true) {
+    if (nextStatus === "abandoned" && pauseReason === undefined && command.releaseFences === true) {
       await abandonSupersededUserAppRuns(client, command.fence.scope, "queued_input");
     }
     const state = await this.loadState(client, command.fence.scope, String(row.attempt_id));
@@ -3494,7 +3492,7 @@ async function inspectExpiredAttemptRecovery(
   scope: ExecutionScope,
 ): Promise<"recovered" | "not_found" | "scope_mismatch"> {
   const result = await client.query(
-    `SELECT tenant_id,run_id,thread_id,workspace_id,root_run_id,base_revision_id,status
+    `SELECT tenant_id,run_id,thread_id,workspace_id,root_run_id,base_revision_id,status,feature_pause_reason
        FROM execution_attempts
       WHERE tenant_id=$1 AND run_id=$2
       ORDER BY created_at DESC,attempt_id DESC LIMIT 1
@@ -3502,7 +3500,8 @@ async function inspectExpiredAttemptRecovery(
     [scope.tenantId, scope.runId],
   );
   const row = result.rows[0];
-  if (row === undefined || row.status !== "recovery_required") return "not_found";
+  if (row === undefined || row.status !== "abandoned" || row.feature_pause_reason !== null)
+    return "not_found";
   return scopeMatches(row, scope) ? "recovered" : "scope_mismatch";
 }
 
@@ -3511,7 +3510,7 @@ async function releasePreparedWorkspaceCandidates(
   input: {
     readonly tenantId: string;
     readonly attemptId: string;
-    readonly reason: "terminal" | "expired_recovery" | "manual_recovery";
+    readonly reason: "terminal" | "expired_recovery";
   },
 ): Promise<void> {
   await client.query(
@@ -3537,14 +3536,13 @@ async function releasePreparedWorkspaceCandidates(
 function attemptTransitionAllowed(current: string, next: string | undefined): boolean {
   if (next === undefined || next === current) return true;
   const allowed: Readonly<Record<string, readonly string[]>> = {
-    claimed: ["running", "cancelled", "failed", "recovery_required", "abandoned"],
-    running: ["running", "waiting", "finalizing", "failed", "cancelled", "recovery_required"],
+    claimed: ["running", "cancelled", "failed", "abandoned"],
+    running: ["running", "waiting", "finalizing", "failed", "cancelled", "abandoned"],
     waiting: [],
-    finalizing: ["finalizing", "waiting", "succeeded", "failed", "cancelled", "recovery_required"],
+    finalizing: ["finalizing", "waiting", "succeeded", "failed", "cancelled", "abandoned"],
     succeeded: [],
     failed: [],
     cancelled: [],
-    recovery_required: ["abandoned", "failed"],
     abandoned: [],
   };
   return allowed[current]?.includes(next) ?? false;

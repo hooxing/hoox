@@ -91,6 +91,7 @@ function useConversationBlocks(events: readonly RunEvent[]) {
 function CurrentAgentTurn({
   run,
   events,
+  recovering,
   messages = [],
   eventsComplete,
   feedbackApi,
@@ -100,6 +101,7 @@ function CurrentAgentTurn({
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
+  readonly recovering: boolean;
   readonly messages?: readonly ThreadContextMessage[];
   readonly eventsComplete: boolean;
   readonly feedbackApi?: Pick<
@@ -147,9 +149,7 @@ function CurrentAgentTurn({
         ];
   const question = buildRunProgress(events).waitingQuestion;
   const feedbackControl =
-    feedbackApi !== undefined &&
-    !run.executionStatus &&
-    ["succeeded", "failed", "cancelled"].includes(run.status) ? (
+    feedbackApi !== undefined && ["succeeded", "failed", "cancelled"].includes(run.status) ? (
       <RunFeedbackControl api={feedbackApi} threadId={run.threadId} runId={run.id} />
     ) : undefined;
   return (
@@ -158,6 +158,7 @@ function CurrentAgentTurn({
         <AgentTurn
           run={run}
           blocks={blocks}
+          recovering={recovering}
           {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
         />
       ) : (
@@ -248,10 +249,10 @@ function RunStatusIcon({ status }: { readonly status: RunStatus | "ready" | "int
 
 export function RunStatusBadge({
   status,
-  executionStatus,
+  recovering = false,
 }: {
   readonly status: RunStatus | undefined;
-  readonly executionStatus?: Run["executionStatus"];
+  readonly recovering?: boolean;
 }) {
   if (status === undefined) {
     return (
@@ -261,7 +262,7 @@ export function RunStatusBadge({
       </span>
     );
   }
-  if (executionStatus === "recovery_required") {
+  if (recovering) {
     return (
       <span className="run-status is-running">
         <RunStatusIcon status="running" />
@@ -277,19 +278,14 @@ export function RunStatusBadge({
   );
 }
 
-function useElapsedSeconds(run: Run | undefined): number {
+function useElapsedSeconds(run: Run | undefined, recovering = false): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (
-      run === undefined ||
-      run.executionStatus === "recovery_required" ||
-      !timedRunStatuses.has(run.status)
-    )
-      return;
+    if (run === undefined || recovering || !timedRunStatuses.has(run.status)) return;
     setNow(Date.now());
     const interval = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(interval);
-  }, [run]);
+  }, [run, recovering]);
   if (run === undefined) return 0;
   const startedAt = Date.parse(run.createdAt);
   return Number.isFinite(startedAt) ? Math.max(0, Math.floor((now - startedAt) / 1_000)) : 0;
@@ -304,22 +300,23 @@ function elapsedLabel(seconds: number): string {
 export function RunTimeline({
   run,
   events,
+  recovering = false,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
+  readonly recovering?: boolean;
 }) {
   const progress = buildRunProgress(events);
-  const recoveryRequired = run.executionStatus === "recovery_required";
-  const isRunning = !recoveryRequired && timedRunStatuses.has(run.status);
+  const isRunning = !recovering && timedRunStatuses.has(run.status);
   const isQueued = run.status === "queued";
   const isWaiting = run.status === "waiting";
   const showActivity = isRunning || isQueued;
-  const elapsed = useElapsedSeconds(run);
+  const elapsed = useElapsedSeconds(run, recovering);
 
   const completedTodos = progress.todo?.todos.filter((todo) => todo.status === "completed").length;
   const currentTodo = progress.todo?.todos.find((todo) => todo.status === "in_progress");
   const defaultProgressExpanded = isRunning || isQueued || isWaiting;
-  const progressDisclosureKey = `${run.id}:${run.status}:${run.executionStatus ?? "normal"}`;
+  const progressDisclosureKey = `${run.id}:${run.status}:${recovering}`;
   const [progressDisclosure, setProgressDisclosure] = useState(() => ({
     key: progressDisclosureKey,
     open: defaultProgressExpanded,
@@ -328,7 +325,7 @@ export function RunTimeline({
     progressDisclosure.key === progressDisclosureKey
       ? progressDisclosure.open
       : defaultProgressExpanded;
-  const summary = recoveryRequired
+  const summary = recovering
     ? "正在恢复"
     : run.status === "cancelled"
       ? "已停止"
@@ -545,12 +542,14 @@ function settledToolLabel(block: Extract<ConversationBlock, { type: "tool" }>) {
 
 function ThinkingActivity({
   block,
-  run,
+  runIsLive,
+  recovering,
 }: {
   readonly block: Extract<ConversationBlock, { type: "thinking" }>;
-  readonly run: Run;
+  readonly runIsLive: boolean;
+  readonly recovering: boolean;
 }) {
-  const label = thinkingActivityLabel(block, run);
+  const label = thinkingActivityLabel(block, recovering);
   return (
     <details className="activity-item thinking-activity">
       <summary>
@@ -558,31 +557,32 @@ function ThinkingActivity({
         <span>{label}</span>
       </summary>
       <div className="thinking-activity-content">
-        <AssistantMarkdown
-          text={block.text}
-          streaming={block.status === "running" && run.status === "running"}
-        />
+        <AssistantMarkdown text={block.text} streaming={block.status === "running" && runIsLive} />
       </div>
     </details>
   );
 }
 
-function thinkingActivityLabel(block: Extract<ConversationBlock, { type: "thinking" }>, run: Run) {
+function thinkingActivityLabel(
+  block: Extract<ConversationBlock, { type: "thinking" }>,
+  recovering: boolean,
+) {
   if (block.status === "completed") return "思考完成";
-  return run.executionStatus === "recovery_required" ? "正在恢复" : "思考已结束";
+  return recovering ? "正在恢复" : "思考已结束";
 }
 
 function ActivityGroup({
-  run,
+  runIsLive,
+  recovering,
   items,
 }: {
-  readonly run: Run;
+  readonly runIsLive: boolean;
+  readonly recovering: boolean;
   readonly items: readonly (
     | Extract<ConversationBlock, { type: "thinking" }>
     | Extract<ConversationBlock, { type: "tool" }>
   )[];
 }) {
-  const runIsLive = run.status === "running" && run.executionStatus !== "recovery_required";
   const active = runIsLive
     ? [...items].reverse().find((item) => item.status === "running")
     : undefined;
@@ -592,8 +592,8 @@ function ActivityGroup({
   const completedSummary =
     lastCompleted?.type === "thinking"
       ? webSummary === undefined
-        ? thinkingActivityLabel(lastCompleted, run)
-        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, run)}`
+        ? thinkingActivityLabel(lastCompleted, recovering)
+        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, recovering)}`
       : lastCompleted?.type === "tool"
         ? (lastCompleted.action === "search" || lastCompleted.action === "fetch") &&
           lastCompleted.status === "completed" &&
@@ -609,7 +609,7 @@ function ActivityGroup({
         : completedSummary;
   const onlyItem = active === undefined && items.length === 1 ? items[0] : undefined;
   if (onlyItem?.type === "thinking") {
-    return <ThinkingActivity block={onlyItem} run={run} />;
+    return <ThinkingActivity block={onlyItem} runIsLive={runIsLive} recovering={recovering} />;
   }
   if (onlyItem?.type === "tool") {
     return <ToolActivity block={onlyItem} />;
@@ -628,7 +628,12 @@ function ActivityGroup({
         <div className="activity-group-content">
           {completed.map((item) =>
             item.type === "thinking" ? (
-              <ThinkingActivity key={item.id} block={item} run={run} />
+              <ThinkingActivity
+                key={item.id}
+                block={item}
+                runIsLive={runIsLive}
+                recovering={recovering}
+              />
             ) : (
               <ToolActivity key={item.id} block={item} />
             ),
@@ -642,6 +647,7 @@ function ActivityGroup({
 function AgentTurn({
   run,
   blocks,
+  recovering = false,
   onProcessExpand,
   processLoading = false,
   processLoadFailed = false,
@@ -649,6 +655,7 @@ function AgentTurn({
 }: {
   readonly run: Run;
   readonly blocks: readonly ConversationBlock[];
+  readonly recovering?: boolean;
   readonly onProcessExpand?: () => void;
   readonly processLoading?: boolean;
   readonly processLoadFailed?: boolean;
@@ -657,7 +664,7 @@ function AgentTurn({
   const { configuration } = useBranding();
   const markerIndex = blocks.findLastIndex((block) => block.type === "finalization");
   const marker = markerIndex < 0 ? undefined : blocks[markerIndex];
-  const runIsLive = run.status === "running" && run.executionStatus !== "recovery_required";
+  const runIsLive = run.status === "running" && !recovering;
   const finalizationActive =
     marker?.type === "finalization" &&
     marker.callId !== `${run.id}/closing-answer` &&
@@ -672,7 +679,12 @@ function AgentTurn({
   const renderBlocks = (items: readonly ConversationBlock[]) =>
     buildConversationSections(items).map((section) =>
       section.type === "activity" ? (
-        <ActivityGroup key={section.id} run={run} items={section.items} />
+        <ActivityGroup
+          key={section.id}
+          runIsLive={runIsLive}
+          recovering={recovering}
+          items={section.items}
+        />
       ) : section.type === "answer" ? (
         <div className="agent-answer-block" key={section.id}>
           <AssistantMarkdown
@@ -1115,6 +1127,7 @@ export function ThreadTranscript({
   pendingInputs = [],
   currentRun,
   currentRunEvents = [],
+  recoveringRun = false,
   eventsComplete = false,
   loadRunEvents,
   loadAttachmentUrl,
@@ -1128,6 +1141,7 @@ export function ThreadTranscript({
   readonly pendingInputs?: readonly PendingThreadInputView[];
   readonly currentRun?: Run;
   readonly currentRunEvents?: readonly RunEvent[];
+  readonly recoveringRun?: boolean;
   readonly eventsComplete?: boolean;
   readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
@@ -1186,6 +1200,7 @@ export function ThreadTranscript({
                   : `current-${currentRun.id}`
               }
               run={currentRun}
+              recovering={recoveringRun}
               events={segmentEvents}
               messages={item.messages}
               artifacts={artifactsByRun[item.runId] ?? []}
@@ -1257,6 +1272,7 @@ export function ThreadTranscript({
         eventsComplete={eventsComplete}
         key={`current-run-tail-${currentRun.id}-${currentRunTail?.sequence ?? "unknown"}`}
         run={currentRun}
+        recovering={recoveringRun}
         events={tailEvents}
         artifacts={artifactsByRun[currentRun.id] ?? []}
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
@@ -1273,6 +1289,7 @@ export function ThreadTranscript({
         eventsComplete={eventsComplete}
         key={`current-${currentRun.id}`}
         run={currentRun}
+        recovering={recoveringRun}
         events={currentRunEvents}
         artifacts={artifactsByRun[currentRun.id] ?? []}
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
@@ -2301,6 +2318,7 @@ export function NavigationSidebar({
 export function ThreadHeader({
   thread,
   run,
+  recovering = false,
   continuity,
   actionLoading,
   onArchive,
@@ -2310,6 +2328,7 @@ export function ThreadHeader({
 }: {
   readonly thread: Thread;
   readonly run: Run | undefined;
+  readonly recovering?: boolean;
   readonly continuity?: ThreadContinuityStatus;
   readonly actionLoading: boolean;
   readonly onArchive: () => void;
@@ -2330,7 +2349,7 @@ export function ThreadHeader({
       <div className="conversation-title">
         <h1 title={thread.title}>{thread.title}</h1>
         <div className="run-meta">
-          <RunStatusBadge status={run?.status} executionStatus={run?.executionStatus} />
+          <RunStatusBadge status={run?.status} recovering={recovering} />
           {workspaceStateLabel !== undefined && <span>{workspaceStateLabel}</span>}
           {(continuity?.queueDepth ?? 0) > 0 && <span>后续任务 {continuity?.queueDepth}</span>}
         </div>

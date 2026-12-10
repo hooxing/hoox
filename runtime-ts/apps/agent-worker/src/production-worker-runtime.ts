@@ -1164,7 +1164,7 @@ export class AgentWorkerPollingLoop {
       const result = await this.executeSafely(claim.scope);
       try {
         await this.queue.acknowledge({ claim, ...acknowledgement(result) });
-        if (result.outcome === "recovery_required")
+        if (result.outcome === "interrupted")
           await this.tenantAssignments.reconcileInterruptedTenant?.(claim.scope.tenantId);
       } catch {
         // claim lease 会过期并由后续 tick 重领；RunWorker 的 Attempt claim 保证执行幂等。
@@ -1218,7 +1218,6 @@ function acknowledgement(result: RunWorkerResult): {
   }
   if (result.outcome === "feature_paused")
     return { outcome: "defer", retryAfterMilliseconds: 1_000 };
-  if (result.outcome === "recovery_required")
-    return { outcome: "defer", retryAfterMilliseconds: 1_000 };
+  if (result.outcome === "interrupted") return { outcome: "defer", retryAfterMilliseconds: 1_000 };
   return { outcome: "defer", retryAfterMilliseconds: 5_000 };
 }

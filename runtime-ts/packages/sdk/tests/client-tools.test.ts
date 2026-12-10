@@ -16,19 +16,12 @@ function action(): ClientToolAction {
 }
 
 describe("SDK 客户端工具", () => {
-  it.each(["succeeded", "failed", "cancelled", "recovery_required"] as const)(
+  it.each(["succeeded", "failed", "cancelled"] as const)(
     "%s 快照不执行历史客户端工具，也不续连",
     async (status) => {
       const data = JSON.parse(
-        events(
-          [0],
-          status === "recovery_required" ? "waiting" : status,
-          "attempt_sdk",
-          action(),
-          "requires_action",
-        ).split("data: ")[1] ?? "{}",
+        events([0], status, "attempt_sdk", action(), "requires_action").split("data: ")[1] ?? "{}",
       );
-      if (status === "recovery_required") data.run.executionStatus = status;
       const fetcher = vi.fn(async () =>
         sseResponse(`event: run-events\ndata: ${JSON.stringify(data)}\n\n`),
       );

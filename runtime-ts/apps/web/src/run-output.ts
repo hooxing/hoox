@@ -76,12 +76,14 @@ export async function followRunOutput(options: {
   readonly onRun: (run: Run) => void;
   readonly onSettled: () => void;
   readonly onError: (error: ApiError) => void;
+  readonly onReconnected: () => void;
 }): Promise<void> {
   const { api, threadId, runId, signal } = options;
   let after = -1;
   let attemptId: string | undefined;
   let failures = 0;
-  let recovering = false;
+  let disconnectedAt: number | undefined;
+  let reportedDisconnect = false;
   const buffer = new RunOutputBuffer(options.onPage);
   const receive = (page: RunEventPage, run: Run) => {
     if (signal.aborted) return;
@@ -94,7 +96,12 @@ export async function followRunOutput(options: {
     // 整页验证成功才能推进游标，避免错误帧中的前半页在重连时被跳过。
     attemptId = page.attemptId;
     after = nextAfter;
-    recovering = run.executionStatus === "recovery_required";
+    if (disconnectedAt !== undefined) {
+      disconnectedAt = undefined;
+      reportedDisconnect = false;
+      failures = 0;
+      options.onReconnected();
+    }
     options.onRun(run);
     buffer.push({ ...page, items: fresh });
   };
@@ -111,15 +118,10 @@ export async function followRunOutput(options: {
         );
         if (signal.aborted) return;
         buffer.flush();
-        if (reason === "settled" && recovering) {
-          await pause(1000, signal);
-          continue;
-        }
         if (reason === "settled") {
           options.onSettled();
           return;
         }
-        failures = 0;
       } catch (error) {
         if (signal.aborted) return;
         buffer.flush();
@@ -130,7 +132,11 @@ export async function followRunOutput(options: {
           return;
         }
         failures += 1;
-        if (failures >= 3) options.onError(failure);
+        disconnectedAt ??= Date.now();
+        if (!reportedDisconnect && Date.now() - disconnectedAt >= 3_000) {
+          reportedDisconnect = true;
+          options.onError(failure);
+        }
         await pause(Math.min(5_000, 250 * 2 ** Math.min(failures - 1, 5)), signal);
       }
     }

@@ -718,7 +718,7 @@ export class ApiService {
     if (run === undefined || run.entity.threadId !== threadId(rawThreadId)) {
       throw new ApiFailure("not_found");
     }
-    return toRunDto(run.entity, run.executionStatus);
+    return toRunDto(run.entity);
   }
 
   /**
@@ -741,7 +741,7 @@ export class ApiService {
       { limit: input.limit ?? 20 },
     );
     return {
-      items: items.map(({ entity, executionStatus }) => toRunDto(entity, executionStatus)),
+      items: items.map(({ entity }) => toRunDto(entity)),
     };
   }
 

@@ -756,7 +756,7 @@ return { briefTitle: brief.title, summary };`,
         killDesc:
           "任务完成后释放沙箱实例，已提交的对话历史与 Workspace Revision 独立保留；下次输入时新建实例并从版本快照接续。",
         bullet1Bold: "租约与幂等键",
-        bullet1Text: "：基础设施故障仅标记 Attempt 为 recovery_required，不伪造业务失败。",
+        bullet1Text: "：基础设施故障中断当前执行，系统从已保存的进度自动恢复。",
         bullet2Bold: "不盲目重放",
         bullet2Text:
           "：事务提交结果未知时返回 TRANSACTION_OUTCOME_UNKNOWN（retryable: false），SDK 与 CLI 遵守该语义。",
@@ -1296,7 +1296,7 @@ return { briefTitle: brief.title, summary };`,
           "Releases compute immediately after committing conversation history and Workspace Revision; the next turn provisions a fresh sandbox from the saved snapshot.",
         bullet1Bold: "Leases & idempotency",
         bullet1Text:
-          ": infrastructure outages mark the Attempt recovery_required instead of fabricating a business failure.",
+          ": after an infrastructure outage interrupts an attempt, the system resumes from saved progress.",
         bullet2Bold: "No blind replays",
         bullet2Text:
           ": ambiguous commits return TRANSACTION_OUTCOME_UNKNOWN (retryable: false), honored by both SDK and CLI.",

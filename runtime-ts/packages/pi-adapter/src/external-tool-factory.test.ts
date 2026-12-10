@@ -312,11 +312,9 @@ describe("外部工具 Pi 工厂", () => {
     const [agentTool] = create([{ tool: make("http__lookup") }]);
     if (!agentTool) throw new Error("测试工具未生成");
     await expect(agentTool.execute("unknown", {})).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
-    await expect(agentTool.execute("unknown", {})).rejects.toThrow(
-      "EXTERNAL_TOOL_RECOVERY_REQUIRED",
-    );
+    await expect(agentTool.execute("unknown", {})).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
     await expect(agentTool.execute("another-call", {})).rejects.toThrow(
-      "EXTERNAL_TOOL_RECOVERY_REQUIRED",
+      "EXTERNAL_TOOL_RESULT_UNKNOWN",
     );
     expect(authorizeAndConsume).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledOnce();

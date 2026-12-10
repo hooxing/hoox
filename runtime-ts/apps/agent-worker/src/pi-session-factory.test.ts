@@ -1374,7 +1374,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
 
     await expect(worker.execute(scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     expect(
@@ -1476,7 +1476,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     ]);
   }, 30_000);
 
-  it("Tool result 持久化持续 UNKNOWN 时中止 Pi，Attempt 只能进入 recovery_required", async () => {
+  it("Tool result 持久化持续 UNKNOWN 时中止 Pi 和当前 Attempt", async () => {
     const persistence = new FakeExecutionPersistence();
     const scope = persistence.addSeed(fakeSeed("pi-observation-unknown"));
     const sandboxes = new FakeSandboxRegistry();
@@ -1524,11 +1524,11 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
 
     await expect(worker.execute(scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     expect(persistence.record(scope).run.status).toBe("running");
-    expect(persistence.record(scope).attempt?.status).toBe("recovery_required");
+    expect(persistence.record(scope).attempt?.status).toBe("abandoned");
     expect(faux.state.callCount).toBe(1);
   });
 

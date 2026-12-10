@@ -395,7 +395,7 @@ describe("PiWorkerSessionFactory PTC 模式", () => {
       startedOutcome: (call) => (call.toolName === "run_code" ? "recorded" : "conflict"),
     });
     await expect(test.worker.execute(test.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "IDEMPOTENCY_CONFLICT",
     });
 
@@ -506,7 +506,7 @@ describe("PiWorkerSessionFactory PTC 模式", () => {
         startedOutcome: (call) => (call.toolName === toolName ? "unknown" : "recorded"),
       });
       await expect(test.worker.execute(test.scope)).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "PERSISTENCE_UNAVAILABLE",
       });
       expect(toolPermits(test)).toHaveLength(0);
@@ -530,7 +530,7 @@ describe("PiWorkerSessionFactory PTC 模式", () => {
     {
       name: "子工具许可消费 UNKNOWN",
       options: { unknownConsumption: true },
-      outcome: { outcome: "recovery_required", code: "PERSISTENCE_UNAVAILABLE" },
+      outcome: { outcome: "interrupted", code: "PERSISTENCE_UNAVAILABLE" },
     },
   ])(
     "$name 时形成失败回执，guest catch 不能继续第二次副作用或 Provider",
@@ -558,7 +558,7 @@ describe("PiWorkerSessionFactory PTC 模式", () => {
         resultOutcome: (call) => (call.toolName === toolName ? "unknown" : "recorded"),
       });
       await expect(test.worker.execute(test.scope)).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "PERSISTENCE_UNAVAILABLE",
       });
       expect(test.command).toHaveBeenCalledTimes(1);

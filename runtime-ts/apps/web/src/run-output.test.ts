@@ -44,6 +44,7 @@ function follow(
     onRun: vi.fn(),
     onSettled: vi.fn(),
     onError,
+    onReconnected: vi.fn(),
     ...overrides,
   });
   return { done, api, onPage, onError, controller };

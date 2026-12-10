@@ -62,7 +62,7 @@ for await (const event of client.streamRunEvents(thread.id, run.id, {
 - 输出 `run-events` 批次（`data.run`、`data.page`）和最终 `end`。事件 payload 依照 OpenAPI 保留为开放对象，消费前需按事件类型检查字段。
 - 为限制内存，单帧累计文本与未完成行缓冲上限为 8388608 个 UTF-16 码元，超限抛出 `INVALID_STREAM`。
 - EOF、网络错误、连接超时及可重试 HTTP 错误会按指数退避续连，默认延时从 250 毫秒增长，最多 5000 毫秒，连续失败最多重试 8 次；收到新的持久事件后重置失败计数。认证、授权、参数及非法 SSE 不自动重试。
-- 服务端 `end.reason: renew` 续连而不作为最终结束输出。`waiting` 的 `settled` 结束普通订阅；真正终态或 `recovery_required` 在事件补读完成后结束，不继续重连。
+- 服务端 `end.reason: renew` 续连而不作为最终结束输出。`waiting` 的 `settled` 结束普通订阅；Run 到达终态后，订阅补读剩余事件并结束。活跃 Run 的 Attempt 中断时，订阅继续追踪下一次执行。
 - SDK 按 Attempt 和递增 sequence 去重；续连使用最近接受的游标作为 `Last-Event-ID`。状态快照可携带 `{attemptId}-start` 或 `pending-start`，不会跳过序号 0。Attempt 变化时接受新 Attempt 的起始序列，注释心跳不产生 SDK 事件。
 - 可持久化批次的 `id`，并在新订阅时传 `lastEventId`。业务应在处理完批次后保存游标；SDK 不替调用方持久化已消费位置。
 
@@ -80,7 +80,7 @@ for await (const event of tools.stream(client, thread.id, run.id)) {
 }
 ```
 
-Agent 必须已声明同名客户端工具。辅助器只执行活跃 Run 的 `requires_action`，不把普通 `run_waiting` 当作调用指令；终态或 `recovery_required` 快照中的历史指令不会触发处理函数。执行前核对 Thread/Run 归属，同一批次中的调用并发处理。处理函数自行校验参数和业务授权，返回 UTF-8 文本；JSON 结果须自行序列化。未知工具、抛错或不合规结果按 `failed` 回传固定错误文字，不上传异常堆栈、内部错误或参数正文。
+Agent 必须已声明同名客户端工具。辅助器只执行活跃 Run 的 `requires_action`，不把普通 `run_waiting` 当作调用指令；终态快照中的历史指令不会触发处理函数。执行前核对 Thread/Run 归属，同一批次中的调用并发处理。处理函数自行校验参数和业务授权，返回 UTF-8 文本；JSON 结果须自行序列化。未知工具、抛错或不合规结果按 `failed` 回传固定错误文字，不上传异常堆栈、内部错误或参数正文。
 
 服务端 UTC `deadline` 是唯一工具等待截止时间。辅助器到期时中止传给处理函数的 `signal`，不提交迟到结果，让服务端生成超时回执；不能强制终止忽略 signal 的业务代码。外部取消同样不伪造工具失败。网络请求仍受 `timeoutMs` 限制，提交遇到可重试网络错误时有界重试相同 `callId`、`outcome` 和完整结果；409 不被当成成功，也不会以新结果覆盖服务端状态。
 

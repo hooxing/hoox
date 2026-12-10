@@ -614,17 +614,17 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
       toolCall("http__lookup", { runId: "forbidden" }, "forbidden-call"),
     ]);
     expect(await worker(persistence, sessions).execute(scope)).toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
     });
-    expect(persistence.record(scope).attempt?.status).toBe("recovery_required");
+    expect(persistence.record(scope).attempt?.status).toBe("abandoned");
     expect(
       persistence
         .record(scope)
         .events.filter((event) => event.kind === "attempt_state_changed")
         .at(-1),
     ).toMatchObject({
-      payload: { status: "recovery_required", code: "EXTERNAL_TOOL_RESULT_UNKNOWN" },
+      payload: { status: "abandoned", code: "EXTERNAL_TOOL_RESULT_UNKNOWN" },
     });
     expect(requests).toHaveLength(1);
     expect(receipts).toEqual([]);
@@ -665,10 +665,10 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
       toolCall("http__lookup", { runId: "forbidden" }, "forbidden-root-call"),
     ]);
     expect(await worker(persistence, sessions, control.port).execute(scope)).toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
     });
-    expect(persistence.record(scope).attempt?.status).toBe("recovery_required");
+    expect(persistence.record(scope).attempt?.status).toBe("abandoned");
     expect(requests).toHaveLength(1);
     expect(settle).not.toHaveBeenCalled();
     expect(mailbox.mock.calls.some(([call]) => call.kind === "error")).toBe(false);
@@ -695,10 +695,10 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
         fauxAssistantMessage("不能继续"),
       ]);
       expect(await worker(persistence, sessions).execute(scope)).toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "PERSISTENCE_UNAVAILABLE",
       });
-      expect(persistence.record(scope).attempt?.status).toBe("recovery_required");
+      expect(persistence.record(scope).attempt?.status).toBe("abandoned");
       expect(
         persistence
           .record(scope)

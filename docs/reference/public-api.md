@@ -131,11 +131,15 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/resources/uploads" \
 
 下载附件与 Artifact 时，Hoox 先按当前身份与有效空间授权，再返回短时效 URL 或受限内容，不应保存或记录签名 URL。签名 URL 直接请求对象存储，不携带 Hoox Key。Artifact 列表只包含已发布交付物，可用下载接口取得 URL；`/preview` 支持 UTF-8 文本（`text/plain`、`text/markdown`、`text/csv`、`application/json`，上限 1 MiB，返回 JSON `text` 字段）与内联媒体（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`application/pdf`，返回短时效 `url`）；`/content` 对支持预览的文件返回有界原始字节（上限 24 MiB）；不支持的类型或超限均返回 `422 INVALID_STATE`。
 
+同一 Run 在自动恢复后再次用 `deliver_file` 交付名称和内容摘要都相同的文件时，返回已发布的交付，不增加列表项；同名文件内容改变时仍生成新的交付。
+
 ## SSE 事件续连
 
 流响应使用 `text/event-stream`。每个 `run-events` 批次都有 SSE `id`，有事件时格式为 `{attemptId}-{sequence}`，序号取自最后一条事件。连接建立或 Run 快照变化时也可能收到 `items: []`；它复用当前游标，若尚无事件则使用 `{attemptId}-start`（未分配 Attempt 时为 `pending-start`）。`-start` 表示从序号 0 开始读取，不计为已消费的事件。空闲时服务端发送注释心跳，不改变游标。
 
 断线重连时将最近处理完的批次 ID 放入 `Last-Event-ID`；也可用 `after` 与 `attemptId` 查询参数显式指定游标，两者同时提供时以请求头为准。Attempt 变化时服务端从新 Attempt 起点补读。流会在 Run 结束、等待外部动作或达到单次连接时限时发送不带 `id` 的 `end` 事件；`reason: renew` 表示客户端可带最后游标重新连接。
+
+当前 Attempt 发出 `attempt_state_changed` 且 `payload.status` 为 `abandoned` 时，如果 Run 仍为 `running` 或 `queued`，客户端可显示“正在恢复”。订阅继续接收后续状态；出现新 `attemptId` 或 Run 到达终态后清除该提示。
 
 ```sh
 # 首次订阅

@@ -22,10 +22,16 @@ import type { ExecutionFence, ExecutionScope, RuntimeMutation } from "@hoox/run-
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createArtifactExecutionAuthorizationAuthority,
+  PgSimpleDeliveredFileRepository,
+  SimpleArtifactDeliveryService,
+} from "../../runtime-ts/packages/artifact/src/index.js";
+import {
   bootstrapEvaluationRole,
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
 import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { reconcileInterruptedRunHeads } from "../../runtime-ts/packages/persistence/src/pg-interrupted-run.js";
 import {
@@ -41,6 +47,12 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { DurableResourceBlobWriter } from "../../runtime-ts/packages/persistence/src/resource-blob-persistence-adapter.js";
+import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
+import {
+  S3BlobStore,
+  type S3PutObjectInput,
+} from "../../runtime-ts/packages/persistence/src/s3-blob-store.js";
 import { digestRunSkillSnapshot } from "../../runtime-ts/packages/skill/src/runtime.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -652,10 +664,193 @@ async function createIsolatedWorkerDatabase() {
     PROCESS_SHUTDOWN_TIMEOUT_MS: "5000",
   });
 
-  return { admin, runtime, tenantId: personal.tenant.id, enqueueRun, buildWorkerEnv };
+  return {
+    admin,
+    runtime,
+    tenantId: personal.tenant.id,
+    userId: user.id,
+    enqueueRun,
+    buildWorkerEnv,
+  };
 }
 
 describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 真实子进程）", () => {
+  it("同一 Run 接手后复用同名同内容的交付，内容变化仍创建交付", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const { scope } = await env.enqueueRun("delivery", "交付报告");
+    const store = new PgExecutionPersistence(env.runtime);
+    const lifecycle = new PgBlobLifecycleRepository(env.runtime);
+    const objects = new Map<string, S3PutObjectInput>();
+    const blobs = new S3BlobStore(
+      {
+        async put(input) {
+          objects.set(input.key, input);
+        },
+        async head(key) {
+          return objects.get(key)?.descriptor;
+        },
+        async get(key) {
+          const object = objects.get(key);
+          return object === undefined
+            ? undefined
+            : {
+                body: (async function* () {
+                  yield object.body;
+                })(),
+                contentLength: object.body.byteLength,
+              };
+        },
+        async copy({ sourceKey, destinationKey }) {
+          const object = objects.get(sourceKey);
+          if (object === undefined) throw new Error("暂存内容不存在");
+          objects.set(destinationKey, { ...object, key: destinationKey });
+        },
+        async delete(key) {
+          objects.delete(key);
+        },
+        async presignGet() {
+          throw new Error("用例不生成下载链接");
+        },
+      },
+      lifecycle,
+      { bucket: "worker-takeover-bucket", maxBlobSizeBytes: 1024 },
+    );
+    const delivery = new SimpleArtifactDeliveryService(
+      new PgSimpleDeliveredFileRepository(env.runtime),
+      new DurableResourceBlobWriter(lifecycle, blobs, 1024),
+    );
+    const authority = createArtifactExecutionAuthorizationAuthority({ now: () => 0 });
+    const claim = async () => {
+      const result = await store.claim({
+        scope,
+        workerId: "delivery-worker",
+        leaseDurationMs: 30_000,
+      });
+      if (result.outcome !== "claimed") throw new Error(`交付领取失败：${result.outcome}`);
+      return result;
+    };
+    const issue = async (
+      claimed: Awaited<ReturnType<typeof claim>>,
+      callId: string,
+      version: number,
+    ) => {
+      const argsDigest = sha256Digest(createHash("sha256").update("report.txt").digest("hex"));
+      const attemptId = claimed.snapshot.attempt.attemptId;
+      const command = {
+        schemaVersion: 1 as const,
+        idempotencyKey: `${attemptId}/${callId}/start`,
+        fence: claimed.fence,
+        expectedAttemptVersion: version,
+        nextAttemptStatus: "running" as const,
+        nextStage: "model_execution_started" as const,
+        events: [
+          {
+            schemaVersion: 1 as const,
+            kind: "agent_event" as const,
+            sequence: version,
+            payload: { type: "tool.started" as const, callId, name: "deliver_file" },
+          },
+        ],
+        outbox: [],
+        effectInvocation: { callId, toolName: "deliver_file" },
+      };
+      const started = await store.mutate({
+        ...command,
+        commandDigest: runtimeMutationDigest(command),
+      });
+      if (started.outcome !== "applied") throw new Error(`未能开始交付：${started.outcome}`);
+      const issued = await store.issueExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: started.attemptVersion,
+        effect: "tool_execution",
+        call: { callId, toolName: "deliver_file", argsDigest },
+        permitDurationMs: 5_000,
+      });
+      if (issued.outcome !== "authorized") throw new Error(`未能签发交付许可：${issued.outcome}`);
+      const consumed = await store.consumeExternalEffectPermit({
+        fence: claimed.fence,
+        expectedAttemptVersion: started.attemptVersion,
+        permit: issued.permit,
+      });
+      if (consumed.outcome !== "consumed") throw new Error(`未能消费交付许可：${consumed.outcome}`);
+      return (text: string) =>
+        delivery.publish({
+          authorization: authority.issuer.issue({
+            attemptId,
+            consumed: {
+              permit: issued.permit,
+              consumedAt: consumed.databaseNow,
+              consumedAtMonotonicMs: 0,
+              maxContinuationDelayMs: 250,
+            },
+          }),
+          idempotencyKey: `${attemptId}/${callId}/deliver`,
+          toolArgsDigest: argsDigest,
+          sourcePath: "report.txt",
+          name: "report.txt",
+          body: Buffer.from(text),
+        });
+    };
+    const initial = await claim();
+    const publish = await issue(initial, "first-file", 0);
+    const original = await publish("已完成的报告");
+    await env.admin.query(
+      "UPDATE run_claims SET expires_at=acquired_at+interval '1 millisecond' WHERE attempt_id=$1",
+      [initial.snapshot.attempt.attemptId],
+    );
+    expect(await store.recoverExpiredAttempt({ scope, decision: "abandon" })).toBe("recovered");
+    const readEvents = () =>
+      new PgRunExperienceReadRepository(env.runtime).listEvents({
+        scope: { tenantId: scope.tenantId, userId: env.userId },
+        runId: scope.runId,
+        after: -1,
+        limit: 16,
+      });
+    expect(await readEvents()).toMatchObject({
+      events: [
+        { kind: "agent_event" },
+        { kind: "attempt_state_changed", payload: { status: "abandoned", code: "WORKER_LOST" } },
+      ],
+    });
+    await env.admin.query(
+      `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+       VALUES($1,$2,2,1,'attempt_state_changed','{"status":"recovery_required","stage":"finished"}')`,
+      [scope.tenantId, initial.snapshot.attempt.attemptId],
+    );
+    expect(await readEvents()).toMatchObject({
+      events: [{}, {}, { sequence: 2, payload: { status: "abandoned", stage: "finished" } }],
+    });
+    await withTenantTransaction(env.runtime, { tenantId: scope.tenantId }, (client) =>
+      reconcileInterruptedRunHeads(client, scope.tenantId, 32),
+    );
+    const resumed = await claim();
+    const replay = await issue(resumed, "reissued-file", 0);
+    await expect(replay("已完成的报告")).resolves.toEqual(original);
+    await expect(replay("已完成的报告")).resolves.toEqual(original);
+    await expect(replay("不同的文件内容")).rejects.toThrow("RESOURCE_BLOB_IDEMPOTENCY_CONFLICT");
+    const publishUpdate = await issue(resumed, "updated-file", 1);
+    const updated = await publishUpdate("更新后的报告");
+    expect(updated.artifactId).not.toBe(original.artifactId);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT id FROM artifact_publications WHERE run_id=$1 ORDER BY created_at",
+          [scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ id: original.artifactId }, { id: updated.artifactId }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT state, count(*)::int AS count FROM blob_references GROUP BY state ORDER BY state",
+        )
+      ).rows,
+    ).toEqual([
+      { state: "released", count: 1 },
+      { state: "stable", count: 2 },
+    ]);
+  });
+
   it("明确的模型鉴权失败直接终结且不消耗重试窗口", async () => {
     const env = await createIsolatedWorkerDatabase();
     const model = await startLoopbackModelServer(60_000, 401),
@@ -1136,14 +1331,14 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         idempotencyKey: `${claim.snapshot.attempt.attemptId}/recovery/PROTOCOL`,
         fence: claim.fence,
         expectedAttemptVersion: 0,
-        nextAttemptStatus: "recovery_required",
+        nextAttemptStatus: "abandoned",
         releaseFences: true,
         events: [
           {
             schemaVersion: 1,
             sequence: 0,
             kind: "attempt_state_changed",
-            payload: { status: "recovery_required", stage: "claimed", code: "PROTOCOL" },
+            payload: { status: "abandoned", stage: "claimed", code: "PROTOCOL" },
           },
         ],
         outbox: [],
@@ -1213,14 +1408,14 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           idempotencyKey: `${attempt.snapshot.attempt.attemptId}/shutdown`,
           fence: attempt.fence,
           expectedAttemptVersion: 0,
-          nextAttemptStatus: "recovery_required",
+          nextAttemptStatus: "abandoned",
           releaseFences: true,
           events: [
             {
               schemaVersion: 1,
               sequence: 0,
               kind: "attempt_state_changed",
-              payload: { status: "recovery_required", stage: "claimed", code: "WORKER_SHUTDOWN" },
+              payload: { status: "abandoned", stage: "claimed", code: "WORKER_SHUTDOWN" },
             },
           ],
           outbox: [],
@@ -1241,7 +1436,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         expect(
           await store.recoverExpiredAttempt({
             scope: job.scope,
-            decision: "require_manual_recovery",
+            decision: "abandon",
           }),
         ).toBe("recovered");
       }
@@ -1348,14 +1543,14 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       idempotencyKey: "startup-internal",
       fence: claim.fence,
       expectedAttemptVersion: 0,
-      nextAttemptStatus: "recovery_required",
+      nextAttemptStatus: "abandoned",
       releaseFences: true,
       events: [
         {
           schemaVersion: 1,
           sequence: 0,
           kind: "attempt_state_changed",
-          payload: { status: "recovery_required", stage: "claimed", code: "INTERNAL" },
+          payload: { status: "abandoned", stage: "claimed", code: "INTERNAL" },
         },
       ],
       outbox: [],

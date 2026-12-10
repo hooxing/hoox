@@ -206,7 +206,6 @@ export const runStatusLabels: Readonly<Record<RunStatus, string>> = {
   waiting: "等待回答",
   succeeded: "成功",
   failed: "失败",
-  recovery_required: "需要恢复",
   cancelled: "已取消",
 };
 
@@ -247,10 +246,6 @@ export function formatDuration(value: number | undefined): string {
 
 function formatCount(value: number | undefined): string {
   return (value ?? 0).toLocaleString("zh-CN");
-}
-
-function displayedRunStatus(run: RunSummaryDto): string {
-  return run.latestAttemptStatus === "recovery_required" ? "recovery_required" : run.status;
 }
 
 function statusLabel(value: string): string {
@@ -406,10 +401,7 @@ function extractRunError(
 ): ExtractedRunError | undefined {
   if (!detail) return undefined;
   const run = detail.run;
-  const isErroredRun =
-    run.status === "failed" ||
-    run.latestAttemptStatus === "recovery_required" ||
-    run.errorCount > 0;
+  const isErroredRun = run.status === "failed" || run.errorCount > 0;
 
   const trajError = trajectory?.records.findLast((record) => record.isError);
   const timelineError = detail.timeline.records.findLast(
@@ -434,7 +426,7 @@ function extractRunError(
         : parsedTimeline?.hasDetailedMessage
           ? parsedTimeline.message
           : parsedTraj.message,
-      location: `发生位置：${trajError.sessionLabel ? trajError.sessionLabel + " · " : ""}第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
+      location: `发生位置：${trajError.sessionLabel ? trajError.sessionLabel + " · " : ""}第 ${trajError.turn} 轮`,
       trajectoryRecordId: trajError.id,
     };
   }
@@ -443,16 +435,13 @@ function extractRunError(
     return {
       code: parsedTimeline.code,
       message: parsedTimeline.message,
-      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
+      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}`,
     };
   }
 
   if (isErroredRun) {
     return {
-      message:
-        run.latestAttemptStatus === "recovery_required"
-          ? "本次执行已暂停，等待恢复。"
-          : "本次运行未能成功完成，请展开下方轨迹排查异常步骤。",
+      message: "记录到执行错误，请展开下方轨迹查看详情。",
     };
   }
 
@@ -468,7 +457,7 @@ function RunRow({
   readonly agentNameById: ReadonlyMap<string, string>;
   readonly onOpen: (run: RunSummaryDto) => void;
 }) {
-  const status = displayedRunStatus(run);
+  const status = run.status;
   const metrics = computeRunUsageMetrics(run.usage);
   const agentName =
     run.agentDisplayName ??
@@ -494,9 +483,6 @@ function RunRow({
       </td>
       <td>
         <span className={`run-status ${status}`}>{statusLabel(status)}</span>
-        {run.latestAttemptStatus === "recovery_required" && (
-          <small className="run-recovery-hint">本次执行已暂停，等待恢复。</small>
-        )}
       </td>
       <td>
         <PlatformDate value={run.createdAt} />
@@ -544,7 +530,7 @@ function RunRow({
 }
 
 /**
- * 运行记录列表。按 Agent 名称、状态（含需要恢复）与时间快捷预设筛选。
+ * 运行记录列表。按 Agent 名称、Run 状态与时间快捷预设筛选。
  */
 export function RunExplorerList({
   api,
@@ -1174,9 +1160,7 @@ export function RunExplorerDetail({
             <span className="run-detail-subline">
               {run && (
                 <>
-                  <span className={`run-status ${displayedRunStatus(run)}`}>
-                    {statusLabel(displayedRunStatus(run))}
-                  </span>
+                  <span className={`run-status ${run.status}`}>{statusLabel(run.status)}</span>
                   <span>{formatDate(run.createdAt)}</span>
                 </>
               )}
@@ -1225,11 +1209,7 @@ export function RunExplorerDetail({
           <section className="run-error-summary-card" role="alert" aria-label="错误摘要">
             <div className="run-error-summary-copy">
               <div className="run-error-summary-head">
-                <strong>
-                  {run?.latestAttemptStatus === "recovery_required"
-                    ? "运行异常中断"
-                    : "运行执行失败"}
-                </strong>
+                <strong>{run?.status === "failed" ? "运行执行失败" : "执行错误"}</strong>
                 {extractedError.code && (
                   <>
                     <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
@@ -1271,7 +1251,7 @@ export function RunExplorerDetail({
           (live ? (
             <div className="playground-run-meta">
               <span>
-                {statusLabel(displayedRunStatus(run))} · {formatDuration(run.durationMs)} ·{" "}
+                {statusLabel(run.status)} · {formatDuration(run.durationMs)} ·{" "}
                 {formatCount(usageMetrics.totalTokens)} Token
               </span>
               <a
@@ -1296,9 +1276,6 @@ export function RunExplorerDetail({
                   <strong>{value}</strong>
                 </span>
               ))}
-              {run.latestAttemptStatus === "recovery_required" && (
-                <small>本次执行已暂停，等待恢复。</small>
-              )}
             </section>
           ))}
         {detail?.contentAccess && run?.userInput && (
@@ -1540,7 +1517,7 @@ function RunAttemptTimeline({
       {timeline.records.length === 0 ? (
         <p className="empty-state" role="status">
           {live
-            ? `${statusLabel(displayedRunStatus(detail.run))}，尚无执行事件。`
+            ? `${statusLabel(detail.run.status)}，尚无执行事件。`
             : "该运行早于完整轨迹记录；该执行记录尚无持久事件。"}
         </p>
       ) : (

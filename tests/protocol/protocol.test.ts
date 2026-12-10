@@ -30,7 +30,7 @@ describe("协议 Schema", () => {
     expect(restored).toEqual(dto);
   });
 
-  it("Run 可追加 recovery_required 执行投影而不扩张 Domain 六态", () => {
+  it("Run 不接受额外执行状态字段", () => {
     const dto = {
       id: "run_recovery_projection",
       tenantId: "tenant_one",
@@ -40,8 +40,7 @@ describe("协议 Schema", () => {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    expect(Value.Check(RunDtoSchema, dto)).toBe(true);
-    expect(Value.Check(RunDtoSchema, { ...dto, executionStatus: "running" })).toBe(false);
+    expect(Value.Check(RunDtoSchema, dto)).toBe(false);
   });
 
   it("严格拒绝未声明字段和非法状态", () => {

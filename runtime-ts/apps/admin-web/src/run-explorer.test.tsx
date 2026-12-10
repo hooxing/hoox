@@ -165,18 +165,17 @@ afterEach(() => {
 });
 
 describe("运行记录列表", () => {
-  it("将最新 Attempt 需要恢复的 Run 显示为需要恢复", async () => {
+  it("最新 Attempt 被弃用时，列表仍按 Run 状态显示", async () => {
     const api = apiFixture(false);
     api.listRuns.mockResolvedValue({
-      items: [{ ...summary, status: "running", latestAttemptStatus: "recovery_required" }],
+      items: [{ ...summary, status: "running", latestAttemptStatus: "abandoned" }],
       contentAccess: false,
     });
     const container = render(<RunExplorerList api={api} onOpen={vi.fn()} />);
     await settle();
     const row = container.querySelector("tbody tr");
-    expect(row?.textContent).toContain("需要恢复");
-    expect(row?.textContent).toContain("本次执行已暂停，等待恢复。");
-    expect(row?.textContent).not.toContain("运行中");
+    expect(row?.textContent).toContain("运行中");
+    expect(row?.textContent).not.toContain("需要恢复");
   });
 
   it("展示结构化指标、提交筛选并按游标加载下一页", async () => {
@@ -235,22 +234,19 @@ describe("运行记录列表", () => {
 });
 
 describe("运行详情", () => {
-  it("详情将需要恢复的最新 Attempt 与说明显示出来", async () => {
+  it("详情不把中断的 Attempt 误显示为 Run 失败或停摆", async () => {
     const api = apiFixture(false);
     api.getRun.mockResolvedValue({
       ...detail(false),
-      run: { ...detail(false).run, status: "running", latestAttemptStatus: "recovery_required" },
+      run: { ...detail(false).run, status: "running", latestAttemptStatus: "abandoned" },
     });
     const container = render(<RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" />);
     await settle();
-    expect(container.querySelector(".workspace-page-meta")?.textContent).toContain("需要恢复");
+    expect(container.querySelector(".workspace-page-meta")?.textContent).toContain("运行中");
     expect(container.querySelector(".run-detail-metrics")?.textContent).toContain(
       "调用次数（模型 / 工具）",
     );
-    expect(container.querySelector(".run-detail-metrics")?.textContent).toContain(
-      "本次执行已暂停，等待恢复。",
-    );
-    expect(container.querySelector(".run-detail-metrics")?.textContent).not.toContain("运行中");
+    expect(container.querySelector(".run-detail-metrics")?.textContent).not.toContain("等待恢复");
   });
 
   it("非管理员详情只展示结构且不含正文", async () => {
@@ -843,7 +839,7 @@ describe("运行详情", () => {
     expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("运行记录");
   });
 
-  it("列表支持单独筛选「需要恢复」（recovery_required）且点击整行可进入详情", async () => {
+  it("列表只支持 Run 状态筛选，点击整行可进入详情", async () => {
     const api = apiFixture(false);
     const onOpen = vi.fn();
     const container = render(<RunExplorerList api={api} onOpen={onOpen} />);
@@ -851,21 +847,23 @@ describe("运行详情", () => {
 
     const statusSelect = container.querySelector<HTMLSelectElement>('select[aria-label="状态"]');
     if (!statusSelect) throw new Error("未找到状态筛选下拉框");
-    expect(
-      [...statusSelect.options].some(
-        (opt) => opt.value === "recovery_required" && opt.textContent?.includes("需要恢复"),
-      ),
-    ).toBe(true);
+    expect([...statusSelect.options].map((option) => option.value)).toEqual([
+      "",
+      "queued",
+      "running",
+      "waiting",
+      "succeeded",
+      "failed",
+      "cancelled",
+    ]);
     act(() => {
-      statusSelect.value = "recovery_required";
+      statusSelect.value = "running";
       statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
     act(() => button(container, "查询").click());
     await settle();
 
-    expect(api.listRuns).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: "recovery_required" }),
-    );
+    expect(api.listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ status: "running" }));
 
     const row = container.querySelector<HTMLTableRowElement>("tbody tr.run-row-clickable");
     if (!row) throw new Error("未找到运行记录列表行");

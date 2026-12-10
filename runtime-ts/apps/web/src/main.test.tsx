@@ -172,7 +172,6 @@ describe("Agent 工作台恢复接入", () => {
     const interrupted: Run = {
       ...run("run_recovery", activeThread.id),
       status: "running",
-      executionStatus: "recovery_required",
     };
     const endedRun: Run = { ...run(interrupted.id, activeThread.id), status: "failed" };
     const queued = { ...run("run_queued", activeThread.id), status: "queued" as const };
@@ -655,6 +654,66 @@ describe("Agent 工作台恢复接入", () => {
     expect(connectionSignal?.aborted).toBe(true);
     await settle();
   });
+
+  it.each(["frame", "terminal", "unrelated"] as const)(
+    "断线提示延迟显示，按 %s 对账只清除实时输出的错误",
+    async (mode) => {
+      vi.useFakeTimers();
+      const active: Run = { ...run("run_stream_error", "thread_stream_error"), status: "running" };
+      const disconnected = new ApiError("实时输出暂时中断", 502, true);
+      const unrelated = new ApiError("取消任务失败", 409, false);
+      let current = active;
+      const connection = deferred<void>();
+      const stream = vi.fn<RuntimeApi["streamEvents"]>(
+        async (_thread, _run, _cursor, signal, receive) => {
+          if (stream.mock.calls.length <= 5) throw disconnected;
+          await connection.promise;
+          receive({ attemptId: "attempt_reconnected", hasMore: false, items: [] }, current);
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return "settled";
+        },
+      );
+      const api = apiFixture({
+        listThreads: vi.fn(async () => [thread(active.threadId)]),
+        listLatestRuns: vi.fn(async () => [active]),
+        getRun: vi.fn(async () => current),
+        streamEvents: stream,
+        cancelRun: vi.fn(async () => {
+          throw unrelated;
+        }),
+      });
+      const { container } = mount(api);
+      await settle();
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      expect(container.textContent).not.toContain(disconnected.message);
+      await act(async () => vi.advanceTimersByTimeAsync(750));
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        disconnected.message,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      if (mode === "terminal") {
+        current = { ...active, status: "cancelled" };
+        await act(async () => vi.advanceTimersByTimeAsync(15_000));
+        expect(container.textContent).toContain("已停止");
+      } else {
+        if (mode === "unrelated") {
+          const stop = container.querySelector<HTMLButtonElement>('button[aria-label="停止运行"]');
+          expect(stop).not.toBeNull();
+          act(() => stop?.click());
+          await settle();
+          expect(container.textContent).toContain(unrelated.message);
+        }
+        connection.resolve(undefined);
+        await settle();
+        if (mode === "unrelated") expect(container.textContent).toContain(unrelated.message);
+      }
+      expect(container.textContent).not.toContain(disconnected.message);
+      connection.resolve(undefined);
+    },
+  );
   it("没有会话时使用透明横版品牌图作为欢迎标识", async () => {
     const { container } = mount(apiFixture());
 
@@ -1239,31 +1298,55 @@ describe("Agent 工作台恢复接入", () => {
     expect(shouldContinueRunPolling(false, "waiting")).toBe(false);
     expect(shouldContinueRunPolling(true, "waiting")).toBe(true);
     expect(shouldContinueRunPolling(false, "running")).toBe(true);
-    expect(shouldContinueRunPolling(true, "running", "resuming", "recovery_required")).toBe(true);
+    expect(shouldContinueRunPolling(true, "running", "resuming")).toBe(true);
   });
 
-  it("恢复期间继续轮询直到任务终态", async () => {
+  it("当前 Attempt 中断时显示正在恢复，接手后继续跟踪同一任务", async () => {
     vi.useFakeTimers();
-    const selectedThread = thread("thread_recovery_required");
+    const selectedThread = thread("thread_interrupted");
     const interruptedRun: Run = {
-      ...run("run_recovery_required", selectedThread.id),
+      ...run("run_interrupted", selectedThread.id),
       status: "running",
-      executionStatus: "recovery_required",
     };
-    const getRun = vi.fn(async () => interruptedRun);
+    let latest = interruptedRun;
+    let attemptId = "attempt_interrupted";
+    const getRun = vi.fn(async () => latest);
     const apiClient = apiFixture({
       listThreads: vi.fn(async () => [selectedThread]),
       listLatestRuns: vi.fn(async () => [interruptedRun]),
       getRun,
+      listEvents: vi.fn(async () => ({
+        attemptId,
+        hasMore: false,
+        items: [
+          {
+            eventId: `${attemptId}-0`,
+            sequence: 0,
+            kind: "attempt_state_changed",
+            type: "attempt_state_changed",
+            payload: { status: attemptId === "attempt_interrupted" ? "abandoned" : "running" },
+            occurredAt: interruptedRun.updatedAt,
+          },
+        ],
+      })),
     });
     const { container } = mount(apiClient);
     await settle();
 
     expect(getRun).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("正在恢复");
-    await act(async () => vi.advanceTimersByTimeAsync(12_000));
+    latest = { ...latest, status: "queued" };
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(container.textContent).toContain("正在恢复");
+    latest = { ...latest, status: "running" };
+    attemptId = "attempt_replacement";
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
     await settle();
-    expect(getRun.mock.calls.length).toBeGreaterThan(1);
+    expect(container.textContent).not.toContain("正在恢复");
+    expect(container.textContent).toContain("执行中");
+    latest = { ...latest, status: "cancelled" };
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(container.textContent).toContain("已停止");
   });
 
   it("停留在终态任务页面时自动发现定时任务创建的新 Run", async () => {

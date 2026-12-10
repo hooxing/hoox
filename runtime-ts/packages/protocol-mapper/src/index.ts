@@ -12,12 +12,11 @@ export const toThreadDto = (entity: Thread): ThreadDto => ({
   updatedAt: entity.updatedAt,
 });
 
-export const toRunDto = (entity: Run, executionStatus?: RunDto["executionStatus"]): RunDto => ({
+export const toRunDto = (entity: Run): RunDto => ({
   id: entity.id,
   tenantId: entity.tenantId,
   threadId: entity.threadId,
   status: entity.status,
-  ...(executionStatus === undefined ? {} : { executionStatus }),
   createdAt: entity.createdAt,
   updatedAt: entity.updatedAt,
 });

@@ -148,9 +148,7 @@ export class ClientTools {
         })) {
           if (event.event === "run-events") {
             cursor = event.id ?? cursor;
-            const active =
-              !["succeeded", "failed", "cancelled"].includes(event.data.run.status) &&
-              event.data.run.executionStatus !== "recovery_required";
+            const active = !["succeeded", "failed", "cancelled"].includes(event.data.run.status);
             waiting = active && event.data.run.status === "waiting";
             progress ||= event.data.page.items.length > 0;
             const actions = event.data.page.items

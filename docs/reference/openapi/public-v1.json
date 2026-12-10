@@ -376,10 +376,6 @@
               }
             ]
           },
-          "executionStatus": {
-            "const": "recovery_required",
-            "type": "string"
-          },
           "createdAt": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
             "format": "hoox-iso-utc-timestamp-v1",

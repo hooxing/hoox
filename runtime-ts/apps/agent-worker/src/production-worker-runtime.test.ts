@@ -91,7 +91,7 @@ describe("Agent Worker production polling loop", () => {
   it.each([
     { result: { outcome: "succeeded" }, ack: { outcome: "terminal" } },
     {
-      result: { outcome: "recovery_required", code: "PROTOCOL" },
+      result: { outcome: "interrupted", code: "PROTOCOL" },
       ack: { outcome: "defer", retryAfterMilliseconds: 1000 },
     },
   ] as const)("dispatch 对 $result.outcome 以原 fence 确认或重排", async ({ result, ack }) => {

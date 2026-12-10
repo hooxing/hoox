@@ -869,7 +869,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
            JOIN runs old_run ON old_run.tenant_id=$1 AND old_run.thread_id=$3 AND old_run.id=previous.run_id
            JOIN run_agent_snapshots old_agent ON old_agent.tenant_id=$1 AND old_agent.run_id=old_run.id
            JOIN run_agent_snapshots new_agent ON new_agent.tenant_id=$1 AND new_agent.thread_id=$3 AND new_agent.run_id=$4
-          WHERE attempt.status IN ('waiting','recovery_required') AND old_run.status='cancelled'
+          WHERE attempt.status IN ('waiting','abandoned') AND old_run.status='cancelled'
             AND (old_agent.user_app OR (old_run.origin='normal' AND NOT EXISTS (
               SELECT 1 FROM scheduled_task_occurrences occurrence
                WHERE occurrence.tenant_id=old_run.tenant_id AND occurrence.run_id=old_run.id

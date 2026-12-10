@@ -31,6 +31,26 @@ export const initialWorkspaceState: WorkspaceState = {
   artifactsByRun: {},
 };
 
+export function isRunRecovering(state: WorkspaceState): boolean {
+  if (
+    state.eventAttemptId === undefined ||
+    (state.run?.status !== "running" && state.run?.status !== "queued")
+  ) {
+    return false;
+  }
+  const change = state.events.findLast(
+    (event, index) =>
+      index >= (state.priorEventCount ?? 0) && event.kind === "attempt_state_changed",
+  );
+  const payload = change?.payload;
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    "status" in payload &&
+    payload.status === "abandoned"
+  );
+}
+
 export function mergeEvents(
   existing: readonly RunEvent[],
   incoming: readonly RunEvent[],

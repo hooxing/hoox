@@ -58,7 +58,6 @@ export type RunDto = {
   tenantId: string;
   threadId: string;
   status: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
-  executionStatus?: "recovery_required";
   createdAt: string;
   updatedAt: string;
 };

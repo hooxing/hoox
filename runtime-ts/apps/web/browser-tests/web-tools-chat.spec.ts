@@ -61,7 +61,6 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
     id: "run_fetch_fail",
     threadId: fetchFailThread.id,
     status: "failed",
-    executionStatus: "recovery_required",
     createdAt: now,
     updatedAt: now,
   };
@@ -115,7 +114,7 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
     ev(6, "runtime.notice", {
       level: "error",
       code: "IDEMPOTENCY_CONFLICT",
-      message: "结果未能确认，需要结束本次运行后才能继续。",
+      message: "结果未能确认，本次运行已结束。",
     }),
   ];
 
@@ -130,6 +129,14 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
     ev(7, "message.completed", { stopReason: "stop" }),
   ];
 
+  const recoveryThread = { ...fetchOkThread, id: "thread_recovery", title: "整理工作区报告" };
+  const recoveryRun = {
+    ...fetchOkRun,
+    id: "run_recovery",
+    threadId: recoveryThread.id,
+    status: "running",
+  };
+  let resumed = false;
   const runsByThread = new Map([
     [
       searchThread.id,
@@ -156,6 +163,24 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
         run: fetchOkRun,
         events: fetchOkEvents,
         prompt: "请按顺序逐个读取 Vue 和 Vite 文档并对比。",
+      },
+    ],
+    [
+      recoveryThread.id,
+      {
+        thread: recoveryThread,
+        run: recoveryRun,
+        events: [
+          {
+            ...ev(0, "attempt_state_changed", {
+              status: "abandoned",
+              stage: "model_execution_started",
+              code: "WORKER_LOST",
+            }),
+            kind: "attempt_state_changed",
+          },
+        ],
+        prompt: "请核对工作区里已保存的报告，并告诉我结果。",
       },
     ],
   ]);
@@ -209,13 +234,17 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
     if (pathname === "/api/v1/me/history-files")
       return data({ items: [], range: {}, hasOlder: false });
     if (pathname === "/api/v1/threads") {
-      return data({ items: [searchThread, fetchFailThread, fetchOkThread] });
+      return data({ items: [searchThread, fetchFailThread, fetchOkThread, recoveryThread] });
     }
     for (const entry of runsByThread.values()) {
       const base = `/api/v1/threads/${entry.thread.id}`;
+      const run =
+        entry.thread.id === recoveryThread.id && resumed
+          ? { ...entry.run, status: "succeeded" }
+          : entry.run;
       if (pathname === base) return data(entry.thread);
-      if (pathname === `${base}/runs`) return data({ items: [entry.run] });
-      if (pathname === `${base}/runs/${entry.run.id}`) return data(entry.run);
+      if (pathname === `${base}/runs`) return data({ items: [run] });
+      if (pathname === `${base}/runs/${entry.run.id}`) return data(run);
       if (pathname === `${base}/context`) {
         return data({
           items: [
@@ -239,6 +268,21 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
         return data({ attemptId: "att_1", items: entry.events, hasMore: false });
       }
       if (pathname === `${base}/runs/${entry.run.id}/events/stream`) {
+        if (entry.thread.id === recoveryThread.id) {
+          const items = resumed
+            ? [
+                ev(0, "message.delta", { delta: "报告已核对，内容完整。" }),
+                ev(1, "message.completed", { stopReason: "stop" }),
+              ]
+            : entry.events;
+          const attemptId = resumed ? "attempt_replacement" : "attempt_interrupted";
+          const reason = resumed ? "settled" : "renew";
+          if (!resumed) await new Promise((resolve) => setTimeout(resolve, 200));
+          return route.fulfill({
+            contentType: "text/event-stream",
+            body: `event: run-events\ndata: ${JSON.stringify({ run, page: { attemptId, items, hasMore: false } })}\n\nevent: end\ndata: ${JSON.stringify({ reason })}\n\n`,
+          });
+        }
         return route.fulfill({
           contentType: "text/event-stream",
           body: `event: run-events\ndata: ${JSON.stringify({ run: entry.run, page: { attemptId: "att_1", items: entry.events, hasMore: false } })}\n\nevent: end\ndata: {"reason":"settled"}\n\n`,
@@ -278,4 +322,12 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
   await page.getByRole("button", { name: fetchOkThread.title, exact: true }).click();
   await expect(page.locator(".activity-group > summary")).toHaveText("已读取 2 个网页 · 思考完成");
   await saveScreenshot(page, info, "14-user-app-multi-fetch-summary-desktop.png");
+
+  await page.getByRole("button", { name: recoveryThread.title, exact: true }).click();
+  await expect(page.locator(".conversation-header .run-status")).toHaveText("正在恢复");
+  await saveScreenshot(page, info, "15-user-app-recovering.png");
+  resumed = true;
+  await expect(page.locator(".conversation-header .run-status")).toHaveText("已完成");
+  await expect(page.getByText("报告已核对，内容完整。", { exact: true })).toBeVisible();
+  await saveScreenshot(page, info, "16-user-app-recovered.png");
 });

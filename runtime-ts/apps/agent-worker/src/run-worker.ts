@@ -144,16 +144,10 @@ interface ActiveRun {
 export type RunWorkerResult =
   | { readonly outcome: "succeeded" | "waiting" | "failed" | "cancelled" }
   | { readonly outcome: "feature_paused" }
-  | { readonly outcome: "recovery_required"; readonly code: StableWorkerErrorCode }
+  | { readonly outcome: "interrupted"; readonly code: StableWorkerErrorCode }
   | {
       readonly outcome: "ignored";
-      readonly reason:
-        | "busy"
-        | "terminal"
-        | "waiting_for_answer"
-        | "not_found"
-        | "scope_mismatch"
-        | "recovery_required";
+      readonly reason: "busy" | "terminal" | "waiting_for_answer" | "not_found" | "scope_mismatch";
     }
   | { readonly outcome: "retryable"; readonly code: "PERSISTENCE_UNAVAILABLE" }
   | { readonly outcome: "fence_lost" };
@@ -337,16 +331,16 @@ export class RunWorker {
     scope: ExecutionScope,
     claim: Exclude<Awaited<ReturnType<ExecutionPersistencePort["claim"]>>, ClaimedExecution>,
   ): Promise<RunWorkerResult> {
-    if (claim.outcome === "recovery_required") {
+    if (claim.outcome === "expired") {
       // 过期 Attempt 不能继续由普通 claim 重领，但也不能只返回 ignored 让 dispatch
       // 每五秒空转。这里切换到窄恢复命令，只固化“执行已停止”和 Sandbox 清理事实，
       // 不重放模型、工具或猜测业务 succeeded/failed。
       const recovered = await this.dependencies.persistence.recoverExpiredAttempt({
         scope,
-        decision: "require_manual_recovery",
+        decision: "abandon",
       });
       if (recovered === "recovered") {
-        return { outcome: "recovery_required", code: "INTERNAL" };
+        return { outcome: "interrupted", code: "INTERNAL" };
       }
       if (recovered === "unavailable") {
         return { outcome: "retryable", code: "PERSISTENCE_UNAVAILABLE" };
@@ -391,18 +385,18 @@ export class RunWorker {
       idempotencyKey: `${claim.snapshot.attempt.attemptId}/claim/scope-mismatch`,
       fence: claim.fence,
       expectedAttemptVersion: claim.snapshot.attempt.version,
-      nextAttemptStatus: "recovery_required",
+      nextAttemptStatus: "abandoned",
       events: [
         agentEventAt(claim.snapshot.attempt.nextEventSequence, {
           type: "runtime.notice",
           level: "error",
           code: "PROTOCOL",
-          message: terminalFailureMessage("recovery_required", "PROTOCOL"),
+          message: terminalFailureMessage("abandoned", "PROTOCOL"),
           source: "terminal_fallback",
         }),
         rawAttemptEvent(
           claim.snapshot.attempt.nextEventSequence + 1,
-          "recovery_required",
+          "abandoned",
           "claimed",
           "PROTOCOL",
         ),
@@ -526,7 +520,7 @@ export class RunWorker {
     try {
       assertControlledRolloutProjection(snapshot.rolloutProjection);
     } catch {
-      return await this.requireRecovery(context, "EVENT_REJECTED", []);
+      return await this.interruptAttempt(context, "EVENT_REJECTED", []);
     }
     let directAttachmentPaths: readonly string[];
     try {
@@ -535,7 +529,7 @@ export class RunWorker {
         snapshot.answer === undefined ? (snapshot.attachments ?? []) : [],
       );
     } catch {
-      return await this.requireRecovery(context, "PROTOCOL", []);
+      return await this.interruptAttempt(context, "PROTOCOL", []);
     }
     const sandboxes = new RunSandboxPreparation<RunWorkerResult>({
       context,
@@ -797,10 +791,10 @@ export class RunWorker {
       closeEventAcceptance(context);
       context.externalToolRecovery = this.applyMutation(context, () => ({
         idempotencyKey: `${context.attemptId}/recovery/EXTERNAL_TOOL_RESULT_UNKNOWN`,
-        nextAttemptStatus: "recovery_required",
+        nextAttemptStatus: "abandoned",
         events: terminalFailureEvents(
           context,
-          "recovery_required",
+          "abandoned",
           context.actualCommittedStage,
           "EXTERNAL_TOOL_RESULT_UNKNOWN",
           false,
@@ -1009,7 +1003,7 @@ export class RunWorker {
         context.modelStopReason = turn.committedStopReason;
         context.modelCompleted = turn.committedStopReason === "stop";
       }
-      if (turn.kind === "recovery_required" && turn.code === "EXTERNAL_TOOL_RESULT_UNKNOWN")
+      if (turn.kind === "interrupted" && turn.code === "EXTERNAL_TOOL_RESULT_UNKNOWN")
         await this.#requireExternalToolReconciliation(run);
       await run.events.drained;
       if (context.abortPromise) await context.abortPromise;
@@ -1108,7 +1102,7 @@ export class RunWorker {
         cancellation,
       );
     }
-    if (turn.kind === "recovery_required") {
+    if (turn.kind === "interrupted") {
       return await this.recoverWithCleanup(context, sandbox, turn.code, cancellation);
     }
     if (context.agentFailure) {
@@ -1172,7 +1166,7 @@ export class RunWorker {
     return { kind: "none" };
   }
 
-  /** 有 Sandbox 时校验并固化 Workspace 候选 Revision；校验失败只能进入人工恢复。 */
+  /** 有 Sandbox 时校验并固化 Workspace 候选 Revision；校验失败时保留上次已提交版本。 */
   async #verifyWorkspace(
     run: ActiveRun,
   ): Promise<
@@ -1361,7 +1355,7 @@ export class RunWorker {
         return await this.finalizeWithoutRevision(context, "failed", context.agentFailure);
       }
       return sandbox === undefined
-        ? await this.requireRecovery(context, context.agentFailure, [])
+        ? await this.interruptAttempt(context, context.agentFailure, [])
         : await this.recoverWithCleanup(context, sandbox, context.agentFailure, cancellation);
     }
     if (pinnedModelUnavailable) {
@@ -1371,7 +1365,7 @@ export class RunWorker {
     }
     return sandbox
       ? await this.recoverWithCleanup(context, sandbox, "INTERNAL", cancellation)
-      : await this.requireRecovery(context, "INTERNAL", []);
+      : await this.interruptAttempt(context, "INTERNAL", []);
   }
 
   private async recordWorkspaceMaterialization(
@@ -2025,14 +2019,14 @@ export class RunWorker {
       if (disposition === "pause") {
         return {
           outcome: "recovery",
-          result: await this.requireRecovery(context, "PROTOCOL", []),
+          result: await this.interruptAttempt(context, "PROTOCOL", []),
         };
       }
       const lifecycle = this.dependencies.threadSandboxes;
       if (lifecycle === undefined) {
         return {
           outcome: "recovery",
-          result: await this.requireRecovery(context, primaryFailureCode ?? "SANDBOX_FAILED", []),
+          result: await this.interruptAttempt(context, primaryFailureCode ?? "SANDBOX_FAILED", []),
         };
       }
       const settled = await lifecycle.terminate({
@@ -2045,7 +2039,7 @@ export class RunWorker {
       if (settled === "settled") return { outcome: "settled" };
       return {
         outcome: "recovery",
-        result: await this.requireRecovery(
+        result: await this.interruptAttempt(
           context,
           primaryFailureCode ?? (settled === "unknown" ? "SANDBOX_UNKNOWN" : "SANDBOX_FAILED"),
           [],
@@ -2083,7 +2077,7 @@ export class RunWorker {
       if (settlement.outcome === "unknown") {
         return {
           outcome: "recovery",
-          result: await this.requireRecovery(context, primaryFailureCode ?? "SANDBOX_UNKNOWN", [
+          result: await this.interruptAttempt(context, primaryFailureCode ?? "SANDBOX_UNKNOWN", [
             cleanupUnknownOutbox(context, settlement.event, sandbox, disposition),
           ]),
         };
@@ -2101,7 +2095,7 @@ export class RunWorker {
       // started 不能回退为 pending；保留 Saga checkpoint 交给恢复协调器处理。
       return {
         outcome: "recovery",
-        result: await this.requireRecovery(context, primaryFailureCode ?? "SANDBOX_FAILED", []),
+        result: await this.interruptAttempt(context, primaryFailureCode ?? "SANDBOX_FAILED", []),
       };
     }
   }
@@ -2159,7 +2153,7 @@ export class RunWorker {
     }
     const stopped = await this.stopPoint(context, cancellation);
     if (stopped) return await this.finishStopped(context, stopped);
-    return await this.requireRecovery(context, code, []);
+    return await this.interruptAttempt(context, code, []);
   }
 
   private async finalizeWithCleanup(
@@ -2243,7 +2237,7 @@ export class RunWorker {
         "FEATURE_POLICY_CHANGED",
       ].includes(code)
     ) {
-      return this.requireRecovery(context, code, deferredCleanupOutbox, true);
+      return this.interruptAttempt(context, code, deferredCleanupOutbox, true);
     }
     code = context.finalReplyCode && runStatus === "failed" ? context.finalReplyCode : code;
     let append = terminalContextAppend(context, runStatus, undefined, code);
@@ -2327,7 +2321,7 @@ export class RunWorker {
     if (context.externalToolRecovery !== undefined) {
       const persisted = await context.externalToolRecovery;
       return isApplied(persisted)
-        ? { outcome: "recovery_required", code: "EXTERNAL_TOOL_RESULT_UNKNOWN" }
+        ? { outcome: "interrupted", code: "EXTERNAL_TOOL_RESULT_UNKNOWN" }
         : this.handleMutationFailure(persisted);
     }
     if (
@@ -2373,7 +2367,7 @@ export class RunWorker {
       const outbox = recoveryCleanupOutbox(context, sandbox);
       // 一次性 Sandbox 在 create 返回前没有可证明的远端标识，不能重投原 Run。
       if (context.sandboxPreparation !== undefined) {
-        return await this.requireRecovery(context, "FEATURE_POLICY_CHANGED", outbox);
+        return await this.interruptAttempt(context, "FEATURE_POLICY_CHANGED", outbox);
       }
       const paused = await this.applyMutation(context, {
         idempotencyKey: `${context.attemptId}/feature-pause`,
@@ -2393,24 +2387,24 @@ export class RunWorker {
       if (isApplied(paused)) return { outcome: "feature_paused" };
       if (paused.outcome !== "feature_pause_unsafe")
         return await this.handleMutationFailure(paused);
-      return await this.requireRecovery(context, "FEATURE_POLICY_CHANGED", outbox);
+      return await this.interruptAttempt(context, "FEATURE_POLICY_CHANGED", outbox);
     }
     if (stopped === "shutdown") {
-      return await this.requireRecovery(
+      return await this.interruptAttempt(
         context,
         "WORKER_SHUTDOWN",
         recoveryCleanupOutbox(context, sandbox),
       );
     }
     if (stopped === "fence_lost" || stopped === "scope_mismatch") return { outcome: "fence_lost" };
-    return await this.requireRecovery(
+    return await this.interruptAttempt(
       context,
       "PERSISTENCE_UNAVAILABLE",
       recoveryCleanupOutbox(context, sandbox),
     );
   }
 
-  private async requireRecovery(
+  private async interruptAttempt(
     context: ExecutionContext,
     code: StableWorkerErrorCode,
     outbox: readonly RuntimeOutboxV1[],
@@ -2422,10 +2416,10 @@ export class RunWorker {
       idempotencyKey: requestFinalReply
         ? `${context.attemptId}/request-final-reply`
         : `${context.attemptId}/recovery/${code}`,
-      nextAttemptStatus: "recovery_required",
+      nextAttemptStatus: "abandoned",
       events: terminalFailureEvents(
         context,
-        "recovery_required",
+        "abandoned",
         context.actualCommittedStage,
         code,
         false,
@@ -2438,7 +2432,7 @@ export class RunWorker {
       // 错误正文可能包含 SQL、请求或凭据片段；只记录可关联的稳定运行标识与执行阶段。
       console.warn(
         JSON.stringify({
-          event: "run.recovery_required",
+          event: "run.interrupted",
           code,
           tenantId: context.scope.tenantId,
           threadId: context.scope.threadId,
@@ -2448,15 +2442,15 @@ export class RunWorker {
         }),
       );
     }
-    return { outcome: "recovery_required", code };
+    return { outcome: "interrupted", code };
   }
 
   private async handleMutationFailure(result: RuntimeMutationResult): Promise<RunWorkerResult> {
     if (result.outcome === "idempotency_conflict") {
-      return { outcome: "recovery_required", code: "IDEMPOTENCY_CONFLICT" };
+      return { outcome: "interrupted", code: "IDEMPOTENCY_CONFLICT" };
     }
     if (result.outcome === "protocol_invalid") {
-      return { outcome: "recovery_required", code: "PROTOCOL" };
+      return { outcome: "interrupted", code: "PROTOCOL" };
     }
     if (
       result.outcome === "fence_lost" ||

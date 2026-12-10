@@ -360,6 +360,7 @@ export function ChatWidget({
       let recovering = false;
       let backoff = 1000;
       do {
+        recovering = false;
         try {
           for await (const event of clientTools.stream(client, activeThreadId, run.id, {
             signal: runController.signal,
@@ -369,7 +370,6 @@ export function ChatWidget({
             if (event.event !== "run-events") continue;
             if (event.data.page.items.length && event.id !== cursor) backoff = 1000;
             cursor = event.id ?? cursor;
-            recovering = event.data.run.executionStatus === "recovery_required";
             if (attempt !== event.data.page.attemptId) {
               replacing = attempt !== undefined;
               previousEnded = false;

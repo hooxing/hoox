@@ -124,7 +124,7 @@ export function projectTrajectory(input: readonly ObservedRuntimeEvent[]): Traje
     if (event.kind === "attempt_state_changed") {
       const failed =
         event.payload.code !== undefined ||
-        ["failed", "cancelled", "abandoned", "recovery_required"].includes(event.payload.status);
+        ["failed", "cancelled", "abandoned"].includes(event.payload.status);
       if (failed) errors += 1;
       records.push({
         id: `state-${event.sequence}`,

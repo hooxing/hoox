@@ -343,14 +343,14 @@ export function createExternalToolAgentTool(
 ): AgentTool<TSchema, unknown> {
   const tool = validateExternalToolVersion(version);
   const parameters = externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>);
-  let recoveryRequired = false;
+  let resultUnknown = false;
   return {
     name: tool.modelToolName,
     label: tool.modelToolName,
     description: tool.description,
     parameters,
     execute: async (callId: string, rawArgs: unknown, signal?: AbortSignal) => {
-      if (recoveryRequired) throw new Error("EXTERNAL_TOOL_RECOVERY_REQUIRED");
+      if (resultUnknown) throw new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
       const receipt = (outcome: "succeeded" | "failed") =>
         encodeControlledToolReceipt(tool.modelToolName, outcome);
       if (!validateExternalToolArguments(tool, rawArgs)) {
@@ -462,7 +462,7 @@ export function createExternalToolAgentTool(
         return result;
       } catch (error) {
         if (error instanceof ExternalToolTransportError) return failed(error.safeCode);
-        recoveryRequired = true;
+        resultUnknown = true;
         try {
           await ports.requireRecovery({ callId, code: "EXTERNAL_TOOL_RESULT_UNKNOWN" });
         } catch {

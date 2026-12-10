@@ -4538,7 +4538,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         };
       });
       if (boundary === "model_start") {
-        expect(recovered.attempt).toEqual({ status: "recovery_required" });
+        expect(recovered.attempt).toEqual({ status: "abandoned" });
         expect(recovered.queue).toEqual([
           { run_id: firstRun.id, state: "active" },
           { run_id: secondRun.id, state: "queued" },
@@ -6730,7 +6730,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       try {
         await expect(worker.execute(dispatch.scope as ExecutionScope)).resolves.toEqual(
           steer
-            ? { outcome: "recovery_required", code: "FEATURE_POLICY_CHANGED" }
+            ? { outcome: "interrupted", code: "FEATURE_POLICY_CHANGED" }
             : { outcome: "succeeded" },
         );
         expect(prompt).toHaveBeenCalledOnce();
@@ -6919,7 +6919,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
   });
 
   it.each(["before-input", "after-input"] as const)(
-    "用户端改绑（%s）只结束旧 recovery_required Run，不改写 Attempt 或再次领取",
+    "用户端改绑（%s）只结束旧 执行已中断的 Run，不改写 Attempt 或再次领取",
     async (order) => {
       const label = `${order}-${suffix}`;
       const f = await serialQueueFixture(`recovery-handoff-${label}`, 300_000);
@@ -6983,7 +6983,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
               idempotencyKey: "budget-receipt-unknown",
               fence: claimed.fence,
               expectedAttemptVersion: 0,
-              nextAttemptStatus: "recovery_required",
+              nextAttemptStatus: "abandoned",
               releaseFences: true,
               events: [],
               outbox: [],
@@ -6991,14 +6991,14 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           ),
         ).resolves.toMatchObject({
           outcome: "applied",
-          attempt: { status: "recovery_required" },
+          attempt: { status: "abandoned" },
           run: { status: order === "before-input" ? "running" : "cancelled" },
         });
       if (order === "before-input") {
         await parkOldRun();
         await expect(
           persistence.claim({ scope, workerId: "office-budget-retry", leaseDurationMs: 30_000 }),
-        ).resolves.toEqual({ outcome: "recovery_required" });
+        ).resolves.toEqual({ outcome: "expired" });
       }
       const newRun = createRun({
         id: runId(`new-recovery-${label}`),
@@ -7044,7 +7044,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           scope.runId,
         ]),
       );
-      expect(evidence.rows).toEqual([{ status: "recovery_required" }]);
+      expect(evidence.rows).toEqual([{ status: "abandoned" }]);
       const [successor] = await runDispatchOutbox.claim({
         tenantId: scope.tenantId,
         dispatcherId: "office-budget-current",
@@ -9232,7 +9232,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         idempotencyKey: `${claimed.snapshot.attempt.attemptId}/acquire-unknown`,
         fence: claimed.fence,
         expectedAttemptVersion: 0,
-        nextAttemptStatus: "recovery_required",
+        nextAttemptStatus: "abandoned",
         events: [],
         outbox: [
           {
@@ -9254,7 +9254,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
     expect(persisted).toMatchObject({
       outcome: "applied",
-      attempt: { status: "recovery_required" },
+      attempt: { status: "abandoned" },
       receipt: { outbox: [{ kind: "sandbox_lifecycle_unknown", state: "unknown" }] },
     });
     const fact = await withTenantTransaction(
@@ -9982,7 +9982,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
     await expect(
       persistence.claim({ scope: f.scope, workerId: "other-worker", leaseDurationMs: 30_000 }),
-    ).resolves.toEqual({ outcome: "recovery_required" });
+    ).resolves.toEqual({ outcome: "expired" });
     await expect(
       persistence.recoverExpiredAttempt({ scope: f.scope, decision: "safe_fail" }),
     ).resolves.toBe("recovered");
@@ -10074,7 +10074,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     );
     expect(unsafeState).toEqual({
       run_status: "running",
-      attempt_status: "recovery_required",
+      attempt_status: "abandoned",
     });
     await expect(
       repositories.runs.get(
@@ -10083,7 +10083,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ),
     ).resolves.toMatchObject({
       entity: { status: "running" },
-      executionStatus: "recovery_required",
     });
   });
 
@@ -10203,17 +10202,17 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         workerId: "expired-finalizing-late-worker",
         leaseDurationMs: 30_000,
       }),
-    ).resolves.toEqual({ outcome: "recovery_required" });
+    ).resolves.toEqual({ outcome: "expired" });
     await expect(
       sandboxPersistence.recoverExpiredAttempt({
         scope: claimed.fence.scope,
-        decision: "require_manual_recovery",
+        decision: "abandon",
       }),
     ).resolves.toBe("recovered");
     await expect(
       sandboxPersistence.recoverExpiredAttempt({
         scope: claimed.fence.scope,
-        decision: "require_manual_recovery",
+        decision: "abandon",
       }),
     ).resolves.toBe("recovered");
 
@@ -10252,7 +10251,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       { readOnly: true },
     );
     expect(recovered).toEqual({
-      attempt: { status: "recovery_required" },
+      attempt: { status: "abandoned" },
       session: { state: "unknown" },
       lease: { released: true },
       effects: [{ state: "pending", effect_kind: "terminate" }],

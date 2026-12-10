@@ -16,7 +16,7 @@ import type { ExecutionContext } from "./run-worker-context.js";
 
 export function terminalFailureEvents(
   context: ExecutionContext,
-  status: "failed" | "cancelled" | "recovery_required",
+  status: "failed" | "cancelled" | "abandoned",
   stage: ExecutionStage,
   code: StableWorkerErrorCode,
   responseAlreadyProvided: boolean,
@@ -35,7 +35,7 @@ export function terminalFailureEvents(
 }
 
 export function terminalFailureMessage(
-  status: "failed" | "cancelled" | "recovery_required" | "waiting" | "succeeded",
+  status: "failed" | "cancelled" | "abandoned" | "waiting" | "succeeded",
   code: StableWorkerErrorCode,
 ): string {
   if (status === "cancelled" || code === "CANCELLED") {

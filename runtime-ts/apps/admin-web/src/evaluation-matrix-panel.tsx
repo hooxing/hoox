@@ -218,11 +218,7 @@ export function EvaluationMatrixPanel({
         return {
           value: item.batchId,
           label: `${agentName} · ${revisionLabel} · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
-          title: formatRevisionTooltip({
-            revisionId: item.target.revisionId,
-            info,
-            batchId: item.batchId,
-          }),
+          title: formatRevisionTooltip(info),
         };
       }),
     [allBatches, agentNameById, revisionMap],
@@ -244,11 +240,7 @@ export function EvaluationMatrixPanel({
         return {
           value: col.batchId,
           label: `${agentName} · ${revisionLabel}`,
-          title: formatRevisionTooltip({
-            revisionId: col.target.revisionId,
-            info,
-            batchId: col.batchId,
-          }),
+          title: formatRevisionTooltip(info),
         };
       }),
     [columns, agentNameById, revisionMap],

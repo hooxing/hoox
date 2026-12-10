@@ -109,6 +109,12 @@ export type AgentMetricsQueryDto = Static<typeof AgentMetricsQueryDtoSchema>;
 export const AgentMetricsRowDtoSchema = Type.Object(
   {
     windowStart: IsoTimestampSchema,
+    agentName: Type.Optional(Type.String()),
+    revisionLabel: Type.Optional(Type.String()),
+    revisionNumber: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])),
+    versionNotes: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    tenantName: Type.Optional(Type.String()),
+    originLabel: Type.Optional(Type.String()),
     agentDefinitionId: Type.Union([IdSchema, Type.Null()]),
     agentRevisionId: Type.Union([IdSchema, Type.Null()]),
     tenantId: IdSchema,

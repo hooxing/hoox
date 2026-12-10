@@ -471,13 +471,14 @@
 }
 
 .platform-content {
+  --content-max: 100%;
   min-width: 0;
   padding: 28px var(--space-8) 64px;
 }
 
 .platform-content:has(.agent-page-wide, .models-stage) {
   width: 100%;
-  max-width: var(--content-max);
+  max-width: none;
 }
 
 /* ── 权限检查、未登录与首次初始化页面 ── */

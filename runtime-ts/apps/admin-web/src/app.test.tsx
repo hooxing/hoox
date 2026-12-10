@@ -167,9 +167,11 @@ describe("技能发布管理界面", () => {
     for (let i = 0; i < 2; i++) {
       expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#336699");
       expect(document.documentElement.style.getPropertyValue("--color-on-primary")).toBe("#ffffff");
-      await act(async () =>
-        host.querySelector<HTMLButtonElement>(".platform-theme-toggle")?.click(),
-      );
+      await act(async () => {
+        const menu = host.querySelector<HTMLSelectElement>(".platform-theme-toggle")!;
+        menu.value = i ? "light" : "dark";
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
+      });
     }
     expect(document.documentElement.style.getPropertyValue("--action-primary")).toBe("#336699");
   });
@@ -179,18 +181,16 @@ describe("技能发布管理界面", () => {
     const container = mount(apiFixture(submission()));
     await settle();
 
-    const toggle = container.querySelector<HTMLButtonElement>(".platform-theme-toggle");
-    expect(toggle?.textContent?.trim()).toBe("深色");
-    expect(document.documentElement.dataset.theme).toBe("light");
-
-    await act(async () => toggle?.click());
-    expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(localStorage.getItem("hoox.admin-theme.v1")).toBe("dark");
-    expect(toggle?.textContent?.trim()).toBe("浅色");
-
-    await act(async () => toggle?.click());
-    expect(document.documentElement.dataset.theme).toBe("light");
-    expect(localStorage.getItem("hoox.admin-theme.v1")).toBe("light");
+    const menu = container.querySelector<HTMLSelectElement>(".platform-theme-toggle")!;
+    expect(menu.value).toBe("system");
+    for (const preference of ["dark", "light", "system"]) {
+      await act(async () => {
+        menu.value = preference;
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(localStorage.getItem("hoox.admin-theme.v1")).toBe(preference);
+      expect(document.documentElement.dataset.theme).toBe(preference === "dark" ? "dark" : "light");
+    }
   });
 
   it("真实后台缺少 Hoox 会话时展示管理员登录入口（不指向已可能 404 的根路径）", () => {

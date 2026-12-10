@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./testing/track-query-clients.js";
+import "./testing/admin-component.js";
 
 import type {
   MemoryProviderRevisionDto,
@@ -1303,9 +1304,12 @@ describe("统一平台管理导航", () => {
     expect(metricForm?.querySelector('button[type="submit"]')?.textContent).toContain("应用筛选");
     if (metricForm === null) throw new Error("Agent 指标筛选表单缺失");
     const metricInputs = metricForm.querySelectorAll<HTMLInputElement>("input");
-    vi.mocked(api.agentMetrics).mockResolvedValue([
+    const metricRows = [
       {
         windowStart: "2026-11-19T00:00:00.000Z",
+        agentName: "出行助手",
+        revisionLabel: "第 3 版 · 增加预报",
+        tenantName: "林晓的个人空间",
         agentDefinitionId: "agent_alpha",
         agentRevisionId: "revision_alpha",
         tenantId: "tenant_alpha",
@@ -1323,7 +1327,7 @@ describe("统一平台管理导航", () => {
         feedbackUpRate: 0.5,
         feedbackDownRate: 0.5,
         toolFailureRate: null,
-        latencyP50Ms: 100,
+        latencyP50Ms: 396965,
         latencyP90Ms: 100,
         latencyP99Ms: 100,
         averageModelRounds: 1,
@@ -1334,22 +1338,40 @@ describe("统一平台管理导航", () => {
         cacheReadTokens: 0,
         cost: 0,
       },
-    ]);
+    ];
+    vi.mocked(api.agentMetrics).mockResolvedValue(metricRows);
+    act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await settle();
+    expect(metricForm.parentElement?.textContent).toContain("6 分 37 秒");
+    for (const [label, name] of [
+      ["Agent", "出行助手"],
+      ["版本", "第 3 版 · 增加预报"],
+      ["空间", "林晓的个人空间"],
+    ]) {
+      const input = metricForm.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      if (!input || !name) throw new Error("缺少指标搜索框");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+          input,
+          name,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await settle();
+      const option = [...document.querySelectorAll<HTMLElement>(".ant-select-item-option")].find(
+        (item) => item.textContent === name,
+      );
+      if (!option) throw new Error("没有匹配名称的选项");
+      act(() => option.click());
+      await settle();
+    }
     act(() => {
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setValue?.call(metricInputs[2], "agent_alpha");
-      const agentInput = metricInputs[2];
-      if (agentInput === undefined) throw new Error("Agent 筛选输入框缺失");
-      agentInput.dispatchEvent(new Event("input", { bubbles: true }));
-      setValue?.call(metricInputs[4], "tenant_alpha");
-      const tenantInput = metricInputs[4];
-      if (tenantInput === undefined) throw new Error("Tenant 筛选输入框缺失");
-      tenantInput.dispatchEvent(new Event("input", { bubbles: true }));
       const fromInput = metricInputs[0];
       if (fromInput === undefined) throw new Error("开始时间输入框缺失");
       setValue?.call(fromInput, "2026-11-19T00:30");
       fromInput.dispatchEvent(new Event("change", { bubbles: true }));
-      const source = metricForm.querySelector("select");
+      const source = metricForm.querySelector<HTMLSelectElement>('select[aria-label="来源"]');
       if (source === null) throw new Error("来源筛选缺失");
       source.value = "evaluation";
       source.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1360,12 +1382,23 @@ describe("统一平台管理导航", () => {
       expect.objectContaining({
         from: new Date("2026-11-19T00:30").toISOString(),
         agentDefinitionId: "agent_alpha",
+        agentRevisionId: "revision_alpha",
         tenantId: "tenant_alpha",
         origin: "evaluation",
       }),
     );
+    const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle")!;
+    act(() => rowToggle.click());
+    expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(rowToggle.querySelector('[title="agent_alpha"]')?.textContent).toBe("出行助手");
+    expect(rowToggle.querySelector('[title="revision_alpha"]')?.textContent).toContain(
+      "第 3 版 · 增加预报",
+    );
+    expect(container.querySelector('.metric-row-details [title="tenant_alpha"]')?.textContent).toBe(
+      "林晓的个人空间",
+    );
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
-      '.platform-agent-metrics a[href^="/runs?"]',
+      '.platform-agent-metrics a[href*="/runs?"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
     const runBrowserQuery = new URLSearchParams(runBrowserLink.search);

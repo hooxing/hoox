@@ -1,3 +1,4 @@
+import { Select } from "antd";
 import { PlatformDate } from "./platform-page.js";
 import type {
   AgentMetricsQueryDto,
@@ -8,7 +9,7 @@ import type {
 } from "@hoox/protocol";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
-import { isoToLocalInput, localInputToIso } from "./run-explorer.js";
+import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
 
 function formatDate(value: string | undefined): string {
   if (value === undefined) return "尚无活动";
@@ -277,6 +278,140 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
   );
 }
 
+type MetricRow = AgentMetricsRowDto & {
+  agentName?: string | null;
+  revisionNumber?: number | null;
+  revisionLabel?: string;
+  versionNotes?: string | null;
+  tenantName?: string | null;
+  originLabel?: string;
+};
+
+const metricFilters = [
+  ["agentDefinitionId", "Agent"],
+  ["agentRevisionId", "版本"],
+  ["tenantId", "空间"],
+] as const;
+
+function metricLabel(row: MetricRow, key: (typeof metricFilters)[number][0]) {
+  if (key === "agentDefinitionId") return row.agentName || "未记录 Agent 名称";
+  if (key === "tenantId") return row.tenantName || "未记录空间名称";
+  if (row.revisionLabel) return row.revisionLabel;
+  return row.revisionNumber != null ? `第 ${row.revisionNumber} 版` : "未记录版本";
+}
+
+function metricOptions(
+  rows: readonly MetricRow[],
+  key: (typeof metricFilters)[number][0],
+  agentId: string,
+) {
+  const choices = new Map<string, { value: string; label: string; title: string }>();
+  for (const row of rows) {
+    const id = row[key];
+    if (!id || choices.has(id)) continue;
+    if (key === "agentRevisionId" && agentId && row.agentDefinitionId !== agentId) continue;
+    const name = metricLabel(row, key);
+    const label =
+      key === "agentRevisionId" && !agentId
+        ? `${metricLabel(row, "agentDefinitionId")} · ${name}`
+        : name;
+    choices.set(id, { value: id, label, title: id });
+  }
+  return [...choices.values()];
+}
+
+function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <tr>
+        <td>
+          <button
+            type="button"
+            className="metric-row-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+            <span>
+              <strong title={item.agentDefinitionId ?? undefined}>
+                {metricLabel(item, "agentDefinitionId")}
+              </strong>
+              <small title={item.agentRevisionId ?? undefined}>
+                <span>{metricLabel(item, "agentRevisionId")}</span> ·{" "}
+                <time dateTime={item.windowStart}>
+                  {new Date(item.windowStart).toLocaleString("zh-CN", {
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </time>
+              </small>
+            </span>
+          </button>
+        </td>
+        <td>{item.runCount}</td>
+        <td>{formatRate(item.successRate)}</td>
+        <td>{formatDuration(item.latencyP50Ms ?? undefined)}</td>
+        <td>
+          {item.cost === null ? "未配置单价" : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
+        </td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={5}>
+            <dl className="metric-row-details">
+              {[
+                ["统计时间", formatDate(item.windowStart)],
+                ["空间", metricLabel(item, "tenantId")],
+                [
+                  "来源",
+                  item.originLabel ??
+                    { normal: "工作台", api: "API", evaluation: "评测", playground: "Playground" }[
+                      item.origin
+                    ] ??
+                    item.origin,
+                ],
+
+                [
+                  "失败率 / 结果未知率",
+                  [item.failureRate, item.resultUnknownRate].map(formatRate).join(" / "),
+                ],
+                ["工具失败率", formatRate(item.toolFailureRate)],
+                [
+                  "点赞 / 点踩",
+                  `${item.feedbackUpCount}（${formatRate(item.feedbackUpRate)}） / ${item.feedbackDownCount}（${formatRate(item.feedbackDownRate)}）`,
+                ],
+                [
+                  "耗时 P90 / P99",
+                  [item.latencyP90Ms, item.latencyP99Ms]
+                    .map((value) => formatDuration(value ?? undefined))
+                    .join(" / "),
+                ],
+                ["平均轮次", formatThroughput(item.averageModelRounds)],
+                [
+                  "Token（输入 / 输出 / 缓存）",
+                  [item.inputTokens, item.outputTokens, item.cacheReadTokens]
+                    .map((v) => v.toLocaleString())
+                    .join(" / "),
+                ],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd title={label === "空间" ? item.tenantId : undefined}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <a href={href}>查看运行</a>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
   const initialTo = new Date();
   const initialFrom = new Date(initialTo.valueOf() - 30 * 86_400_000);
@@ -294,6 +429,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   });
   const [appliedQuery, setAppliedQuery] = useState<AgentMetricsQueryDto>(initialQuery);
   const [items, setItems] = useState<readonly AgentMetricsRowDto[]>([]);
+  const [options, setOptions] = useState<readonly MetricRow[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const requestSequence = useRef(0);
@@ -304,7 +440,11 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       setError(undefined);
       try {
         const result = await api.agentMetrics(query);
-        if (requestSequence.current === sequence) setItems(result);
+        if (requestSequence.current === sequence) {
+          setItems(result);
+          if (!query.agentDefinitionId && !query.agentRevisionId && !query.tenantId)
+            setOptions(result);
+        }
       } catch {
         if (requestSequence.current === sequence)
           setError("指标读取失败，请缩短时间范围或增加筛选条件后重试。");
@@ -326,7 +466,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     return entries.map(([date, count]) => ({
       date,
       count,
-      height: Math.max(4, (count / maximum) * 100),
+      height: (count / maximum) * 100,
     }));
   }, [items]);
   const hasUnappliedFilters =
@@ -368,7 +508,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     if (item.agentRevisionId) params.set("agentRevisionId", item.agentRevisionId);
     if (item.tenantId) params.set("tenantId", item.tenantId);
     params.set("origin", item.origin);
-    return `/runs?${params.toString()}`;
+    return `${import.meta.env.BASE_URL}runs?${params.toString()}`;
   };
   return (
     <div className="operations-dashboard platform-agent-metrics">
@@ -399,37 +539,38 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             onChange={(event) => setFilters({ ...filters, to: event.target.value })}
           />
         </label>
-        <label>
-          Agent ID
-          <input
-            value={filters.agentDefinitionId}
-            onChange={(event) => setFilters({ ...filters, agentDefinitionId: event.target.value })}
-          />
-        </label>
-        <label>
-          版本 ID
-          <input
-            value={filters.agentRevisionId}
-            onChange={(event) => setFilters({ ...filters, agentRevisionId: event.target.value })}
-          />
-        </label>
-        <label>
-          空间 ID
-          <input
-            value={filters.tenantId}
-            onChange={(event) => setFilters({ ...filters, tenantId: event.target.value })}
-          />
-        </label>
+        {metricFilters.map(([key, label]) => (
+          <label key={key} htmlFor={`metrics-${key}`}>
+            {label}
+            <Select
+              id={`metrics-${key}`}
+              aria-label={label}
+              allowClear
+              showSearch={{ optionFilterProp: "label" }}
+              placeholder={`全部${label}`}
+              value={filters[key] || null}
+              onChange={(id: string | undefined) =>
+                setFilters({
+                  ...filters,
+                  [key]: id ?? "",
+                  ...(key === "agentDefinitionId" ? { agentRevisionId: "" } : {}),
+                })
+              }
+              options={metricOptions(options, key, filters.agentDefinitionId)}
+            />
+          </label>
+        ))}
         <label>
           来源
           <select
+            aria-label="来源"
             value={filters.origin}
             onChange={(event) =>
               setFilters({ ...filters, origin: event.target.value as typeof filters.origin })
             }
           >
             <option value="">业务来源（默认排除 Playground、评测）</option>
-            <option value="normal">正常</option>
+            <option value="normal">工作台</option>
             <option value="api">API</option>
             <option value="playground">Playground</option>
             <option value="evaluation">评测</option>
@@ -455,15 +596,31 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             <h3>运行趋势</h3>
           </div>
         </div>
-        <div className="platform-metric-trend" role="img" aria-label="每小时运行数趋势">
-          {trend.map((point) => (
-            <span
-              key={point.date}
-              title={`${formatDate(point.date)} · ${point.count} 次运行`}
-              style={{ height: `${point.height}%` }}
-            />
-          ))}
-        </div>
+        {trend.length ? (
+          <figure className="metric-chart" aria-label="每小时运行次数">
+            <div className="metric-axis">
+              <span>{Math.max(...trend.map((p) => p.count))} 次</span>
+              <span>0</span>
+            </div>
+            <div className="platform-metric-trend">
+              {trend.map((point) => (
+                <span
+                  key={point.date}
+                  title={`${formatDate(point.date)} · ${point.count} 次运行`}
+                  style={{ height: `${point.height}%` }}
+                />
+              ))}
+            </div>
+            <figcaption>
+              <span>{formatDate(trend[0]?.date)}</span>
+              {trend.length > 1 && <span>{formatDate(trend.at(-1)?.date)}</span>}
+            </figcaption>
+          </figure>
+        ) : (
+          <p className="empty-state">
+            {busy ? "正在读取…" : error ? "暂无可显示的趋势" : "这段时间没有运行记录"}
+          </p>
+        )}
       </section>
       <section className="metric-section">
         <div className="metric-section-heading">
@@ -479,70 +636,35 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           <table className="admin-table">
             <thead>
               <tr>
-                <th>时间</th>
                 <th>Agent / 版本</th>
-                <th>空间 / 来源</th>
-                <th>运行</th>
-                <th>成功 / 失败 / 未知</th>
-                <th>工具失败率</th>
-                <th>点赞率 / 点踩率</th>
-                <th>P50 / P90 / P99</th>
-                <th>平均轮次</th>
-                <th>Token（输入/输出/缓存）</th>
+                <th>运行次数</th>
+                <th>成功率</th>
+                <th>耗时 P50</th>
                 <th>成本</th>
-                <th>运行记录</th>
               </tr>
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr
-                  key={`${item.windowStart}:${item.agentDefinitionId}:${item.agentRevisionId}:${item.tenantId}:${item.origin}:${item.currency}`}
-                >
-                  <td>
-                    <PlatformDate value={item.windowStart} />
-                  </td>
-                  <td>
-                    {item.agentDefinitionId ?? "—"}
-                    <br />
-                    {item.agentRevisionId ?? "—"}
-                  </td>
-                  <td>
-                    {item.tenantId}
-                    <br />
-                    {item.origin}
-                  </td>
-                  <td>{item.runCount}</td>
-                  <td>
-                    {formatRate(item.successRate)} / {formatRate(item.failureRate)} /{" "}
-                    {formatRate(item.resultUnknownRate)}
-                  </td>
-                  <td>{formatRate(item.toolFailureRate)}</td>
-                  <td>
-                    {formatRate(item.feedbackUpRate)} / {formatRate(item.feedbackDownRate)}
-                    <br />
-                    {item.feedbackUpCount} 赞 / {item.feedbackDownCount} 踩
-                  </td>
-                  <td>
-                    {[item.latencyP50Ms, item.latencyP90Ms, item.latencyP99Ms]
-                      .map((value) => (value === null ? "—" : `${Math.round(value)}ms`))
-                      .join(" / ")}
-                  </td>
-                  <td>{formatThroughput(item.averageModelRounds)}</td>
-                  <td>
-                    {[item.inputTokens, item.outputTokens, item.cacheReadTokens]
-                      .map((value) => Math.round(value).toLocaleString("zh-CN"))
-                      .join(" / ")}
-                  </td>
-                  <td>
-                    {item.cost === null
-                      ? "未配置单价"
-                      : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
-                  </td>
-                  <td>
-                    <a href={runLink(item)}>查看运行</a>
+                <MetricDetailRow
+                  key={JSON.stringify([
+                    item.windowStart,
+                    item.agentDefinitionId,
+                    item.agentRevisionId,
+                    item.tenantId,
+                    item.origin,
+                    item.currency,
+                  ])}
+                  item={item}
+                  href={runLink(item)}
+                />
+              ))}
+              {!items.length && (
+                <tr>
+                  <td colSpan={5} className="empty-state">
+                    {busy ? "正在读取…" : error ? "暂无可显示的明细" : "没有符合条件的运行记录"}
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>

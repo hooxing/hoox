@@ -1259,9 +1259,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
     expect(root.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
     expect(root.textContent).not.toContain("rev_draft");
-    expect(
-      root.querySelector<HTMLElement>('.eval-revision-label-text[title*="rev_draft"]'),
-    ).not.toBeNull();
+    expect(root.querySelector(".eval-revision-label-text[title]")).toBeNull();
+    expect(root.querySelector('button[aria-label="复制标识"]')).not.toBeNull();
 
     act(() => button(root, "退款回归").click());
     await settle();
@@ -1299,9 +1298,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     if (!drawer) throw new Error("未打开结果详情抽屉");
     expect(drawer.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
     expect(drawer.textContent).not.toContain("rev_draft");
-    expect(
-      drawer.querySelector<HTMLElement>('.eval-revision-label-text[title*="rev_draft"]'),
-    ).not.toBeNull();
+    expect(drawer.querySelector(".eval-revision-label-text[title]")).toBeNull();
+    expect(drawer.querySelector('button[aria-label="复制标识"]')).not.toBeNull();
     act(() => button(document.body, "关闭").click());
     await settle();
 

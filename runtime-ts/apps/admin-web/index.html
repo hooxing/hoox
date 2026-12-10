@@ -6,6 +6,15 @@
     <meta name="generator" content="Hoox" />
     <!-- 本站基于开源项目 Hoox 构建：https://github.com/hooxing/hoox -->
     <meta name="robots" content="noindex, nofollow" />
+    <script>
+      (() => {
+        let preference;
+        try { preference = localStorage.getItem("hoox.admin-theme.v1"); } catch {}
+        const mode = preference === "dark" || preference === "light" ? preference : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = mode;
+        document.documentElement.style.colorScheme = mode;
+      })();
+    </script>
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />

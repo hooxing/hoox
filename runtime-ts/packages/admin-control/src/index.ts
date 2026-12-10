@@ -394,6 +394,12 @@ export interface AgentMetricsQuery {
 
 export interface AgentMetricsBucket {
   readonly windowStart: string;
+  readonly agentName: string;
+  readonly revisionLabel: string;
+  readonly revisionNumber: number | null;
+  readonly versionNotes: string | null;
+  readonly tenantName: string;
+  readonly originLabel: string;
   readonly agentDefinitionId: string | null;
   readonly agentRevisionId: string | null;
   readonly tenantId: string;

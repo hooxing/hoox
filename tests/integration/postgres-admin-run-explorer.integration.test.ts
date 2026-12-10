@@ -431,7 +431,13 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       to: "2026-11-19T03:00:00.000Z",
     });
     expect(feedbackMetrics).toMatchObject([
-      { feedbackUpCount: 1, feedbackDownCount: 0, feedbackUpRate: 1, feedbackDownRate: 0 },
+      {
+        feedbackUpCount: 1,
+        feedbackDownCount: 0,
+        feedbackUpRate: 1,
+        feedbackDownRate: 0,
+        revisionLabel: "已删除的版本",
+      },
     ]);
     await administrator.query(
       `DELETE FROM "${schema}".run_feedback WHERE tenant_id='tenant_b' AND run_id='run_b1'`,
@@ -442,6 +448,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
   });
 
   it("Agent 指标仅呈现无正文的按小时聚合且默认排除 Playground 与评测来源", async () => {
+    await administrator.query(
+      `INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at)
+       VALUES('user_owner_a','tenant_a','lin@example.invalid','lin@example.invalid','林晓','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now())`,
+    );
     await administrator.query(
       `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
        VALUES('tenant_a','run_evaluation_metrics','thread_1','running',
@@ -505,6 +515,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         (row) => row.tenantId === "tenant_a" && row.origin === "normal" && row.currency === "USD",
       ),
     ).toMatchObject({
+      tenantName: "林晓的个人空间",
+      originLabel: "工作台",
+      agentName: "Hoox 默认助手",
+      revisionLabel: "未记录版本",
       cost: expect.closeTo(0.00033),
       averageModelRounds: 2,
       failedToolCalls: 1,
@@ -517,6 +531,49 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         (row) => row.tenantId === "tenant_a" && row.origin === "normal" && row.currency === null,
       ),
     ).toMatchObject({ runCount: 1, averageModelRounds: 1, cost: null });
+    await administrator.query(
+      `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id='user_owner_a'`,
+    );
+    const readNames = async () =>
+      (
+        await new PgAdminControlRepository(control, {} as never, "unused").readAgentMetrics({
+          actorUserId: "user_admin",
+          from: "2026-11-19T00:00:00.000Z",
+          to: "2026-11-20T00:00:00.000Z",
+        })
+      ).map((row) => row.tenantName);
+    expect(await readNames()).toContain("lin@example.invalid的个人空间");
+    await administrator.query(
+      `BEGIN;
+       SET LOCAL session_replication_role=replica;
+       INSERT INTO "${schema}".api_end_users(integration_tenant_id,created_by_api_key_id,created_by_integration_user_id,external_id,user_id,personal_tenant_id,created_at)
+       VALUES('tenant_team','key_weather','user_admin','Weather:Lin','user_owner_b','tenant_b',now());
+       INSERT INTO "${schema}".threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
+       VALUES('tenant_team','thread_metrics_team','user_admin','行程','active',now(),now());
+       INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
+       VALUES('tenant_team','run_metrics_team','thread_metrics_team','succeeded','2026-11-19T06:00:00Z','2026-11-19T06:00:00Z','normal');
+       COMMIT`,
+    );
+    expect(await readNames()).toEqual(
+      expect.arrayContaining(["Weather:Lin的个人空间", "团队空间"]),
+    );
+    const viewerRows = await new PgAdminControlRepository(
+      control,
+      {} as never,
+      "unused",
+    ).readAgentMetrics({
+      actorUserId: "user_viewer",
+      from: "2026-11-19T00:00:00.000Z",
+      to: "2026-11-20T00:00:00.000Z",
+    });
+    expect(viewerRows.length).toBeGreaterThan(0);
+    expect(viewerRows.every((row) => row.tenantName === "个人空间")).toBe(true);
+    await administrator.query(`DELETE FROM "${schema}".user_accounts WHERE user_id='user_owner_a'`);
+    await administrator.query(
+      `DELETE FROM "${schema}".api_end_users WHERE user_id='user_owner_b';
+       DELETE FROM "${schema}".runs WHERE id='run_metrics_team';
+       DELETE FROM "${schema}".threads WHERE id='thread_metrics_team'`,
+    );
     const evaluationRows = await new PgAdminControlRepository(
       control,
       {} as never,

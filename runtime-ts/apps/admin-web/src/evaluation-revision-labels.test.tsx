@@ -171,7 +171,7 @@ describe("评测页面 Agent Revision 可读标签", () => {
     expect(lookupRevisionLabel(fallbackOrdered, "agent_dup", "rev_late")?.sequenceNumber).toBe(2);
   });
 
-  it("RevisionLabel 主文本不显示原始 ID，悬浮提示保留完整说明与 ID 并支持一键复制", async () => {
+  it("RevisionLabel 主文本不显示原始 ID，悬浮提示保留完整说明 并支持一键复制", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
@@ -183,9 +183,7 @@ describe("评测页面 Agent Revision 可读标签", () => {
       versionNotes: "优化售后退款话术并补充异常订单人工兜底与工单转接说明",
     };
 
-    const view = render(
-      <RevisionLabel revisionId={info.revisionId} info={info} batchId="batch_evidence_01" />,
-    );
+    const view = render(<RevisionLabel revisionId={info.revisionId} info={info} />);
     await settle();
 
     expect(view.textContent).toBe("第 3 版 · 优化售后退款话术并补充异常订单人工兜底与… · 已发布");
@@ -193,22 +191,17 @@ describe("评测页面 Agent Revision 可读标签", () => {
     expect(view.textContent).not.toContain("batch_evidence_01");
 
     const textEl = view.querySelector<HTMLElement>(".eval-revision-label-text");
-    expect(textEl?.getAttribute("title")).toBe(
-      formatRevisionTooltip({
-        revisionId: info.revisionId,
-        info,
-        batchId: "batch_evidence_01",
-      }),
-    );
-    expect(textEl?.getAttribute("title")).toContain("agent_revision_import_dad00a751a9f");
-    expect(textEl?.getAttribute("title")).toContain(
-      "优化售后退款话术并补充异常订单人工兜底与工单转接说明",
-    );
-    expect(textEl?.getAttribute("title")).toContain("batch_evidence_01");
-
-    const copyBtn = view.querySelector<HTMLButtonElement>('button[aria-label="复制 Revision ID"]');
+    expect(textEl?.hasAttribute("title")).toBe(false);
+    expect(formatRevisionTooltip(info)).toBe(`版本说明：${info.versionNotes}`);
+    const copyBtn = view.querySelector<HTMLButtonElement>('button[aria-label="复制标识"]');
     if (!copyBtn) throw new Error("未找到复制 Revision ID 按钮");
     act(() => copyBtn.click());
+    await settle();
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "复制 Revision ID",
+    );
+    expect(option).toBeDefined();
+    act(() => option?.click());
     await settle();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("agent_revision_import_dad00a751a9f");
   });

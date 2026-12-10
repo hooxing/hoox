@@ -512,7 +512,7 @@ function EvaluationLaunchForm({
                     return {
                       value: rev.id,
                       label: formatRevisionLabel({ info, fallbackStatus: rev.status }),
-                      title: formatRevisionTooltip({ revisionId: rev.id, info }),
+                      title: formatRevisionTooltip(info),
                     };
                   })}
                   onChange={(value) => setPickerRevisionId(value ?? "")}

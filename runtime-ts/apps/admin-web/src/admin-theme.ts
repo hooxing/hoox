@@ -11,17 +11,19 @@ const ADMIN_THEME_STORAGE_KEY = "hoox.admin-theme.v1";
 
 export type { AdminThemeMode };
 
-export function readAdminThemeMode(): AdminThemeMode {
-  if (typeof window === "undefined") return "light";
+export type ThemePreference = AdminThemeMode | "system";
+
+export function readThemePreference(): ThemePreference {
+  if (typeof window === "undefined") return "system";
   try {
     const stored = window.localStorage.getItem(ADMIN_THEME_STORAGE_KEY);
-    return stored === "dark" ? "dark" : "light";
+    return stored === "dark" || stored === "light" ? stored : "system";
   } catch {
-    return "light";
+    return "system";
   }
 }
 
-export function writeAdminThemeMode(mode: AdminThemeMode): void {
+export function writeAdminThemeMode(mode: ThemePreference): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(ADMIN_THEME_STORAGE_KEY, mode);
@@ -132,8 +134,8 @@ export function buildAntdThemeConfig(
         colorBgElevated: palette.surfaceCard,
       },
       Tooltip: {
-        colorBgSpotlight: palette.colorBrandPine,
-        colorTextLightSolid: palette.colorAccent,
+        colorBgSpotlight: palette.surfaceCard,
+        colorTextLightSolid: palette.inkBody,
       },
       Table: {
         headerBg: "transparent",

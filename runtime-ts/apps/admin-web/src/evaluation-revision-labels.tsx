@@ -1,8 +1,8 @@
-import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
+import { EllipsisOutlined } from "@ant-design/icons";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
 import { useQueries } from "@tanstack/react-query";
-import { Tooltip } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Dropdown, Tooltip, message } from "antd";
+import { useMemo } from "react";
 import type { EvaluationRedesignAgentApiContract } from "./evaluation-redesign-api.js";
 import { evaluationRedesignKey } from "./evaluation-redesign-session.js";
 
@@ -133,27 +133,9 @@ export function formatRevisionLabel({
   return parts.join(" · ");
 }
 
-export function formatRevisionTooltip({
-  revisionId,
-  info,
-  batchId,
-}: {
-  readonly revisionId?: string | undefined;
-  readonly info?: RevisionLabelEntry | undefined;
-  readonly batchId?: string | undefined;
-}): string {
-  const lines: string[] = [];
-  const fullNotes = normalizeVersionNotes(info?.versionNotes);
-  if (fullNotes !== undefined) {
-    lines.push(`版本说明：${fullNotes}`);
-  }
-  if (revisionId) {
-    lines.push(`Revision ID：${revisionId}`);
-  }
-  if (batchId) {
-    lines.push(`批次 ID：${batchId}`);
-  }
-  return lines.join("\n");
+export function formatRevisionTooltip(info?: RevisionLabelEntry): string {
+  const notes = normalizeVersionNotes(info?.versionNotes);
+  return notes ? `版本说明：${notes}` : "";
 }
 
 /**
@@ -211,52 +193,55 @@ export function RevisionLabel({
   readonly revisionId: string;
   readonly info?: RevisionLabelEntry | undefined;
   readonly fallbackStatus?: RevisionStatus | undefined;
-  readonly batchId?: string | undefined;
+
+  readonly batchId?: string;
   readonly copyValue?: string | undefined;
   readonly copyLabel?: string | undefined;
   readonly maxNotesLength?: number | undefined;
   readonly showCopy?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
   const label = formatRevisionLabel({ info, fallbackStatus, maxNotesLength });
-  const tooltipText = formatRevisionTooltip({ revisionId, info, batchId });
+  const tooltipText = formatRevisionTooltip(info);
   const copyTarget = copyValue ?? revisionId;
 
   return (
     <span className={className ? `eval-revision-label ${className}` : "eval-revision-label"}>
-      <Tooltip title={<span style={{ whiteSpace: "pre-line" }}>{tooltipText}</span>}>
-        <span className="eval-revision-label-text" title={tooltipText}>
-          {label}
-        </span>
+      <Tooltip title={tooltipText}>
+        <span className="eval-revision-label-text">{label}</span>
       </Tooltip>
       {showCopy && copyTarget && (
-        <Tooltip title={copied ? "已复制" : `${copyLabel}（${copyTarget}）`}>
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: [
+              { key: "revision", label: copyLabel },
+              ...(batchId ? [{ key: "batch", label: "复制批次 ID" }] : []),
+            ],
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              const id = key === "batch" ? batchId : copyTarget;
+              if (!id) return;
+              void (async () => {
+                try {
+                  await navigator.clipboard.writeText(id);
+                  void message.success("已复制");
+                } catch {
+                  void message.error("复制失败，请重试。");
+                }
+              })();
+            },
+          }}
+        >
           <button
             type="button"
             className="eval-revision-copy-btn"
-            aria-label={copyLabel}
-            title={`${copyLabel}（${copyTarget}）`}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-              void navigator.clipboard
-                .writeText(copyTarget)
-                .then(() => {
-                  setCopied(true);
-                  window.clearTimeout(timerRef.current);
-                  timerRef.current = window.setTimeout(() => setCopied(false), 1500);
-                })
-                .catch(() => {});
-            }}
+            aria-label="复制标识"
+            onClick={(event) => event.stopPropagation()}
           >
-            {copied ? <CheckOutlined /> : <CopyOutlined />}
+            <EllipsisOutlined />
           </button>
-        </Tooltip>
+        </Dropdown>
       )}
     </span>
   );

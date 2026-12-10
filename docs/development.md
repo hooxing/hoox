@@ -8,7 +8,7 @@
 - Node.js `24.18.0`（与 `.node-version`、`.nvmrc`、`package.json#engines.node` 严格一致）
 - Corepack 与 pnpm `10.15.1`
 - Docker Compose v2（Quickstart 或本地 PostgreSQL 17 / MinIO）
-- 模型调用需任意 OpenAI 兼容 API Key；生成与交付文件需 Sandbox 账号（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS，启动后在后台配置；不配也可体验纯文本对话）
+- 执行对话需要模型 API Key 和 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）；服务启动后在后台配置。
 
 ## 方式一：一键 Quickstart（推荐）
 
@@ -21,7 +21,7 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. 打开 `http://127.0.0.1:4174/admin/`，按首次设置流程创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型与 API Key；如需文件读写/交付，再在「设置 → Sandbox」填写沙箱凭据。
+1. 打开 `http://127.0.0.1:4174/admin/`，按首次设置流程创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型与 API Key，并在「设置 → Sandbox」填写沙箱配置。
 2. 在「Agent 管理」选择「导入 YAML」，导入 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话。导入不会修改已有 Agent。
 3. 清理本次启动的容器与数据卷：执行 `corepack pnpm quickstart:clean`，核对清单后输入 `yes` 确认（**会永久删除本次 PostgreSQL / MinIO 数据**；不含本次所有权标记的资源会保留）。`.env` 需自行备份或删除。
 
@@ -31,7 +31,7 @@ corepack pnpm quickstart
 - **端口冲突 / 同名资源**：启动器直接停止并提示，**不会**杀进程、接管或清理既有资源。请只停止确认属于自己的占用服务。
 - **Docker 未就绪**：启动 Docker Desktop / Engine，确认 `docker compose version` 可用后重试。
 - **迁移失败**：查看终端错误并确认数据库配置，按下方 [PostgreSQL bootstrap 与迁移](#postgresql-bootstrap-与迁移)显式选择开发模式后重试。不得修改已执行迁移或手工改 checksum。
-- **无沙箱限制**：不配置 Sandbox 时可体验后台与纯文本对话，文件读写/生成/交付不可用。
+- **任务仍在排队**：后台可在缺少模型或 Sandbox 时使用，Worker 等两项配置都可用后开始领取任务。
 
 ## 方式二：手动本地开发
 
@@ -88,7 +88,7 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 - `dev:up` 支持 `-- --core-only`（省略管理面）、`-- --skip-build`（复用已有 `dist`）、`-- --no-browser`（不自动打开浏览器）；Windows PowerShell 可用 `./scripts/start-development.ps1`（`-CoreOnly`、`-SkipBuild`、`-NoBrowser`）。
 - 启动器只复用健康服务并启动缺失进程，不修改数据库或外部依赖；日志保存在 `.tmp/development-runtime/`（已被 Git 忽略）。
 - **Scheduler 是完整拓扑的必需进程**（负责 Sandbox 清理、生命周期、定时任务与标题生成）。
-- 首次启动后访问 `http://127.0.0.1:4173/admin/` 创建管理员并配置模型与沙箱；非直接回环或生产安装必须提供至少 32 字节的 `INSTALLATION_SETUP_TOKEN`。Worker 无模型时保持运行且不领取任务，配置保存后自动恢复。
+- 首次启动后访问 `http://127.0.0.1:4173/admin/` 创建管理员并配置模型与沙箱；非直接回环或生产安装必须提供至少 32 字节的 `INSTALLATION_SETUP_TOKEN`。
 
 | 服务 | 默认本地地址 | 单独启动命令 |
 | --- | --- | --- |

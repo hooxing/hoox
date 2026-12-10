@@ -6,7 +6,7 @@
 
 ### 新增
 
-- Agent 可按需使用平台内置网页搜索和抓取工具。沙箱可选择文档版或浏览器版模板；启用浏览器能力后的 Agent 可通过 `/browser` 访问网页，无需为纯文本对话配置沙箱。
+- Agent 可按需使用平台内置网页搜索和抓取工具。沙箱可选择文档版或浏览器版模板；启用浏览器能力后的 Agent 可通过 `/browser` 访问网页。
 - 模型服务原生支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini；后台可发现供应商模型、单独启停、设置默认模型和参考单价。
 - 公开 API 和 TypeScript SDK 支持上传文件、在提问中引用附件及下载会话文件；嵌入聊天组件优化了文件选择、预览及流式回复。
 

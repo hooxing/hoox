@@ -61,7 +61,7 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 
 ## 3 步快速启动
 
-**前置条件**：Git、Node.js `24.18.0`、Corepack / pnpm `10.15.1`、Docker Compose v2、任意 OpenAI 兼容模型 API Key（首次构建与镜像拉取通常需 **10–30 分钟**，已有缓存约 5–15 分钟；文件工具需另配 [E2B](https://e2b.dev/) / CubeSandbox / 腾讯云 AGS，不配也可跑纯文本对话）。
+**前置条件**：Git、Node.js `24.18.0`、Corepack / pnpm `10.15.1` 和 Docker Compose v2。首次构建与镜像拉取通常需 **10–30 分钟**，已有缓存约 5–15 分钟。体验对话还需模型 API Key 和一个 Sandbox 配置（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）。
 
 ```sh
 git clone https://github.com/hooxing/hoox.git && cd hoox
@@ -69,8 +69,8 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌）并配置模型 Provider、模型与 API Key；
-2. 在「Agent 管理」导入示例 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话（生成/下载文件需先在后台配置 Sandbox）；
+1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型、API Key 和 Sandbox。
+2. 在「Agent 管理」导入示例 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话。
 3. 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`（核对后输入 `yes` 才删除，会永久删除本次 PostgreSQL / MinIO 数据）。
 
 <details>
@@ -78,7 +78,7 @@ corepack pnpm quickstart
 
 - **端口与资源隔离**：`quickstart` 首次运行会生成随机本地凭据写入权限受限的 `.env`，Compose project 名按仓库绝对路径固定，容器与卷带本次随机所有权标记，数据库与对象存储仅绑定回环地址；端口冲突或已有同名资源会直接停止，不杀进程、不接管既有服务。
 - **迁移失败**：查看终端错误并确认数据库配置，按[开发数据库步骤](docs/development.md#postgresql-bootstrap-与迁移)显式选择开发模式（`RUNTIME_ENV=development`）后重试。不要修改已执行迁移或手工改 checksum。
-- **无沙箱限制**：不配置 Sandbox 时可体验后台与纯文本对话，文件读写与交付不可用。
+- **任务仍在排队**：后台可在缺少模型或 Sandbox 时使用，Worker 等两项配置都可用后开始领取任务。
 - 手动本地开发、环境变量初始化与完整命令见[快速上手与开发指南](docs/development.md)。
 
 </details>

@@ -61,7 +61,7 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 
 ## 3-step quick start
 
-**Requirements:** Git, Node.js `24.18.0`, Corepack / pnpm `10.15.1`, Docker Compose v2, and an OpenAI-compatible model API key. First build and image downloads typically take **10–30 minutes** (5–15 minutes cached). File tools also require a Sandbox account ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS), configured later in the console; text-only chat works without a Sandbox.
+**Requirements** include Git, Node.js `24.18.0`, Corepack / pnpm `10.15.1`, and Docker Compose v2. The first build and image downloads typically take **10–30 minutes** (5–15 minutes cached). To try chat, have a model API key and a Sandbox configuration ready ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS).
 
 ```sh
 git clone https://github.com/hooxing/hoox.git && cd hoox
@@ -69,7 +69,7 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and configure a model provider, model, and API key.
+1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and configure a model provider, model, API key, and Sandbox.
 2. Under **Agent Management**, import `examples/agents/general-work-assistant.yaml`, publish it, and start a conversation.
 3. To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 
@@ -78,7 +78,7 @@ corepack pnpm quickstart
 
 - **Isolation:** First run writes random local credentials to a permission-restricted `.env` with a Compose project name pinned to the repository path and a per-run ownership marker; PostgreSQL and MinIO bind to loopback. Existing project resources or port conflicts stop startup without killing processes or taking over existing services.
 - **Migration failed:** Review the error and check the database configuration. Follow the [development database setup](docs/development.md#postgresql-bootstrap-与迁移) to select development mode (`RUNTIME_ENV=development`) explicitly before retrying. Never edit an applied migration or checksum.
-- **Without a Sandbox:** Admin setup and text-only conversations work; sandbox file read/write and artifact delivery are unavailable.
+- **Runs stay queued:** The admin console works during setup. The Worker starts claiming runs once both the model and Sandbox are configured.
 - See [quick start & development guide](docs/development.md) for manual setup and command reference.
 
 </details>

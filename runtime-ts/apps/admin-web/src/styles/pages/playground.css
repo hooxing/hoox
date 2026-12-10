@@ -87,8 +87,7 @@
 
 .playground-page .playground-workspace {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: calc(100dvh - var(--topbar-h) - 122px);
-  min-height: 380px;
+  min-height: 0;
   gap: 12px;
   align-items: stretch;
 }
@@ -118,4 +117,20 @@
   .playground-form .playground-advanced {
     grid-column: 1 / -1;
   }
+}
+
+.platform-content:has(> .playground-page) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(100dvh - var(--topbar-h));
+  flex: none;
+  padding-bottom: 0;
+}
+.platform-content .playground-page:has(> .workspace-page-head) {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+}
+.playground-composer {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }

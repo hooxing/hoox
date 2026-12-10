@@ -1031,7 +1031,7 @@
   min-width: 0;
   border-bottom: 1px solid var(--border-hairline);
 }
-.conversation-action p {
+.conversation-action > p {
   margin: 0 0 8px 28px;
 }
 .conversation-action.is-error strong,

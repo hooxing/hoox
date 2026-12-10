@@ -434,7 +434,7 @@ function extractRunError(
         : parsedTimeline?.hasDetailedMessage
           ? parsedTimeline.message
           : parsedTraj.message,
-      location: `发生位置：${trajError.sessionLabel} · 第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
+      location: `发生位置：${trajError.sessionLabel ? trajError.sessionLabel + " · " : ""}第 ${trajError.turn} 轮${run.latestAttemptStatus === "recovery_required" ? " · 本次执行已暂停，等待恢复。" : ""}`,
       trajectoryRecordId: trajError.id,
     };
   }
@@ -1002,7 +1002,7 @@ function TimelineRecord({
   const text = showContent ? detailText(record) : undefined;
   const tool = record.kind === "tool";
   const label = tool
-    ? toolAction(record.detail?.name ?? record.detail?.toolName, record.summary)
+    ? toolAction(record.detail?.name ?? record.detail?.toolName ?? record.event, record.summary)
     : record.kind === "assistant"
       ? "回复"
       : record.kind === "reasoning"

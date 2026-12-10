@@ -338,7 +338,16 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
                 {metricLabel(item, "agentDefinitionId")}
               </strong>
               <small title={item.agentRevisionId ?? undefined}>
-                {metricLabel(item, "agentRevisionId")}
+                {metricLabel(item, "agentRevisionId")} ·{" "}
+                <time dateTime={item.windowStart}>
+                  {new Date(item.windowStart).toLocaleString("zh-CN", {
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </time>
               </small>
             </span>
           </button>

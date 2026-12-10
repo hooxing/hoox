@@ -1391,7 +1391,7 @@ describe("统一平台管理导航", () => {
     act(() => rowToggle.click());
     expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
     expect(rowToggle.querySelector('[title="agent_alpha"]')?.textContent).toBe("出行助手");
-    expect(rowToggle.querySelector('[title="revision_alpha"]')?.textContent).toBe(
+    expect(rowToggle.querySelector('[title="revision_alpha"]')?.textContent).toContain(
       "第 3 版 · 增加预报",
     );
     expect(container.querySelector('.metric-row-details [title="tenant_alpha"]')?.textContent).toBe(

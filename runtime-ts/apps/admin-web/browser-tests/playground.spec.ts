@@ -103,11 +103,9 @@ for (const outcome of ["succeeded", "failed"] as const) {
         page.getByLabel("执行轨迹").getByText(message, { exact: true }).first(),
       ).toBeVisible();
     }
-    await test
-      .info()
-      .attach("执行结果", {
-        body: await page.getByLabel("执行轨迹").screenshot(),
-        contentType: "image/png",
-      });
+    await test.info().attach("执行结果", {
+      body: await page.getByLabel("执行轨迹").screenshot(),
+      contentType: "image/png",
+    });
   });
 }

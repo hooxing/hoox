@@ -239,7 +239,7 @@ export function LandingPage({ locale = "zh-CN", privacyUrl, termsUrl }: LandingL
               className="lp-version-chip tnum"
               title={copy.versionTitle}
             >
-              v0.1.2
+              v0.1.3
             </RepoLink>
           </div>
 

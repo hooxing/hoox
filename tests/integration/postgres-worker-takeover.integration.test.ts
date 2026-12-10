@@ -26,6 +26,7 @@ import {
   PgSimpleDeliveredFileRepository,
   SimpleArtifactDeliveryService,
 } from "../../runtime-ts/packages/artifact/src/index.js";
+import { cancelScopedRun } from "../../runtime-ts/packages/persistence/src/cancel-run.js";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
@@ -675,6 +676,154 @@ async function createIsolatedWorkerDatabase() {
 }
 
 describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 真实子进程）", () => {
+  it.each(["resume", "cancelled", "feature_pause", "feature_changed"] as const)(
+    "巡检兼容旧版中断队首并遵守取消和功能暂停（%s）",
+    async (scenario) => {
+      const env = await createIsolatedWorkerDatabase();
+      const first = await env.enqueueRun("old_head", "旧版中断任务");
+      const store = new PgExecutionPersistence(env.runtime);
+      const claim = await store.claim({
+        scope: first.scope,
+        workerId: "old",
+        leaseDurationMs: 30_000,
+      });
+      if (claim.outcome !== "claimed") throw new Error("缺少旧版 Attempt");
+      const attemptId = claim.snapshot.attempt.attemptId;
+      const paused = scenario === "feature_pause";
+      const reason = scenario === "feature_changed" ? "FEATURE_POLICY_CHANGED" : "WORKER_SHUTDOWN";
+      if (paused) {
+        await env.admin.query("UPDATE user_app_feature_settings SET personalization=false");
+      }
+      const stopped: Omit<RuntimeMutation, "commandDigest"> = {
+        schemaVersion: 1,
+        idempotencyKey: `${attemptId}/shutdown`,
+        fence: claim.fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "abandoned",
+        releaseFences: true,
+        ...(paused
+          ? { pauseForFeaturePolicy: true, nextRunStatus: "queued", nextStage: "finished" }
+          : {}),
+        events: paused
+          ? []
+          : [
+              {
+                schemaVersion: 1,
+                sequence: 0,
+                kind: "attempt_state_changed",
+                payload: { status: "abandoned", stage: "claimed", code: reason },
+              },
+            ],
+        outbox: [],
+      };
+      await expect(
+        store.mutate({ ...stopped, commandDigest: runtimeMutationDigest(stopped) }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      if (!paused) {
+        await env.admin.query(
+          `UPDATE execution_attempts SET status='recovery_required' WHERE attempt_id=$1`,
+          [attemptId],
+        );
+        await env.admin.query(
+          `UPDATE run_events SET payload=jsonb_set(payload,'{status}','"recovery_required"')
+             WHERE attempt_id=$1 AND kind='attempt_state_changed'`,
+          [attemptId],
+        );
+      }
+      const next = await env.enqueueRun("old_followup", "同会话后续", "old_head");
+      const dispatch = new PgRunDispatchOutbox(env.runtime);
+      const readHead = async () =>
+        (
+          await env.admin.query(
+            `SELECT r.status,a.status AS attempt_status,head.active_run_id,queue.state AS followup_state
+           FROM execution_attempts a JOIN runs r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
+           JOIN thread_execution_heads head ON head.tenant_id=a.tenant_id AND head.thread_id=a.thread_id
+           JOIN thread_follow_up_queue queue ON queue.tenant_id=a.tenant_id AND queue.run_id=$2
+          WHERE a.attempt_id=$1`,
+            [attemptId, next.run.id],
+          )
+        ).rows[0];
+      expect(await readHead()).toMatchObject({
+        status: paused ? "queued" : "running",
+        active_run_id: first.run.id,
+        followup_state: "queued",
+      });
+      if (scenario === "cancelled") {
+        await expect(
+          cancelScopedRun(
+            new PgCoreRepositories(env.runtime).runs,
+            { tenantId: env.tenantId, userId: env.userId },
+            first.thread.id,
+            first.run.id,
+            () => isoTimestamp(new Date().toISOString()),
+          ),
+        ).resolves.toMatchObject({ status: "cancelled" });
+      }
+      const reconcile = () =>
+        withTenantTransaction(env.runtime, { tenantId: env.tenantId }, (client) =>
+          reconcileInterruptedRunHeads(client, env.tenantId, 32),
+        );
+      if (scenario === "cancelled" || paused) {
+        const before = await readHead();
+        await expect(reconcile()).resolves.toBe(false);
+        expect(await readHead()).toEqual(before);
+        return;
+      }
+      const events = await new PgRunExperienceReadRepository(env.runtime).listEvents({
+        scope: { tenantId: env.tenantId, userId: env.userId },
+        runId: first.run.id,
+        after: -1,
+        limit: 16,
+      });
+      expect(events).toMatchObject({
+        events: [{ payload: { status: "abandoned", code: reason } }],
+      });
+      await expect(reconcile()).resolves.toBe(true);
+      if (scenario === "feature_changed") {
+        expect(await readHead()).toEqual({
+          status: "failed",
+          attempt_status: "failed",
+          active_run_id: next.run.id,
+          followup_state: "active",
+        });
+        return;
+      }
+      expect(await readHead()).toEqual({
+        status: "queued",
+        attempt_status: "recovery_required",
+        active_run_id: first.run.id,
+        followup_state: "queued",
+      });
+      await expect(reconcile()).resolves.toBe(false);
+      const delivery = await dispatch.claim({
+        tenantId: env.tenantId,
+        dispatcherId: "eligible",
+        limit: 2,
+        leaseMilliseconds: 30_000,
+      });
+      expect(delivery).toMatchObject([
+        { scope: { runId: first.run.id, workspaceId: first.workspace.id } },
+      ]);
+      const resumed = await store.claim({
+        scope: first.scope,
+        workerId: "new",
+        leaseDurationMs: 30_000,
+      });
+      expect(resumed).toMatchObject({
+        outcome: "claimed",
+        snapshot: { workspace: { id: first.workspace.id } },
+      });
+      expect(
+        (
+          await env.admin.query(
+            `SELECT kind FROM thread_context_entries WHERE run_id=$1 AND kind='user_message'`,
+            [first.run.id],
+          )
+        ).rowCount,
+      ).toBe(1);
+    },
+  );
+
   it("同一 Run 接手后复用同名同内容的交付，内容变化仍创建交付", async () => {
     const env = await createIsolatedWorkerDatabase();
     const { scope } = await env.enqueueRun("delivery", "交付报告");

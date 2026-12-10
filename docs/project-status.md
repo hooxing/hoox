@@ -1,6 +1,6 @@
 # 项目状态与后续方向
 
-Hoox 当前版本为 **`v0.1.2`**，处于 `0.x` 活跃开发阶段。本页说明仓库当前能够证明的能力、尚未完成的生产验收缺口与后续方向；版本变更记录见 [`CHANGELOG.md`](../CHANGELOG.md)，架构约束见[架构概览](architecture/overview.md)。
+Hoox 当前版本为 **`v0.1.3`**，处于 `0.x` 活跃开发阶段。本页说明仓库当前能够证明的能力、尚未完成的生产验收缺口与后续方向；版本变更记录见 [`CHANGELOG.md`](../CHANGELOG.md)，架构约束见[架构概览](architecture/overview.md)。
 
 ## 已实现的核心能力
 
@@ -27,7 +27,7 @@ Hoox 当前版本为 **`v0.1.2`**，处于 `0.x` 活跃开发阶段。本页说�
 
 ## 兼容性约定
 
-- 当前工作区版本为 `0.1.2`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
+- 当前工作区版本为 `0.1.3`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
 - development 身份、回环网络限制、固定测试租户和本地账号端点不属于 production 契约。
 - `@hoox/sdk`、`@hoox/chat-ui` 与 `@hoox/cli` 当前随仓库源码构建，尚未发布至 npm。
 - vendored 源码适用各自许可证，见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。

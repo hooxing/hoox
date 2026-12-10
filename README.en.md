@@ -34,7 +34,7 @@
 Hoox is built for **developers shipping AI agents to teams or external customers**. Configure instructions, connect remote MCP tools, publish Skills, evaluate revisions, and ship via a **white-label workbench**, an **embeddable chat widget** (`@hoox/chat-ui`), or **Public API v1 / TypeScript SDK** (`@hoox/sdk`). Agents read files, run code, and deliver downloadable artifacts inside isolated server-side sandboxes (E2B, CubeSandbox, or Tencent Cloud AGS)—never touching end users' local machines.
 
 > [!NOTE]
-> **Status (`v0.1.2`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
+> **Status (`v0.1.3`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
 
 ## What you get today
 
@@ -55,7 +55,7 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 | **Core focus** | Cloud sandbox Agent + control plane + workbench/API delivery | Visual workflow + RAG platform | Visual bot / workflow platform | TypeScript Agent framework |
 | **Stack** | TypeScript (Node.js 24) + PostgreSQL 17 + S3 | Python/Next.js or TS/Mongo/PG | Go + React microservices | TypeScript |
 | **Cloud file sandbox** | Native (E2B / CubeSandbox / Tencent Cloud AGS) | Lightweight code node | Plugin / sandbox | Bring your own |
-| **Maturity** | `0.1.2` (no drag-and-drop canvas, no built-in RAG, pre-production) | Mature, large ecosystem | Established ecosystem | Active |
+| **Maturity** | `0.1.3` (no drag-and-drop canvas, no built-in RAG, pre-production) | Mature, large ecosystem | Established ecosystem | Active |
 
 > If you need a **visual drag-and-drop workflow builder or built-in RAG**, Dify or FastGPT is more mature today. Hoox focuses on **standard Apache-2.0 white-label delivery, isolated cloud sandboxes that produce files, PostgreSQL RLS multi-tenancy, and recoverable execution**.
 

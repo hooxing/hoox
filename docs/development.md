@@ -43,7 +43,7 @@ corepack pnpm install --frozen-lockfile
 cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-编辑 `.env`（已被 Git 忽略，**不得提交或粘贴到公开 Issue**），准备 PostgreSQL 各角色连接、MinIO/S3、`MODEL_CREDENTIAL_ENCRYPTION_KEY`、身份签名密钥及本地监听端口。模型、沙箱、记忆和标题策略可在启动后的后台配置，无需在 `.env` 预填供应商密钥。
+编辑 `.env`（已被 Git 忽略，**不得提交或粘贴到公开 Issue**），准备 PostgreSQL 各角色连接、MinIO/S3、`MODEL_CREDENTIAL_ENCRYPTION_KEY`、身份签名密钥及本地监听端口。普通本地开发请设 `RESOURCEFS_PROXY_ENABLED=false`；只有需要让 Cubelet 访问资源文件时才开启并填写真实的监听地址与证书路径。模型、沙箱、记忆和标题策略可在启动后的后台配置，无需在 `.env` 预填供应商密钥。
 
 ### 2. 启动本地 PostgreSQL 与 MinIO
 
@@ -56,11 +56,12 @@ docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .en
 - 启用 `local-postgres` profile 前，必须在 `.env` 设置非空 `POSTGRES_BOOTSTRAP_PASSWORD`（与 `DATABASE_BOOTSTRAP_URL` 密码一致）。
 - 使用外部专用 PostgreSQL 时，省略 `--profile local-postgres`（仅启动 MinIO），并在 `.env` 填入外部连接。
 - 默认 MinIO 入口：S3 API `http://127.0.0.1:19000`、Console `http://127.0.0.1:19001`。
+- 手动启动 MinIO 后，给运行时和 Skill 发布分别配置可访问相应 bucket 的对象存储凭据；两个身份不能复用同一套凭据。
 - 停止本地容器：`docker compose -f docker-compose.dev.yml --env-file .env down`（除非明确删除开发数据，不要加 `-v`）。
 
 ### PostgreSQL bootstrap 与迁移
 
-业务迁移不创建集群级登录角色。首次准备外部专用数据库时，由 Database Admin 创建互不相同且无角色成员关系的 8 个登录角色（Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher、轨迹目录），撤销 `PUBLIC` 默认权限并按需授予 `CONNECT`，创建专用业务 Schema 且仅让 Migrator 成为 owner。
+业务迁移不创建集群级登录角色。首次准备专用数据库（包括手动启动的 Compose PostgreSQL）时，先由 Database Admin 撤销 `PUBLIC` 对数据库的 `CONNECT`、`CREATE`、`TEMPORARY` 和对 `public` Schema 的权限。应用使用互不相同且无角色成员关系的 8 个登录角色（Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher、轨迹目录）；只允许需要的角色连接该库，业务 Schema 仅让 Migrator 成为 owner。
 
 完成一次性数据库与 Schema 准备后，在终端**显式选择开发模式**再执行角色补齐与迁移：
 
@@ -70,7 +71,7 @@ corepack pnpm db:setup
 ```
 
 - 开发模式下，数据库 CLI 用仓库根 `.env` 填充未注入的配置，不覆盖已有进程环境变量；执行前确认终端无指向其他库的残留变量。
-- `pnpm db:setup` 先以 `DATABASE_BOOTSTRAP_URL` 补齐缺失的应用登录角色与派生的 NOLOGIN 评测角色（可重复执行，不修改已有角色密码/属性或成员授权选项），再执行向上迁移。仅补齐角色可运行 `corepack pnpm db:roles:bootstrap`。
+- 如果业务 Schema 尚未创建，先运行 `corepack pnpm db:roles:bootstrap` 补齐缺失的应用登录角色和派生的 NOLOGIN 评测角色，再由 Database Admin 创建业务 Schema 并指定 Migrator 为 owner，最后运行 `corepack pnpm db:migrate:up`。Schema 已准备好时可直接执行 `corepack pnpm db:setup`；角色补齐可重复执行，不修改已有角色密码、属性或成员授权选项。
 - 同一 PostgreSQL 集群的开发、预览与生产库应使用不同角色集合；若角色被同集群其他库依赖，补齐事务会失败回滚。
 - **新增与重编号迁移**：使用 `corepack pnpm migration:new <名称>` 创建成对 up/down 文件（名称仅允许小写字母、数字和下划线）。并行分支合并前，先同步 `origin/main`，再执行 `corepack pnpm migration:renumber` 将分支新增且**尚未执行**的迁移顺延到基准之后并更新引用。已合并或已执行的迁移禁止修改或重编号。
 - **迁移基线重置**：若 `pnpm db:setup` 报告旧压缩前迁移 checksum 不一致，须停止全部本地服务后由 Database Admin `DROP SCHEMA <schema> CASCADE` 并以 Migrator 重建 Schema，再重跑 `pnpm db:setup`；禁止手工改写 `runtime_schema_migrations`。

@@ -34,7 +34,7 @@
 Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**。你在管理后台编写指令、接入远程 MCP 工具、上架 Skill、用评测集对比版本并发布；终端用户通过**自带白标工作台**、**可嵌入聊天组件**或**你的业务后端（公开 API v1 / TypeScript SDK）**使用——所有文件读写与代码执行都在服务端隔离沙箱完成，不触碰用户本地电脑。
 
 > [!NOTE]
-> **成熟度说明**：当前版本 `v0.1.2`（`0.x` 开发期）。核心状态机、PostgreSQL RLS 多租户与 CI 门禁已覆盖大量边界，但尚未完成真实生产环境的外部身份、容量压测与灾备验收，公共 API 与数据库 Schema 仍可能调整；在线 Demo 不代表生产就绪承诺。详见[项目状态与后续方向](docs/project-status.md)、[部署与生产就绪说明](docs/operations/production-readiness.md)与[变更记录](CHANGELOG.md)。
+> **成熟度说明**：当前版本 `v0.1.3`（`0.x` 开发期）。核心状态机、PostgreSQL RLS 多租户与 CI 门禁已覆盖大量边界，但尚未完成真实生产环境的外部身份、容量压测与灾备验收，公共 API 与数据库 Schema 仍可能调整；在线 Demo 不代表生产就绪承诺。详见[项目状态与后续方向](docs/project-status.md)、[部署与生产就绪说明](docs/operations/production-readiness.md)与[变更记录](CHANGELOG.md)。
 
 ## 你能直接拿到什么
 
@@ -55,7 +55,7 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 | **核心形态** | 云端沙箱 Agent + 控制面 + 双端交付 | 可视化 Workflow + RAG 平台 | 可视化 Bot / Workflow 平台 | TypeScript Agent 开发框架 |
 | **技术栈** | TypeScript（Node.js 24）+ PostgreSQL 17 + S3 | Python/Next.js 或 TS/Mongo/PG | Go + React 微服务 | TypeScript |
 | **云端文件沙箱** | 原生（E2B / CubeSandbox / 腾讯云 AGS） | 轻量代码节点 | 插件 / 沙箱 | 需自行集成 |
-| **当前阶段** | `0.1.2`（无拖拽画布、无内置 RAG、未生产验收） | 成熟，社区生态大 | 生态完善 | 活跃 |
+| **当前阶段** | `0.1.3`（无拖拽画布、无内置 RAG、未生产验收） | 成熟，社区生态大 | 生态完善 | 活跃 |
 
 > 只需要**拖拽编排 Workflow 或开箱 RAG 知识库**时，Dify / FastGPT 目前更成熟；如果你需要**标准 Apache-2.0 可白标交付、隔离云端沙箱产出文件、强多租户 RLS 与可恢复执行链路**，Hoox 面向的正是这个场景。
 

@@ -1,8 +1,8 @@
-import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
+import { EllipsisOutlined } from "@ant-design/icons";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
 import { useQueries } from "@tanstack/react-query";
-import { Tooltip } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Dropdown, Tooltip, message } from "antd";
+import { useMemo } from "react";
 import type { EvaluationRedesignAgentApiContract } from "./evaluation-redesign-api.js";
 import { evaluationRedesignKey } from "./evaluation-redesign-session.js";
 
@@ -210,39 +210,39 @@ export function RevisionLabel({
       <Tooltip title={tooltipText}>
         <span className="eval-revision-label-text">{label}</span>
       </Tooltip>
-      {showCopy && copyTarget && <CopyIdentifier value={copyTarget} label={copyLabel} />}
-      {showCopy && batchId && <CopyIdentifier value={batchId} label="复制批次 ID" />}
+      {showCopy && copyTarget && (
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: [
+              { key: "revision", label: copyLabel },
+              ...(batchId ? [{ key: "batch", label: "复制批次 ID" }] : []),
+            ],
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              const id = key === "batch" ? batchId : copyTarget;
+              if (!id) return;
+              void (async () => {
+                try {
+                  await navigator.clipboard.writeText(id);
+                  void message.success("已复制");
+                } catch {
+                  void message.error("复制失败，请重试。");
+                }
+              })();
+            },
+          }}
+        >
+          <button
+            type="button"
+            className="eval-revision-copy-btn"
+            aria-label="复制标识"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <EllipsisOutlined />
+          </button>
+        </Dropdown>
+      )}
     </span>
-  );
-}
-
-function CopyIdentifier({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
-  return (
-    <Tooltip title={copied ? "已复制" : label}>
-      <button
-        type="button"
-        className="eval-revision-copy-btn"
-        aria-label={label}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-          void navigator.clipboard
-            .writeText(value)
-            .then(() => {
-              setCopied(true);
-              window.clearTimeout(timerRef.current);
-              timerRef.current = window.setTimeout(() => setCopied(false), 1500);
-            })
-            .catch(() => {});
-        }}
-      >
-        {copied ? <CheckOutlined /> : <CopyOutlined />}
-      </button>
-    </Tooltip>
   );
 }

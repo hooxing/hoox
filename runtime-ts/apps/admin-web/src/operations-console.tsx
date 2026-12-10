@@ -314,7 +314,18 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
             <span aria-hidden="true">{open ? "▾" : "▸"}</span>
             <span>
               <strong>{metricLabel(item, "agentDefinitionId")}</strong>
-              <small>{metricLabel(item, "agentRevisionId")}</small>
+              <small>
+                {metricLabel(item, "agentRevisionId")} ·{" "}
+                <time dateTime={item.windowStart}>
+                  {new Date(item.windowStart).toLocaleString("zh-CN", {
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </time>
+              </small>
             </span>
           </button>
         </td>

@@ -193,9 +193,15 @@ describe("评测页面 Agent Revision 可读标签", () => {
     const textEl = view.querySelector<HTMLElement>(".eval-revision-label-text");
     expect(textEl?.hasAttribute("title")).toBe(false);
     expect(formatRevisionTooltip(info)).toBe(`版本说明：${info.versionNotes}`);
-    const copyBtn = view.querySelector<HTMLButtonElement>('button[aria-label="复制 Revision ID"]');
+    const copyBtn = view.querySelector<HTMLButtonElement>('button[aria-label="复制标识"]');
     if (!copyBtn) throw new Error("未找到复制 Revision ID 按钮");
     act(() => copyBtn.click());
+    await settle();
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "复制 Revision ID",
+    );
+    expect(option).toBeDefined();
+    act(() => option?.click());
     await settle();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("agent_revision_import_dad00a751a9f");
   });

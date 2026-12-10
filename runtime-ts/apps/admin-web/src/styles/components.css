@@ -688,13 +688,9 @@ html body select:not([multiple]):not([size]),
 html body select.platform-theme-toggle:hover {
   appearance: none;
   padding-inline-end: 38px;
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%),
-    linear-gradient(135deg, var(--ink-secondary) 50%, transparent 50%);
-  background-position:
-    right 19px center,
-    right 14px center;
-  background-size: 5px 5px;
+  background-image: url("./chevron-down.svg");
+  background-position: right 13px center;
+  background-size: 12px 12px;
   background-repeat: no-repeat;
   text-overflow: ellipsis;
   max-width: 100%;

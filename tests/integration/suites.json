@@ -174,7 +174,7 @@
       "files": [
         {
           "file": "postgres-worker-takeover.integration.test.ts",
-          "minPassed": 11,
+          "minPassed": 12,
           "allowSkipped": [
             "后台跨越 35 分钟模型服务不可用后自动交付",
             "多轮任务累计 200 次随机 SIGKILL 后自动交付"

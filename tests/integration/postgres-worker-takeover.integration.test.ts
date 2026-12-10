@@ -1181,7 +1181,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       ).rowCount,
     ).toBe(0);
   });
-  it.each(["SIGKILL", "SIGTERM"] as const)(
+  it.each(["SIGKILL", "SIGTERM", "PG_DISCONNECT"] as const)(
     "模型远端收件后 %s，接手者以新代数重发并推进 FIFO",
     async (signal) => {
       const env = await createIsolatedWorkerDatabase();
@@ -1297,10 +1297,17 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       };
 
       const runB = await env.enqueueRun("next_b", "执行 RUN_B_NEXT_DISPATCH 任务", "remote_a");
-      // 在模型应答与持久确认前直接 SIGKILL 中断 Worker 1。
+      // 在模型收到请求后隔离旧执行者；数据库断线用例保留原 PID 到新代数提交后。
       try {
         if (signal === "SIGKILL") expect((await worker1.killHard()).signal).toBe("SIGKILL");
-        else expect((await worker1.stopGracefully()).code).toBe(0);
+        else if (signal === "SIGTERM") expect((await worker1.stopGracefully()).code).toBe(0);
+        else {
+          expect(worker1.child.kill("SIGSTOP")).toBe(true);
+          const disconnected =
+            await env.admin.query(`SELECT pg_terminate_backend(pid) AS stopped FROM pg_stat_activity
+            WHERE datname=current_database() AND usename<>current_user AND backend_type='client backend'`);
+          expect(disconnected.rows.some((row) => row.stopped)).toBe(true);
+        }
       } finally {
         model.releaseHeldConnections();
       }
@@ -1394,6 +1401,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         return res.rows[0]?.state === "dispatched" ? true : undefined;
       });
 
+      if (signal === "PG_DISCONNECT") expect(worker1.child.kill("SIGCONT")).toBe(true);
       // Worker 1 的旧 fence / claim token 全部失效（续租与 mutation 均被拒绝，旧 outbox ack 为 no-op）。
       const persistence = new PgExecutionPersistence(env.runtime);
       const renew = await persistence.inspectAndRenew({

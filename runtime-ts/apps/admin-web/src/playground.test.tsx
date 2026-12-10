@@ -29,9 +29,11 @@ function response(data: unknown) {
 
 function mount({
   canManage = true,
+  contentAccess = false,
   accept = () => Promise.resolve(response(receipt)),
 }: {
   canManage?: boolean;
+  contentAccess?: boolean;
   accept?: () => Promise<Response>;
 } = {}) {
   const fetcher = vi.fn<typeof fetch>(async (path) => {
@@ -67,9 +69,15 @@ function mount({
           attempts: [],
           usage: { inputTokens: 15, cacheReadTokens: 2, outputTokens: 7 },
         },
-        contentAccess: false,
+        contentAccess,
         timeline: { records: [], stats: {} },
       });
+    if (path === `/api/v1/threads/${receipt.threadId}/runs/${receipt.runId}/artifacts`)
+      return response({
+        items: [{ id: "published_report", name: "季度报告.pdf", sizeBytes: 2048 }],
+      });
+    if (String(path).endsWith("/published_report/download"))
+      return response({ disposition: "download", url: "https://files.example.invalid/report.pdf" });
     throw Error("意外请求");
   });
   vi.stubGlobal("fetch", fetcher);
@@ -87,7 +95,7 @@ async function chooseDraft(page: HTMLElement) {
   select(field<HTMLSelectElement>(page, "Agent"), input.definitionId);
   await settle();
   select(field<HTMLSelectElement>(page, "版本"), input.revisionId);
-  enter(field<HTMLTextAreaElement>(page, "用户消息"), input.message);
+  enter(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, input.message);
 }
 
 async function submit(page: HTMLElement) {
@@ -163,14 +171,29 @@ describe("后台 Playground", () => {
       endpoint,
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
-    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
-      "新输入 15 + 缓存命中 2",
+    expect(page.querySelector(".playground-run-meta")?.textContent).toContain("24 Token");
+    expect(page.querySelector(".playground-run-meta a")?.getAttribute("href")).toContain(
+      `runs/${receipt.tenantId}/${receipt.runId}`,
     );
-    expect(page.querySelector("aside.playground-trace")?.textContent).toContain(
-      "总输入 17 + 输出 7",
-    );
-    expect(page.querySelector(".run-detail")?.textContent).toContain(receipt.threadId);
     expect(page.querySelector(".run-detail")?.textContent).not.toContain("查看正文");
+  });
+
+  it("显示已受理运行的产物名称和大小", async () => {
+    const { page } = mount({ contentAccess: true });
+    await chooseDraft(page);
+    await submit(page);
+    expect(page.querySelector(".playground-artifacts")?.textContent).toContain("季度报告.pdf");
+    expect(page.querySelector(".playground-artifacts")?.textContent).toContain("2 KB");
+    const downloaded = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      await act(async () => button(page, "下载").click());
+      await settle();
+      expect((downloaded.mock.instances[0] as HTMLAnchorElement)?.href).toBe(
+        "https://files.example.invalid/report.pdf",
+      );
+    } finally {
+      downloaded.mockRestore();
+    }
   });
 
   it("切换 Agent 时清空旧版本，空白消息和撤销版本不能发起运行", async () => {
@@ -186,7 +209,7 @@ describe("后台 Playground", () => {
     ).toBe(true);
     expect(button(page, "发起运行").disabled).toBe(true);
     select(revision, "rev_second_published");
-    enter(field<HTMLTextAreaElement>(page, "用户消息"), "   ");
+    enter(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, "   ");
     expect(button(page, "发起运行").disabled).toBe(true);
     expect(fetcher.mock.calls.some(([path]) => path === endpoint)).toBe(false);
   });
@@ -202,6 +225,13 @@ describe("后台 Playground", () => {
     expect(page.textContent).toContain("未能确认运行是否已受理");
     expect(page.querySelector(".run-detail")).toBeNull();
     await submit(page);
+    expect(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!.value).toBe(
+      "",
+    );
+    enter(
+      page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!,
+      input.message,
+    );
     await submit(page);
     const keys = fetcher.mock.calls
       .filter(([path]) => path === endpoint)

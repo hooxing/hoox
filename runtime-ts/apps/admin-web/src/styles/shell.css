@@ -710,7 +710,9 @@
   padding: 0;
   color: var(--ink-secondary);
 }
-.platform-breadcrumb strong {
+.platform-page-context .platform-breadcrumb strong {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

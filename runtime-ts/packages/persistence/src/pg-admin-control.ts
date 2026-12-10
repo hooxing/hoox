@@ -1122,7 +1122,8 @@ export class PgAdminControlRepository
           ],
         );
         const result = await client.query<QueryResultRow & Record<string, unknown>>(
-          `SELECT window_start,agent_definition_id,agent_revision_id,tenant_id,origin,currency,
+          `WITH buckets AS MATERIALIZED (
+             SELECT window_start,agent_definition_id,agent_revision_id,tenant_id,origin,currency,
                   run_count,succeeded_count,failed_count,result_unknown_count,
                   success_rate,failure_rate,result_unknown_rate,tool_failure_rate,
                   latency_p50_ms,latency_p90_ms,latency_p99_ms,average_model_rounds,
@@ -1130,7 +1131,25 @@ export class PgAdminControlRepository
                   feedback_up_count,feedback_down_count,feedback_up_rate,feedback_down_rate
              FROM admin_agent_metrics_hourly
             ORDER BY window_start,agent_definition_id,agent_revision_id,tenant_id,currency
-            LIMIT 10001`,
+            LIMIT 10001
+           )
+           SELECT b.*, COALESCE(r.content->>'displayName', current_revision.content->>'displayName',
+                    CASE WHEN b.agent_definition_id IS NULL THEN '未记录 Agent'
+                         WHEN actor.role='admin' THEN '已删除的 Agent' ELSE 'Agent 名称不可见' END) AS agent_name,
+                  r.revision AS revision_number, r.version_notes,
+                  CASE WHEN r.revision IS NOT NULL THEN concat('第 ',r.revision,' 版',CASE WHEN nullif(r.version_notes,'') IS NOT NULL THEN ' · '||r.version_notes ELSE '' END)
+                       WHEN b.agent_revision_id IS NULL THEN '未记录版本'
+                       WHEN actor.role='admin' THEN '已删除的版本' ELSE '版本不可见' END AS revision_label,
+                  COALESCE(space.display_name,
+                    CASE WHEN actor.role='admin' THEN '已删除的空间' ELSE '空间名称不可见' END) AS tenant_name
+             FROM buckets b
+             JOIN platform_control_operators actor ON actor.user_id=$1 AND actor.status='active'
+             LEFT JOIN agent_definitions d ON d.id=b.agent_definition_id
+             LEFT JOIN agent_revisions r ON r.definition_id=d.id AND r.id=b.agent_revision_id
+             LEFT JOIN agent_revisions current_revision ON current_revision.id=d.current_revision_id
+             LEFT JOIN admin_integration_tenant_directory space ON space.tenant_id=b.tenant_id
+            ORDER BY b.window_start,b.agent_definition_id,b.agent_revision_id,b.tenant_id,b.currency`,
+          [input.actorUserId],
         );
         if (result.rows.length > 10_000)
           throw new Error("指标筛选结果过多，请缩短时间范围或增加筛选条件");
@@ -1144,6 +1163,20 @@ export class PgAdminControlRepository
           result.rows.map((row) =>
             Object.freeze({
               windowStart: pgTimestamp(row.window_start as Date | string),
+              agentName: String(row.agent_name),
+              revisionNumber: nullableNum(row.revision_number),
+              revisionLabel: String(row.revision_label),
+              versionNotes: row.version_notes as string | null,
+              tenantName: String(row.tenant_name),
+              originLabel:
+                (
+                  {
+                    normal: "工作台",
+                    api: "API",
+                    playground: "Playground",
+                    evaluation: "评测",
+                  } as Record<string, string>
+                )[String(row.origin)] ?? "未知来源",
               agentDefinitionId: row.agent_definition_id as string | null,
               agentRevisionId: row.agent_revision_id as string | null,
               tenantId: String(row.tenant_id),

@@ -431,7 +431,13 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       to: "2026-11-19T03:00:00.000Z",
     });
     expect(feedbackMetrics).toMatchObject([
-      { feedbackUpCount: 1, feedbackDownCount: 0, feedbackUpRate: 1, feedbackDownRate: 0 },
+      {
+        feedbackUpCount: 1,
+        feedbackDownCount: 0,
+        feedbackUpRate: 1,
+        feedbackDownRate: 0,
+        revisionLabel: "已删除的版本",
+      },
     ]);
     await administrator.query(
       `DELETE FROM "${schema}".run_feedback WHERE tenant_id='tenant_b' AND run_id='run_b1'`,
@@ -505,6 +511,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         (row) => row.tenantId === "tenant_a" && row.origin === "normal" && row.currency === "USD",
       ),
     ).toMatchObject({
+      tenantName: "个人空间",
+      originLabel: "工作台",
+      agentName: "Hoox 默认助手",
+      revisionLabel: "未记录版本",
       cost: expect.closeTo(0.00033),
       averageModelRounds: 2,
       failedToolCalls: 1,

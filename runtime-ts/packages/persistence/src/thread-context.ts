@@ -827,7 +827,7 @@ async function readCheckpointAwareHistory(
         AND through_sequence <= $4
       AND (NOT EXISTS (SELECT 1 FROM thread_context_entries snap
           WHERE snap.tenant_id=cp.tenant_id AND snap.thread_id=cp.thread_id AND snap.sequence<=cp.through_sequence
-            AND snap.kind='run_started' AND snap.entry_id=snap.attempt_id||'/input-snapshot')
+            AND snap.kind='run_started' AND snap.body_inline ? 'memoryPrefix')
           OR EXISTS (SELECT 1 FROM thread_context_entries fact
             JOIN run_skill_snapshots author ON author.tenant_id=fact.tenant_id AND author.run_id=fact.run_id
             JOIN run_skill_snapshots reader ON reader.tenant_id=author.tenant_id AND reader.run_id=$5 AND author.user_id=reader.user_id

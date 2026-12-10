@@ -1168,6 +1168,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               tools: string[];
               external_calls: string[];
               completed_round: boolean;
+              model_was_started: boolean;
+              user_attempt: string | null;
               compatibility:
                 | NonNullable<ClaimedExecutionSnapshot["recovery"]>["compatibility"]
                 | null;
@@ -1184,6 +1186,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 (SELECT max(sequence)::text FROM thread_context_entries
                    WHERE tenant_id=$1 AND run_id=$2 AND (kind IN ('assistant_message','tool_result') OR entry_id=attempt_id||'/recovery-notice')) AS cursor,
                 EXISTS(SELECT 1 FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND kind='assistant_message') AS completed_round,
+                EXISTS(SELECT 1 FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2 AND model_execution_started) AS model_was_started,
+                (SELECT attempt_id FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND entry_id=attempt_id||'/user-message' ORDER BY sequence DESC LIMIT 1) AS user_attempt,
                 ARRAY(SELECT DISTINCT i.tool_name FROM effect_invocations i
                   JOIN execution_attempts a USING(tenant_id,attempt_id)
                   WHERE i.tenant_id=$1 AND a.run_id=$2 AND i.attempt_id=$3 AND NOT EXISTS (
@@ -1257,6 +1261,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               continueHistory: fact.cursor !== null || notice.length > 0,
               externalCalls: fact.external_calls,
               completedRound: fact.completed_round,
+              modelWasStarted: fact.model_was_started,
+              ...(fact.user_attempt ? { userAttemptId: fact.user_attempt } : {}),
               ...(fact.compatibility ? { compatibility: fact.compatibility } : {}),
             };
           }

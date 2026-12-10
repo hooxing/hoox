@@ -314,6 +314,8 @@ export interface ClaimedExecutionSnapshot {
   };
   readonly recovery?: {
     readonly continueHistory: boolean;
+    readonly modelWasStarted: boolean;
+    readonly userAttemptId?: string;
     readonly completedRound: boolean;
     readonly externalCalls: readonly string[];
     readonly compatibility?: Pick<

@@ -571,7 +571,7 @@ export class RunWorker {
       snapshot.personalizationEnabled === false || personalizations === undefined
         ? undefined
         : (snapshot.inputSnapshot?.personalization ??
-          (snapshot.recovery
+          (snapshot.recovery?.modelWasStarted
             ? undefined
             : await run.timings.measureStartup("personalization_resolve", () =>
                 personalizations.resolveForRun({
@@ -593,7 +593,7 @@ export class RunWorker {
     if (preSession) return await this.finishStopped(context, preSession);
     const recovery = snapshot.recovery;
     const memoryText = await run.timings.measureStartup("memory_retrieve", () =>
-      snapshot.inputSnapshot || snapshot.recovery || snapshot.clientToolResume
+      snapshot.inputSnapshot || snapshot.recovery?.modelWasStarted || snapshot.clientToolResume
         ? Promise.resolve((snapshot.inputSnapshot?.memoryPrefix ?? "") + initialUserText)
         : this.withRetrievedMemory(snapshot, scope, initialUserText),
     );
@@ -643,7 +643,7 @@ export class RunWorker {
 
     const memoryPrefix = memoryText.slice(0, memoryText.length - initialUserText.length);
     const freezeInput =
-      snapshot.recovery === undefined &&
+      !snapshot.recovery?.modelWasStarted &&
       (memoryPrefix.length > 0 ||
         personalizationSnapshot?.user !== undefined ||
         personalizationSnapshot?.team !== undefined);
@@ -660,7 +660,7 @@ export class RunWorker {
                 idempotencyKey: `${context.attemptId}/input-snapshot`,
                 entries: [
                   {
-                    entryId: `${context.attemptId}/input-snapshot`,
+                    entryId: `${snapshot.recovery?.userAttemptId ?? context.attemptId}/input-snapshot`,
                     kind: "run_started" as const,
                     body: inlineContextBody({
                       memoryPrefix,

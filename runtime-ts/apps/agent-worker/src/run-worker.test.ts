@@ -319,6 +319,50 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(fallback.factory.initialInputTexts).toEqual(["执行任务"]);
   });
 
+  it("模型已经收到的记忆和个性化文字在接手时原样使用", async () => {
+    const seed = fakeSeed("frozen-input");
+    const memory = { retrieve: vi.fn(async () => [{ id: "new", text: "新的记忆", score: 1 }]) };
+    const personal = {
+      resolveForRun: vi.fn(async () => ({ user: { version: 3, content: "新的偏好" } })),
+      withRunPersonalizationFeature: async <T>(invoke: () => T) => invoke(),
+    };
+    const h = harness(
+      [new ScriptedAgentSession(successfulEvents)],
+      seed,
+      {},
+      undefined,
+      false,
+      memory,
+      personal,
+    );
+    const claim = h.persistence.claim.bind(h.persistence);
+    vi.spyOn(h.persistence, "claim").mockImplementation(async (input) => {
+      const result = await claim(input);
+      if (result.outcome !== "claimed") return result;
+      return {
+        ...result,
+        snapshot: {
+          ...result.snapshot,
+          recovery: {
+            modelWasStarted: true,
+            continueHistory: false,
+            completedRound: false,
+            externalCalls: [],
+          },
+          inputSnapshot: {
+            memoryPrefix: "已确认的记忆\n",
+            personalization: { user: { version: 1, content: "已确认的偏好" } },
+          },
+        },
+      };
+    });
+    expect(await h.worker.execute(h.scope)).toEqual({ outcome: "succeeded" });
+    expect(memory.retrieve).not.toHaveBeenCalled();
+    expect(personal.resolveForRun).not.toHaveBeenCalled();
+    expect(h.factory.initialInputTexts[0]).toContain("已确认的记忆");
+    expect(h.factory.initialInputTexts[0]).toContain("已确认的偏好");
+    expect(h.factory.initialInputTexts[0]).toContain(seed.input);
+  });
   it("领取 Run 后按实际发起用户读取一次个性化，并把同一快照交给 Session", async () => {
     const seed = { ...fakeSeed("personalization"), requestedByUserId: "user-task-initiator" };
     const snapshot: RunPersonalizationSnapshot = Object.freeze({

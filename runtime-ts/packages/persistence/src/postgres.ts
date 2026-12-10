@@ -85,7 +85,9 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
       "statementTimeoutMs",
     ),
     // 不把 public 放入业务连接的解析路径，避免同名对象劫持；pg_catalog 仍由 PostgreSQL 隐式提供。
-    ...(options.schema === undefined ? {} : { options: `-c search_path=${options.schema}` }),
+    // RLS 视图展开后的估算成本会触发昂贵的 JIT 编译，短事务应直接执行。
+    options:
+      options.schema === undefined ? "-c jit=off" : `-c search_path=${options.schema} -c jit=off`,
   };
   const pool = new Pool(config);
   if (options.transactionDeadlineMs !== undefined)

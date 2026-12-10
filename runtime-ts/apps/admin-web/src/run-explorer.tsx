@@ -1316,6 +1316,7 @@ export function RunExplorerDetail({
                 api={api}
                 tenantId={tenantId}
                 runId={runId}
+                live={live}
                 detail={detail}
                 focusRecordRequest={focusRecordRequest}
                 onTrajectoryLoaded={setTrajectorySnapshot}
@@ -1444,6 +1445,7 @@ function RunAttemptTimeline({
   tenantId,
   runId,
   detail,
+  live,
   focusRecordRequest,
   onTrajectoryLoaded,
 }: {
@@ -1451,6 +1453,7 @@ function RunAttemptTimeline({
   readonly tenantId: string;
   readonly runId: string;
   readonly detail: RunDetailDto;
+  readonly live: boolean;
   readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
   readonly onTrajectoryLoaded: (trajectory: RunTrajectoryDto | undefined) => void;
 }) {
@@ -1467,7 +1470,8 @@ function RunAttemptTimeline({
     onTrajectoryLoaded(undefined);
     setTrajectoryError(false);
     setTrajectoryProgress({ events: 0, bytes: 0, loading: false });
-    if (detail.attemptId === undefined || api.readTrajectory === undefined) return;
+    // Playground 的详情轮询已返回经过审计的最新事件，单次读取的调试快照会遮住后续回复。
+    if (live || detail.attemptId === undefined || api.readTrajectory === undefined) return;
     const attemptId = detail.attemptId;
     const readPage = (...args: Parameters<NonNullable<RunExplorerApiContract["readTrajectory"]>>) =>
       api.readTrajectory?.(...args) ?? Promise.reject(new Error("轨迹接口不可用"));
@@ -1502,7 +1506,7 @@ function RunAttemptTimeline({
     return () => {
       cancelled = true;
     };
-  }, [api, tenantId, runId, detail.attemptId, onTrajectoryLoaded]);
+  }, [api, tenantId, runId, detail.attemptId, live, onTrajectoryLoaded]);
 
   if (trajectory !== undefined && (trajectory.records.length > 0 || trajectory.partial)) {
     return (
@@ -1534,7 +1538,11 @@ function RunAttemptTimeline({
         <p className="boundary-note">该运行早于完整轨迹记录，以下显示现有持久事件时间线。</p>
       )}
       {timeline.records.length === 0 ? (
-        <p className="empty-state">该运行早于完整轨迹记录；该执行记录尚无持久事件。</p>
+        <p className="empty-state" role="status">
+          {live
+            ? `${statusLabel(displayedRunStatus(detail.run))}，尚无执行事件。`
+            : "该运行早于完整轨迹记录；该执行记录尚无持久事件。"}
+        </p>
       ) : (
         <>
           <ol className="run-timeline">

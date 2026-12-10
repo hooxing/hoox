@@ -74,6 +74,7 @@ export async function reconcileInterruptedRunHeads(
       attempt_id: string;
       can_resume: boolean;
       failures: number;
+      crashes: number;
       first_failure: Date;
       total_attempts: number;
       code: string;
@@ -83,11 +84,11 @@ export async function reconcileInterruptedRunHeads(
     `SELECT a.tenant_id AS "tenantId",a.thread_id AS "threadId",a.run_id AS "runId",
             a.workspace_id AS "workspaceId",a.root_run_id AS "rootRunId",
             a.attempt_id,clock_timestamp() AS database_now,
-            COALESCE(e.payload->>'code','WORKER_SHUTDOWN') AS code,
+            COALESCE(e.payload->>'code','WORKER_LOST') AS code,
             EXISTS (SELECT 1 FROM run_skill_snapshots snap JOIN memberships m
                 ON m.tenant_id=snap.tenant_id AND m.user_id=snap.user_id AND m.status='active'
                 WHERE snap.tenant_id=a.tenant_id AND snap.run_id=a.run_id) AS can_resume,
-            streak.failures,COALESCE(streak.first_failure,a.finished_at) AS first_failure,streak.total_attempts
+            streak.failures,streak.crashes,COALESCE(streak.first_failure,a.finished_at) AS first_failure,streak.total_attempts
        FROM execution_attempts a JOIN runs r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
        JOIN run_claims c ON c.tenant_id=a.tenant_id AND c.attempt_id=a.attempt_id
        JOIN thread_execution_heads h ON h.tenant_id=a.tenant_id AND h.thread_id=a.thread_id AND h.active_run_id=a.run_id
@@ -104,18 +105,19 @@ export async function reconcileInterruptedRunHeads(
              SELECT payload->>'code' FROM run_events
              WHERE tenant_id=previous.tenant_id AND attempt_id=previous.attempt_id
                AND kind='attempt_state_changed' AND payload->>'status'='recovery_required'
-             ORDER BY sequence DESC LIMIT 1),'WORKER_SHUTDOWN') AS code
+             ORDER BY sequence DESC LIMIT 1),'WORKER_LOST') AS code
            FROM execution_attempts previous
            WHERE previous.tenant_id=a.tenant_id AND previous.run_id=a.run_id
              AND previous.status IN ('abandoned','recovery_required')
          ), boundary AS (
            SELECT greatest(COALESCE(progress.occurred_at,'-infinity'),
-             COALESCE(max(finished_at) FILTER (WHERE code<>COALESCE(e.payload->>'code','WORKER_SHUTDOWN')),'-infinity')) AS cutoff
+             COALESCE(max(finished_at) FILTER (WHERE code<>COALESCE(e.payload->>'code','WORKER_LOST')),'-infinity')) AS cutoff
            FROM failures
          )
          SELECT count(*)::integer AS total_attempts,
-           count(*) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_SHUTDOWN'))::integer AS failures,
-           min(finished_at) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_SHUTDOWN')) AS first_failure
+           count(*) FILTER (WHERE finished_at>=COALESCE(progress.occurred_at,'-infinity') AND code='WORKER_LOST')::integer AS crashes,
+           count(*) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_LOST'))::integer AS failures,
+           min(finished_at) FILTER (WHERE finished_at>=boundary.cutoff AND code=COALESCE(e.payload->>'code','WORKER_LOST')) AS first_failure
          FROM failures CROSS JOIN boundary) streak
       WHERE a.tenant_id=$1 AND a.status='recovery_required' AND r.status='running'
         AND c.released_at IS NOT NULL AND NOT EXISTS (
@@ -133,9 +135,12 @@ export async function reconcileInterruptedRunHeads(
     );
     const elapsedMs = row.database_now.getTime() - row.first_failure.getTime();
     const provider = row.code === "PROVIDER";
-    const retry = provider
-      ? elapsedMs < 45 * 60_000
-      : row.code === "WORKER_SHUTDOWN" || row.failures < 3;
+    const lost = row.code === "WORKER_LOST";
+    const retry = lost
+      ? row.crashes < 8
+      : provider
+        ? elapsedMs < 45 * 60_000
+        : row.code === "WORKER_SHUTDOWN" || row.failures < 3;
     if (
       row.can_resume &&
       retry &&
@@ -149,9 +154,16 @@ export async function reconcileInterruptedRunHeads(
         "TIMEOUT",
       ].includes(row.code)
     ) {
-      const delayMs = provider
-        ? Math.min(180_000, 10_000 * 2 ** Math.min(row.failures - 1, 5), 45 * 60_000 - elapsedMs)
-        : 0;
+      const delayMs =
+        lost && row.crashes >= 3
+          ? Math.min(180_000, 10_000 * 2 ** (row.crashes - 3))
+          : provider
+            ? Math.min(
+                180_000,
+                10_000 * 2 ** Math.min(row.failures - 1, 5),
+                45 * 60_000 - elapsedMs,
+              )
+            : 0;
       await prepareExpiredThreadSandboxTermination(client, {
         scope: row,
         attemptId: row.attempt_id,
@@ -179,6 +191,7 @@ export async function reconcileInterruptedRunHeads(
       );
       continue;
     }
+    const terminalCode = lost ? "WORKER_SHUTDOWN" : row.code;
     await client.query(
       `WITH stopped AS (
          UPDATE execution_attempts SET status='failed', stage='finished',version=version+1,
@@ -187,14 +200,14 @@ export async function reconcileInterruptedRunHeads(
        INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at)
        SELECT $1,$2,sequence,1,'attempt_state_changed',
          jsonb_build_object('status','failed','stage','finished','code',$4::text),$3 FROM stopped`,
-      [tenantId, row.attempt_id, now, row.code],
+      [tenantId, row.attempt_id, now, terminalCode],
     );
     await prepareExpiredThreadSandboxTermination(client, {
       scope: row,
       attemptId: row.attempt_id,
       databaseNow: now,
     });
-    await failInterruptedRun(client, row, now, row.code, row.attempt_id);
+    await failInterruptedRun(client, row, now, terminalCode, row.attempt_id);
   }
   // 旧版可在 Run 仍活动时确认 dispatched。只有没有有效执行者的队首才能重新武装。
   const repaired = await client.query(

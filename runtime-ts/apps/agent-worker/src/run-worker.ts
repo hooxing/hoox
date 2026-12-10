@@ -597,7 +597,7 @@ export class RunWorker {
         ? Promise.resolve((snapshot.inputSnapshot?.memoryPrefix ?? "") + initialUserText)
         : this.withRetrievedMemory(snapshot, scope, initialUserText),
     );
-    const promptInput: AgentUserInput = {
+    let promptInput: AgentUserInput = {
       text: renderPersonalizedUserTurn(memoryText, personalizationSnapshot),
       attachments:
         !recovery?.continueHistory && snapshot.answer === undefined
@@ -626,6 +626,12 @@ export class RunWorker {
         agentSupervisor,
       }),
     );
+    const injectedPreference =
+      !snapshot.recovery?.modelWasStarted && session.personalizationAlreadyVisible
+        ? undefined
+        : personalizationSnapshot;
+    if (injectedPreference !== personalizationSnapshot)
+      promptInput = { ...promptInput, text: memoryText };
     run.session = session;
     context.abortSession = async () => {
       await session.drainRejectedToolReceipts?.();
@@ -645,8 +651,8 @@ export class RunWorker {
     const freezeInput =
       !snapshot.recovery?.modelWasStarted &&
       (memoryPrefix.length > 0 ||
-        personalizationSnapshot?.user !== undefined ||
-        personalizationSnapshot?.team !== undefined);
+        injectedPreference?.user !== undefined ||
+        injectedPreference?.team !== undefined);
     const modelCheckpoint = await run.timings.measureStartup("model_checkpoint", () =>
       this.applyMutation(context, {
         idempotencyKey: `${context.attemptId}/stage/model-execution-started`,
@@ -664,7 +670,7 @@ export class RunWorker {
                     kind: "run_started" as const,
                     body: inlineContextBody({
                       memoryPrefix,
-                      personalization: personalizationSnapshot ?? {},
+                      personalization: injectedPreference ?? {},
                     }),
                   },
                 ],

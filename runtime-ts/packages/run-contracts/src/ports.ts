@@ -1131,6 +1131,7 @@ export type AgentTurnOutcome =
     };
 
 export interface WorkerAgentSessionPort {
+  readonly personalizationAlreadyVisible?: boolean;
   /** 模型许可签发前完成按模型能力选择与图片字节读取，避免 S3 I/O 消耗短时许可。 */
   prepareInput(input: AgentUserInput): Promise<PreparedAgentUserInput>;
   /** 新 Session 无论首轮还是 waiting 恢复都用 prompt 启动模型；禁止对空 Session 调 followUp。 */

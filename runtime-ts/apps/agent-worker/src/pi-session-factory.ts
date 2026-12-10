@@ -1209,7 +1209,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         prior.promptPolicyHash !== compatibility.promptPolicyHash ||
         prior.toolSchemaHash !== compatibility.toolSchemaHash)
     )
-      throw new Error("RECOVERY_CAPABILITY_CHANGED");
+      console.info("运行接手时模型能力指纹已变化，使用当前已授权能力继续");
     const prepareObservationSession = this.prepareObservationSession;
     const recoveredProjection =
       prepareObservationSession === undefined
@@ -1452,8 +1452,17 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           message.errorMessage ?? "",
         );
     });
+    const lastPreference = initialThreadHistory?.messages.findLast(
+      (message) =>
+        message.role === "user" && (message.personalization?.team || message.personalization?.user),
+    );
+    const samePreference =
+      personalizationSnapshot !== undefined &&
+      lastPreference?.role === "user" &&
+      digestCanonical(lastPreference.personalization) === digestCanonical(personalizationSnapshot);
     let continueHistory = input.continueCommittedHistory === true;
     return {
+      personalizationAlreadyVisible: samePreference,
       prepareInput,
       runPrompt: async (prepared, authorization): Promise<AgentTurnOutcome> => {
         const { permit } = authorization;

@@ -26,6 +26,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import { reconcileInterruptedRunHeads } from "../../runtime-ts/packages/persistence/src/pg-interrupted-run.js";
 import {
   type PgClaimedRunDispatch,
   PgRunDispatchCreation,
@@ -36,6 +37,7 @@ import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-t
 import {
   createPostgresPool,
   type Pool,
+  withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 
@@ -330,15 +332,22 @@ interface SpawnedWorker {
   }>;
 }
 
-function spawnWorkerProcess(env: NodeJS.ProcessEnv): SpawnedWorker {
+function spawnWorkerProcess(
+  env: NodeJS.ProcessEnv,
+  imports: readonly string[] = [],
+): SpawnedWorker {
   const output: string[] = [];
   const ownProcessGroup = process.platform !== "win32";
-  const child = spawn(process.execPath, ["--import", "tsx", workerEntryPath], {
-    cwd: repositoryRoot,
-    env,
-    detached: ownProcessGroup,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", ...imports.flatMap((path) => ["--import", path]), workerEntryPath],
+    {
+      cwd: repositoryRoot,
+      env,
+      detached: ownProcessGroup,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   const pid = child.pid;
   if (pid === undefined) throw new Error("独立 Worker 子进程启动失败：缺少 PID");
   child.stdout?.on("data", (chunk) => output.push(String(chunk)));
@@ -693,6 +702,13 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect(b.messages.slice(0, a.messages.length)).toEqual(a.messages);
     expect(JSON.stringify(b.messages.at(-1))).toContain("使用偏好乙");
     expect(b.tools).toEqual(a.tools);
+    const third = await env.enqueueRun("prefs_same", "第三个问题", "prefs");
+    await complete(third.scope.runId);
+    const thirdCall = model.calls[2];
+    if (!thirdCall) throw new Error("缺少第三次模型请求");
+    const c = JSON.parse(thirdCall.rawBody);
+    expect(c.messages.slice(0, b.messages.length)).toEqual(b.messages);
+    expect(JSON.stringify(c.messages.at(-1))).not.toContain("使用偏好乙");
     expect((await worker.stopGracefully()).code).toBe(0);
   }, 45_000);
   it.runIf(process.env.RUN_WORKER_KILL_SOAK === "true")(
@@ -706,9 +722,11 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
         return seed / 2 ** 32;
       };
+      const totalKills = process.env.WORKER_SOAK_KILLS === "50" ? 50 : 200;
       let kills = 0,
         taskKills = 0,
         writes = 0;
+      let consecutiveKills = 0;
       let held: ServerResponse | undefined;
       let expectedReplay: string | undefined;
       let fault: string | undefined;
@@ -716,7 +734,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         const raw = (await readBody(request)).toString("utf8");
         if (expectedReplay && raw !== expectedReplay) fault = "重发请求前缀发生变化";
         expectedReplay = undefined;
-        if (taskKills < 10 && (random() < 0.6 || writes >= 4)) {
+        if (taskKills < 10 && consecutiveKills < 2 && (random() < 0.6 || writes >= 4)) {
           expectedReplay = raw;
           if (random() < 0.5) {
             response.writeHead(200, { "content-type": "text/event-stream" });
@@ -738,9 +756,11 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
                 "\n\n",
             );
           }
+          consecutiveKills++;
           held = response;
           return;
         }
+        consecutiveKills = 0;
         const done = taskKills === 10 && writes >= 2;
         const id = `step_${++writes}`;
         const delta = done
@@ -788,7 +808,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           }),
         );
       let worker = boot();
-      for (let n = 0; n < 20; n++) {
+      for (let n = 0; n < totalKills / 10; n++) {
         taskKills = 0;
         writes = 0;
         const job = await env.enqueueRun(`soak_${n}`, "维护清单并给出结果");
@@ -832,7 +852,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         );
         expect(effects.rowCount).toBe(writes - 1);
       }
-      expect(kills).toBe(200);
+      expect(kills).toBe(totalKills);
       expect((await worker.stopGracefully()).code).toBe(0);
     },
     90 * 60_000,
@@ -1054,6 +1074,83 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect(shutdown.code).toBe(0);
   }, 150_000);
 
+  it("同一断点失联第三次起退避、第八次终结，主动交接不计数", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const job = await env.enqueueRun("crash_budget", "连续失联");
+    const next = await env.enqueueRun("after_budget", "后继", "crash_budget");
+    const store = new PgExecutionPersistence(env.runtime);
+    let crashes = 0;
+    for (let i = 0; i < 9; i++) {
+      const attempt = await store.claim({
+        scope: job.scope,
+        workerId: "budget",
+        leaseDurationMs: 30_000,
+      });
+      if (attempt.outcome !== "claimed") throw new Error("缺少预算测试 Attempt");
+      const graceful = i === 3;
+      if (graceful) {
+        const stop: Omit<RuntimeMutation, "commandDigest"> = {
+          schemaVersion: 1,
+          idempotencyKey: `${attempt.snapshot.attempt.attemptId}/shutdown`,
+          fence: attempt.fence,
+          expectedAttemptVersion: 0,
+          nextAttemptStatus: "recovery_required",
+          releaseFences: true,
+          events: [
+            {
+              schemaVersion: 1,
+              sequence: 0,
+              kind: "attempt_state_changed",
+              payload: { status: "recovery_required", stage: "claimed", code: "WORKER_SHUTDOWN" },
+            },
+          ],
+          outbox: [],
+        };
+        expect(
+          (await store.mutate({ ...stop, commandDigest: runtimeMutationDigest(stop) })).outcome,
+        ).toBe("applied");
+      } else {
+        crashes++;
+        await env.admin.query(
+          "UPDATE run_claims SET expires_at=acquired_at + interval '1 millisecond' WHERE attempt_id=$1",
+          [attempt.snapshot.attempt.attemptId],
+        );
+        await env.admin.query(
+          "UPDATE workspace_write_leases SET expires_at=clock_timestamp() WHERE root_run_id=$1",
+          [job.run.id],
+        );
+        expect(
+          await store.recoverExpiredAttempt({
+            scope: job.scope,
+            decision: "require_manual_recovery",
+          }),
+        ).toBe("recovered");
+      }
+      await withTenantTransaction(env.runtime, { tenantId: env.tenantId }, (c) =>
+        reconcileInterruptedRunHeads(c, env.tenantId, 32),
+      );
+      const saved = (
+        await env.admin.query(
+          "SELECT r.status,extract(epoch from d.next_attempt_at-d.updated_at)::integer AS delay FROM runs r JOIN run_dispatch_outbox d ON d.tenant_id=r.tenant_id AND d.run_id=r.id WHERE r.id=$1",
+          [job.run.id],
+        )
+      ).rows[0];
+      if (crashes === 8) expect(saved.status).toBe("failed");
+      else
+        expect(saved).toEqual({
+          status: "queued",
+          delay: graceful || crashes < 3 ? 0 : Math.min(180, 10 * 2 ** (crashes - 3)),
+        });
+    }
+    expect(
+      (
+        await env.admin.query(
+          "SELECT active_run_id FROM thread_execution_heads WHERE thread_id=$1",
+          [job.scope.threadId],
+        )
+      ).rows,
+    ).toEqual([{ active_run_id: next.run.id }]);
+  });
   it("巡检可从闲置租户的旧 dispatched 队首恢复模型启动前的 Attempt，保留一次用户输入", async () => {
     const env = await createIsolatedWorkerDatabase();
     const job = await env.enqueueRun("idle_startup", "从初始化恢复");
@@ -1472,7 +1569,9 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
   );
 });
 
-async function confirmedTodoTakeover(stop: "before" | "sent" | "unexecuted" | "unconfirmed") {
+async function confirmedTodoTakeover(
+  stop: "before" | "sent" | "unexecuted" | "unconfirmed" | "release",
+) {
   const env = await createIsolatedWorkerDatabase();
   const s3 = await startLoopbackS3Server();
   const sandbox = await startLoopbackSandboxServer();
@@ -1535,6 +1634,9 @@ async function confirmedTodoTakeover(stop: "before" | "sent" | "unexecuted" | "u
         dispatchLeaseMs: 3000,
         runLeaseMs: 9000,
       }),
+      stop === "release" && workerId === "todo-new"
+        ? [new URL("./worker-prompt-upgrade.mjs", import.meta.url).href]
+        : [],
     );
   const barrier = await env.admin.connect();
   try {
@@ -1587,7 +1689,9 @@ async function confirmedTodoTakeover(stop: "before" | "sent" | "unexecuted" | "u
     );
     expect((await effects()).rowCount).toBe(stop === "unexecuted" ? 0 : 1);
     expect(modelRequests).toBe(stop === "sent" ? 3 : 2);
-    expect(new Set(prefixes).size).toBe(1);
+    expect(new Set(prefixes).size).toBe(stop === "release" ? 2 : 1);
+    if (stop === "release")
+      expect(w2.logs().split("运行接手时模型能力指纹已变化").length - 1).toBe(1);
     const last = requests.at(-1)?.messages ?? [];
     if (stop === "unexecuted" || stop === "unconfirmed") {
       expect(last.at(-1)?.role).toBe("user");
@@ -1604,7 +1708,7 @@ async function confirmedTodoTakeover(stop: "before" | "sent" | "unexecuted" | "u
   }
 }
 describe("通用轮次接手", () => {
-  it.each(["before", "sent", "unexecuted", "unconfirmed"] as const)(
+  it.each(["before", "sent", "unexecuted", "unconfirmed", "release"] as const)(
     "工具断点 %s",
     confirmedTodoTakeover,
     65_000,

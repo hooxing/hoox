@@ -495,17 +495,17 @@ async function createIsolatedWorkerDatabase() {
     membership: personal.ownerMembership,
   });
 
-  const enqueueRun = async (label: string, inputText: string) => {
+  const enqueueRun = async (label: string, inputText: string, threadLabel = label) => {
     const thread = createThread({
-      id: threadId(`thread_${label}_${suffix}`),
+      id: threadId(`thread_${threadLabel}_${suffix}`),
       tenant: personal.tenant,
       user,
       membership: personal.ownerMembership,
-      title: `接管测试-${label}`,
+      title: `接管测试-${threadLabel}`,
       now,
     });
     const workspace = createWorkspace({
-      id: workspaceId(`ws_${label}_${suffix}`),
+      id: workspaceId(`ws_${threadLabel}_${suffix}`),
       thread,
       now,
     });
@@ -518,7 +518,7 @@ async function createIsolatedWorkerDatabase() {
       thread,
       workspace,
       idempotency: {
-        key: `thread-${label}-${suffix}`,
+        key: `thread-${threadLabel}-${suffix}`,
         requestHash: sha256Digest(createHash("sha256").update(thread.id).digest("hex")),
       },
     });
@@ -630,7 +630,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           s3Origin: s3.origin,
           sandboxOrigin: sandbox.origin,
           modelBaseUrl: model.baseUrl,
-          dispatchLeaseMs: 1_000,
+          dispatchLeaseMs: 300_000,
         }),
       );
       worker1Pid = worker1.pid;
@@ -685,8 +685,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       barrier.release();
     }
 
-    // 启动全新的独立 Worker 进程 2，等待 Worker 1 的 1s 真实数据库 dispatch 租约过期并接管完成同一 Run；
-    // Worker 2 使用 10s dispatchLeaseMs，确保在 Run 完成后仍在自身租约内完成 terminal ack。
+    // 旧 dispatch 租约为生产默认的五分钟；真实时钟下必须在两分钟内发现无 Attempt 的死队首。
     const worker2 = spawnWorkerProcess(
       env.buildWorkerEnv({
         workerId: "worker-proc-2",
@@ -713,7 +712,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
         );
         return res.rows[0]?.status === "succeeded" ? true : undefined;
       },
-      25_000,
+      120_000,
     );
 
     // 等待 outbox 确认终结。
@@ -776,8 +775,135 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
 
     const shutdown = await worker2.stopGracefully();
     expect(shutdown.code).toBe(0);
+  }, 150_000);
+
+  it("巡检可从闲置租户的旧 dispatched 队首恢复模型启动前的 Attempt，保留一次用户输入", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const job = await env.enqueueRun("idle_startup", "从初始化恢复");
+    const queue = new PgRunDispatchOutbox(env.runtime);
+    const persistence = new PgExecutionPersistence(env.runtime);
+    const request = { workerId: "boot", scope: job.scope, leaseDurationMs: 30_000 };
+    const dispatch = (
+      await queue.claim({
+        tenantId: env.tenantId,
+        dispatcherId: "old",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      })
+    )[0];
+    if (!dispatch) throw new Error("缺少初始 dispatch");
+    const claim = await persistence.claim(request);
+    if (claim.outcome !== "claimed") throw new Error("缺少初始 Attempt");
+    const stopped: Omit<RuntimeMutation, "commandDigest"> = {
+      schemaVersion: 1,
+      idempotencyKey: "startup-internal",
+      fence: claim.fence,
+      expectedAttemptVersion: 0,
+      nextAttemptStatus: "recovery_required",
+      releaseFences: true,
+      events: [
+        {
+          schemaVersion: 1,
+          sequence: 0,
+          kind: "attempt_state_changed",
+          payload: { status: "recovery_required", stage: "claimed", code: "INTERNAL" },
+        },
+      ],
+      outbox: [],
+    };
+    expect(
+      (await persistence.mutate({ ...stopped, commandDigest: runtimeMutationDigest(stopped) }))
+        .outcome,
+    ).toBe("applied");
+    await queue.acknowledge({ claim: dispatch, outcome: "dispatched" });
+    await env.admin.query(
+      "UPDATE worker_tenant_assignments SET state='idle',updated_at=clock_timestamp()-interval '16 seconds' WHERE tenant_id=$1",
+      [env.tenantId],
+    );
+    const s3 = await startLoopbackS3Server();
+    const sandbox = await startLoopbackSandboxServer();
+    const model = await startLoopbackModelServer();
+    const worker = spawnWorkerProcess(
+      env.buildWorkerEnv({
+        workerId: "scanner",
+        s3Origin: s3.origin,
+        sandboxOrigin: sandbox.origin,
+        modelBaseUrl: model.baseUrl,
+      }),
+    );
+    await waitUntil(
+      "旧队首自动完成",
+      async () => {
+        if (worker.child.exitCode !== null)
+          throw new FatalWaitError(`Worker 提前退出：${worker.logs()}`);
+        return (
+          (
+            await env.admin.query(
+              "SELECT 1 FROM runs WHERE tenant_id=$1 AND id=$2 AND status='succeeded'",
+              [env.tenantId, job.scope.runId],
+            )
+          ).rowCount === 1 || undefined
+        );
+      },
+      25_000,
+    );
+    expect(model.calls).toHaveLength(1);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT status FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2 ORDER BY created_at",
+          [env.tenantId, job.scope.runId],
+        )
+      ).rows,
+    ).toEqual([{ status: "abandoned" }, { status: "succeeded" }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM thread_context_entries WHERE tenant_id=$1 AND run_id=$2 AND kind='user_message'",
+          [env.tenantId, job.scope.runId],
+        )
+      ).rowCount,
+    ).toBe(1);
+    expect((await worker.stopGracefully()).code).toBe(0);
   }, 45_000);
 
+  it("队首的初始投影损坏时终结 Run 并在同一事务中激活已排队的后继", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const first = await env.enqueueRun("broken_projection", "损坏投影");
+    const next = await env.enqueueRun("valid_followup", "下一项", "broken_projection");
+    await env.admin.query(
+      "UPDATE run_execution_inputs SET initial_projection_digest=$3 WHERE tenant_id=$1 AND run_id=$2",
+      [env.tenantId, first.scope.runId, "0".repeat(64)],
+    );
+    const persistence = new PgExecutionPersistence(env.runtime);
+    expect(
+      await persistence.claim({ scope: first.scope, workerId: "broken", leaseDurationMs: 30_000 }),
+    ).toEqual({ outcome: "terminal" });
+    expect(
+      (
+        await env.admin.query("SELECT status FROM runs WHERE tenant_id=$1 AND id=$2", [
+          env.tenantId,
+          first.scope.runId,
+        ])
+      ).rows,
+    ).toEqual([{ status: "failed" }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT active_run_id FROM thread_execution_heads WHERE tenant_id=$1 AND thread_id=$2",
+          [env.tenantId, first.scope.threadId],
+        )
+      ).rows,
+    ).toEqual([{ active_run_id: next.scope.runId }]);
+    expect(
+      (
+        await env.admin.query("SELECT 1 FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2", [
+          env.tenantId,
+          first.scope.runId,
+        ])
+      ).rowCount,
+    ).toBe(0);
+  });
   it("独立 Worker 进程在模型远端请求发出后、确认前被 SIGKILL，另一独立 Worker 进程收敛且不重发副作用、旧 fence 失效并完成下一条 dispatch", async () => {
     const env = await createIsolatedWorkerDatabase();
     const s3 = await startLoopbackS3Server();
@@ -816,7 +942,12 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       ),
     ]);
 
-    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    expect(
+      model.calls.filter(
+        ({ rawBody }) =>
+          rawBody.includes("RUN_A_REMOTE_START") && !rawBody.includes("RUN_B_NEXT_DISPATCH"),
+      ),
+    ).toHaveLength(1);
     const inFlightAttempt = (
       await env.admin.query<{
         readonly attempt_id: string;
@@ -886,6 +1017,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       scope: runA.scope,
     };
 
+    const runB = await env.enqueueRun("next_b", "执行 RUN_B_NEXT_DISPATCH 任务", "remote_a");
     // 在模型应答与持久确认前直接 SIGKILL 中断 Worker 1。
     try {
       const killed = await worker1.killHard();
@@ -908,7 +1040,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect(worker2.pid).not.toBe(worker1.pid);
 
     await waitUntil(
-      "Worker 2 在真实租约过期后将 Run A 收敛为 recovery_required",
+      "Worker 2 在真实租约过期后释放队首并终结结果未知的 Run A",
       async () => {
         if (worker2.child.exitCode !== null) {
           throw new FatalWaitError(
@@ -927,13 +1059,18 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           [runA.scope.tenantId, runA.scope.runId],
         );
         const row = res.rows[0];
-        return row?.status === "recovery_required" && row.released_at !== null ? row : undefined;
+        return row?.status === "failed" && row.released_at !== null ? row : undefined;
       },
       30_000,
     );
 
     // 核心不变量：远端模型副作用绝不重发（仍恰好 1 次），且没有第二个 Attempt。
-    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    expect(
+      model.calls.filter(
+        ({ rawBody }) =>
+          rawBody.includes("RUN_A_REMOTE_START") && !rawBody.includes("RUN_B_NEXT_DISPATCH"),
+      ),
+    ).toHaveLength(1);
     expect(
       (
         await env.admin.query(
@@ -941,7 +1078,7 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           [runA.scope.tenantId, runA.scope.runId],
         )
       ).rows,
-    ).toEqual([{ status: "recovery_required", finished_at: expect.any(Date) }]);
+    ).toEqual([{ status: "failed", finished_at: expect.any(Date) }]);
     expect(
       (
         await env.admin.query("SELECT status FROM runs WHERE tenant_id=$1 AND id=$2", [
@@ -949,12 +1086,12 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
           runA.scope.runId,
         ])
       ).rows,
-    ).toEqual([{ status: "running" }]);
+    ).toEqual([{ status: "failed" }]);
     expect(
       (
         await env.admin.query(
-          "SELECT 1 FROM workspace_write_leases WHERE tenant_id=$1 AND workspace_id=$2",
-          [runA.scope.tenantId, runA.scope.workspaceId],
+          "SELECT 1 FROM workspace_write_leases WHERE tenant_id=$1 AND workspace_id=$2 AND root_run_id=$3",
+          [runA.scope.tenantId, runA.scope.workspaceId, runA.scope.runId],
         )
       ).rowCount,
     ).toBe(0);
@@ -1010,7 +1147,6 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     ).toEqual([{ state: "dispatched" }]);
 
     // 验证接管后的同一 Worker 2 进程继续正常领取并完成下一条 dispatch（Run B）。
-    const runB = await env.enqueueRun("next_b", "执行 RUN_B_NEXT_DISPATCH 任务");
     await waitUntil(
       "Worker 2 完成下一条 dispatch（Run B）",
       async () => {
@@ -1023,7 +1159,12 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
       20_000,
     );
     expect(model.countMatching("RUN_B_NEXT_DISPATCH")).toBe(1);
-    expect(model.countMatching("RUN_A_REMOTE_START")).toBe(1);
+    expect(
+      model.calls.filter(
+        ({ rawBody }) =>
+          rawBody.includes("RUN_A_REMOTE_START") && !rawBody.includes("RUN_B_NEXT_DISPATCH"),
+      ),
+    ).toHaveLength(1);
     expect(
       (
         await env.admin.query<{ readonly worker_id: string }>(

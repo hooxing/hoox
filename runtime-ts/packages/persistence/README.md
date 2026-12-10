@@ -13,8 +13,8 @@ Resource Library 当前 PostgreSQL 边界只提供只读目录端口 `PgResource
 - COMMIT 响应未知返回 `response_unknown`，调用方必须按原始完整 scope 与幂等键调用 `readMutation`；
 - 相同幂等键只接受相同 command digest；Attempt 内 callId 永久唯一，外部副作用 permit 一次性签发并消费；
 - `model_start` 还要求已提交 `model_execution_started` checkpoint，并由数据库保证每个 Attempt 永久最多签发一次；
-- 普通 Worker 不能重领 running Run，双租约过期后由恢复协调器调用 `recoverExpiredAttempt`；
-- `PgBackedSandboxSessionRegistry` 负责把已取得的 Sandbox 先登记为数据库事实，再暴露给 Worker；本阶段不包含 cleanup Outbox consumer 和周期恢复扫描器。
+- 普通 Worker 不能重领 running Run，租约过期先调用 `recoverExpiredAttempt` 固化停止事实。Worker 在租户调度中扫描已释放的队首、核实可重投的启动阶段，或固化失败、激活下一条；
+- `PgBackedSandboxSessionRegistry` 负责把已取得的 Sandbox 先登记为数据库事实，再暴露给 Worker。
 
 执行端口和协议位于 `@hoox/run-contracts`，应用目录只保留兼容导出。生产表全部 FORCE RLS，Runtime 角色使用表/列白名单且没有 routine 权限。
 

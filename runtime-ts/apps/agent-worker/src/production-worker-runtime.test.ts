@@ -1,23 +1,23 @@
-import {
-  SandboxCreateUnknownError,
-  SandboxRuntimeError,
-  type UncertainLifecycleEvent,
-} from "@hoox/sandbox";
 import type { ExecutionPhaseTiming } from "@hoox/domain";
 import type {
   PgClaimedRunDispatch,
   PgClaimedWorkerTenantAssignment,
 } from "@hoox/persistence/run-execution";
 import type { ExecutionScope, SandboxSessionRef } from "@hoox/run-contracts";
+import {
+  SandboxCreateUnknownError,
+  SandboxRuntimeError,
+  type UncertainLifecycleEvent,
+} from "@hoox/sandbox";
 import { describe, expect, it, vi } from "vitest";
 import {
   AgentWorkerPollingLoop,
   CubeSandboxSessionRegistry,
   DatabaseRunCancellation,
   E2BSandboxSessionRegistry,
-  TencentAgsSandboxSessionRegistry,
   ProcessShutdown,
   ProviderSandboxSessionRegistry,
+  TencentAgsSandboxSessionRegistry,
 } from "./production-worker-runtime.js";
 
 function deferred<T>() {
@@ -88,7 +88,13 @@ describe("Agent Worker production polling loop", () => {
     await loop.close();
   });
 
-  it("领取 durable dispatch 后执行 RunWorker 并以同一 dispatch fence 确认终态", async () => {
+  it.each([
+    { result: { outcome: "succeeded" }, ack: { outcome: "terminal" } },
+    {
+      result: { outcome: "recovery_required", code: "PROTOCOL" },
+      ack: { outcome: "defer", retryAfterMilliseconds: 1000 },
+    },
+  ] as const)("dispatch 对 $result.outcome 以原 fence 确认或重排", async ({ result, ack }) => {
     const acknowledged = deferred<void>();
     const expected = claim();
     let claimed = false;
@@ -113,7 +119,7 @@ describe("Agent Worker production polling loop", () => {
           acknowledged.resolve(undefined);
         },
       },
-      { execute: async () => ({ outcome: "succeeded" }) },
+      { execute: async () => result },
       {
         workerId: "worker-loop",
         pollIntervalMs: 10,
@@ -124,7 +130,7 @@ describe("Agent Worker production polling loop", () => {
     loop.start();
     await acknowledged.promise;
     await loop.close();
-    expect(acknowledgements).toEqual([{ claim: expected, outcome: "terminal" }]);
+    expect(acknowledgements).toEqual([{ claim: expected, ...ack }]);
     expect(settled).toEqual([tenantAssignment()]);
   });
 

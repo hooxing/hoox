@@ -592,7 +592,7 @@ export class PgRunDispatchOutbox {
         ) {
           throw new TypeError("Outbox ack 与 Run 状态不一致");
         }
-        if (input.outcome === "defer" && !cancelled) {
+        if (input.outcome === "defer" && !terminal) {
           await client.query(
             `UPDATE run_dispatch_outbox
               SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
@@ -619,11 +619,7 @@ export class PgRunDispatchOutbox {
             input.claim.scope.tenantId,
             input.claim.outboxId,
             cancelled ? "cancelled" : "dispatched",
-            input.outcome === "terminal"
-              ? "terminal"
-              : input.outcome === "waiting"
-                ? "waiting"
-                : null,
+            terminal ? "terminal" : input.outcome === "waiting" ? "waiting" : null,
           ],
         );
       },

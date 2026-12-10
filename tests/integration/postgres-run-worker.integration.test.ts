@@ -2189,8 +2189,8 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(dispatches[0]?.scope.runId).toBe(snapshot.head?.active_run_id);
   });
 
-  it("queued Run 到激活时才绑定上一 Run 的 result revision 与最新 context through-sequence", async () => {
-    const f = await serialQueueFixture(`late-bind-${suffix}`);
+  it.each([false, true])("排队期间提交新版本，并发领取=%s", async (race) => {
+    const f = await serialQueueFixture(`late-bind-${race}-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);
     const now = isoTimestamp("2099-07-26T00:00:00.000Z");
     const firstRun = createRun({ id: runId(`serial-first-${suffix}`), thread: f.thread, now });
@@ -2237,8 +2237,15 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     if (claimed.outcome !== "claimed") throw new Error("首个 Run 未取得 writer");
     await runDispatchOutbox.acknowledge({ claim: dispatch, outcome: "dispatched" });
 
-    const revision = workspaceRevisionId(`serial-revision-${suffix}`);
+    const revision = workspaceRevisionId(`serial-revision-${race}-${suffix}`);
     const manifestDigest = "f".repeat(64);
+    const claimNext = () =>
+      runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId: "late-bind-next-dispatcher",
+        limit: 10,
+        leaseMilliseconds: 30_000,
+      });
     await withTenantTransaction(runtime, f.tenantScope, async (client) => {
       await client.query(
         `INSERT INTO workspace_revisions(
@@ -2273,12 +2280,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           WHERE tenant_id=$1 AND attempt_id=$2`,
         [f.tenantScope.tenantId, claimed.snapshot.attempt.attemptId, revision],
       );
-      // 阶段 1 不创建 Context facts；直接推进 head cursor 模拟后续 Context writer 的最新事实。
-      await client.query(
-        `UPDATE thread_execution_heads SET context_through_sequence=41,updated_at=clock_timestamp()
-          WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3`,
-        [f.tenantScope.tenantId, f.thread.id, firstRun.id],
-      );
+      if (race) expect(await claimNext()).toEqual([]);
     });
 
     const running = signed({
@@ -2311,7 +2313,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       outbox: [],
       releaseFences: true,
     });
-    expect(await persistence.mutate(terminal)).toMatchObject({
+    const [finished, early] = await Promise.all([
+      persistence.mutate(terminal),
+      race ? claimNext() : Promise.resolve([]),
+    ]);
+    expect(finished).toMatchObject({
       outcome: "applied",
       run: { status: "succeeded" },
     });
@@ -2347,7 +2353,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     expect(handoff.input).toEqual({
       base_revision_id: revision,
-      context_through_sequence: "41",
+      context_through_sequence: "2",
     });
     expect(handoff.result).toEqual({
       base_revision_id: null,
@@ -2359,14 +2365,26 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     await expect(
       persistence.inspectAndRenew({ fence: claimed.fence, leaseDurationMs: 30_000 }),
     ).resolves.toEqual({ outcome: "fence_lost" });
-    const nextDispatches = await runDispatchOutbox.claim({
-      tenantId: f.tenantScope.tenantId,
-      dispatcherId: "late-bind-next-dispatcher",
-      limit: 10,
-      leaseMilliseconds: 30_000,
-    });
+    const nextDispatches = early.length ? early : await claimNext();
     expect(nextDispatches.map((item) => item.scope.runId)).toEqual([secondRun.id]);
-    expect(nextDispatches[0]?.scope.baseRevisionId).toBe(revision);
+    const next = nextDispatches[0];
+    if (!next) throw new Error("没有后继 dispatch");
+    expect(next.scope.baseRevisionId).toBe(revision);
+    const request = {
+      scope: next.scope as ExecutionScope,
+      workerId: "next-writer",
+      leaseDurationMs: 30_000,
+    };
+    if (race) {
+      const { baseRevisionId: _oldBase, ...staleScope } = request.scope;
+      expect(await persistence.claim({ ...request, scope: staleScope })).toEqual({
+        outcome: "scope_mismatch",
+      });
+    }
+    expect(await persistence.claim(request)).toMatchObject({
+      outcome: "claimed",
+      snapshot: { run: { status: "running" }, attempt: { currentRevisionId: revision } },
+    });
   });
 
   it("Thread Sandbox acquire 遇到已回滚的 SERIALIZABLE 事务时重试完整准备流程", async () => {

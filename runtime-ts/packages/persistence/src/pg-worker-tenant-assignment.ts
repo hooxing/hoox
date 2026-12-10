@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Notification, Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
+import { reconcileInterruptedRunHeads } from "./pg-interrupted-run.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 const maximumLeaseMilliseconds = 300_000;
@@ -103,6 +104,36 @@ export class PgWorkerTenantAssignments {
       });
     } catch (error) {
       throw mapPersistenceError(error, "唤醒 Worker Tenant 调度");
+    }
+  }
+
+  async reconcileInterruptedRuns(): Promise<void> {
+    // 控制面只读租户标识；所有执行事实仍由 Runtime 在单租户 RLS 事务中读取。
+    let cursor = "";
+    for (;;) {
+      const page = await this.pools.coordinator.query<{ tenant_id: string }>(
+        "SELECT tenant_id FROM worker_tenant_assignments WHERE tenant_id>$1 ORDER BY tenant_id LIMIT 128",
+        [cursor],
+      );
+      for (const { tenant_id: tenantId } of page.rows) {
+        try {
+          await withTenantTransaction(this.pools.runtime, { tenantId }, async (client) => {
+            const locked = await client.query<{ acquired: boolean }>(
+              "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired",
+              [`${tenantId}\u001frun-dispatch-scheduling`],
+            );
+            if (
+              locked.rows[0]?.acquired &&
+              (await reconcileInterruptedRunHeads(client, tenantId, 32))
+            )
+              await wakeWorkerTenant(client, tenantId);
+          });
+        } catch {
+          console.warn("租户中断任务巡检失败，下一轮重试");
+        }
+        cursor = tenantId;
+      }
+      if (page.rows.length < 128) return;
     }
   }
 

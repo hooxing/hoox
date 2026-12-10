@@ -683,3 +683,29 @@
   margin: 8px 0 0;
   line-height: 1.55;
 }
+
+html body select:not([multiple]):not([size]),
+html body select.platform-theme-toggle:hover {
+  appearance: none;
+  padding-inline-end: 38px;
+  background-image: url("./chevron-down.svg");
+  background-position: right 13px center;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+body .ant-select {
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-end: 13px;
+}
+body .ant-tooltip .ant-tooltip-container,
+body .ant-tooltip .ant-tooltip-inner {
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+}
+time[datetime] {
+  white-space: nowrap;
+}

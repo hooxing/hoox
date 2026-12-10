@@ -310,6 +310,7 @@ describe("统一后台 API 固定装配", () => {
         | [AdminControlApiDependencies, unknown]
         | undefined;
       if (firstCall === undefined) throw new Error("未创建统一后台应用");
+      expect(firstCall[1]).toEqual(expect.objectContaining({ logger: true }));
       const [dependencies] = firstCall;
       await expect(dependencies.control.overview("user_admin")).resolves.toMatchObject({
         runtimeEnvironment: "development",

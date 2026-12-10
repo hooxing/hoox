@@ -32,7 +32,7 @@ describe("mergeEvents", () => {
     ).toEqual([1, 2, 3]);
   });
 
-  it("Attempt 变化时替换同 sequence 的旧事件", () => {
+  it("Attempt 变化时保留上一尝试的草稿并追加新事件", () => {
     const oldEvent = {
       eventId: "event-1",
       sequence: 1,
@@ -41,7 +41,7 @@ describe("mergeEvents", () => {
       type: "message.delta",
       payload: { delta: "旧" },
     };
-    const newEvent = { ...oldEvent, payload: { delta: "新" } };
+    const newEvent = { ...oldEvent, eventId: "attempt_2-1", payload: { delta: "新" } };
     const afterFirst = workspaceReducer(initialWorkspaceState, {
       type: "events",
       page: { attemptId: "attempt_1", items: [oldEvent] },
@@ -50,7 +50,10 @@ describe("mergeEvents", () => {
       type: "events",
       page: { attemptId: "attempt_2", items: [newEvent] },
     });
-    expect(afterRecovery).toMatchObject({ eventAttemptId: "attempt_2", events: [newEvent] });
+    expect(afterRecovery).toMatchObject({
+      eventAttemptId: "attempt_2",
+      events: [oldEvent, newEvent],
+    });
   });
 
   it("startRun 清空当前 Run 投影但保留前序 Run 的交付物", () => {

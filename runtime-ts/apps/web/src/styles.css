@@ -1736,11 +1736,9 @@ small {
   color: var(--status-success-text);
   background: var(--status-success-surface);
 }
-.run-status.is-failed,
-.run-status.is-cancelled,
-.run-status.is-recovery-required {
-  color: var(--status-error-text);
-  background: var(--status-error-surface);
+.run-status.is-cancelled {
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
 }
 .header-actions {
   gap: 8px;
@@ -1804,10 +1802,6 @@ small {
   background-size: 220% 100%;
   animation: progress-sheen 2.8s ease-in-out infinite;
 }
-.run-progress.is-failed {
-  border-color: #e2d3d0;
-  background: #fcf9f8;
-}
 .run-progress-details {
   display: grid;
   gap: 9px;
@@ -1840,9 +1834,6 @@ small {
 .run-progress-primary > svg {
   min-width: 16px;
   color: #777772;
-}
-.run-progress.is-failed .run-progress-primary > svg {
-  color: #a64840;
 }
 .run-progress-primary > div {
   display: flex;
@@ -3087,24 +3078,6 @@ small {
   border-color: #e6b0aa;
   color: #923833;
   background: #fff8f6;
-}
-.run-failure-notice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 10px 0;
-  padding: 12px 14px;
-  border: 1px solid #efbdb7;
-  border-radius: 9px;
-  color: #923833;
-  background: #fff0ed;
-  font-size: 14px;
-}
-.run-failure-notice > span {
-  flex: 1;
-}
-.run-failure-notice .danger {
-  flex: 0 0 auto;
 }
 
 .section-heading {

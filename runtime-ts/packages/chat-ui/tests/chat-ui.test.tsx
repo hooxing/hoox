@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+
+import { type HooxClient, HooxError, type RunStreamEvent } from "@hoox/sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HooxError, type HooxClient, type RunStreamEvent } from "@hoox/sdk";
-import { AssistantMarkdown } from "../src/markdown-view.js";
 import { ChatWidget } from "../src/chat-widget.js";
 import { mount as mountWidget } from "../src/index.js";
+import { AssistantMarkdown } from "../src/markdown-view.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,7 +44,7 @@ async function submitMessage(host: HTMLElement, value: string) {
 
 function runEvent(
   status: "running" | "waiting" | "succeeded" | "failed" | "cancelled",
-  items = [],
+  items: Extract<RunStreamEvent, { event: "run-events" }>["data"]["page"]["items"] = [],
 ): RunStreamEvent {
   return {
     event: "run-events",
@@ -326,9 +327,85 @@ describe("ChatWidget 客户端工具", () => {
     } as unknown as HooxClient;
     const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
     await submitMessage(host, "触发失败");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("暂时无法完成请求");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("模型出错，请联系开发者");
   });
 
+  it("恢复快照结束第一条流后自动续订并保留旧草稿", async () => {
+    let calls = 0;
+    const client = {
+      createThread: async () => ({ id: "thread_embed" }),
+      createRun: async () => ({ id: "run_embed" }),
+      listArtifacts: async () => ({ items: [] }),
+      streamRunEvents: async function* () {
+        const first = calls++ === 0;
+        const event = runEvent(first ? "running" : "succeeded", [
+          {
+            sequence: 0,
+            eventId: first ? "old-0" : "fresh-0",
+            type: "message.delta",
+            kind: "agent_event",
+            payload: { delta: first ? "先前草稿" : "接手续写" },
+            occurredAt: "",
+          },
+        ]);
+        if (event.event !== "run-events") throw new Error("测试事件无效");
+        yield {
+          ...event,
+          id: first ? "old-0" : "fresh-0",
+          data: {
+            ...event.data,
+            run: {
+              ...event.data.run,
+              ...(first ? { executionStatus: "recovery_required" as const } : {}),
+            },
+            page: { ...event.data.page, attemptId: first ? "old" : "fresh" },
+          },
+        };
+      },
+    } as unknown as HooxClient;
+    const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
+    await submitMessage(host, "继续任务");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1150));
+    });
+    expect(calls).toBe(2);
+    expect(host.textContent).toContain("先前草稿");
+    expect(host.textContent).toContain("接手续写");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+  it("失败 Run 的模型收尾回复保持为普通正文", async () => {
+    const client = {
+      createThread: async () => ({ id: "thread_embed" }),
+      createRun: async () => ({ id: "run_embed" }),
+      listArtifacts: async () => ({ items: [] }),
+      streamRunEvents: async function* () {
+        yield runEvent("failed", [
+          {
+            eventId: "attempt-0",
+            sequence: 0,
+            type: "message.delta",
+            kind: "agent_event",
+            payload: { delta: "已经检查了输入，文件还没有保存。" },
+            occurredAt: "",
+          },
+          {
+            eventId: "attempt-1",
+            sequence: 1,
+            type: "final_answer.committed",
+            kind: "agent_event",
+            payload: { callId: "run_embed/closing-answer" },
+            occurredAt: "",
+          },
+        ]);
+      },
+    } as unknown as HooxClient;
+    const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
+    await submitMessage(host, "测试收尾");
+    expect(host.textContent).toContain("文件还没有保存");
+    expect(host.textContent).not.toContain("模型出错");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
   it("卸载时取消 Artifact 请求，且迟到结果不能覆盖较新的预览", async () => {
     const artifact = (id: string) => ({
       id,

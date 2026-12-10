@@ -268,14 +268,10 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
   await expect(links.nth(1)).toHaveAttribute("href", "https://www.ndtv.com/topic/deepseek-ai");
   await saveScreenshot(page, info, "12-user-app-thinking-url-expanded-desktop.png");
 
-  // 2. web_fetch 失败：展示「读取网页未完成」，不再误标「搜索步骤未完成」
+  // 已接受的 Run 由回复收尾，失败的工具步骤不在用户视图突出显示。
   await page.getByRole("button", { name: fetchFailThread.title, exact: true }).click();
-  const failSummary = page.locator(".activity-group > summary");
-  await expect(failSummary).toHaveText("读取网页未完成");
-  await failSummary.click();
-  await expect(page.locator(".tool-activity")).toHaveCount(2);
-  await expect(page.locator(".tool-activity").first()).toContainText("读取网页未完成");
-  await expect(page.locator("body")).not.toContainText("搜索步骤未完成");
+  await expect(page.locator(".tool-activity.is-failed")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("读取网页未完成");
   await saveScreenshot(page, info, "13-user-app-fetch-failed-desktop.png");
 
   // 3. 串行 web_fetch ×2 成功：展示「已读取 2 个网页 · 思考完成」

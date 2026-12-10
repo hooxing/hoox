@@ -1,11 +1,11 @@
 import {
-  ClientTools,
-  HooxError,
   type ArtifactDto,
   type ClientToolHandler,
+  ClientTools,
   type HooxClient,
+  HooxError,
 } from "@hoox/sdk";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantMarkdown } from "./markdown-view.js";
 
 export type ChatLocale = "zh-CN" | "en";
@@ -39,8 +39,7 @@ type ChatErrorKind =
   | "payload_too_large"
   | "preview_unsupported"
   | "invalid_state"
-  | "service_unavailable"
-  | "run_failed";
+  | "service_unavailable";
 
 const MAX_TEXT_PREVIEW_BYTES = 1_024 * 1_024;
 const PREVIEWABLE_TEXT_MEDIA_TYPES = new Set([
@@ -69,14 +68,14 @@ const copy = {
     fileThread: "文件对话",
     placeholder: "输入消息…",
     working: "正在回复…",
-    failed: "暂时无法完成请求，请重试。",
+    modelError: "模型出错，请联系开发者",
     errorUnauthorized: "当前会话未认证或已过期，请先建立会话或重新登录后重试。",
     errorForbidden: "当前凭据或会话无权执行此操作。",
     errorPayloadTooLarge: "文件大小超过 16 MiB 上限，请压缩或拆分后重试。",
     errorPreviewUnsupported: "该文件暂不支持在线预览，请点击「下载」查看。",
     errorInvalidState: "当前状态不支持该操作，请检查后重试。",
     errorServiceUnavailable: "服务暂时不可用，请稍后重试。",
-    cancelled: "回复已取消。",
+    cancelled: "已停止",
     artifacts: "文件与交付物",
     download: "下载",
     preview: "预览",
@@ -94,7 +93,7 @@ const copy = {
     fileThread: "File conversation",
     placeholder: "Type a message…",
     working: "Replying…",
-    failed: "The request could not be completed. Please try again.",
+    modelError: "Model error. Please contact the developer.",
     errorUnauthorized:
       "Your session is not authenticated or has expired. Please sign in and retry.",
     errorForbidden: "Your session does not have permission to perform this action.",
@@ -102,7 +101,7 @@ const copy = {
     errorPreviewUnsupported: "This file cannot be previewed inline. Please download it instead.",
     errorInvalidState: "This action is not supported in the current state. Please retry.",
     errorServiceUnavailable: "The service is temporarily unavailable. Please try again later.",
-    cancelled: "The reply was cancelled.",
+    cancelled: "Stopped",
     artifacts: "Files and artifacts",
     download: "Download",
     preview: "Preview",
@@ -196,8 +195,6 @@ function formatErrorMessage(kind: ChatErrorKind, labels: (typeof copy)[ChatLocal
       return labels.errorInvalidState;
     case "service_unavailable":
       return labels.errorServiceUnavailable;
-    case "run_failed":
-      return labels.failed;
   }
 }
 
@@ -244,7 +241,7 @@ export function ChatWidget({
   const [busy, setBusy] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
   const [errorKind, setErrorKind] = useState<ChatErrorKind>();
-  const [cancelled, setCancelled] = useState(false);
+
   const [artifacts, setArtifacts] = useState<readonly ArtifactDto[]>([]);
   const [preview, setPreview] = useState<
     | { readonly name: string; readonly text: string }
@@ -308,7 +305,7 @@ export function ChatWidget({
     const keys = pendingKeys.current;
     setBusy(true);
     setErrorKind(undefined);
-    setCancelled(false);
+
     artifactController.current?.abort();
     artifactRequest.current += 1;
     setPreview(undefined);
@@ -354,53 +351,82 @@ export function ChatWidget({
       ]);
       let assistantContent = "";
       let needsParagraphBreak = false;
-      for await (const event of clientTools.stream(client, activeThreadId, run.id, {
-        signal: runController.signal,
-        retry: { initialDelayMs: 100, maxDelayMs: 1_000, maxRetries: 8 },
-      })) {
-        if (event.event !== "run-events") continue;
-        let changed = false;
-        for (const item of event.data.page.items) {
-          const payload = item.payload;
-          if (
-            item.type === "message.delta" &&
-            typeof payload.delta === "string" &&
-            payload.delta.length > 0
-          ) {
-            if (needsParagraphBreak && assistantContent.length > 0) {
-              if (!assistantContent.endsWith("\n\n") && !payload.delta.startsWith("\n\n")) {
-                assistantContent +=
-                  assistantContent.endsWith("\n") || payload.delta.startsWith("\n") ? "\n" : "\n\n";
+      let cursor: string | undefined;
+      let attempt: string | undefined;
+      let closingAnswer = false;
+      let recovering = false;
+      do {
+        for await (const event of clientTools.stream(client, activeThreadId, run.id, {
+          signal: runController.signal,
+          ...(cursor ? { lastEventId: cursor } : {}),
+          retry: { initialDelayMs: 100, maxDelayMs: 1_000, maxRetries: 8 },
+        })) {
+          if (event.event !== "run-events") continue;
+          cursor = event.id ?? cursor;
+          recovering = event.data.run.executionStatus === "recovery_required";
+          if (attempt !== event.data.page.attemptId) {
+            needsParagraphBreak = assistantContent.length > 0;
+            attempt = event.data.page.attemptId;
+          }
+          let changed = false;
+          for (const item of event.data.page.items) {
+            const payload = item.payload;
+            if (
+              item.type === "final_answer.committed" &&
+              payload.callId === `${run.id}/closing-answer`
+            )
+              closingAnswer = true;
+            if (
+              item.type === "message.delta" &&
+              typeof payload.delta === "string" &&
+              payload.delta.length > 0
+            ) {
+              if (needsParagraphBreak && assistantContent.length > 0) {
+                if (!assistantContent.endsWith("\n\n") && !payload.delta.startsWith("\n\n")) {
+                  assistantContent +=
+                    assistantContent.endsWith("\n") || payload.delta.startsWith("\n")
+                      ? "\n"
+                      : "\n\n";
+                }
+                needsParagraphBreak = false;
               }
-              needsParagraphBreak = false;
+              assistantContent += payload.delta;
+              changed = true;
+            } else if (item.type === "message.completed" && assistantContent.length > 0) {
+              needsParagraphBreak = true;
             }
-            assistantContent += payload.delta;
+          }
+          if (
+            !event.data.page.hasMore &&
+            (event.data.run.status === "cancelled" ||
+              (event.data.run.status === "failed" && !closingAnswer))
+          ) {
+            assistantContent +=
+              (assistantContent ? "\n\n" : "") +
+              (event.data.run.status === "cancelled" ? labels.cancelled : labels.modelError);
             changed = true;
-          } else if (item.type === "message.completed" && assistantContent.length > 0) {
-            needsParagraphBreak = true;
+          }
+          if (changed) {
+            const nextContent = assistantContent;
+            setMessages((current) => {
+              const last = current.at(-1);
+              if (last?.role !== "assistant") return current;
+              return [...current.slice(0, -1), { ...last, content: nextContent }];
+            });
+          }
+          if (
+            !event.data.page.hasMore &&
+            ["succeeded", "failed", "cancelled"].includes(event.data.run.status)
+          ) {
+            const result = await client.listArtifacts(activeThreadId, run.id, {
+              signal: runController.signal,
+            });
+            setArtifacts(result.items);
           }
         }
-        if (changed) {
-          const nextContent = assistantContent;
-          setMessages((current) => {
-            const last = current.at(-1);
-            if (last?.role !== "assistant") return current;
-            return [...current.slice(0, -1), { ...last, content: nextContent }];
-          });
-        }
-        if (
-          ["succeeded", "failed", "cancelled"].includes(event.data.run.status) ||
-          event.data.run.executionStatus === "recovery_required"
-        ) {
-          if (event.data.run.status === "failed") setErrorKind("run_failed");
-          if (event.data.run.status === "cancelled") setCancelled(true);
-          if (event.data.run.executionStatus === "recovery_required") setErrorKind("run_failed");
-          const result = await client.listArtifacts(activeThreadId, run.id, {
-            signal: runController.signal,
-          });
-          setArtifacts(result.items);
-        }
-      }
+        if (recovering && !runController.signal.aborted)
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+      } while (recovering && !runController.signal.aborted);
     } catch (reason) {
       if (!runController.signal.aborted) setErrorKind(classifyError(reason, "chat"));
     } finally {
@@ -486,11 +512,6 @@ export function ChatWidget({
         {errorKind && (
           <p className="hoox-chat-error" role="alert">
             {formatErrorMessage(errorKind, labels)}
-          </p>
-        )}
-        {cancelled && (
-          <p className="hoox-chat-status" role="status">
-            {labels.cancelled}
           </p>
         )}
       </div>

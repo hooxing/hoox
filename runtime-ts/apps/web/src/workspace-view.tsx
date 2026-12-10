@@ -1,5 +1,6 @@
 import { AssistantMessage } from "@hoox/chat-ui/assistant-message";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
+import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   Archive,
   Check,
@@ -47,7 +48,6 @@ import {
   type ThreadContinuityStatus,
 } from "./api.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
-import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   buildConversationBlocks,
   buildConversationSections,
@@ -76,7 +76,13 @@ function useConversationBlocks(events: readonly RunEvent[]) {
       current.events = [];
       current.projector = createConversationProjector();
     }
-    current.blocks = current.projector.append(events.slice(current.events.length));
+    current.blocks = current.projector
+      .append(events.slice(current.events.length))
+      .filter(
+        (block) =>
+          !(block.type === "tool" && block.status === "failed") &&
+          !(block.type === "answer" && block.id.startsWith("runtime-notice-")),
+      );
     current.events = events;
   }
   return current.blocks;
@@ -87,7 +93,6 @@ function CurrentAgentTurn({
   events,
   messages = [],
   feedbackApi,
-  onEndRun,
   artifacts = [],
   onPreviewArtifact,
   onDownloadArtifact,
@@ -99,13 +104,12 @@ function CurrentAgentTurn({
     RuntimeApi,
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
   >;
-  readonly onEndRun?: () => void;
   readonly artifacts?: readonly Artifact[];
   readonly onPreviewArtifact?: (artifactId: string) => void;
   readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
   const projected = useConversationBlocks(events);
-  const fallback = terminalFallbackAnswer(run, events, projected);
+  const fallback = terminalFallbackAnswer(run, projected);
   const persistedText = messages.map((message) => message.text).join("\n\n");
   const blocks =
     projected.some((block) => block.type === "answer") || persistedText.length === 0
@@ -134,7 +138,6 @@ function CurrentAgentTurn({
         <AgentTurn
           run={run}
           blocks={blocks}
-          {...(onEndRun === undefined ? {} : { onEndRun })}
           {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
         />
       ) : (
@@ -208,8 +211,8 @@ const statusLabel: Record<RunStatus, string> = {
   running: "执行中",
   waiting: "等待输入",
   succeeded: "已完成",
-  failed: "执行失败",
-  cancelled: "已取消",
+  failed: "已回复",
+  cancelled: "已停止",
 };
 
 function RunStatusIcon({ status }: { readonly status: RunStatus | "ready" | "interrupted" }) {
@@ -240,15 +243,15 @@ export function RunStatusBadge({
   }
   if (executionStatus === "recovery_required") {
     return (
-      <span className="run-status is-recovery-required">
-        <RunStatusIcon status="interrupted" />
-        执行已中断
+      <span className="run-status is-running">
+        <RunStatusIcon status="running" />
+        正在恢复
       </span>
     );
   }
   return (
-    <span className={`run-status is-${status}`}>
-      <RunStatusIcon status={status} />
+    <span className={`run-status is-${status === "failed" ? "ready" : status}`}>
+      <RunStatusIcon status={status === "failed" ? "ready" : status} />
       {statusLabel[status]}
     </span>
   );
@@ -292,7 +295,7 @@ export function RunTimeline({
   const isWaiting = run.status === "waiting";
   const showActivity = isRunning || isQueued;
   const elapsed = useElapsedSeconds(run);
-  const isFailure = recoveryRequired || run.status === "failed" || run.status === "cancelled";
+
   const completedTodos = progress.todo?.todos.filter((todo) => todo.status === "completed").length;
   const currentTodo = progress.todo?.todos.find((todo) => todo.status === "in_progress");
   const defaultProgressExpanded = isRunning || isQueued || isWaiting;
@@ -306,11 +309,11 @@ export function RunTimeline({
       ? progressDisclosure.open
       : defaultProgressExpanded;
   const summary = recoveryRequired
-    ? "执行已中断"
+    ? "正在恢复"
     : run.status === "cancelled"
-      ? "已取消"
+      ? "已停止"
       : run.status === "failed"
-        ? "执行失败"
+        ? "已回复"
         : isWaiting
           ? "等待你的输入"
           : isRunning
@@ -375,7 +378,7 @@ export function RunTimeline({
     );
   return (
     <section
-      className={`run-progress ${showActivity ? "is-active" : ""} ${isFailure ? "is-failed" : ""}`}
+      className={`run-progress ${showActivity ? "is-active" : ""}`}
       aria-label="运行进度"
       aria-live="polite"
     >
@@ -399,90 +402,38 @@ export function RunTimeline({
 
 function terminalFallbackAnswer(
   run: Run,
-  events: readonly RunEvent[],
   blocks: readonly ConversationBlock[],
 ): Extract<ConversationBlock, { type: "answer" }> | undefined {
-  const failureNotice = [...events].reverse().find((event) => {
-    if (event.type !== "runtime.notice") return false;
-    const payload = event.payload;
-    return (
-      typeof payload === "object" &&
-      payload !== null &&
-      "level" in payload &&
-      payload.level === "error"
-    );
-  });
-  if (failureNotice === undefined && blocks.some((block) => block.type === "answer"))
+  if (run.status !== "failed" && run.status !== "cancelled") return undefined;
+  if (
+    run.status === "failed" &&
+    blocks.some(
+      (block) =>
+        block.type === "finalization" &&
+        block.callId === `${run.id}/closing-answer` &&
+        block.status === "committed",
+    )
+  )
     return undefined;
-  const terminal =
-    run.status === "failed" ||
-    run.status === "cancelled" ||
-    run.executionStatus === "recovery_required";
-  if (!terminal) return undefined;
-  const code = [...events]
-    .reverse()
-    .map((event) =>
-      event.type === "attempt_state_changed" || event.type === "runtime.notice"
-        ? event.payload
-        : undefined,
-    )
-    .map((payload) =>
-      typeof payload === "object" && payload !== null && "code" in payload
-        ? (payload as { readonly code?: unknown }).code
-        : undefined,
-    )
-    .find((candidate): candidate is string => typeof candidate === "string");
   return {
     id: `runtime-terminal-fallback-${run.id}`,
     type: "answer",
-    text: terminalFallbackText(run, code),
+    text: run.status === "cancelled" ? "已停止" : "模型出错，请联系开发者",
     status: "completed",
   };
-}
-
-function terminalFallbackText(run: Run, code: string | undefined): string {
-  if (run.status === "cancelled" || code === "CANCELLED") {
-    return "任务已取消；未完成或未提交的工作不视为成功。";
-  }
-  const messages: Readonly<Record<string, string>> = {
-    CONTEXT_TOO_LARGE: "上下文仍然超出模型窗口，本次任务未能完成。",
-    TIMEOUT: "任务运行超时，本次任务未能完成。",
-    PROVIDER: "模型服务调用失败，本次任务未能完成，请稍后重试。",
-    PROTOCOL: "模型响应未形成有效终态，本次任务未能完成。",
-    EVENT_REJECTED: "运行事件无法可靠保存，本次任务已中断。",
-    WORKER_SHUTDOWN: "执行 Worker 已停止，本次任务已中断。",
-    PERSISTENCE_UNAVAILABLE: "运行状态暂时无法可靠保存，本次任务已中断。",
-    FENCE_LOST: "运行执行权已转移，本次任务已中断，未确认的工作不视为成功。",
-    SANDBOX_UNKNOWN: "Sandbox 状态无法确认，本次任务已中断，未确认的修改不视为成功。",
-    SANDBOX_FAILED: "Sandbox 连续调用失败，本次任务未能完成。",
-    SANDBOX_BROWSER_TEMPLATE_REQUIRED:
-      "当前生效的沙箱模板未配置浏览器版模板，无法执行启用浏览器能力的 Agent。请联系管理员在后台「沙箱服务」配置预装 agent-browser 的浏览器版模板（如 hoox-office-browser，内存至少 2 GiB）。",
-    WORKSPACE_CONFLICT: "工作区验证或提交发生冲突，本次修改未确认成功。",
-    ARTIFACT_NOT_READY: "交付文件尚未可靠发布，本次交付未确认成功。",
-    IDEMPOTENCY_CONFLICT: "运行状态发生幂等冲突，本次任务已中断。",
-    INTERNAL: "系统内部处理失败，本次任务未能完成。",
-  };
-  return (
-    (code === undefined ? undefined : messages[code]) ??
-    (run.executionStatus === "recovery_required"
-      ? "系统遇到无法安全继续的异常，本次任务已中断。"
-      : "系统执行失败，本次任务未能完成。")
-  );
 }
 
 export function RunTranscript({
   run,
   events,
-  onEndRun,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
-  readonly onEndRun?: () => void;
 }) {
   const { configuration } = useBranding();
   const progress = buildRunProgress(events);
   const projectedBlocks = useConversationBlocks(events);
-  const fallback = terminalFallbackAnswer(run, events, projectedBlocks);
+  const fallback = terminalFallbackAnswer(run, projectedBlocks);
   const blocks = fallback === undefined ? projectedBlocks : [...projectedBlocks, fallback];
   if (
     progress.thinking === undefined &&
@@ -493,9 +444,7 @@ export function RunTranscript({
     return null;
   return (
     <section className="assistant-transcript" aria-label={`${configuration.productName} 正文`}>
-      {blocks.length > 0 && (
-        <AgentTurn run={run} blocks={blocks} {...(onEndRun === undefined ? {} : { onEndRun })} />
-      )}
+      {blocks.length > 0 && <AgentTurn run={run} blocks={blocks} />}
       {progress.waitingQuestion !== undefined && (
         <AssistantMessage label="需要你的输入" text={progress.waitingQuestion} />
       )}
@@ -600,7 +549,7 @@ function ThinkingActivity({
 
 function thinkingActivityLabel(block: Extract<ConversationBlock, { type: "thinking" }>, run: Run) {
   if (block.status === "completed") return "思考完成";
-  return run.executionStatus === "recovery_required" ? "思考已中断" : "思考已结束";
+  return run.executionStatus === "recovery_required" ? "正在恢复" : "思考已结束";
 }
 
 function ActivityGroup({
@@ -676,7 +625,6 @@ function AgentTurn({
   onProcessExpand,
   processLoading = false,
   processLoadFailed = false,
-  onEndRun,
   footer,
 }: {
   readonly run: Run;
@@ -684,7 +632,6 @@ function AgentTurn({
   readonly onProcessExpand?: () => void;
   readonly processLoading?: boolean;
   readonly processLoadFailed?: boolean;
-  readonly onEndRun?: () => void;
   readonly footer?: ReactNode;
 }) {
   const { configuration } = useBranding();
@@ -693,6 +640,7 @@ function AgentTurn({
   const runIsLive = run.status === "running" && run.executionStatus !== "recovery_required";
   const finalizationActive =
     marker?.type === "finalization" &&
+    marker.callId !== `${run.id}/closing-answer` &&
     (marker.status === "committed" || (marker.status === "started" && runIsLive));
   const processBlocks = finalizationActive
     ? blocks.slice(0, markerIndex).filter((block) => block.type !== "finalization")
@@ -701,16 +649,6 @@ function AgentTurn({
   const answerBlocks = finalizationActive
     ? blocks.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
     : blocks.filter((block) => block.type !== "finalization");
-  const fallbackError = answerBlocks.find(
-    (block): block is Extract<ConversationBlock, { type: "answer" }> =>
-      block.type === "answer" && block.id.startsWith("runtime-terminal-fallback-"),
-  );
-  const visibleAnswerBlocks =
-    fallbackError === undefined
-      ? answerBlocks
-      : answerBlocks.filter(
-          (block) => block !== fallbackError && !block.id.startsWith("runtime-notice-"),
-        );
   const renderBlocks = (items: readonly ConversationBlock[]) =>
     buildConversationSections(items).map((section) =>
       section.type === "activity" ? (
@@ -768,22 +706,7 @@ function AgentTurn({
               </div>
             </details>
           )}
-          {renderBlocks(visibleAnswerBlocks)}
-          {fallbackError !== undefined && (
-            <div className="run-failure-notice" role="alert">
-              <TriangleAlert size={17} aria-hidden="true" />
-              <span>
-                {run.executionStatus === "recovery_required"
-                  ? "结果未能确认，需要结束本次运行后才能继续。"
-                  : fallbackError.text}
-              </span>
-              {run.executionStatus === "recovery_required" && onEndRun !== undefined && (
-                <button type="button" className="danger" onClick={onEndRun}>
-                  结束本次运行
-                </button>
-              )}
-            </div>
-          )}
+          {renderBlocks(answerBlocks)}
           {finalizationActive && answerBlocks.length === 0 && marker.status === "started" && (
             <div className="final-answer-placeholder">
               <LoaderCircle className="spin" size={14} aria-hidden="true" />
@@ -1176,7 +1099,6 @@ export function ThreadTranscript({
   loadAttachmentUrl,
   feedbackApi,
   threadId,
-  onEndRun,
   artifactsByRun = {},
   onPreviewArtifact,
   onDownloadArtifact,
@@ -1192,7 +1114,6 @@ export function ThreadTranscript({
     "getRunFeedback" | "putRunFeedback" | "deleteRunFeedback"
   >;
   readonly threadId?: string;
-  readonly onEndRun?: () => void;
   readonly artifactsByRun?: Readonly<Record<string, readonly Artifact[]>>;
   readonly onPreviewArtifact?: (artifactId: string) => void;
   readonly onDownloadArtifact?: (artifactId: string) => void;
@@ -1248,7 +1169,6 @@ export function ThreadTranscript({
               {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
               {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
               {...(feedbackApi === undefined ? {} : { feedbackApi })}
-              {...(onEndRun === undefined ? {} : { onEndRun })}
             />
           );
         }
@@ -1286,6 +1206,11 @@ export function ThreadTranscript({
       })()
     ) : item.kind === "message" && item.message.role === "assistant" ? (
       <AssistantMessage key={item.message.sequence} text={item.message.text} />
+    ) : item.kind === "message" &&
+      item.message.text === "模型出错，请联系开发者" &&
+      item.message.runId === currentRun?.id ? null : item.kind === "message" &&
+      item.message.text === "模型出错，请联系开发者" ? (
+      <AssistantMessage key={item.message.sequence} text={item.message.text} />
     ) : item.kind === "message" && shouldDisplayRuntimeContextMessage(item.message.text) ? (
       <p className="runtime-context-notice" key={item.message.sequence}>
         {item.message.text}
@@ -1313,7 +1238,6 @@ export function ThreadTranscript({
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
         {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
-        {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
     );
   } else if (
@@ -1329,7 +1253,6 @@ export function ThreadTranscript({
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
         {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}
-        {...(onEndRun === undefined ? {} : { onEndRun })}
       />,
     );
   }
@@ -1619,7 +1542,11 @@ function RunFeedbackControl({
 
 export function shouldDisplayRuntimeContextMessage(text: string): boolean {
   const normalized = text.trim();
-  return normalized !== "运行已完成。" && normalized !== "本次运行未产生 Workspace revision。";
+  return (
+    normalized !== "运行失败；未提交工作不视为成功。" &&
+    normalized !== "运行已完成。" &&
+    normalized !== "本次运行未产生 Workspace revision。"
+  );
 }
 
 export type PendingThreadInputView = {
@@ -1647,7 +1574,7 @@ function threadInputDispositionLabel(input: PendingThreadInputView): string {
     case "steered":
       return "已进入当前任务";
     case "queued":
-      if (input.waitingForPreviousRun) return "等上一轮结束 · 已排入下一任务";
+      if (input.waitingForPreviousRun) return "正在恢复上一轮 · 已排队";
       return `已排入下一任务${input.queueSequence === undefined ? "" : ` · 第 ${Math.max(1, input.queueSequence - 1)} 位`}`;
     case "cancelled":
       return "已取消";
@@ -2412,12 +2339,12 @@ export function ThreadHeader({
           <button
             type="button"
             className="quiet-button"
-            aria-label={run.executionStatus === "recovery_required" ? "结束本次运行" : "停止运行"}
+            aria-label={"停止运行"}
             onClick={onCancel}
             disabled={actionLoading}
           >
             <Square size={14} />
-            <span>{run.executionStatus === "recovery_required" ? "结束本次运行" : "停止运行"}</span>
+            <span>{"停止运行"}</span>
           </button>
         )}
         <button

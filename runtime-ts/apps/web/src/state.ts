@@ -7,6 +7,7 @@ export type WorkspaceState = {
   readonly selectionGeneration: number;
   readonly run: Run | undefined;
   readonly eventAttemptId: string | undefined;
+  readonly priorEventCount?: number;
   readonly events: readonly RunEvent[];
   readonly threadContext: readonly ThreadContextMessage[] | undefined;
   readonly artifacts: readonly Artifact[];
@@ -19,6 +20,7 @@ export const initialWorkspaceState: WorkspaceState = {
   selectionGeneration: 0,
   run: undefined,
   eventAttemptId: undefined,
+  priorEventCount: 0,
   events: [],
   threadContext: undefined,
   artifacts: [],
@@ -96,6 +98,7 @@ export function workspaceReducer(
         selectionGeneration: state.selectionGeneration + 1,
         run: undefined,
         eventAttemptId: undefined,
+        priorEventCount: 0,
         events: [],
         threadContext: undefined,
         artifacts: [],
@@ -113,6 +116,7 @@ export function workspaceReducer(
         ...state,
         run: action.run,
         eventAttemptId: undefined,
+        priorEventCount: 0,
         events: [],
         artifacts: [],
         artifactsByRun: {},
@@ -130,15 +134,25 @@ export function workspaceReducer(
         ...state,
         run: action.run,
         eventAttemptId: undefined,
+        priorEventCount: 0,
         events: [],
         artifacts: [],
       };
-    case "events":
-      if (action.page.attemptId === state.eventAttemptId && action.page.items.length === 0)
-        return state;
-      return action.page.attemptId !== state.eventAttemptId
-        ? { ...state, eventAttemptId: action.page.attemptId, events: action.page.items }
-        : { ...state, events: mergeEvents(state.events, action.page.items) };
+    case "events": {
+      const changed = action.page.attemptId !== state.eventAttemptId;
+      if (!changed && !action.page.items.length) return state;
+      const priorEventCount = changed ? state.events.length : (state.priorEventCount ?? 0);
+      const items = action.page.items;
+      const last = state.events.at(-1);
+      const events =
+        changed || !last || (items[0] && items[0].sequence > last.sequence)
+          ? [...state.events, ...items]
+          : [
+              ...state.events.slice(0, priorEventCount),
+              ...mergeEvents(state.events.slice(priorEventCount), items),
+            ];
+      return { ...state, events, eventAttemptId: action.page.attemptId, priorEventCount };
+    }
     case "threadContext":
       return { ...state, threadContext: action.items };
     case "artifacts":

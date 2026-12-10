@@ -540,16 +540,13 @@ export class AgentSupervisor implements AgentControlPort {
         const prepared = await session.prepareInput({ text: prompt, attachments: [] });
         const authorization = await this.dependencies.authorizeModelStart({ identity, prompt });
         const outcome = await session.runPrompt(prepared, authorization);
-        if (
-          outcome.kind === "recovery_required" &&
-          outcome.code === "EXTERNAL_TOOL_RESULT_UNKNOWN"
-        ) {
+        if (outcome.kind === "interrupted" && outcome.code === "EXTERNAL_TOOL_RESULT_UNKNOWN") {
           externalToolResultUnknown = true;
           child.status = "failed";
           await this.dependencies.onExternalToolResultUnknown?.();
           return;
         }
-        if (outcome.kind === "recovery_required" && outcome.code === "PROVIDER")
+        if (outcome.kind === "interrupted" && outcome.code === "PROVIDER")
           this.dependencies.onTransientProviderFailure?.();
         while (pendingToolEvents.size > 0) await Promise.all([...pendingToolEvents]);
         if (toolFailure !== undefined) throw toolFailure;

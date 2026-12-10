@@ -180,7 +180,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     });
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EXPLICIT_SKILL_DISABLED",
     });
     expect(h.factory.createCount).toBe(0);
@@ -633,7 +633,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(h.factory.toolAuthorizers).toHaveLength(1);
   });
 
-  it("模型确认上下文过大时终止 Run 并释放队列，不进入人工恢复", async () => {
+  it("模型确认上下文过大时终止 Run 并释放队列，不重放原 Run", async () => {
     const session = new ScriptedAgentSession([], {
       kind: "context_too_large",
       action: "rebuild_context",
@@ -784,7 +784,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       agent: fakeAgentSnapshot({ sandboxTemplateId: "sandbox-template-test" }),
     });
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "AGENT_CONFIGURATION_UNSUPPORTED",
     });
     expect(h.factory.createCount).toBe(0);
@@ -1168,7 +1168,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     });
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_FAILED",
     });
 
@@ -1403,7 +1403,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const terminate = vi.spyOn(h.threadSandboxes, "terminate");
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_FAILED",
     });
 
@@ -1896,7 +1896,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       },
     });
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EVENT_REJECTED",
     });
     expect(h.sandboxes.acquireCount).toBe(0);
@@ -1905,18 +1905,18 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
 
   it("Session 报告 Tool Observation 未收敛时，不能进入 Run succeeded", async () => {
     const session = new ScriptedAgentSession([{ type: "agent.started" }], {
-      kind: "recovery_required",
+      kind: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     const h = harness([session], fakeSeed("tool-observation-recovery"));
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     const record = h.persistence.record(h.scope);
     expect(record.run.status).toBe("running");
-    expect(record.attempt).toMatchObject({ status: "recovery_required" });
+    expect(record.attempt).toMatchObject({ status: "abandoned" });
     expect(record.mutations.has("attempt-1/final/succeeded")).toBe(false);
   });
 
@@ -1931,7 +1931,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await expect(h.worker.execute(h.scope)).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "WORKSPACE_CONFLICT",
       });
       // 仅输出固定分类，不把 Sandbox、路径、对象键或原始异常带进日志。
@@ -2118,13 +2118,13 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.shutdown.abort("test_worker_shutdown");
 
     await expect(execution).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "WORKER_SHUTDOWN",
     });
     const record = h.persistence.record(h.scope);
     expect(blocked.abortCount).toBeGreaterThanOrEqual(1);
     expect(record.run.status).toBe("running");
-    expect(record.attempt).toMatchObject({ status: "recovery_required" });
+    expect(record.attempt).toMatchObject({ status: "abandoned" });
     expect(commands.some((command) => command.nextRunStatus === "cancelled")).toBe(false);
     expect(record.mutations.has("attempt-1/final/cancelled")).toBe(false);
   });
@@ -2216,7 +2216,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "IDEMPOTENCY_CONFLICT",
     });
     expect(h.sandboxes.cleanupIntentIds).toEqual(["registry:registry-test:orphan-cleanup"]);
@@ -2433,13 +2433,13 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       "EXTERNAL_EFFECT_NOT_AUTHORIZED",
     );
     await expect(execution).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
 
     const record = h.persistence.record(h.scope);
     expect(h.sandboxes.settleCount).toBe(0);
-    expect(record.attempt).toMatchObject({ status: "recovery_required" });
+    expect(record.attempt).toMatchObject({ status: "abandoned" });
     expect(record.outbox).toContainEqual(
       expect.objectContaining({
         kind: "sandbox_cleanup",
@@ -2477,7 +2477,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
         }),
       ).rejects.toThrow("EXTERNAL_EFFECT_NOT_AUTHORIZED");
       await expect(execution).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "PROTOCOL",
       });
       expect(
@@ -2511,7 +2511,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       }),
     ).rejects.toThrow("EXTERNAL_EFFECT_NOT_AUTHORIZED");
     await expect(execution).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PROTOCOL",
     });
     expect(
@@ -2606,13 +2606,13 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.sandboxes.throwOnSettle = true;
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_FAILED",
     });
 
     const record = h.persistence.record(h.scope);
     expect(record.run.status).toBe("running");
-    expect(record.attempt).toMatchObject({ status: "recovery_required", stage: "finalizing" });
+    expect(record.attempt).toMatchObject({ status: "abandoned", stage: "finalizing" });
     expect(record.outbox).toContainEqual(
       expect.objectContaining({ kind: "sandbox_cleanup", state: "started" }),
     );
@@ -2624,7 +2624,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.sandboxes.nextSettlement = { outcome: "unknown", event: uncertain("cleanup_after_create") };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_UNKNOWN",
     });
 
@@ -2647,7 +2647,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.sandboxes.nextSettlement = { outcome: "unknown", event: uncertain("cleanup_after_create") };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PROVIDER",
     });
 
@@ -2672,7 +2672,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "IDEMPOTENCY_CONFLICT",
     });
 
@@ -2688,18 +2688,18 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     );
   });
 
-  it("Sandbox acquire UNKNOWN 只进入 Attempt recovery_required，不伪造 Run failed", async () => {
+  it("Sandbox acquire UNKNOWN 中断 Attempt，不伪造 Run failed", async () => {
     const h = sandboxHarness([new ScriptedAgentSession(successfulEvents)]);
     h.sandboxes.nextAcquire = { outcome: "unknown", event: uncertain("create_response") };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_UNKNOWN",
     });
 
     const record = h.persistence.record(h.scope);
     expect(record.run.status).toBe("running");
-    expect(record.attempt?.status).toBe("recovery_required");
+    expect(record.attempt?.status).toBe("abandoned");
     expect(record.attempt?.stage).toBe("model_execution_started");
     expect(h.factory.createCount).toBe(1);
     expect(record.outbox).toContainEqual(
@@ -2725,7 +2725,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     },
     {
       race: "timeout" as const,
-      expectedResult: { outcome: "recovery_required", code: "TIMEOUT" } as const,
+      expectedResult: { outcome: "interrupted", code: "TIMEOUT" } as const,
       expectedRun: "running" as const,
     },
   ])(
@@ -2769,7 +2769,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.sandboxes.nextAcquire = { outcome: "unknown", event: eventWithoutSandboxId };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_UNKNOWN",
     });
 
@@ -2928,7 +2928,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     expect(warning).toHaveBeenCalledWith(
@@ -2966,7 +2966,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(h.persistence.record(h.scope).run.status).toBe("succeeded");
   });
 
-  it("超大 adapter event 被版本协议拒绝后立即 abort，Attempt recovery_required", async () => {
+  it("超大 adapter event 被版本协议拒绝后立即中断 Attempt", async () => {
     const huge = "x".repeat(70 * 1024);
     const session = new ScriptedAgentSession([
       { type: "agent.started" },
@@ -2975,7 +2975,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const h = harness([session]);
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EVENT_REJECTED",
     });
 
@@ -2999,7 +2999,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "EVENT_REJECTED",
     });
 
@@ -3054,7 +3054,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
 
     await expect(h.clock.tickHeartbeat()).resolves.toBeUndefined();
     await expect(execution).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "PERSISTENCE_UNAVAILABLE",
     });
     expect(session.abortCount).toBeGreaterThan(0);
@@ -3191,16 +3191,16 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     h.persistence.advanceDatabase(31_000);
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "INTERNAL",
     });
     // Dispatch ack 结果未知时再次进入同一路径必须幂等收敛，不能重新武装模型。
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "INTERNAL",
     });
     const record = h.persistence.record(h.scope);
-    expect(record.attempt?.status).toBe("recovery_required");
+    expect(record.attempt?.status).toBe("abandoned");
     expect(record.run.status).toBe("running");
     expect(h.factory.createCount).toBe(0);
   });
@@ -3564,11 +3564,11 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       code: "SANDBOX_FAILED",
     };
     await expect(acquire.worker.execute(acquire.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_FAILED",
     });
     expect(acquire.persistence.record(acquire.scope).run.status).toBe("running");
-    expect(acquire.persistence.record(acquire.scope).attempt?.status).toBe("recovery_required");
+    expect(acquire.persistence.record(acquire.scope).attempt?.status).toBe("abandoned");
     expect(acquire.persistence.record(acquire.scope).fence).toBeUndefined();
 
     const workspace = sandboxHarness([new ScriptedAgentSession(successfulEvents)]);
@@ -3576,7 +3576,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       throw new Error("私有 Workspace 异常");
     };
     await expect(workspace.worker.execute(workspace.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "WORKSPACE_CONFLICT",
     });
   });
@@ -3591,13 +3591,13 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
 
     await expect(h.worker.execute(h.scope)).resolves.toEqual({
-      outcome: "recovery_required",
+      outcome: "interrupted",
       code: "SANDBOX_FAILED",
     });
 
     const record = h.persistence.record(h.scope);
     expect(record.run.status).toBe("running");
-    expect(record.attempt?.status).toBe("recovery_required");
+    expect(record.attempt?.status).toBe("abandoned");
     expect(h.persistence.mutationCommands.at(-1)?.idempotencyKey).toMatch(/request-final-reply$/u);
     expect(record.fence).toBeUndefined();
     expect(record.outbox.some((item) => item.kind === "sandbox_lifecycle_unknown")).toBe(false);
@@ -3615,7 +3615,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await expect(h.worker.execute(h.scope)).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "WORKSPACE_CONFLICT",
       });
       expect(warning).toHaveBeenCalledWith(
@@ -3641,7 +3641,7 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     try {
       for (const target of [application, dependency]) {
         await expect(target.worker.execute(target.scope)).resolves.toEqual({
-          outcome: "recovery_required",
+          outcome: "interrupted",
           code: "WORKSPACE_CONFLICT",
         });
       }
@@ -3877,11 +3877,11 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     await eventually(() => h.factory.createCount === 1);
     h.clock.fireTimeout();
 
-    await expect(execution).resolves.toEqual({ outcome: "recovery_required", code: "TIMEOUT" });
+    await expect(execution).resolves.toEqual({ outcome: "interrupted", code: "TIMEOUT" });
 
     const record = h.persistence.record(h.scope);
     expect(record.run.status).toBe("running");
-    expect(record.attempt?.status).toBe("recovery_required");
+    expect(record.attempt?.status).toBe("abandoned");
     expect(record.outbox).toContainEqual(
       expect.objectContaining({ kind: "sandbox_cleanup", state: "completed" }),
     );
@@ -3965,7 +3965,7 @@ it("personal 历史固定入口准备失败时不启动模型并失败关闭", a
   });
 
   await expect(h.worker.execute(h.scope)).resolves.toEqual({
-    outcome: "recovery_required",
+    outcome: "interrupted",
     code: "SANDBOX_FAILED",
   });
 

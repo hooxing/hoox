@@ -110,14 +110,13 @@ type AppliedFakeMutation = Extract<
 const attemptTransitions: Readonly<
   Record<ExecutionAttemptStatus, readonly ExecutionAttemptStatus[]>
 > = {
-  claimed: ["running", "cancelled", "failed", "recovery_required", "abandoned"],
-  running: ["running", "waiting", "finalizing", "failed", "cancelled", "recovery_required"],
+  claimed: ["running", "cancelled", "failed", "abandoned"],
+  running: ["running", "waiting", "finalizing", "failed", "cancelled", "abandoned"],
   waiting: [],
-  finalizing: ["finalizing", "waiting", "succeeded", "failed", "cancelled", "recovery_required"],
+  finalizing: ["finalizing", "waiting", "succeeded", "failed", "cancelled", "abandoned"],
   succeeded: [],
   failed: [],
   cancelled: [],
-  recovery_required: ["abandoned", "failed"],
   abandoned: [],
 };
 
@@ -225,7 +224,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       return { outcome: "terminal" };
     }
     if (record.run.status === "running") {
-      return { outcome: this.isExpired(record) ? "recovery_required" : "busy" };
+      return { outcome: this.isExpired(record) ? "expired" : "busy" };
     }
     if (record.run.status === "waiting" && record.answer === undefined) {
       return { outcome: "waiting_for_answer" };
@@ -859,19 +858,19 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
 
   async recoverExpiredAttempt(input: {
     readonly scope: ExecutionScope;
-    readonly decision: "safe_fail" | "require_manual_recovery" | "abandon";
+    readonly decision: "safe_fail" | "abandon";
   }): Promise<"recovered" | "not_expired" | "not_found" | "scope_mismatch" | "unavailable"> {
     const record = this.find(input.scope);
     if (record === "scope_mismatch") return "scope_mismatch";
     if (!record?.attempt) return "not_found";
-    if (record.attempt.status === "recovery_required") return "recovered";
+    if (record.attempt.status === "abandoned") return "recovered";
     if (!record.fence) return "not_found";
     if (!this.isExpired(record)) return "not_expired";
     const now = this.databaseNow();
-    if (input.decision === "require_manual_recovery" || record.attempt.modelExecutionStarted) {
+    if (input.decision === "abandon" || record.attempt.modelExecutionStarted) {
       record.attempt = {
         ...record.attempt,
-        status: "recovery_required",
+        status: "abandoned",
         version: record.attempt.version + 1,
       };
     } else if (input.decision === "safe_fail") {

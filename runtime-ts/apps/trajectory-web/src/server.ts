@@ -422,7 +422,7 @@ async function summarizeAttempt(attempt: AttemptDirectory): Promise<{
         isRuntimeEvent(value) &&
         value.kind === "attempt_state_changed" &&
         (value.payload.code !== undefined ||
-          ["failed", "cancelled", "abandoned", "recovery_required"].includes(value.payload.status))
+          ["failed", "cancelled", "abandoned"].includes(value.payload.status))
       ) {
         errorCount = 1;
       }

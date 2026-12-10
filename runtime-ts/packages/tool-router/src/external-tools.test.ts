@@ -325,7 +325,7 @@ describe("外部工具运行骨架", () => {
       }),
     );
     await expect(agentTool.execute("call-1", { value: "x" })).rejects.toThrow(
-      "EXTERNAL_TOOL_RECOVERY_REQUIRED",
+      "EXTERNAL_TOOL_RESULT_UNKNOWN",
     );
     expect(invoke).toHaveBeenCalledOnce();
     expect(authorizeAndConsume).toHaveBeenCalledOnce();
@@ -789,7 +789,7 @@ describe("外部工具运行骨架", () => {
       "EXTERNAL_TOOL_RESULT_UNKNOWN",
     );
     await expect(agentTool.execute("another-call", { value: "x" })).rejects.toThrow(
-      "EXTERNAL_TOOL_RECOVERY_REQUIRED",
+      "EXTERNAL_TOOL_RESULT_UNKNOWN",
     );
     expect(invoke).toHaveBeenCalledOnce();
     expect(recordReceipt).not.toHaveBeenCalled();

@@ -331,55 +331,50 @@ describe("ChatWidget 客户端工具", () => {
     expect(host.textContent).toContain("模型出错，请联系开发者");
   });
 
-  it("恢复快照结束第一条流后自动续订并保留旧草稿", async () => {
+  it("同一订阅跟随 Attempt 接手，只保留已确认正文", async () => {
     let calls = 0;
     const client = {
       createThread: async () => ({ id: "thread_embed" }),
       createRun: async () => ({ id: "run_embed" }),
       listArtifacts: async () => ({ items: [] }),
       streamRunEvents: async function* () {
-        const first = calls++ === 0;
-        const event = runEvent(
-          first ? "running" : "succeeded",
-          (first
-            ? [
-                ["message.delta", "已确认结论"],
-                ["message.completed", ""],
-                ["tool.started", ""],
-                ["tool.completed", ""],
-                ["message.delta", "先前草稿"],
-              ]
-            : [["message.delta", "接手续写"]]
-          ).map(([type, delta], sequence) => ({
-            sequence,
-            eventId: (first ? "old" : "fresh") + sequence,
-            type: type ?? "",
-            kind: "agent_event" as const,
-            payload: { delta },
-            occurredAt: "",
-          })),
-        );
-        if (event.event !== "run-events") throw new Error("测试事件无效");
-        yield {
-          ...event,
-          id: first ? "old-0" : "fresh-0",
-          data: {
-            ...event.data,
-            run: {
-              ...event.data.run,
-              ...(first ? { executionStatus: "recovery_required" as const } : {}),
+        calls += 1;
+        for (const first of [true, false]) {
+          const event = runEvent(
+            first ? "running" : "succeeded",
+            (first
+              ? [
+                  ["message.delta", "已确认结论"],
+                  ["message.completed", ""],
+                  ["tool.started", ""],
+                  ["tool.completed", ""],
+                  ["message.delta", "先前草稿"],
+                ]
+              : [["message.delta", "接手续写"]]
+            ).map(([type, delta], sequence) => ({
+              sequence,
+              eventId: (first ? "old" : "fresh") + sequence,
+              type: type ?? "",
+              kind: "agent_event" as const,
+              payload: { delta },
+              occurredAt: "",
+            })),
+          );
+          if (event.event !== "run-events") throw new Error("测试事件无效");
+          yield {
+            ...event,
+            id: first ? "old-0" : "fresh-0",
+            data: {
+              ...event.data,
+              page: { ...event.data.page, attemptId: first ? "old" : "fresh" },
             },
-            page: { ...event.data.page, attemptId: first ? "old" : "fresh" },
-          },
-        };
+          };
+        }
       },
     } as unknown as HooxClient;
     const host = mount(<ChatWidget client={client} agentDefinitionId="agent_demo" />);
     await submitMessage(host, "继续任务");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1150));
-    });
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
     expect(host.textContent).toContain("已确认结论");
     expect(host.textContent).not.toContain("先前草稿");
     expect(host.textContent).toContain("接手续写");

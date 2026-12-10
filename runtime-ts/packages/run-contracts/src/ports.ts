@@ -266,7 +266,6 @@ export type ExecutionAttemptStatus =
   | "succeeded"
   | "failed"
   | "cancelled"
-  | "recovery_required"
   | "abandoned";
 
 export type ExecutionStage =
@@ -461,7 +460,7 @@ export type ClaimExecutionResult =
         | "waiting_for_answer"
         | "not_found"
         | "scope_mismatch"
-        | "recovery_required"
+        | "expired"
         | "unavailable";
     };
 
@@ -883,10 +882,10 @@ export interface ExecutionPersistencePort {
     readonly scope: ExecutionScope;
     readonly idempotencyKey: string;
   }): Promise<RuntimeMutationResult | { readonly outcome: "not_found" }>;
-  /** 只有 claim 返回 recovery_required 后的恢复入口可调用；running Run 不能直接重领。 */
+  /** 只有 claim 返回 expired 后的恢复入口可调用；running Run 不能直接重领。 */
   recoverExpiredAttempt(input: {
     readonly scope: ExecutionScope;
-    readonly decision: "safe_fail" | "require_manual_recovery" | "abandon";
+    readonly decision: "safe_fail" | "abandon";
   }): Promise<"recovered" | "not_expired" | "not_found" | "scope_mismatch" | "unavailable">;
 }
 
@@ -1119,7 +1118,7 @@ export type AgentTurnOutcome =
   | { readonly kind: "context_too_large"; readonly action: "rebuild_context" }
   | {
       /** Tool Observation 未形成可恢复的 durable 事实；本 Attempt 不能继续成功。 */
-      readonly kind: "recovery_required";
+      readonly kind: "interrupted";
       readonly code:
         | "PROVIDER"
         | "PERSISTENCE_UNAVAILABLE"

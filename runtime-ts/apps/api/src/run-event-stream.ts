@@ -105,11 +105,7 @@ export async function openRunEventStream(options: {
           lastFrameAt = Date.now();
           yield ": heartbeat\n\n";
         }
-        if (
-          !page.hasMore &&
-          (run.executionStatus === "recovery_required" ||
-            !["queued", "running"].includes(run.status))
-        ) {
+        if (!page.hasMore && !["queued", "running"].includes(run.status)) {
           yield frame("end", { reason: "settled" });
           return;
         }

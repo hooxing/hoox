@@ -1,3 +1,4 @@
+import { readAttemptEventPayload } from "./attempt-read-status.js";
 import type { BlobStore } from "./blob-store.js";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentObjectStore } from "./evaluation-attachment-store.js";
@@ -261,7 +262,7 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
             events: events.rows.slice(0, input.limit).map((event) => ({
               sequence: Number(event.sequence),
               kind: event.kind,
-              payload: event.payload,
+              payload: readAttemptEventPayload(event.kind, event.payload),
               occurredAt: pgTimestamp(event.occurred_at),
             })),
           } as const;

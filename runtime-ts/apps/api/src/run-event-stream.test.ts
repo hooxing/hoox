@@ -58,11 +58,22 @@ describe("Run SSE 生命周期", () => {
 
   it("读取过程中到达的唤醒不会丢失，切换 Attempt 时重新读取零号事件", async () => {
     let wake!: () => void;
+    const interrupted = readValue([4]);
     const read = vi
       .fn()
       .mockImplementationOnce(async () => {
         wake();
-        return readValue([4]);
+        return {
+          ...interrupted,
+          page: {
+            ...interrupted.page,
+            events: interrupted.page.events.map((event) => ({
+              ...event,
+              kind: "attempt_state_changed",
+              payload: { status: "abandoned", stage: "model_execution_started" },
+            })),
+          },
+        };
       })
       .mockResolvedValueOnce(readValue([], "succeeded", "attempt_2"))
       .mockResolvedValueOnce(readValue([0], "succeeded", "attempt_2"));
@@ -80,6 +91,10 @@ describe("Run SSE 生命周期", () => {
     let text = "";
     for await (const chunk of stream) text += chunk;
     expect(read.mock.calls.map(([after]) => after)).toEqual([3, 4, -1]);
+    expect(frames(text)[0]).toMatchObject({
+      run: { status: "running" },
+      page: { items: [{ type: "attempt_state_changed", payload: { status: "abandoned" } }] },
+    });
     expect(frames(text)[1]).toMatchObject({
       page: { attemptId: "attempt_2", items: [{ sequence: 0 }] },
     });

@@ -1530,18 +1530,18 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         } catch (error) {
           await drainAttachmentSandboxPreparation().catch(() => undefined);
           if (observationRecoveryCode !== undefined) {
-            return { kind: "recovery_required", code: observationRecoveryCode };
+            return { kind: "interrupted", code: observationRecoveryCode };
           }
-          if (providerUnavailable) return { kind: "recovery_required", code: "PROVIDER" };
+          if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
           if (error instanceof ContextBudgetAdmissionError)
             return { kind: "context_too_large", action: "rebuild_context" };
           throw error;
         }
         await drainAttachmentSandboxPreparation();
         if (observationRecoveryCode !== undefined) {
-          return { kind: "recovery_required", code: observationRecoveryCode };
+          return { kind: "interrupted", code: observationRecoveryCode };
         }
-        if (providerUnavailable) return { kind: "recovery_required", code: "PROVIDER" };
+        if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
         if (pendingClientTools.length > 0) {
           // 未启用 Thread 历史的 Run 也要带走本 Attempt 最新的 durable 回执，不能只存 Session 启动前的投影。
           const tail =

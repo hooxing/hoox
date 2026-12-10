@@ -34,7 +34,6 @@ import {
   PersistenceError,
   type RenamePersonalThreadCommandPort,
   type RunExperienceReadPort,
-  type RunReadSnapshot,
   type TenantBundle,
   type TenantScope,
   type ThreadInputReceiptView,
@@ -162,7 +161,7 @@ class FakeApiState
   readonly tenants = new Map<string, TenantBundle>();
   readonly principals = new Map<string, AuthPrincipal>();
   readonly threads = new Map<string, Versioned<Thread>>();
-  readonly runs = new Map<string, RunReadSnapshot>();
+  readonly runs = new Map<string, Versioned<Run>>();
   readonly workspaces = new Map<string, Workspace>();
   readonly idempotency = new Map<
     string,
@@ -3878,7 +3877,7 @@ describe("Fastify API 契约", () => {
     expect(forbidden.statusCode).toBe(404);
   });
 
-  it("Run 保持 running 时仍公开 latest Attempt 的 recovery_required 终止投影", async () => {
+  it("Run 列表和详情只公开 Run 状态", async () => {
     const { app, state } = fixture();
     openApps.push(app);
     await app.inject({
@@ -3899,7 +3898,6 @@ describe("Fastify API 契约", () => {
     state.runs.set(storedKey, {
       entity: transitionRun(stored.entity, "running", baseTime),
       version: stored.version + 1n,
-      executionStatus: "recovery_required",
     });
 
     const [single, latest] = await Promise.all([
@@ -3915,14 +3913,9 @@ describe("Fastify API 契约", () => {
       }),
     ]);
     expect(single.statusCode).toBe(200);
-    expect(single.json().data).toMatchObject({
-      status: "running",
-      executionStatus: "recovery_required",
-    });
-    expect(latest.json().data.items[0]).toMatchObject({
-      status: "running",
-      executionStatus: "recovery_required",
-    });
+    expect(single.json().data).toMatchObject({ status: "running" });
+    expect(single.json().data).not.toHaveProperty("executionStatus");
+    expect(latest.json().data.items[0]).toEqual(single.json().data);
 
     const cancelled = await app.inject({
       method: "DELETE",

@@ -24,11 +24,11 @@ import {
 
 type SessionInput = Parameters<AgentSessionFactoryPort["create"]>[0];
 const unknownOutcome = {
-  kind: "recovery_required",
+  kind: "interrupted",
   code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
 } as const;
 const unknownResult = {
-  outcome: "recovery_required",
+  outcome: "interrupted",
   code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
 } as const;
 const toolCall = {
@@ -154,18 +154,18 @@ function concurrentHarness() {
 
 function expectDurableUnknown(execution: ReturnType<typeof harness>): void {
   const record = execution.persistence.record(execution.scope);
-  expect(record.attempt?.status).toBe("recovery_required");
+  expect(record.attempt?.status).toBe("abandoned");
   expect(
     record.events.filter(
       (event) =>
         event.kind === "attempt_state_changed" &&
-        ["recovery_required", "failed", "cancelled"].includes(event.payload.status),
+        ["abandoned", "failed", "cancelled"].includes(event.payload.status),
     ),
   ).toEqual([
     expect.objectContaining({
       kind: "attempt_state_changed",
       payload: expect.objectContaining({
-        status: "recovery_required",
+        status: "abandoned",
         code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
       }),
     }),

@@ -719,7 +719,7 @@ describe("Worker OpenTelemetry", () => {
     try {
       const { worker, scope } = await workerRun(telemetry, { observationUnknown: true });
       await expect(worker.execute(scope)).resolves.toEqual({
-        outcome: "recovery_required",
+        outcome: "interrupted",
         code: "PERSISTENCE_UNAVAILABLE",
       });
       await telemetry.flush();
@@ -729,7 +729,7 @@ describe("Worker OpenTelemetry", () => {
       ).toBe("unknown");
       expect(
         spans.find((span) => span.name === "invoke_agent")?.attributes["hoox.attempt.outcome"],
-      ).toBe("recovery_required");
+      ).toBe("interrupted");
       expect(metricData().map((metric) => metric.descriptor.name)).not.toContain(
         "hoox.run.completed",
       );

@@ -74,7 +74,7 @@ export async function abandonSupersededUserAppRuns(
           SELECT attempt.status FROM execution_attempts attempt
            WHERE attempt.tenant_id=run.tenant_id AND attempt.run_id=run.id
            ORDER BY attempt.created_at DESC LIMIT 1
-        )='recovery_required'))`
+        )='abandoned'))`
         }
       RETURNING run.id,run.version,run.updated_at`,
     [

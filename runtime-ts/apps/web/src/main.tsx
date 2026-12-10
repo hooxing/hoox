@@ -43,7 +43,6 @@ import {
   type AvailableAgent,
   type HistoryFile,
   type PendingTeamEmailInvitationDto,
-  type Run,
   type RunStatus,
   RuntimeApi,
   type TeamCapabilities,
@@ -74,7 +73,7 @@ import {
   isTeamJoinRoute,
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
-import { initialWorkspaceState, workspaceReducer } from "./state.js";
+import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
@@ -392,9 +391,7 @@ export function shouldContinueRunPolling(
   hasMoreEvents: boolean,
   status: RunStatus,
   sandboxState?: "running" | "pausing" | "paused" | "resuming" | "terminated" | "unknown",
-  executionStatus?: Run["executionStatus"],
 ): boolean {
-  if (executionStatus === "recovery_required") return true;
   return (
     hasMoreEvents ||
     pollingRunStatuses.has(status) ||
@@ -1122,6 +1119,15 @@ function AuthenticatedWorkspace({
     let pollingStopped = false;
     let failures = 0;
     let pollError: ApiError | undefined;
+    let outputError: ApiError | undefined;
+    let terminalObserved = false;
+    const clearOutputError = () => {
+      if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
+      const resolved = outputError;
+      outputError = undefined;
+      if (resolved !== undefined)
+        setError((current) => (current === resolved ? undefined : current));
+    };
     let refreshRequested = false;
     let checkedForFollowUp = false;
     let observedRunVersion = 0;
@@ -1145,6 +1151,13 @@ function AuthenticatedWorkspace({
         const requestedRunVersion = observedRunVersion;
         const latest = await apiClient.getRun(threadId, runId);
         if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
+        if (
+          requestedRunVersion === observedRunVersion &&
+          ["succeeded", "failed", "cancelled"].includes(latest.status)
+        ) {
+          terminalObserved = true;
+          clearOutputError();
+        }
 
         const [eventPage, artifacts, threadContext, continuityStatus, threadSnapshot] =
           await Promise.all([
@@ -1211,7 +1224,6 @@ function AuthenticatedWorkspace({
               eventPage?.hasMore ?? false,
               latest.status,
               continuityStatus?.sandboxState,
-              latest.executionStatus,
             )
           ) {
             timer = window.setTimeout(() => void poll(), reconciliationIntervalMs);
@@ -1277,7 +1289,11 @@ function AuthenticatedWorkspace({
         onRun: (run) => {
           if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
           dispatch({ type: "run", run });
-          const status = `${run.status}:${run.executionStatus ?? ""}`;
+          if (["succeeded", "failed", "cancelled"].includes(run.status)) {
+            terminalObserved = true;
+            clearOutputError();
+          }
+          const status = run.status;
           if (observedStatus !== status) {
             observedRunVersion += 1;
             if (observedStatus !== undefined && pollingRunStatuses.has(run.status)) void poll();
@@ -1285,12 +1301,22 @@ function AuthenticatedWorkspace({
           }
         },
         onSettled: () => {
+          clearOutputError();
           outputSettled = true;
           if (!stopped) void poll();
         },
         onError: (error) => {
-          if (!stopped && currentRunPollRef.current.isCurrent(pollGeneration)) setError(error);
+          if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
+          if (error.retryable) {
+            if (terminalObserved) return;
+            outputError = error;
+            setError((current) => current ?? error);
+          } else {
+            clearOutputError();
+            setError(error);
+          }
         },
+        onReconnected: clearOutputError,
       });
     }
     void poll();
@@ -1710,7 +1736,6 @@ function AuthenticatedWorkspace({
       const run = await apiClient.cancelRun(state.selectedThreadId, cancelledRun.id);
       if (navigationRef.current.isCurrent(expectedNavigation) && run.id === cancelledRun.id) {
         dispatch({ type: "run", run });
-        // recovery_required 已停止原轮询；结束动作成功后显式重启终态对账以发现 FIFO 后续 Run。
         runReconcileRef.current?.();
       }
     } catch (reason) {
@@ -1795,8 +1820,9 @@ function AuthenticatedWorkspace({
   const visiblePendingInputs = pendingInputs.filter(
     (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
   );
+  const recoveringRun = isRunRecovering(state);
   const queuedInputsWaitingForRecovery = visiblePendingInputs.map((message) =>
-    message.disposition === "queued" && state.run?.executionStatus === "recovery_required"
+    message.disposition === "queued" && recoveringRun
       ? { ...message, waitingForPreviousRun: true }
       : message,
   );
@@ -2123,6 +2149,7 @@ function AuthenticatedWorkspace({
               <ThreadHeader
                 thread={selected}
                 run={state.run}
+                recovering={recoveringRun}
                 {...(continuity === undefined ? {} : { continuity })}
                 actionLoading={actionLoading}
                 onArchive={() => void archive()}
@@ -2173,6 +2200,7 @@ function AuthenticatedWorkspace({
                       : {
                           currentRun: state.run,
                           currentRunEvents: state.events,
+                          recoveringRun,
                           eventsComplete: state.eventsComplete ?? false,
                         })}
                   />
@@ -2191,7 +2219,7 @@ function AuthenticatedWorkspace({
               </section>
               {state.run && (
                 <div className="run-progress-dock">
-                  <RunTimeline run={state.run} events={state.events} />
+                  <RunTimeline run={state.run} events={state.events} recovering={recoveringRun} />
                 </div>
               )}
             </>

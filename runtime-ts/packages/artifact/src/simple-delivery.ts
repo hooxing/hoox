@@ -133,8 +133,9 @@ export class SimpleArtifactDeliveryService {
         )
         .digest("hex"),
     );
+    let publication: SimpleDeliveredFileSnapshot;
     try {
-      return await measureExecutionPhase(
+      publication = await measureExecutionPhase(
         input.phaseTiming,
         "file_metadata_commit",
         () =>
@@ -163,6 +164,14 @@ export class SimpleArtifactDeliveryService {
       }
       throw error;
     }
+    if (publication.artifactId !== ids.artifactId) {
+      try {
+        await this.blobs.abandon({ tenantId: input.authorization.scope.tenantId, persisted });
+      } catch {
+        throw new SimpleDeliveryCleanupResultUnknownError();
+      }
+    }
+    return publication;
   }
 }
 

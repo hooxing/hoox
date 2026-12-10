@@ -18,8 +18,7 @@ import type {
 } from "./simple-delivery.js";
 import { SimpleDeliveryCommitResultUnknownError } from "./simple-delivery.js";
 
-interface DeliveredRow extends QueryResultRow {
-  command_digest: string;
+interface PublishedRow extends QueryResultRow {
   artifact_id: string;
   resource_version_id: string;
   name: string;
@@ -27,6 +26,10 @@ interface DeliveredRow extends QueryResultRow {
   media_type: string;
   size: string;
   target: "published" | "failed" | null;
+}
+
+interface DeliveredRow extends PublishedRow {
+  command_digest: string;
 }
 
 /** deliver_file 的 PG 写侧：历史关系与正式发布同事务提交，重放不补录。 */
@@ -42,6 +45,7 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
   async commit(
     input: Parameters<SimpleDeliveredFileRepositoryPort["commit"]>[0],
   ): Promise<SimpleDeliveredFileSnapshot> {
+    let reused: SimpleDeliveredFileSnapshot | undefined;
     try {
       return await withTenantTransaction(
         this.pool,
@@ -56,6 +60,11 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
           }
           const previous = await readDelivered(client, input.authorization, input.idempotencyKey);
           if (previous !== undefined) return mapPrevious(previous, input.commandDigest);
+          const prior = await readPriorPublication(client, input);
+          if (prior !== undefined) {
+            reused = mapPublished(prior);
+            return reused;
+          }
 
           const stable = await client.query<{
             lifecycle_id: string;
@@ -212,6 +221,7 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
       );
     } catch (error) {
       if (error instanceof TransactionCommitUnknownError) {
+        if (reused !== undefined) return reused;
         const replay = await this.readback(input);
         if (replay.outcome === "found") return replay.value;
         if (replay.outcome === "unavailable") {
@@ -269,13 +279,33 @@ async function readDelivered(
 }
 
 function mapPrevious(row: DeliveredRow, expectedDigest: string): SimpleDeliveredFileSnapshot {
+  if (row.command_digest !== expectedDigest) throw new Error("DELIVER_FILE_IDEMPOTENCY_CONFLICT");
+  return mapPublished(row);
+}
+
+async function readPriorPublication(
+  client: PoolClient,
+  input: Parameters<SimpleDeliveredFileRepositoryPort["commit"]>[0],
+): Promise<PublishedRow | undefined> {
+  const { scope, attemptId } = input.authorization;
+  const result = await client.query<PublishedRow>(
+    `SELECT publication.id AS artifact_id,publication.resource_version_id,publication.name,
+            publication.digest,publication.media_type,publication.size::text,settlement.target
+       FROM artifact_publications publication
+       JOIN artifact_publication_settlements settlement
+         ON settlement.tenant_id=publication.tenant_id AND settlement.artifact_id=publication.id
+      WHERE publication.tenant_id=$1 AND publication.run_id=$2 AND publication.attempt_id<>$3
+        AND publication.purpose='deliverable' AND publication.name=$4 AND publication.digest=$5
+        AND settlement.target='published'
+      ORDER BY settlement.settled_at,publication.id LIMIT 1`,
+    [scope.tenantId, scope.runId, attemptId, input.name, input.persisted.blob.sha256],
+  );
+  return result.rows[0];
+}
+
+function mapPublished(row: PublishedRow): SimpleDeliveredFileSnapshot {
   const size = Number(row.size);
-  if (
-    row.command_digest !== expectedDigest ||
-    row.target !== "published" ||
-    !Number.isSafeInteger(size) ||
-    size < 0
-  ) {
+  if (row.target !== "published" || !Number.isSafeInteger(size) || size < 0) {
     throw new Error("DELIVER_FILE_IDEMPOTENCY_CONFLICT");
   }
   return Object.freeze({

@@ -373,8 +373,7 @@ export class HooxClient {
           };
           if (
             !data.page.hasMore &&
-            (["succeeded", "failed", "cancelled"].includes(data.run.status) ||
-              data.run.executionStatus === "recovery_required")
+            ["succeeded", "failed", "cancelled"].includes(data.run.status)
           ) {
             yield { event: "end", data: { reason: "settled" } };
             return;

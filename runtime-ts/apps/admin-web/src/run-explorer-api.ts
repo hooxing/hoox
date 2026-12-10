@@ -9,7 +9,6 @@ export const runStatuses = [
   "waiting",
   "succeeded",
   "failed",
-  "recovery_required",
   "cancelled",
 ] as const;
 export type RunStatus = (typeof runStatuses)[number];

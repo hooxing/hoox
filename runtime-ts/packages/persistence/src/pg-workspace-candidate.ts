@@ -252,7 +252,7 @@ export class PgWorkspaceCandidateHandoff implements WorkspaceCandidateHandoffPor
 
   async release(input: {
     readonly identity: WorkspaceCandidateIdentity;
-    readonly reason: "publish_failed" | "manual_recovery" | "superseded";
+    readonly reason: "publish_failed" | "superseded";
   }): Promise<void> {
     assertIdentity(input.identity);
     await withTenantTransaction(
@@ -305,7 +305,7 @@ async function requireCandidate(
 async function releaseCandidates(
   client: PoolClient,
   identity: WorkspaceCandidateIdentity,
-  reason: "publish_failed" | "manual_recovery" | "superseded",
+  reason: "publish_failed" | "superseded",
   excludeCurrent: boolean,
 ): Promise<void> {
   const parameters = [identity.tenantId, identity.workspaceId, identity.attemptId];

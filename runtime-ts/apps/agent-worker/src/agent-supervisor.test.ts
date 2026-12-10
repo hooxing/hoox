@@ -207,7 +207,7 @@ describe("AgentSupervisor", () => {
       createSession: async () => ({
         ...completedSession("不应成功"),
         runPrompt: async () => ({
-          kind: "recovery_required",
+          kind: "interrupted",
           code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
         }),
       }),

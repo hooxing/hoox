@@ -13,6 +13,7 @@ import {
   type RunExplorerSummary,
 } from "@hoox/admin-control";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
 import { mapPersistenceError } from "./errors.js";
 import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
@@ -95,7 +96,7 @@ function mapAttempts(value: unknown): readonly RunExplorerAttempt[] {
       }
       return Object.freeze({
         attemptId: attempt.attemptId,
-        status: attempt.status,
+        status: readAttemptStatus(attempt.status),
         stage: attempt.stage,
         createdAt: pgTimestamp(attempt.createdAt),
         ...(typeof attempt.finishedAt === "string"
@@ -139,7 +140,7 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     ...(row.latest_attempt_id === null ? {} : { latestAttemptId: row.latest_attempt_id }),
     ...(row.latest_attempt_status === null
       ? {}
-      : { latestAttemptStatus: row.latest_attempt_status }),
+      : { latestAttemptStatus: readAttemptStatus(row.latest_attempt_status) }),
     ...(row.latest_attempt_started_at === null
       ? {}
       : { startedAt: pgTimestamp(row.latest_attempt_started_at) }),
@@ -173,7 +174,7 @@ function mapEvent(row: EventRow): RunExplorerEventRow {
     sequence: count(row.sequence, "事件序号"),
     kind: row.kind,
     occurredAt: pgTimestamp(row.occurred_at),
-    payload: row.payload,
+    payload: readAttemptEventPayload(row.kind, row.payload),
   });
 }
 
@@ -202,7 +203,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
         `SELECT ${directoryColumns}
            FROM admin_run_directory
           WHERE ($1::text IS NULL OR tenant_id=$1)
-            AND ($2::text IS NULL OR ($2='recovery_required' AND latest_attempt_status='recovery_required') OR ($2<>'recovery_required' AND status=$2 AND COALESCE(latest_attempt_status,'')<>'recovery_required'))
+            AND ($2::text IS NULL OR status=$2)
             AND ($3::timestamptz IS NULL OR created_at>=$3)
             AND ($4::timestamptz IS NULL OR created_at<=$4)
             AND ($5::text IS NULL OR agent_definition_id=$5)

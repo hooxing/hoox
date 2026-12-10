@@ -56,12 +56,12 @@ describe("Domain 到 Protocol 的显式 Mapper", () => {
     }
   });
 
-  it("恢复投影只增加执行状态，不改写 Domain Run 状态", () => {
+  it("Run DTO 只映射领域状态", () => {
     const source = fixture();
-    const dto = toRunDto(source.run, "recovery_required");
+    const dto = toRunDto(source.run);
 
     expect(Value.Check(RunDtoSchema, dto)).toBe(true);
-    expect(dto).toMatchObject({ status: "running", executionStatus: "recovery_required" });
-    expect(source.run.status).toBe("running");
+    expect(dto.status).toBe("running");
+    expect(dto).not.toHaveProperty("executionStatus");
   });
 });

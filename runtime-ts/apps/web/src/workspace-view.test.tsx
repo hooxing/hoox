@@ -489,8 +489,7 @@ describe("工作台展示组件", () => {
     }
   });
 
-  it("recovery_required 不再显示执行动画或累计运行时间", () => {
-    const interrupted: Run = { ...running, executionStatus: "recovery_required" };
+  it("恢复期间暂停执行动画和累计运行时间", () => {
     const events: readonly RunEvent[] = [
       {
         eventId: "thinking-started",
@@ -509,11 +508,16 @@ describe("工作台展示组件", () => {
         payload: { delta: "中断前的思考。" },
       },
     ];
-    const badge = renderToStaticMarkup(
-      <RunStatusBadge status={interrupted.status} executionStatus={interrupted.executionStatus} />,
+    const badge = renderToStaticMarkup(<RunStatusBadge status={running.status} recovering />);
+    const timeline = renderToStaticMarkup(<RunTimeline run={running} events={events} recovering />);
+    const transcript = renderToStaticMarkup(
+      <ThreadTranscript
+        messages={[]}
+        currentRun={running}
+        currentRunEvents={events}
+        recoveringRun
+      />,
     );
-    const timeline = renderToStaticMarkup(<RunTimeline run={interrupted} events={events} />);
-    const transcript = renderToStaticMarkup(<RunTranscript run={interrupted} events={events} />);
 
     expect(badge).toContain("正在恢复");
     expect(badge).toContain("is-running");
@@ -526,7 +530,6 @@ describe("工作台展示组件", () => {
   });
 
   it("恢复期间不提示人工结束运行", () => {
-    const interrupted: Run = { ...running, executionStatus: "recovery_required" };
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
@@ -534,7 +537,8 @@ describe("工作台展示组件", () => {
         root.render(
           <ThreadTranscript
             messages={[]}
-            currentRun={interrupted}
+            currentRun={running}
+            recoveringRun
             currentRunEvents={[
               agentEvent(0, "runtime.notice", {
                 level: "error",
@@ -1988,7 +1992,6 @@ describe("工作台展示组件", () => {
           id: "run-fetch-fail",
           threadId: "t-1",
           status: "failed",
-          executionStatus: "recovery_required",
           createdAt: "",
           updatedAt: "",
         }}

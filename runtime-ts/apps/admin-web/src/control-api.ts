@@ -177,12 +177,15 @@ export type WebToolsTestResult =
       readonly message: string;
     };
 
-export function resolveAdminActorDisplayName(actor?: AdminControlActor): string {
+export function resolveAdminActorDisplayName(
+  actor?: AdminControlActor,
+  fallback = legacy("administrator"),
+): string {
   const displayName = actor?.displayName?.trim();
   if (displayName) return displayName;
   const email = actor?.email?.trim();
   if (email) return email;
-  return legacy("administrator");
+  return fallback;
 }
 
 export class AdminControlApi {

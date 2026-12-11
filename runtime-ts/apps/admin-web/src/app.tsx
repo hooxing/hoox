@@ -19,6 +19,7 @@ import {
   IdcardOutlined,
   KeyOutlined,
   LineChartOutlined,
+  LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   PlayCircleOutlined,
@@ -1786,7 +1787,7 @@ function AdminPlatform({
     t,
   );
   const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
-  const actorDisplayName = resolveAdminActorDisplayName(access?.actor);
+  const actorDisplayName = resolveAdminActorDisplayName(access?.actor, t("administrator"));
   const actorRoleLabel = controlAccess ? t("platformAdministrator") : t("skillPublisher");
 
   return (
@@ -1879,7 +1880,9 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <LanguageSwitch />
+            <div className="platform-language-control">
+              <LanguageSwitch />
+            </div>
             <select
               className="platform-theme-toggle"
               aria-label={t("appearance")}
@@ -1917,8 +1920,14 @@ function AdminPlatform({
               </span>
             </span>
             {onLogout !== undefined && (
-              <button type="button" className="installation-logout" onClick={onLogout}>
-                {t("exitLogin")}
+              <button
+                type="button"
+                className="installation-logout"
+                aria-label={t("exitLogin")}
+                onClick={onLogout}
+              >
+                <LogoutOutlined aria-hidden="true" />
+                <span>{t("exitLogin")}</span>
               </button>
             )}
           </div>

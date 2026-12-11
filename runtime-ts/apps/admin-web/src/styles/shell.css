@@ -709,29 +709,6 @@
   white-space: nowrap;
 }
 
-.platform-header-actions .ui-language-switch,
-.installation-card .ui-language-switch {
-  border: 1px solid var(--border-control);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-primary);
-  min-block-size: 36px;
-  padding: 0.3rem 0.6rem;
-  width: max-content;
-  white-space: nowrap;
-  cursor: pointer;
-  font: inherit;
-}
-
-.installation-card .ui-language-switch {
-  margin-inline-start: auto;
-  display: block;
-}
-
-.ui-language-switch [aria-current="true"] {
-  font-weight: 650;
-}
-
 @media (max-width: 575px) {
   .platform-header.ant-layout-header {
     display: grid;
@@ -751,10 +728,14 @@
     display: block;
     overflow-wrap: anywhere;
   }
+}
 
-  .platform-header-actions .ui-language-switch {
-    min-block-size: 32px;
-    padding-inline: 0.4rem;
-    font-size: 0.75rem;
+@media (max-width: 575px) {
+  .platform-header-actions .installation-logout > span:last-child {
+    display: none;
   }
+}
+
+.platform-language-control {
+  flex: none;
 }

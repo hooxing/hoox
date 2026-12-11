@@ -29,7 +29,7 @@ const provider = {
     protocol: "openai-completions",
     credentialConfigured: true,
     defaultModelId: selectedModel?.id,
-    models: longModels.map((model) => ({
+    models: longModels.slice(0, 3).map((model) => ({
       id: model.id,
       name: model.name,
       enabled: true,
@@ -94,12 +94,90 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       displayName: name,
       description: "面向全球供应链团队的事故复盘与沟通助手。",
       operatorInstructions: "优先保留时区和报告来源。",
-      model: { mode: "default" },
-      tools: { mode: "default" },
+      model: { mode: "platform_default" },
+      tools: { mode: "platform_default" },
       skillVersions: [],
+      includeTenantSkills: true,
+      sandboxIdleAction: "pause",
+      memory: { mode: "platform_default" },
     },
   };
   const empty = { items: [] };
+  const run = {
+    tenantId: "tenant_locale",
+    runId: "run_locale",
+    threadId: "thread_locale",
+    threadTitle: "Review the December supply-chain incident and summarize customer impact",
+    userInput: "梳理十二月事件的业务影响，并准备风险摘要。",
+    userEmail: actor.email,
+    userDisplayName: actor.displayName,
+    agentDisplayName: name,
+    status: "failed",
+    origin: "normal",
+    createdAt: date,
+    updatedAt: date,
+    agentDefinitionId: agent.id,
+    agentRevisionId: revision.id,
+    agentRevisionNumber: revision.revision,
+    attemptCount: 1,
+    latestAttemptId: "attempt_locale",
+    latestAttemptStatus: "failed",
+    durationMs: 9285,
+    toolCalls: 3,
+    modelCalls: 2,
+    failedToolCalls: 1,
+    errorCount: 1,
+    usage: {
+      inputTokens: 20725,
+      outputTokens: 3331,
+      cacheReadTokens: 12614,
+      generationDurationMs: 3890,
+    },
+  };
+  const runDetail = {
+    run: {
+      ...run,
+      attempts: [
+        { attemptId: run.latestAttemptId, status: "failed", stage: "executing", createdAt: date },
+      ],
+    },
+    attemptId: run.latestAttemptId,
+    contentAccess: false,
+    timeline: {
+      records: [
+        {
+          id: "record_locale",
+          sequence: 1,
+          endSequence: 1,
+          kind: "runtime",
+          event: "runtime.notice",
+          status: "failed",
+          startedAt: date,
+          summary: "模型服务不可用，内部诊断。",
+          detail: { code: "DEPENDENCY_UNAVAILABLE", message: "模型服务不可用，内部诊断。" },
+        },
+      ],
+      stats: {
+        eventCount: 1,
+        recordCount: 1,
+        modelSteps: 2,
+        toolCalls: 3,
+        failedToolCalls: 1,
+        errors: 1,
+      },
+    },
+  };
+  const suite = {
+    suiteId: "suite_locale",
+    name: "Annual enterprise support readiness and escalation coverage",
+    description: "核对跨区工单与值班团队的升级路径。",
+    status: "active",
+    contentVersion: 7,
+    usedDefinitionIds: [agent.id],
+    caseCount: 12,
+    createdAt: date,
+    updatedAt: date,
+  };
   const data: Record<string, unknown> = {
     "/api/v1/installation": { initialized: true, setupTokenRequired: false },
     "/api/v1/auth/admin-principal": { ...actor, role: "admin" },
@@ -112,6 +190,83 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       hiddenModules: [],
     },
     "/v1/admin/control/access": { allowed: true, actor },
+    "/v1/admin/control/skill-publication-access": { role: "admin", namespaces: [] },
+    "/v1/admin/control/skill-namespaces": [],
+    "/v1/admin/control/identity": {
+      versionToken: 3,
+      emailPasswordEnabled: true,
+      emailVerificationEnabled: false,
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpPasswordConfigured: false,
+      registrationEnabled: true,
+      phoneEnabled: false,
+      smsWebhookSecretConfigured: false,
+      providers: ["google", "github", "wechat", "qq"].map((key) => ({
+        key,
+        enabled: false,
+        clientId: "",
+        secretConfigured: false,
+      })),
+    },
+    "/v1/admin/control/branding": {
+      generation: 1,
+      configuration: {
+        productName: "Hoox",
+        logoDataUrl: null,
+        primaryColor: null,
+        footerLinks: [],
+        hiddenModules: [],
+      },
+    },
+    "/v1/admin/control/web-tools": {
+      enabled: true,
+      searchProvider: "tavily",
+      fetchProvider: null,
+      defaultResultCount: 8,
+      configuredProviders: { tavily: true, deepseek: false, baidu: false },
+    },
+    "/v1/admin/control/sandbox": {
+      generation: 2,
+      routing: {
+        mode: "weighted",
+        targets: [{ providerKey: "e2b", profileRevision: 1, weight: 1 }],
+      },
+      profiles: [
+        {
+          revision: 1,
+          createdAt: date,
+          probeStatus: "healthy",
+          browserProbe: { ready: true, memoryMb: 4096 },
+          configuration: {
+            providerKey: "e2b",
+            displayName: "International operations browser sandbox",
+            endpoint: "e2b.app",
+            credentialConfigured: true,
+            policy: {
+              templateId: "hoox-office-base",
+              browserTemplateId: "hoox-office-browser",
+              sessionTtlSeconds: 3600,
+              operationTimeoutMs: 60_000,
+              lifecycleTimeoutMs: 90_000,
+              pausedRetentionSeconds: 86_400,
+              idleAction: "pause",
+            },
+          },
+        },
+      ],
+    },
+    "/v1/admin/control/runs": { items: [run], contentAccess: false },
+    "/v1/admin/control/runs/tenant_locale/run_locale": runDetail,
+    "/v1/admin/control/evaluation-suites": { items: [suite], canCreate: true },
+    "/v1/admin/control/evaluation-suites/suite_locale": {
+      ...suite,
+      contentAccess: true,
+      reviewer: null,
+      permissions: { canWrite: true, canExport: true, canLaunch: true },
+    },
+    "/v1/admin/control/evaluation-suites/suite_locale/cases": { items: [], contentVersion: 7 },
+    "/v1/admin/control/evaluation-suites/suite_locale/batches": { items: [] },
     "/v1/admin/control/agent-access": {
       canRead: true,
       canWrite: true,
@@ -179,6 +334,7 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       ],
     },
     "/v1/admin/control/agent-definitions": {
+      canManage: true,
       items: [
         {
           definition: { ...agent, currentRevisionId: revision.id },
@@ -193,10 +349,14 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       externalToolOptions: [],
       skillOptions: [],
     },
-    [`/v1/admin/control/agent-definitions/${agent.id}/revisions`]: { items: [revision] },
+    [`/v1/admin/control/agent-definitions/${agent.id}/revisions`]: {
+      definition: { ...agent, currentRevisionId: revision.id },
+      items: [revision],
+    },
+    [`/v1/admin/control/agent-definitions/${agent.id}/revisions/${revision.id}`]: revision,
     "/v1/admin/control/external-tools": { drafts: [], batches: [] },
     "/v1/admin/control/access-tokens": { items: [], nextCursor: null },
-    "/v1/admin/control/tenants": {
+    "/v1/admin/control/integrations/tenants": {
       items: [
         {
           tenantId: "tenant_locale",
@@ -244,9 +404,14 @@ const mainPages = [
   ["overview", "Overview"],
   ["analytics", "Analytics"],
   ["agent-definitions", "Agents"],
+  ["agent-definitions/draft/new", "Agents"],
+  ["agent-definitions/agent_locale", "Agents"],
   ["evaluations", "Evaluations"],
+  ["evaluations/launch", "Evaluations"],
+  ["evaluations/suite_locale", "Evaluations"],
   ["playground", "Playground"],
   ["runs", "Runs"],
+  ["runs/tenant_locale/run_locale", "Runs"],
   ["user-app", "User app"],
   ["user-app?tab=auth", "User app"],
   ["user-app?tab=features", "User app"],
@@ -256,6 +421,7 @@ const mainPages = [
   ["sandboxes", "Sandboxes"],
   ["web-tools", "Web tools"],
   ["external-tools", "External tools"],
+  ["external-tools/http-preview", "External tools"],
   ["skills", "Skills"],
   ["settings", "Runtime settings"],
   ["users", "Users"],
@@ -302,12 +468,33 @@ test.describe("Admin language", () => {
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
           await expect(page.locator("html")).toHaveAttribute("lang", "en");
           await expect(page.getByRole("combobox", { name: "Appearance" })).toBeVisible();
+          await expect(page).toHaveURL(new RegExp(`/admin/${route.split("?")[0]}`));
+          await expect(page.locator(".platform-content").first()).toBeVisible();
+          if (route === "evaluations/launch")
+            await expect(
+              page.getByText(/preflight|pre-check|evaluation run/i).first(),
+            ).toBeVisible();
+          if (route === "agent-definitions")
+            await expect(page.getByText(name, { exact: true })).toBeVisible();
+          if (route === "runs/tenant_locale/run_locale") {
+            await expect(page.getByText("模型服务不可用，内部诊断。", { exact: true })).toHaveCount(
+              0,
+            );
+          }
           if (route === "models")
             await expect(page.getByText("OpenRouter", { exact: true }).first()).toBeVisible();
-          await capture(page, info, `${width}-${theme}-${route.replace(/[?=]/gu, "-")}`);
+          await capture(page, info, `${width}-${theme}-${route.replace(/[/?=]/gu, "-")}`);
         }
         await page.goto("/admin/models");
         await page.getByRole("button", { name: "Edit OpenRouter" }).click();
+        const providerName = page.locator('input[data-mc-field="displayName"]:visible').first();
+        await providerName.fill("OpenRouter international operations");
+        await page.getByRole("button", { name: "中文 / English" }).click();
+        await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+        await expect(providerName).toHaveValue("OpenRouter international operations");
+        await page.getByRole("button", { name: "中文 / English" }).click();
+        await expect(page.locator("html")).toHaveAttribute("lang", "en");
+        await expect(providerName).toHaveValue("OpenRouter international operations");
         await page.getByRole("button", { name: "Discover models" }).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(selectedModel?.id ?? "")).toBeVisible();

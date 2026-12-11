@@ -921,3 +921,10 @@
 .sandbox-configuration .admin-table :is(th, td):last-child {
   text-align: right;
 }
+
+@media (max-width: 575px) {
+  html[lang="en"] .platform-statistics article:first-child strong {
+    font-size: var(--text-metric);
+    overflow-wrap: normal;
+  }
+}

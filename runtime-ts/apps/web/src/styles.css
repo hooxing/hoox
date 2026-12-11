@@ -95,7 +95,6 @@ a:focus-visible {
 .brand-row,
 .thread-create,
 .header-actions,
-.run-meta,
 .composer-footer,
 .artifact-actions {
   display: flex;
@@ -1360,14 +1359,6 @@ input {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-.thread-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  width: 100%;
-  line-height: 1.25;
-}
 .thread:hover {
   color: var(--text-primary);
   background: var(--surface-hover);
@@ -1378,19 +1369,24 @@ input {
   background: var(--action-subtle);
   box-shadow: none;
 }
-.personal-thread-row {
+.thread-row {
   position: relative;
   min-width: 0;
 }
-.personal-thread-row > .thread {
+.thread-row > .thread {
   width: 100%;
   padding-right: 10px;
 }
-.personal-thread-row:hover > .thread,
-.personal-thread-row:focus-within > .thread {
-  padding-right: 84px;
+.thread-row:has(.thread-actions) {
+  --thread-actions-width: 44px;
 }
-.personal-thread-actions {
+.thread-row:has(.thread-actions button + button) {
+  --thread-actions-width: 84px;
+}
+.thread-row:has(.thread-actions):is(:hover, :focus-within) > .thread {
+  padding-right: var(--thread-actions-width);
+}
+.thread-actions {
   position: absolute;
   top: 50%;
   right: 0;
@@ -1400,11 +1396,11 @@ input {
   transform: translateY(-50%);
   transition: opacity 120ms ease;
 }
-.personal-thread-row:hover .personal-thread-actions,
-.personal-thread-row:focus-within .personal-thread-actions {
+.thread-row:hover .thread-actions,
+.thread-row:focus-within .thread-actions {
   opacity: 1;
 }
-.personal-thread-actions button {
+.thread-actions button {
   display: grid;
   width: 40px;
   height: 40px;
@@ -1415,22 +1411,25 @@ input {
   color: var(--text-tertiary);
   background: var(--surface-sidebar);
 }
-.personal-thread-actions button:hover:not(:disabled),
-.personal-thread-actions button:focus-visible {
+.thread-actions button:hover:not(:disabled),
+.thread-actions button:focus-visible {
   color: var(--text-primary);
   background: var(--surface-raised);
 }
-.personal-thread-actions button.danger:hover:not(:disabled),
-.personal-thread-actions button.danger:focus-visible {
+.thread-actions button.danger:hover:not(:disabled),
+.thread-actions button.danger:focus-visible {
   color: var(--status-error-text);
   background: var(--status-error-surface);
 }
-.personal-thread-actions button:disabled {
+.thread-actions button:disabled {
   cursor: wait;
   opacity: 0.55;
 }
 @media (hover: none) {
-  .personal-thread-actions {
+  .thread-row:has(.thread-actions) > .thread {
+    padding-right: var(--thread-actions-width);
+  }
+  .thread-actions {
     opacity: 1;
   }
 }
@@ -1686,21 +1685,8 @@ small {
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-page);
 }
-.run-meta {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-}
-.run-meta {
-  flex: 0 0 auto;
-  gap: 7px;
-}
-.conversation-title {
-  display: flex;
+.conversation-header h1 {
   min-width: 0;
-  align-items: center;
-  gap: 10px;
-}
-.conversation-title h1 {
   overflow: hidden;
   max-width: min(54vw, 560px);
   text-overflow: ellipsis;
@@ -1710,37 +1696,8 @@ small {
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
 }
-.run-status {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  border-radius: var(--radius-full);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-}
-.run-status.is-ready {
-  color: var(--text-secondary);
-  background: var(--surface-sunken);
-}
-.run-status.is-queued,
-.run-status.is-running {
-  color: var(--status-info-text);
-  background: var(--status-info-surface);
-}
-.run-status.is-waiting {
-  color: var(--status-warning-text);
-  background: var(--status-warning-surface);
-}
-.run-status.is-succeeded {
-  color: var(--status-success-text);
-  background: var(--status-success-surface);
-}
-.run-status.is-cancelled {
-  color: var(--text-secondary);
-  background: var(--surface-sunken);
-}
 .header-actions {
+  flex-shrink: 0;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -1761,9 +1718,6 @@ small {
   border: 1px solid var(--border-strong);
   color: var(--text-secondary);
   background: var(--surface-raised);
-}
-.archive-button {
-  color: var(--text-tertiary);
 }
 .run-area {
   display: flex;
@@ -3007,14 +2961,10 @@ small {
   clip: rect(0, 0, 0, 0);
 }
 .composer-footer {
-  justify-content: space-between;
+  gap: var(--space-3);
   padding: 2px 0 0;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
-}
-
-.queue-button {
-  margin-left: auto;
 }
 
 .input-receipt {
@@ -3025,6 +2975,7 @@ small {
   color: var(--text-secondary);
 }
 .send-button {
+  margin-inline-start: auto;
   width: 40px;
   min-width: 40px;
   min-height: 40px;
@@ -3238,23 +3189,6 @@ small {
   }
   .header-actions .quiet-button svg + * {
     display: none;
-  }
-  .conversation-title {
-    flex: 1;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-  .conversation-title h1,
-  .conversation-title .run-meta {
-    max-width: 100%;
-  }
-  .conversation-title .run-meta {
-    flex-wrap: wrap;
-    overflow-wrap: anywhere;
-  }
-  .run-meta .run-status {
-    white-space: nowrap;
   }
   .composer-footer > span {
     display: none;

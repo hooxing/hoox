@@ -1127,7 +1127,6 @@ export class RuntimeApi {
   submitThreadInput(
     threadId: string,
     input: string,
-    mode: "auto" | "follow_up" = "auto",
     expectedRunId?: string,
     attachments: readonly Pick<UploadedResource, "resourceId" | "versionId">[] = [],
     fileReferences: readonly import("@hoox/protocol/file-references").FileReference[] = [],
@@ -1138,7 +1137,7 @@ export class RuntimeApi {
       headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({
         input,
-        mode,
+        mode: "auto",
         ...(fileReferences.length === 0 ? {} : { fileReferences }),
         ...(expectedRunId === undefined ? {} : { expectedRunId }),
         ...(attachments.length === 0

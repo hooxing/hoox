@@ -4,11 +4,9 @@ import {
   Cloud,
   LoaderCircle,
   PanelLeftOpen,
-  Pencil,
   Puzzle,
   RotateCw,
   SlidersHorizontal,
-  Trash2,
 } from "lucide-react";
 import {
   useCallback,
@@ -107,6 +105,7 @@ import {
   ThreadCreate,
   ThreadHeader,
   ThreadNavigation,
+  ThreadNavigationRow,
   ThreadTranscript,
 } from "./workspace-view.js";
 
@@ -434,8 +433,6 @@ function AuthenticatedWorkspace({
   const [uploadFiles, setUploadFiles] = useState<readonly File[]>([]);
   const [historyFiles, setHistoryFiles] = useState<readonly HistoryFile[]>([]);
   const [pendingInputs, setPendingInputs] = useState<readonly PendingConversationInput[]>([]);
-  const [continuity, setContinuity] =
-    useState<Awaited<ReturnType<RuntimeApi["getThreadContinuity"]>>>();
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<ApiError | undefined>();
@@ -460,6 +457,7 @@ function AuthenticatedWorkspace({
   const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
   const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
   const threadListRequestRef = useRef(0);
+  const deletedThreadIdsRef = useRef(new Map<string | undefined, Set<string>>());
   const {
     input,
     setInput,
@@ -551,13 +549,23 @@ function AuthenticatedWorkspace({
     ? (teams.find((team) => team.id === selectedTeamId) ?? teams[0])
     : undefined;
   const browsedTeamId = selectedTeam?.id;
-  const teamThreads =
+  const teamThreads = (
     browsedTeamId === activeTeamId && activeTeamId !== undefined
       ? state.threads
       : browsedTeamThreads?.teamId === browsedTeamId
         ? (browsedTeamThreads?.threads ?? [])
-        : [];
-  const visiblePersonalThreads = personalThreads.filter((thread) => thread.status === "active");
+        : []
+  ).filter(
+    (thread) =>
+      thread.status === "active" && !deletedThreadIdsRef.current.get(browsedTeamId)?.has(thread.id),
+  );
+  const visiblePersonalThreads = personalThreads.filter(
+    (thread) =>
+      thread.status === "active" && !deletedThreadIdsRef.current.get(undefined)?.has(thread.id),
+  );
+  const canDeleteTeamThread =
+    apiClient.archiveThreadForTenant !== undefined &&
+    (selectedTeam?.role === "owner" || selectedTeam?.role === "admin");
   const selectedTeamPreferenceKey =
     selectedTeam === undefined
       ? undefined
@@ -619,7 +627,6 @@ function AuthenticatedWorkspace({
     currentRunPollRef.current.invalidate();
     dispatch({ type: "select", threadId });
     setPendingInputs([]);
-    setContinuity(undefined);
     setRecoveryUi(undefined);
     setUploadFiles([]);
     setHistoryFiles([]);
@@ -1086,28 +1093,6 @@ function AuthenticatedWorkspace({
 
   useEffect(() => {
     const threadId = state.selectedThreadId;
-    if (threadId === undefined || apiClient.getThreadContinuity === undefined) {
-      setContinuity(undefined);
-      return;
-    }
-    const expected = navigationRef.current.capture();
-    let stopped = false;
-    void apiClient
-      .getThreadContinuity(threadId)
-      .then((status) => {
-        if (!stopped && navigationRef.current.isCurrent(expected)) setContinuity(status);
-      })
-      .catch((reason: unknown) => {
-        if (!stopped && navigationRef.current.isCurrent(expected))
-          setError(workspaceError(reason, "加载对话连续性状态失败"));
-      });
-    return () => {
-      stopped = true;
-    };
-  }, [apiClient, state.selectedThreadId]);
-
-  useEffect(() => {
-    const threadId = state.selectedThreadId;
     const runId = state.run?.id;
     if (runId === undefined || threadId === undefined) return;
     const pollGeneration = currentRunPollRef.current.activate(threadId, runId);
@@ -1194,7 +1179,6 @@ function AuthenticatedWorkspace({
           if (apiClient.listThreadContext !== undefined) {
             dispatch({ type: "threadContext", items: threadContext });
           }
-          if (apiClient.getThreadContinuity !== undefined) setContinuity(continuityStatus);
           if (
             stateIsCurrent &&
             !checkedForFollowUp &&
@@ -1358,12 +1342,6 @@ function AuthenticatedWorkspace({
               ...item,
               receipt,
               disposition: receipt.disposition,
-              ...(receipt.queueSequence === undefined
-                ? {}
-                : { queueSequence: receipt.queueSequence }),
-              ...(receipt.rejectionCode === undefined
-                ? {}
-                : { rejectionCode: receipt.rejectionCode }),
             };
           });
           return next.every((item, index) => item === current[index]) ? current : next;
@@ -1407,7 +1385,7 @@ function AuthenticatedWorkspace({
     },
     [teamWorkspaceApi],
   );
-  const send = async (mode: "auto" | "follow_up" = "auto") => {
+  const send = async () => {
     if (
       (!input.trim() &&
         uploadFiles.length === 0 &&
@@ -1482,11 +1460,11 @@ function AuthenticatedWorkspace({
         setPendingInputs([]);
         threadId = thread.id;
       }
+      const currentRun = state.run?.status === "running" ? state.run : undefined;
       const receipt = await apiClient.submitThreadInput(
         threadId,
         request,
-        mode,
-        state.run?.status === "running" ? state.run.id : undefined,
+        currentRun?.id,
         attachments,
         fileReferences,
         idempotencyKey(threadId),
@@ -1509,14 +1487,16 @@ function AuthenticatedWorkspace({
           expectedUserOccurrence,
           disposition: receipt.disposition,
           receipt,
-          ...(receipt.queueSequence === undefined ? {} : { queueSequence: receipt.queueSequence }),
-          ...(receipt.rejectionCode === undefined ? {} : { rejectionCode: receipt.rejectionCode }),
+          queuedForCurrentRun:
+            receipt.disposition === "queued" &&
+            (state.run === undefined ||
+              ["succeeded", "failed", "cancelled"].includes(state.run.status)),
         },
       ]);
       if (receipt.disposition === "rejected") return;
       referenceDraft.setItems([]);
       snapshotUploads.current.clear();
-      if (run === undefined || state.run?.status === "running") {
+      if (run === undefined || currentRun !== undefined) {
         setUploadFiles([]);
         setHistoryFiles([]);
         setError(undefined);
@@ -1596,11 +1576,14 @@ function AuthenticatedWorkspace({
     }
   };
 
-  const deletePersonalTask = async (thread: Thread) => {
+  const deleteTask = async (thread: Thread, teamId?: string) => {
     if (
       (await ask({
-        title: "删除个人任务",
-        description: `删除“${thread.title}”？任务将从个人任务列表移除。`,
+        title: teamId === undefined ? "删除个人任务" : "删除团队任务",
+        description:
+          teamId === undefined
+            ? `删除“${thread.title}”？任务将从个人任务列表移除。`
+            : `删除“${thread.title}”？删除后，所有团队成员都将看不到这项任务。`,
         confirmLabel: "删除",
         danger: true,
       })) === null
@@ -1610,11 +1593,23 @@ function AuthenticatedWorkspace({
     if (archiveForTenant === undefined) return;
     setActionLoading(true);
     try {
-      await archiveForTenant.call(apiClient, thread.id, undefined);
-      setPersonalThreads((current) => current.filter((item) => item.id !== thread.id));
-      if (activeTeamId === undefined) {
+      await archiveForTenant.call(apiClient, thread.id, teamId);
+      // 跨空间切换时，在途列表仍可能返回删除前的快照。
+      const deletedThreadIds = deletedThreadIdsRef.current.get(teamId) ?? new Set<string>();
+      deletedThreadIds.add(thread.id);
+      deletedThreadIdsRef.current.set(teamId, deletedThreadIds);
+      if (teamId === undefined) {
+        setPersonalThreads((current) => current.filter((item) => item.id !== thread.id));
+      } else {
+        setBrowsedTeamThreads((current) =>
+          current?.teamId === teamId
+            ? { teamId, threads: current.threads.filter((item) => item.id !== thread.id) }
+            : current,
+        );
+      }
+      if (workspaceTenantRef.current === teamId) {
         dispatch({ type: "threadArchived", threadId: thread.id });
-        if (state.selectedThreadId === thread.id) selectThread(undefined);
+        if (navigationRef.current.isSelected(thread.id)) selectThread(undefined);
       }
       setError(undefined);
     } catch (reason) {
@@ -1624,26 +1619,6 @@ function AuthenticatedWorkspace({
     }
   };
 
-  const archive = async () => {
-    if (!state.selectedThreadId) return;
-    const archivedThreadId = state.selectedThreadId;
-    const expectedNavigation = navigationRef.current.capture();
-    setActionLoading(true);
-    try {
-      await apiClient.archiveThread(archivedThreadId);
-      dispatch({ type: "threadArchived", threadId: archivedThreadId });
-      if (
-        navigationRef.current.isCurrent(expectedNavigation) ||
-        navigationRef.current.isSelected(archivedThreadId)
-      ) {
-        selectThread(undefined);
-      }
-    } catch (reason) {
-      if (navigationRef.current.isCurrent(expectedNavigation)) setError(reason as ApiError);
-    } finally {
-      setActionLoading(false);
-    }
-  };
   const fork = async (targetTeamId?: string) => {
     if (state.selectedThreadId === undefined || apiClient.forkThread === undefined) return;
     const sourceThreadId = state.selectedThreadId;
@@ -1821,17 +1796,12 @@ function AuthenticatedWorkspace({
     (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
   );
   const recoveringRun = isRunRecovering(state);
-  const queuedInputsWaitingForRecovery = visiblePendingInputs.map((message) =>
-    message.disposition === "queued" && recoveringRun
-      ? { ...message, waitingForPreviousRun: true }
-      : message,
-  );
   const renderedContentVersion = [
     state.artifacts.length,
     state.events.length,
     state.run?.updatedAt ?? "",
     state.threadContext?.length ?? 0,
-    queuedInputsWaitingForRecovery.length,
+    visiblePendingInputs.length,
   ].join(":");
   useLayoutEffect(() => {
     const runArea = runAreaRef.current;
@@ -1963,26 +1933,19 @@ function AuthenticatedWorkspace({
                   <div className="empty compact">还没有团队对话。</div>
                 ) : (
                   teamThreads.map((thread) => (
-                    <button
-                      type="button"
-                      className={
-                        activeTeamId === selectedTeam.id && thread.id === state.selectedThreadId
-                          ? "thread selected"
-                          : "thread"
-                      }
+                    <ThreadNavigationRow
                       key={thread.id}
-                      onClick={() => selectWorkspaceThread(selectedTeam.id, thread.id)}
-                      aria-label={`${thread.title}${thread.status === "archived" ? "，已归档" : ""}`}
-                    >
-                      <span className="thread-title" title={thread.title}>
-                        {thread.title}
-                      </span>
-                      {thread.status === "archived" && (
-                        <span className="thread-meta">
-                          <small>已归档</small>
-                        </span>
-                      )}
-                    </button>
+                      thread={thread}
+                      selected={
+                        activeTeamId === selectedTeam.id && thread.id === state.selectedThreadId
+                      }
+                      scope="团队"
+                      actionLoading={actionLoading}
+                      onSelect={() => selectWorkspaceThread(selectedTeam.id, thread.id)}
+                      {...(canDeleteTeamThread
+                        ? { onDelete: () => void deleteTask(thread, selectedTeam.id) }
+                        : {})}
+                    />
                   ))
                 )}
               </ThreadNavigation>
@@ -2002,46 +1965,21 @@ function AuthenticatedWorkspace({
               <div className="empty compact">创建第一个会话以开始工作。</div>
             ) : (
               visiblePersonalThreads.map((thread) => (
-                <div className="personal-thread-row" key={thread.id}>
-                  <button
-                    type="button"
-                    className={
-                      activeTeamId === undefined && thread.id === state.selectedThreadId
-                        ? "thread selected"
-                        : "thread"
-                    }
-                    onClick={() => selectWorkspaceThread(undefined, thread.id)}
-                    aria-label={thread.title}
-                  >
-                    <span className="thread-title" title={thread.title}>
-                      {thread.title}
-                    </span>
-                  </button>
-                  {apiClient.renamePersonalThreadForTenant !== undefined &&
-                    apiClient.archiveThreadForTenant !== undefined && (
-                      <div className="personal-thread-actions">
-                        <button
-                          type="button"
-                          title="重命名任务"
-                          aria-label={`重命名个人任务“${thread.title}”`}
-                          disabled={actionLoading}
-                          onClick={() => void renamePersonalTask(thread)}
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="danger"
-                          title="删除任务"
-                          aria-label={`删除个人任务“${thread.title}”`}
-                          disabled={actionLoading}
-                          onClick={() => void deletePersonalTask(thread)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    )}
-                </div>
+                <ThreadNavigationRow
+                  key={thread.id}
+                  thread={thread}
+                  selected={activeTeamId === undefined && thread.id === state.selectedThreadId}
+                  scope="个人"
+                  actionLoading={actionLoading}
+                  onSelect={() => selectWorkspaceThread(undefined, thread.id)}
+                  {...(apiClient.renamePersonalThreadForTenant === undefined ||
+                  apiClient.archiveThreadForTenant === undefined
+                    ? {}
+                    : {
+                        onRename: () => void renamePersonalTask(thread),
+                        onDelete: () => void deleteTask(thread),
+                      })}
+                />
               ))
             )}
           </ThreadNavigation>
@@ -2149,10 +2087,7 @@ function AuthenticatedWorkspace({
               <ThreadHeader
                 thread={selected}
                 run={state.run}
-                recovering={recoveringRun}
-                {...(continuity === undefined ? {} : { continuity })}
                 actionLoading={actionLoading}
-                onArchive={() => void archive()}
                 onCancel={() => void cancel()}
                 {...(apiClient.forkThread === undefined || !teamsEnabled
                   ? {}
@@ -2186,7 +2121,7 @@ function AuthenticatedWorkspace({
                     onDownloadArtifact={(artifactId) => void download(artifactId)}
                     {...(runFeedbackApi === undefined ? {} : { feedbackApi: runFeedbackApi })}
                     threadId={selected.id}
-                    pendingInputs={queuedInputsWaitingForRecovery}
+                    pendingInputs={visiblePendingInputs}
                     loadRunEvents={(runId) =>
                       loadAllRunEvents((after, limit) =>
                         apiClient.listEvents(selected.id, runId, after, limit),
@@ -2209,7 +2144,7 @@ function AuthenticatedWorkspace({
                   ) : currentRecovery?.status === "pending" ||
                     currentRecovery?.status === "error" ? null : state.run === undefined &&
                     (state.threadContext?.length ?? 0) === 0 &&
-                    queuedInputsWaitingForRecovery.length === 0 ? (
+                    visiblePendingInputs.length === 0 ? (
                     <EmptyConversation
                       suggestedQuestions={boundAgent?.suggestedQuestions}
                       onSuggestedQuestion={setInput}
@@ -2259,8 +2194,6 @@ function AuthenticatedWorkspace({
               event.preventDefault();
               void send();
             }}
-            showQueueAction={state.run?.status === "running"}
-            onQueue={() => void send("follow_up")}
           />
         </section>
         {filePreview && readPreviewContent && (

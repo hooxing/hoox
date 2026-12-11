@@ -376,7 +376,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(submitThreadInput).toHaveBeenCalledWith(
       active.id,
       "请处理本轮提供的文件。",
-      "auto",
       undefined,
       [],
       [reference],
@@ -509,7 +508,7 @@ describe("Agent 工作台恢复接入", () => {
           return selected;
         },
         submitThreadInput: async (...args) => {
-          submittedKeys.push(args[6] ?? "");
+          submittedKeys.push(args[5] ?? "");
           submitAttempts += 1;
           if (outcome === "failed" && submitAttempts === 1) {
             throw new ApiError("提交失败", 503, true);
@@ -986,7 +985,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(submitThreadInput).toHaveBeenCalledWith(
       created.id,
       "华东冷链协议费率核对",
-      "auto",
       undefined,
       [],
       [],
@@ -1121,6 +1119,76 @@ describe("Agent 工作台恢复接入", () => {
     expect(archiveThreadForTenant).toHaveBeenCalledWith(personalThread.id, undefined);
     expect(navigation?.querySelector('button[aria-label="新的个人任务名称"]')).toBeNull();
   });
+
+  it.each(["owner", "admin", "member"] as const)(
+    "团队侧栏按 %s 权限提供删除入口，归档任务刷新后仍隐藏",
+    async (role) => {
+      const team: TeamSummary = {
+        id: "tenant_ops",
+        displayName: "华东运营组",
+        role,
+        joinedAt: "2026-08-09T08:00:00.000Z",
+      };
+      const active = { ...thread("team_active"), title: "核对旺季冷链配送预算" };
+      const previouslyArchived = { ...thread("team_old", "archived"), title: "上月配送预算" };
+      let archived = false;
+      const archiveThreadForTenant = vi.fn(async () => {
+        archived = true;
+        return { ...active, status: "archived" as const };
+      });
+      const apiClient = apiFixture({
+        listTeams: async () => [team],
+        createTeam: vi.fn(async () => team),
+        listTeamMembers: vi.fn(async () => []),
+        changeTeamMemberRole: vi.fn(),
+        removeTeamMember: vi.fn(),
+        dissolveTeam: vi.fn(),
+        listThreadsForTenant: async (tenantId) =>
+          tenantId === team.id
+            ? [archived ? { ...active, status: "archived" as const } : active, previouslyArchived]
+            : [],
+        archiveThreadForTenant,
+      });
+      const first = mount(apiClient);
+      await settle();
+      await act(async () =>
+        first.container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click(),
+      );
+      const list = () => first.container.querySelector('nav[aria-label="团队对话列表"]');
+      expect(list()?.textContent).toContain(active.title);
+      expect(list()?.textContent).not.toContain(previouslyArchived.title);
+      const remove = () => list()?.querySelector<HTMLButtonElement>('[aria-label^="删除团队任务"]');
+      if (role === "member") {
+        expect(remove()).toBeNull();
+        expect(archiveThreadForTenant).not.toHaveBeenCalled();
+        return;
+      }
+      await act(async () => list()?.querySelector<HTMLButtonElement>(".thread")?.click());
+      await settle();
+      expect(first.container.querySelector(".conversation-header h1")?.textContent).toBe(
+        active.title,
+      );
+      await act(async () => remove()?.click());
+      expect(document.querySelector(".action-dialog")?.textContent).toContain(
+        "删除后，所有团队成员都将看不到这项任务。",
+      );
+      expect(archiveThreadForTenant).not.toHaveBeenCalled();
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
+      );
+      await settle();
+      expect(archiveThreadForTenant).toHaveBeenCalledExactlyOnceWith(active.id, team.id);
+      expect(list()?.textContent).not.toContain(active.title);
+      expect(first.container.querySelector(".conversation-header")).toBeNull();
+      expect(first.container.querySelector("h1")?.textContent).toBe("准备好协作了吗？");
+
+      act(() => first.root.render(null));
+      const refreshed = mount(apiClient);
+      await settle();
+      const refreshedList = refreshed.container.querySelector('nav[aria-label="团队对话列表"]');
+      expect(refreshedList?.textContent).toContain("还没有团队对话");
+    },
+  );
 
   it("移动会话导航展开时隐藏打开按钮并保留关闭入口", async () => {
     Object.defineProperty(window, "matchMedia", {
@@ -1343,7 +1411,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     await settle();
     expect(container.textContent).not.toContain("正在恢复");
-    expect(container.textContent).toContain("执行中");
+    expect(container.querySelector(".run-progress-primary")?.textContent).toContain("正在准备任务");
     latest = { ...latest, status: "cancelled" };
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(container.textContent).toContain("已停止");
@@ -1425,7 +1493,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(apiClient.submitThreadInput).toHaveBeenCalledWith(
       createdThread.id,
       "生成一份周报",
-      "auto",
       undefined,
       [],
       [],
@@ -1572,7 +1639,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(submitThreadInput).toHaveBeenCalledWith(
       active.id,
       "这是啥东西",
-      "auto",
       undefined,
       [uploaded],
       [],
@@ -1668,7 +1734,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(submitThreadInput).toHaveBeenCalledWith(
       active.id,
       "请处理本轮提供的文件。",
-      "auto",
       undefined,
       [historyFile],
       [],
@@ -1742,7 +1807,7 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector("h1")?.textContent).toBe(second.title);
 
     await act(async () => recoveries[1]?.request.resolve([]));
-    expect(container.textContent).toContain("就绪");
+    expect(container.querySelector(".conversation-header h1")?.textContent).toBe(second.title);
     expect(container.textContent).not.toContain("从一个明确的目标开始");
     expect(container.querySelector(".conversation-empty")).toBeNull();
     expect(container.textContent).not.toContain("正在恢复最新运行");
@@ -1876,22 +1941,19 @@ describe("Agent 工作台恢复接入", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it.each(["listThreadContext", "getThreadContinuity"] as const)(
-    "%s 不隐藏非资源缺失的 404",
-    async (method) => {
-      const selected = thread("thread_context_route_error");
-      const { container } = mount(
-        apiFixture({
-          listThreads: async () => [selected],
-          [method]: async () => {
-            throw new ApiError("读取路由不可用", 404, false, "NOT_FOUND");
-          },
-        }),
-      );
-      await settle();
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain("读取路由不可用");
-    },
-  );
+  it("对话历史读取不隐藏非资源缺失的 404", async () => {
+    const selected = thread("thread_context_route_error");
+    const { container } = mount(
+      apiFixture({
+        listThreads: async () => [selected],
+        listThreadContext: async () => {
+          throw new ApiError("读取路由不可用", 404, false, "NOT_FOUND");
+        },
+      }),
+    );
+    await settle();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("读取路由不可用");
+  });
 
   it("轮询真实的 500 退避并显示错误，恢复后清除错误", async () => {
     vi.useFakeTimers();
@@ -1961,6 +2023,64 @@ describe("Agent 工作台恢复接入", () => {
     expect(getThreadInputReceipt).toHaveBeenCalledTimes(1);
   });
 
+  it("执行中只有一个发送入口，回执从等待当前步骤更新为等待下一轮", async () => {
+    vi.useFakeTimers();
+    const selected = { ...thread("thread_intervention"), title: "整理渠道经营周报" };
+    const live = { ...run("run_intervention", selected.id), status: "running" as const };
+    const receipt: ThreadInputReceipt = {
+      receiptId: "receipt_intervention",
+      inputSequence: 3,
+      requestedMode: "auto",
+      disposition: "pending_steer",
+      targetRunId: live.id,
+      createdAt: selected.createdAt,
+      updatedAt: selected.updatedAt,
+    };
+    const submitThreadInput = vi.fn(async () => receipt);
+    const { container } = mount(
+      apiFixture({
+        listThreads: async () => [selected],
+        listLatestRuns: async () => [live],
+        getRun: async () => live,
+        submitThreadInput,
+        getThreadInputReceipt: async () => ({
+          ...receipt,
+          disposition: "queued",
+          queueSequence: 3,
+        }),
+      }),
+    );
+    await settle();
+    const composer = container.querySelector(".composer");
+    const textarea = composer?.querySelector("textarea");
+    const inputText = "补充本周毛利率环比表。";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        textarea,
+        inputText,
+      );
+      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const footer = composer?.querySelector(".composer-footer");
+    expect(footer?.querySelectorAll("button")).toHaveLength(1);
+    await act(async () =>
+      footer?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click(),
+    );
+    expect(submitThreadInput).toHaveBeenCalledExactlyOnceWith(
+      selected.id,
+      inputText,
+      live.id,
+      [],
+      [],
+      expect.any(String),
+    );
+    expect(container.textContent).toContain("当前步骤完成后处理");
+    await act(async () => vi.advanceTimersByTimeAsync(1_200));
+    expect(container.textContent).toContain("当前任务结束后处理");
+    expect(container.textContent).not.toContain("第 2 位");
+    expect(container.textContent).toContain(inputText);
+  });
+
   it("同 Thread 新建 Run 后使在途恢复失效，迟到空结果不能覆盖新 Run", async () => {
     const selectedThread = thread("thread_1");
     const newRun = run("run_new", selectedThread.id);
@@ -1991,7 +2111,6 @@ describe("Agent 工作台恢复接入", () => {
     expect(apiClient.submitThreadInput).toHaveBeenCalledWith(
       selectedThread.id,
       "启动新的分析",
-      "auto",
       undefined,
       [],
       [],
@@ -2166,7 +2285,7 @@ describe("Agent 工作台恢复接入", () => {
     );
   });
 
-  it("不再支持 /app?agent=<id> 预选，侧栏和对话顶栏不展示 Agent 名称（保留归档标识）", async () => {
+  it("不再支持 /app?agent=<id> 预选，侧栏和对话顶栏不展示 Agent 名称", async () => {
     const previousUrl = window.location.pathname + window.location.search;
     window.history.replaceState({}, "", "/app?agent=agent_research");
     try {
@@ -2175,9 +2294,9 @@ describe("Agent 工作台恢复接入", () => {
         title: "上一轮季度经营数据复盘记录",
         agentDefinitionId: "agent_legal",
       };
-      const archivedTeamThread = {
-        ...thread("thread_team_archived", "archived"),
-        title: "Q2 代理商返利结算归档",
+      const teamThread = {
+        ...thread("thread_team_active"),
+        title: "Q2 代理商返利结算",
         agentDefinitionId: "agent_legal",
       };
       const team: TeamSummary = {
@@ -2189,7 +2308,7 @@ describe("Agent 工作台恢复接入", () => {
       const apiClient = apiFixture({
         listThreads: vi.fn(async () => [existingThread]),
         listThreadsForTenant: vi.fn(async (tenantId?: string) =>
-          tenantId === team.id ? [archivedTeamThread] : [existingThread],
+          tenantId === team.id ? [teamThread] : [existingThread],
         ),
         listTeams: vi.fn(async () => [team]),
         createTeam: vi.fn(async () => team),
@@ -2216,22 +2335,20 @@ describe("Agent 工作台恢复接入", () => {
       expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
 
       // 侧栏个人会话、团队会话和对话顶栏均不展示 Agent 名称
-      const personalThreadRow = container.querySelector(".personal-thread-row .thread");
+      const personalThreadRow = container.querySelector('[aria-label="个人任务列表"] .thread');
       expect(personalThreadRow?.querySelector(".thread-title")?.textContent).toContain(
         "上一轮季度经营数据复盘记录",
       );
-      expect(personalThreadRow?.querySelector(".thread-meta")).toBeNull();
       expect(container.querySelector(".conversation-header")?.textContent).not.toContain(
         "法务合规顾问",
       );
       expect(container.textContent).not.toContain("法务合规顾问");
 
-      // 团队对话列表默认折叠，展开后直接展示当前团队的归档标识，但无 Agent 名称
       await act(async () =>
         container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click(),
       );
       const teamThreadRow = container.querySelector(".team-task-list .thread");
-      expect(teamThreadRow?.querySelector(".thread-meta")?.textContent).toBe("已归档");
+      expect(teamThreadRow?.textContent).toBe(teamThread.title);
     } finally {
       window.history.replaceState({}, "", previousUrl || "/");
     }

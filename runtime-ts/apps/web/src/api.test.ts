@@ -556,7 +556,7 @@ describe("RuntimeApi", () => {
     );
     const api = new RuntimeApi(fetcher, "/api");
     await expect(
-      api.submitThreadInput("thread_1", "只改配色", "auto", "run_1", [], [], "input-key"),
+      api.submitThreadInput("thread_1", "只改配色", "run_1", [], [], "input-key"),
     ).resolves.toEqual(receipt);
     const requestInit = fetcher.mock.calls[0]?.[1] as RequestInit | undefined;
     expect(requestInit).toBeDefined();
@@ -580,13 +580,7 @@ describe("RuntimeApi", () => {
           ),
         );
       return expect(
-        new RuntimeApi(fetcher).submitThreadInput(
-          "thread_1",
-          "下一任务",
-          "auto",
-          "run_1",
-          attachments,
-        ),
+        new RuntimeApi(fetcher).submitThreadInput("thread_1", "下一任务", "run_1", attachments),
       )
         .rejects.toMatchObject({ status: 404 })
         .then(() => {
@@ -626,7 +620,7 @@ describe("RuntimeApi", () => {
     const receipt = {
       receiptId: "input-upload-1",
       inputSequence: 1,
-      requestedMode: "follow_up",
+      requestedMode: "auto",
       disposition: "queued",
       createdAt: "2026-08-01T00:00:00.000Z",
       updatedAt: "2026-08-01T00:00:00.000Z",
@@ -647,7 +641,7 @@ describe("RuntimeApi", () => {
     const result = await api.uploadResource(
       new File([new Uint8Array([1, 2, 3])], "数据.csv", { type: "text/csv" }),
     );
-    await api.submitThreadInput("thread_1", "请分析", "follow_up", undefined, [result]);
+    await api.submitThreadInput("thread_1", "请分析", undefined, [result]);
 
     const uploadInit = fetcher.mock.calls[0]?.[1] as RequestInit;
     const uploadHeaders = new Headers(uploadInit.headers);
@@ -657,7 +651,7 @@ describe("RuntimeApi", () => {
     const inputInit = fetcher.mock.calls[1]?.[1] as RequestInit;
     expect(JSON.parse(String(inputInit.body))).toEqual({
       input: "请分析",
-      mode: "follow_up",
+      mode: "auto",
       attachments: [
         {
           resourceId: uploaded.resourceId,

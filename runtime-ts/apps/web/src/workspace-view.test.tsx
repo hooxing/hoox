@@ -14,7 +14,6 @@ import {
   InlineArtifactDelivery,
   NavigationSidebar,
   NewThreadAgentWelcome,
-  RunStatusBadge,
   RunTimeline,
   RunTranscript,
   shouldInitiallyCollapseUserRequest,
@@ -371,15 +370,6 @@ describe("工作台展示组件", () => {
       act(() => root.unmount());
     }
   });
-  it("将运行状态转换为面向用户的中文状态", () => {
-    const html = renderToStaticMarkup(<RunStatusBadge status="waiting" />);
-
-    expect(html).toContain("等待输入");
-    expect(html).toContain("is-waiting");
-    expect(html).toContain("<svg");
-    expect(html).toContain('aria-hidden="true"');
-  });
-
   it("流式回复进入持久对话后保留正文 DOM", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -508,7 +498,6 @@ describe("工作台展示组件", () => {
         payload: { delta: "中断前的思考。" },
       },
     ];
-    const badge = renderToStaticMarkup(<RunStatusBadge status={running.status} recovering />);
     const timeline = renderToStaticMarkup(<RunTimeline run={running} events={events} recovering />);
     const transcript = renderToStaticMarkup(
       <ThreadTranscript
@@ -519,14 +508,23 @@ describe("工作台展示组件", () => {
       />,
     );
 
-    expect(badge).toContain("正在恢复");
-    expect(badge).toContain("is-running");
     expect(timeline).toContain("正在恢复");
     expect(timeline).not.toContain("中断前的思考。");
     expect(timeline).not.toContain("spin");
     expect(timeline).not.toContain("已运行");
     expect(transcript).toContain("正在恢复");
     expect(transcript).toContain("中断前的思考。");
+  });
+
+  it.each([
+    ["running", "正在准备任务"],
+    ["queued", "排队中"],
+    ["waiting", "等待你的输入"],
+    ["cancelled", "已停止"],
+  ] as const)("进度条继续展示 %s 状态", (status, label) => {
+    const html = renderToStaticMarkup(<RunTimeline run={{ ...running, status }} events={[]} />);
+    expect(html).toContain("run-progress-primary");
+    expect(html).toContain(label);
   });
 
   it("恢复期间不提示人工结束运行", () => {
@@ -555,25 +553,6 @@ describe("工作台展示组件", () => {
     } finally {
       act(() => root.unmount());
     }
-  });
-
-  it("等待恢复收口的排队消息说明阻塞条件，不伪装为普通序号", () => {
-    const html = renderToStaticMarkup(
-      <ThreadTranscript
-        messages={[]}
-        pendingInputs={[
-          {
-            localId: "queued-input",
-            text: "继续",
-            disposition: "queued",
-            queueSequence: 2,
-            waitingForPreviousRun: true,
-          },
-        ]}
-      />,
-    );
-    expect(html).toContain("正在恢复上一轮 · 已排队");
-    expect(html).not.toContain("第 2 位");
   });
 
   it("失败运行没有模型回复时仍显示按稳定错误码生成的兜底回复", () => {
@@ -800,7 +779,6 @@ describe("工作台展示组件", () => {
             localId: "follow-up-1",
             text: "完成后再改成深色主题",
             disposition: "queued",
-            queueSequence: 2,
           },
         ]}
       />,
@@ -809,7 +787,7 @@ describe("工作台展示组件", () => {
     expect(html).toContain("先生成项目");
     expect(html).toContain("正在处理");
     expect(html).toContain("完成后再改成深色主题");
-    expect(html).toContain("已排入下一任务 · 第 1 位");
+    expect(html).toContain("当前任务结束后处理");
     const container = document.createElement("div");
     container.innerHTML = html;
     expect(container.querySelector(".user-request .message-avatar")).toBeNull();
@@ -997,7 +975,7 @@ describe("工作台展示组件", () => {
     expect(formatArtifactSize(2_621_440)).toBe("2.5 MB");
   });
 
-  it("会话头部不再提供产物或网络诊断侧栏入口", () => {
+  it("会话标题仅保留任务标题与可用操作", () => {
     const html = renderToStaticMarkup(
       <ThreadHeader
         thread={{
@@ -1008,24 +986,23 @@ describe("工作台展示组件", () => {
           updatedAt: "2026-07-30T00:00:00.000Z",
         }}
         run={running}
-        continuity={{
-          queueDepth: 3,
-          contextSequence: 12,
-          compactionWindow: 2,
-          sandboxState: "resuming",
-        }}
         actionLoading={false}
-        onArchive={() => undefined}
         onCancel={() => undefined}
+        onFork={() => undefined}
+        onPublishToTeam={() => undefined}
       />,
     );
 
-    expect(html).toContain("归档");
+    expect(html).toContain("停止运行");
+    expect(html).toContain("新建分支");
+    expect(html).toContain("发布到团队");
+    expect(html).not.toContain("归档");
+    expect(html).not.toContain("执行中");
     expect(html).not.toContain("产物");
     expect(html).not.toContain("诊断");
     expect(html).not.toContain("activity-panel");
-    expect(html).toContain("工作区正在恢复");
-    expect(html).toContain("后续任务 3");
+    expect(html).not.toContain("工作区正在恢复");
+    expect(html).not.toContain("后续任务");
     expect(html).not.toContain("上下文窗口");
     expect(html).not.toContain("运行 run-1");
     expect(html).not.toContain("providerSandboxId");
@@ -1704,10 +1681,8 @@ describe("工作台展示组件", () => {
         input=""
         files={[]}
         disabled={false}
-        showQueueAction={false}
         onChange={() => undefined}
         onFilesChange={() => undefined}
-        onQueue={() => undefined}
         onSubmit={() => undefined}
       />,
     );
@@ -1737,10 +1712,8 @@ describe("工作台展示组件", () => {
           input=""
           files={files}
           disabled={false}
-          showQueueAction={false}
           onChange={() => undefined}
           onFilesChange={setFiles}
-          onQueue={() => undefined}
           onSubmit={() => undefined}
         />
       );
@@ -1820,11 +1793,9 @@ describe("工作台展示组件", () => {
           selectedHistoryFiles={[historyImage]}
           historyFileApi={{ listHistoryFiles: vi.fn(), previewHistoryFile }}
           disabled={false}
-          showQueueAction={false}
           onChange={() => undefined}
           onFilesChange={() => undefined}
           onHistoryFilesChange={() => undefined}
-          onQueue={() => undefined}
           onSubmit={() => undefined}
         />,
       );
@@ -1901,11 +1872,9 @@ describe("工作台展示组件", () => {
           selectedHistoryFiles={selected}
           historyFileApi={{ listHistoryFiles }}
           disabled={false}
-          showQueueAction={false}
           onChange={setValue}
           onFilesChange={() => undefined}
           onHistoryFilesChange={setSelected}
-          onQueue={() => undefined}
           onSubmit={() => undefined}
         />
       );

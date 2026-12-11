@@ -1,4 +1,5 @@
 export const zhCN = {
+  enabledModelCount: "{1} 个启用模型",
   sandboxBrowserVerified: "浏览器模板已通过探测。",
   sandboxBrowserTemplateMissing: "请配置预装浏览器的沙箱模板并运行探测。",
   sandboxBrowserUnverified: "请在沙箱服务验证浏览器模板。",

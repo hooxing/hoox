@@ -739,3 +739,11 @@
 .platform-language-control {
   flex: none;
 }
+
+@media (max-width: 680px) {
+  html[lang="en"] .platform-page-context .platform-breadcrumb strong {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

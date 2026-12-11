@@ -3852,7 +3852,11 @@ export function ModelConfigWorkspace({
               <span className="mc-tag mc-tag-muted">{t("itSAnOptionIt")}</span>
             </strong>
             <small className="mc-tnum">
-              {t("newTaskInEffectOngoing", providers.length, totalEnabledModels)}
+              {t(
+                "newTaskInEffectOngoing",
+                providers.length,
+                t === zh ? totalEnabledModels : t("enabledModelCount", totalEnabledModels),
+              )}
             </small>
           </div>
           <div className="mc-default-model-control">

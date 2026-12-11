@@ -4706,5 +4706,11 @@ small {
 }
 
 .account-menu-language > .ui-language-switch {
-  display: block;
+  display: flex;
+  gap: 0.35em;
+}
+
+.account-menu-language > .ui-language-switch > span {
+  display: inline;
+  flex: none;
 }

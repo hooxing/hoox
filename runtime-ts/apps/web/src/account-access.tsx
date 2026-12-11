@@ -593,7 +593,7 @@ export function AccountAccess({
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
-                      placeholder={t("pleaseWait")}
+                      placeholder={t("reenterPassword")}
                     />
                   </label>
                 )}
@@ -606,12 +606,12 @@ export function AccountAccess({
             )}
             <button className="account-access-submit" type="submit" disabled={submitting}>
               {submitting
-                ? t("verifyAndSignIn")
+                ? t("pleaseWait")
                 : emailVerificationPending
-                  ? t("createAccount")
+                  ? t("verifyAndSignIn")
                   : mode === "login"
                     ? t("signIn")
-                    : t("signInSubmit")}
+                    : t("createAccount")}
             </button>
             {emailVerificationPending && (
               <div className="account-email-verification-actions">
@@ -661,11 +661,7 @@ export function AccountAccess({
               </div>
             )}
             <button className="account-access-submit" type="submit" disabled={submitting}>
-              {submitting
-                ? t("verifyAndSignIn")
-                : phoneCodeSent
-                  ? t("createAccount")
-                  : t("sendCode")}
+              {submitting ? t("pleaseWait") : phoneCodeSent ? t("verifyAndSignIn") : t("sendCode")}
             </button>
           </form>
         ) : customOidc !== undefined ? (

@@ -270,7 +270,8 @@ export function TeamInvitePage({
             <div className="invite-account-bar">
               <span>
                 {t("currentAccountLabel")}
-                <strong>{accountProfile.displayName}</strong>（{accountProfile.email}）
+                <strong>{accountProfile.displayName}</strong>
+                {t("accountEmail", accountProfile.email)}
               </span>
               <button type="button" className="team-btn is-sm is-ghost" onClick={onSwitchAccount}>
                 {t("switchAccount")}

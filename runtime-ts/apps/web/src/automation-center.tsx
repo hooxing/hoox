@@ -164,7 +164,15 @@ export function AutomationCenterDialog({
               <option value="">{t("chooseOption")}</option>
               {activeThreads.map((thread) => (
                 <option key={thread.id} value={thread.id}>
-                  {thread.title} · {new Date(thread.createdAt).toLocaleString(locale)} · {thread.id}
+                  {t(
+                    "scheduledTaskOption",
+                    thread.title,
+                    new Date(thread.createdAt).toLocaleString(
+                      locale,
+                      locale === "en" ? { dateStyle: "medium" } : undefined,
+                    ),
+                    thread.id,
+                  )}
                 </option>
               ))}
             </select>

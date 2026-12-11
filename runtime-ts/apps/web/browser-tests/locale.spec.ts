@@ -256,6 +256,8 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: switchName }).click();
       await page.getByRole("tab", { name: "Sign up" }).click();
       await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+      await expect(page.getByPlaceholder("Enter your password again")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Create account", exact: true })).toBeVisible();
       await screenshot(page, info, "registration");
     });
 
@@ -296,6 +298,8 @@ for (const width of [1440, 390]) {
           await expect(page.getByText("1 file", { exact: true })).toBeVisible();
         if (entry === "Personalization")
           await expect(page.getByRole("textbox", { name: "Custom instructions" })).toBeVisible();
+        if (entry === "Skills")
+          await expect(page.getByText("No skills available to install.")).toBeVisible();
         await screenshot(page, info, image ?? "");
         if (entry === "Personalization") {
           await page

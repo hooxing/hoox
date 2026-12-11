@@ -324,10 +324,11 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
   await saveScreenshot(page, info, "14-user-app-multi-fetch-summary-desktop.png");
 
   await page.getByRole("button", { name: recoveryThread.title, exact: true }).click();
-  await expect(page.locator(".conversation-header .run-status")).toHaveText("正在恢复");
+  const progress = page.locator(".run-progress-dock .run-progress-primary strong");
+  await expect(progress).toHaveText("正在恢复");
   await saveScreenshot(page, info, "15-user-app-recovering.png");
   resumed = true;
-  await expect(page.locator(".conversation-header .run-status")).toHaveText("已完成");
+  await expect(progress).toHaveText("已完成");
   await expect(page.getByText("报告已核对，内容完整。", { exact: true })).toBeVisible();
   await saveScreenshot(page, info, "16-user-app-recovered.png");
 });

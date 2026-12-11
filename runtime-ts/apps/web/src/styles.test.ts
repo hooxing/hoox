@@ -67,9 +67,7 @@ describe("工作台滚动区域样式", () => {
   it("外壳主要点击目标至少为 40px", () => {
     expect(styles).toMatch(/\.new-thread-button\s*\{[^}]*min-height:\s*40px;/su);
     expect(styles).toMatch(/\.icon-button\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;/su);
-    expect(styles).toMatch(
-      /\.personal-thread-actions button\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;/su,
-    );
+    expect(styles).toMatch(/\.thread-actions button\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;/su);
     expect(styles).toMatch(/\.quiet-button\s*\{[^}]*min-height:\s*40px;/su);
     expect(styles).toMatch(/\.send-button\s*\{[^}]*width:\s*40px;[^}]*min-height:\s*40px;/su);
   });

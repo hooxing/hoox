@@ -3956,20 +3956,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       leaseDurationMs: 30_000,
     });
     if (claimed.outcome !== "claimed") throw new Error("阶段 3 active Run claim 失败");
-    expect(
-      await inputPersistence.mutate(
-        signed({
-          idempotencyKey: `${claimed.snapshot.attempt.attemptId}/model-started`,
-          fence: claimed.fence,
-          expectedAttemptVersion: 0,
-          nextAttemptStatus: "running",
-          nextStage: "model_execution_started",
-          events: [],
-          outbox: [],
-        }),
-      ),
-    ).toMatchObject({ outcome: "applied" });
-
     const blocker = await runtime.connect();
     await blocker.query("BEGIN");
     await blocker.query(
@@ -4034,6 +4020,25 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       outcome: "accepted",
       receipt: { disposition: "pending_steer", targetRunId: activeRun.id },
     });
+    await expect(
+      inputPersistence.readPendingThreadSteers({ fence: claimed.fence }),
+    ).resolves.toEqual({
+      outcome: "none",
+    });
+    expect(
+      await inputPersistence.mutate(
+        signed({
+          idempotencyKey: `${claimed.snapshot.attempt.attemptId}/model-started`,
+          fence: claimed.fence,
+          expectedAttemptVersion: 0,
+          nextAttemptStatus: "running",
+          nextStage: "model_execution_started",
+          events: [],
+          outbox: [],
+        }),
+      ),
+    ).toMatchObject({ outcome: "applied" });
+
     const secondSteerText = "保留现有字体";
     const secondSteer = await inputRouting.submit({
       scope: f.tenantScope,

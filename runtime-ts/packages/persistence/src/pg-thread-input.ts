@@ -85,6 +85,7 @@ export function decideThreadInputRoute(
     activeRunStatus?: string;
     activeAttemptStatus?: string | null;
     activeAttemptStage?: string | null;
+    userApp?: true;
   }>,
 ):
   | { readonly action: "steer" | "queue" }
@@ -102,17 +103,28 @@ export function decideThreadInputRoute(
     mismatch = "expected_turn_mismatch";
   }
   if (mismatch !== undefined) {
-    return input.mode === "steer" && input.fallbackToFollowUp
+    const userAppRunChanged =
+      input.userApp &&
+      input.mode === "auto" &&
+      input.expectedTurnId === undefined &&
+      mismatch === "expected_run_mismatch";
+    return userAppRunChanged || (input.mode === "steer" && input.fallbackToFollowUp)
       ? { action: "queue" }
       : { action: "reject", rejectionCode: mismatch };
   }
-  const steerable =
+  const canTargetActiveTurn =
     input.activeRunId !== null &&
     input.activeTurnId !== null &&
-    input.activeRunStatus === "running" &&
+    input.activeRunStatus === "running";
+  const executingModel =
     input.activeAttemptStatus === "running" &&
     input.activeAttemptStage === "model_execution_started";
-  if (steerable) return { action: "steer" };
+  // 领取后即可暂存 auto 输入；只有模型启动后的安全点才能消费回执。
+  const preparingModel =
+    input.mode === "auto" &&
+    input.activeAttemptStatus === "claimed" &&
+    input.activeAttemptStage === "claimed";
+  if (canTargetActiveTurn && (executingModel || preparingModel)) return { action: "steer" };
   if (input.mode === "auto" || input.fallbackToFollowUp) return { action: "queue" };
   return {
     action: "reject",
@@ -285,6 +297,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
               input.expectedTurnId === foreignHead.active_turn_id);
           const decision = decideThreadInputRoute({
             mode: followsForeignTurn && input.mode === "auto" ? "follow_up" : input.mode,
+            ...(input.userApp ? { userApp: true as const } : {}),
             ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
             ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
             fallbackToFollowUp: input.fallbackToFollowUp,

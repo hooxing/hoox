@@ -82,6 +82,7 @@ sequenceDiagram
 ## 调度并发与持久化边界
 
 - **有界并发**：同一 Thread 最多执行 1 个 Run；单 Worker 默认最多 20 个在途 Run，单用户在同一 Tenant 内默认最多 2 个在途 Run（可在后台「运行设置」调整）；槽位在 PostgreSQL Tenant RLS 短事务中统一占用，不依赖进程内计数。
+- **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。启用维护的 Worker 单进程最多并行维护 4 个 Tenant，同 Tenant 不并发维护；短时调度锁不包住模型、Sandbox 或工具执行。
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。

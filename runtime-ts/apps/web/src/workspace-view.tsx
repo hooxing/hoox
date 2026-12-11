@@ -1,7 +1,6 @@
 import { AssistantMessage } from "@hoox/chat-ui/assistant-message";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
 import {
-  Archive,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,10 +13,12 @@ import {
   MessageSquarePlus,
   PanelLeftClose,
   Paperclip,
+  Pencil,
   Send,
   Square,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   TriangleAlert,
   Users,
   X,
@@ -44,7 +45,6 @@ import {
   type Thread,
   type ThreadContextAttachment,
   type ThreadContextMessage,
-  type ThreadContinuityStatus,
 } from "./api.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
@@ -225,57 +225,6 @@ function composerFileKind(name: string, mediaType: string): ComposerFileKind {
 export function shouldInitiallyCollapseUserRequest(text: string): boolean {
   const visualLines = text.split(/\r?\n/u).length;
   return text.length > userRequestCollapseCharacterThreshold || visualLines > 11;
-}
-
-const statusLabel: Record<RunStatus, string> = {
-  queued: "排队中",
-  running: "执行中",
-  waiting: "等待输入",
-  succeeded: "已完成",
-  failed: "已回复",
-  cancelled: "已停止",
-};
-
-function RunStatusIcon({ status }: { readonly status: RunStatus | "ready" | "interrupted" }) {
-  const properties = { size: 12, "aria-hidden": true as const };
-  if (status === "running") return <LoaderCircle className="spin" {...properties} />;
-  if (status === "succeeded") return <Check {...properties} />;
-  if (status === "failed" || status === "cancelled" || status === "interrupted") {
-    return <X {...properties} />;
-  }
-  if (status === "waiting") return <Square {...properties} />;
-  return <Circle {...properties} />;
-}
-
-export function RunStatusBadge({
-  status,
-  recovering = false,
-}: {
-  readonly status: RunStatus | undefined;
-  readonly recovering?: boolean;
-}) {
-  if (status === undefined) {
-    return (
-      <span className="run-status is-ready">
-        <RunStatusIcon status="ready" />
-        就绪
-      </span>
-    );
-  }
-  if (recovering) {
-    return (
-      <span className="run-status is-running">
-        <RunStatusIcon status="running" />
-        正在恢复
-      </span>
-    );
-  }
-  return (
-    <span className={`run-status is-${status === "failed" ? "ready" : status}`}>
-      <RunStatusIcon status={status === "failed" ? "ready" : status} />
-      {statusLabel[status]}
-    </span>
-  );
 }
 
 function useElapsedSeconds(run: Run | undefined, recovering = false): number {
@@ -1602,9 +1551,7 @@ export type PendingThreadInputView = {
     | "queued"
     | "cancelled"
     | "rejected";
-  readonly queueSequence?: number;
-  readonly rejectionCode?: string;
-  readonly waitingForPreviousRun?: boolean;
+  readonly queuedForCurrentRun?: boolean;
 };
 
 function threadInputDispositionLabel(input: PendingThreadInputView): string {
@@ -1612,16 +1559,15 @@ function threadInputDispositionLabel(input: PendingThreadInputView): string {
     case "submitting":
       return "正在发送";
     case "pending_steer":
-      return "等待下一个安全点";
+      return "当前步骤完成后处理";
     case "steered":
       return "已进入当前任务";
     case "queued":
-      if (input.waitingForPreviousRun) return "正在恢复上一轮 · 已排队";
-      return `已排入下一任务${input.queueSequence === undefined ? "" : ` · 第 ${Math.max(1, input.queueSequence - 1)} 位`}`;
+      return input.queuedForCurrentRun ? "等待任务开始" : "当前任务结束后处理";
     case "cancelled":
       return "已取消";
     case "rejected":
-      return `未应用${input.rejectionCode === undefined ? "" : ` · ${input.rejectionCode}`}`;
+      return "未发送，请重试";
   }
 }
 
@@ -1920,8 +1866,6 @@ export function ConversationComposer({
   onChange,
   onFilesChange,
   onSubmit,
-  showQueueAction,
-  onQueue,
   selectedHistoryFiles = [],
   onHistoryFilesChange,
   historyFileApi,
@@ -1932,10 +1876,8 @@ export function ConversationComposer({
   readonly onChange: (value: string) => void;
   readonly onFilesChange: (files: readonly File[]) => void;
   readonly onSubmit: FormEventHandler<HTMLFormElement>;
-  readonly showQueueAction: boolean;
   readonly referenceCount?: number;
   readonly references?: ReactNode;
-  readonly onQueue: () => void;
   readonly selectedHistoryFiles?: readonly HistoryFile[];
   readonly onHistoryFilesChange?: (files: readonly HistoryFile[]) => void;
   readonly historyFileApi?: ComposerHistoryFileApi;
@@ -2153,16 +2095,6 @@ export function ConversationComposer({
           />
         </label>
         <span>Ctrl / ⌘ + Enter 发送</span>
-        {showQueueAction && (
-          <button
-            type="button"
-            className="queue-button"
-            disabled={disabled || !hasInput}
-            onClick={onQueue}
-          >
-            排队下一任务
-          </button>
-        )}
         <button
           type="submit"
           className="send-button"
@@ -2216,6 +2148,66 @@ export function ThreadNavigation({
     <nav className="thread-list" aria-label={ariaLabel}>
       {children}
     </nav>
+  );
+}
+
+export function ThreadNavigationRow({
+  thread,
+  selected,
+  scope,
+  actionLoading,
+  onSelect,
+  onRename,
+  onDelete,
+}: {
+  readonly thread: Thread;
+  readonly selected: boolean;
+  readonly scope: "个人" | "团队";
+  readonly actionLoading: boolean;
+  readonly onSelect: () => void;
+  readonly onRename?: () => void;
+  readonly onDelete?: () => void;
+}) {
+  return (
+    <div className="thread-row">
+      <button
+        type="button"
+        className={selected ? "thread selected" : "thread"}
+        onClick={onSelect}
+        aria-label={thread.title}
+      >
+        <span className="thread-title" title={thread.title}>
+          {thread.title}
+        </span>
+      </button>
+      {(onRename !== undefined || onDelete !== undefined) && (
+        <div className="thread-actions">
+          {onRename !== undefined && (
+            <button
+              type="button"
+              title="重命名任务"
+              aria-label={`重命名${scope}任务“${thread.title}”`}
+              disabled={actionLoading}
+              onClick={onRename}
+            >
+              <Pencil size={14} />
+            </button>
+          )}
+          {onDelete !== undefined && (
+            <button
+              type="button"
+              className="danger"
+              title="删除任务"
+              aria-label={`删除${scope}任务“${thread.title}”`}
+              disabled={actionLoading}
+              onClick={onDelete}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2318,42 +2310,21 @@ export function NavigationSidebar({
 export function ThreadHeader({
   thread,
   run,
-  recovering = false,
-  continuity,
   actionLoading,
-  onArchive,
   onCancel,
   onFork,
   onPublishToTeam,
 }: {
   readonly thread: Thread;
   readonly run: Run | undefined;
-  readonly recovering?: boolean;
-  readonly continuity?: ThreadContinuityStatus;
   readonly actionLoading: boolean;
-  readonly onArchive: () => void;
   readonly onCancel: () => void;
   readonly onFork?: () => void;
   readonly onPublishToTeam?: () => void;
 }) {
-  const workspaceStateLabel =
-    continuity?.sandboxState === "pausing"
-      ? "工作区正在暂停"
-      : continuity?.sandboxState === "resuming"
-        ? "工作区正在恢复"
-        : continuity?.sandboxState === "paused"
-          ? "工作区已暂停"
-          : undefined;
   return (
     <header className="conversation-header" data-run-id={run?.id}>
-      <div className="conversation-title">
-        <h1 title={thread.title}>{thread.title}</h1>
-        <div className="run-meta">
-          <RunStatusBadge status={run?.status} recovering={recovering} />
-          {workspaceStateLabel !== undefined && <span>{workspaceStateLabel}</span>}
-          {(continuity?.queueDepth ?? 0) > 0 && <span>后续任务 {continuity?.queueDepth}</span>}
-        </div>
-      </div>
+      <h1 title={thread.title}>{thread.title}</h1>
       <div className="header-actions">
         {onFork !== undefined && (
           <button
@@ -2391,17 +2362,6 @@ export function ThreadHeader({
             <span>{"停止运行"}</span>
           </button>
         )}
-        <button
-          type="button"
-          className="quiet-button archive-button"
-          title="归档会话"
-          aria-label="归档会话"
-          onClick={onArchive}
-          disabled={actionLoading}
-        >
-          <Archive size={17} />
-          <span>归档</span>
-        </button>
       </div>
     </header>
   );

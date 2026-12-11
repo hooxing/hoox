@@ -1,3 +1,4 @@
+import { zh, message, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { useEffect, useState } from "react";
 import type { FileSelection } from "@hoox/protocol/file-references";
 import type { PreviewSheet } from "./file-preview-data.js";
@@ -14,6 +15,7 @@ export function FilePreviewTable({
   initialSelection?: FileSelection;
   onSelection: (selection: FileSelection | undefined) => void;
 }) {
+  const { t, text } = useWorkspaceCopy();
   const [sheets, setSheets] = useState<PreviewSheet[]>();
   const [sheetIndex, setSheetIndex] = useState(0);
   const [rowOffset, setRowOffset] = useState(0);
@@ -22,16 +24,16 @@ export function FilePreviewTable({
     initialSelection?.kind === "cells" ? initialSelection.range : "",
   );
   const [anchor, setAnchor] = useState<string>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Message>();
   useEffect(() => {
     const worker = new Worker(new URL("./file-preview-table.worker.ts", import.meta.url), {
       type: "module",
     });
     const timer = window.setTimeout(() => {
       worker.terminate();
-      setError("表格解析超时，请拆分文件后重试。");
+      setError(message("spreadsheetTimeout"));
     }, 20000);
-    worker.onmessage = (event: MessageEvent<{ sheets?: PreviewSheet[]; error?: string }>) => {
+    worker.onmessage = (event: MessageEvent<{ sheets?: PreviewSheet[]; error?: Message }>) => {
       clearTimeout(timer);
       if (event.data.error) setError(event.data.error);
       else {
@@ -54,7 +56,7 @@ export function FilePreviewTable({
     };
     worker.onerror = () => {
       clearTimeout(timer);
-      setError("表格解析失败，请重新打开。");
+      setError(message("spreadsheetReadError"));
       worker.terminate();
     };
     const copy = data.slice(0);
@@ -72,7 +74,7 @@ export function FilePreviewTable({
     const selected = parseCellRange(value);
     if (!selected || !sheet || selected.endRow >= sheet.rows.length || selected.endCol >= columns) {
       onSelection(undefined);
-      setError("请输入当前工作表中的有效范围，例如 B3:F12。");
+      setError(message("invalidSpreadsheetRange"));
       return;
     }
     const quote = sheet.rows
@@ -80,32 +82,30 @@ export function FilePreviewTable({
       .map((row) =>
         row
           .slice(selected.startCol, selected.endCol + 1)
-          .map((cell) => cell.text)
+          .map((cell) => (cell.missingFormulaResult ? zh("unsavedFormulaResult") : cell.text))
           .join("\t"),
       )
       .join("\n");
     if (quote.length > 8000) {
       onSelection(undefined);
-      setError("选区内容超过 8000 字，请缩小范围。");
+      setError(message("spreadsheetSelectionTooLong"));
       return;
     }
-    setError("");
+    setError(undefined);
     onSelection({ kind: "cells", sheet: sheet.name, range: value.toUpperCase(), quote });
   };
   return (
     <div className="file-table-view">
-      <p className="preview-notice">
-        展示已保存的数据和基础样式；公式不重算，图表与复杂格式请以原文件为准。
-      </p>
-      {sheets === undefined && !error && <p role="status">正在浏览器中解析表格…</p>}
-      {error && <p role="alert">{error}</p>}
+      <p className="preview-notice">{t("spreadsheetPreviewHint")}</p>
+      {sheets === undefined && !error && <p role="status">{t("parsingSpreadsheet")}</p>}
+      {error && <p role="alert">{text(error)}</p>}
       {sheet && (
         <>
           <div className="file-preview-toolbar">
             <label>
-              工作表{" "}
+              {t("namedSheetLabel", " ")}
               <select
-                aria-label="工作表"
+                aria-label={t("worksheet")}
                 value={sheetIndex}
                 onChange={(event) => {
                   setSheetIndex(Number(event.target.value));
@@ -117,16 +117,16 @@ export function FilePreviewTable({
                 }}
               >
                 {sheets?.map((item, index) => (
-                  <option key={item.name} value={index}>
-                    {item.name}
+                  <option key={item.defaultName ? t("tableData") : item.name} value={index}>
+                    {item.defaultName ? t("tableData") : item.name}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              范围{" "}
+              {t("currentCellRange", " ")}
               <input
-                aria-label="单元格范围"
+                aria-label={t("cellRange")}
                 placeholder="B3:F12"
                 value={range}
                 onChange={(event) => {
@@ -145,15 +145,15 @@ export function FilePreviewTable({
                 }
               }}
             >
-              选择范围
+              {t("selectRange")}
             </button>
           </div>
-          <p className="preview-notice">点击起点，再点击终点选择范围；也可直接输入坐标。</p>
+          <p className="preview-notice">{t("spreadsheetRangeHint")}</p>
           <div className="file-table-scroll">
-            <table aria-label={sheet.name}>
+            <table aria-label={sheet.defaultName ? t("tableData") : sheet.name}>
               <thead>
                 <tr>
-                  <th scope="col">行</th>
+                  <th scope="col">{t("rows")}</th>
                   {Array.from(
                     { length: Math.min(20, Math.max(0, columns - colOffset)) },
                     (_, i) => (
@@ -225,7 +225,9 @@ export function FilePreviewTable({
                                   }
                                 }}
                               >
-                                {cell?.text || "\u00a0"}
+                                {cell?.missingFormulaResult
+                                  ? t("unsavedFormulaResult")
+                                  : cell?.text || "\u00a0"}
                               </button>
                             </td>
                           );
@@ -243,32 +245,37 @@ export function FilePreviewTable({
               disabled={rowOffset === 0}
               onClick={() => setRowOffset((n) => Math.max(0, n - 100))}
             >
-              上一组行
+              {t("previousRowGroup")}
             </button>
             <span>
-              {rowOffset + 1}–{Math.min(rowOffset + 100, sheet.rows.length)} / {sheet.rows.length}{" "}
-              行
+              {t(
+                "visibleRowRange",
+                rowOffset + 1,
+                Math.min(rowOffset + 100, sheet.rows.length),
+                sheet.rows.length,
+                " ",
+              )}
             </span>
             <button
               type="button"
               disabled={rowOffset + 100 >= sheet.rows.length}
               onClick={() => setRowOffset((n) => n + 100)}
             >
-              下一组行
+              {t("nextRowGroup")}
             </button>
             <button
               type="button"
               disabled={colOffset === 0}
               onClick={() => setColOffset((n) => Math.max(0, n - 20))}
             >
-              左侧列
+              {t("columnsLeft")}
             </button>
             <button
               type="button"
               disabled={colOffset + 20 >= columns}
               onClick={() => setColOffset((n) => n + 20)}
             >
-              右侧列
+              {t("columnsRight")}
             </button>
           </div>
         </>

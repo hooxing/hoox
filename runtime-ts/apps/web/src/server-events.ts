@@ -1,3 +1,4 @@
+import { LocalError } from "./i18n/message.js";
 /** 有界 SSE 解码器；UTF-8、行和帧边界均允许跨网络分片。 */
 export async function* readServerEvents(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
@@ -11,11 +12,12 @@ export async function* readServerEvents(body: ReadableStream<Uint8Array>) {
       const chunk = await reader.read();
       if (chunk.done) {
         pending += decoder.decode();
-        if (pending.trim().length > 0 || data.length > 0) throw new Error("事件流在帧中间结束");
+        if (pending.trim().length > 0 || data.length > 0)
+          throw new LocalError("incompleteEventFrame");
         return;
       }
       pending += decoder.decode(chunk.value, { stream: true });
-      if (pending.length + size > 8 * 1024 * 1024) throw new Error("事件流帧超出大小上限");
+      if (pending.length + size > 8 * 1024 * 1024) throw new LocalError("eventFrameSizeLimit");
       for (;;) {
         const newline = pending.indexOf("\n");
         if (newline < 0) break;

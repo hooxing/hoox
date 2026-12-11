@@ -329,6 +329,14 @@ describe("ChatWidget 客户端工具", () => {
     await submitMessage(host, "触发失败");
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("模型出错，请联系开发者");
+    const root = roots.at(-1);
+    act(() =>
+      root?.render(<ChatWidget client={client} agentDefinitionId="agent_demo" locale="en" />),
+    );
+    expect(host.textContent).toContain("Model error. Please contact the developer.");
+    expect(host.textContent).toContain("触发失败");
+    expect(host.textContent).not.toContain("模型出错");
+    expect(client.createRun).toHaveBeenCalledOnce();
   });
 
   it("同一订阅跟随 Attempt 接手，只保留已确认正文", async () => {

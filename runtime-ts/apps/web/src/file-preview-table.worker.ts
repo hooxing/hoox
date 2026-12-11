@@ -1,3 +1,4 @@
+import { LocalError } from "./i18n/message.js";
 import {
   checkOfficeArchive,
   MAX_PREVIEW_CELLS,
@@ -14,7 +15,15 @@ worker.onmessage = (event) => {
   void parse(event.data)
     .then((sheets) => worker.postMessage({ sheets }))
     .catch((error: unknown) =>
-      worker.postMessage({ error: error instanceof Error ? error.message : "无法解析表格。" }),
+      worker.postMessage({
+        error:
+          error instanceof LocalError
+            ? error.copy
+            : {
+                key: "spreadsheetParseError",
+                ...(error instanceof Error ? { chinese: error.message } : {}),
+              },
+      }),
     );
 };
 async function parse({ data, name }: { data: ArrayBuffer; name: string }): Promise<PreviewSheet[]> {
@@ -35,7 +44,7 @@ async function parse({ data, name }: { data: ArrayBuffer; name: string }): Promi
     .map((sheet) => {
       count += sheet.rowCount * sheet.columnCount;
       if (count > MAX_PREVIEW_CELLS || sheet.columnCount > 16384)
-        throw new Error("表格超过 10 万个单元格，请拆分文件后预览。");
+        throw new LocalError("tableCellLimit");
       const rows: PreviewCell[][] = [];
       for (let r = 1; r <= sheet.rowCount; r++) {
         const row: PreviewCell[] = [];
@@ -45,10 +54,10 @@ async function parse({ data, name }: { data: ArrayBuffer; name: string }): Promi
           const color = cell.font?.color?.argb;
           const background = fill?.type === "pattern" ? fill.fgColor?.argb : undefined;
           row.push({
-            text:
-              cell.type === ExcelJS.ValueType.Formula && cell.result === undefined
-                ? "[公式未保存计算结果]"
-                : cell.text,
+            text: cell.text,
+            ...(cell.type === ExcelJS.ValueType.Formula && cell.result === undefined
+              ? { missingFormulaResult: true }
+              : {}),
             ...(cell.font?.bold ? { bold: true } : {}),
             ...(color && /^[A-Fa-f0-9]{8}$/u.test(color) ? { color: `#${color.slice(2)}` } : {}),
             ...(background && /^[A-Fa-f0-9]{8}$/u.test(background)

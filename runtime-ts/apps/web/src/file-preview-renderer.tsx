@@ -1,3 +1,4 @@
+import { zh, type Translate, LocalError } from "./i18n/copy.js";
 import { Component, type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
@@ -45,9 +46,10 @@ export async function renderPreview(
   kind: Exclude<FilePreviewKind, "table">,
   doc: Document,
   signal: AbortSignal,
+  t: Translate = zh,
 ): Promise<PreviewRenderer> {
   const root = doc.getElementById("page");
-  if (root === null) throw new Error("预览容器尚未就绪。");
+  if (root === null) throw new LocalError("previewContainerNotReady");
   root.replaceChildren();
   let dispose = () => {};
   let pageElement = () => root;
@@ -58,16 +60,17 @@ export async function renderPreview(
     const url = URL.createObjectURL(new Blob([data]));
     dispose = () => URL.revokeObjectURL(url);
     image.src = url;
-    image.alt = "文件预览";
+    image.alt = t("filePreview");
+    image.dataset.previewBitmap = "";
     image.style.display = "block";
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
-      image.onerror = () => reject(new Error("图片无法解码。"));
+      image.onerror = () => reject(new LocalError("imageDecodeError"));
       root.append(image);
     });
     if (image.naturalWidth * image.naturalHeight > 40_000_000) {
       dispose();
-      throw new Error("图片尺寸过大，请缩小后预览。");
+      throw new LocalError("imageDimensionsLimit");
     }
   } else if (kind === "pdf") {
     const pdfjs = await import("pdfjs-dist");
@@ -112,7 +115,8 @@ export async function renderPreview(
       // 禁脚本的 iframe 将 canvas 视为回退内容；在父文档离屏绘制，再以惰性图片进入隔离预览。
       const bitmap = doc.createElement("img");
       bitmap.src = canvas.toDataURL("image/png");
-      bitmap.alt = `第 ${page} 页`;
+      bitmap.alt = t("pageNumber", page);
+      bitmap.dataset.previewBitmap = "";
       bitmap.style.display = "block";
       bitmap.width = canvas.width;
       bitmap.height = canvas.height;
@@ -144,7 +148,7 @@ export async function renderPreview(
       experimental: false,
     });
     const pages = [...root.querySelectorAll<HTMLElement>("section.docx")];
-    if (pages.length === 0) throw new Error("文档没有可预览的页面。");
+    if (pages.length === 0) throw new LocalError("noPreviewablePages");
     pageCount = pages.length;
     let current = pages[0] ?? root;
     pageElement = () => current;
@@ -175,7 +179,7 @@ export async function renderPreview(
     };
     dispose = () => viewer.destroy();
   } else {
-    if (data.byteLength > 2 * 1024 * 1024) throw new Error("文本超过 2 MB，请拆分后预览。");
+    if (data.byteLength > 2 * 1024 * 1024) throw new LocalError("textPreviewLimit");
     const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
     if (kind === "markdown") {
       root.className = "markdown";
@@ -190,7 +194,9 @@ export async function renderPreview(
               remarkPlugins={[remarkGfm]}
               skipHtml
               components={{
-                img: ({ alt }) => <span>[图片：{alt}]</span>,
+                img: ({ alt }) => (
+                  <span data-preview-image-alt={alt ?? ""}>{t("imageAltFallback", alt)}</span>
+                ),
                 a: ({ children }) => <span>{children}</span>,
               }}
             >
@@ -232,7 +238,7 @@ export async function renderPreview(
   }
   if (signal.aborted) {
     dispose();
-    throw new DOMException("预览已关闭", "AbortError");
+    throw new DOMException(zh("previewClosed"), "AbortError");
   }
   await showPage(1);
   return { pageCount, pageElement, showPage, dispose };

@@ -67,6 +67,7 @@ describe("用户运行进度投影", () => {
         callId: "parent",
         action: "other",
         title: "编排工具调用",
+        titleKey: "orchestrateTools",
         status: "completed",
       },
       {
@@ -225,6 +226,7 @@ describe("用户运行进度投影", () => {
       {
         id: "runtime-notice-event-1",
         type: "answer",
+        noticeCode: "PROVIDER",
         text: "模型服务调用失败，本次任务未能完成，请稍后重试。",
         status: "completed",
       },

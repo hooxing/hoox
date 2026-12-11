@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LandingPage } from "./landing-page.js";
 import { SiteRoot } from "./site-root.js";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
 
 const { hydrateRoot, render, showHooxAttribution } = vi.hoisted(() => ({
@@ -63,8 +64,8 @@ describe("Web 入口装配", () => {
     expect(showHooxAttribution).toHaveBeenCalledOnce();
     expect(document.documentElement.dataset.surface).toBe("workspace");
     expect(render.mock.calls[0]?.[0].type.name).toBe(BrandingProvider.name);
-    expect(render.mock.calls[0]?.[0].props.children.type).toBe(SiteRoot);
-    expect(document.title).toBe("Hoox 工作台");
+    expect(render.mock.calls[0]?.[0].props.children.type.name).toBe(UiLocaleProvider.name);
+    expect(render.mock.calls[0]?.[0].props.children.props.children.type).toBe(SiteRoot);
     expect(document.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe(
       "noindex, nofollow",
     );
@@ -79,7 +80,8 @@ describe("Web 入口装配", () => {
     expect(showHooxAttribution).toHaveBeenCalledOnce();
     expect(document.documentElement.dataset.surface).toBe("workspace");
     expect(render.mock.calls[0]?.[0].type.name).toBe(BrandingProvider.name);
-    expect(render.mock.calls[0]?.[0].props.children.type).toBe(SiteRoot);
+    expect(render.mock.calls[0]?.[0].props.children.type.name).toBe(UiLocaleProvider.name);
+    expect(render.mock.calls[0]?.[0].props.children.props.children.type).toBe(SiteRoot);
     expect(hydrateRoot).not.toHaveBeenCalled();
     expect(
       document.head.querySelector('link[rel="canonical"], meta[property="og:type"]'),

@@ -1,6 +1,12 @@
+import { useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { Check, LoaderCircle, Search, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ApiError, type RuntimeApi, type SkillCatalogItem, type SkillInstallation } from "./api.js";
+import {
+  apiErrorCopy,
+  type RuntimeApi,
+  type SkillCatalogItem,
+  type SkillInstallation,
+} from "./api.js";
 
 export interface SkillCenterDialogProps {
   readonly api: SkillCenterApi;
@@ -34,13 +40,14 @@ export function SkillCenterDialog({
   scopeName,
   readOnly = false,
 }: SkillCenterDialogProps) {
+  const { t, text } = useWorkspaceCopy();
   const [skills, setSkills] = useState<readonly SkillCatalogItem[]>([]);
   const [installations, setInstallations] = useState<readonly SkillInstallation[]>([]);
   const [query, setQuery] = useState("");
   const [invocationNames, setInvocationNames] = useState<Readonly<Record<string, string>>>({});
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Message>();
 
   const installedByKey = useMemo(
     () => new Map(installations.map((installation) => [installation.canonicalKey, installation])),
@@ -59,7 +66,7 @@ export function SkillCenterDialog({
         setSkills(catalog.items);
         setInstallations(installed);
       } catch (reason) {
-        setError(reason instanceof ApiError ? reason.message : "技能中心暂时不可用");
+        setError(apiErrorCopy(reason, "skillsUnavailable"));
       } finally {
         setLoading(false);
       }
@@ -90,7 +97,7 @@ export function SkillCenterDialog({
         ),
       );
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "安装技能失败");
+      setError(apiErrorCopy(reason, "installSkillError"));
     } finally {
       setMutating(undefined);
     }
@@ -105,7 +112,7 @@ export function SkillCenterDialog({
         current.map((item) => (item.canonicalKey === updated.canonicalKey ? updated : item)),
       );
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "更新技能失败");
+      setError(apiErrorCopy(reason, "updateSkillError"));
     } finally {
       setMutating(undefined);
     }
@@ -120,7 +127,7 @@ export function SkillCenterDialog({
         current.filter((item) => item.canonicalKey !== installation.canonicalKey),
       );
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "卸载技能失败");
+      setError(apiErrorCopy(reason, "uninstallSkillError"));
     } finally {
       setMutating(undefined);
     }
@@ -137,15 +144,16 @@ export function SkillCenterDialog({
         <header className="skill-center-header">
           <div>
             <h2 id="skill-center-title">
-              {scopeName === undefined ? "技能中心" : `${scopeName}技能`}
+              {scopeName === undefined ? t("skillCenter") : t("namedWorkspaceSkills", scopeName)}
             </h2>
-            <p>
-              {readOnly
-                ? "团队成员可使用这些技能；Owner 或管理员负责变更。"
-                : "管理可复用的技能，让当前空间的每个任务都能快速调用。"}
-            </p>
+            <p>{readOnly ? t("teamSkillsDescription") : t("skillsDescription")}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭技能中心">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label={t("closeSkillCenter")}
+          >
             <X size={18} />
           </button>
         </header>
@@ -155,25 +163,26 @@ export function SkillCenterDialog({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索技能"
-            aria-label="搜索技能"
+            placeholder={t("searchSkills")}
+            aria-label={t("searchSkills")}
           />
-          <button type="submit">搜索</button>
+          <button type="submit">{t("search")}</button>
         </form>
 
         {error !== undefined && (
           <div className="skill-center-error" role="alert">
-            {error}
+            {text(error)}
           </div>
         )}
 
         <div className="skill-center-list">
           {loading ? (
             <div className="skill-center-empty">
-              <LoaderCircle className="spin" size={20} /> 正在加载技能
+              <LoaderCircle className="spin" size={20} />
+              {t("loadingSkills")}
             </div>
           ) : skills.length === 0 ? (
-            <div className="skill-center-empty">没有找到可安装的技能。</div>
+            <div className="skill-center-empty">{t("noInstallableSkills")}</div>
           ) : (
             skills.map((skill) => {
               const installed = installedByKey.get(skill.canonicalKey);
@@ -184,8 +193,9 @@ export function SkillCenterDialog({
                     <div className="skill-card-title">
                       <h3>{skill.displayName}</h3>
                       {skill.securityStatus === "verified" && (
-                        <span className="skill-verified" title="已验证">
-                          <ShieldCheck size={15} /> 已验证
+                        <span className="skill-verified" title={t("verified")}>
+                          <ShieldCheck size={15} />
+                          {t("verifiedWithSpace")}
                         </span>
                       )}
                     </div>
@@ -198,7 +208,7 @@ export function SkillCenterDialog({
                     {installed !== undefined && (
                       <div className="skill-installation-meta">
                         <Check size={14} /> /{installed.invocationName} ·{" "}
-                        {installed.status === "enabled" ? "已启用" : "已停用"}
+                        {installed.status === "enabled" ? t("enabled") : t("disabled")}
                       </div>
                     )}
                     {installed === undefined && !readOnly && (
@@ -212,7 +222,7 @@ export function SkillCenterDialog({
                               [skill.canonicalKey]: event.target.value,
                             }))
                           }
-                          aria-label={`${skill.displayName}调用名称`}
+                          aria-label={t("skillInvocationName", skill.displayName)}
                           maxLength={128}
                         />
                       </label>
@@ -220,10 +230,12 @@ export function SkillCenterDialog({
                   </div>
                   <div className="skill-card-actions">
                     {readOnly ? (
-                      <span>{installed === undefined ? "未安装" : "团队可用"}</span>
+                      <span>
+                        {installed === undefined ? t("notInstalled") : t("availableToTeam")}
+                      </span>
                     ) : installed === undefined ? (
                       <button type="button" disabled={busy} onClick={() => void install(skill)}>
-                        {busy ? "安装中" : "安装"}
+                        {busy ? t("installing") : t("install")}
                       </button>
                     ) : (
                       <>
@@ -232,7 +244,7 @@ export function SkillCenterDialog({
                           disabled={busy}
                           onClick={() => void setEnabled(installed, installed.status !== "enabled")}
                         >
-                          {installed.status === "enabled" ? "停用" : "启用"}
+                          {installed.status === "enabled" ? t("disable") : t("enable")}
                         </button>
                         <button
                           type="button"
@@ -240,7 +252,7 @@ export function SkillCenterDialog({
                           disabled={busy}
                           onClick={() => void uninstall(installed)}
                         >
-                          卸载
+                          {t("uninstall")}
                         </button>
                       </>
                     )}

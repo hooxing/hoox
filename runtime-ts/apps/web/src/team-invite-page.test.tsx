@@ -11,6 +11,7 @@ import {
   persistPendingInviteToken,
   readPendingInviteToken,
 } from "./site-route.js";
+import { message } from "./i18n/copy.js";
 import { teamErrorMessage } from "./team-display.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 
@@ -249,8 +250,8 @@ describe("邀请确认页与链接令牌清理", () => {
       true,
       "DEPENDENCY_UNAVAILABLE",
     );
-    expect(teamErrorMessage(internalError, "操作失败，请稍后重试。")).toBe(
-      "操作失败，请稍后重试。",
+    expect(teamErrorMessage(internalError, message("createTeamError")).chinese).toBe(
+      "创建团队失败，请稍后重试。",
     );
 
     const api = makeBaseApi({

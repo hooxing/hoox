@@ -1,3 +1,5 @@
+import type { MessageKey } from "./i18n/copy.js";
+import { type Translate, zh } from "./i18n/copy.js";
 import type { RunEvent } from "./api.js";
 
 export type UserFacingStep = {
@@ -37,6 +39,7 @@ export type ConversationBlock =
   | {
       readonly id: string;
       readonly type: "answer";
+      readonly noticeCode?: string;
       readonly text: string;
       readonly status: "streaming" | "completed";
     }
@@ -45,6 +48,8 @@ export type ConversationBlock =
       readonly type: "tool";
       readonly action: ToolAction;
       readonly title?: string;
+      readonly titleKey?: MessageKey;
+      readonly titleSubject?: string;
       readonly failure?: { readonly code: string; readonly message: string };
       readonly status: "running" | "completed" | "failed";
       readonly callId: string;
@@ -146,18 +151,18 @@ function todoSnapshot(value: unknown): UserFacingTodo | undefined {
 }
 
 /** 工具名只用于归类，不把调用标识或工具协议直接暴露给用户。 */
-export function toolActionLabel(name: string | undefined): string {
+export function toolActionLabel(name: string | undefined, t: Translate = zh): string {
   const normalized = name?.toLowerCase() ?? "";
-  if (/(fetch|crawl|browse)/u.test(normalized)) return "正在读取网页…";
-  if (/(search|web)/u.test(normalized)) return "正在搜索网页…";
+  if (/(fetch|crawl|browse)/u.test(normalized)) return t("fetchingWebpageEllipsis");
+  if (/(search|web)/u.test(normalized)) return t("searchingWebEllipsis");
   if (/(write|artifact|export|generate.*file|create.*file)/u.test(normalized)) {
-    return "正在生成文件…";
+    return t("generatingFileEllipsis");
   }
   if (/(shell|command|code|python|node|execute|run)/u.test(normalized)) {
-    return "正在执行代码…";
+    return t("executingCodeEllipsis");
   }
-  if (/(read|list|inspect|open)/u.test(normalized)) return "正在读取资料…";
-  return "正在处理任务…";
+  if (/(read|list|inspect|open)/u.test(normalized)) return t("readingSourcesEllipsis");
+  return t("processingTaskEllipsis");
 }
 
 function toolAction(name: string | undefined): ToolAction {
@@ -193,6 +198,38 @@ function toolPresentationAction(
 function toolPresentationTitle(payload: Readonly<Record<string, unknown>> | undefined) {
   const presentation = object(payload?.presentation);
   return text(presentation?.title);
+}
+
+const toolTitleKeys: Readonly<Record<string, MessageKey>> = {
+  run_code: "orchestrateTools",
+  list_agents: "listCollaborators",
+  spawn_agent: "startCollaborativeTask",
+  wait_agent: "waitForCollaborativeTask",
+  send_message: "sendCollaborativeMessage",
+  followup_task: "followUpCollaborativeTask",
+  interrupt_agent: "stopCollaborativeTask",
+  todo_write: "updateTaskChecklist",
+  automation_update: "manageScheduledTasks",
+};
+
+function toolTitleCopy(name: string | undefined, title: string | undefined) {
+  if (name === undefined || title === undefined) return {};
+  const prefix =
+    name === "skill"
+      ? zh("loadSkill")
+      : name === "declare_deliverables"
+        ? zh("prepareDeliverables")
+        : undefined;
+  if (prefix !== undefined && (title === prefix || title.startsWith(`${prefix} `))) {
+    const subject = title.slice(prefix.length).trim();
+    return {
+      titleKey:
+        name === "skill" ? (subject ? "loadNamedSkill" : "loadSkill") : "prepareNamedDeliverables",
+      titleSubject: subject,
+    } as const;
+  }
+  const key = Object.hasOwn(toolTitleKeys, name) ? toolTitleKeys[name] : undefined;
+  return key === undefined ? {} : { titleKey: key };
 }
 
 function toolFailure(payload: Readonly<Record<string, unknown>> | undefined) {
@@ -277,6 +314,7 @@ export function createConversationProjector() {
             blocks.push({
               id: `runtime-notice-${event.eventId}`,
               type: "answer",
+              noticeCode: text(payload?.code) ?? "",
               text: message,
               status: "completed",
             });
@@ -346,6 +384,7 @@ export function createConversationProjector() {
             status,
             callId,
             ...(title === undefined ? {} : { title }),
+            ...toolTitleCopy(name, title),
             ...(failure === undefined ? {} : { failure }),
           });
         } else {
@@ -419,6 +458,7 @@ export function buildConversationSections(
 
 function toolDescriptor(
   event: RunEvent,
+  t: Translate,
 ): { readonly key: string; readonly label: string } | undefined {
   if (!event.type.startsWith("tool.")) return undefined;
   const payload = object(event.payload);
@@ -428,13 +468,13 @@ function toolDescriptor(
   }
   // callId 仅作前端聚合键，不能进入可见文案。
   const key = text(payload?.callId) ?? `${name ?? "unknown"}:${event.sequence}`;
-  return { key, label: toolActionLabel(name) };
+  return { key, label: toolActionLabel(name, t) };
 }
 
 /**
  * 将底层事件投影为有限的用户动作。未知生命周期事件被刻意忽略，避免页面成为调试日志。
  */
-export function buildRunProgress(events: readonly RunEvent[]): RunProgress {
+export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh): RunProgress {
   const byTool = new Map<string, number>();
   const steps: UserFacingStep[] = [];
   const messageDeltas: string[] = [];
@@ -492,7 +532,7 @@ export function buildRunProgress(events: readonly RunEvent[]): RunProgress {
     }
     if (event.type === "run_waiting") {
       waitingQuestion =
-        waitingQuestionText(object(event.payload)?.question) ?? "请补充所需信息后继续。";
+        waitingQuestionText(object(event.payload)?.question) ?? t("waitingForInformation");
       continue;
     }
     if (event.type === "todo.updated") {
@@ -503,7 +543,7 @@ export function buildRunProgress(events: readonly RunEvent[]): RunProgress {
     if (event.type.startsWith("tool.") || event.type === "finalization.started") {
       completeThinking();
     }
-    const descriptor = toolDescriptor(event);
+    const descriptor = toolDescriptor(event, t);
     if (descriptor === undefined) continue;
     const index = byTool.get(descriptor.key);
     const nextStatus =
@@ -541,8 +581,8 @@ export function buildRunProgress(events: readonly RunEvent[]): RunProgress {
   return {
     currentAction:
       thinkingActive === true
-        ? "正在思考…"
-        : (active?.label ?? (messageActive ? "正在回复…" : "正在准备任务…")),
+        ? t("thinkingEllipsis")
+        : (active?.label ?? (messageActive ? t("replyingEllipsis") : t("preparingTaskEllipsis"))),
     steps: compacted,
     todo,
     thinking:
